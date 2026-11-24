@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     query_ids_snapshot,
-    tests::{database, seed},
+    sqlite::tests::{database, seed},
     LibraryQueryOptions,
 };
 

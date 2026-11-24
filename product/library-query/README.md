@@ -3,6 +3,11 @@
 This host-specific crate queries VoxVulgi's canonical SQLite library schema. It
 does not open files, own connections, migrate the schema or mutate media.
 
+The serde types `LibraryQueryOptions`, `LibrarySelectionSnapshot` and
+`LibrarySearchMatchReason` live in `src/types.rs` and build without SQLite. The
+queries in `src/sqlite.rs` and `src/search_reason.rs` are compiled only with the
+`sqlite` cargo feature, which the engine enables (WP-0354).
+
 The engine admits a read connection through `AppDatabase`, calls
 `configure_connection` with its existing display-title resolver, and starts a read
 transaction. `query_page` returns bounded ordered IDs plus the complete matching

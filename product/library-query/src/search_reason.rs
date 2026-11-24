@@ -2,34 +2,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use rusqlite::{params, Connection};
-use serde::Serialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[repr(i64)]
-pub enum LibrarySearchMatchReason {
-    Title = 1,
-    TitleOverride,
-    RemoteTitle,
-    Uploader,
-    SourceTitle,
-    Tag,
-    ProviderId,
-    SourceUrl,
-    FilePath,
-    Codec,
-}
-
-impl LibrarySearchMatchReason {
-    const ALL: [Self; 10] = [
-        Self::Title, Self::TitleOverride, Self::RemoteTitle, Self::Uploader, Self::SourceTitle,
-        Self::Tag, Self::ProviderId, Self::SourceUrl, Self::FilePath, Self::Codec,
-    ];
-
-    pub fn from_priority(priority: i64) -> Option<Self> {
-        Self::ALL.into_iter().find(|reason| *reason as i64 == priority)
-    }
-}
+use crate::types::LibrarySearchMatchReason;
 
 use LibrarySearchMatchReason::*;
 
@@ -168,4 +142,5 @@ pub fn query_match_reasons(
 }
 
 #[cfg(test)]
+#[path = "search_reason/tests.rs"]
 mod tests;

@@ -364,7 +364,32 @@ pub(crate) mod tests {
         entry.captures_iter(block).map(|found| (found[1].into(), found[2].into(), found[3].into())).collect()
     }
 
+    /// Frozen snapshot of the empty schema-v68 database a first SQLite launch created: the
+    /// `user_version`, every table in name order, its primary key, columns and rows. It was
+    /// generated once, while SQLite still built, by
+    /// `wp0354_delete_in_mt05_empty_sqlite_snapshot_equals_a_real_empty_sqlite_database`.
+    const EMPTY_SQLITE_V68: &str = include_str!("surreal_desktop_bootstrap_fixture/empty_sqlite_v68.json");
+    /// Stands for the profile-specific default video library root in the frozen snapshots.
+    pub(crate) const ROOT_PLACEHOLDER: &str = "<default_video_library_root>";
+    /// Stands for the creation time of the default video library in the frozen snapshot.
+    const CREATED_PLACEHOLDER: &str = "<created_at_ms>";
+
+    /// Compares a regenerated snapshot with the checked-in file; with
+    /// `VOXVULGI_WP0354_WRITE_FIXTURES` set it rewrites the file instead.
+    /// WP-0354: DELETE IN MT-05 together with the two tests that call it.
+    pub(crate) fn check_frozen_snapshot(name: &str, checked_in: &str, regenerated: &Value) {
+        let regenerated = format!("{}\n", serde_json::to_string_pretty(regenerated).unwrap());
+        if std::env::var_os("VOXVULGI_WP0354_WRITE_FIXTURES").is_some() {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/surreal_desktop_bootstrap_fixture").join(name);
+            std::fs::write(file, regenerated).unwrap();
+            return;
+        }
+        assert!(checked_in.replace("\r\n", "\n") == regenerated,
+            "{name} no longer equals what SQLite and the migration produce; the schema or the migration drifted");
+    }
+
     /// Creates the empty database of a first SQLite launch. Only tests may do this.
+    /// WP-0354: DELETE IN MT-05; only the two snapshot regeneration tests still call it.
     pub(crate) fn empty_sqlite_profile(directory: &Path) -> AppPaths {
         let paths = AppPaths::new(directory.to_path_buf());
         paths.ensure_dirs().unwrap();
@@ -441,39 +466,39 @@ pub(crate) mod tests {
             "973e5a5d85038ab26295e8d49943147d7bc7c31ac3dc47a5a689bffd295ce726");
     }
 
+    fn strings(list: &Value) -> Vec<String> {
+        list.as_array().unwrap().iter().map(|entry| entry.as_str().unwrap().to_string()).collect()
+    }
+
     #[test]
     fn tables_and_seed_rows_match_an_empty_sqlite_database() {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = empty_sqlite_profile(directory.path());
-        let sqlite = rusqlite::Connection::open_with_flags(
-            paths.db_dir().join("app.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        ).unwrap();
-        let version: u64 = sqlite.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, SCHEMA_VERSION);
-        let tables: Vec<String> = sqlite
-            .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap()
-            .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        let snapshot: Value = serde_json::from_str(EMPTY_SQLITE_V68).unwrap();
+        assert_eq!(snapshot["user_version"], json!(SCHEMA_VERSION));
+        let snapshot = snapshot["tables"].as_array().unwrap();
+        let tables: Vec<&str> = snapshot.iter().map(|table| table["name"].as_str().unwrap()).collect();
         assert_eq!(tables, TABLES, "SQLite schema tables differ from the native table list");
         assert!(TABLES.windows(2).all(|pair| pair[0] < pair[1]));
 
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().to_path_buf());
+        paths.ensure_dirs().unwrap();
+        let mut seed = NativeProfileSeed::for_paths(&paths).unwrap();
+        seed.now_ms = 1_764_000_000_123;
+
         // Rebuild every SQLite row the way the transfer stores it.
         let mut expected = Vec::new();
-        for table in TABLES {
-            let primary: Vec<String> = sqlite
-                .prepare("SELECT name FROM pragma_table_info(?1) WHERE pk > 0 ORDER BY pk").unwrap()
-                .query_map([table], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
-            let mut statement = sqlite
-                .prepare(&format!("SELECT rowid AS vv_sqlite_rowid, * FROM \"{table}\" ORDER BY rowid")).unwrap();
-            let columns: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
-            let mut rows = statement.query([]).unwrap();
-            while let Some(row) = rows.next().unwrap() {
+        for (table, snapshot) in TABLES.into_iter().zip(snapshot) {
+            let primary = strings(&snapshot["primary_key"]);
+            let columns = strings(&snapshot["columns"]);
+            for row in snapshot["rows"].as_array().unwrap() {
                 let mut record = Map::new();
                 let mut key = vec![Value::Null; primary.len()];
+                assert_eq!(row.as_array().unwrap().len(), columns.len(), "{table}");
                 for (index, column) in columns.iter().enumerate() {
-                    let value = match row.get::<_, rusqlite::types::Value>(index).unwrap() {
-                        rusqlite::types::Value::Null => Value::Null,
-                        rusqlite::types::Value::Integer(number) => json!(number),
-                        rusqlite::types::Value::Text(text) => json!(text),
+                    let value = match &row[index] {
+                        Value::String(text) if text == ROOT_PLACEHOLDER => json!(seed.default_video_library_root),
+                        Value::String(text) if text == CREATED_PLACEHOLDER => json!(seed.now_ms),
+                        Value::Null | Value::Number(_) | Value::String(_) => row[index].clone(),
                         other => panic!("extend the seed comparison for {table}.{column}: {other:?}"),
                     };
                     if let Some(position) = primary.iter().position(|name| name == column) {
@@ -486,13 +511,74 @@ pub(crate) mod tests {
                 expected.push((table.to_string(), record));
             }
         }
-        let created: i64 = sqlite.query_row("SELECT created_at_ms FROM video_library", [], |row| row.get(0)).unwrap();
-        let mut seed = NativeProfileSeed::for_paths(&paths).unwrap();
-        seed.now_ms = created;
         let native: Vec<_> = seed_rows(&seed).into_iter().map(|row| (row.table.to_string(), row.record)).collect();
         assert_eq!(native, expected, "native seed rows differ from an empty SQLite database");
         let stored = counts(&seed_rows(&seed));
         assert_eq!(stored.values().filter_map(Value::as_u64).sum::<u64>(), native.len() as u64);
+    }
+
+    /// WP-0354: DELETE IN MT-05 together with `rusqlite`. Regenerates the frozen snapshot from a
+    /// real empty SQLite database and requires it to equal the checked-in file, so the SQLite
+    /// schema, its first-launch rows and the snapshot cannot drift while SQLite still builds.
+    #[test]
+    fn wp0354_delete_in_mt05_empty_sqlite_snapshot_equals_a_real_empty_sqlite_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = empty_sqlite_profile(directory.path());
+        let sqlite = rusqlite::Connection::open_with_flags(
+            paths.db_dir().join("app.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).unwrap();
+        let version: u64 = sqlite.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        let names: Vec<String> = sqlite
+            .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap()
+            .query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        // The two values of an empty database that differ per profile and per launch.
+        let root = NativeProfileSeed::for_paths(&paths).unwrap().default_video_library_root;
+        let created: i64 = sqlite.query_row("SELECT created_at_ms FROM video_library", [], |row| row.get(0)).unwrap();
+        let mut tables = Vec::new();
+        for table in &names {
+            let primary: Vec<String> = sqlite
+                .prepare("SELECT name FROM pragma_table_info(?1) WHERE pk > 0 ORDER BY pk").unwrap()
+                .query_map([table], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+            let mut statement = sqlite
+                .prepare(&format!("SELECT rowid AS vv_sqlite_rowid, * FROM \"{table}\" ORDER BY rowid")).unwrap();
+            let columns: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
+            let mut rows = statement.query([]).unwrap();
+            let mut stored = Vec::new();
+            while let Some(row) = rows.next().unwrap() {
+                let mut values = Vec::new();
+                for (index, column) in columns.iter().enumerate() {
+                    let value = match row.get::<_, rusqlite::types::Value>(index).unwrap() {
+                        rusqlite::types::Value::Null => Value::Null,
+                        rusqlite::types::Value::Integer(number) => json!(number),
+                        rusqlite::types::Value::Text(text) => json!(text),
+                        other => panic!("extend the seed comparison for {table}.{column}: {other:?}"),
+                    };
+                    values.push(match (table.as_str(), column.as_str()) {
+                        ("video_library", "root_path") => {
+                            assert_eq!(value, json!(root), "the native seed resolves another default root");
+                            json!(ROOT_PLACEHOLDER)
+                        }
+                        ("video_library", "created_at_ms" | "updated_at_ms") => {
+                            assert_eq!(value, json!(created));
+                            json!(CREATED_PLACEHOLDER)
+                        }
+                        _ => {
+                            assert!(value != json!(ROOT_PLACEHOLDER) && value != json!(CREATED_PLACEHOLDER));
+                            value
+                        }
+                    });
+                }
+                stored.push(Value::Array(values));
+            }
+            tables.push(json!({"name": table, "primary_key": primary, "columns": columns, "rows": stored}));
+        }
+        check_frozen_snapshot("empty_sqlite_v68.json", EMPTY_SQLITE_V68, &json!({
+            "about": "WP-0354 frozen snapshot of the empty schema-v68 SQLite database of a first launch. \
+Generated by the test wp0354_delete_in_mt05_empty_sqlite_snapshot_equals_a_real_empty_sqlite_database; \
+not edited by hand. <default_video_library_root> and <created_at_ms> stand for the two profile-specific values.",
+            "user_version": version,
+            "tables": tables,
+        }));
     }
 
     #[test]
