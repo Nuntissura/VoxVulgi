@@ -582,11 +582,10 @@ fn read_sign_in(mut stream: TcpStream, port: u16, credentials: &Credentials) -> 
         .map_err(|_| "Could not encode the SurrealDB sign-in request")?;
     let transport_error = "Isolated SurrealDB sign-in transport failed";
     write!(stream, "POST /rpc HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", request.len())
-        .and_then(|_| stream.write_all(&request)).map_err(|e| { eprintln!("DIAG write {e:?}"); transport_error })?;
+        .and_then(|_| stream.write_all(&request)).map_err(|_| transport_error)?;
     let mut stream = BufReader::new(stream.take(16_385));
     let mut line = String::new();
-    stream.read_line(&mut line).map_err(|e| { eprintln!("DIAG status {e:?}"); transport_error })?;
-    eprintln!("DIAG statusline {line:?}");
+    stream.read_line(&mut line).map_err(|_| transport_error)?;
     match line.split_whitespace().nth(1) {
         Some("200") => {}
         Some("503") => return Ok(None),
@@ -595,8 +594,7 @@ fn read_sign_in(mut stream: TcpStream, port: u16, credentials: &Credentials) -> 
     let mut length = None;
     loop {
         line.clear();
-        if stream.read_line(&mut line).map_err(|e| { eprintln!("DIAG hdr {e:?}"); transport_error })? == 0 {
-            eprintln!("DIAG hdr eof");
+        if stream.read_line(&mut line).map_err(|_| transport_error)? == 0 {
             return Err(transport_error.into());
         }
         if line == "\r\n" {
@@ -605,18 +603,15 @@ fn read_sign_in(mut stream: TcpStream, port: u16, credentials: &Credentials) -> 
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
                 if length.is_some() {
-                    eprintln!("DIAG dup length");
                     return Err(transport_error.into());
                 }
                 length = value.trim().parse::<usize>().ok();
             }
         }
     }
-    eprintln!("DIAG length {length:?}");
     let mut body = vec![0; length.filter(|size| (1..=8_192).contains(size)).ok_or(transport_error)?];
-    eprintln!("DIAG length ok {}", body.len());
-    stream.read_exact(&mut body).map_err(|e| { eprintln!("DIAG body {e:?}"); transport_error })?;
-    let response: serde_json::Value = serde_json::from_slice(&body).map_err(|e| { eprintln!("DIAG json {e:?} {:?}", String::from_utf8_lossy(&body)); transport_error })?;
+    stream.read_exact(&mut body).map_err(|_| transport_error)?;
+    let response: serde_json::Value = serde_json::from_slice(&body).map_err(|_| transport_error)?;
     response["result"].as_str().filter(|token| {
         !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
     }).map(|token| Some(token.to_owned())).ok_or_else(|| "Isolated SurrealDB refused sign-in".into())
