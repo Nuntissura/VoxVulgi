@@ -1,0 +1,446 @@
+[
+  {
+    "tid": 450016,
+    "qpc": "28876508621751",
+    "at_utc": "2026-10-20T18:15:36.8558802Z",
+    "frames": [
+      {
+        "address": "0xfffff805750bb794",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpTraceStackWalk"
+      },
+      {
+        "address": "0xfffff80575073f55",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpLogKernelEvent"
+      },
+      {
+        "address": "0xfffff805750ee447",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwTraceKernelEvent"
+      },
+      {
+        "address": "0xfffff8057544ebd8",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpTraceFltIo"
+      },
+      {
+        "address": "0xfffff80506b6a147",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPerformPreCallbacksWorker"
+      },
+      {
+        "address": "0xfffff80506b69490",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPassThroughInternal"
+      },
+      {
+        "address": "0xfffff80506b6cab6",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPassThrough"
+      },
+      {
+        "address": "0xfffff80506b6c73f",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpDispatch"
+      },
+      {
+        "address": "0xfffff805750b3221",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopfCallDriver"
+      },
+      {
+        "address": "0xfffff805752ac6b7",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopPerfCallDriver"
+      },
+      {
+        "address": "0xfffff805750b2284",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IofCallDriver"
+      },
+      {
+        "address": "0xfffff805750b1429",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "MiIssueSynchronousFlush"
+      },
+      {
+        "address": "0xfffff805751c790d",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "MiFlushSection"
+      },
+      {
+        "address": "0xfffff805750f0786",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "MmFlushSection"
+      },
+      {
+        "address": "0xfffff805750efdc8",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "CcFlushCacheOneRange"
+      },
+      {
+        "address": "0xfffff805750d1647",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "CcFlushCachePriv"
+      },
+      {
+        "address": "0xfffff8057528efec",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "CcCoherencyFlushAndPurgeCache"
+      },
+      {
+        "address": "0xfffff8050d09a80e",
+        "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+        "name": "NtfsFlushUserStream"
+      },
+      {
+        "address": "0xfffff8050d109de5",
+        "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+        "name": "NtfsCommonFlushBuffers"
+      },
+      {
+        "address": "0xfffff8050d1099a9",
+        "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+        "name": "NtfsCommonFlushBuffersCallout"
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "KeExpandKernelStackAndCalloutInternal"
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "KeExpandKernelStackAndCalloutEx"
+      },
+      {
+        "address": "0xfffff8050d175c3c",
+        "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+        "name": "NtfsFsdFlushBuffers"
+      },
+      {
+        "address": "0xfffff805750b3221",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopfCallDriver"
+      },
+      {
+        "address": "0xfffff805752ac6b7",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopPerfCallDriver"
+      },
+      {
+        "address": "0xfffff805750b2284",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IofCallDriver"
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpLegacyProcessingAfterPreCallbacksCompleted"
+      },
+      {
+        "address": "0xfffff80506b6aef2",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltPerformSynchronousIo"
+      },
+      {
+        "address": "0xfffff80506b7b544",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltFlushBuffers2"
+      },
+      {
+        "address": "0xfffff80506bd6ddf",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltFlushBuffers"
+      },
+      {
+        "address": "0xfffff8050cdf3b84",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0xfffff8050ce0eb6a",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0xfffff8050ce0ff3c",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0xfffff80506b69b51",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPerformPreCallbacksWorker"
+      },
+      {
+        "address": "0xfffff80506b69490",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPassThroughInternal"
+      },
+      {
+        "address": "0xfffff80506b6cab6",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPassThrough"
+      },
+      {
+        "address": "0xfffff80506b6c73f",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpDispatch"
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IofCallDriver"
+      },
+      {
+        "address": "0xfffff805750b1fc6",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopCallDriverReference"
+      },
+      {
+        "address": "0xfffff805751abb3c",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "NtSetInformationFile"
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "KiSystemServiceCopyEnd"
+      },
+      {
+        "address": "0x7ffdac6812a4",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffda9e74132",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffda9e73f4b",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ff793c188bd",
+        "module": "desktop.exe",
+        "name": "std::sys::fs::windows::unlink"
+      },
+      {
+        "address": "0x7ff793c16632",
+        "module": "desktop.exe",
+        "name": "std::sys::fs::remove_file"
+      },
+      {
+        "address": "0x7ff7931621e7",
+        "module": "desktop.exe",
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE"
+      },
+      {
+        "address": "0x7ff793158ec3",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E"
+      },
+      {
+        "address": "0x7ff793183293",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E"
+      },
+      {
+        "address": "0x7ff792edcff1",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243"
+      },
+      {
+        "address": "0x7ff79356e451",
+        "module": "desktop.exe",
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E"
+      },
+      {
+        "address": "0x7ff7931c75d1",
+        "module": "desktop.exe",
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E"
+      },
+      {
+        "address": "0x7ff793c1f01d",
+        "module": "desktop.exe",
+        "name": "std::sys::thread::windows::impl$0::new::thread_start"
+      },
+      {
+        "address": "0x7ffdaadecd87",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffdac5ccaec",
+        "module": null,
+        "name": null
+      }
+    ]
+  },
+  {
+    "tid": 450016,
+    "qpc": "28876510863035",
+    "at_utc": "2026-10-20T18:15:37.0799098Z",
+    "frames": [
+      {
+        "address": "0xfffff805750bb794",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpTraceStackWalk"
+      },
+      {
+        "address": "0xfffff80575073f55",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpLogKernelEvent"
+      },
+      {
+        "address": "0xfffff805750ee447",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwTraceKernelEvent"
+      },
+      {
+        "address": "0xfffff8057544ebd8",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "EtwpTraceFltIo"
+      },
+      {
+        "address": "0xfffff80506b6a147",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPerformPreCallbacksWorker"
+      },
+      {
+        "address": "0xfffff80506b69490",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpPassThroughInternal"
+      },
+      {
+        "address": "0xfffff80506bc9112",
+        "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+        "name": "FltpCreate"
+      },
+      {
+        "address": "0xfffff805750b3221",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopfCallDriver"
+      },
+      {
+        "address": "0xfffff805752ac6b7",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopPerfCallDriver"
+      },
+      {
+        "address": "0xfffff805750b2284",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IofCallDriver"
+      },
+      {
+        "address": "0xfffff805756bbb8f",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopParseDevice"
+      },
+      {
+        "address": "0xfffff805756b9245",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "ObpLookupObjectName"
+      },
+      {
+        "address": "0xfffff805756b71e4",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "ObOpenObjectByNameEx"
+      },
+      {
+        "address": "0xfffff805756c7e8e",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "IopCreateFile"
+      },
+      {
+        "address": "0xfffff805756c79a9",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "NtCreateFile"
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+        "name": "KiSystemServiceCopyEnd"
+      },
+      {
+        "address": "0x7ffdac681864",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffda9dc6217",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffda9dc7887",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ff793c18182",
+        "module": "desktop.exe",
+        "name": "std::sys::fs::windows::File::open_native"
+      },
+      {
+        "address": "0x7ff793c18909",
+        "module": "desktop.exe",
+        "name": "std::sys::fs::windows::unlink"
+      },
+      {
+        "address": "0x7ff793c16632",
+        "module": "desktop.exe",
+        "name": "std::sys::fs::remove_file"
+      },
+      {
+        "address": "0x7ff7931621e7",
+        "module": "desktop.exe",
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE"
+      },
+      {
+        "address": "0x7ff793158ec3",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E"
+      },
+      {
+        "address": "0x7ff793183293",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E"
+      },
+      {
+        "address": "0x7ff792edcff1",
+        "module": "desktop.exe",
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243"
+      },
+      {
+        "address": "0x7ff79356e451",
+        "module": "desktop.exe",
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E"
+      },
+      {
+        "address": "0x7ff7931c75d1",
+        "module": "desktop.exe",
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E"
+      },
+      {
+        "address": "0x7ff793c1f01d",
+        "module": "desktop.exe",
+        "name": "std::sys::thread::windows::impl$0::new::thread_start"
+      },
+      {
+        "address": "0x7ffdaadecd87",
+        "module": null,
+        "name": null
+      },
+      {
+        "address": "0x7ffdac5ccaec",
+        "module": null,
+        "name": null
+      }
+    ]
+  }
+]

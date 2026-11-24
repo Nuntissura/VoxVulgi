@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 export type DownloadDirStatus = {
+  host_download_dir: string;
   current_dir: string;
   default_dir: string;
   exists: boolean;

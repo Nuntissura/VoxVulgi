@@ -1,0 +1,13 @@
+{
+  "source": "https://brand.youtube/youtube-logo/",
+  "archive": {
+    "url": "https://www.gstatic.com/marketing-cms/52/7d/637fef5a4788a97747e6feabc4aa/youtube-logo.zip",
+    "sha256": "d4b6177de68158c8153d524da9d79045a9551bc8dc10cfc0244f754b13a02b7d"
+  },
+  "member": "YouTube_Logo/Digital/01 Full Color/yt_logo_fullcolor_almostblack_digital.png",
+  "hash": "9d9674fdc18083dad15563ef34773ec5337db21aa4ce75c45977a894784d728f",
+  "dimensions": {
+    "width": 1705,
+    "height": 573
+  }
+}

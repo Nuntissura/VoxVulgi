@@ -40,6 +40,7 @@ test("quiet viewport commands document ownership, bounds units and explicit muta
   assert.ok(inspect.input_schema.required.includes("expected_pid"));
   assert.equal(resize.read_only, false);
   assert.ok(resize.input_schema.required.includes("operation_id"));
+  assert.equal(resize.input_schema.properties.width.minimum, 480);
   assert.equal(resize.input_schema.properties.width.maximum, 2560);
   assert.equal(resize.input_schema.properties.height.maximum, 1920);
   assert.match(resize.description, /not guaranteed CSS pixels/);

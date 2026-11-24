@@ -1,9 +1,31 @@
 import { DownloadActivity } from "../components/DownloadActivity";
+import { ArchiverLaneTabs } from "../components/archiver/ArchiverLaneTabs";
+import { SubscriptionEntry } from "../components/archiver/SubscriptionEntry";
+import { SubscriptionTools } from "../components/archiver/SubscriptionTools";
+import { SubscriptionBrowser } from "../components/archiver/SubscriptionBrowser";
+import { SubscriptionStatusScreen } from "../components/archiver/SubscriptionStatusScreen";
+import youtubeLogo from "../assets/youtube-logo.png";
+import { MediaLibraryResultStatus, MediaLibraryTools } from "../components/archiver/MediaLibraryTools";
+import { VirtualCollection } from "../components/VirtualCollection";
+import { useCollectionColumns } from "../lib/useCollectionColumns";
+import { usePagedRows } from "../lib/usePagedRows";
+import { createLibraryCollection, libraryCollectionReader, type LibraryGroupingItem } from "../lib/libraryCollection";
+import { ImageSubscriptions } from "../components/archiver/ImageSubscriptions";
+import { SubscriptionMedia } from "../components/archiver/SubscriptionMedia";
+import { MediaDestination } from "../components/archiver/MediaDestination";
+import { SubscriptionIndexStatus } from "../components/archiver/SubscriptionIndexStatus";
+import { SinglesBatchResults } from "../components/archiver/SinglesBatchResults";
+import { FileDeletionResults, type LibraryFileDeleteReceipt } from "../components/archiver/FileDeletionResults";
+import { ThumbnailPreview } from "../components/archiver/ThumbnailPreview";
+import { mediaLibraryMatchLabel, MediaLibraryRow } from "../components/archiver/MediaLibraryRow";
+import { MediaLibraryInspector } from "../components/archiver/MediaLibraryInspector";
+import { MediaLibraryItemActivity } from "../components/archiver/MediaLibraryItemActivity";
+import { isLibraryAvailability, MediaLibrarySavedViews, type LibraryAvailability, type MediaLibraryView } from "../components/archiver/MediaLibrarySavedViews";
+import type { LibraryItem } from "../components/archiver/libraryTypes";
 import {
   type CSSProperties,
   type Dispatch,
   type SetStateAction,
-  type UIEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -12,6 +34,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyPathToClipboard, openPathBestEffort, revealPath } from "../lib/pathOpener";
 import { safeLocalStorageGet, safeLocalStorageSet } from "../lib/persist";
 import { diagnosticsTrace } from "../lib/diagnosticsTrace";
@@ -33,35 +56,14 @@ import { youtubeGateText, type YoutubeGateSnapshot } from "../lib/youtubeGateTex
 import { shouldOfferSelectedDownloadStart, selectedDownloadStartMessage } from "../lib/selectedDownloadStart";
 import { usePollingLoop } from "../lib/activity";
 import { isProjectionRequestCurrent } from "../lib/projectionFreshness";
+import { loadSubscriptionSummaryProjection, retainUnchangedProjection } from "../lib/subscriptionMediaProjection";
+import { reconcileSinglesBatchResults, unfinishedSinglesBatchResults, type SinglesBatchInputResult } from "../lib/singlesBatchResults";
 import {
   titleProvenanceLabel,
-  type CanonicalLibraryTitleProjection,
   type CanonicalTitleProjection,
 } from "../lib/providerMetadata";
 
-type LibraryItem = CanonicalLibraryTitleProjection & {
-  id: string;
-  created_at_ms: number;
-  source_type: string;
-  source_uri: string;
-  media_path: string;
-  duration_ms: number | null;
-  width: number | null;
-  height: number | null;
-  container: string | null;
-  video_codec: string | null;
-  audio_codec: string | null;
-  thumbnail_path: string | null;
-  file_status: "available" | "delete_pending" | "operator_deleted";
-  file_status_changed_at_ms: number | null;
-  file_status_change_source: string | null;
-  file_delete_method: string | null;
-  file_redownload_authorized_job_id: string | null;
-  lineage_service?: string | null;
-  lineage_origin_kind?: string | null;
-  lineage_work_track?: string | null;
-  canonical_service?: string | null;
-};
+
 
 type DownloadLineageBackfillState = {
   complete: boolean;
@@ -76,6 +78,8 @@ type EnqueuedJobReceipt = {
   id: string;
   track?: string | null;
 };
+
+type SinglesEnqueuedJob = EnqueuedJobReceipt & { attempt_no: number; params_json: string };
 
 function summarizeEnqueuedTracks(jobs: EnqueuedJobReceipt[]): string {
   const counts = new Map<string, number>();
@@ -96,10 +100,7 @@ type YoutubeSingleHistoryPage = {
   backfill: DownloadLineageBackfillState;
 };
 
-type LibraryItemsPage = {
-  filtered_total: number;
-  items: LibraryItem[];
-};
+
 
 type LiveSingleJob = CanonicalTitleProjection & {
   id: string;
@@ -126,7 +127,7 @@ type JobsTrackActivityPage = {
 type DownloadPreflightRow = {
   input_index: number;
   url: string;
-  status: "ready" | "active" | "present" | "missing" | "operator_deleted" | "storage_unreachable" | "storage_slow" | "invalid" | "duplicate_input";
+  status: "ready" | "active" | "present" | "missing" | "operator_deleted" | "playlist_excluded" | "storage_unreachable" | "storage_slow" | "invalid" | "duplicate_input";
   service: string | null;
   media_id: string | null;
   library_item_id: string | null;
@@ -152,22 +153,7 @@ function liveSingleSourceUrl(job: LiveSingleJob): string {
   }
 }
 
-// WP: per-subscription video list for the Video Archiver subscription detail pane.
-// Shape returned by the read-only `youtube_subscription_videos` engine command.
-type SubscriptionPendingVideo = { title: string; url: string };
-type SubscriptionVideosResult = {
-  downloaded: LibraryItem[];
-  deleted: LibraryItem[];
-  pending: SubscriptionPendingVideo[];
-};
 
-type LibraryFileDeleteReceipt = {
-  mode: "trash" | "permanent";
-  requested: number;
-  deleted: number;
-  already_deleted: number;
-  failed: number;
-};
 
 type ManualDeletedRedownloadReceipt = {
   requested: number;
@@ -176,9 +162,6 @@ type ManualDeletedRedownloadReceipt = {
   batch_id: string;
 };
 
-const SUBSCRIPTION_VIDEO_RENDER_STEP = 24;
-const SUBSCRIPTION_LIST_RENDER_STEP = 50;
-const thumbnailDataUrlCache = new Map<string, string>();
 const DEFAULT_BROWSER_COOKIE_SOURCE = "firefox";
 const browserCookieSourceOptions = [
   { value: "", label: "Choose browser" },
@@ -190,83 +173,6 @@ const browserCookieSourceOptions = [
 
 function isOperatorDeletedItem(item: LibraryItem): boolean {
   return item.file_status === "operator_deleted" || item.file_status === "delete_pending";
-}
-
-function ThumbnailPreview({
-  itemId,
-  path,
-  fit = "cover",
-  width = 84,
-  height = 48,
-}: {
-  itemId: string;
-  path: string | null;
-  fit?: "cover" | "contain";
-  width?: number;
-  height?: number;
-}) {
-  const cacheKey = `${itemId}|${path ?? ""}`;
-  const [src, setSrc] = useState<string>(() => thumbnailDataUrlCache.get(cacheKey) ?? "");
-  const [loading, setLoading] = useState(() => !thumbnailDataUrlCache.has(cacheKey));
-
-  useEffect(() => {
-    let alive = true;
-    const cached = thumbnailDataUrlCache.get(cacheKey);
-    if (cached) {
-      setSrc(cached);
-      setLoading(false);
-      return () => {
-        alive = false;
-      };
-    }
-
-    setSrc("");
-    setLoading(true);
-    invoke<string | null>("library_thumbnail_data_url", { itemId })
-      .then((next) => {
-        if (!alive) return;
-        const normalized = (next ?? "").trim();
-        if (normalized) {
-          thumbnailDataUrlCache.set(cacheKey, normalized);
-          setSrc(normalized);
-        } else {
-          setSrc("");
-        }
-      })
-      .catch(() => {
-        if (!alive) return;
-        setSrc("");
-      })
-      .finally(() => {
-        if (!alive) return;
-        setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, [cacheKey, itemId]);
-
-  if (src) {
-    return (
-      <img
-        alt="thumb"
-        src={src}
-        loading="lazy"
-        style={{ width, height, objectFit: fit, borderRadius: 8, background: "#dbe4f2" }}
-      />
-    );
-  }
-  if (loading) {
-    return (
-      <div
-        aria-hidden="true"
-        style={{ width, height, borderRadius: 8, background: "#dbe4f2" }}
-      />
-    );
-  }
-
-  return <>-</>;
 }
 
 function formatDuration(ms: number | null): string {
@@ -299,7 +205,7 @@ type LibraryContainerMeta = {
   groupLabel: string;
 };
 
-function inferProviderLabel(item: LibraryItem): string {
+function inferProviderLabel(item: LibraryGroupingItem): string {
   if (item.canonical_service === "youtube") return "YouTube";
   if (item.canonical_service === "instagram") return "Instagram";
   if (item.canonical_service === "pinterest") return "Pinterest";
@@ -564,13 +470,6 @@ function compactFailureLabel(label: string): string {
   }
 }
 
-// WP-0320: the classified label/requirement never shows the operator the raw
-// engine error. Truncate it for inline display; the full text stays in `title`.
-function truncateErrorText(text: string, limit = 240): string {
-  const raw = text.trim();
-  return raw.length > limit ? `${raw.slice(0, limit)}…` : raw;
-}
-
 // WP: single source of truth for "which attention bucket a failing subscription falls in".
 // A subscription needs attention when it has consecutive failures. The bucket label matches
 // the aggregate status-strip breakdown so clicking a category filters to exactly those subs.
@@ -629,27 +528,6 @@ function subscriptionAttentionChip(sub: {
   return state;
 }
 
-// WP: inline styling for the clickable "need attention" filter controls in the status strip.
-// App.css is owned by another agent this run, so the active/inactive chip styling lives inline.
-// WP-0322: red only for things the operator must act on; calm slate for what the app handles.
-function attentionFilterButtonStyle(active: boolean, primary: boolean, tone: "you" | "app" = "you"): CSSProperties {
-  const strong = tone === "you" ? "#b91c1c" : "#475569";
-  const soft = tone === "you" ? "#fca5a5" : "#cbd5e1";
-  const tint = tone === "you" ? "#fef2f2" : "#f1f5f9";
-  return {
-    cursor: "pointer",
-    borderRadius: 999,
-    border: `1px solid ${active ? strong : soft}`,
-    background: active ? strong : primary ? tint : "#ffffff",
-    color: active ? "#ffffff" : strong,
-    fontSize: primary ? 13 : 11,
-    fontWeight: 600,
-    lineHeight: 1.4,
-    padding: primary ? "1px 10px" : "1px 8px",
-    whiteSpace: "nowrap",
-  };
-}
-
 // WP-0322: a failing subscription says who acts instead of a generic "Needs attention".
 function whoActsPillPresentation(whoActs: "you" | "app" | null | undefined): { label: string; pillStyle: CSSProperties } {
   return whoActs === "app"
@@ -673,7 +551,7 @@ function relativeContainerParts(mediaPath: string, downloadRoot: string): string
   return sourceParent.split(/[\\/]+/).filter(Boolean);
 }
 
-function deriveLibraryContainerMeta(item: LibraryItem, downloadRoot: string): LibraryContainerMeta {
+function deriveLibraryContainerMeta(item: LibraryGroupingItem, downloadRoot: string): LibraryContainerMeta {
   const sourceUri = (item.source_uri ?? "").trim().toLowerCase();
   const relativeParts = relativeContainerParts(item.media_path, downloadRoot);
   const lowerParts = relativeParts.map((part) => part.toLowerCase());
@@ -731,7 +609,23 @@ type LibraryPageProps = {
   mode?: LibraryPageMode;
   visible?: boolean;
   onOpenOptions?: () => void;
+  onOpenLocalization?: (itemId: string) => void;
 };
+
+function publicMediaSourceUrl(source: string): URL | undefined {
+  try {
+    const url = new URL(source);
+    if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) return url;
+  } catch { return undefined; }
+}
+
+function mediaLibraryDateBoundary(value: string, nextDay = false): number | null {
+  if (!value) return null;
+  const date = new Date(`${value}T00:00:00`);
+  if (!Number.isFinite(date.getTime())) return null;
+  if (nextDay) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
 
 export type LibraryPageMode =
   | "all"
@@ -804,6 +698,7 @@ type YoutubeSubscriptionStatusChangeReceipt = {
 // WP-0261: live per-subscription activity (from the youtube_subscriptions_activity command).
 type SubscriptionActivityRow = {
   subscription_id: string;
+  refresh_job_id: string | null;
   phase: "checking" | "downloading" | "idle";
   queued: number;
   running: number;
@@ -846,6 +741,10 @@ type YoutubeSubscriptionOutputPreview = {
   exists: boolean;
   uses_output_override: boolean;
 };
+
+type YoutubeSubscriptionSubscribeResult =
+  | { disposition: "created"; subscription: YoutubeSubscriptionRow }
+  | { disposition: "already_known"; subscription: YoutubeSubscriptionRow };
 
 type YoutubeSubscriptionGroupRow = {
   id: string;
@@ -1039,16 +938,18 @@ const DEFAULT_PRESET_YT_DLP_FRAGMENT_RETRIES = 3;
 const DEFAULT_PRESET_YT_DLP_SLEEP_INTERVAL = 0;
 const DEFAULT_PRESET_YT_DLP_SLEEP_REQUESTS = 0;
 
-export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: LibraryPageProps) {
+export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpenLocalization }: LibraryPageProps) {
   const maxBatchUrls = 1500;
   const maxInstagramBatchUrls = 1500;
   const maxImageBatchUrls = 1500;
   const libraryPageSize = 200;
+  const galleryColumns = useCollectionColumns(290);
+  const instagramColumns = useCollectionColumns(240);
+  const shellRequestRevision = useRef(0);
+  const [pendingShellItems, setPendingShellItems] = useState<Set<string>>(new Set());
   const singleActivityPageSize = 100;
   const libraryViewportHeight = "min(72vh, 960px)";
-  const libraryLoadMoreThresholdPx = 240;
   const ACTIVE_REFRESH_IDS_DEFER_MS = 5_000;
-  const ARCHIVE_STATS_DEFER_MS = 15_000;
   const minSubscriptionRefreshIntervalMinutes = 5;
   const maxSubscriptionRefreshIntervalMinutes = 10080;
   const showVideoIngest = mode === "all" || mode === "video_ingest";
@@ -1058,7 +959,9 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const showMediaLibrary = mode === "all" || mode === "media_library";
   const showImportControls = showMediaLibrary;
   const refreshEpochRef = useRef(0);
-  const projectionGenerationRef = useRef({ archive: 0, activity: 0, download: 0, active: 0, loadMore: 0, preflight: 0, youtubeSingleActivity: 0, youtubeSingleBackfill: 0 });
+  const projectionGenerationRef = useRef({ summary: 0, archive: 0, activity: 0, download: 0, active: 0, loadMore: 0, preflight: 0, youtubeSingleActivity: 0, youtubeSingleBackfill: 0 });
+  const recurringViewRef = useRef(false);
+  const subscriptionSummaryFlight = useRef<Promise<void> | null>(null);
   const title =
     mode === "video_ingest"
       ? "Video Archiver"
@@ -1072,9 +975,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
             ? "Media Library"
             : "Library";
   const [items, setItems] = useState<LibraryItem[]>([]);
-  const [itemsOffset, setItemsOffset] = useState(0);
-  const [itemsHasMore, setItemsHasMore] = useState(true);
-  const [itemsLoadingMore, setItemsLoadingMore] = useState(false);
+  const [selectingAllMatches, setSelectingAllMatches] = useState(false);
+  const [libraryResultsLoading, setLibraryResultsLoading] = useState(showMediaLibrary || showInstagramArchive || showTiktokArchive);
   const [mediaLibraryFilteredTotal, setMediaLibraryFilteredTotal] = useState(0);
   const [youtubeSingleHistoryPage, setYoutubeSingleHistoryPage] =
     useState<YoutubeSingleHistoryPage | null>(null);
@@ -1084,8 +986,9 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     useState<string | null>(null);
   const [youtubeSingleActivityPage, setYoutubeSingleActivityPage] =
     useState<JobsTrackActivityPage | null>(null);
-  const [youtubeSingleActivityOffset, setYoutubeSingleActivityOffset] = useState(0);
+  const youtubeSingleActivityOffset = 0;
   const previousYoutubeSingleActiveTotal = useRef<number | null>(null);
+  const youtubeSingleHistoryRefreshPending = useRef(false);
   const [, setYoutubeLineageBackfillBusy] = useState(false);
   const [youtubeLineageBackfillError, setYoutubeLineageBackfillError] = useState<string | null>(null);
   const [youtubeLineageReadFailures, setYoutubeLineageReadFailures] = useState(0);
@@ -1108,16 +1011,23 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const [videoLibraryRoot, setVideoLibraryRoot] = useState("");
   const [videoLibraryTransferTargetId, setVideoLibraryTransferTargetId] = useState("");
   const [subscriptions, setSubscriptions] = useState<YoutubeSubscriptionRow[]>([]);
+  const subscriptionBrowserDetailsRef = useRef<HTMLDivElement>(null);
   // WP-0321: a failed list read (database busy at startup) must never render as "0
   // subscriptions"; keep the last good list, say so, and retry a few times.
   const [subscriptionsListState, setSubscriptionsListState] = useState<"loading" | "ready" | "failed">("loading");
+  const [subscriptionSummaryError, setSubscriptionSummaryError] = useState<string | null>(null);
+  const [subscriptionSummaryReady, setSubscriptionSummaryReady] = useState(false);
   const subscriptionsListRetries = useRef(0);
   // Points at the latest `refresh` so the retry timer never calls a stale closure.
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const [instagramSubscriptions, setInstagramSubscriptions] = useState<InstagramSubscriptionRow[]>(
     [],
   );
+  const [instagramSubscriptionsListState, setInstagramSubscriptionsListState] = useState<"loading" | "ready" | "failed">("loading");
   const [tiktokSubscriptions, setTiktokSubscriptions] = useState<TiktokSubscriptionRow[]>([]);
+  const [tiktokSubscriptionsListState, setTiktokSubscriptionsListState] = useState<"loading" | "ready" | "failed">("loading");
+  const youtubeSubscriptionsKnown = subscriptionsListState === "ready" || subscriptions.length > 0;
+  const instagramSubscriptionsKnown = instagramSubscriptionsListState === "ready" || instagramSubscriptions.length > 0;
   const [subscriptionGroups, setSubscriptionGroups] = useState<YoutubeSubscriptionGroupRow[]>([]);
   const [archiveStats, setArchiveStats] = useState<Record<string, number>>({});
   // WP-0261: live "what's being processed" per subscription (keyed by subscription_id).
@@ -1162,7 +1072,17 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     return "auto";
   });
   const [urlBatchText, setUrlBatchText] = useState("");
+  const [batchStage, setBatchStage] = useState<string | null>(null);
+  const [batchResults, setBatchResults] = useState<{ id: number; rows: SinglesBatchInputResult[] } | null>(null);
+  const batchResultId = useRef(0);
+  const batchSubmitting = useRef(false);
   const [downloadPreflightRows, setDownloadPreflightRows] = useState<DownloadPreflightRow[]>([]);
+  const [downloadPreflightExpanded, setDownloadPreflightExpanded] = useState(false);
+  const [downloadPreflightPage, setDownloadPreflightPage] = useState(0);
+  const downloadPreflightPageSize = 25;
+  const lastDownloadPreflightPage = Math.max(0, Math.ceil(downloadPreflightRows.length / downloadPreflightPageSize) - 1);
+  const visibleDownloadPreflightPage = Math.min(downloadPreflightPage, lastDownloadPreflightPage);
+  const downloadPreflightOffset = visibleDownloadPreflightPage * downloadPreflightPageSize;
   const [replacementUrlByIdentity, setReplacementUrlByIdentity] = useState<Record<string, string>>({});
   const [urlBatchOutputDir, setUrlBatchOutputDir] = useState(() => {
     return safeLocalStorageGet("voxvulgi.v1.library.url_batch_output_dir") ?? "";
@@ -1257,7 +1177,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       }
       return 180;
     });
-  const [instagramSubscriptionMaxItems, setInstagramSubscriptionMaxItems] = useState(30);
+  const [instagramSubscriptionMaxItems, setInstagramSubscriptionMaxItems] = useState(0);
   const [instagramSubscriptionIncludePosts, setInstagramSubscriptionIncludePosts] = useState(true);
   const [instagramSubscriptionIncludeReels, setInstagramSubscriptionIncludeReels] = useState(true);
   const [instagramSubscriptionIncludeStories, setInstagramSubscriptionIncludeStories] = useState(false);
@@ -1275,7 +1195,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const [tiktokSubscriptionBrowserCookieSource, setTiktokSubscriptionBrowserCookieSource] = useState(DEFAULT_BROWSER_COOKIE_SOURCE);
   const [tiktokSubscriptionActive, setTiktokSubscriptionActive] = useState(true);
   const [tiktokSubscriptionRefreshMinutes, setTiktokSubscriptionRefreshMinutes] = useState(180);
-  const [tiktokSubscriptionMaxItems, setTiktokSubscriptionMaxItems] = useState(30);
+  const [tiktokSubscriptionMaxItems, setTiktokSubscriptionMaxItems] = useState(0);
   const [imageBatchUrlsText, setImageBatchUrlsText] = useState("");
   const [imageBatchMaxPages, setImageBatchMaxPages] = useState(() => {
     const raw = safeLocalStorageGet("voxvulgi.v1.library.image_batch_max_pages");
@@ -1358,6 +1278,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const [mediaLibrarySearch, setMediaLibrarySearch] = useState(() => {
     return safeLocalStorageGet("voxvulgi.v1.library.media_search") ?? "";
   });
+  const [imageArchiverLane, setImageArchiverLane] = useState<"single" | "subscriptions">(() => safeLocalStorageGet("voxvulgi.v1.library.image_archiver_lane") === "subscriptions" ? "subscriptions" : "single");
+  useEffect(() => { safeLocalStorageSet("voxvulgi.v1.library.image_archiver_lane", imageArchiverLane); }, [imageArchiverLane]);
   const [pinterestBatchText, setPinterestBatchText] = useState(() => {
     return safeLocalStorageGet("voxvulgi.v1.library.pinterest_batch_text") ?? "";
   });
@@ -1380,7 +1302,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   });
   const [mediaLibraryGroupMode, setMediaLibraryGroupMode] = useState<"flat" | "container">(() => {
     const raw = safeLocalStorageGet("voxvulgi.v1.library.media_group_mode");
-    return raw === "flat" ? raw : "container";
+    return raw === "container" ? raw : "flat";
   });
   const [mediaLibraryViewMode, setMediaLibraryViewMode] = useState<"list" | "cards">(() => {
     const raw = safeLocalStorageGet("voxvulgi.v1.library.media_view_mode");
@@ -1413,9 +1335,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const [mediaLibrarySelectedIds, setMediaLibrarySelectedIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [subscriptionVideoSelectedIds, setSubscriptionVideoSelectedIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [mediaLibraryInspected, setMediaLibraryInspected] = useState<{
+    item: LibraryItem; provider: string; mediaKind: string;
+  } | null>(null);
+  const [showMediaLibrarySelectionTools, setShowMediaLibrarySelectionTools] = useState(false);
+  const [fileActionReceipts, setFileActionReceipts] = useState<LibraryFileDeleteReceipt[]>([]);
   const [libraryFileDeleteMode, setLibraryFileDeleteMode] = useState<"trash" | "permanent">(
     "trash",
   );
@@ -1437,6 +1361,72 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     if (raw === "mixed" || raw === "bottom") return raw;
     return "top";
   });
+  const [mediaLibraryAvailability, setMediaLibraryAvailability] = useState<LibraryAvailability>("all");
+  const [mediaLibrarySubscriptionId, setMediaLibrarySubscriptionId] = useState("");
+  const [mediaLibraryDateFrom, setMediaLibraryDateFrom] = useState("");
+  const [mediaLibraryDateThrough, setMediaLibraryDateThrough] = useState("");
+  const [mediaLibrarySubscriptionChoices, setMediaLibrarySubscriptionChoices] = useState<{ id: string; title: string }[]>([]);
+  const [mediaLibrarySubscriptionStatus, setMediaLibrarySubscriptionStatus] = useState<"loading" | "ready" | "partial">("loading");
+  useEffect(() => {
+    if (!showMediaLibrary || !visible) return;
+    let current = true;
+    const providers = [
+      ["youtube_subscriptions_list", "YouTube"],
+      ["instagram_subscriptions_list", "Instagram"],
+      ["tiktok_subscriptions_list", "TikTok"],
+    ] as const;
+    setMediaLibrarySubscriptionStatus("loading");
+    void Promise.allSettled(providers.map(async ([command, provider]) => {
+      const rows = await invoke<{ id: string; title: string }[]>(command);
+      return rows.map((row) => ({ id: row.id, title: `${row.title || row.id} · ${provider}` }));
+    })).then((groups) => {
+      if (!current) return;
+      const choices = groups.flatMap((group) => group.status === "fulfilled" ? group.value : []);
+      setMediaLibrarySubscriptionChoices(choices.sort((a, b) => a.title.localeCompare(b.title)));
+      setMediaLibrarySubscriptionStatus(groups.every((group) => group.status === "fulfilled") ? "ready" : "partial");
+    });
+    return () => { current = false; };
+  }, [showMediaLibrary, visible]);
+  const currentMediaLibraryView: MediaLibraryView = {
+    search: mediaLibrarySearch, type: mediaLibraryTypeFilter, source: mediaLibrarySourceFilter,
+    fileStatus: mediaLibraryFileStatus, group: mediaLibraryGroupMode, layout: mediaLibraryViewMode,
+    sort: mediaLibrarySortBy, direction: mediaLibrarySortDirection, singles: mediaLibrarySinglesPlacement,
+    singleVideoOnly: mediaLibrarySingleVideoOnly,
+    availability: mediaLibraryAvailability, subscriptionId: mediaLibrarySubscriptionId,
+    dateFrom: mediaLibraryDateFrom, dateThrough: mediaLibraryDateThrough,
+  };
+  useEffect(() => {
+    setMediaLibraryInspected(null);
+    setMediaLibrarySelectedIds(new Set());
+  }, [mediaLibrarySearch, mediaLibrarySourceFilter, mediaLibraryFileStatus, mediaLibraryTypeFilter,
+    mediaLibraryAvailability, mediaLibrarySubscriptionId, mediaLibraryDateFrom, mediaLibraryDateThrough, mediaLibrarySingleVideoOnly]);
+  function applyMediaLibraryView(view: MediaLibraryView) {
+    setMediaLibrarySearch(view.search);
+    setMediaLibraryTypeFilter(view.type);
+    setMediaLibrarySourceFilter(view.source);
+    setMediaLibraryFileStatus(view.fileStatus);
+    setMediaLibraryGroupMode(view.group);
+    setMediaLibraryViewMode(view.layout);
+    setMediaLibrarySortBy(view.sort);
+    setMediaLibrarySortDirection(view.direction);
+    setMediaLibrarySinglesPlacement(view.singles);
+    setMediaLibrarySingleVideoOnly(view.singleVideoOnly);
+    setMediaLibraryAvailability(view.availability);
+    setMediaLibrarySubscriptionId(view.subscriptionId);
+    setMediaLibraryDateFrom(view.dateFrom);
+    setMediaLibraryDateThrough(view.dateThrough);
+    setMediaLibrarySelectedIds(new Set());
+    setMediaLibraryInspected(null);
+  }
+  function closeMediaLibraryInspector() {
+    const id = mediaLibraryInspected?.item.id;
+    setMediaLibraryInspected(null);
+    if (!id) return;
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLButtonElement>(`[data-agent-action-id="${CSS.escape(`library.item.inspect.${id}`)}"]`);
+      row?.focus({ preventScroll: true });
+    });
+  }
   const { status: downloadDir } = useSharedDownloadDirStatus();
   const parsedUrlCount = useMemo(
     () =>
@@ -1556,50 +1546,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     const raw = safeLocalStorageGet("voxvulgi.v1.library.hide_processing_list");
     return raw === null ? true : raw === "1";
   });
-  // Per-subscription video list for the detail pane: pending (still to download) + downloaded.
-  const [subscriptionVideos, setSubscriptionVideos] = useState<SubscriptionVideosResult>({
-    downloaded: [],
-    deleted: [],
-    pending: [],
-  });
-  const [pendingVideoRenderLimit, setPendingVideoRenderLimit] = useState(
-    SUBSCRIPTION_VIDEO_RENDER_STEP,
-  );
-  const [downloadedVideoRenderLimit, setDownloadedVideoRenderLimit] = useState(
-    SUBSCRIPTION_VIDEO_RENDER_STEP,
-  );
-  const [deletedVideoRenderLimit, setDeletedVideoRenderLimit] = useState(
-    SUBSCRIPTION_VIDEO_RENDER_STEP,
-  );
-  const [subscriptionVideosLoading, setSubscriptionVideosLoading] = useState(false);
-  const loadSelectedSubscriptionVideos = useCallback(async () => {
-    const subId = selectedSubscription?.id ?? null;
-    setPendingVideoRenderLimit(SUBSCRIPTION_VIDEO_RENDER_STEP);
-    setDownloadedVideoRenderLimit(SUBSCRIPTION_VIDEO_RENDER_STEP);
-    setDeletedVideoRenderLimit(SUBSCRIPTION_VIDEO_RENDER_STEP);
-    setSubscriptionVideoSelectedIds(new Set());
-    if (!subId) {
-      setSubscriptionVideos({ downloaded: [], deleted: [], pending: [] });
-      setSubscriptionVideosLoading(false);
-      return;
-    }
-    setSubscriptionVideosLoading(true);
-    const result = await invoke<SubscriptionVideosResult>("youtube_subscription_videos", {
-      subscriptionId: subId,
-      limit: 500,
-    }).catch(
-      () => ({ downloaded: [], deleted: [], pending: [] }) as SubscriptionVideosResult,
-    );
-    setSubscriptionVideos({
-      downloaded: Array.isArray(result?.downloaded) ? result.downloaded : [],
-      deleted: Array.isArray(result?.deleted) ? result.deleted : [],
-      pending: Array.isArray(result?.pending) ? result.pending : [],
-    });
-    setSubscriptionVideosLoading(false);
-  }, [selectedSubscription?.id]);
-  useEffect(() => {
-    void loadSelectedSubscriptionVideos();
-  }, [loadSelectedSubscriptionVideos]);
+  const [subscriptionMediaRevision, setSubscriptionMediaRevision] = useState(0);
   const subscriptionOverview = useMemo(() => {
     let updating = 0;
     let errored = 0;
@@ -1649,16 +1596,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       return bucket === attentionFilter;
     });
   }, [attentionFilter, visibleSubscriptions]);
-  const [subscriptionListRenderLimit, setSubscriptionListRenderLimit] = useState(
-    SUBSCRIPTION_LIST_RENDER_STEP,
-  );
-  useEffect(() => {
-    setSubscriptionListRenderLimit(SUBSCRIPTION_LIST_RENDER_STEP);
-  }, [attentionFilter, subscriptionGroupFilterId]);
-  const renderedSubscriptions = useMemo(
-    () => displayedSubscriptions.slice(0, subscriptionListRenderLimit),
-    [displayedSubscriptions, subscriptionListRenderLimit],
-  );
+  const renderedSubscriptions = displayedSubscriptions;
   const activeInstagramSubscriptionCount = useMemo(
     () => instagramSubscriptions.filter((sub) => sub.active).length,
     [instagramSubscriptions],
@@ -1734,139 +1672,93 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     () => items.filter(isCanonicalYoutubeSingleVideoItem),
     [items],
   );
-  const mediaLibraryRows = useMemo(
-    () =>
-      filteredMediaItems
-        .filter((item) =>
-          mediaLibraryTypeFilter === "favorites" ? mediaFavorites.has(item.id) : true,
-        )
-        .map((item) => ({
-          item,
-          mediaKind: inferMediaKind(item),
-          containerMeta: deriveLibraryContainerMeta(item, effectiveDownloadRoot),
-        })),
-    [effectiveDownloadRoot, filteredMediaItems, mediaFavorites, mediaLibraryTypeFilter],
-  );
-  const mediaLibrarySelectedItems = useMemo(
-    () => items.filter((item) => mediaLibrarySelectedIds.has(item.id)),
-    [items, mediaLibrarySelectedIds],
-  );
-  const mediaLibrarySelectedAvailableIds = useMemo(
-    () =>
-      mediaLibrarySelectedItems
-        .filter(
-          (item) =>
-            !isOperatorDeletedItem(item) &&
-            inferMediaKind(item) === "video" &&
-            inferProviderLabel(item).toLowerCase().includes("youtube"),
-        )
-        .map((item) => item.id),
-    [mediaLibrarySelectedItems],
-  );
-  const mediaLibrarySelectedDeletedIds = useMemo(
-    () => mediaLibrarySelectedItems.filter(isOperatorDeletedItem).map((item) => item.id),
-    [mediaLibrarySelectedItems],
-  );
-  const subscriptionSelectedItems = useMemo(
-    () =>
-      [...subscriptionVideos.downloaded, ...subscriptionVideos.deleted].filter((item) =>
-        subscriptionVideoSelectedIds.has(item.id),
-      ),
-    [subscriptionVideoSelectedIds, subscriptionVideos.deleted, subscriptionVideos.downloaded],
-  );
-  const subscriptionSelectedAvailableIds = useMemo(
-    () =>
-      subscriptionSelectedItems
-        .filter((item) => !isOperatorDeletedItem(item))
-        .map((item) => item.id),
-    [subscriptionSelectedItems],
-  );
-  const subscriptionSelectedDeletedIds = useMemo(
-    () => subscriptionSelectedItems.filter(isOperatorDeletedItem).map((item) => item.id),
-    [subscriptionSelectedItems],
-  );
-  const groupedMediaItems = useMemo(() => {
-    if (mediaLibraryGroupMode === "flat") {
-      return [
-        {
-          key: "all_media",
-          label: "All loaded media",
-          items: mediaLibraryRows,
-        },
-      ];
-    }
-    const groups = new Map<
-      string,
-      {
-        label: string;
-        items: typeof mediaLibraryRows;
-      }
-    >();
-    for (const row of mediaLibraryRows) {
-      const existing = groups.get(row.containerMeta.groupKey);
-      if (existing) {
-        existing.items.push(row);
-      } else {
-        groups.set(row.containerMeta.groupKey, {
-          label: row.containerMeta.groupLabel,
-          items: [row],
-        });
-      }
-    }
-    const sortedGroups = Array.from(groups.entries())
-      .sort((a, b) => a[1].label.localeCompare(b[1].label))
-      .map(([key, value]) => ({
-        key,
-        label: value.label,
-        items: value.items,
-      }));
-    if (mediaLibrarySinglesPlacement === "mixed") {
-      return sortedGroups;
-    }
-    const singleGroups = sortedGroups.filter((group) => group.key.startsWith("single_file:"));
-    const containerGroups = sortedGroups.filter((group) => !group.key.startsWith("single_file:"));
-    return mediaLibrarySinglesPlacement === "top"
-      ? [...singleGroups, ...containerGroups]
-      : [...containerGroups, ...singleGroups];
-  }, [mediaLibraryGroupMode, mediaLibraryRows, mediaLibrarySinglesPlacement]);
+  const mediaLibrarySelectedAvailableIds = useMemo(() => Array.from(mediaLibrarySelectedIds), [mediaLibrarySelectedIds]);
+  const [restorableSelection, setRestorableSelection] = useState<{ selection: Set<string>; ids: string[] } | null>(null);
+  const mediaLibrarySelectedDeletedIds = restorableSelection?.selection === mediaLibrarySelectedIds ? restorableSelection.ids : [];
+  useEffect(() => {
+    if (!mediaLibrarySelectedIds.size) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void invoke<{ item_ids: string[] }>("library_selection_snapshot", { fileStatus: "operator_deleted", source: "youtube", favoriteItemIds: Array.from(mediaLibrarySelectedIds) }).then((snapshot) => {
+        if (current) setRestorableSelection({ selection: mediaLibrarySelectedIds, ids: snapshot.item_ids });
+      }).catch((error: unknown) => { if (current) setError(`Could not check the selected deleted videos: ${String(error)}`); });
+    }, 100);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [mediaLibrarySelectedIds]);
   const recentInstagramItems = useMemo(
     () => items.filter((item) => isInstagramLibraryItem(item)).slice(0, 10),
     [items],
   );
-  const instagramGalleryItems = useMemo(() => {
-    const selectedSub = instagramGalleryProfileFilter
-      ? instagramSubscriptions.find((sub) => sub.id === instagramGalleryProfileFilter)
-      : null;
-    const profileNeedles = selectedSub
-      ? [
-          selectedSub.title?.toLowerCase().trim(),
-          selectedSub.source_url?.toLowerCase().trim(),
-          selectedSub.folder_map?.toLowerCase().trim(),
-        ].filter(Boolean) as string[]
-      : [];
-
-    return items.filter((item) => {
-      if (!isInstagramLibraryItem(item)) return false;
-      if (instagramGalleryFavoritesOnly && !mediaFavorites.has(item.id)) return false;
-      if (profileNeedles.length > 0) {
-        const title = (item.title || "").toLowerCase();
-        const uri = (item.source_uri || "").toLowerCase();
-        const path = (item.media_path || "").toLowerCase();
-        const matchesProfile = profileNeedles.some(
-          (needle) => needle && (title.includes(needle) || uri.includes(needle) || path.includes(needle)),
-        );
-        if (!matchesProfile) return false;
+  const usesCanonicalLibrary = showMediaLibrary || showInstagramArchive || showTiktokArchive;
+  const canonicalRawQuery = (mode === "instagram_archive" ? instagramGallerySearch : mediaLibrarySearch).trim();
+  const [settledCanonicalQuery, setSettledCanonicalQuery] = useState(canonicalRawQuery);
+  const canonicalSearchPending = usesCanonicalLibrary && canonicalRawQuery !== settledCanonicalQuery;
+  useEffect(() => {
+    if (canonicalRawQuery === settledCanonicalQuery) return;
+    const timer = window.setTimeout(() => setSettledCanonicalQuery(canonicalRawQuery), 250);
+    return () => window.clearTimeout(timer);
+  }, [canonicalRawQuery, settledCanonicalQuery]);
+  const canonicalLibraryPredicates = useMemo(() => ({
+    fileStatus: showMediaLibrary || showTiktokArchive ? mediaLibraryFileStatus : "available",
+    query: settledCanonicalQuery || null,
+    mediaType: (showMediaLibrary || showTiktokArchive) && mediaLibraryTypeFilter !== "favorites" ? mediaLibraryTypeFilter : "all",
+    source: mode === "instagram_archive" ? "instagram" : mode === "tiktok_archive" ? "tiktok" : mediaLibrarySourceFilter,
+    singleVideoOnly: showMediaLibrary && mediaLibrarySingleVideoOnly,
+    sortBy: mediaLibrarySortBy,
+    direction: mediaLibrarySortDirection,
+    favoriteItemIds: ((showMediaLibrary || showTiktokArchive) && mediaLibraryTypeFilter === "favorites") || (mode === "instagram_archive" && instagramGalleryFavoritesOnly) ? Array.from(mediaFavorites) : null,
+    sourceSubscriptionId: mode === "instagram_archive" ? instagramGalleryProfileFilter || null : showMediaLibrary ? mediaLibrarySubscriptionId || null : null,
+    ...(showMediaLibrary ? {
+      availability: mediaLibraryAvailability === "all" ? null : mediaLibraryAvailability,
+      dateFromMs: mediaLibraryDateBoundary(mediaLibraryDateFrom),
+      dateUntilMs: mediaLibraryDateBoundary(mediaLibraryDateThrough, true),
+    } : {}),
+  }), [showMediaLibrary, showTiktokArchive, mode, mediaLibraryFileStatus, settledCanonicalQuery,
+    mediaLibraryTypeFilter, mediaLibrarySourceFilter, mediaLibrarySingleVideoOnly,
+    mediaLibrarySortBy, mediaLibrarySortDirection, instagramGalleryFavoritesOnly,
+    mediaFavorites, instagramGalleryProfileFilter, mediaLibrarySubscriptionId, mediaLibraryAvailability, mediaLibraryDateFrom, mediaLibraryDateThrough]);
+  const singlesVisible = visible && showVideoIngest && videoArchiverTab === "youtube_single";
+  const collectionPredicates = useMemo(() => usesCanonicalLibrary ? canonicalLibraryPredicates : {
+    fileStatus: "available", query: youtubeSingleHistoryAppliedSearch || null, source: "youtube", singleVideoOnly: true,
+    lineageWorkTrack: "youtube_single", lineageCreatedAtSort: true, direction: youtubeSingleHistoryDirection,
+  }, [usesCanonicalLibrary, canonicalLibraryPredicates, youtubeSingleHistoryAppliedSearch, youtubeSingleHistoryDirection]);
+  const groupingEnabled = (showMediaLibrary || showTiktokArchive) && mediaLibraryGroupMode !== "flat";
+  const collectionKey = JSON.stringify([collectionPredicates, groupingEnabled, mediaLibrarySinglesPlacement, effectiveDownloadRoot]);
+  const collection = useMemo(() => {
+    const groupHeaders = new Map<string, { label: string; count: number }>();
+    const reader = createLibraryCollection(libraryCollectionReader(collectionPredicates, groupingEnabled, showMediaLibrary), groupingEnabled ? (snapshot) => {
+      const descriptors = new Map(snapshot.grouping_items.map((item) => [item.id, item]));
+      const groups = new Map<string, { label: string; ids: string[] }>();
+      for (const id of snapshot.item_ids) {
+        const item = descriptors.get(id);
+        if (!item) throw new Error("Library grouping changed. Reload the collection.");
+        const meta = deriveLibraryContainerMeta(item, effectiveDownloadRoot);
+        const group = groups.get(meta.groupKey) ?? { label: meta.groupLabel, ids: [] };
+        group.ids.push(id); groups.set(meta.groupKey, group);
       }
-      if (instagramGallerySearch.trim()) {
-        const q = instagramGallerySearch.trim().toLowerCase();
-        const matchesTitle = item.title?.toLowerCase().includes(q);
-        const matchesUri = item.source_uri?.toLowerCase().includes(q);
-        const matchesPath = item.media_path?.toLowerCase().includes(q);
-        if (!matchesTitle && !matchesUri && !matchesPath) return false;
-      }
-      return true;
-    });
-  }, [items, instagramGalleryFavoritesOnly, mediaFavorites, instagramGalleryProfileFilter, instagramSubscriptions, instagramGallerySearch]);
+      const sorted = [...groups].sort(([aKey, a], [bKey, b]) => {
+        if (mediaLibrarySinglesPlacement !== "mixed") {
+          const difference = Number(aKey.startsWith("single_file:")) - Number(bKey.startsWith("single_file:"));
+          if (difference) return mediaLibrarySinglesPlacement === "top" ? -difference : difference;
+        }
+        return a.label.localeCompare(b.label);
+      });
+      groupHeaders.clear();
+      for (const [, group] of sorted) groupHeaders.set(group.ids[0], { label: group.label, count: group.ids.length });
+      return sorted.flatMap(([, group]) => group.ids);
+    } : undefined);
+    return { ...reader, groupHeaders };
+  }, [collectionKey]);
+  const collectionRows = usePagedRows<LibraryItem>({ queryKey: collectionKey, enabled: visible && (usesCanonicalLibrary || singlesVisible) && !canonicalSearchPending, pageSize: libraryPageSize, loadPage: collection.loadPage, retainPreviousOnQueryChange: showMediaLibrary });
+  const collectionRef = useRef(collection);
+  collectionRef.current = collection;
+  const refreshCollection = useCallback(() => { collectionRef.current.invalidate(); collectionRows.refresh({ preserveRange: true }); }, [collectionRows.refresh]);
+  useEffect(() => { setItems(collectionRows.loadedItems); setMediaLibraryFilteredTotal(collectionRows.total); }, [collectionRows.loadedItems, collectionRows.total]);
+  const canonicalResultsPending = libraryResultsLoading || canonicalSearchPending || collectionRows.loading;
+  const singleActivityRows = usePagedRows<LiveSingleJob>({ queryKey: "youtube-single-active", enabled: singlesVisible && !busy, pageSize: singleActivityPageSize, loadPage: async (offset, limit) => {
+    const page = await invoke<JobsTrackActivityPage>("jobs_track_activity", { track: "youtube_single", offset, limit });
+    return { items: page.jobs, total: page.active_total };
+  } });
   const youtubeSingleActivityQueryKey = [
     visible,
     showVideoIngest,
@@ -1880,6 +1772,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const youtubeSingleActivityQueryKeyRef = useRef(youtubeSingleActivityQueryKey);
   youtubeSingleActivityQueryKeyRef.current = youtubeSingleActivityQueryKey;
   const libraryLoadMoreQueryKey = JSON.stringify([
+    canonicalLibraryPredicates,
+    canonicalRawQuery,
     visible,
     showVideoIngest,
     showMediaLibrary,
@@ -1910,21 +1804,41 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   const youtubeSingleBackfillQueryKeyRef = useRef(youtubeSingleBackfillQueryKey);
   youtubeSingleBackfillQueryKeyRef.current = youtubeSingleBackfillQueryKey;
 
-  const refreshArchiveStats = useCallback(async () => {
-    if (!showVideoIngest || videoArchiverTab !== "youtube_recurring") { projectionGenerationRef.current.archive += 1; return; }
-    const generation = ++projectionGenerationRef.current.archive;
-    const requestId = `archive-${generation}-${Date.now()}`;
-    const nextArchiveStats = await invoke<Record<string, number>>(
-      "youtube_subscriptions_archive_stats",
-      { requestId, spanId: requestId },
-    ).catch(() => null);
-    void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "youtube_archive_stats" });
-    if (generation !== projectionGenerationRef.current.archive) return;
-    if (nextArchiveStats === null) { markSubscriptionProjectionFailure("archive"); return; }
-    setArchiveStats(nextArchiveStats);
-    setSubscriptionProjectionState((current) => ({ ...current, archive: "ready" }));
-    requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "youtube_archive_stats" }));
-  }, [markSubscriptionProjectionFailure, showVideoIngest, videoArchiverTab]);
+  recurringViewRef.current = visible && showVideoIngest && videoArchiverTab === "youtube_recurring";
+  const refreshSubscriptionSummary = useCallback(async () => {
+    if (!recurringViewRef.current) return;
+    if (subscriptionSummaryFlight.current) return subscriptionSummaryFlight.current;
+    const flight = (async () => {
+    const generation = ++projectionGenerationRef.current.summary;
+    const current = () => ({ generation: projectionGenerationRef.current.summary, queryKey: recurringViewRef.current ? "recurring" : "hidden" });
+    const result = await loadSubscriptionSummaryProjection(
+      { generation, queryKey: "recurring" }, current,
+      async () => {
+        const [rows, archive] = await Promise.all([
+          invoke<YoutubeSubscriptionRow[]>("youtube_subscriptions_list"),
+          invoke<Record<string, number>>("youtube_subscriptions_archive_stats"),
+        ]);
+        return { rows, archive };
+      },
+    );
+    if (result.kind === "stale") return;
+    if (result.kind === "failed") {
+      setSubscriptionSummaryError(result.message);
+      markSubscriptionProjectionFailure("archive");
+      return;
+    }
+    setSubscriptions((previous) => retainUnchangedProjection(previous, result.value.rows));
+    setArchiveStats((previous) => retainUnchangedProjection(previous, result.value.archive));
+    setSubscriptionsListState("ready");
+    setSubscriptionSummaryError(null);
+    setSubscriptionSummaryReady(true);
+    setSubscriptionProjectionState((state) => state.archive === "ready" ? state : ({ ...state, archive: "ready" }));
+    })();
+    subscriptionSummaryFlight.current = flight;
+    try { await flight; } finally {
+      if (subscriptionSummaryFlight.current === flight) subscriptionSummaryFlight.current = null;
+    }
+  }, [markSubscriptionProjectionFailure]);
 
   const refreshSubscriptionActivity = useCallback(async () => {
     if (!showVideoIngest || videoArchiverTab !== "youtube_recurring") { projectionGenerationRef.current.activity += 1; return; }
@@ -1936,8 +1850,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     if (rows === null) { markSubscriptionProjectionFailure("activity"); return; }
     const map: Record<string, SubscriptionActivityRow> = {};
     for (const row of rows) map[row.subscription_id] = row;
-    setSubActivity(map);
-    setSubscriptionProjectionState((current) => ({ ...current, activity: "ready" }));
+    setSubActivity((previous) => retainUnchangedProjection(previous, map));
+    setSubscriptionProjectionState((current) => current.activity === "ready" ? current : ({ ...current, activity: "ready" }));
   }, [markSubscriptionProjectionFailure, showVideoIngest, videoArchiverTab]);
 
   // WP: poll the dedicated read-only download-activity command. Guarded with .catch(() => []) so an
@@ -1963,8 +1877,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         queued: Number(row.queued) || 0,
       };
     }
-    setSubDownloadActivity(map);
-    setSubscriptionProjectionState((current) => ({ ...current, download: "ready" }));
+    setSubDownloadActivity((previous) => retainUnchangedProjection(previous, map));
+    setSubscriptionProjectionState((current) => current.download === "ready" ? current : ({ ...current, download: "ready" }));
     requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "subscription_download_activity" }));
   }, [markSubscriptionProjectionFailure, showVideoIngest, videoArchiverTab]);
 
@@ -1976,11 +1890,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     ).catch(() => null);
     if (generation !== projectionGenerationRef.current.active) return;
     if (nextActiveRefreshIds === null) { markSubscriptionProjectionFailure("active"); return; }
-    setActiveRefreshSubIds(new Set(nextActiveRefreshIds));
-    setSubscriptionProjectionState((current) => ({ ...current, active: "ready" }));
+    setActiveRefreshSubIds((previous) => previous.size === nextActiveRefreshIds.length && nextActiveRefreshIds.every((id) => previous.has(id)) ? previous : new Set(nextActiveRefreshIds));
+    setSubscriptionProjectionState((current) => current.active === "ready" ? current : ({ ...current, active: "ready" }));
   }, [markSubscriptionProjectionFailure, showVideoIngest, videoArchiverTab]);
 
-  const refreshYoutubeSingleActivity = useCallback(async () => {
+  const refreshYoutubeSingleActivity = useCallback(async (signal?: AbortSignal) => {
     if (!visible || !showVideoIngest || videoArchiverTab !== "youtube_single") {
       projectionGenerationRef.current.youtubeSingleActivity += 1;
       return;
@@ -2002,15 +1916,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       offset: youtubeSingleActivityOffset,
     });
     if (
+      signal?.aborted ||
       generation !== projectionGenerationRef.current.youtubeSingleActivity ||
       queryKey !== youtubeSingleActivityQueryKeyRef.current
     ) return;
-    if (page.active_total > 0 && page.offset >= page.active_total && youtubeSingleActivityOffset > 0) {
-      setYoutubeSingleActivityOffset(
-        Math.max(0, Math.floor((page.active_total - 1) / singleActivityPageSize) * singleActivityPageSize),
-      );
-      return;
-    }
+    singleActivityRows.refresh({ preserveRange: true });
     setYoutubeSingleActivityPage((current) => {
       if (
         current &&
@@ -2020,7 +1930,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         current.jobs.length === page.jobs.length &&
         current.jobs.every((job, index) => {
           const next = page.jobs[index];
-          return next && job.id === next.id && job.status === next.status && job.progress === next.progress;
+          return next && job.id === next.id && job.status === next.status && job.progress === next.progress &&
+            job.target_title === next.target_title && job.started_at_ms === next.started_at_ms;
         })
       ) {
         return current;
@@ -2031,8 +1942,9 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     const previousTotal = previousYoutubeSingleActiveTotal.current;
     previousYoutubeSingleActiveTotal.current = page.active_total;
     if (previousTotal != null && page.active_total < previousTotal) {
-      // A member crossed a terminal boundary. Refresh completed history once for that transition,
-      // not on every progress tick.
+      youtubeSingleHistoryRefreshPending.current = true;
+    }
+    if (youtubeSingleHistoryRefreshPending.current) {
       const history = await invoke<YoutubeSingleHistoryPage>("library_youtube_single_history", {
         limit: libraryPageSize,
         offset: 0,
@@ -2040,13 +1952,13 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         direction: youtubeSingleHistoryDirection,
       });
       if (
+        signal?.aborted ||
         generation !== projectionGenerationRef.current.youtubeSingleActivity ||
         queryKey !== youtubeSingleActivityQueryKeyRef.current
       ) return;
+      youtubeSingleHistoryRefreshPending.current = false;
       setYoutubeSingleHistoryPage(history);
-      setItems(history.items);
-      setItemsOffset(history.items.length);
-      setItemsHasMore(history.items.length < history.filtered_total);
+      refreshCollection();
     }
   }, [
     libraryPageSize,
@@ -2063,11 +1975,15 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
 
   const refresh = useCallback(async () => {
     const refreshEpoch = ++refreshEpochRef.current;
+    if (canonicalSearchPending) return;
+    const queryKey = libraryLoadMoreQueryKeyRef.current;
+    if (usesCanonicalLibrary) setLibraryResultsLoading(true);
+    try {
+    const summaryGeneration = ++projectionGenerationRef.current.summary;
     const requestId = `library-${refreshEpoch}-${Date.now()}`;
     void diagnosticsTrace("frontend_request_started", { request_id: requestId, span_id: requestId, pane: "library" });
     setError(null);
     const wantsYoutubeSingleHistory = showVideoIngest && videoArchiverTab === "youtube_single";
-    const wantsItems = showMediaLibrary || showInstagramArchive || showTiktokArchive || wantsYoutubeSingleHistory;
     const wantsVideo = showVideoIngest;
     const wantsSubscriptions = wantsVideo && videoArchiverTab === "youtube_recurring";
     const wantsInstagram = showInstagramArchive;
@@ -2090,27 +2006,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
             query: youtubeSingleHistoryAppliedSearch || null,
             direction: youtubeSingleHistoryDirection,
           })
-        : showMediaLibrary
-        ? invoke<LibraryItemsPage>("library_query", {
-            limit: libraryPageSize,
-            offset: 0,
-            fileStatus: mediaLibraryFileStatus,
-            query: mediaLibrarySearch || null,
-            mediaType: mediaLibraryTypeFilter,
-            source: mediaLibrarySourceFilter,
-            singleVideoOnly: mediaLibrarySingleVideoOnly,
-            sortBy: mediaLibrarySortBy,
-            direction: mediaLibrarySortDirection,
-            requestId,
-            spanId: requestId,
-          })
-        : wantsItems
-        ? invoke<LibraryItem[]>("library_list", {
-            limit: wantsInstagram ? 160 : libraryPageSize,
-            offset: 0,
-            fileStatus: "available",
-          })
-        : Promise.resolve([] as LibraryItem[]),
+        : Promise.resolve(null),
       wantsBatchRules
         ? invoke<BatchOnImportRules>("config_batch_on_import_get").catch(() => null)
         : Promise.resolve(null),
@@ -2127,46 +2023,33 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         ? invoke<VideoLibraryRow[]>("video_libraries_list").catch(() => null)
         : Promise.resolve(null),
       wantsInstagram
-        ? invoke<InstagramSubscriptionRow[]>("instagram_subscriptions_list").catch(() => null)
+        ? invoke<InstagramSubscriptionRow[]>("instagram_subscriptions_list").then((rows) => {
+          if (refreshEpoch === refreshEpochRef.current) { setInstagramSubscriptions(rows); setInstagramSubscriptionsListState("ready"); }
+          return rows;
+        }).catch(() => { if (refreshEpoch === refreshEpochRef.current) setInstagramSubscriptionsListState("failed"); return null; })
         : Promise.resolve(null),
       wantsTiktok
-        ? invoke<TiktokSubscriptionRow[]>("tiktok_subscriptions_list").catch(() => null)
+        ? invoke<TiktokSubscriptionRow[]>("tiktok_subscriptions_list").then((rows) => {
+          if (refreshEpoch === refreshEpochRef.current) { setTiktokSubscriptions(rows); setTiktokSubscriptionsListState("ready"); }
+          return rows;
+        }).catch(() => { if (refreshEpoch === refreshEpochRef.current) setTiktokSubscriptionsListState("failed"); return null; })
         : Promise.resolve(null),
     ]);
     void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "library" });
-    if (refreshEpoch !== refreshEpochRef.current) { void diagnosticsTrace("frontend_request_stale", { request_id: requestId, span_id: requestId, pane: "library" }, "warn"); return; }
+    if (refreshEpoch !== refreshEpochRef.current || queryKey !== libraryLoadMoreQueryKeyRef.current) { void diagnosticsTrace("frontend_request_stale", { request_id: requestId, span_id: requestId, pane: "library" }, "warn"); return; }
     const wantsYoutubeHistoryView =
       wantsYoutubeSingleHistory && !showMediaLibrary && !showInstagramArchive;
     const nextYoutubeHistoryPage = wantsYoutubeHistoryView
       ? (nextItemsResult as YoutubeSingleHistoryPage)
       : null;
-    const nextMediaLibraryPage = showMediaLibrary
-      ? (nextItemsResult as LibraryItemsPage)
-      : null;
-    const nextItems = nextYoutubeHistoryPage
-      ? nextYoutubeHistoryPage.items
-      : nextMediaLibraryPage
-        ? nextMediaLibraryPage.items
-        : (nextItemsResult as LibraryItem[]);
-    setItems(nextItems);
-    setItemsOffset(nextItems.length);
     setYoutubeSingleHistoryPage(nextYoutubeHistoryPage);
-    setMediaLibraryFilteredTotal(nextMediaLibraryPage?.filtered_total ?? 0);
-    // WP-0253 Item 2b: the YouTube-history view is now paged like Media Library.
-    setItemsHasMore(
-      wantsYoutubeHistoryView
-        ? nextItems.length < (nextYoutubeHistoryPage?.filtered_total ?? 0)
-        : nextMediaLibraryPage
-          ? nextItems.length < nextMediaLibraryPage.filtered_total
-          : false,
-    );
-    setItemsLoadingMore(false);
+    refreshCollection();
     if (nextRules) setBatchRules(nextRules);
-    if (nextSubscriptions) {
+    if (nextSubscriptions && summaryGeneration === projectionGenerationRef.current.summary) {
       setSubscriptions(nextSubscriptions);
       setSubscriptionsListState("ready");
       subscriptionsListRetries.current = 0;
-    } else if (wantsSubscriptions) {
+    } else if (wantsSubscriptions && summaryGeneration === projectionGenerationRef.current.summary) {
       markSubscriptionProjectionFailure("activity");
       setSubscriptionsListState("failed");
       if (subscriptionsListRetries.current < 5) {
@@ -2192,10 +2075,15 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         .then((paused) => setRecurringStopped(paused))
         .catch(() => {});
     }
+    } finally {
+      if (refreshEpoch === refreshEpochRef.current) setLibraryResultsLoading(false);
+    }
   }, [
+    usesCanonicalLibrary,
+    canonicalSearchPending,
+    canonicalLibraryPredicates,
     libraryPageSize,
     mediaLibraryFileStatus,
-    mediaLibrarySearch,
     mediaLibrarySingleVideoOnly,
     mediaLibrarySortBy,
     mediaLibrarySortDirection,
@@ -2214,120 +2102,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   useEffect(() => {
     refreshRef.current = refresh;
   }, [refresh]);
-
-  const loadMoreItems = useCallback(async () => {
-    if (itemsLoadingMore || !itemsHasMore) return;
-    const generation = ++projectionGenerationRef.current.loadMore;
-    const queryKey = libraryLoadMoreQueryKey;
-    const isSuperseded = () => !isProjectionRequestCurrent(
-      { generation, queryKey },
-      {
-        generation: projectionGenerationRef.current.loadMore,
-        queryKey: libraryLoadMoreQueryKeyRef.current,
-      },
-    );
-    const requestId = `library-more-${generation}-${Date.now()}`;
-    const requestStarted = performance.now();
-    void diagnosticsTrace("frontend_request_started", { request_id: requestId, span_id: requestId, pane: "library_load_more" });
-    setItemsLoadingMore(true);
-    setError(null);
-    try {
-      // WP-0268: single history pages come from the canonical lineage query; Media Library
-      // retains its regular bounded list. Neither materializes the whole library.
-      const isYoutubeHistoryView =
-        showVideoIngest &&
-        videoArchiverTab === "youtube_single" &&
-        !showMediaLibrary &&
-        !showInstagramArchive;
-      let nextItems: LibraryItem[];
-      let canonicalTotal: number | null = null;
-      if (isYoutubeHistoryView) {
-        const page = await invoke<YoutubeSingleHistoryPage>("library_youtube_single_history", {
-          limit: libraryPageSize,
-          offset: itemsOffset,
-          query: youtubeSingleHistoryAppliedSearch || null,
-          direction: youtubeSingleHistoryDirection,
-        });
-        if (isSuperseded()) return;
-        nextItems = page.items;
-        canonicalTotal = page.filtered_total;
-        setYoutubeSingleHistoryPage(page);
-      } else if (showMediaLibrary) {
-        const page = await invoke<LibraryItemsPage>("library_query", {
-          limit: libraryPageSize,
-          offset: itemsOffset,
-          fileStatus: mediaLibraryFileStatus,
-          query: mediaLibrarySearch || null,
-          mediaType: mediaLibraryTypeFilter,
-          source: mediaLibrarySourceFilter,
-          singleVideoOnly: mediaLibrarySingleVideoOnly,
-          sortBy: mediaLibrarySortBy,
-          direction: mediaLibrarySortDirection,
-          requestId,
-          spanId: requestId,
-        });
-        if (isSuperseded()) return;
-        nextItems = page.items;
-        canonicalTotal = page.filtered_total;
-        setMediaLibraryFilteredTotal(page.filtered_total);
-      } else {
-        nextItems = await invoke<LibraryItem[]>("library_list", {
-          limit: libraryPageSize,
-          offset: itemsOffset,
-          fileStatus: showMediaLibrary ? mediaLibraryFileStatus : "available",
-        });
-      }
-      void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "library_load_more", elapsed_ms: Math.round(performance.now() - requestStarted) });
-      if (isSuperseded()) {
-        void diagnosticsTrace("frontend_request_stale", { request_id: requestId, span_id: requestId, pane: "library_load_more" }, "warn");
-        return;
-      }
-      setItems((prev) => [...prev, ...nextItems]);
-      setItemsOffset((prev) => prev + nextItems.length);
-      setItemsHasMore(
-        canonicalTotal == null
-          ? nextItems.length >= libraryPageSize
-          : itemsOffset + nextItems.length < canonicalTotal,
-      );
-      requestAnimationFrame(() => {
-        if (!isSuperseded()) void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "library_load_more", elapsed_ms: Math.round(performance.now() - requestStarted) });
-      });
-    } catch (e) {
-      if (!isSuperseded()) setError(String(e));
-    } finally {
-      if (!isSuperseded()) setItemsLoadingMore(false);
-    }
-  }, [
-    itemsHasMore,
-    itemsLoadingMore,
-    itemsOffset,
-    libraryLoadMoreQueryKey,
-    libraryPageSize,
-    mediaLibraryFileStatus,
-    mediaLibrarySearch,
-    mediaLibrarySingleVideoOnly,
-    mediaLibrarySortBy,
-    mediaLibrarySortDirection,
-    mediaLibrarySourceFilter,
-    mediaLibraryTypeFilter,
-    showVideoIngest,
-    videoArchiverTab,
-    showMediaLibrary,
-    showInstagramArchive,
-    youtubeSingleHistoryAppliedSearch,
-    youtubeSingleHistoryDirection,
-  ]);
-
-  const handleItemsScroll = useCallback(
-    (event: UIEvent<HTMLDivElement>) => {
-      const target = event.currentTarget;
-      const remaining = target.scrollHeight - (target.scrollTop + target.clientHeight);
-      if (remaining <= libraryLoadMoreThresholdPx && itemsHasMore && !itemsLoadingMore) {
-        void loadMoreItems();
-      }
-    },
-    [itemsHasMore, itemsLoadingMore, libraryLoadMoreThresholdPx, loadMoreItems],
-  );
 
   const chooseInstagramOutputDir = useCallback(async () => {
     setError(null);
@@ -2641,6 +2415,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     projectionGenerationRef.current.preflight += 1;
     projectionGenerationRef.current.youtubeSingleActivity += 1;
     if (!visible) { refreshEpochRef.current += 1; return; }
+    if (usesCanonicalLibrary) setLibraryResultsLoading(true);
     const timer = window.setTimeout(() => {
       refresh().catch((e) => setError(String(e)));
       void refreshSharedDownloadDirStatus();
@@ -2649,7 +2424,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       window.clearTimeout(timer);
       refreshEpochRef.current += 1;
     };
-  }, [refresh, showMediaLibrary, showVideoIngest, videoArchiverTab, visible]);
+  }, [refresh, usesCanonicalLibrary, showMediaLibrary, showVideoIngest, videoArchiverTab, visible]);
 
   const refreshYoutubeGate = useCallback(async () => {
     try {
@@ -2699,35 +2474,42 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   });
 
   usePollingLoop(
-    async () => {
-      await refreshYoutubeSingleActivity();
-    },
+    refreshYoutubeSingleActivity,
     {
-      enabled: visible && showVideoIngest && videoArchiverTab === "youtube_single",
+      enabled: visible && showVideoIngest && videoArchiverTab === "youtube_single" && !busy,
       intervalMs: 5_000,
     },
   );
 
   usePollingLoop(
-    async () => {
-      if (!downloadPreflightRows.length) return;
+    async (signal) => {
+      const pending = downloadPreflightRows.filter((row) => row.status === "storage_slow" || row.status === "storage_unreachable");
+      if (!pending.length) return;
       const generation = ++projectionGenerationRef.current.preflight;
       const requestId = `preflight-${generation}-${Date.now()}`;
       const rows = await invoke<DownloadPreflightRow[]>("library_download_preflight", {
-        urls: downloadPreflightRows.map((row) => row.url),
+        urls: pending.map((row) => row.url),
         requestId,
         spanId: requestId,
       });
-      if (generation !== projectionGenerationRef.current.preflight) return;
-      setDownloadPreflightRows(rows.filter((row) => row.status !== "ready"));
+      if (signal.aborted || generation !== projectionGenerationRef.current.preflight) return;
+      const updates = new Map(rows.flatMap((row) => {
+        const original = pending[row.input_index];
+        return original ? [[original.input_index, { ...row, input_index: original.input_index }] as const] : [];
+      }));
+      setDownloadPreflightRows((current) => current
+        .map((row) => updates.get(row.input_index) ?? row)
+        .filter((row) => row.status !== "ready"));
     },
     {
       enabled:
         visible &&
         showVideoIngest &&
         videoArchiverTab === "youtube_single" &&
-        downloadPreflightRows.length > 0,
+        !busy &&
+        downloadPreflightRows.some((row) => row.status === "storage_slow" || row.status === "storage_unreachable"),
       intervalMs: 10_000,
+      immediate: false,
     },
   );
 
@@ -2772,43 +2554,80 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     });
   }
 
+  async function selectAllMatchingMedia() {
+    if (selectingAllMatches || canonicalSearchPending || libraryResultsLoading) return;
+    const queryKey = libraryLoadMoreQueryKey;
+    setSelectingAllMatches(true);
+    setError(null);
+    try {
+      const itemIds = await collection.selectAll();
+      if (queryKey !== libraryLoadMoreQueryKeyRef.current) return;
+      setMediaLibrarySelectedIds(new Set(itemIds));
+      setNotice(`Selected all ${itemIds.length} matching items.`);
+    } catch (e) {
+      if (queryKey === libraryLoadMoreQueryKeyRef.current) setError(`Could not select matching media: ${String(e)}`);
+    } finally {
+      setSelectingAllMatches(false);
+    }
+  }
+
   async function deleteSelectedVideoFiles(
     itemIds: string[],
     surface: "subscription" | "media_library",
   ) {
-    if (!itemIds.length) return;
+    if (!itemIds.length) return false;
     const permanent = libraryFileDeleteMode === "permanent";
+    const sharedFileWarning = surface === "subscription"
+      ? " This removes the saved file across VoxVulgi, including from any other playlist that shares it. The upstream playlist is unchanged."
+      : "";
     const accepted = await confirm(
       permanent
-        ? `Permanently delete ${itemIds.length} selected video file${itemIds.length === 1 ? "" : "s"}? The files cannot be restored from the Recycle Bin. Library metadata and source memberships will be kept so automatic jobs never redownload them.`
-        : `Move ${itemIds.length} selected video file${itemIds.length === 1 ? "" : "s"} to the OS Recycle Bin? Library metadata and source memberships will be kept so automatic jobs never redownload them.`,
+        ? `Permanently delete ${itemIds.length} selected media file${itemIds.length === 1 ? "" : "s"}? The files cannot be restored from the Recycle Bin. VoxVulgi keeps the metadata and blocks automatic redownload.${sharedFileWarning}`
+        : `Move ${itemIds.length} selected media file${itemIds.length === 1 ? "" : "s"} to the OS Recycle Bin? They keep using storage until the Recycle Bin is emptied. VoxVulgi keeps the metadata and blocks automatic redownload.${sharedFileWarning}`,
       {
-        title: permanent ? "Permanently delete selected videos" : "Delete selected videos",
+        title: permanent ? "Permanently delete selected media" : "Delete selected media",
         kind: "warning",
         okLabel: permanent ? "Delete permanently" : "Move to Recycle Bin",
         cancelLabel: "Cancel",
       },
     );
-    if (!accepted) return;
+    if (!accepted) return false;
     setBusy(true);
     setError(null);
     setNotice(null);
+    setFileActionReceipts([]);
     try {
-      const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", {
-        itemIds,
-        mode: libraryFileDeleteMode,
-      });
-      setNotice(
-        `Video file action complete: ${receipt.deleted} deleted, ${receipt.already_deleted} already deleted, ${receipt.failed} failed. Metadata and source memberships were preserved.`,
-      );
+      const totals = { deleted: 0, already_deleted: 0, failed: 0 };
+      let processed = 0;
+      let interruptedError: string | null = null;
+      for (let offset = 0; offset < itemIds.length; offset += 500) {
+        const batch = itemIds.slice(offset, offset + 500);
+        setNotice(`Deleting selected media: ${processed} of ${itemIds.length} processed…`);
+        try {
+          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: libraryFileDeleteMode });
+          setFileActionReceipts((previous) => [...previous, receipt]);
+          totals.deleted += receipt.deleted;
+          totals.already_deleted += receipt.already_deleted;
+          totals.failed += receipt.failed;
+          processed += receipt.requested;
+        } catch (batchError) {
+          interruptedError = `Stopped after ${processed} of ${itemIds.length} items: ${String(batchError)}. ${totals.deleted} deleted; selection kept for review.`;
+          break;
+        }
+      }
+      setNotice(`Media file action${interruptedError ? " stopped" : " complete"}: ${totals.deleted} deleted, ${totals.already_deleted} already deleted, ${totals.failed} failed. Metadata and source memberships were preserved.`);
       if (surface === "subscription") {
-        await loadSelectedSubscriptionVideos();
+        setSubscriptionMediaRevision((value) => value + 1);
       } else {
-        setMediaLibrarySelectedIds(new Set());
+        if (!interruptedError && totals.failed === 0) setMediaLibrarySelectedIds(new Set());
+        if (mediaLibraryInspected && itemIds.includes(mediaLibraryInspected.item.id)) setMediaLibraryInspected(null);
         await refresh();
       }
+      if (interruptedError) setError(interruptedError);
+      return !interruptedError && totals.failed === 0;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2818,7 +2637,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     itemIds: string[],
     surface: "subscription" | "media_library",
   ) {
-    if (!itemIds.length) return;
+    if (!itemIds.length) return false;
     const accepted = await confirm(
       `Queue a replacement download for ${itemIds.length} selected deleted video${itemIds.length === 1 ? "" : "s"}? This is the only action that can override their deleted state. Retry-all, update-all, and redownload-all remain blocked.`,
       {
@@ -2828,29 +2647,28 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         cancelLabel: "Cancel",
       },
     );
-    if (!accepted) return;
+    if (!accepted) return false;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const receipt = await invoke<ManualDeletedRedownloadReceipt>(
-        "library_operator_deleted_redownload",
-        {
-          itemIds,
-          subscriptionId: surface === "subscription" ? selectedSubscription?.id ?? null : null,
-        },
-      );
-      setNotice(
-        `Explicit replacement request: ${receipt.queued} queued, ${receipt.failed} failed. Deleted status remains until each replacement imports successfully.`,
-      );
+      const totals = { queued: 0, failed: 0 };
+      for (let offset = 0; offset < itemIds.length; offset += 500) {
+        const receipt = await invoke<ManualDeletedRedownloadReceipt>("library_operator_deleted_redownload", { itemIds: itemIds.slice(offset, offset + 500), subscriptionId: surface === "subscription" ? selectedSubscription?.id ?? null : null });
+        totals.queued += receipt.queued;
+        totals.failed += receipt.failed;
+      }
+      setNotice(`Explicit replacement request: ${totals.queued} queued, ${totals.failed} failed. Deleted status remains until each replacement imports successfully.`);
       if (surface === "subscription") {
-        await loadSelectedSubscriptionVideos();
+        setSubscriptionMediaRevision((value) => value + 1);
       } else {
-        setMediaLibrarySelectedIds(new Set());
+        if (totals.failed === 0) setMediaLibrarySelectedIds(new Set());
         await refresh();
       }
+      return totals.failed === 0;
     } catch (e) {
       setError(String(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2901,9 +2719,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         setYoutubeLineageBackfillError(null);
         setYoutubeLineageReadFailures(0);
         setYoutubeSingleHistoryPage(page);
-        setItems(page.items);
-        setItemsOffset(page.items.length);
-        setItemsHasMore(page.items.length < page.filtered_total);
+        refreshCollection();
+
       } catch (e) {
         if (!canceled && !isSuperseded()) {
           const message = `Single-video history classification paused: ${String(e)}`;
@@ -2936,37 +2753,31 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     youtubeSingleHistoryPage?.backfill,
   ]);
 
+  // Poll after each settled read, including hidden headless WebViews. Counts come from the
+  // committed canonical archive projection, never the bounded media slice.
+  usePollingLoop(async () => {
+    await Promise.all([refreshSubscriptionSummary(), refreshActiveRefreshIds(),
+      refreshSubscriptionActivity(), refreshSubscriptionDownloadActivity()]);
+  }, { enabled: visible && showVideoIngest && videoArchiverTab === "youtube_recurring",
+    intervalMs: ACTIVE_REFRESH_IDS_DEFER_MS, initialDelayMs: ACTIVE_REFRESH_IDS_DEFER_MS });
+
   useEffect(() => {
-    if (!visible || !showVideoIngest || videoArchiverTab !== "youtube_recurring") return;
-    const activeRefreshTimer = window.setTimeout(() => {
-      void refreshActiveRefreshIds();
-    }, ACTIVE_REFRESH_IDS_DEFER_MS);
-    const archiveStatsTimer = window.setTimeout(() => {
-      void refreshArchiveStats();
-    }, ARCHIVE_STATS_DEFER_MS);
-    // WP-0261: poll live activity on the same conservative cadence as active-refresh ids.
-    const activityTimer = window.setTimeout(() => {
-      void refreshSubscriptionActivity();
-    }, ACTIVE_REFRESH_IDS_DEFER_MS);
-    // WP: authoritative running/queued download counts, same cadence.
-    const downloadActivityTimer = window.setTimeout(() => {
-      void refreshSubscriptionDownloadActivity();
-    }, ACTIVE_REFRESH_IDS_DEFER_MS);
-    return () => {
-      window.clearTimeout(activeRefreshTimer);
-      window.clearTimeout(archiveStatsTimer);
-      window.clearTimeout(activityTimer);
-      window.clearTimeout(downloadActivityTimer);
-    };
-  }, [
-    visible,
-    showVideoIngest,
-    videoArchiverTab,
-    refreshActiveRefreshIds,
-    refreshArchiveStats,
-    refreshSubscriptionActivity,
-    refreshSubscriptionDownloadActivity,
-  ]);
+    void refreshSubscriptionSummary();
+  }, [refreshSubscriptionSummary, selectedSubscription?.id, subscriptionDetailTab, visible, showVideoIngest, videoArchiverTab]);
+
+  const selectedRefreshActive = selectedSubscriptionId !== null && activeRefreshSubIds.has(selectedSubscriptionId);
+  const previousSelectedRefresh = useRef({ id: selectedSubscriptionId, active: selectedRefreshActive });
+  useEffect(() => {
+    const previous = previousSelectedRefresh.current;
+    previousSelectedRefresh.current = { id: selectedSubscriptionId, active: selectedRefreshActive };
+    if (previous.id === selectedSubscriptionId && previous.active && !selectedRefreshActive) {
+      void refreshSubscriptionSummary();
+    }
+  }, [selectedRefreshActive, selectedSubscriptionId, refreshSubscriptionSummary]);
+
+  useEffect(() => () => {
+    for (const key of ["summary", "active", "activity", "download"] as const) projectionGenerationRef.current[key] += 1;
+  }, [visible, showVideoIngest, videoArchiverTab]);
 
   useEffect(() => {
     if (!otherVideoLibraries.length) {
@@ -3185,14 +2996,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
 
   useEffect(() => {
     setMediaLibrarySelectedIds(new Set());
-  }, [
-    mediaLibraryFileStatus,
-    mediaLibrarySearch,
-    mediaLibraryFileStatus,
-    mediaLibrarySingleVideoOnly,
-    mediaLibrarySourceFilter,
-    mediaLibraryTypeFilter,
-  ]);
+  }, [canonicalLibraryPredicates, canonicalRawQuery]);
 
   useEffect(() => {
     safeLocalStorageSet(
@@ -3275,38 +3079,40 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   }
 
   async function openMediaFile(item: LibraryItem) {
-    setBusy(true);
+    if (pendingShellItems.has(item.id)) return;
+    const revision = ++shellRequestRevision.current;
+    setPendingShellItems((items) => new Set(items).add(item.id));
     setError(null);
-    setNotice(null);
+    setNotice(`Opening ${item.title || item.media_path}… You can keep browsing.`);
     try {
       const opened = await openPathBestEffort(item.media_path);
-      setNotice(
-        opened.method === "shell_open_path"
-          ? `Opened media file: ${opened.path}`
-          : `Revealed media file in file explorer: ${opened.path}`,
-      );
+      if (revision === shellRequestRevision.current) setNotice(`Open request sent: ${opened.path}`);
     } catch (e) {
-      const copied = await copyPathToClipboard(item.media_path);
-      const suffix = copied ? " Media path copied to clipboard." : "";
-      setError(`Open media file failed: ${String(e)}.${suffix}`);
+      if (revision === shellRequestRevision.current) {
+        const copied = await copyPathToClipboard(item.media_path);
+        if (revision === shellRequestRevision.current) setError(`Open media file failed: ${String(e)}.${copied ? " Media path copied to clipboard." : ""}`);
+      }
     } finally {
-      setBusy(false);
+      setPendingShellItems((items) => { const next = new Set(items); next.delete(item.id); return next; });
     }
   }
 
   async function revealMediaFile(item: LibraryItem) {
-    setBusy(true);
+    if (pendingShellItems.has(item.id)) return;
+    const revision = ++shellRequestRevision.current;
+    setPendingShellItems((items) => new Set(items).add(item.id));
     setError(null);
-    setNotice(null);
+    setNotice(`Opening folder for ${item.title || item.media_path}… You can keep browsing.`);
     try {
       const revealed = await revealPath(item.media_path);
-      setNotice(`Media file revealed in file explorer: ${revealed}`);
+      if (revision === shellRequestRevision.current) setNotice(`Folder request sent: ${revealed}`);
     } catch (e) {
-      const copied = await copyPathToClipboard(item.media_path);
-      const suffix = copied ? " Media path copied to clipboard." : "";
-      setError(`Reveal media file failed: ${String(e)}.${suffix}`);
+      if (revision === shellRequestRevision.current) {
+        const copied = await copyPathToClipboard(item.media_path);
+        if (revision === shellRequestRevision.current) setError(`Reveal media file failed: ${String(e)}.${copied ? " Media path copied to clipboard." : ""}`);
+      }
     } finally {
-      setBusy(false);
+      setPendingShellItems((items) => { const next = new Set(items); next.delete(item.id); return next; });
     }
   }
 
@@ -3458,9 +3264,9 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
 
   async function enqueueDownloadSubmission(args: Record<string, unknown>, mode: "only" | "continue_all" | "normal") {
     if (mode === "normal") {
-      return { jobs: await invoke<EnqueuedJobReceipt[]>("jobs_enqueue_download_batch", args), start: null, submission_error: null };
+      return { jobs: await invoke<SinglesEnqueuedJob[]>("jobs_enqueue_download_batch", args), start: null, submission_error: null };
     }
-    return invoke<{ jobs: EnqueuedJobReceipt[]; start: { rest_paused: boolean; held: boolean; hold_reason: string | null; next_eligible_at_ms: number | null } | null; submission_error: string | null }>("jobs_enqueue_selected_download_batch", { ...args, mode });
+    return invoke<{ jobs: SinglesEnqueuedJob[]; start: { rest_paused: boolean; held: boolean; hold_reason: string | null; next_eligible_at_ms: number | null } | null; submission_error: string | null }>("jobs_enqueue_selected_download_batch", { ...args, mode });
   }
 
   async function chooseSelectedDownloadStart(count: number, force = false, hasYoutube = true): Promise<"only" | "continue_all" | "normal" | null> {
@@ -3498,32 +3304,38 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   }
 
   async function enqueueUrlBatch() {
+    if (batchSubmitting.current) return;
+    const urls = urlBatchText.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
+    if (!urls.length || urls.length > maxBatchUrls) {
+      setError(!urls.length ? "Enter at least one URL." : `Too many URLs. Maximum ${maxBatchUrls}.`);
+      return;
+    }
+    batchSubmitting.current = true;
+    const reportId = ++batchResultId.current;
+    let preflight: DownloadPreflightRow[] | null = null;
+    let enqueueInvoked = false;
+    const showResults = (rows: SinglesBatchInputResult[]) => setBatchResults({ id: reportId, rows });
+    setBatchResults(null);
+    setBatchStage(`Checking destination for ${urls.length} links…`);
     setBusy(true);
+    projectionGenerationRef.current.preflight += 1;
     setError(null);
     setNotice(null);
     try {
-      const urls = urlBatchText
-        .split(/[\s,;]+/)
-        .map((value) => value.trim())
-        .filter(Boolean);
-      if (!urls.length) {
-        throw new Error("Enter at least one URL.");
-      }
-      if (urls.length > maxBatchUrls) {
-        throw new Error(`Too many URLs. Maximum ${maxBatchUrls}.`);
-      }
       await (downloadDir ? Promise.resolve(downloadDir) : refreshSharedDownloadDirStatus());
       if (!activeVideoLibrary?.exists && !urlBatchOutputDir.trim()) {
         const ready = await ensureActiveVideoLibraryForUrlBatch();
         if (!ready) {
+          showResults(unfinishedSinglesBatchResults(urls, "canceled"));
           setNotice("Nothing was queued. Pick an available video library, or choose a folder to save to.");
           return;
         }
       }
       const requestId = `preflight-enqueue-${Date.now()}`;
       const preflightStarted = performance.now();
+      setBatchStage(`Checking ${urls.length} links…`);
       void diagnosticsTrace("frontend_request_started", { request_id: requestId, span_id: requestId, pane: "download_preflight_enqueue" });
-      const preflight = await invoke<DownloadPreflightRow[]>("library_download_preflight", {
+      preflight = await invoke<DownloadPreflightRow[]>("library_download_preflight", {
         urls,
         requestId,
         spanId: requestId,
@@ -3531,16 +3343,25 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "download_preflight_enqueue", elapsed_ms: Math.round(performance.now() - preflightStarted) });
       const blocked = preflight.filter((row) => row.status !== "ready");
       const readyUrls = preflight.filter((row) => row.status === "ready").map((row) => row.url);
+      setDownloadPreflightExpanded(false);
+      setDownloadPreflightPage(0);
       setDownloadPreflightRows(blocked);
       requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "download_preflight_enqueue" }));
       if (!readyUrls.length) {
+        showResults(reconcileSinglesBatchResults(preflight, { kind: "reported", jobs: [] }));
         setNotice(
           `Nothing new was queued. ${blocked.length} input${blocked.length === 1 ? " needs" : "s need"} review below because it is already present, active, missing, unreachable, duplicated, or invalid.`,
         );
         return;
       }
+      setBatchStage(`Checked ${urls.length} links. ${readyUrls.length} ready to queue.`);
       const decision = await chooseSelectedDownloadStart(readyUrls.length, false, preflight.some((row) => row.status === "ready" && row.service === "youtube"));
-      if (decision === null) return;
+      if (decision === null) {
+        showResults(reconcileSinglesBatchResults(preflight, { kind: "canceled" }));
+        return;
+      }
+      setBatchStage(`Queueing ${readyUrls.length} eligible links…`);
+      enqueueInvoked = true;
       const submission = await enqueueDownloadSubmission({
         urls: readyUrls,
         authCookie: null,
@@ -3551,14 +3372,25 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         approvedMissingItemIds: [],
       }, decision);
       const queued = submission.jobs;
-      setNotice(`Queued ${queued.length} download${queued.length === 1 ? "" : "s"}. Exact job IDs: ${queued.map((job) => job.id).join(", ")}.`);
+      let results = reconcileSinglesBatchResults(preflight, { kind: "reported", jobs: queued });
+      showResults(results);
+      const unmatched = results.filter((row) => row.disposition === "unconfirmed");
+      if (unmatched.length) {
+        setBatchStage(`Rechecking ${unmatched.length} links without a queue receipt…`);
+        const rechecked = await invoke<DownloadPreflightRow[]>("library_download_preflight", {
+          urls: unmatched.map((row) => row.url),
+        }).catch(() => undefined);
+        if (rechecked) {
+          results = reconcileSinglesBatchResults(preflight, { kind: "reported", jobs: queued, rechecked });
+          showResults(results);
+        }
+      }
       if (submission.submission_error) {
         setError(`The videos are queued and the queue is paused; selected start was not admitted: ${submission.submission_error}`);
-        await Promise.all([refresh(), refreshYoutubeSingleActivity()]);
         return;
       }
       const startReceipt = submission.start;
-      setUrlBatchText(blocked.map((row) => row.url).join("\n"));
+      setUrlBatchText(results.filter((row) => row.disposition !== "queued").map((row) => row.url).join("\n"));
       const visibleJobIds = queued.slice(0, 3).map((job) => job.id.slice(0, 8));
       const extraCount = Math.max(0, queued.length - visibleJobIds.length);
       const receipt = visibleJobIds.length
@@ -3568,10 +3400,13 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       setNotice(
         `Queued ${queued.length} new download job${queued.length === 1 ? "" : "s"}${tracks ? `: ${tracks}.` : "."}${receipt}${blocked.length ? ` ${blocked.length} input${blocked.length === 1 ? " needs" : "s need"} review below.` : ""}${startReceipt ? ` ${selectedDownloadStartMessage(startReceipt)}` : ""}`,
       );
-      await Promise.all([refresh(), refreshYoutubeSingleActivity()]);
     } catch (e) {
+      const kind = enqueueInvoked ? "unconfirmed" : "not_submitted";
+      showResults(preflight ? reconcileSinglesBatchResults(preflight, { kind }) : unfinishedSinglesBatchResults(urls, kind));
       setError(String(e));
     } finally {
+      batchSubmitting.current = false;
+      setBatchStage(null);
       setBusy(false);
     }
   }
@@ -3783,14 +3618,14 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     setSubscriptionRefreshIntervalMinutes(sub.refresh_interval_minutes);
   }
 
-  async function saveSubscription() {
+  async function saveSubscription(startIndexing = false) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const payload: YoutubeSubscriptionUpsert = {
         id: subscriptionEditId,
-        title: subscriptionTitle.trim(),
+        title: subscriptionTitle.trim() || subscriptionUrl.trim(),
         source_url: subscriptionUrl.trim(),
         folder_map: subscriptionFolderMap.trim() || null,
         output_dir_override: subscriptionOutputDirOverride.trim() || null,
@@ -3813,8 +3648,24 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
       if (!payload.title) throw new Error("Subscription title is required.");
       if (!payload.source_url) throw new Error("Subscription URL is required.");
 
+      const showAlreadySubscribed = (existing: YoutubeSubscriptionRow) => {
+        const status = existing.source_status === "deleted" ? " (marked deleted)"
+          : existing.source_status === "unavailable" ? " (source unavailable)"
+          : existing.active ? "" : " (paused)";
+        setNotice(`Already subscribed to “${existing.title}”${status}.`);
+      };
+      if (!payload.id) {
+        const existing = await invoke<YoutubeSubscriptionRow | null>("youtube_subscriptions_find_known_source", {
+          sourceUrl: payload.source_url,
+        });
+        if (existing) {
+          showAlreadySubscribed(existing);
+          return;
+        }
+      }
+
       let mergePreview: YoutubeSubscriptionOutputPreview | null = null;
-      if (!subscriptionEditId && !payload.output_dir_override) {
+      if (!payload.id && !payload.output_dir_override) {
         const preview = await invoke<YoutubeSubscriptionOutputPreview>(
           "youtube_subscriptions_preview_output_dir",
           {
@@ -3845,19 +3696,64 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         }
       }
 
-      const saved = await invoke<YoutubeSubscriptionRow>("youtube_subscriptions_upsert", {
-        subscription: payload,
-      });
-      let finalSaved = saved;
-      if (!payload.output_dir_override) {
-        finalSaved = await invoke<YoutubeSubscriptionRow>("youtube_subscriptions_set_library", {
-          id: saved.id,
-          libraryId: subscriptionLibraryId || activeVideoLibrary?.id || null,
-        });
+      let saved: YoutubeSubscriptionRow;
+      if (payload.id) {
+        saved = await invoke<YoutubeSubscriptionRow>("youtube_subscriptions_upsert", { subscription: payload });
+      } else {
+        const receipt = await invoke<YoutubeSubscriptionSubscribeResult>("youtube_subscriptions_subscribe", { subscription: payload });
+        if (receipt.disposition === "already_known") {
+          showAlreadySubscribed(receipt.subscription);
+          return;
+        }
+        if (receipt.disposition !== "created") throw new Error("The subscription save result could not be verified.");
+        saved = receipt.subscription;
+      }
+      const previous = subscriptions.find((row) => row.id === saved.id);
+      const preserveProgress = (row: YoutubeSubscriptionRow): YoutubeSubscriptionRow => previous ? {
+        ...row,
+        last_checked_at_ms: previous.last_checked_at_ms,
+        upstream_total: previous.upstream_total,
+        last_new_found: previous.last_new_found,
+        last_refresh_queued: previous.last_refresh_queued,
+        last_error_message: row.last_error_at_ms == null ? null : previous.last_error_message,
+      } : row;
+      const savedProjection = preserveProgress(saved);
+      // Persistence succeeded even if a later library attachment or refresh fails.
+      refreshEpochRef.current += 1;
+      projectionGenerationRef.current.summary += 1;
+      setSubscriptions((rows) => [...rows.filter((row) => row.id !== saved.id), savedProjection]);
+      setSubscriptionsListState("ready");
+      setSubscriptionGroupFilterId("");
+      setSubscriptionStatusFilter("all");
+      setSubscriptionProviderFilter("all");
+      setAttentionFilter(null);
+      setSubscriptionSearch(saved.source_url);
+      setSelectedSubscriptionId(saved.id);
+      setSubscriptionDetailTab("overview");
+      resetSubscriptionEditor();
+      let finalSaved = savedProjection;
+      let attachmentNotice = "";
+      if (payload.id && !payload.output_dir_override) {
+        try {
+          finalSaved = preserveProgress(await invoke<YoutubeSubscriptionRow>("youtube_subscriptions_set_library", {
+            id: saved.id,
+            libraryId: payload.library_id,
+          }));
+          projectionGenerationRef.current.summary += 1;
+          setSubscriptions((rows) => rows.map((row) => row.id === finalSaved.id ? finalSaved : row));
+        } catch (e) {
+          attachmentNotice = ` Subscription was saved, but attaching its library failed: ${String(e)}`;
+        }
       }
       let mergeNotice = "";
-      if (mergePreview) {
+      if (mergePreview && !attachmentNotice) {
         try {
+          const savedPreview = await invoke<YoutubeSubscriptionOutputPreview>("youtube_subscriptions_preview_output_dir", {
+            request: { title: finalSaved.title, source_url: finalSaved.source_url, folder_map: finalSaved.folder_map, output_dir_override: finalSaved.output_dir_override, library_id: finalSaved.library_id },
+          });
+          if (savedPreview.path !== mergePreview.path) {
+            mergeNotice = " Kept the existing subscription folder; the proposed default folder was not merged.";
+          } else {
           const summary = await invoke<YoutubeSubscriptionArchiveSeedSummary>(
             "youtube_subscriptions_seed_archive_scan",
             {
@@ -3869,12 +3765,23 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
             summary.inferred_ids > 0
               ? ` Merged existing folder and seeded ${summary.appended_ids} archive ID(s).`
               : " Merged existing folder; no YouTube IDs were inferable from existing filenames.";
+          }
         } catch (seedError) {
           mergeNotice = ` Existing folder was attached, but archive seeding failed: ${String(seedError)}`;
         }
       }
-      setNotice(`Saved subscription: ${finalSaved.title}.${mergeNotice}`);
-      resetSubscriptionEditor();
+      let indexingNotice = "";
+      if (startIndexing && !payload.id && !attachmentNotice) {
+        try {
+          const queued = await invoke<EnqueuedJobReceipt[]>("youtube_subscriptions_queue_one", { id: finalSaved.id });
+          indexingNotice = queued.length
+            ? " Indexing queued. New videos will download after the source check."
+            : " Subscription saved; no new source check was queued. Check its status below.";
+        } catch (indexError) {
+          indexingNotice = ` Subscription saved, but indexing could not start: ${String(indexError)}. Use Check now to retry.`;
+        }
+      }
+      setNotice(`Saved subscription: ${finalSaved.title}.${attachmentNotice}${mergeNotice}${indexingNotice}${!startIndexing && finalSaved.last_checked_at_ms == null ? " Not checked yet; use Check now to find videos. Saving does not start downloads." : ""}`);
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -3933,7 +3840,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     try {
       const queued = await invoke<EnqueuedJobReceipt[]>("youtube_subscriptions_queue_one", { id });
       setNotice(
-        `Queued ${queued.length} job${queued.length === 1 ? "" : "s"} from subscription${queued.length ? `: ${summarizeEnqueuedTracks(queued)}.` : "."}`,
+        `Check requested; matching queued work may be reused${queued.length ? `: ${summarizeEnqueuedTracks(queued)}.` : "."}`,
       );
       await refresh();
     } catch (e) {
@@ -4008,21 +3915,20 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   }
 
   async function openYoutubeSubscriptionFolder(id: string) {
-    setBusy(true);
+    const key = "youtube-subscription:" + id;
+    if (pendingShellItems.has(key)) return;
+    const revision = ++shellRequestRevision.current;
+    setPendingShellItems((items) => new Set(items).add(key));
     setError(null);
-    setNotice(null);
+    setNotice("Finding the subscription folder… You can keep browsing.");
     try {
       const path = await invoke<string>("youtube_subscriptions_output_dir", { id });
       const opened = await openPathBestEffort(path);
-      setNotice(
-        opened.method === "shell_open_path"
-          ? `Subscription folder: ${opened.path}`
-          : `Subscription folder revealed in file explorer: ${opened.path}`,
-      );
+      if (revision === shellRequestRevision.current) setNotice(`Folder request sent: ${opened.path}`);
     } catch (e) {
-      setError(String(e));
+      if (revision === shellRequestRevision.current) setError(`Open subscription folder failed: ${String(e)}`);
     } finally {
-      setBusy(false);
+      setPendingShellItems((items) => { const next = new Set(items); next.delete(key); return next; });
     }
   }
 
@@ -4070,7 +3976,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
     setInstagramSubscriptionActive(true);
     setInstagramSubscriptionRefreshIntervalMinutes(180);
-    setInstagramSubscriptionMaxItems(30);
+    setInstagramSubscriptionMaxItems(0);
     setInstagramSubscriptionIncludePosts(true);
     setInstagramSubscriptionIncludeReels(true);
     setInstagramSubscriptionIncludeStories(false);
@@ -4094,14 +4000,14 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     setInstagramSubscriptionIncludeStories(sub.include_stories);
   }
 
-  async function saveInstagramSubscription() {
+  async function saveInstagramSubscription(startChecking = false) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const payload: InstagramSubscriptionUpsert = {
         id: instagramSubscriptionEditId,
-        title: instagramSubscriptionTitle.trim(),
+        title: instagramSubscriptionTitle.trim() || instagramSubscriptionUrl.trim(),
         source_url: instagramSubscriptionUrl.trim(),
         folder_map: instagramSubscriptionFolderMap.trim() || null,
         output_dir_override: instagramSubscriptionOutputDirOverride.trim() || null,
@@ -4119,17 +4025,26 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
             Math.round(instagramSubscriptionRefreshIntervalMinutes),
           ),
         ),
-        max_items_per_refresh: Math.max(1, Math.min(500, Math.round(instagramSubscriptionMaxItems))),
+        max_items_per_refresh: instagramSubscriptionMaxItems,
         include_posts: instagramSubscriptionIncludePosts,
         include_reels: instagramSubscriptionIncludeReels,
         include_stories: instagramSubscriptionIncludeStories,
       };
       if (!payload.title) throw new Error("Instagram subscription title is required.");
       if (!payload.source_url) throw new Error("Instagram subscription URL is required.");
-      const saved = await invoke<InstagramSubscriptionRow>("instagram_subscriptions_upsert", {
+      const saved = await invoke<InstagramSubscriptionRow>(payload.id ? "instagram_subscriptions_upsert" : "instagram_subscriptions_subscribe", {
         subscription: payload,
       });
-      setNotice(`Saved Instagram subscription: ${saved.title}`);
+      let checkNotice = "";
+      if (startChecking && !payload.id) {
+        try {
+          const queued = await invoke<EnqueuedJobReceipt[]>("instagram_subscriptions_queue_one", { id: saved.id });
+          checkNotice = queued.length ? " Source check queued." : " No new check was queued; see its status below.";
+        } catch (checkError) {
+          checkNotice = ` Saved, but the source check could not start: ${String(checkError)}. Use Check now to retry.`;
+        }
+      }
+      setNotice(`Saved Instagram subscription: ${saved.title}.${checkNotice}`);
       resetInstagramSubscriptionEditor();
       await refresh();
     } catch (e) {
@@ -4212,21 +4127,20 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   }
 
   async function openInstagramSubscriptionFolder(id: string) {
-    setBusy(true);
+    const key = "instagram-subscription:" + id;
+    if (pendingShellItems.has(key)) return;
+    const revision = ++shellRequestRevision.current;
+    setPendingShellItems((items) => new Set(items).add(key));
     setError(null);
-    setNotice(null);
+    setNotice("Finding the subscription folder… You can keep browsing.");
     try {
       const path = await invoke<string>("instagram_subscriptions_output_dir", { id });
       const opened = await openPathBestEffort(path);
-      setNotice(
-        opened.method === "shell_open_path"
-          ? `Instagram subscription folder: ${opened.path}`
-          : `Instagram subscription folder revealed in file explorer: ${opened.path}`,
-      );
+      if (revision === shellRequestRevision.current) setNotice(`Folder request sent: ${opened.path}`);
     } catch (e) {
-      setError(String(e));
+      if (revision === shellRequestRevision.current) setError(`Open subscription folder failed: ${String(e)}`);
     } finally {
-      setBusy(false);
+      setPendingShellItems((items) => { const next = new Set(items); next.delete(key); return next; });
     }
   }
 
@@ -4240,7 +4154,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     setTiktokSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
     setTiktokSubscriptionActive(true);
     setTiktokSubscriptionRefreshMinutes(180);
-    setTiktokSubscriptionMaxItems(30);
+    setTiktokSubscriptionMaxItems(0);
   }
 
   function editTiktokSubscription(sub: TiktokSubscriptionRow) {
@@ -4256,14 +4170,14 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
     setTiktokSubscriptionMaxItems(sub.max_items_per_refresh);
   }
 
-  async function saveTiktokSubscription() {
+  async function saveTiktokSubscription(startChecking = false) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const payload: TiktokSubscriptionUpsert = {
         id: tiktokSubscriptionEditId,
-        title: tiktokSubscriptionTitle.trim(),
+        title: tiktokSubscriptionTitle.trim() || tiktokSubscriptionUrl.trim(),
         source_url: tiktokSubscriptionUrl.trim(),
         folder_map: tiktokSubscriptionFolderMap.trim() || null,
         output_dir_override: tiktokSubscriptionOutputDir.trim() || null,
@@ -4273,12 +4187,21 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
           : null,
         active: tiktokSubscriptionActive,
         refresh_interval_minutes: Math.max(5, Math.min(10080, Math.round(tiktokSubscriptionRefreshMinutes))),
-        max_items_per_refresh: Math.max(1, Math.min(500, Math.round(tiktokSubscriptionMaxItems))),
+        max_items_per_refresh: tiktokSubscriptionMaxItems,
       };
       if (!payload.title) throw new Error("TikTok subscription title is required.");
       if (!payload.source_url) throw new Error("TikTok profile URL is required.");
-      const saved = await invoke<TiktokSubscriptionRow>("tiktok_subscriptions_upsert", { subscription: payload });
-      setNotice(`Saved TikTok subscription: ${saved.title}`);
+      const saved = await invoke<TiktokSubscriptionRow>(payload.id ? "tiktok_subscriptions_upsert" : "tiktok_subscriptions_subscribe", { subscription: payload });
+      let checkNotice = "";
+      if (startChecking && !payload.id) {
+        try {
+          const queued = await invoke<EnqueuedJobReceipt[]>("tiktok_subscriptions_queue_one", { id: saved.id });
+          checkNotice = queued.length ? " Source check queued." : " No new check was queued; see its status below.";
+        } catch (checkError) {
+          checkNotice = ` Saved, but the source check could not start: ${String(checkError)}. Use Check now to retry.`;
+        }
+      }
+      setNotice(`Saved TikTok subscription: ${saved.title}.${checkNotice}`);
       resetTiktokSubscriptionEditor();
       await refresh();
     } catch (e) {
@@ -4708,15 +4631,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
   // WP-0320: shared YouTube start-gate plain text, shown on the Video Archiver
   // page only (the only place a held/waiting gate blocks a visible queue).
   const youtubeGateStripText = mode === "video_ingest" ? youtubeGateText(youtubeGate) : null;
-
-  return (
-    <section className={mode !== "media_library" && mode !== "all" ? "archiver-operator" : undefined}>
-      <h1>{title}</h1>
-      {mode !== "media_library" && mode !== "all" && <DownloadActivity visible={visible} compact source={mode === "video_ingest" ? (videoArchiverTab === "website" ? "other" : "youtube") : mode === "instagram_archive" ? "instagram" : mode === "tiktok_archive" ? "tiktok" : "images"} gateText={youtubeGateStripText} />}
+  const laneActivity = (<>
+      <DownloadActivity visible={visible && !(singlesVisible && busy)} compact source={mode === "video_ingest" ? (videoArchiverTab === "youtube_recurring" ? "video_subscriptions" : "video_singles") : mode === "instagram_archive" ? (instagramArchiverTab === "subscriptions" ? "instagram_subscriptions" : "instagram_singles") : mode === "tiktok_archive" ? (tiktokArchiverTab === "subscriptions" ? "tiktok_subscriptions" : "tiktok_singles") : mode === "image_archive" ? (imageArchiverLane === "subscriptions" ? "image_subscriptions" : "image_singles") : "all"} gateText={youtubeGateStripText} />
       {youtubeGateStripText ? (
-        <div className="jobs-youtube-gate" role="status" data-testid="video-archiver-youtube-gate">
-          <strong>YouTube start gate</strong>
-          <span>{youtubeGateStripText}</span>
+        <details className="archiver-start-state" data-testid="video-archiver-youtube-gate">
+          <summary>{youtubeGateStripText}</summary>
           {youtubeGateMessage ? <small>{youtubeGateMessage}</small> : null}
           <div className="row" style={{ marginTop: 4 }}>
             <button type="button" disabled={youtubeGateBusy} onClick={() => void retryYoutubeGateNow()}>
@@ -4731,12 +4650,2491 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
               </button>
             ) : null}
           </div>
+        </details>
+      ) : null}
+
+  </>);
+
+  const mediaLibraryImportControls = showImportControls && <>
+    <button type="button" disabled={busy} onClick={importFile}>Import file</button>
+    <button type="button" disabled={busy} onClick={() => refresh()}>Refresh</button>
+    <details className="media-import-options">
+      <summary>Import options</summary>
+      <label>
+        <span>Source language</span>
+        <select value={asrLang} onChange={(event) => {
+          const value = event.currentTarget.value;
+          setAsrLang(value === "ja" || value === "ko" ? value : "auto");
+        }}>
+          <option value="auto">auto</option>
+          <option value="ja">ja</option>
+          <option value="ko">ko</option>
+        </select>
+      </label>
+      <p>{(() => {
+        if (!batchRules) return "When videos arrive: -";
+        const tasks: string[] = [];
+        if (batchRules.auto_asr) tasks.push("write captions");
+        if (batchRules.auto_translate) tasks.push("translate to English");
+        if (batchRules.auto_separate) tasks.push("split voice from music");
+        if (batchRules.auto_diarize) tasks.push("label who is speaking");
+        if (batchRules.auto_dub_preview) tasks.push("make a dubbed preview");
+        if (!tasks.length) return "When videos arrive: nothing runs automatically.";
+        return `When videos arrive, VoxVulgi will automatically: ${tasks.join(", ")}. Change this in Diagnostics.`;
+      })()}</p>
+    </details>
+  </>;
+  const mediaLibraryActiveFilters = [
+    mediaLibrarySourceFilter !== "all" ? { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok", local: "Local import" }[mediaLibrarySourceFilter] : null,
+    mediaLibraryFileStatus === "operator_deleted" ? "Deleted files" : mediaLibraryFileStatus === "all" ? "Including deleted files" : null,
+    mediaLibrarySingleVideoOnly ? "Single videos" : null,
+    mediaLibraryTypeFilter === "other" ? "Other media" : null,
+    mediaLibraryGroupMode === "container" ? "Grouped by container / folder" : null,
+    mediaLibraryAvailability !== "all" ? {
+      present: "Last checked: present", missing: "Last checked: missing", unreachable: "Last checked: unreachable",
+      slow: "Last check timed out", unknown: "No recorded file check",
+    }[mediaLibraryAvailability] : null,
+    mediaLibrarySubscriptionId ? mediaLibrarySubscriptionChoices.find((choice) => choice.id === mediaLibrarySubscriptionId)?.title ?? "Saved subscription" : null,
+    mediaLibraryDateFrom ? `Added from ${mediaLibraryDateFrom}` : null,
+    mediaLibraryDateThrough ? `Added through ${mediaLibraryDateThrough}` : null,
+  ].filter((filter): filter is string => filter !== null);
+  const mediaLibrarySelectionVisible = showMediaLibrarySelectionTools || mediaLibrarySelectedIds.size > 0;
+  const mediaLibraryActionsBlocked = busy || (showMediaLibrary && (canonicalResultsPending || !!collectionRows.error));
+  const mediaLibraryRowActionsBlocked = busy || (showMediaLibrary && (canonicalSearchPending || collectionRows.showingPrevious || !!collectionRows.error));
+  return (
+    <section className={mode !== "media_library" && mode !== "all" ? "archiver-operator" : undefined}>
+      <h1>{title}</h1>
+      {showVideoTabControls ? (
+        <ArchiverLaneTabs label="Video Archiver workflow" actionPrefix="archiver.video.lane" singlesPanelId={videoArchiverTab === "website" ? "video-archiver-website-panel" : "video-archiver-single-panel"} subscriptionsPanelId="video-archiver-subscriptions-panel" lane={videoArchiverTab === "youtube_recurring" ? "subscriptions" : "singles"} onSingles={() => setVideoArchiverTab("youtube_single")} onSubscriptions={() => setVideoArchiverTab("youtube_recurring")} />
+      ) : mode === "instagram_archive" ? (
+        <ArchiverLaneTabs label="Instagram Archiver workflow" actionPrefix="archiver.instagram.lane" singlesPanelId="instagram-archiver-single-panel" subscriptionsPanelId="instagram-archiver-subscriptions-panel" lane={instagramArchiverTab === "subscriptions" ? "subscriptions" : instagramArchiverTab === "gallery" ? "browse" : "singles"} onSingles={() => setInstagramArchiverTab("posts_single")} onSubscriptions={() => setInstagramArchiverTab("subscriptions")} browse={<button type="button" aria-pressed={instagramArchiverTab === "gallery"} data-agent-action-id="archiver.instagram.browse" data-agent-effect-class="read_only" onClick={() => setInstagramArchiverTab("gallery")}>Browse saved media</button>} />
+      ) : mode === "tiktok_archive" ? (
+        <ArchiverLaneTabs label="TikTok Archiver workflow" actionPrefix="archiver.tiktok.lane" singlesPanelId="tiktok-archiver-single-panel" subscriptionsPanelId="tiktok-archiver-subscriptions-panel" lane={tiktokArchiverTab === "single" ? "singles" : "subscriptions"} onSingles={() => setTiktokArchiverTab("single")} onSubscriptions={() => setTiktokArchiverTab("subscriptions")} />
+      ) : mode === "image_archive" ? (
+        <ArchiverLaneTabs label="Image Archive workflow" actionPrefix="archiver.images.lane" singlesPanelId="image-archiver-single-panel" subscriptionsPanelId="image-archiver-subscriptions-panel" lane={imageArchiverLane === "single" ? "singles" : "subscriptions"} onSingles={() => setImageArchiverLane("single")} onSubscriptions={() => setImageArchiverLane("subscriptions")} />
+      ) : null}
+      {showImageArchive && (mode !== "image_archive" || imageArchiverLane === "single") ? (
+        <div className="archiver-tools-inline">
+          <label>Save images from <select aria-label="Image source type" data-agent-action-id="archiver.images.source-type" data-agent-effect-class="read_only" data-agent-input-kind="select" value={advancedMode ? "pinterest" : "web"} onChange={(event) => setAdvancedMode(event.currentTarget.value === "pinterest")}><option value="web">Web pages</option><option value="pinterest">Pinterest boards</option></select></label>
+        </div>
+      ) : null}
+      {error ? <div className="error">{error}</div> : null}
+      {notice ? <p role="status" className="archiver-notice">{notice}</p> : null}
+      <FileDeletionResults receipts={fileActionReceipts} />
+
+      {showVideoBatchPanel ? (
+        <div
+          className="archiver-lane-content"
+          id={
+            mode === "video_ingest" && videoArchiverTab === "website"
+              ? "video-archiver-website-panel"
+              : "video-archiver-single-panel"
+          }
+          role={mode === "video_ingest" ? "tabpanel" : undefined}
+        >
+
+        <h2>{videoBatchTitle}</h2>
+        <p className="archiver-paste-help">Paste up to {maxBatchUrls} video links, one per line. Audio and available captions are included in the MKV.</p>
+        <textarea
+          aria-label="Video URLs" data-agent-action-id="downloads.urlbatchtext" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text"
+          value={urlBatchText}
+          onChange={(e) => setUrlBatchText(e.currentTarget.value)}
+          disabled={busy}
+          placeholder={
+            mode === "video_ingest" && videoArchiverTab === "website"
+              ? "https://example.com/video-page"
+              : "https://www.youtube.com/watch?v=abc123\nhttps://www.youtube.com/shorts/abc123"
+          }
+          rows={2}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div className="row">
+          <button type="button" disabled={busy || parsedUrlCount === 0} data-agent-action-id="downloads.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueUrlBatch}>Download videos ({parsedUrlCount})</button>
+        </div>
+        {laneActivity}
+        {selectedStartPrompt ? (
+          <div role="dialog" aria-modal="false" aria-labelledby="selected-download-start-title" data-testid="selected-download-start-prompt">
+            <h3 id="selected-download-start-title">Start {selectedStartPrompt.count === 1 ? "this video" : `this batch of ${selectedStartPrompt.count} videos`}?</h3>
+            <p>{selectedStartPrompt.reason} Download only this selection and keep the rest paused, or continue all queued work and put this selection first. Provider cooldown permits only a controlled retry at its next eligible time; sign-in checks and normal pacing still apply.</p>
+            <div className="row">
+              <button type="button" data-agent-action-id="downloads.start-only" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart("only")}>Download only {selectedStartPrompt.count === 1 ? "this video" : "this batch"}</button>
+              <button type="button" data-agent-action-id="downloads.continue-all" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart("continue_all")}>Continue all — put {selectedStartPrompt.count === 1 ? "this video" : "this batch"} first</button>
+              <button type="button" data-agent-action-id="downloads.start-cancel" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart(null)}>Cancel</button>
+            </div>
+          </div>
+        ) : null}
+        <div className="archiver-tools-inline" role="status">Save to: <span>{urlBatchOutputDir || defaultVideoDownloadsDir || "Default video folder"}</span></div>
+        <details className="download-options"><summary>Download options</summary>
+        {mode === "video_ingest" ? <div className="archiver-tools-inline"><label>Video source <select aria-label="Single video source" data-agent-action-id="archiver.video.single-source" data-agent-effect-class="read_only" data-agent-input-kind="select" value={videoArchiverTab === "website" ? "website" : "youtube_single"} onChange={(event) => setVideoArchiverTab(event.currentTarget.value === "website" ? "website" : "youtube_single")}><option value="youtube_single">YouTube</option><option value="website">Other websites</option></select></label></div> : null}
+        <div style={{ color: "#4b5563", marginTop: 8 }}>
+          Save to: <code>{urlBatchOutputDir || defaultVideoDownloadsDir || "Default video folder"}</code>
+        </div>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+            <span>Save to folder (optional)</span>
+            <input
+              aria-label="Download folder" data-agent-action-id="downloads.urlbatchoutputdir" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text"
+          value={urlBatchOutputDir}
+              disabled={busy}
+              onChange={(e) => setUrlBatchOutputDir(e.currentTarget.value)}
+              placeholder="Optional absolute folder path (overrides the video root)"
+              style={{ width: "100%" }}
+              title="Pick a folder for just this batch. Leave blank to use the default video folder."
+            />
+          </label>
+          <button type="button" disabled={busy} onClick={chooseVideoOutputDir}>
+            Choose folder
+          </button>
+        </div>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span>Preset</span>
+            <select
+              aria-label="Download preset" data-agent-action-id="downloads.urlbatchpresetid" data-agent-effect-class="reversible_state_change" data-agent-input-kind="select"
+          value={urlBatchPresetId}
+              disabled={busy || !downloadPresets}
+              onChange={(e) => setUrlBatchPresetId(e.currentTarget.value)}
+              title="A saved set of quality, subtitle, and folder choices applied to this batch."
+            >
+              <option value="">(Default preset)</option>
+              {(downloadPresets?.presets ?? []).map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div style={{ color: "#4b5563" }}>
+            Sets the quality, subtitles, and folder for this batch.
+          </div>
+        </div>
+        </details>
+        {batchStage && <p role="status" data-testid="singles-batch-stage">{batchStage}</p>}
+        {batchResults && <SinglesBatchResults key={batchResults.id} rows={batchResults.rows} visible={visible && !busy} />}
+        {downloadPreflightRows.length ? (
+          <div
+            id="youtube-single-download-preflight"
+            data-testid="youtube-single-download-preflight"
+            className="download-preflight-panel"
+          >
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <strong>{downloadPreflightRows.length} {downloadPreflightRows.length === 1 ? "link needs" : "links need"} review</strong>
+                <div style={{ color: "#4b5563", fontSize: 12 }}>
+                  Existing and active videos were not queued. Missing records need an explicit relocate or redownload decision.
+                </div>
+              </div>
+              <div className="row">
+                <button
+                  type="button"
+                  aria-expanded={downloadPreflightExpanded}
+                  aria-controls="youtube-single-download-preflight-rows"
+                  disabled={busy}
+                  onClick={() => setDownloadPreflightExpanded((expanded) => !expanded)}
+                >
+                  {downloadPreflightExpanded ? "Hide review" : "Review links"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !downloadPreflightRows.some((row) => row.status === "missing")}
+                  onClick={() => queueApprovedMissing(downloadPreflightRows)}
+                >
+                  Redownload all missing
+                </button>
+              </div>
+            </div>
+            <div id="youtube-single-download-preflight-rows" hidden={!downloadPreflightExpanded}>
+            <div className="table-wrap" style={{ marginTop: 8 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>State</th>
+                    <th>Video / link</th>
+                    <th>Canonical file</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {downloadPreflightExpanded && downloadPreflightRows.slice(downloadPreflightOffset, downloadPreflightOffset + downloadPreflightPageSize).map((row) => {
+                    const key = preflightIdentityKey(row);
+                    const stateLabel =
+                      row.status === "present" ? "Already downloaded" :
+                      row.status === "active" ? "Already queued/running" :
+                      row.status === "missing" ? "File missing" :
+                      row.status === "operator_deleted" ? "Deleted by operator" :
+                      row.status === "playlist_excluded" ? "Excluded from downloads" :
+                      row.status === "storage_unreachable" ? "Storage unreachable" :
+                      row.status === "storage_slow" ? "Storage slow" :
+                      row.status === "duplicate_input" ? "Duplicate in this batch" : "Invalid link";
+                    return (
+                      <tr key={`${key}:${row.input_index}`}>
+                        <td><strong>{stateLabel}</strong>{row.observation_state ? <div style={{fontSize: 11, color: "#6b7280"}}>Observed {Math.round((row.observation_age_ms ?? 0) / 1000)}s ago via {row.observation_source}; probe {row.observation_duration_ms ?? 0}ms; refresh in {Math.round((row.observation_refresh_in_ms ?? 0) / 1000)}s.</div> : null}</td>
+                        <td style={{ minWidth: 280, overflowWrap: "anywhere" }}>
+                          <div style={{ fontWeight: 600 }}>{row.library_title || row.url}</div>
+                          {row.library_title ? <div style={{ color: "#4b5563", fontSize: 12 }}>{row.url}</div> : null}
+                          {row.active_job_id ? <div>Job <code>{row.active_job_id.slice(0, 8)}</code></div> : null}
+                          {row.failed_url ? <div className="error-inline">Failed link: {row.failed_url}</div> : null}
+                          {row.last_error ? <div className="error-inline">{row.last_error}</div> : null}
+                        </td>
+                        <td style={{ minWidth: 220, overflowWrap: "anywhere" }}>
+                          {row.media_path ? <code>{row.media_path}</code> : "—"}
+                        </td>
+                        <td style={{ minWidth: 260 }}>
+                          {row.status === "missing" ? (
+                            <>
+                              <div className="row" style={{ marginTop: 0 }}>
+                                <button type="button" disabled={busy} onClick={() => relocateMissingVideo(row)}>
+                                  Relocate file
+                                </button>
+                                <button type="button" disabled={busy} onClick={() => queueApprovedMissing([row])}>
+                                  Approve redownload
+                                </button>
+                              </div>
+                              {row.failed_url || row.last_error ? (
+                                <div style={{ marginTop: 8 }}>
+                                  <input
+                                    value={replacementUrlByIdentity[key] ?? ""}
+                                    disabled={busy}
+                                    onChange={(event) => setReplacementUrlByIdentity((current) => ({
+                                      ...current,
+                                      [key]: event.currentTarget.value,
+                                    }))}
+                                    placeholder="Replacement link for the same video"
+                                    style={{ width: "100%" }}
+                                  />
+                                  <div className="row" style={{ marginTop: 6 }}>
+                                    <button type="button" disabled={busy} onClick={() => replaceFailedSourceUrl(row)}>
+                                      Use replacement link
+                                    </button>
+                                    <button type="button" disabled={busy} onClick={() => removeMissingLibraryRecord(row)}>
+                                      Remove library record
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : null}
+                            </>
+                          ) : row.status === "operator_deleted" ? (
+                            <span>
+                              Protected from Redownload all. Open Media Library → Deleted and
+                              explicitly select this video to redownload it.
+                            </span>
+                          ) : row.status === "playlist_excluded" ? (
+                            <span>Use Restore and redownload from the subscription’s Excluded downloads view.</span>
+                          ) : row.status === "storage_unreachable" ? (
+                            <span>Check the NAS/storage connection. No record was changed.</span>
+                          ) : row.status === "storage_slow" ? (
+                            <span>The bounded storage probe was too slow. No record was changed; retry after storage responsiveness recovers.</span>
+                          ) : (
+                            <span>No action needed.</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="row" aria-label="Download review pages" role="group">
+              <span>{downloadPreflightOffset + 1}–{Math.min(downloadPreflightOffset + downloadPreflightPageSize, downloadPreflightRows.length)} of {downloadPreflightRows.length} to review</span>
+              {lastDownloadPreflightPage > 0 && (
+                <>
+                  <button type="button" disabled={visibleDownloadPreflightPage === 0} onClick={() => setDownloadPreflightPage(visibleDownloadPreflightPage - 1)}>Previous</button>
+                  <button type="button" disabled={visibleDownloadPreflightPage === lastDownloadPreflightPage} onClick={() => setDownloadPreflightPage(visibleDownloadPreflightPage + 1)}>Next</button>
+                </>
+              )}
+            </div>
+            </div>
+          </div>
+        ) : null}
+        <details className="download-options"><summary>Technical queue state</summary>
+        <div
+          id="youtube-single-live-queue"
+          data-testid="youtube-single-live-queue"
+          style={{ borderTop: "1px solid #e5e7eb", marginTop: 16, paddingTop: 12 }}
+        >
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>Technical queue state</h3>
+            <span style={{ color: "#4b5563" }}>
+              {youtubeSingleActivityPage
+                ? `${youtubeSingleActivityPage.running} downloading · ${youtubeSingleActivityPage.queued} queued`
+                : "Loading active single videos…"}
+            </span>
+          </div>
+          {singleActivityRows.error && <p role="alert">{singleActivityRows.error} <button type="button" onClick={singleActivityRows.retry}>Retry</button></p>}
+          <VirtualCollection totalCount={singleActivityRows.total} getItem={singleActivityRows.getItem} onRangeChange={singleActivityRows.ensureRange} loading={singleActivityRows.loading} enabled={singlesVisible} estimateSize={100} resetKey="youtube-single-active" label="All active single downloads" getItemKey={(job) => job.id} renderItem={(job) => {
+                      const pct = Math.max(0, Math.min(100, Math.round((job.progress || 0) * 100)));
+                      const sourceUrl = liveSingleSourceUrl(job);
+                      return (
+                        <div className="single-activity-row" key={job.id} data-testid={`youtube-single-live-job-${job.id}`}>
+                          <div>
+                            <strong>{job.status === "running" ? ((job.progress || 0) <= 0.05001 ? "Preparing / provider pacing" : "Downloading") : "Queued"}</strong>
+                            <div style={{ color: "#4b5563", fontSize: 12 }}>
+                              Job <code>{job.id.slice(0, 8)}</code>
+                            </div>
+                            {job.status === "queued" ? <button type="button" disabled={busy} data-agent-action-id={`downloads.start-existing.${job.id}`} data-agent-effect-class="reversible_state_change" onClick={() => void startExistingDownload(job.id)}>Start this video…</button> : null}
+                          </div>
+                          <div style={{ minWidth: 260, overflowWrap: "anywhere" }}>
+                            <div style={{ fontWeight: 600 }}>
+                              {job.target_title || sourceUrl || "Single video"}
+                            </div>
+                            {job.target_title && sourceUrl ? (
+                              <div style={{ color: "#4b5563", fontSize: 12 }}>{sourceUrl}</div>
+                            ) : null}
+                          </div>
+                          <div>{job.batch_id ? <><code>{job.batch_id.slice(0, 8)}</code>{job.status === "queued" ? <button type="button" disabled={busy} data-agent-action-id={`downloads.start-batch.${job.batch_id}`} data-agent-effect-class="reversible_state_change" onClick={() => void startExistingDownload(job.id, job.batch_id!)}>Start this batch…</button> : null}</> : "—"}</div>
+                          <div style={{ minWidth: 180 }}>
+                            <div
+                              className="job-bar"
+                              role="progressbar"
+                              aria-label={`${job.target_title || "Video"} ${job.status}`}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={job.status === "running" ? pct : undefined}
+                            >
+                              <div
+                                className={`job-bar-fill job-bar-${job.status}${job.status === "queued" ? " is-indeterminate" : ""}`}
+                                style={job.status === "running" ? { width: `${pct}%` } : undefined}
+                              />
+                            </div>
+                            <strong>{job.status === "running" ? `Job stage ${pct}% (not transfer progress)` : "Waiting for its track slot"}</strong>
+                          </div>
+                        </div>
+                      );
+          }} />
+        </div>
+        </details>
+        <div style={{ borderTop: "1px solid #e5e7eb", marginTop: 16, paddingTop: 12 }}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>Downloaded single videos</h3>
+            <span style={{ color: "#4b5563" }}>
+              {youtubeSingleHistoryAppliedSearch && youtubeSingleHistoryPage
+                ? `${youtubeSingleHistoryPage.filtered_total} matching of ${youtubeSingleHistoryPage.canonical_total}`
+                : youtubeSingleHistoryPage?.canonical_total ?? youtubeSingleVideoItems.length} canonical item
+              {(youtubeSingleHistoryPage?.canonical_total ?? youtubeSingleVideoItems.length) === 1 ? "" : "s"}
+            </span>
+          </div>
+          {youtubeSingleHistoryPage ? (
+            <div
+              data-testid="youtube-single-history-lineage-status"
+              style={{ color: "#4b5563", fontSize: 12, marginTop: 6 }}
+            >
+              {youtubeSingleHistoryPage.backfill.has_more
+                ? `Classifying older downloads in the background · ${youtubeSingleHistoryPage.backfill.remaining_candidates} proven job link${youtubeSingleHistoryPage.backfill.remaining_candidates === 1 ? "" : "s"} left to inspect.`
+                : "Canonical history classification is up to date."}
+              {youtubeSingleUnclassifiedTotal == null
+                ? youtubeSingleUnclassifiedError
+                  ? " Older unclassified-item count is temporarily unavailable."
+                  : " Checking older unclassified items in the background."
+                : youtubeSingleUnclassifiedTotal > 0
+                  ? ` ${youtubeSingleUnclassifiedTotal} older YouTube item${youtubeSingleUnclassifiedTotal === 1 ? " is" : "s are"} preserved as unclassified and excluded from this single-video list.`
+                  : ""}
+              {youtubeLineageBackfillError ? (
+                <button
+                  type="button"
+                  style={{ marginLeft: 8 }}
+                  onClick={() => {
+                    setYoutubeLineageReadFailures(0);
+                    setError((previous) => previous === youtubeLineageBackfillError ? null : previous);
+                    setYoutubeLineageBackfillError(null);
+                  }}
+                >
+                  Retry classification
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="row">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+              <span>Search</span>
+              <input
+                value={youtubeSingleHistorySearch}
+                disabled={busy}
+                onChange={(e) => setYoutubeSingleHistorySearch(e.currentTarget.value)}
+                placeholder="Search title, URL, or path"
+                style={{ width: "100%" }}
+              />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Order</span>
+              <select
+                value={youtubeSingleHistoryDirection}
+                disabled={busy}
+                onChange={(e) =>
+                  setYoutubeSingleHistoryDirection(e.currentTarget.value === "asc" ? "asc" : "desc")
+                }
+              >
+                <option value="desc">Latest first</option>
+                <option value="asc">Oldest first</option>
+              </select>
+            </label>
+          </div>
+          {collectionRows.error && <p role="alert">{collectionRows.error} <button type="button" onClick={collectionRows.retry}>Retry</button></p>}
+          <VirtualCollection totalCount={collectionRows.total} getItem={collectionRows.getItem} onRangeChange={collectionRows.ensureRange} loading={collectionRows.loading} enabled={singlesVisible} estimateSize={96} resetKey={collectionKey} label="All downloaded single videos" getItemKey={(item) => item.id} renderItem={(item) => <div className="single-history-row" data-testid={`single-history-${item.id}`}>
+            <ThumbnailPreview itemId={item.id} path={item.thumbnail_path} />
+            <div><strong>{item.title || fileName(item.media_path) || item.id}</strong><div style={{ overflowWrap: "anywhere" }}>{item.source_uri || item.media_path}</div></div>
+            <span>{new Date(item.created_at_ms).toLocaleString()}</span>
+            <div className="row"><button type="button" data-agent-action-id={`media.open.${item.id}`} data-agent-effect-class="reversible_state_change" disabled={busy || pendingShellItems.has(item.id)} onClick={() => void openMediaFile(item)}>Open</button><button type="button" data-agent-action-id={`media.reveal.${item.id}`} data-agent-effect-class="reversible_state_change" disabled={busy || pendingShellItems.has(item.id)} onClick={() => void revealMediaFile(item)}>Reveal</button></div>
+          </div>} />
+        </div>
         </div>
       ) : null}
 
-      {error ? <div className="error">{error}</div> : null}
-      {notice ? <div className="card">{notice}</div> : null}
+      {showYoutubeRecurringPanel ? (
+        <div
+          className="archiver-lane-content"
+          id="video-archiver-subscriptions-panel"
+          role={mode === "video_ingest" ? "tabpanel" : undefined}
+        >
+        <h2>Subscriptions</h2>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Automatically check your saved channels and playlists for new videos.
+        </div>
 
+        <SubscriptionEntry
+          sourceUrl={subscriptionUrl}
+          onSourceUrlChange={setSubscriptionUrl}
+          editing={subscriptionEditId !== null}
+          busy={busy}
+          onSubmit={() => void saveSubscription(subscriptionEditId === null)}
+          onSaveOnly={() => void saveSubscription(false)}
+          onClear={resetSubscriptionEditor}
+        >
+            <div className="row">
+              <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                <span>Name (optional)</span>
+                <input
+                  value={subscriptionTitle}
+                  aria-label="Subscription title" data-agent-action-id="subscriptions.title" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text"
+                  disabled={busy}
+                  onChange={(e) => setSubscriptionTitle(e.currentTarget.value)}
+                  placeholder="Use the source link until its name is available"
+                  style={{ width: "100%" }}
+                />
+              </label>
+
+            </div>
+            <div className="row">
+              <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                <span>Library</span>
+                <select
+                  value={subscriptionLibraryId}
+                  aria-label="Subscription library" data-agent-action-id="subscriptions.library" data-agent-effect-class="reversible_state_change" data-agent-input-kind="select"
+                  disabled={busy || videoLibraries.length === 0 || !!subscriptionOutputDirOverride.trim()}
+                  onChange={(e) => setSubscriptionLibraryId(e.currentTarget.value)}
+                >
+                  {videoLibraries.map((library) => (
+                    <option key={library.id} value={library.id}>
+                      {library.name}{library.exists ? "" : " (missing)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <details>
+              <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
+                Folder options (optional)
+              </summary>
+              <div className="row" style={{ marginTop: 6 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                  <span>Folder name</span>
+                  <input
+                    value={subscriptionFolderMap}
+                    disabled={busy}
+                    onChange={(e) => setSubscriptionFolderMap(e.currentTarget.value)}
+                    placeholder="channel_map_name"
+                    style={{ width: "100%" }}
+                    title="Name of the subfolder these videos are saved into. Leave blank to use a folder named after the channel."
+                  />
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                  <span>Save to folder (optional)</span>
+                  <input
+                    value={subscriptionOutputDirOverride}
+                    disabled={busy}
+                    onChange={(e) => setSubscriptionOutputDirOverride(e.currentTarget.value)}
+                    placeholder="Optional absolute folder path"
+                    style={{ width: "100%" }}
+                    title="Pick a specific folder for this subscription. Leave blank to use the default video folder."
+                  />
+                </label>
+                <button type="button" disabled={busy} onClick={chooseSubscriptionOutputDir}>
+                  Choose folder
+                </button>
+              </div>
+            </details>
+            <div className="row">
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={subscriptionActive}
+                  disabled={
+                    busy ||
+                    subscriptions.find((candidate) => candidate.id === subscriptionEditId)
+                      ?.source_status === "deleted"
+                  }
+                  onChange={(e) => setSubscriptionActive(e.currentTarget.checked)}
+                />
+                <span>Active</span>
+              </label>
+              {subscriptions.find((candidate) => candidate.id === subscriptionEditId)?.source_status ===
+              "deleted" ? (
+                <span style={{ color: "#475569", fontSize: 12 }}>
+                  Deleted status is retained while editing. Restore it from the detail pane to queue it again.
+                </span>
+              ) : null}
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Preset</span>
+                <select
+                  value={subscriptionPresetId}
+                  disabled={busy}
+                  onChange={(e) => setSubscriptionPresetId(e.currentTarget.value)}
+                >
+                  <option value="">(Default preset)</option>
+                  {(downloadPresets?.presets ?? []).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Refresh every (hours)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.floor(maxSubscriptionRefreshIntervalMinutes / 60)}
+                  step={1}
+                  value={Math.round((subscriptionRefreshIntervalMinutes / 60) * 10) / 10}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const hours = Number(e.currentTarget.value);
+                    const minutes = Number.isFinite(hours)
+                      ? Math.round(hours * 60)
+                      : minSubscriptionRefreshIntervalMinutes;
+                    setSubscriptionRefreshIntervalMinutes(
+                      Math.max(
+                        minSubscriptionRefreshIntervalMinutes,
+                        Math.min(maxSubscriptionRefreshIntervalMinutes, minutes),
+                      ),
+                    );
+                  }}
+                  style={{ width: 90 }}
+                  title="How often this subscription is auto-checked for new videos. Stored in minutes; edited in hours."
+                />
+              </label>
+            </div>
+            {advancedMode ? (
+              <div className="row">
+                <span style={{ color: "#4b5563" }} title="Optional labels — tick the groups this subscription belongs to">
+                  In groups
+                </span>
+                {subscriptionGroups.length ? (
+                  subscriptionGroups.map((group) => (
+                    <label key={group.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={subscriptionGroupIds.includes(group.id)}
+                        disabled={busy}
+                        onChange={() => toggleSubscriptionGroup(group.id)}
+                      />
+                      <span>{group.name}</span>
+                    </label>
+                  ))
+                ) : (
+                  <span style={{ color: "#4b5563" }}>No groups yet.</span>
+                )}
+              </div>
+            ) : null}
+        </SubscriptionEntry>
+        {laneActivity}
+
+        <SubscriptionTools search={subscriptionSearch} onSearchChange={setSubscriptionSearch} busy={busy} actions={<>
+          <button
+            type="button"
+            disabled={busy || !youtubeSubscriptionsKnown || allActiveSubscriptionCount === 0}
+            onClick={updateAllSubscriptions}
+            style={{ fontWeight: 700 }}
+            title="Check EVERY active subscription for new videos right now — ignores each subscription's interval and any group filter, and clears Stop. New videos appear in Jobs."
+          >
+            {!youtubeSubscriptionsKnown ? (subscriptionsListState === "failed" ? "Subscriptions unavailable" : "Loading subscriptions…") : subscriptionGroupFilterId
+              ? `Update ALL now (${allActiveSubscriptionCount}, ignores filter)`
+              : `Update all now (${allActiveSubscriptionCount})`}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={stopRecurringSubscriptions}
+            title="Pause recurring subscription syncing. One-off downloads keep running; paused work resumes on the next Update all or restart."
+          >
+            {recurringStopped ? "Stopped — Stop again" : "Stop"}
+          </button>
+        </>}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Provider:</span>
+            <select
+              value={subscriptionProviderFilter}
+              aria-label="Subscription provider filter" data-agent-action-id="subscriptions.filter-provider" data-agent-effect-class="read_only" data-agent-input-kind="select"
+              disabled={busy}
+              onChange={(e) => setSubscriptionProviderFilter(e.currentTarget.value as any)}
+            >
+              <option value="all">All providers</option>
+              <option value="youtube">YouTube</option>
+              <option value="instagram">Instagram</option>
+              <option value="tiktok">TikTok</option>
+            </select>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Status:</span>
+            <select
+              value={subscriptionStatusFilter}
+              aria-label="Subscription status filter" data-agent-action-id="subscriptions.filter-status" data-agent-effect-class="read_only" data-agent-input-kind="select"
+              disabled={busy}
+              onChange={(e) => setSubscriptionStatusFilter(e.currentTarget.value as any)}
+            >
+              <option value="all">All statuses</option>
+              <option value="normal">Normal</option>
+              <option value="needs_attention">Needs attention</option>
+              <option value="unavailable">Unavailable</option>
+              <option value="deleted">Deleted</option>
+              <option value="paused">Paused</option>
+            </select>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Group:</span>
+            <select
+              value={subscriptionGroupFilterId}
+              aria-label="Subscription group filter" data-agent-action-id="subscriptions.filter-group" data-agent-effect-class="read_only" data-agent-input-kind="select"
+              disabled={busy}
+              onChange={(e) => setSubscriptionGroupFilterId(e.currentTarget.value)}
+            >
+              <option value="">All groups</option>
+              {subscriptionGroups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Sort:</span>
+            <select
+              value={subscriptionSort}
+              aria-label="Subscription sort" data-agent-action-id="subscriptions.sort" data-agent-effect-class="read_only" data-agent-input-kind="select"
+              disabled={busy}
+              onChange={(e) => setSubscriptionSort(e.currentTarget.value as any)}
+            >
+              <option value="title_asc">Title (A-Z)</option>
+              <option value="title_desc">Title (Z-A)</option>
+              <option value="last_checked">Recently checked</option>
+              <option value="count_desc">Most downloaded</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={busy || !youtubeSubscriptionsKnown || activeSubscriptionCount === 0}
+            onClick={queueAllActiveSubscriptions}
+            title="Check only the subscriptions whose interval has elapsed since their last check (respects the group filter)."
+          >
+            {youtubeSubscriptionsKnown ? `${subscriptionGroupFilterId ? "Check due in group" : "Check due now"} (${activeSubscriptionCount})` : "Waiting for subscription list"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => refresh()}
+            title="Reload this list from the local database (updated counts, last-checked times). Does not contact YouTube or download anything."
+          >
+            Reload list
+          </button>
+        </SubscriptionTools>
+
+        {/* Import / Export and Migration */}
+        <details style={{ display: "inline-block", marginBottom: 8 }}>
+          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
+            Import / export &amp; migration
+          </summary>
+          <div className="row" style={{ marginTop: 6 }}>
+            <button type="button" disabled={busy} onClick={exportSubscriptionsJson}>
+              Export JSON
+            </button>
+            <button type="button" disabled={busy} onClick={importSubscriptionsJson}>
+              Import JSON
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => scanFolderSeedArchive()}
+              title="Scan a folder of videos you already downloaded so VoxVulgi knows not to download them again."
+            >
+              Mark existing videos as done
+            </button>
+          </div>
+        </details>
+
+
+
+        {visible && mode === "video_ingest" ? <SubscriptionStatusScreen
+          known={youtubeSubscriptionsKnown}
+          loadingFailed={subscriptionsListState === "failed"}
+          total={subscriptionOverview.total}
+          filtered={Boolean(subscriptionGroupFilterId || subscriptionStatusFilter !== "all" || subscriptionSearch.trim())}
+          updating={subscriptionOverview.updating}
+          needsYourAction={subscriptionOverview.needsYourAction}
+          appIsRetrying={subscriptionOverview.appIsRetrying}
+          lastSyncLabel={formatTimeAgo(subscriptionOverview.lastSync)}
+          breakdown={subscriptionOverview.breakdown.map((entry) => ({ key: entry.label, label: compactFailureLabel(entry.label), count: entry.count, whoActs: entry.whoActs }))}
+          activeFilter={attentionFilter}
+          onFilter={setAttentionFilter}
+          summaryError={subscriptionSummaryError}
+          projectionNotice={Object.values(subscriptionProjectionState).some((state) => state === "stale")
+            ? "Some subscription totals could not refresh; showing the last confirmed values."
+            : Object.values(subscriptionProjectionState).some((state) => state === "error")
+              ? "Subscription totals are unavailable; failed polls are not shown as empty results." : null}
+        /> : null}
+
+        {!hideProcessingList && (() => {
+          const checkingIds = new Set<string>(activeRefreshSubIds);
+          for (const a of Object.values(subActivity)) {
+            if (a.phase === "checking") checkingIds.add(a.subscription_id);
+          }
+          if (!checkingIds.size) return null;
+          return (
+            <div className="sub-processing">
+              {Array.from(checkingIds).map((subId) => {
+                const sub = subscriptions.find((s) => s.id === subId);
+                const title = sub?.title ?? subId;
+                return (
+                  <div key={subId} className="sub-processing-row">
+                    <span className="sub-processing-label">
+                      Checking {title} for new videos…
+                    </span>
+                    <div className="sub-bar sub-processing-bar">
+                      <div className="sub-bar-fill sub-bar-fill-downloading" style={{ width: "100%" }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+
+        <section className={`subscription-browser${selectedSubscription ? " has-selection" : ""}`} aria-label="Saved subscription browser" data-testid="subscription-browser">
+          <SubscriptionBrowser
+            active={visible}
+            rows={renderedSubscriptions.map((sub) => {
+              const downloaded = archiveStats[sub.id] ?? 0;
+              const activity = resolveSubscriptionActivity(sub.id, activeRefreshSubIds.has(sub.id), subDownloadActivity, subActivity);
+              const runState = subscriptionRunState(sub, activity);
+              const pres = subscriptionRunPresentation(runState);
+              const failure = subscriptionAttentionChip(sub);
+              const errorPres = runState === "error" ? whoActsPillPresentation(failure?.whoActs) : null;
+              const provider = inferSubscriptionProvider(sub.source_url);
+              const statusDetail = activity.checking ? "Checking for new videos…"
+                : activity.running > 0 ? `${activity.running} running · ${activity.queued} queued`
+                : activity.queued > 0 ? `${activity.queued} queued · waiting to download`
+                : sub.source_status === "deleted" ? "Deleted · not queued"
+                : sub.source_status === "unavailable" ? "Source URL unavailable"
+                : !sub.active ? "Paused"
+                : sub.last_checked_at_ms == null ? (!subscriptionSummaryReady || subscriptionSummaryError ? "Check status awaiting confirmation" : "Never checked") : "";
+              return {
+                id: sub.id, title: sub.title, sourceUrl: sub.source_url,
+                provider: provider === "youtube" ? "YouTube" : provider === "instagram" ? "Instagram" : provider === "tiktok" ? "TikTok" : "Web",
+                kind: inferSubscriptionType(sub.source_url), saved: downloaded, indexed: sub.upstream_total ?? null,
+                providerMark: provider === "youtube" ? <img src={youtubeLogo} alt="YouTube" className="subscription-youtube-logo" /> : undefined,
+                folderPending: pendingShellItems.has(`youtube-subscription:${sub.id}`),
+                status: <span className="subscription-bar-status-label">{errorPres?.label ?? pres.label}</span>,
+                statusDetail,
+                statusTitle: [statusDetail, subActivity[sub.id]?.current_title, sub.last_error_message].filter(Boolean).join("\n"),
+              };
+            })}
+            selectedId={selectedSubscriptionId}
+            onSelect={(id) => {
+              const expanding = selectedSubscriptionId !== id;
+              setSelectedSubscriptionId(expanding ? id : null);
+              if (expanding) requestAnimationFrame(() => subscriptionBrowserDetailsRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
+            }}
+            onOpenFolder={(id) => { void openYoutubeSubscriptionFolder(id); }}
+            selectedOutsidePage={false}
+            matchingCount={youtubeSubscriptionsKnown ? displayedSubscriptions.length : null}
+            summary={<div role="status" data-testid="youtube-saved-subscription-count" style={{ color: "#4b5563", marginTop: 4 }}>
+          {subscriptionsListState === "failed"
+            ? subscriptions.length
+              ? `Saved subscriptions: ${subscriptions.length} (could not refresh — database busy; retrying)`
+              : "Could not load your subscriptions (database busy) — retrying automatically; use Reload list if this persists."
+            : subscriptionsListState === "loading" && !subscriptions.length
+              ? "Loading your subscriptions…"
+              : `Saved subscriptions: ${subscriptions.length}`}
+          {subscriptionGroupFilterId ? ` (filtered: ${groupNameById.get(subscriptionGroupFilterId) ?? "group"})` : ""}
+        </div>}
+            tools={<button
+            type="button"
+            data-agent-action-id="subscriptions.activity.toggle" data-agent-effect-class="read_only" aria-pressed={!hideProcessingList}
+            onClick={() =>
+              setHideProcessingList((v) => {
+                const next = !v;
+                safeLocalStorageSet(
+                  "voxvulgi.v1.library.hide_processing_list",
+                  next ? "1" : "0",
+                );
+                return next;
+              })
+            }
+            title="Show or hide the green 'Checking for new videos' activity list"
+          >
+            {hideProcessingList ? "Show activity list" : "Hide activity list"}
+          </button>}
+            footer={<span>{displayedSubscriptions.length} subscriptions</span>}
+            empty={!youtubeSubscriptionsKnown ? (subscriptionsListState === "failed" ? "Could not load saved subscriptions. Reload the list to retry." : "Loading saved subscriptions…") : subscriptions.length ? "No subscriptions match this filter. Clear the filter to see all." : "No subscriptions yet. Add one with the form above."}
+            details={selectedSubscription ? <div ref={subscriptionBrowserDetailsRef} className="subscription-browser-detail sub-detail" role="region" aria-label="Selected subscription details" data-testid="subscription-browser-details">
+            <div className="subscription-browser-detail-tools"><button type="button" data-agent-action-id="subscriptions.details.close" data-agent-effect-class="read_only" onClick={() => setSelectedSubscriptionId(null)}>Close details</button></div>
+            {(() => {
+              const sub = selectedSubscription;
+              const boundLibrary = sub.library_id ? videoLibraryById.get(sub.library_id) : null;
+              const subscriptionRoot = boundLibrary
+                ? boundLibrary.root_path
+                : defaultSubscriptionDownloadsDir;
+              const target = describeRecurringTarget(
+                sub.output_dir_override,
+                subscriptionRoot,
+                sub.folder_map,
+              );
+              const downloaded = archiveStats[sub.id] ?? 0;
+              const total = sub.upstream_total ?? null;
+              const isRefreshing = activeRefreshSubIds.has(sub.id);
+              const activity = resolveSubscriptionActivity(
+                sub.id,
+                isRefreshing,
+                subDownloadActivity,
+                subActivity,
+              );
+              const runState = subscriptionRunState(sub, activity);
+              const pres = subscriptionRunPresentation(runState);
+              const detailFailure = subscriptionAttentionChip(sub);
+              const detailErrorPres = runState === "error" ? whoActsPillPresentation(detailFailure?.whoActs) : null;
+              const stateLabel = detailErrorPres?.label ?? pres.label;
+              const act = subActivity[sub.id];
+              const liveActive =
+                activity.checking || activity.running > 0 || activity.queued > 0;
+              const showDetailFailure = detailFailure != null;
+
+              return (
+                <>
+                  <div className="sub-detail-head">
+                    <span className="sub-detail-title">{sub.title}</span>
+                    <span className={`sub-pill ${pres.pillClassName}`} style={detailErrorPres ? { background: "#f5ebce", color: "#775923" } : pres.pillStyle}>{stateLabel}</span>
+                  </div>
+                  <SubscriptionIndexStatus key={sub.id} subscriptionId={sub.id} jobId={act?.refresh_job_id ?? null} />
+                  {sub.last_checked_at_ms == null && sub.source_status !== "deleted" ? (
+                    <div role="status" className="sub-detail-progress">
+                      {!subscriptionSummaryReady || subscriptionSummaryError
+                        ? "Check status could not yet be confirmed. The last loaded subscription details are retained; refresh will retry automatically."
+                        : isRefreshing
+                        ? "First check is queued or running; no upstream check has completed yet. See Activity for queue status."
+                        : "This subscription is saved but has never been checked. Use Check now to find videos; the subscription's download settings still apply."}
+                    </div>
+                  ) : null}
+
+                  {/* 4 Detail Tabs: Overview, Media, Activity, Settings */}
+                  <div role="tablist" className="sub-detail-tabs" aria-label="Subscription details">
+                    <button
+                      type="button"
+                      role="tab"
+                      className={subscriptionDetailTab === "overview" ? "seg-on" : undefined}
+                      aria-pressed={subscriptionDetailTab === "overview"}
+                      aria-selected={subscriptionDetailTab === "overview"}
+                      data-agent-action-id="subscriptions.details.overview" data-agent-effect-class="read_only" onClick={() => setSubscriptionDetailTab("overview")}
+                    >
+                      Overview
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className={subscriptionDetailTab === "media" ? "seg-on" : undefined}
+                      aria-pressed={subscriptionDetailTab === "media"}
+                      aria-selected={subscriptionDetailTab === "media"}
+                      data-agent-action-id="subscriptions.details.media" data-agent-effect-class="read_only" onClick={() => setSubscriptionDetailTab("media")}
+                    >
+                      Media ({downloaded} archived)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className={subscriptionDetailTab === "activity" ? "seg-on" : undefined}
+                      aria-pressed={subscriptionDetailTab === "activity"}
+                      aria-selected={subscriptionDetailTab === "activity"}
+                      data-agent-action-id="subscriptions.details.activity" data-agent-effect-class="read_only" onClick={() => setSubscriptionDetailTab("activity")}
+                    >
+                      Activity {liveActive ? "· active" : ""}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className={subscriptionDetailTab === "settings" ? "seg-on" : undefined}
+                      aria-pressed={subscriptionDetailTab === "settings"}
+                      aria-selected={subscriptionDetailTab === "settings"}
+                      data-agent-action-id="subscriptions.details.settings" data-agent-effect-class="read_only" onClick={() => setSubscriptionDetailTab("settings")}
+                    >
+                      Settings
+                    </button>
+                  </div>
+
+                  {/* TAB 1: OVERVIEW */}
+                  {subscriptionDetailTab === "overview" ? (
+                    <div>
+                      {showDetailFailure && detailFailure ? (
+                        <div className="sub-detail-progress">
+                          <FailureExplainer
+                            appearance="display"
+                            failure={detailFailure}
+                            rawMessage={sub.last_error_message}
+                            lastErrorAtMs={sub.last_error_at_ms}
+                            nextCheckAtMs={sub.next_check_at_ms ?? sub.next_allowed_refresh_at_ms}
+                            actionHandlers={subscriptionFailureActionHandlers(sub)}
+                            disabled={busy}
+                          />
+                        </div>
+                      ) : null}
+                      <div className="sub-detail-progress">
+                        {total != null ? (
+                          <>
+                            <strong>{downloaded}</strong> of <strong>{total}</strong> videos downloaded
+                            {sub.last_new_found ? ` · ${sub.last_new_found} new at last check` : ""}
+                          </>
+                        ) : (
+                          <>
+                            <strong>{downloaded}</strong> downloaded · total unknown until the first check
+                          </>
+                        )}
+                      </div>
+                      <dl className="sub-detail-grid">
+                        <dt>Type</dt>
+                        <dd>
+                          {inferSubscriptionType(sub.source_url)}
+                          {sub.source_status === "normal" && !sub.active ? " (paused)" : ""}
+                        </dd>
+                        <dt>Status</dt>
+                        <dd>
+                          {sub.source_status === "normal"
+                            ? "Normal"
+                            : sub.source_status === "unavailable"
+                              ? "Unavailable — the subscription URL returned HTTP 404. This does not prove its hosting channel was deleted."
+                              : "Deleted — manually marked; refresh queueing is blocked."}
+                          {sub.source_status_changed_at_ms
+                            ? ` · ${new Date(sub.source_status_changed_at_ms).toLocaleString()}`
+                            : ""}
+                          {sub.source_status_change_source
+                            ? ` · ${sub.source_status_change_source.replace(/_/g, " ")}`
+                            : ""}
+                        </dd>
+                        <dt>URL</dt>
+                        <dd className="sub-detail-wrap">{sub.source_url}</dd>
+                        <dt>Target</dt>
+                        <dd className="sub-detail-wrap">
+                          {target.mode}{target.path ? ` — ${target.path}` : ""}
+                          {boundLibrary ? (
+                            <span className={boundLibrary.exists ? "sub-lib-ok" : "sub-lib-missing"}>
+                              {" "}({boundLibrary.name}{boundLibrary.exists ? "" : " missing"})
+                            </span>
+                          ) : null}
+                        </dd>
+                        <dt>Already-downloaded tracking</dt>
+                        <dd>
+                          Stored by VoxVulgi separately from this target folder. Existing target-folder
+                          history is merged into the managed tracking state when needed.
+                        </dd>
+                        <dt>Folder name</dt>
+                        <dd>{sub.folder_map || "-"}</dd>
+                        <dt>Preset</dt>
+                        <dd>
+                          {sub.preset_id
+                            ? downloadPresets?.presets.find((p) => p.id === sub.preset_id)?.title ??
+                              sub.preset_id
+                            : "(default)"}
+                        </dd>
+                        <dt>Groups</dt>
+                        <dd>
+                          {sub.group_ids.length
+                            ? sub.group_ids.map((id) => groupNameById.get(id) ?? id).join(", ")
+                            : "-"}
+                        </dd>
+                        <dt>Refresh</dt>
+                        <dd>{formatRefreshIntervalHours(sub.refresh_interval_minutes)}</dd>
+                        <dt>Last checked</dt>
+                        <dd data-testid={`subscription-last-checked-${sub.id}`} aria-label={sub.last_checked_at_ms ? `Last checked ${new Date(sub.last_checked_at_ms).toISOString()}` : "Last checked never"}>
+                          {sub.last_checked_at_ms
+                            ? `${new Date(sub.last_checked_at_ms).toLocaleString()} (${formatTimeAgo(sub.last_checked_at_ms)})`
+                            : "never"}
+                        </dd>
+                        <dt>Last queued</dt>
+                        <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "-"}</dd>
+                        <dt>Backoff</dt>
+                        <dd>
+                          {sub.next_allowed_refresh_at_ms && sub.next_allowed_refresh_at_ms > Date.now()
+                            ? `retry after ${new Date(sub.next_allowed_refresh_at_ms).toLocaleString()}`
+                            : "ready"}
+                          {sub.consecutive_failures > 0 ? ` (${sub.consecutive_failures} fail)` : ""}
+                        </dd>
+                      </dl>
+                      <div className="row sub-detail-actions">
+                        <button
+                          type="button"
+                          disabled={busy || sub.source_status === "deleted"}
+                          onClick={() => queueSubscription(sub.id)}
+                          data-agent-action-id={`subscriptions.check.${sub.id}`} data-agent-effect-class="reversible_state_change"
+                          title={
+                            sub.source_status === "deleted"
+                              ? "Restore this subscription before queueing it."
+                              : sub.source_status === "unavailable"
+                                ? "Check the URL again. A success restores Normal; another HTTP 404 keeps it Unavailable."
+                                : "Queue a check for this subscription only. Newly found videos use its normal download settings; provider and queue holds still apply. Does not resume unrelated jobs."
+                          }
+                        >
+                          Check now
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => editSubscription(sub)}
+                          data-agent-action-id={`subscriptions.edit.${sub.id}`}
+                          data-agent-effect-class="read_only"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            editSubscription(sub);
+                            setNotice("Paste the corrected channel or playlist URL in the YouTube URL field, then save.");
+                          }}
+                          title="Load this subscription into the form so you can paste a corrected @handle or stable /channel/UC... URL."
+                        >
+                          Refresh URL
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openYoutubeSubscriptionFolder(sub.id)}
+                        >
+                          Open folder
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => scanFolderSeedArchive(sub.id)}
+                          title="Scan this folder for videos you already have so they are not downloaded again."
+                        >
+                          Mark existing as done
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            setSubscriptionManualStatus(
+                              sub,
+                              sub.source_status === "deleted" ? "normal" : "deleted",
+                            )
+                          }
+                          title={
+                            sub.source_status === "deleted"
+                              ? "Restore this preserved subscription and allow refresh queueing again."
+                              : "Stop all future refresh queueing while keeping videos, subtitles, metadata, memberships, and history."
+                          }
+                        >
+                          {sub.source_status === "deleted"
+                            ? "Restore subscription"
+                            : "Mark subscription deleted"}
+                        </button>
+                      </div>
+                      <div style={{ color: "#64748b", fontSize: 12, marginTop: 8 }}>
+                        Preserved subscription safety: saved videos, subtitles, source memberships, metadata, and job history will be kept when marking deleted.
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {subscriptionDetailTab === "media" ? (
+                    <SubscriptionMedia key={sub.id} hostDownloads={downloadDir?.host_download_dir} subscriptionId={sub.id} revision={subscriptionMediaRevision + (sub.last_checked_at_ms ?? 0) + (archiveStats[sub.id] ?? 0)} deleteMode={libraryFileDeleteMode} onDeleteModeChange={setLibraryFileDeleteMode} onOpen={openMediaFile} onReveal={revealMediaFile} onDelete={(ids) => deleteSelectedVideoFiles(ids, "subscription")} onRestore={(ids) => redownloadSelectedDeletedVideos(ids, "subscription")} />
+                  ) : null}
+
+                    {/* TAB 3: ACTIVITY */}
+                    {subscriptionDetailTab === "activity" ? (
+                      <div style={{ marginTop: 8 }}>
+                        <div className="sub-detail-progress" style={{ padding: 10, background: "rgba(255, 255, 255, 0.4)", borderRadius: 6 }}>
+                          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                            Drain &amp; Sync Status: {stateLabel}
+                          </div>
+                          {liveActive ? (
+                            <div>
+                              {runState === "checking" ? (
+                                "Checking channel for new videos…"
+                              ) : runState === "waiting" ? (
+                                <>
+                                  <strong>{activity.queued}</strong> queued · waiting to download
+                                </>
+                              ) : (
+                                <>
+                                  Queued <strong>{activity.queued}</strong> · Running <strong>{activity.running}</strong> · Succeeded <strong>{act?.succeeded ?? 0}</strong>
+                                  {act && act.failed > 0 ? <> · Failed <strong>{act.failed}</strong></> : null}
+                                </>
+                              )}
+                              {runState === "downloading" && act?.current_title ? (
+                                <div className="sub-detail-wrap" style={{ marginTop: 4, fontStyle: "italic" }}>
+                                  Downloading: {act.current_title}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <div style={{ color: "#64748b" }}>
+                              No active refresh or download jobs in progress. Next scheduled check is governed by interval settings.
+                            </div>
+                          )}
+                        </div>
+                        <dl className="sub-detail-grid" style={{ marginTop: 12 }}>
+                          <dt>Last checked</dt>
+                          <dd data-testid={`subscription-last-checked-${sub.id}`} aria-label={sub.last_checked_at_ms ? `Last checked ${new Date(sub.last_checked_at_ms).toISOString()}` : "Last checked never"}>{sub.last_checked_at_ms ? `${new Date(sub.last_checked_at_ms).toLocaleString()} (${formatTimeAgo(sub.last_checked_at_ms)})` : "never"}</dd>
+                          <dt>Last queued</dt>
+                          <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "-"}</dd>
+                          <dt>Backoff status</dt>
+                          <dd>
+                            {sub.next_allowed_refresh_at_ms && sub.next_allowed_refresh_at_ms > Date.now()
+                              ? `retry allowed after ${new Date(sub.next_allowed_refresh_at_ms).toLocaleString()}`
+                              : "ready for refresh"}
+                          </dd>
+                        </dl>
+                      </div>
+                    ) : null}
+
+                    {/* TAB 4: SETTINGS */}
+                    {subscriptionDetailTab === "settings" ? (
+                      <div style={{ marginTop: 8 }}>
+                        <div className="row">
+                          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                            <span>Subfolder map name</span>
+                            <input
+                              value={sub.folder_map || ""}
+                              disabled={true}
+                              style={{ width: "100%" }}
+                            />
+                          </label>
+                        </div>
+                        <div className="row">
+                          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+                            <span>Folder override</span>
+                            <input
+                              value={sub.output_dir_override || ""}
+                              disabled={true}
+                              style={{ width: "100%" }}
+                            />
+                          </label>
+                        </div>
+                        <div className="row">
+                          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <span>Refresh interval</span>
+                            <input
+                              value={formatRefreshIntervalHours(sub.refresh_interval_minutes)}
+                              disabled={true}
+                              style={{ width: 120 }}
+                            />
+                          </label>
+                          <button type="button" disabled={busy} onClick={() => editSubscription(sub)}>
+                            Edit in Form
+                          </button>
+                        </div>
+                        <div style={{ color: "#64748b", fontSize: 12, marginTop: 12 }}>
+                          Provider capabilities: Managed through <strong>Options → Video Archiver</strong>. Pacing, quality thresholds, format preferences, and session tokens apply automatically.
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </div> : null}
+
+          />
+
+        </section>
+        </div>
+      ) : null}
+      {/* Single posts lane: batch ingest form + recent Instagram media */}
+      {showInstagramArchive && (mode !== "instagram_archive" || instagramArchiverTab === "posts_single") ? (
+        <>
+        <div
+          className="card"
+          id={mode === "instagram_archive" ? "instagram-archiver-single-panel" : undefined}
+          role={mode === "instagram_archive" ? "tabpanel" : undefined}
+        >
+        <h2>Instagram posts, stories and reels</h2>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Paste individual Instagram post, story, or reel links to save them once. For private accounts,
+          use your connected browser sign-in. To keep a complete profile updated over time, add it in the <strong>Subscriptions</strong> tab.
+        </div>
+        <textarea
+          aria-label="instagram source links" data-agent-action-id="archiver.instagram.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={instagramBatchText}
+          onChange={(e) => setInstagramBatchText(e.currentTarget.value)}
+          disabled={busy}
+          placeholder={"https://www.instagram.com/p/abc123\nhttps://www.instagram.com/yourdad/"}
+          rows={4}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div className="row"><button type="button" disabled={busy || parsedInstagramUrlCount === 0} data-agent-action-id="archiver.instagram.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueInstagramBatch}>Download posts ({parsedInstagramUrlCount})</button></div>
+        {laneActivity}
+        <details className="download-options"><summary>Sign-in and folder options</summary>
+        <div style={{ color: "#4b5563", marginTop: 8 }}>
+          Posts are saved to <code>{defaultInstagramDownloadsDir || "-"}</code>. You can change the
+          default in <strong>Options</strong>, or pick a folder just for this batch below.
+        </div>
+        <div className="row">
+          <label style={{ display: "grid", gap: 6, flex: 1 }}>
+            <span title="Your Instagram sign-in, needed only for private posts or profiles.">Sign-in (optional)</span>
+            <textarea
+              value={instagramBatchAuthCookie}
+              disabled={busy}
+              onChange={(e) => setInstagramBatchAuthCookie(e.currentTarget.value)}
+              placeholder="Paste your saved Instagram sign-in, or the path to a sign-in file"
+              rows={3}
+              style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+            />
+          </label>
+        </div>
+        <details>
+          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
+            Sign-in from your browser (optional)
+          </summary>
+          <div className="row" style={{ marginTop: 6 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={instagramBatchUseBrowserCookies}
+                disabled={busy}
+                onChange={(e) => {
+                  const checked = e.currentTarget.checked;
+                  setInstagramBatchUseBrowserCookies(checked);
+                  if (checked && !instagramBatchBrowserCookieSource.trim()) {
+                    setInstagramBatchBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
+                  }
+                }}
+              />
+              <span>Use browser cookies (fallback)</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Browser</span>
+              <select
+                value={instagramBatchBrowserCookieSource}
+                disabled={busy || !instagramBatchUseBrowserCookies}
+                onChange={(e) => setInstagramBatchBrowserCookieSource(e.currentTarget.value)}
+              >
+                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div style={{ color: "#4b5563" }}>
+              Only used as a backup when the pasted sign-in above is not enough.
+            </div>
+          </div>
+        </details>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+            <span>Save to folder (optional)</span>
+            <input
+              value={instagramBatchOutputDir}
+              disabled={busy}
+              onChange={(e) => setInstagramBatchOutputDir(e.currentTarget.value)}
+              placeholder="Optional absolute folder path"
+              style={{ width: "100%" }}
+              title="Pick a folder for just this batch. Leave blank to use the default Instagram folder."
+            />
+          </label>
+          <button type="button" disabled={busy} onClick={chooseInstagramOutputDir}>
+            Choose folder
+          </button>
+        </div>
+        </details>
+        </div>
+
+        <div className="card">
+        <h2>Recent Instagram media</h2>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Latest 10 Instagram items already indexed in the library. Thumbnails are shown without
+          crop framing so posts, stories, and reels are easier to inspect quickly. Star items with ★ to save them to your Favorites gallery.
+        </div>
+        {recentInstagramItems.length ? (
+          <div
+            style={{
+              display: "grid",
+              gap: 12,
+              gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
+            }}
+          >
+            {recentInstagramItems.map((item) => {
+              const isFav = mediaFavorites.has(item.id);
+              return (
+              <article
+                key={item.id}
+                style={{
+                  display: "grid",
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 10,
+                  border: "1px solid rgba(126, 145, 167, 0.3)",
+                  background: "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
+                  position: "relative",
+                }}
+              >
+                <div style={{ position: "relative", width: 146, height: 146 }}>
+                  <ThumbnailPreview
+                    itemId={item.id}
+                    path={item.thumbnail_path}
+                    fit="contain"
+                    width={146}
+                    height={146}
+                  />
+                  <button
+                    type="button"
+                    aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+                    title={isFav ? "Remove from favorites" : "Mark as favorite"}
+                    style={{
+                      position: "absolute",
+                      top: 4,
+                      right: 4,
+                      background: "rgba(0, 0, 0, 0.6)",
+                      border: "none",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      fontSize: 16,
+                      lineHeight: "1",
+                      padding: "3px 6px",
+                      color: isFav ? "#f59e0b" : "#e5e7eb",
+                    }}
+                    onClick={() => {
+                      setMediaFavorites((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(item.id)) next.delete(item.id);
+                        else next.add(item.id);
+                        return next;
+                      });
+                    }}
+                  >
+                    {isFav ? "★" : "☆"}
+                  </button>
+                </div>
+                <strong style={{ lineHeight: 1.2 }}>{item.title}</strong>
+                {titleProvenanceLabel(item.title_provenance) ? (
+                  <div style={{ color: "#4b5563", fontSize: 12 }}>
+                    {titleProvenanceLabel(item.title_provenance)}
+                    {item.title_problem ? ` · ${item.title_problem.replace(/_/g, " ")}` : ""}
+                  </div>
+                ) : null}
+                <div style={{ color: "#4b5563", fontSize: 12, wordBreak: "break-word" }}>
+                  {item.media_path}
+                </div>
+                <div className="row" style={{ marginTop: 0 }}>
+                  <button type="button" disabled={busy || pendingShellItems.has(item.id)} onClick={() => openMediaFile(item)}>
+                    Open file
+                  </button>
+                  <button type="button" disabled={busy || pendingShellItems.has(item.id)} onClick={() => revealMediaFile(item)}>
+                    Open folder
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+          </div>
+        ) : (
+          <div style={{ color: "#4b5563" }}>
+            No Instagram items are indexed yet. Queue a batch or a saved subscription first.
+          </div>
+        )}
+        </div>
+        </>
+      ) : null}
+
+      {/* Subscriptions lane */}
+      {showInstagramArchive && (mode !== "instagram_archive" ? advancedMode : instagramArchiverTab === "subscriptions") ? (
+        <div
+          className="card"
+          id={mode === "instagram_archive" ? "instagram-archiver-subscriptions-panel" : undefined}
+          role={mode === "instagram_archive" ? "tabpanel" : undefined}
+        >
+        <h2>Instagram subscriptions</h2>
+        <SubscriptionEntry sourceUrl={instagramSubscriptionUrl} onSourceUrlChange={setInstagramSubscriptionUrl} editing={instagramSubscriptionEditId !== null} busy={busy} onSubmit={() => void saveInstagramSubscription(instagramSubscriptionEditId === null)} onSaveOnly={() => void saveInstagramSubscription(false)} onClear={resetInstagramSubscriptionEditor} actionPrefix="archiver.instagram.subscription" sourceLabel="Paste an Instagram profile link" placeholder="https://www.instagram.com/username/" primaryLabel="Subscribe & check" description="Index all available posts first, then download new dated items newest first. Saved or deleted items stay skipped.">
+        {/* Recurring profiles use the pinned profile provider and a browser session. */}
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Save an Instagram profile so VoxVulgi checks it for new posts on its own. To save an
+          individual post, story, or reel just once instead, use the first lane. Checking runs slowly and one profile at a
+          time &mdash; Meta is strict about automation, so this is kept deliberately passive.
+        </div>
+        <div
+          style={{
+            marginBottom: 10,
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "rgba(75, 123, 176, 0.10)",
+            color: "#2b557d",
+            fontSize: 13,
+          }}
+        >
+          Your connected Instagram browser in <strong>Options &rarr; Instagram sign-in</strong>{" "}
+          is used automatically. You can select a different signed-in browser for one profile below.
+        </div>
+          <label className="archiver-optional-name">Name (optional)<input value={instagramSubscriptionTitle} disabled={busy} onChange={(event) => setInstagramSubscriptionTitle(event.currentTarget.value)} placeholder="Use the profile link until its name is available" /></label>
+          <div className="row" style={{ marginTop: 8, flexWrap: "wrap", gap: 12 }}>
+            <label style={{ display: "grid", gap: 6, minWidth: 200, flex: 1 }}>
+              <span>Folder name inside downloads</span>
+              <input
+                value={instagramSubscriptionFolderMap}
+                disabled={busy}
+                onChange={(e) => setInstagramSubscriptionFolderMap(e.currentTarget.value)}
+                placeholder="Subfolder name (defaults to profile name)"
+              />
+            </label>
+            <div style={{ display: "grid", gap: 6, minWidth: 240, flex: 1 }}>
+              <span>Save to folder (overrides default)</span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  style={{ flex: 1 }}
+                  value={instagramSubscriptionOutputDirOverride}
+                  disabled={busy}
+                  onChange={(e) =>
+                    setInstagramSubscriptionOutputDirOverride(e.currentTarget.value)
+                  }
+                  placeholder={defaultInstagramSubscriptionDownloadsDir || "Optional absolute folder path"}
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={chooseInstagramSubscriptionOutputDir}
+                >
+                  Browse...
+                </button>
+              </div>
+            </div>
+            <label style={{ display: "grid", gap: 6, minWidth: 160 }}>
+              <span>Check for new posts</span>
+              <select
+                value={instagramSubscriptionRefreshIntervalMinutes}
+                disabled={busy}
+                onChange={(e) =>
+                  setInstagramSubscriptionRefreshIntervalMinutes(Number(e.currentTarget.value))
+                }
+              >
+                <option value={30}>Every 30 minutes</option>
+                <option value={60}>Every hour</option>
+                <option value={120}>Every 2 hours</option>
+                <option value={360}>Every 6 hours</option>
+                <option value={720}>Every 12 hours</option>
+                <option value={1440}>Once a day</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludePosts} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludePosts(e.currentTarget.checked)} />Posts</label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeReels} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeReels(e.currentTarget.checked)} />Reels</label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeStories} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeStories(e.currentTarget.checked)} />Stories</label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 160 }}>
+              <input
+                type="checkbox"
+                checked={instagramSubscriptionActive}
+                disabled={busy}
+                onChange={(e) => setInstagramSubscriptionActive(e.currentTarget.checked)}
+              />
+              <span>Active</span>
+            </label>
+          </div>
+          <div className="row" style={{ marginTop: 8 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={instagramSubscriptionUseBrowserCookies}
+                disabled={busy}
+                onChange={(e) => {
+                  const checked = e.currentTarget.checked;
+                  setInstagramSubscriptionUseBrowserCookies(checked);
+                  if (checked && !instagramSubscriptionBrowserCookieSource.trim()) {
+                    setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
+                  }
+                }}
+              />
+              <span>Use a profile-specific browser sign-in</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Browser</span>
+              <select
+                value={instagramSubscriptionBrowserCookieSource}
+                disabled={busy || !instagramSubscriptionUseBrowserCookies}
+                onChange={(e) =>
+                  setInstagramSubscriptionBrowserCookieSource(e.currentTarget.value)
+                }
+              >
+                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </SubscriptionEntry>
+        {laneActivity}
+
+        {/* Master-detail subscription list */}
+        <div style={{ marginTop: 14 }}>
+          {/* Status strip */}
+          <div className="sub-overview-strip" role="region" aria-label="Instagram subscription status summary">
+            <span className="sub-overview-pill" role="status" data-testid="instagram-saved-subscription-count">
+              {instagramSubscriptionsKnown ? <><strong>{instagramSubscriptionOverview.total}</strong> {instagramSubscriptionOverview.total === 1 ? "subscription" : "subscriptions"}</> : instagramSubscriptionsListState === "failed" ? "Could not load saved Instagram subscriptions. Reload this page to retry." : "Loading saved Instagram subscriptions…"}
+            </span>
+            {instagramSubscriptionsKnown ? <span className="sub-overview-pill">
+              <strong>{activeInstagramSubscriptionCount}</strong> active
+            </span> : null}
+            {activeRefreshSubIds.size > 0 ? (
+              <span className="sub-overview-pill sub-overview-pill--updating">
+                <span className="sub-status-dot sub-status-dot--updating" aria-hidden="true" />
+                <strong>{activeRefreshSubIds.size}</strong> checking
+              </span>
+            ) : null}
+            {instagramSubscriptionOverview.lastSync ? (
+              <span className="sub-overview-last-sync">
+                Last check: {new Date(instagramSubscriptionOverview.lastSync).toLocaleTimeString()}
+              </span>
+            ) : null}
+            <div className="sub-overview-actions">
+              <button
+                type="button"
+                className="sub-refresh-all-btn"
+                disabled={busy || !instagramSubscriptionsKnown || !activeInstagramSubscriptionCount}
+                onClick={queueAllActiveInstagramSubscriptions}
+                title="Check every active Instagram subscription for new posts now"
+              >
+                {instagramSubscriptionsKnown ? "Check all now" : "Waiting for subscription list"}
+              </button>
+            </div>
+          </div>
+
+          <div className="sub-master-detail" style={{ marginTop: 10 }}>
+            {/* Master: list */}
+            <VirtualCollection totalCount={instagramSubscriptions.length} getItem={(index) => instagramSubscriptions[index]} getItemKey={(sub) => sub.id} estimateSize={66} resetKey="instagram-sources" label="All Instagram subscriptions" enabled={visible} loading={instagramSubscriptionsListState === "loading"} className="sub-master-list" empty={instagramSubscriptionsListState === "failed" ? "Could not load saved Instagram subscriptions. Reload to retry." : "No Instagram subscriptions yet. Add an Instagram profile link above."} renderItem={(sub) => {
+                  const isSelected = sub.id === selectedInstagramSubscriptionId;
+                  const isUpdating = activeRefreshSubIds.has(sub.id);
+                  return (
+                    <div
+                      key={sub.id}
+                      role="button"
+                      aria-pressed={isSelected} data-agent-action-id={`instagram.subscription.select.${sub.id}`} data-agent-effect-class="read_only"
+                      tabIndex={0}
+                      className={`sub-master-row ${isSelected ? "sub-master-row--selected" : ""} ${isUpdating ? "sub-master-row--updating" : ""}`}
+                      onClick={() => setSelectedInstagramSubscriptionId(sub.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedInstagramSubscriptionId(sub.id);
+                        }
+                      }}
+                    >
+                      <span
+                        className={`sub-status-dot ${isUpdating ? "sub-status-dot--updating" : sub.active ? "sub-status-dot--active" : "sub-status-dot--paused"}`}
+                        title={isUpdating ? "Checking now" : sub.active ? "Active" : "Paused"}
+                        aria-hidden="true"
+                      />
+                      <div className="sub-master-row-main">
+                        <strong className="sub-master-title">{sub.title || sub.source_url}</strong>
+                        <span className="sub-master-url">{sub.source_url}</span>
+                      </div>
+                    </div>
+                  );
+            }} />
+
+            {/* Detail: selected subscription panel */}
+            <div className="sub-detail-panel" role="region" aria-label="Subscription details">
+              {selectedInstagramSubscription ? (
+                (() => {
+                  const sub = selectedInstagramSubscription;
+                  const isUpdating = activeRefreshSubIds.has(sub.id);
+                  return (
+                    <>
+                      <div className="sub-detail-header">
+                        <div className="sub-detail-title-block">
+                          <h3>{sub.title || sub.source_url}</h3>
+                          <a
+                            href={sub.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="sub-detail-url-link"
+                          >
+                            {sub.source_url} &rarr;
+                          </a>
+                        </div>
+                        <div className="sub-detail-badge-group">
+                          <span className={`sub-status-badge ${sub.active ? "sub-status-badge--active" : "sub-status-badge--paused"}`}>
+                            {sub.active ? "Active" : "Paused"}
+                          </span>
+                          {isUpdating ? (
+                            <span className="sub-status-badge sub-status-badge--updating">
+                              Checking now
+                            </span>
+                          ) : null}
+                          {sub.hold_reason ? (
+                            <span className="sub-status-badge" style={whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).pillStyle}>
+                              {whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).label}
+                            </span>
+                          ) : null}
+                          {sub.auth_session_configured ? (
+                            <span className="sub-status-badge" style={{ background: "rgba(22, 101, 52, 0.10)", color: "#166534" }}>
+                              Custom sign-in
+                            </span>
+                          ) : (
+                            <span className="sub-status-badge" style={{ background: "rgba(75, 123, 176, 0.10)", color: "#2b557d" }}>
+                              Options sign-in
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <SubscriptionIndexStatus key={`${sub.id}-${sub.last_queued_at_ms ?? 0}`} subscriptionId={sub.id} jobId={null} />
+                      <dl className="sub-detail-meta-grid">
+                        <div>
+                          <dt>Folder name</dt>
+                          <dd><code>{sub.folder_map || sub.title || "—"}</code></dd>
+                        </div>
+                        <div>
+                          <dt>Folder location</dt>
+                          <dd>
+                            <code>
+                              {sub.output_dir_override || defaultInstagramDownloadsDir || "Default Instagram folder"}
+                            </code>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Check frequency</dt>
+                          <dd>Every {sub.refresh_interval_minutes} minutes</dd>
+                        </div>
+                        <div>
+                          <dt>Last queued</dt>
+                          <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "Never"}</dd>
+                        </div>
+                        <div>
+                          <dt>Provider</dt>
+                          <dd>{sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · capability {sub.capability_epoch}</dd>
+                        </div>
+                        <div>
+                          <dt>Last successful check</dt>
+                          <dd>{sub.last_success_at_ms ? new Date(sub.last_success_at_ms).toLocaleString() : "Never"}</dd>
+                        </div>
+                        <div>
+                          <dt>Last discovery</dt>
+                          <dd>{sub.last_canonical_discovery_count} canonical item{sub.last_canonical_discovery_count === 1 ? "" : "s"} · checkpoint {sub.cursor_json ? "saved" : "not established"}</dd>
+                        </div>
+                        <div>
+                          <dt>Canonical profile</dt>
+                          <dd><code>{sub.canonical_profile_id || "Not resolved yet"}</code></dd>
+                        </div>
+                      </dl>
+                      {sub.hold_reason ? (
+                        <div className="error-inline" role="alert">
+                          <strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}
+                        </div>
+                      ) : null}
+                      {sub.last_error ? (
+                        <FailureExplainer
+                          failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}
+                          rawMessage={sub.last_error}
+                          lastErrorAtMs={sub.last_error_at_ms}
+                          nextCheckAtMs={sub.next_allowed_refresh_at_ms}
+                          actionHandlers={socialFailureActionHandlers(sub, "instagram")}
+                          disabled={busy}
+                        />
+                      ) : null}
+                      <div className="row sub-detail-actions">
+                        <button type="button" disabled={busy} onClick={() => queueInstagramSubscription(sub.id)}>
+                          Queue now
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => editInstagramSubscription(sub)}>
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openInstagramSubscriptionFolder(sub.id)}
+                        >
+                          Open folder
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => deleteInstagramSubscription(sub.id)}>
+                          Archive
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()
+              ) : (
+                <div className="sub-detail-empty">
+                  Select a profile on the left to see its details and actions.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        </div>
+      ) : null}
+
+      {/* Gallery lane: dedicated Instagram gallery with subscription filter and favorites */}
+      {showInstagramArchive && (mode !== "instagram_archive" || instagramArchiverTab === "gallery") ? (
+        <div
+          className="card"
+          id={mode === "instagram_archive" ? "instagram-archiver-gallery-panel" : undefined}
+          role={mode === "instagram_archive" ? "tabpanel" : undefined}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Instagram Gallery</h2>
+              <div style={{ color: "#4b5563", fontSize: 13, marginTop: 2 }}>
+                Browse your archived Instagram media by subscription, or filter for your starred favorites (★).
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <select
+                aria-label="Filter by Instagram profile"
+                data-agent-action-id="archiver.instagram.gallery.profile" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                value={instagramGalleryProfileFilter}
+                onChange={(e) => setInstagramGalleryProfileFilter(e.currentTarget.value)}
+                style={{ padding: "6px 10px", borderRadius: 6 }}
+              >
+                <option value="">All profiles ({instagramSubscriptions.length} subscriptions)</option>
+                {instagramSubscriptions.map((sub) => (
+                  <option key={sub.id} value={sub.id}>
+                    {sub.title || sub.source_url}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className={instagramGalleryFavoritesOnly ? "seg-on" : undefined}
+                aria-pressed={instagramGalleryFavoritesOnly}
+                data-agent-action-id="archiver.instagram.gallery.favorites" data-agent-effect-class="read_only"
+                onClick={() => setInstagramGalleryFavoritesOnly(!instagramGalleryFavoritesOnly)}
+                style={{
+                  padding: "6px 12px",
+                  fontWeight: 600,
+                  color: instagramGalleryFavoritesOnly ? "#d97706" : undefined,
+                }}
+              >
+                ★ Favorites only
+              </button>
+              <input
+                type="search"
+                placeholder="Search all saved Instagram media…"
+                aria-label="Search all saved Instagram media" data-agent-action-id="archiver.instagram.gallery.search" data-agent-effect-class="read_only" data-agent-input-kind="text"
+                value={instagramGallerySearch}
+                onChange={(e) => setInstagramGallerySearch(e.currentTarget.value)}
+                style={{ padding: "6px 10px", width: 180 }}
+              />
+              <span style={{ color: "#6b7280", fontSize: 12 }}>
+                {mediaLibraryFilteredTotal} matching items
+              </span>
+            </div>
+          </div>
+
+          {canonicalResultsPending ? <p role="status">Searching all saved Instagram media…</p> : null}
+          {collectionRows.error && <p role="alert">{collectionRows.error} <button type="button" onClick={collectionRows.retry}>Retry</button></p>}
+          <VirtualCollection totalCount={collectionRows.total} getItem={collectionRows.getItem} onRangeChange={collectionRows.ensureRange} loading={canonicalResultsPending} enabled={visible} estimateSize={340} resetKey={collectionKey} label="Complete Instagram gallery" scrollElementRef={instagramColumns.ref} columns={instagramColumns.columns} getItemKey={(item) => item.id} renderItem={(item) => {
+                const isFav = mediaFavorites.has(item.id);
+                return (
+                  <article
+                    key={item.id}
+                    style={{
+                      display: "grid",
+                      gap: 8,
+                      padding: 12,
+                      borderRadius: 10,
+                      border: "1px solid rgba(126, 145, 167, 0.3)",
+                      background: "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
+                      position: "relative",
+                    }}
+                  >
+                    <label className="gallery-item-selection"><input type="checkbox" checked={mediaLibrarySelectedIds.has(item.id)} onChange={() => toggleSelectedId(setMediaLibrarySelectedIds, item.id)} aria-label={`Select ${item.title || item.media_path}`} data-agent-action-id={`archiver.instagram.gallery.select.${item.id}`} data-agent-effect-class="read_only" /> Select</label>
+                    <div style={{ position: "relative", width: "100%", height: 180, overflow: "hidden", borderRadius: 6, background: "#000" }}>
+                      <ThumbnailPreview
+                        itemId={item.id}
+                        path={item.thumbnail_path}
+                        fit="contain"
+                        width={200}
+                        height={180}
+                      />
+                      <button
+                        type="button"
+                        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+                        title={isFav ? "Remove from favorites" : "Mark as favorite"}
+                        style={{
+                          position: "absolute",
+                          top: 6,
+                          right: 6,
+                          background: "rgba(0, 0, 0, 0.6)",
+                          border: "none",
+                          borderRadius: 6,
+                          cursor: "pointer",
+                          fontSize: 18,
+                          lineHeight: "1",
+                          padding: "4px 8px",
+                          color: isFav ? "#f59e0b" : "#e5e7eb",
+                        }}
+                        onClick={() => {
+                          setMediaFavorites((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.id)) next.delete(item.id);
+                            else next.add(item.id);
+                            return next;
+                          });
+                        }}
+                      >
+                        {isFav ? "★" : "☆"}
+                      </button>
+                    </div>
+                    <strong style={{ lineHeight: 1.25, fontSize: 13, minHeight: 32, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
+                      {item.title || "Instagram Post"}
+                    </strong>
+                    <div style={{ color: "#4b5563", fontSize: 11, wordBreak: "break-word", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <MediaDestination path={item.media_path} hostDownloads={downloadDir?.host_download_dir} />
+                    </div>
+                    <div className="row" style={{ marginTop: 2, gap: 6 }}>
+                      <button type="button" disabled={busy || pendingShellItems.has(item.id)} onClick={() => openMediaFile(item)} style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}>
+                        Open
+                      </button>
+                      <button type="button" disabled={busy || pendingShellItems.has(item.id)} onClick={() => revealMediaFile(item)} style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}>
+                        Folder
+                      </button>
+                    </div>
+                  </article>
+                );
+          }} />
+          <div className="library-selection-toolbar media-collection-selection" aria-label="Instagram gallery selection actions">
+            <span>{mediaLibrarySelectedIds.size} selected</span>
+            <button type="button" disabled={busy || canonicalResultsPending || selectingAllMatches || mediaLibraryFilteredTotal === 0} data-agent-action-id="archiver.instagram.gallery.select-all" data-agent-effect-class="read_only" onClick={() => void selectAllMatchingMedia()}>Select all {mediaLibraryFilteredTotal} matches</button>
+            <button type="button" disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0} data-agent-safe-action="true" onClick={() => setMediaLibrarySelectedIds(new Set())}>Clear selection</button>
+            <label>Delete method <select value={libraryFileDeleteMode} data-agent-action-id="archiver.instagram.gallery.delete-method" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setLibraryFileDeleteMode(event.currentTarget.value === "permanent" ? "permanent" : "trash")}><option value="trash">Recycle Bin (empty it to free space)</option><option value="permanent">Permanent (free space now)</option></select></label>
+            <button type="button" disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0} onClick={() => void deleteSelectedVideoFiles(Array.from(mediaLibrarySelectedIds), "media_library")}>Delete selected files ({mediaLibrarySelectedIds.size})</button>
+          </div>
+
+        </div>
+      ) : null}
+
+      {showTiktokArchive ? (
+        <div className="archiver-workspace" data-testid="tiktok-archiver-workspace">
+          {tiktokArchiverTab === "single" ? (
+            <div id="tiktok-archiver-single-panel" role="tabpanel" style={{ marginTop: 16 }}>
+              <h2>TikTok single videos</h2>
+              <p>Paste TikTok video links to download them once.</p>
+              <textarea aria-label="tiktok source links" data-agent-action-id="archiver.tiktok.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={tiktokBatchText} onChange={(event) => setTiktokBatchText(event.currentTarget.value)} rows={5} disabled={busy} placeholder={"https://www.tiktok.com/@creator/video/1234567890"} style={{ width: "100%", boxSizing: "border-box" }} />
+              <div className="row">                <button type="button" disabled={busy || !tiktokBatchText.trim()} data-agent-action-id="archiver.tiktok.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueTiktokBatch}>Queue TikTok videos</button></div>
+              {laneActivity}
+              <details><summary>Folder and sign-in options</summary>              <div className="row">
+                <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokBatchOutputDir} onChange={(event) => setTiktokBatchOutputDir(event.currentTarget.value)} disabled={busy} style={{ width: "100%" }} /></label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokBatchUseBrowserCookies} onChange={(event) => setTiktokBatchUseBrowserCookies(event.currentTarget.checked)} disabled={busy} />Use browser sign-in</label>
+                {tiktokBatchUseBrowserCookies ? <select value={tiktokBatchBrowserCookieSource} onChange={(event) => setTiktokBatchBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
+
+              </div></details>
+            </div>
+          ) : (
+            <div id="tiktok-archiver-subscriptions-panel" role="tabpanel" style={{ marginTop: 16 }}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <div><h2>TikTok profile subscriptions</h2><p>Automatically check these profiles for new videos.</p></div>
+                <button type="button" disabled={busy} onClick={queueAllTiktokSubscriptions}>Check for new videos</button>
+              </div>
+              <SubscriptionEntry sourceUrl={tiktokSubscriptionUrl} onSourceUrlChange={setTiktokSubscriptionUrl} editing={tiktokSubscriptionEditId !== null} busy={busy} onSubmit={() => void saveTiktokSubscription(tiktokSubscriptionEditId === null)} onSaveOnly={() => void saveTiktokSubscription(false)} onClear={resetTiktokSubscriptionEditor} actionPrefix="archiver.tiktok.subscription" sourceLabel="Paste a TikTok profile link" placeholder="https://www.tiktok.com/@creator" primaryLabel="Subscribe & check" description="Index all available videos first, then download new dated videos newest first. Saved or deleted videos stay skipped.">
+                <label className="archiver-optional-name">Name (optional)<input value={tiktokSubscriptionTitle} disabled={busy} onChange={(event) => setTiktokSubscriptionTitle(event.currentTarget.value)} /></label>
+              <div className="row">
+                <label>Check every (minutes)<input type="number" min={5} max={10080} value={tiktokSubscriptionRefreshMinutes} onChange={(event) => setTiktokSubscriptionRefreshMinutes(Number(event.currentTarget.value))} /></label>
+                <label>Folder name<input value={tiktokSubscriptionFolderMap} onChange={(event) => setTiktokSubscriptionFolderMap(event.currentTarget.value)} /></label>
+                <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokSubscriptionOutputDir} onChange={(event) => setTiktokSubscriptionOutputDir(event.currentTarget.value)} style={{ width: "100%" }} /></label>
+              </div>
+              <div className="row">
+                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionActive} onChange={(event) => setTiktokSubscriptionActive(event.currentTarget.checked)} />Active</label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionUseBrowserCookies} onChange={(event) => setTiktokSubscriptionUseBrowserCookies(event.currentTarget.checked)} />Use browser sign-in</label>
+                {tiktokSubscriptionUseBrowserCookies ? <select value={tiktokSubscriptionBrowserCookieSource} onChange={(event) => setTiktokSubscriptionBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
+              </div>
+              </SubscriptionEntry>
+              {laneActivity}
+              <p role="status" data-testid="tiktok-saved-subscription-count">{tiktokSubscriptionsListState === "loading" && !tiktokSubscriptions.length ? "Loading saved TikTok subscriptions…" : tiktokSubscriptionsListState === "failed" && !tiktokSubscriptions.length ? "Could not load saved TikTok subscriptions. Reload this page to retry." : `Saved TikTok subscriptions: ${tiktokSubscriptions.length}`}</p>
+              {tiktokSubscriptions.filter((sub) => sub.last_queued_at_ms !== null).sort((a,b) => (b.last_queued_at_ms ?? 0) - (a.last_queued_at_ms ?? 0)).slice(0,1).map((sub) => (
+                <SubscriptionIndexStatus key={`${sub.id}-${sub.last_queued_at_ms}`} subscriptionId={sub.id} jobId={null} />
+              ))}
+              <VirtualCollection totalCount={tiktokSubscriptions.length} getItem={(index) => tiktokSubscriptions[index]} getItemKey={(sub) => sub.id} estimateSize={132} resetKey="tiktok-sources" label="All TikTok subscriptions" enabled={visible} loading={tiktokSubscriptionsListState === "loading"} empty={tiktokSubscriptionsListState === "failed" ? "Could not load saved TikTok subscriptions. Reload to retry." : "No TikTok profile subscriptions yet."} renderItem={(sub) => (
+                  <div key={sub.id} className="row" style={{ justifyContent: "space-between", borderTop: "1px solid rgba(126,145,167,.3)", paddingTop: 10 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong>{sub.title}</strong>
+                      <div style={{ color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.source_url}</div>
+                      <small>{sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
+                      {sub.hold_reason ? <div className="error-inline" role="alert"><strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}</div> : null}
+                      {sub.last_error ? (
+                        <FailureExplainer
+                          failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}
+                          rawMessage={sub.last_error}
+                          nextCheckAtMs={sub.next_allowed_refresh_at_ms}
+                          actionHandlers={socialFailureActionHandlers(sub, "tiktok")}
+                          disabled={busy}
+                        />
+                      ) : null}
+                    </div>
+                    <button type="button" disabled={busy} onClick={() => queueTiktokSubscription(sub.id)}>Queue now</button>
+                    <button type="button" disabled={busy} onClick={() => editTiktokSubscription(sub)}>Edit</button>
+                    <button type="button" disabled={busy} onClick={() => deleteTiktokSubscription(sub.id)}>Archive</button>
+                  </div>
+              )} />
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {mode === "image_archive" && imageArchiverLane === "subscriptions" ? (
+        <div id="image-archiver-subscriptions-panel" role="tabpanel" className="archiver-lane-content">
+          <ImageSubscriptions visible={visible} defaultFolder={defaultImageDownloadsDir} activity={laneActivity} />
+        </div>
+      ) : null}
+
+      {showImageArchive && advancedMode && (mode !== "image_archive" || imageArchiverLane === "single") ? (
+        <div className="archiver-lane-content" id="image-archiver-single-panel" role="tabpanel">
+        <h2>Pinterest archive crawler</h2>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Paste Pinterest board links to save whole boards at once. VoxVulgi follows each board so
+          you do not have to add pins one at a time.
+        </div>
+        <textarea
+          aria-label="pinterest source links" data-agent-action-id="archiver.pinterest.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={pinterestBatchText}
+          onChange={(e) => setPinterestBatchText(e.currentTarget.value)}
+          disabled={busy}
+          placeholder={"https://www.pinterest.com/example/board-name/\nhttps://www.pinterest.com/example/another-board/"}
+          rows={4}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy || parsedPinterestUrlCount === 0}
+            data-agent-action-id="archiver.pinterest.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueuePinterestBatch}
+          >
+            Queue Pinterest crawl ({parsedPinterestUrlCount})
+          </button>
+        </div>
+        {laneActivity}
+        <div style={{ color: "#4b5563", marginTop: 8 }}>
+          Images are saved to <code>{defaultImageDownloadsDir || "-"}</code>. You can change the
+          default in <strong>Options</strong>, or pick a folder just for this batch below.
+        </div>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+            <span>Save to folder (optional)</span>
+            <input
+              value={pinterestBatchOutputDir}
+              disabled={busy}
+              onChange={(e) => setPinterestBatchOutputDir(e.currentTarget.value)}
+              placeholder="Optional absolute folder path"
+              style={{ width: "100%" }}
+              title="Pick a folder for just this batch. Leave blank to use the default image folder."
+            />
+          </label>
+          <button type="button" disabled={busy} onClick={choosePinterestOutputDir}>
+            Choose folder
+          </button>
+        </div>
+        <div style={{ color: "#4b5563", marginTop: 8 }}>
+          Parsed Pinterest URLs: {parsedPinterestUrlCount}
+        </div>
+
+        </div>
+      ) : null}
+
+      {showImageArchive && !advancedMode && (mode !== "image_archive" || imageArchiverLane === "single") ? (
+        <div className="archiver-lane-content" id="image-archiver-single-panel" role="tabpanel">
+        <h2>Collect images</h2>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Paste web page links to collect their full-size images.
+        </div>
+        <div style={{ color: "#4b5563", marginBottom: 8 }}>
+          Images are saved to <code>{defaultImageDownloadsDir || "-"}</code>. You can change the
+          default in <strong>Options</strong>, or pick a folder just for this batch below.
+        </div>
+        <textarea
+          aria-label="images source links" data-agent-action-id="archiver.images.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={imageBatchUrlsText}
+          onChange={(e) => setImageBatchUrlsText(e.currentTarget.value)}
+          disabled={busy}
+          placeholder={"https://example.com/blog\nhttps://example.com/forum"}
+          rows={4}
+          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
+        />
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy || parsedImageUrlCount === 0}
+            data-agent-action-id="archiver.images.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueImageBatch}
+          >
+            Queue image batch ({parsedImageUrlCount})
+          </button>
+        </div>
+        {laneActivity}
+        <details>
+          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
+            Advanced options
+          </summary>
+          <div className="row" style={{ marginTop: 6 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Max pages</span>
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={imageBatchMaxPages}
+                disabled={busy}
+                onChange={(e) => setImageBatchMaxPages(Number(e.currentTarget.value))}
+                style={{ width: 120 }}
+                title="Most pages VoxVulgi will visit before stopping. Higher finds more but takes longer."
+              />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Wait between pages (s)</span>
+              <input
+                type="number"
+                min={0}
+                step={0.05}
+                value={imageBatchDelaySeconds}
+                disabled={busy}
+                onChange={(e) => setImageBatchDelaySeconds(Number(e.currentTarget.value))}
+                style={{ width: 110 }}
+                title="Pause between pages, in seconds. A small wait is gentler on the website."
+              />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={imageBatchFollowContentLinks}
+                disabled={busy}
+                onChange={(e) => setImageBatchFollowContentLinks(e.currentTarget.checked)}
+                title="Also open the individual posts or threads linked from each page to find more images."
+              />
+              <span>Also open linked posts</span>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={imageBatchAllowCrossDomain}
+                disabled={busy}
+                onChange={(e) => setImageBatchAllowCrossDomain(e.currentTarget.checked)}
+                title="Allow following links to other websites. Off keeps VoxVulgi on the site you pasted."
+              />
+              <span>Allow other websites</span>
+            </label>
+          </div>
+          <p className="muted">
+            Also open linked posts visits individual posts or threads found on each page. Allow other
+            websites permits those links to leave the website you pasted; leave it off to keep the
+            crawl on the original site.
+          </p>
+          <div className="row">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+              <span>Skip words</span>
+              <input
+                value={imageBatchSkipKeywords}
+                disabled={busy}
+                onChange={(e) => setImageBatchSkipKeywords(e.currentTarget.value)}
+                placeholder="avatar profile userpic"
+                style={{ width: "100%" }}
+                title="Skip images whose link contains any of these words (space-separated), such as avatar or profile."
+              />
+            </label>
+          </div>
+        </details>
+        <div className="row">
+          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+            <span>Save to folder (optional)</span>
+            <input
+              value={imageBatchOutputDir}
+              disabled={busy}
+              onChange={(e) => setImageBatchOutputDir(e.currentTarget.value)}
+              placeholder="Optional absolute folder path"
+              style={{ width: "100%" }}
+              title="Pick a folder for just this batch. Leave blank to use the default image folder."
+            />
+          </label>
+          <button type="button" disabled={busy} onClick={chooseImageOutputDir}>
+            Choose folder
+          </button>
+        </div>
+
+        <details>
+          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
+            Sign-in for login-only sites (optional)
+          </summary>
+          <div className="row" style={{ marginTop: 6 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
+              <span>Sign-in</span>
+              <input
+                value={imageBatchAuthCookie}
+                disabled={busy}
+                onChange={(e) => setImageBatchAuthCookie(e.currentTarget.value)}
+                placeholder="session=...; auth=..."
+                style={{ width: "100%" }}
+                title="Paste your saved sign-in for sites that require a login. Leave blank for public pages."
+              />
+            </label>
+          </div>
+        </details>
+        <div style={{ color: "#4b5563", marginTop: 8 }}>
+          Parsed start URLs: {parsedImageUrlCount}
+        </div>
+
+        </div>
+      ) : null}
+
+      {showMediaLibrary || showTiktokArchive ? (
+        <div className="archiver-lane-content">
+          {showTiktokArchive ? <h2>Saved TikTok media</h2> : null}
+          {!showMediaLibrary && canonicalResultsPending ? <p role="status">Searching all saved media…</p> : null}
+          <MediaLibraryTools
+            query={mediaLibrarySearch}
+            onQueryChange={setMediaLibrarySearch}
+            busy={busy}
+            libraryControls={showMediaLibrary ? {
+              category: mediaLibraryTypeFilter,
+              onCategoryChange: setMediaLibraryTypeFilter,
+              activeFilters: mediaLibraryActiveFilters,
+              onResetFilters: () => {
+                setMediaLibrarySourceFilter("all");
+                setMediaLibraryFileStatus("available");
+                setMediaLibrarySingleVideoOnly(false);
+                setMediaLibraryGroupMode("flat");
+                setMediaLibraryAvailability("all");
+                setMediaLibrarySubscriptionId("");
+                setMediaLibraryDateFrom("");
+                setMediaLibraryDateThrough("");
+                if (mediaLibraryTypeFilter === "other") setMediaLibraryTypeFilter("all");
+              },
+              savedViews: <MediaLibrarySavedViews current={currentMediaLibraryView} onApply={applyMediaLibraryView} disabled={busy} />,
+              primaryActions: <>
+                <label>Sort
+                  <select value={`${mediaLibrarySortBy}_${mediaLibrarySortDirection}`} disabled={busy} data-agent-action-id="library.sort" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setMediaLibrarySortBy(value === "title_asc" || value === "title_desc" ? "title" : "date");
+                    setMediaLibrarySortDirection(value === "title_asc" || value === "date_asc" ? "asc" : "desc");
+                  }}>
+                    <option value="date_desc">Newest first</option>
+                    <option value="date_asc">Oldest first</option>
+                    <option value="title_asc">Title A–Z</option>
+                    <option value="title_desc">Title Z–A</option>
+                  </select>
+                </label>
+                <label>View
+                  <select value={mediaLibraryViewMode} disabled={busy} data-agent-action-id="library.filter.view" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setMediaLibraryViewMode(event.currentTarget.value === "cards" ? "cards" : "list")}>
+                    <option value="list">List</option>
+                    <option value="cards">Grid</option>
+                  </select>
+                </label>
+                {mediaLibrarySelectedIds.size === 0 && <button type="button" aria-expanded={mediaLibrarySelectionVisible} aria-controls="media-library-selection-tools" data-agent-action-id="library.selection.toggle" data-agent-effect-class="read_only" disabled={busy} onClick={() => setShowMediaLibrarySelectionTools((value) => !value)}>
+                  {mediaLibrarySelectionVisible ? "Hide selection tools" : "Select items"}
+                </button>}
+                {mediaLibraryImportControls}
+              </>,
+            } : undefined}
+          >
+          <div className="row">
+            {showMediaLibrary && <>
+              <label>Subscription
+                <select value={mediaLibrarySubscriptionId} disabled={busy} data-agent-action-id="library.filter.subscription" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setMediaLibrarySubscriptionId(event.currentTarget.value)}>
+                  <option value="">All subscriptions</option>
+                  {mediaLibrarySubscriptionId && !mediaLibrarySubscriptionChoices.some((choice) => choice.id === mediaLibrarySubscriptionId) && <option value={mediaLibrarySubscriptionId}>Saved subscription</option>}
+                  {mediaLibrarySubscriptionChoices.map((choice) => <option key={choice.id} value={choice.id}>{choice.title}</option>)}
+                </select>
+                {mediaLibrarySubscriptionStatus !== "ready" && <small>{mediaLibrarySubscriptionStatus === "loading" ? "Loading sources…" : "Some sources could not be loaded."}</small>}
+              </label>
+              <label>File availability
+                <select value={mediaLibraryAvailability} disabled={busy} data-agent-action-id="library.filter.availability" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (isLibraryAvailability(value)) setMediaLibraryAvailability(value);
+                }}>
+                  <option value="all">Any last known state</option>
+                  <option value="present">Present when checked</option>
+                  <option value="missing">Missing when checked</option>
+                  <option value="unreachable">Storage unreachable when checked</option>
+                  <option value="slow">Check timed out</option>
+                  <option value="unknown">No recorded check</option>
+                </select>
+              </label>
+              <label>Added from <input type="date" value={mediaLibraryDateFrom} max={mediaLibraryDateThrough || undefined} disabled={busy} onChange={(event) => setMediaLibraryDateFrom(event.currentTarget.value)} /></label>
+              <label>Added through <input type="date" value={mediaLibraryDateThrough} min={mediaLibraryDateFrom || undefined} disabled={busy} onChange={(event) => setMediaLibraryDateThrough(event.currentTarget.value)} /></label>
+            </>}
+
+            {showMediaLibrary ? <label>
+              <input type="checkbox" checked={mediaLibraryTypeFilter === "other"} disabled={busy} data-agent-action-id="library.filter.other-media" data-agent-effect-class="read_only" onChange={(event) => setMediaLibraryTypeFilter(event.currentTarget.checked ? "other" : "all")} />
+              <span>Other media</span>
+            </label> : <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Type</span>
+              <select
+                value={mediaLibraryTypeFilter}
+                data-agent-action-id="library.filter.type" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibraryTypeFilter(
+                    e.currentTarget.value as typeof mediaLibraryTypeFilter,
+                  )
+                }
+              >
+                <option value="all">All</option>
+                <option value="video">Video</option>
+                <option value="image">Image</option>
+                <option value="audio">Audio</option>
+                <option value="favorites">Favorites</option>
+                <option value="other">Other</option>
+              </select>
+            </label>}
+            {!showTiktokArchive ? (
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Source</span>
+              <select
+                value={mediaLibrarySourceFilter}
+                data-agent-action-id="library.filter.source" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibrarySourceFilter(
+                    e.currentTarget.value as typeof mediaLibrarySourceFilter,
+                  )
+                }
+              >
+                <option value="all">All</option>
+                <option value="youtube">YouTube</option>
+                <option value="instagram">Instagram</option>
+                <option value="tiktok">TikTok</option>
+                <option value="local">Local import</option>
+              </select>
+            </label>
+            ) : null}
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>File status</span>
+              <select
+                value={mediaLibraryFileStatus}
+                data-agent-action-id="library.filter.file-status" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(event) =>
+                  setMediaLibraryFileStatus(
+                    event.currentTarget.value as typeof mediaLibraryFileStatus,
+                  )
+                }
+              >
+                <option value="available">Available</option>
+                <option value="operator_deleted">Deleted</option>
+                <option value="all">All (deleted last)</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={mediaLibrarySingleVideoOnly}
+                disabled={busy}
+                onChange={(e) => setMediaLibrarySingleVideoOnly(e.currentTarget.checked)}
+              />
+              <span>Single videos</span>
+            </label>
+            {!showMediaLibrary && <><label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Sort</span>
+              <select
+                value={mediaLibrarySortBy}
+                data-agent-action-id="library.filter.sort" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibrarySortBy(e.currentTarget.value as typeof mediaLibrarySortBy)
+                }
+              >
+                <option value="date">Date added</option>
+                <option value="title">Title</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Direction</span>
+              <select
+                value={mediaLibrarySortDirection}
+                data-agent-action-id="library.filter.direction" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibrarySortDirection(
+                    e.currentTarget.value as typeof mediaLibrarySortDirection,
+                  )
+                }
+              >
+                <option value="desc">Descending</option>
+                <option value="asc">Ascending</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>View</span>
+              <select
+                value={mediaLibraryViewMode}
+                data-agent-action-id="library.filter.view" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibraryViewMode(e.currentTarget.value as typeof mediaLibraryViewMode)
+                }
+              >
+                <option value="list">Archive list</option>
+                <option value="cards">Cards</option>
+              </select>
+            </label></>}
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Group by</span>
+              <select
+                value={mediaLibraryGroupMode}
+                data-agent-action-id="library.filter.group" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy}
+                onChange={(e) =>
+                  setMediaLibraryGroupMode(e.currentTarget.value as typeof mediaLibraryGroupMode)
+                }
+              >
+                <option value="container">Container / folder</option>
+                <option value="flat">Flat list</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>Singles</span>
+              <select
+                value={mediaLibrarySinglesPlacement}
+                data-agent-action-id="library.filter.singles-placement" data-agent-effect-class="read_only" data-agent-input-kind="select"
+                disabled={busy || mediaLibraryGroupMode === "flat"}
+                onChange={(e) =>
+                  setMediaLibrarySinglesPlacement(
+                    e.currentTarget.value as typeof mediaLibrarySinglesPlacement,
+                  )
+                }
+              >
+                <option value="top">Top</option>
+                <option value="bottom">Bottom</option>
+                <option value="mixed">Mixed</option>
+              </select>
+            </label>
+          </div>
+          </MediaLibraryTools>
+          {showMediaLibrary && <MediaLibraryResultStatus state={
+            collectionRows.error && !canonicalSearchPending
+              ? { kind: "failed", message: collectionRows.error, retry: collectionRows.retry }
+              : canonicalResultsPending
+                ? { kind: "pending", showingPrevious: collectionRows.showingPrevious || (canonicalSearchPending && collectionRows.total > 0) }
+                : { kind: "ready", total: collectionRows.total }
+          } />}
+          {(!showMediaLibrary || mediaLibrarySelectionVisible) && <div id={showMediaLibrary ? "media-library-selection-tools" : undefined} className="library-selection-toolbar media-collection-selection" aria-label="Media library selection actions">
+            <strong>{mediaLibrarySelectedIds.size} selected</strong>
+            <button type="button" disabled={mediaLibraryActionsBlocked || canonicalResultsPending || selectingAllMatches || !collectionRows.total} data-agent-action-id="library.select-all-matching" data-agent-effect-class="read_only" onClick={() => void selectAllMatchingMedia()}>{selectingAllMatches ? "Selecting…" : canonicalResultsPending ? "Select all matches" : `Select all ${collectionRows.total.toLocaleString()} matches`}</button>
+            <button
+              type="button"
+              data-agent-safe-action="true"
+              disabled={mediaLibraryActionsBlocked || (showMediaLibrary ? collectionRows.loadedItems : filteredMediaItems).length === 0}
+              onClick={() =>
+                setMediaLibrarySelectedIds(new Set((showMediaLibrary ? collectionRows.loadedItems : filteredMediaItems).map((item) => item.id)))
+              }
+            >
+              Select loaded
+            </button>
+            <button
+              type="button"
+              data-agent-safe-action="true"
+              disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0}
+              onClick={() => setMediaLibrarySelectedIds(new Set())}
+            >
+              Clear
+            </button>
+            {mediaLibrarySelectedIds.size > 0 && (!showMediaLibrary || mediaLibraryFileStatus !== "operator_deleted") ? <><label>
+              <span>Delete method</span>
+              <select
+                value={libraryFileDeleteMode}
+                disabled={busy}
+                onChange={(event) =>
+                  setLibraryFileDeleteMode(
+                    event.currentTarget.value as "trash" | "permanent",
+                  )
+                }
+              >
+                <option value="trash">Recycle Bin (empty it to free space)</option>
+                <option value="permanent">Permanent (free space now)</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={mediaLibraryActionsBlocked || mediaLibrarySelectedAvailableIds.length === 0}
+              onClick={() =>
+                deleteSelectedVideoFiles(mediaLibrarySelectedAvailableIds, "media_library")
+              }
+            >
+              Delete selected ({mediaLibrarySelectedAvailableIds.length})
+            </button></> : null}
+            {mediaLibrarySelectedDeletedIds.length > 0 ? (
+            <button
+              type="button"
+              disabled={mediaLibraryActionsBlocked}
+              onClick={() =>
+                redownloadSelectedDeletedVideos(
+                  mediaLibrarySelectedDeletedIds,
+                  "media_library",
+                )
+              }
+            >
+              Redownload selected YouTube videos ({mediaLibrarySelectedDeletedIds.length})
+            </button>
+            ) : null}
+          </div>}
+          {!showMediaLibrary && collectionRows.error && <p role="alert">{collectionRows.error} <button type="button" onClick={collectionRows.retry}>Retry</button></p>}
+          <div className={`media-library-results-layout${mediaLibraryInspected ? " has-inspector" : ""}`}>
+          <div className="media-library-results">
+          {showMediaLibrary && mediaLibraryViewMode === "list" && collectionRows.displayTotal > 0 && <div className="media-library-compact-row media-library-column-headings" aria-hidden="true">
+            <span /><span /><span>Title</span><span>Duration</span><span>Source</span><span>Date added</span><span>Status</span><span />
+          </div>}
+          <VirtualCollection totalCount={collectionRows.displayTotal} getItem={collectionRows.getDisplayItem} onRangeChange={collectionRows.ensureRange} loading={canonicalResultsPending && (!showMediaLibrary || !collectionRows.error || canonicalSearchPending)} empty={collectionRows.error ? "Results unavailable." : "No media matches the current search and filters."} enabled={visible} height={libraryViewportHeight} resetKey={`${collectionRows.displayKey}:${mediaLibraryViewMode}`} label="Complete media library" scrollElementRef={galleryColumns.ref} columns={mediaLibraryViewMode === "list" ? 1 : galleryColumns.columns} estimateSize={mediaLibraryViewMode === "list" ? 64 : 200} measureRows={mediaLibraryViewMode === "list" || groupingEnabled} getItemKey={(item) => item.id} renderItem={(item) => {
+            const row = { item, mediaKind: inferMediaKind(item), containerMeta: deriveLibraryContainerMeta(item, effectiveDownloadRoot) };
+            const group = collection.groupHeaders.get(item.id);
+            const matchLabel = collectionRows.showingPrevious ? null : mediaLibraryMatchLabel(item, settledCanonicalQuery);
+            return <>
+              {group && <div className="media-collection-group">{group.label} · {group.count} items</div>}
+              {mediaLibraryViewMode === "list" ? <MediaLibraryRow
+                key={item.id} item={item} selected={mediaLibrarySelectedIds.has(item.id)}
+                favorite={mediaFavorites.has(item.id)} busy={mediaLibraryRowActionsBlocked}
+                opening={pendingShellItems.has(item.id)} duration={formatDuration(item.duration_ms)}
+                provider={row.containerMeta.providerLabel} hostDownloads={downloadDir?.host_download_dir}
+                inspecting={mediaLibraryInspected?.item.id === item.id}
+                search={collectionRows.showingPrevious ? undefined : settledCanonicalQuery}
+                onSelect={() => toggleSelectedId(setMediaLibrarySelectedIds, item.id)}
+                onFavorite={() => toggleSelectedId(setMediaFavorites, item.id)}
+                onOpen={() => void openMediaFile(item)}
+                onInspect={() => setMediaLibraryInspected({ item, provider: row.containerMeta.providerLabel, mediaKind: row.mediaKind })}
+              /> : <div className="media-collection-gallery-item" role="group" aria-label={item.title || item.media_path}>
+                <div className="media-library-tile-tools">
+                  <input type="checkbox" checked={mediaLibrarySelectedIds.has(item.id)} disabled={mediaLibraryRowActionsBlocked}
+                    aria-label={`Select ${item.title || item.media_path}`} data-agent-action-id={`library.item.select.${item.id}`}
+                    data-agent-effect-class="read_only" onChange={() => toggleSelectedId(setMediaLibrarySelectedIds, item.id)} />
+                  <button type="button" className="media-favorite" disabled={mediaLibraryRowActionsBlocked}
+                    aria-label={mediaFavorites.has(item.id) ? "Remove from favorites" : "Add to favorites"}
+                    aria-pressed={mediaFavorites.has(item.id)} data-agent-action-id={`library.item.favorite.${item.id}`}
+                    data-agent-effect-class="reversible_state_change" onClick={() => toggleSelectedId(setMediaFavorites, item.id)}>
+                    {mediaFavorites.has(item.id) ? "★" : "☆"}
+                  </button>
+                </div>
+                <button type="button" className="media-library-tile-inspect" disabled={mediaLibraryRowActionsBlocked}
+                  aria-expanded={mediaLibraryInspected?.item.id === item.id} data-agent-action-id={`library.item.inspect.${item.id}`}
+                  data-agent-effect-class="read_only" onClick={() => setMediaLibraryInspected({ item, provider: row.containerMeta.providerLabel, mediaKind: row.mediaKind })}>
+                  <ThumbnailPreview itemId={item.id} path={item.thumbnail_path} width={178} height={100} />
+                  <strong className="media-gallery-title" title={item.title}>{item.title || item.media_path}</strong>
+                </button>
+                <small>{row.containerMeta.providerLabel} · {formatDuration(item.duration_ms)}{isOperatorDeletedItem(item) ? " · Deleted" : ""}{matchLabel ? ` · Matched ${matchLabel}` : ""}</small>
+              </div>}
+            </>;
+          }} />
+          </div>
+          {mediaLibraryInspected && (() => {
+            const { item, provider, mediaKind } = mediaLibraryInspected;
+            const sourceUrl = publicMediaSourceUrl(item.source_uri);
+            return <MediaLibraryInspector key={item.id} item={item} provider={provider} mediaKind={mediaKind}
+              duration={formatDuration(item.duration_ms)} hostDownloads={downloadDir?.host_download_dir}
+              busy={busy} opening={pendingShellItems.has(item.id)} availability={item.availability_observation ?? undefined}
+              onClose={closeMediaLibraryInspector} onOpen={() => void openMediaFile(item)}
+              onReveal={() => void revealMediaFile(item)}
+              onViewSource={sourceUrl ? () => void openUrl(sourceUrl).catch((failure: unknown) => setError(String(failure))) : undefined}
+              onLocalize={onOpenLocalization && (mediaKind === "video" || mediaKind === "audio") ? () => onOpenLocalization(item.id) : undefined}
+              activity={<MediaLibraryItemActivity key={item.id} itemId={item.id} />} />;
+          })()}
+          </div>
+          {!showMediaLibrary && <p role="status">{collectionRows.total} matching items</p>}
+        </div>
+      ) : null}
+      {showVideoIngest ? <details className="archiver-secondary-tools"><summary>Library, presets and organization</summary>
       {showVideoIngest ? (
         <details
           style={{
@@ -4861,568 +7259,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
           </div>
           </details>
         </details>
-      ) : null}
-
-      {showImportControls ? (
-        <div className="card">
-        <div className="row">
-          <button type="button" disabled={busy} onClick={importFile}>
-            Import file
-          </button>
-          <button type="button" disabled={busy} onClick={() => refresh()}>
-            Refresh
-          </button>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span>Source language</span>
-            <select
-              value={asrLang}
-              onChange={(e) => setAsrLang(e.currentTarget.value as "auto" | "ja" | "ko")}
-            >
-              <option value="auto">auto</option>
-              <option value="ja">ja</option>
-              <option value="ko">ko</option>
-            </select>
-          </label>
-        </div>
-        <div style={{ marginTop: 10, color: "#4b5563" }}>
-          {(() => {
-            if (!batchRules) return "When videos arrive: -";
-            const tasks: string[] = [];
-            if (batchRules.auto_asr) tasks.push("write captions");
-            if (batchRules.auto_translate) tasks.push("translate to English");
-            if (batchRules.auto_separate) tasks.push("split voice from music");
-            if (batchRules.auto_diarize) tasks.push("label who is speaking");
-            if (batchRules.auto_dub_preview) tasks.push("make a dubbed preview");
-            if (!tasks.length) return "When videos arrive: nothing runs automatically.";
-            return `When videos arrive, VoxVulgi will automatically: ${tasks.join(", ")}. Change this in Diagnostics.`;
-          })()}
-        </div>
-        </div>
-      ) : null}
-
-      {mode === "instagram_archive" ? (
-        <div
-          className="segmented archiver-workflow-tabs"
-          role="tablist"
-          aria-label="Instagram Archiver workflow"
-        >
-          <button
-            type="button"
-            role="tab"
-            className={instagramArchiverTab === "posts_single" ? "seg-on" : undefined}
-            aria-pressed={instagramArchiverTab === "posts_single"}
-            aria-selected={instagramArchiverTab === "posts_single"}
-            aria-controls="instagram-archiver-single-panel"
-            onClick={() => setInstagramArchiverTab("posts_single")}
-          >
-            Posts, stories &amp; reels
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={instagramArchiverTab === "subscriptions" ? "seg-on" : undefined}
-            aria-pressed={instagramArchiverTab === "subscriptions"}
-            aria-selected={instagramArchiverTab === "subscriptions"}
-            aria-controls="instagram-archiver-subscriptions-panel"
-            onClick={() => setInstagramArchiverTab("subscriptions")}
-          >
-            Subscriptions
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={instagramArchiverTab === "gallery" ? "seg-on" : undefined}
-            aria-pressed={instagramArchiverTab === "gallery"}
-            aria-selected={instagramArchiverTab === "gallery"}
-            aria-controls="instagram-archiver-gallery-panel"
-            onClick={() => setInstagramArchiverTab("gallery")}
-          >
-            Gallery
-          </button>
-        </div>
-      ) : showInstagramArchive || showImageArchive ? (
-        <div className="segmented" role="tablist" aria-label="Image Archive workflow" style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <button
-            type="button"
-            className={advancedMode ? undefined : "seg-on"}
-            aria-pressed={!advancedMode}
-            onClick={() => setAdvancedMode(false)}
-          >
-            Web pages
-          </button>
-          <button
-            type="button"
-            className={advancedMode ? "seg-on" : undefined}
-            aria-pressed={advancedMode}
-            onClick={() => setAdvancedMode(true)}
-          >
-            Pinterest boards
-          </button>
-          <span style={{ color: "#4b5563", fontSize: 13 }}>
-            One-time crawls. Recurring image subscriptions are not available yet.
-          </span>
-        </div>
-      ) : null}
-
-      {showVideoTabControls ? (
-        <div
-          className="segmented archiver-workflow-tabs"
-          role="tablist"
-          aria-label="Video Archiver workflow"
-        >
-          <button
-            type="button"
-            role="tab"
-            className={videoArchiverTab === "youtube_single" ? "seg-on" : undefined}
-            aria-pressed={videoArchiverTab === "youtube_single"}
-            aria-selected={videoArchiverTab === "youtube_single"}
-            aria-controls="video-archiver-single-panel"
-            onClick={() => setVideoArchiverTab("youtube_single")}
-          >
-            Single videos
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={videoArchiverTab === "youtube_recurring" ? "seg-on" : undefined}
-            aria-pressed={videoArchiverTab === "youtube_recurring"}
-            aria-selected={videoArchiverTab === "youtube_recurring"}
-            aria-controls="video-archiver-subscriptions-panel"
-            onClick={() => setVideoArchiverTab("youtube_recurring")}
-          >
-            Subscriptions
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={videoArchiverTab === "website" ? "seg-on" : undefined}
-            aria-pressed={videoArchiverTab === "website"}
-            aria-selected={videoArchiverTab === "website"}
-            aria-controls="video-archiver-website-panel"
-            onClick={() => setVideoArchiverTab("website")}
-          >
-            Other websites
-          </button>
-        </div>
-      ) : null}
-
-      {showVideoBatchPanel ? (
-        <div
-          className="card"
-          id={
-            mode === "video_ingest" && videoArchiverTab === "website"
-              ? "video-archiver-website-panel"
-              : "video-archiver-single-panel"
-          }
-          role={mode === "video_ingest" ? "tabpanel" : undefined}
-        >
-        <h2>{videoBatchTitle}</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          {mode === "video_ingest" && videoArchiverTab === "website"
-            ? `Paste one or more supported website video links, up to ${maxBatchUrls} at a time.`
-            : `Paste one or more direct YouTube video or Shorts links, up to ${maxBatchUrls} at a time.`}{" "}
-          Audio and available subtitles are included in the saved MKV.
-        </div>
-        <textarea
-          aria-label="Video URLs" data-agent-action-id="downloads.urlbatchtext" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text"
-          value={urlBatchText}
-          onChange={(e) => setUrlBatchText(e.currentTarget.value)}
-          disabled={busy}
-          placeholder={
-            mode === "video_ingest" && videoArchiverTab === "website"
-              ? "https://example.com/video-page"
-              : "https://www.youtube.com/watch?v=abc123\nhttps://www.youtube.com/shorts/abc123"
-          }
-          rows={4}
-          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-        />
-        <div className="row">
-          <button type="button" disabled={busy || parsedUrlCount === 0} data-agent-action-id="downloads.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueUrlBatch}>Download videos ({parsedUrlCount})</button>
-        </div>
-        {selectedStartPrompt ? (
-          <div role="dialog" aria-modal="false" aria-labelledby="selected-download-start-title" data-testid="selected-download-start-prompt">
-            <h3 id="selected-download-start-title">Start {selectedStartPrompt.count === 1 ? "this video" : `this batch of ${selectedStartPrompt.count} videos`}?</h3>
-            <p>{selectedStartPrompt.reason} Download only this selection and keep the rest paused, or continue all queued work and put this selection first. Provider cooldown permits only a controlled retry at its next eligible time; sign-in checks and normal pacing still apply.</p>
-            <div className="row">
-              <button type="button" data-agent-action-id="downloads.start-only" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart("only")}>Download only {selectedStartPrompt.count === 1 ? "this video" : "this batch"}</button>
-              <button type="button" data-agent-action-id="downloads.continue-all" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart("continue_all")}>Continue all — put {selectedStartPrompt.count === 1 ? "this video" : "this batch"} first</button>
-              <button type="button" data-agent-action-id="downloads.start-cancel" data-agent-effect-class="reversible_state_change" onClick={() => resolveSelectedStart(null)}>Cancel</button>
-            </div>
-          </div>
-        ) : null}
-        <details className="download-options"><summary>Folder and quality options</summary>
-        <div style={{ color: "#4b5563", marginTop: 8 }}>
-          Save to: <code>{urlBatchOutputDir || defaultVideoDownloadsDir || "Default video folder"}</code>
-        </div>
-        <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>Save to folder (optional)</span>
-            <input
-              aria-label="Download folder" data-agent-action-id="downloads.urlbatchoutputdir" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text"
-          value={urlBatchOutputDir}
-              disabled={busy}
-              onChange={(e) => setUrlBatchOutputDir(e.currentTarget.value)}
-              placeholder="Optional absolute folder path (overrides the video root)"
-              style={{ width: "100%" }}
-              title="Pick a folder for just this batch. Leave blank to use the default video folder."
-            />
-          </label>
-          <button type="button" disabled={busy} onClick={chooseVideoOutputDir}>
-            Choose folder
-          </button>
-        </div>
-        <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span>Preset</span>
-            <select
-              aria-label="Download preset" data-agent-action-id="downloads.urlbatchpresetid" data-agent-effect-class="reversible_state_change" data-agent-input-kind="select"
-          value={urlBatchPresetId}
-              disabled={busy || !downloadPresets}
-              onChange={(e) => setUrlBatchPresetId(e.currentTarget.value)}
-              title="A saved set of quality, subtitle, and folder choices applied to this batch."
-            >
-              <option value="">(Default preset)</option>
-              {(downloadPresets?.presets ?? []).map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div style={{ color: "#4b5563" }}>
-            Sets the quality, subtitles, and folder for this batch.
-          </div>
-        </div>
-        </details>
-        {downloadPreflightRows.length ? (
-          <div
-            id="youtube-single-download-preflight"
-            data-testid="youtube-single-download-preflight"
-            className="download-preflight-panel"
-          >
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-              <div>
-                <strong>Already known or needs repair</strong>
-                <div style={{ color: "#4b5563", fontSize: 12 }}>
-                  Existing and active videos were not queued. Missing records need an explicit relocate or redownload decision.
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={busy || !downloadPreflightRows.some((row) => row.status === "missing")}
-                onClick={() => queueApprovedMissing(downloadPreflightRows)}
-              >
-                Redownload all missing
-              </button>
-            </div>
-            <div className="table-wrap" style={{ marginTop: 8 }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>State</th>
-                    <th>Video / link</th>
-                    <th>Canonical file</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {downloadPreflightRows.map((row) => {
-                    const key = preflightIdentityKey(row);
-                    const stateLabel =
-                      row.status === "present" ? "Already downloaded" :
-                      row.status === "active" ? "Already queued/running" :
-                      row.status === "missing" ? "File missing" :
-                      row.status === "operator_deleted" ? "Deleted by operator" :
-                      row.status === "storage_unreachable" ? "Storage unreachable" :
-                      row.status === "storage_slow" ? "Storage slow" :
-                      row.status === "duplicate_input" ? "Duplicate in this batch" : "Invalid link";
-                    return (
-                      <tr key={`${key}:${row.input_index}`}>
-                        <td><strong>{stateLabel}</strong>{row.observation_state ? <div style={{fontSize: 11, color: "#6b7280"}}>Observed {Math.round((row.observation_age_ms ?? 0) / 1000)}s ago via {row.observation_source}; probe {row.observation_duration_ms ?? 0}ms; refresh in {Math.round((row.observation_refresh_in_ms ?? 0) / 1000)}s.</div> : null}</td>
-                        <td style={{ minWidth: 280, overflowWrap: "anywhere" }}>
-                          <div style={{ fontWeight: 600 }}>{row.library_title || row.url}</div>
-                          {row.library_title ? <div style={{ color: "#4b5563", fontSize: 12 }}>{row.url}</div> : null}
-                          {row.active_job_id ? <div>Job <code>{row.active_job_id.slice(0, 8)}</code></div> : null}
-                          {row.failed_url ? <div className="error-inline">Failed link: {row.failed_url}</div> : null}
-                          {row.last_error ? <div className="error-inline">{row.last_error}</div> : null}
-                        </td>
-                        <td style={{ minWidth: 220, overflowWrap: "anywhere" }}>
-                          {row.media_path ? <code>{row.media_path}</code> : "—"}
-                        </td>
-                        <td style={{ minWidth: 260 }}>
-                          {row.status === "missing" ? (
-                            <>
-                              <div className="row" style={{ marginTop: 0 }}>
-                                <button type="button" disabled={busy} onClick={() => relocateMissingVideo(row)}>
-                                  Relocate file
-                                </button>
-                                <button type="button" disabled={busy} onClick={() => queueApprovedMissing([row])}>
-                                  Approve redownload
-                                </button>
-                              </div>
-                              {row.failed_url || row.last_error ? (
-                                <div style={{ marginTop: 8 }}>
-                                  <input
-                                    value={replacementUrlByIdentity[key] ?? ""}
-                                    disabled={busy}
-                                    onChange={(event) => setReplacementUrlByIdentity((current) => ({
-                                      ...current,
-                                      [key]: event.currentTarget.value,
-                                    }))}
-                                    placeholder="Replacement link for the same video"
-                                    style={{ width: "100%" }}
-                                  />
-                                  <div className="row" style={{ marginTop: 6 }}>
-                                    <button type="button" disabled={busy} onClick={() => replaceFailedSourceUrl(row)}>
-                                      Use replacement link
-                                    </button>
-                                    <button type="button" disabled={busy} onClick={() => removeMissingLibraryRecord(row)}>
-                                      Remove library record
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : null}
-                            </>
-                          ) : row.status === "operator_deleted" ? (
-                            <span>
-                              Protected from Redownload all. Open Media Library → Deleted and
-                              explicitly select this video to redownload it.
-                            </span>
-                          ) : row.status === "storage_unreachable" ? (
-                            <span>Check the NAS/storage connection. No record was changed.</span>
-                          ) : row.status === "storage_slow" ? (
-                            <span>The bounded storage probe was too slow. No record was changed; retry after storage responsiveness recovers.</span>
-                          ) : (
-                            <span>No action needed.</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
-        <details className="download-options"><summary>Technical queue state</summary>
-        <div
-          id="youtube-single-live-queue"
-          data-testid="youtube-single-live-queue"
-          style={{ borderTop: "1px solid #e5e7eb", marginTop: 16, paddingTop: 12 }}
-        >
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0 }}>Technical queue state</h3>
-            <span style={{ color: "#4b5563" }}>
-              {youtubeSingleActivityPage
-                ? `${youtubeSingleActivityPage.running} downloading · ${youtubeSingleActivityPage.queued} queued`
-                : "Loading active single videos…"}
-            </span>
-          </div>
-          {youtubeSingleActivityPage?.jobs.length ? (
-            <>
-              <div className="table-wrap youtube-single-live-table" style={{ marginTop: 8 }}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Status</th>
-                      <th>Video</th>
-                      <th>Batch</th>
-                      <th>Progress</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {youtubeSingleActivityPage.jobs.map((job) => {
-                      const pct = Math.max(0, Math.min(100, Math.round((job.progress || 0) * 100)));
-                      const sourceUrl = liveSingleSourceUrl(job);
-                      return (
-                        <tr key={job.id} data-testid={`youtube-single-live-job-${job.id}`}>
-                          <td>
-                            <strong>{job.status === "running" ? ((job.progress || 0) <= 0.05001 ? "Preparing / provider pacing" : "Downloading") : "Queued"}</strong>
-                            <div style={{ color: "#4b5563", fontSize: 12 }}>
-                              Job <code>{job.id.slice(0, 8)}</code>
-                            </div>
-                            {job.status === "queued" ? <button type="button" disabled={busy} data-agent-action-id={`downloads.start-existing.${job.id}`} data-agent-effect-class="reversible_state_change" onClick={() => void startExistingDownload(job.id)}>Start this video…</button> : null}
-                          </td>
-                          <td style={{ minWidth: 260, overflowWrap: "anywhere" }}>
-                            <div style={{ fontWeight: 600 }}>
-                              {job.target_title || sourceUrl || "Single video"}
-                            </div>
-                            {job.target_title && sourceUrl ? (
-                              <div style={{ color: "#4b5563", fontSize: 12 }}>{sourceUrl}</div>
-                            ) : null}
-                          </td>
-                          <td>{job.batch_id ? <><code>{job.batch_id.slice(0, 8)}</code>{job.status === "queued" ? <button type="button" disabled={busy} data-agent-action-id={`downloads.start-batch.${job.batch_id}`} data-agent-effect-class="reversible_state_change" onClick={() => void startExistingDownload(job.id, job.batch_id!)}>Start this batch…</button> : null}</> : "—"}</td>
-                          <td style={{ minWidth: 180 }}>
-                            <div
-                              className="job-bar"
-                              role="progressbar"
-                              aria-label={`${job.target_title || "Video"} ${job.status}`}
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={job.status === "running" ? pct : undefined}
-                            >
-                              <div
-                                className={`job-bar-fill job-bar-${job.status}${job.status === "queued" ? " is-indeterminate" : ""}`}
-                                style={job.status === "running" ? { width: `${pct}%` } : undefined}
-                              />
-                            </div>
-                            <strong>{job.status === "running" ? `Job stage ${pct}% (not transfer progress)` : "Waiting for its track slot"}</strong>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="row" style={{ justifyContent: "space-between", marginTop: 8 }}>
-                <span style={{ color: "#4b5563" }}>
-                  Showing {youtubeSingleActivityPage.offset + 1}–
-                  {youtubeSingleActivityPage.offset + youtubeSingleActivityPage.jobs.length} of {youtubeSingleActivityPage.active_total}
-                </span>
-                <div className="row" style={{ marginTop: 0 }}>
-                  <button
-                    type="button"
-                    disabled={youtubeSingleActivityOffset === 0}
-                    onClick={() => setYoutubeSingleActivityOffset((value) => Math.max(0, value - singleActivityPageSize))}
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!youtubeSingleActivityPage.has_more}
-                    onClick={() => setYoutubeSingleActivityOffset((value) => value + singleActivityPageSize)}
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div style={{ color: "#4b5563", marginTop: 8 }}>
-              {youtubeSingleActivityPage ? "No single-video downloads are queued or running." : "Reading the single-video queue…"}
-            </div>
-          )}
-        </div>
-        </details>
-        <div style={{ borderTop: "1px solid #e5e7eb", marginTop: 16, paddingTop: 12 }}>
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0 }}>Downloaded single videos</h3>
-            <span style={{ color: "#4b5563" }}>
-              {youtubeSingleHistoryAppliedSearch && youtubeSingleHistoryPage
-                ? `${youtubeSingleHistoryPage.filtered_total} matching of ${youtubeSingleHistoryPage.canonical_total}`
-                : youtubeSingleHistoryPage?.canonical_total ?? youtubeSingleVideoItems.length} canonical item
-              {(youtubeSingleHistoryPage?.canonical_total ?? youtubeSingleVideoItems.length) === 1 ? "" : "s"}
-            </span>
-          </div>
-          {youtubeSingleHistoryPage ? (
-            <div
-              data-testid="youtube-single-history-lineage-status"
-              style={{ color: "#4b5563", fontSize: 12, marginTop: 6 }}
-            >
-              {youtubeSingleHistoryPage.backfill.has_more
-                ? `Classifying older downloads in the background · ${youtubeSingleHistoryPage.backfill.remaining_candidates} proven job link${youtubeSingleHistoryPage.backfill.remaining_candidates === 1 ? "" : "s"} left to inspect.`
-                : "Canonical history classification is up to date."}
-              {youtubeSingleUnclassifiedTotal == null
-                ? youtubeSingleUnclassifiedError
-                  ? " Older unclassified-item count is temporarily unavailable."
-                  : " Checking older unclassified items in the background."
-                : youtubeSingleUnclassifiedTotal > 0
-                  ? ` ${youtubeSingleUnclassifiedTotal} older YouTube item${youtubeSingleUnclassifiedTotal === 1 ? " is" : "s are"} preserved as unclassified and excluded from this single-video list.`
-                  : ""}
-              {youtubeLineageBackfillError ? (
-                <button
-                  type="button"
-                  style={{ marginLeft: 8 }}
-                  onClick={() => {
-                    setYoutubeLineageReadFailures(0);
-                    setError((previous) => previous === youtubeLineageBackfillError ? null : previous);
-                    setYoutubeLineageBackfillError(null);
-                  }}
-                >
-                  Retry classification
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="row">
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-              <span>Search</span>
-              <input
-                value={youtubeSingleHistorySearch}
-                disabled={busy}
-                onChange={(e) => setYoutubeSingleHistorySearch(e.currentTarget.value)}
-                placeholder="Search title, URL, or path"
-                style={{ width: "100%" }}
-              />
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Order</span>
-              <select
-                value={youtubeSingleHistoryDirection}
-                disabled={busy}
-                onChange={(e) =>
-                  setYoutubeSingleHistoryDirection(e.currentTarget.value === "asc" ? "asc" : "desc")
-                }
-              >
-                <option value="desc">Latest first</option>
-                <option value="asc">Oldest first</option>
-              </select>
-            </label>
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
-              <thead>
-                <tr>
-                  <th style={{ textAlign: "left", width: 96 }}>Preview</th>
-                  <th style={{ textAlign: "left" }}>Video</th>
-                  <th style={{ textAlign: "left", width: 180 }}>Created</th>
-                  <th style={{ textAlign: "left", width: 180 }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {youtubeSingleVideoItems.length ? (
-                  youtubeSingleVideoItems.map((item) => (
-                    <tr key={item.id}>
-                      <td style={{ padding: "8px 6px", verticalAlign: "top" }}>
-                        <ThumbnailPreview itemId={item.id} path={item.thumbnail_path} />
-                      </td>
-                      <td style={{ padding: "8px 6px", verticalAlign: "top" }}>
-                        <div style={{ fontWeight: 600, wordBreak: "break-word" }}>
-                          {item.title || fileName(item.media_path) || item.id}
-                        </div>
-                        <div style={{ color: "#4b5563", wordBreak: "break-word" }}>
-                          {item.source_uri || item.media_path}
-                        </div>
-                      </td>
-                      <td style={{ padding: "8px 6px", verticalAlign: "top" }}>
-                        {new Date(item.created_at_ms).toLocaleString()}
-                      </td>
-                      <td style={{ padding: "8px 6px", verticalAlign: "top" }}>
-                        <div className="row" style={{ gap: 6 }}>
-                          <button type="button" data-agent-action-id={`media.open.${item.id}`} data-agent-effect-class="reversible_state_change" disabled={busy} onClick={() => openMediaFile(item)}>
-                            Open
-                          </button>
-                          <button type="button" data-agent-action-id={`media.reveal.${item.id}`} data-agent-effect-class="reversible_state_change" disabled={busy} onClick={() => revealMediaFile(item)}>
-                            Reveal
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} style={{ color: "#4b5563", padding: "10px 6px" }}>
-                      {youtubeSingleHistoryPage?.backfill.has_more
-                        ? "Older downloads are still being classified. Canonical singles will appear here as they are confirmed."
-                        : "No canonical downloaded YouTube single videos match the current search."}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        </div>
       ) : null}
 
       {showYoutubePresetPanel ? (
@@ -5643,2711 +7479,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions }: Lib
         </details>
       ) : null}
 
-      {showYoutubeRecurringPanel ? (
-        <div
-          className="card"
-          id="video-archiver-subscriptions-panel"
-          role={mode === "video_ingest" ? "tabpanel" : undefined}
-        >
-        <h2>Subscriptions</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Automatically check your saved channels and playlists for new videos.
-        </div>
-
-        {/* WP-0302: Unified toolbar for cross-provider filtering, status selection, sorting, search, and primary actions */}
-        <div className="sub-toolbar" aria-label="Subscription filters and controls">
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Provider:</span>
-            <select
-              value={subscriptionProviderFilter}
-              disabled={busy}
-              onChange={(e) => setSubscriptionProviderFilter(e.currentTarget.value as any)}
-            >
-              <option value="all">All providers</option>
-              <option value="youtube">YouTube</option>
-              <option value="instagram">Instagram</option>
-              <option value="tiktok">TikTok</option>
-            </select>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Status:</span>
-            <select
-              value={subscriptionStatusFilter}
-              disabled={busy}
-              onChange={(e) => setSubscriptionStatusFilter(e.currentTarget.value as any)}
-            >
-              <option value="all">All statuses</option>
-              <option value="normal">Normal</option>
-              <option value="needs_attention">Needs attention</option>
-              <option value="unavailable">Unavailable</option>
-              <option value="deleted">Deleted</option>
-              <option value="paused">Paused</option>
-            </select>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Group:</span>
-            <select
-              value={subscriptionGroupFilterId}
-              disabled={busy}
-              onChange={(e) => setSubscriptionGroupFilterId(e.currentTarget.value)}
-            >
-              <option value="">All groups</option>
-              {subscriptionGroups.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: "#4b5563" }}>Sort:</span>
-            <select
-              value={subscriptionSort}
-              disabled={busy}
-              onChange={(e) => setSubscriptionSort(e.currentTarget.value as any)}
-            >
-              <option value="title_asc">Title (A-Z)</option>
-              <option value="title_desc">Title (Z-A)</option>
-              <option value="last_checked">Recently checked</option>
-              <option value="count_desc">Most downloaded</option>
-            </select>
-          </label>
-          <input
-            type="search"
-            value={subscriptionSearch}
-            disabled={busy}
-            onChange={(e) => setSubscriptionSearch(e.currentTarget.value)}
-            placeholder="Search subscriptions..."
-            style={{ minWidth: 140, flex: 1 }}
-          />
-          <button
-            type="button"
-            disabled={busy || allActiveSubscriptionCount === 0}
-            onClick={updateAllSubscriptions}
-            style={{ fontWeight: 700 }}
-            title="Check EVERY active subscription for new videos right now — ignores each subscription's interval and any group filter, and clears Stop. New videos appear in Jobs."
-          >
-            {subscriptionGroupFilterId
-              ? `Update ALL now (${allActiveSubscriptionCount}, ignores filter)`
-              : `Update all now (${allActiveSubscriptionCount})`}
-          </button>
-          <button
-            type="button"
-            disabled={busy || activeSubscriptionCount === 0}
-            onClick={queueAllActiveSubscriptions}
-            title="Check only the subscriptions whose interval has elapsed since their last check (respects the group filter)."
-          >
-            {subscriptionGroupFilterId ? "Check due in group" : "Check due now"} ({activeSubscriptionCount})
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={stopRecurringSubscriptions}
-            title="Pause recurring subscription syncing. One-off downloads keep running; paused work resumes on the next Update all or restart."
-          >
-            {recurringStopped ? "Stopped — Stop again" : "Stop"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => refresh()}
-            title="Reload this list from the local database (updated counts, last-checked times). Does not contact YouTube or download anything."
-          >
-            Reload list
-          </button>
-        </div>
-
-        {/* Add / Edit Subscription Form */}
-        <details open={!!subscriptionEditId} style={{ marginTop: 8, marginBottom: 8 }}>
-          <summary style={{ cursor: "pointer", fontWeight: 600, color: "#374151" }}>
-            {subscriptionEditId ? "Edit subscription" : "+ Add new subscription"}
-          </summary>
-          <div style={{ marginTop: 8, padding: 8, background: "rgba(255, 255, 255, 0.4)", borderRadius: 6, border: "1px solid var(--panel-border)" }}>
-            <div className="row">
-              <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                <span>Title</span>
-                <input
-                  value={subscriptionTitle}
-                  disabled={busy}
-                  onChange={(e) => setSubscriptionTitle(e.currentTarget.value)}
-                  placeholder="My channel subscription"
-                  style={{ width: "100%" }}
-                />
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                <span>YouTube URL</span>
-                <input
-                  value={subscriptionUrl}
-                  disabled={busy}
-                  onChange={(e) => setSubscriptionUrl(e.currentTarget.value)}
-                  placeholder="https://www.youtube.com/@channel/videos"
-                  style={{ width: "100%" }}
-                />
-              </label>
-            </div>
-            <div className="row">
-              <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                <span>Library</span>
-                <select
-                  value={subscriptionLibraryId}
-                  disabled={busy || videoLibraries.length === 0 || !!subscriptionOutputDirOverride.trim()}
-                  onChange={(e) => setSubscriptionLibraryId(e.currentTarget.value)}
-                >
-                  {videoLibraries.map((library) => (
-                    <option key={library.id} value={library.id}>
-                      {library.name}{library.exists ? "" : " (missing)"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <details>
-              <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-                Folder options (optional)
-              </summary>
-              <div className="row" style={{ marginTop: 6 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                  <span>Folder name</span>
-                  <input
-                    value={subscriptionFolderMap}
-                    disabled={busy}
-                    onChange={(e) => setSubscriptionFolderMap(e.currentTarget.value)}
-                    placeholder="channel_map_name"
-                    style={{ width: "100%" }}
-                    title="Name of the subfolder these videos are saved into. Leave blank to use a folder named after the channel."
-                  />
-                </label>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                  <span>Save to folder (optional)</span>
-                  <input
-                    value={subscriptionOutputDirOverride}
-                    disabled={busy}
-                    onChange={(e) => setSubscriptionOutputDirOverride(e.currentTarget.value)}
-                    placeholder="Optional absolute folder path"
-                    style={{ width: "100%" }}
-                    title="Pick a specific folder for this subscription. Leave blank to use the default video folder."
-                  />
-                </label>
-                <button type="button" disabled={busy} onClick={chooseSubscriptionOutputDir}>
-                  Choose folder
-                </button>
-              </div>
-            </details>
-            <div className="row">
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={subscriptionActive}
-                  disabled={
-                    busy ||
-                    subscriptions.find((candidate) => candidate.id === subscriptionEditId)
-                      ?.source_status === "deleted"
-                  }
-                  onChange={(e) => setSubscriptionActive(e.currentTarget.checked)}
-                />
-                <span>Active</span>
-              </label>
-              {subscriptions.find((candidate) => candidate.id === subscriptionEditId)?.source_status ===
-              "deleted" ? (
-                <span style={{ color: "#475569", fontSize: 12 }}>
-                  Deleted status is retained while editing. Restore it from the detail pane to queue it again.
-                </span>
-              ) : null}
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>Preset</span>
-                <select
-                  value={subscriptionPresetId}
-                  disabled={busy}
-                  onChange={(e) => setSubscriptionPresetId(e.currentTarget.value)}
-                >
-                  <option value="">(Default preset)</option>
-                  {(downloadPresets?.presets ?? []).map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>Refresh every (hours)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.floor(maxSubscriptionRefreshIntervalMinutes / 60)}
-                  step={1}
-                  value={Math.round((subscriptionRefreshIntervalMinutes / 60) * 10) / 10}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const hours = Number(e.currentTarget.value);
-                    const minutes = Number.isFinite(hours)
-                      ? Math.round(hours * 60)
-                      : minSubscriptionRefreshIntervalMinutes;
-                    setSubscriptionRefreshIntervalMinutes(
-                      Math.max(
-                        minSubscriptionRefreshIntervalMinutes,
-                        Math.min(maxSubscriptionRefreshIntervalMinutes, minutes),
-                      ),
-                    );
-                  }}
-                  style={{ width: 90 }}
-                  title="How often this subscription is auto-checked for new videos. Stored in minutes; edited in hours."
-                />
-              </label>
-            </div>
-            {advancedMode ? (
-              <div className="row">
-                <span style={{ color: "#4b5563" }} title="Optional labels — tick the groups this subscription belongs to">
-                  In groups
-                </span>
-                {subscriptionGroups.length ? (
-                  subscriptionGroups.map((group) => (
-                    <label key={group.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <input
-                        type="checkbox"
-                        checked={subscriptionGroupIds.includes(group.id)}
-                        disabled={busy}
-                        onChange={() => toggleSubscriptionGroup(group.id)}
-                      />
-                      <span>{group.name}</span>
-                    </label>
-                  ))
-                ) : (
-                  <span style={{ color: "#4b5563" }}>No groups yet.</span>
-                )}
-              </div>
-            ) : null}
-            <div className="row" style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={saveSubscription}
-                title={subscriptionEditId ? "Save changes to this subscription." : "Add this subscription to your list."}
-              >
-                {subscriptionEditId ? "Update subscription" : "Save subscription"}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={resetSubscriptionEditor}
-                title="Clears the add/edit form above (does not delete anything)."
-              >
-                Clear form
-              </button>
-            </div>
-          </div>
-        </details>
-
-        {/* Import / Export and Migration */}
-        <details style={{ display: "inline-block", marginBottom: 8 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-            Import / export &amp; migration
-          </summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <button type="button" disabled={busy} onClick={exportSubscriptionsJson}>
-              Export JSON
-            </button>
-            <button type="button" disabled={busy} onClick={importSubscriptionsJson}>
-              Import JSON
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => scanFolderSeedArchive()}
-              title="Scan a folder of videos you already downloaded so VoxVulgi knows not to download them again."
-            >
-              Mark existing videos as done
-            </button>
-          </div>
-        </details>
-
-        <div style={{ color: "#4b5563", marginTop: 4 }}>
-          {subscriptionsListState === "failed"
-            ? subscriptions.length
-              ? `Saved subscriptions: ${subscriptions.length} (could not refresh — database busy; retrying)`
-              : "Could not load your subscriptions (database busy) — retrying automatically; use Reload list if this persists."
-            : subscriptionsListState === "loading" && !subscriptions.length
-              ? "Loading your subscriptions…"
-              : `Saved subscriptions: ${subscriptions.length}`}
-          {subscriptionGroupFilterId ? ` (filtered: ${groupNameById.get(subscriptionGroupFilterId) ?? "group"})` : ""}
-        </div>
-
-        {/* All-subscriptions status strip */}
-        <div className="sub-status-strip">
-          <span className="sub-status-metric"><strong>{subscriptionOverview.total}</strong> subscriptions</span>
-          <span className="sub-status-sep">·</span>
-          <span
-            className="sub-status-metric"
-            title="These are queued for a refresh check. VoxVulgi checks them in small paced batches (not all at once) to avoid YouTube anti-bot limits."
-          >
-            <strong>{subscriptionOverview.updating}</strong> queued to check · paced
-          </span>
-          <span className="sub-status-sep">·</span>
-          {subscriptionOverview.errored ? (
-            <span
-              className="sub-status-metric sub-status-error"
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
-            >
-              {subscriptionOverview.needsYourAction ? (
-                <button
-                  type="button"
-                  style={attentionFilterButtonStyle(attentionFilter === "__you__", true)}
-                  onClick={() => setAttentionFilter(attentionFilter === "__you__" ? null : "__you__")}
-                  title="Show only subscriptions that need something from you"
-                >
-                  Needs your action: {subscriptionOverview.needsYourAction}
-                </button>
-              ) : null}
-              {subscriptionOverview.appIsRetrying ? (
-                <button
-                  type="button"
-                  style={attentionFilterButtonStyle(attentionFilter === "__app__", true, "app")}
-                  onClick={() => setAttentionFilter(attentionFilter === "__app__" ? null : "__app__")}
-                  title="Show only subscriptions the app is automatically retrying"
-                >
-                  App is retrying: {subscriptionOverview.appIsRetrying}
-                </button>
-              ) : null}
-              {subscriptionOverview.breakdown.map((b) => (
-                <button
-                  key={b.label}
-                  type="button"
-                  style={attentionFilterButtonStyle(attentionFilter === b.label, false, b.whoActs)}
-                  onClick={() => setAttentionFilter(attentionFilter === b.label ? null : b.label)}
-                  title={`Show only: ${compactFailureLabel(b.label)}`}
-                >
-                  {b.count} {compactFailureLabel(b.label)}
-                </button>
-              ))}
-              {attentionFilter ? (
-                <button
-                  type="button"
-                  style={{
-                    cursor: "pointer",
-                    borderRadius: 999,
-                    border: "1px solid #9ca3af",
-                    background: "#ffffff",
-                    color: "#374151",
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: "1px 8px",
-                    whiteSpace: "nowrap",
-                  }}
-                  onClick={() => setAttentionFilter(null)}
-                  title="Clear the filter and show all subscriptions"
-                >
-                  ✕ clear filter
-                </button>
-              ) : null}
-            </span>
-          ) : (
-            <span className="sub-status-metric">
-              <strong>0</strong> need attention
-            </span>
-          )}
-          <span className="sub-status-sep">·</span>
-          <span className="sub-status-metric">last sync {formatTimeAgo(subscriptionOverview.lastSync)}</span>
-        </div>
-
-        {Object.values(subscriptionProjectionState).some((state) => state === "stale" || state === "error") ? (
-          <div data-testid="library-subscription-projection-state" role="status" className="sub-status-strip">
-            {Object.values(subscriptionProjectionState).some((state) => state === "stale")
-              ? "Some subscription totals could not refresh; showing the last confirmed values."
-              : "Subscription totals are unavailable; failed polls are not shown as empty results."}
-          </div>
-        ) : null}
-
-        {/* Processing list toggle */}
-        <div style={{ display: "flex", justifyContent: "flex-end", margin: "2px 0 0" }}>
-          <button
-            type="button"
-            onClick={() =>
-              setHideProcessingList((v) => {
-                const next = !v;
-                safeLocalStorageSet(
-                  "voxvulgi.v1.library.hide_processing_list",
-                  next ? "1" : "0",
-                );
-                return next;
-              })
-            }
-            style={{
-              cursor: "pointer",
-              fontSize: 11,
-              border: "1px solid #cbd5e1",
-              borderRadius: 6,
-              background: "#f8fafc",
-              color: "#475569",
-              padding: "2px 8px",
-            }}
-            title="Show or hide the green 'Checking for new videos' activity list"
-          >
-            {hideProcessingList ? "Show activity list" : "Hide activity list"}
-          </button>
-        </div>
-
-        {!hideProcessingList && (() => {
-          const checkingIds = new Set<string>(activeRefreshSubIds);
-          for (const a of Object.values(subActivity)) {
-            if (a.phase === "checking") checkingIds.add(a.subscription_id);
-          }
-          if (!checkingIds.size) return null;
-          return (
-            <div className="sub-processing">
-              {Array.from(checkingIds).map((subId) => {
-                const sub = subscriptions.find((s) => s.id === subId);
-                const title = sub?.title ?? subId;
-                return (
-                  <div key={subId} className="sub-processing-row">
-                    <span className="sub-processing-label">
-                      Checking {title} for new videos…
-                    </span>
-                    <div className="sub-bar sub-processing-bar">
-                      <div className="sub-bar-fill sub-bar-fill-downloading" style={{ width: "100%" }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()}
-
-        {/* Master-Detail Subscription Manager */}
-        <div className="sub-manager">
-          <div className="sub-list-pane">
-            <div className="sub-list" role="listbox" aria-label="Subscriptions">
-              {displayedSubscriptions.length ? (
-                renderedSubscriptions.map((sub) => {
-                  const downloaded = archiveStats[sub.id] ?? 0;
-                  const total = sub.upstream_total ?? null;
-                  const isRefreshing = activeRefreshSubIds.has(sub.id);
-                  const activity = resolveSubscriptionActivity(
-                    sub.id,
-                    isRefreshing,
-                    subDownloadActivity,
-                    subActivity,
-                  );
-                  const runState = subscriptionRunState(sub, activity);
-                  const pres = subscriptionRunPresentation(runState);
-                  const pct =
-                    total && total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : null;
-                  const selected = sub.id === selectedSubscriptionId;
-                  const failure = subscriptionAttentionChip(sub);
-                  const errorPres = runState === "error" ? whoActsPillPresentation(failure?.whoActs) : null;
-                  const stateLabel = errorPres?.label ?? pres.label;
-                  const act = subActivity[sub.id];
-                  const liveActive =
-                    activity.checking || activity.running > 0 || activity.queued > 0;
-                  const showFailureChip = failure != null;
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      key={sub.id}
-                      className={`sub-list-row${selected ? " sub-list-row-selected" : ""}`}
-                      onClick={() => setSelectedSubscriptionId(sub.id)}
-                      aria-selected={selected}
-                    >
-                      <div className="sub-list-main">
-                        <span className="sub-list-title" title={sub.title}>
-                          {(() => {
-                            const prov = inferSubscriptionProvider(sub.source_url);
-                            const provLabel = prov === "youtube" ? "YouTube" : prov === "instagram" ? "Instagram" : prov === "tiktok" ? "TikTok" : "Web";
-                            return (
-                              <span className={`sub-provider-badge sub-provider-badge-${prov}`} style={{ marginRight: 6 }}>
-                                {provLabel}
-                              </span>
-                            );
-                          })()}
-                          {sub.title}
-                        </span>
-                        <span className={`sub-pill ${pres.pillClassName}`} style={errorPres?.pillStyle ?? pres.pillStyle}>{stateLabel}</span>
-                      </div>
-                      <div className="sub-list-sub">
-                        <span className="sub-list-type">{inferSubscriptionType(sub.source_url)}</span>
-                        {sub.source_status === "deleted" ? (
-                          <span className="sub-list-inactive">deleted · not queued</span>
-                        ) : sub.source_status === "unavailable" ? (
-                          <span className="sub-list-inactive">URL unavailable</span>
-                        ) : !sub.active ? (
-                          <span className="sub-list-inactive">paused</span>
-                        ) : null}
-                        <span className="sub-list-count">
-                          {total != null ? `${downloaded} / ${total}` : `${downloaded} downloaded`}
-                          {sub.last_new_found ? ` · ${sub.last_new_found} new` : ""}
-                        </span>
-                      </div>
-                      {liveActive ? (
-                        <div className="sub-list-sub">
-                          <span className="sub-list-count">
-                            {runState === "checking"
-                              ? "Checking for new videos…"
-                              : runState === "waiting"
-                                ? `${activity.queued} queued · waiting to download`
-                                : `Queued ${activity.queued} · Running ${activity.running} · Done ${act?.succeeded ?? 0}`}
-                          </span>
-                          {runState === "downloading" && act?.current_title ? (
-                            <span className="sub-list-count" title={act.current_title}>
-                              Downloading: {act.current_title}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {showFailureChip && failure ? (
-                        <div className="sub-list-sub" style={{ alignItems: "center", gap: 6 }} title={sub.last_error_message ?? ""}>
-                          <FailureExplainer failure={failure} variant="compact" />
-                          <span className="sub-list-count">{failure.requirement}</span>
-                        </div>
-                      ) : null}
-                      {showFailureChip && failure && sub.last_error_message ? (
-                        <div className="sub-list-sub" title={sub.last_error_message}>
-                          <span className="sub-list-count">{truncateErrorText(sub.last_error_message)}</span>
-                        </div>
-                      ) : null}
-                      <div className="sub-bar">
-                        <div
-                          className={`sub-bar-fill ${pres.barClassName}`}
-                          style={{ ...pres.barStyle, width: `${pct ?? (downloaded > 0 ? 100 : 0)}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })
-              ) : (
-                <div className="sub-list-empty">
-                  {attentionFilter
-                    ? "No subscriptions match this filter. Clear the filter to see all."
-                    : "No subscriptions yet. Add one with the form above."}
-                </div>
-              )}
-            </div>
-            {displayedSubscriptions.length ? (
-              <div className="sub-list-window-controls">
-                <span>
-                  Showing {Math.min(subscriptionListRenderLimit, displayedSubscriptions.length)} of{" "}
-                  {displayedSubscriptions.length} subscriptions
-                </span>
-                {subscriptionListRenderLimit < displayedSubscriptions.length ? (
-                  <button
-                    type="button"
-                    data-agent-safe-action="true"
-                    onClick={() =>
-                      setSubscriptionListRenderLimit((current) =>
-                        Math.min(
-                          current + SUBSCRIPTION_LIST_RENDER_STEP,
-                          displayedSubscriptions.length,
-                        ),
-                      )
-                    }
-                  >
-                    Load{" "}
-                    {Math.min(
-                      SUBSCRIPTION_LIST_RENDER_STEP,
-                      displayedSubscriptions.length - subscriptionListRenderLimit,
-                    )}{" "}
-                    more
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Subscription Detail Pane with 4 Tabs */}
-          <div className="sub-detail">
-            {selectedSubscription ? (() => {
-              const sub = selectedSubscription;
-              const boundLibrary = sub.library_id ? videoLibraryById.get(sub.library_id) : null;
-              const subscriptionRoot = boundLibrary
-                ? boundLibrary.root_path
-                : defaultSubscriptionDownloadsDir;
-              const target = describeRecurringTarget(
-                sub.output_dir_override,
-                subscriptionRoot,
-                sub.folder_map,
-              );
-              const downloaded = archiveStats[sub.id] ?? 0;
-              const total = sub.upstream_total ?? null;
-              const isRefreshing = activeRefreshSubIds.has(sub.id);
-              const activity = resolveSubscriptionActivity(
-                sub.id,
-                isRefreshing,
-                subDownloadActivity,
-                subActivity,
-              );
-              const runState = subscriptionRunState(sub, activity);
-              const pres = subscriptionRunPresentation(runState);
-              const detailFailure = subscriptionAttentionChip(sub);
-              const detailErrorPres = runState === "error" ? whoActsPillPresentation(detailFailure?.whoActs) : null;
-              const stateLabel = detailErrorPres?.label ?? pres.label;
-              const act = subActivity[sub.id];
-              const liveActive =
-                activity.checking || activity.running > 0 || activity.queued > 0;
-              const showDetailFailure = detailFailure != null;
-
-              return (
-                <>
-                  <div className="sub-detail-head">
-                    <span className="sub-detail-title">{sub.title}</span>
-                    <span className={`sub-pill ${pres.pillClassName}`} style={detailErrorPres?.pillStyle ?? pres.pillStyle}>{stateLabel}</span>
-                  </div>
-
-                  {/* 4 Detail Tabs: Overview, Media, Activity, Settings */}
-                  <div role="tablist" className="sub-detail-tabs" aria-label="Subscription details">
-                    <button
-                      type="button"
-                      role="tab"
-                      className={subscriptionDetailTab === "overview" ? "seg-on" : undefined}
-                      aria-pressed={subscriptionDetailTab === "overview"}
-                      aria-selected={subscriptionDetailTab === "overview"}
-                      onClick={() => setSubscriptionDetailTab("overview")}
-                    >
-                      Overview
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      className={subscriptionDetailTab === "media" ? "seg-on" : undefined}
-                      aria-pressed={subscriptionDetailTab === "media"}
-                      aria-selected={subscriptionDetailTab === "media"}
-                      onClick={() => setSubscriptionDetailTab("media")}
-                    >
-                      Media ({downloaded})
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      className={subscriptionDetailTab === "activity" ? "seg-on" : undefined}
-                      aria-pressed={subscriptionDetailTab === "activity"}
-                      aria-selected={subscriptionDetailTab === "activity"}
-                      onClick={() => setSubscriptionDetailTab("activity")}
-                    >
-                      Activity {liveActive ? "· active" : ""}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      className={subscriptionDetailTab === "settings" ? "seg-on" : undefined}
-                      aria-pressed={subscriptionDetailTab === "settings"}
-                      aria-selected={subscriptionDetailTab === "settings"}
-                      onClick={() => setSubscriptionDetailTab("settings")}
-                    >
-                      Settings
-                    </button>
-                  </div>
-
-                  {/* TAB 1: OVERVIEW */}
-                  {subscriptionDetailTab === "overview" ? (
-                    <div>
-                      {showDetailFailure && detailFailure ? (
-                        <div className="sub-detail-progress">
-                          <FailureExplainer
-                            failure={detailFailure}
-                            rawMessage={sub.last_error_message}
-                            lastErrorAtMs={sub.last_error_at_ms}
-                            nextCheckAtMs={sub.next_check_at_ms ?? sub.next_allowed_refresh_at_ms}
-                            actionHandlers={subscriptionFailureActionHandlers(sub)}
-                            disabled={busy}
-                          />
-                        </div>
-                      ) : null}
-                      <div className="sub-detail-progress">
-                        {total != null ? (
-                          <>
-                            <strong>{downloaded}</strong> of <strong>{total}</strong> videos downloaded
-                            {sub.last_new_found ? ` · ${sub.last_new_found} new at last check` : ""}
-                          </>
-                        ) : (
-                          <>
-                            <strong>{downloaded}</strong> downloaded · total unknown until the first check
-                          </>
-                        )}
-                      </div>
-                      <dl className="sub-detail-grid">
-                        <dt>Type</dt>
-                        <dd>
-                          {inferSubscriptionType(sub.source_url)}
-                          {sub.source_status === "normal" && !sub.active ? " (paused)" : ""}
-                        </dd>
-                        <dt>Status</dt>
-                        <dd>
-                          {sub.source_status === "normal"
-                            ? "Normal"
-                            : sub.source_status === "unavailable"
-                              ? "Unavailable — the subscription URL returned HTTP 404. This does not prove its hosting channel was deleted."
-                              : "Deleted — manually marked; refresh queueing is blocked."}
-                          {sub.source_status_changed_at_ms
-                            ? ` · ${new Date(sub.source_status_changed_at_ms).toLocaleString()}`
-                            : ""}
-                          {sub.source_status_change_source
-                            ? ` · ${sub.source_status_change_source.replace(/_/g, " ")}`
-                            : ""}
-                        </dd>
-                        <dt>URL</dt>
-                        <dd className="sub-detail-wrap">{sub.source_url}</dd>
-                        <dt>Target</dt>
-                        <dd className="sub-detail-wrap">
-                          {target.mode}{target.path ? ` — ${target.path}` : ""}
-                          {boundLibrary ? (
-                            <span className={boundLibrary.exists ? "sub-lib-ok" : "sub-lib-missing"}>
-                              {" "}({boundLibrary.name}{boundLibrary.exists ? "" : " missing"})
-                            </span>
-                          ) : null}
-                        </dd>
-                        <dt>Already-downloaded tracking</dt>
-                        <dd>
-                          Stored by VoxVulgi separately from this target folder. Existing target-folder
-                          history is merged into the managed tracking state when needed.
-                        </dd>
-                        <dt>Folder name</dt>
-                        <dd>{sub.folder_map || "-"}</dd>
-                        <dt>Preset</dt>
-                        <dd>
-                          {sub.preset_id
-                            ? downloadPresets?.presets.find((p) => p.id === sub.preset_id)?.title ??
-                              sub.preset_id
-                            : "(default)"}
-                        </dd>
-                        <dt>Groups</dt>
-                        <dd>
-                          {sub.group_ids.length
-                            ? sub.group_ids.map((id) => groupNameById.get(id) ?? id).join(", ")
-                            : "-"}
-                        </dd>
-                        <dt>Refresh</dt>
-                        <dd>{formatRefreshIntervalHours(sub.refresh_interval_minutes)}</dd>
-                        <dt>Last checked</dt>
-                        <dd>
-                          {sub.last_checked_at_ms
-                            ? `${new Date(sub.last_checked_at_ms).toLocaleString()} (${formatTimeAgo(sub.last_checked_at_ms)})`
-                            : "never"}
-                        </dd>
-                        <dt>Last queued</dt>
-                        <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "-"}</dd>
-                        <dt>Backoff</dt>
-                        <dd>
-                          {sub.next_allowed_refresh_at_ms && sub.next_allowed_refresh_at_ms > Date.now()
-                            ? `retry after ${new Date(sub.next_allowed_refresh_at_ms).toLocaleString()}`
-                            : "ready"}
-                          {sub.consecutive_failures > 0 ? ` (${sub.consecutive_failures} fail)` : ""}
-                        </dd>
-                      </dl>
-                      <div className="row sub-detail-actions">
-                        <button
-                          type="button"
-                          disabled={busy || sub.source_status === "deleted"}
-                          onClick={() => queueSubscription(sub.id)}
-                          title={
-                            sub.source_status === "deleted"
-                              ? "Restore this subscription before queueing it."
-                              : sub.source_status === "unavailable"
-                                ? "Check the URL again. A success restores Normal; another HTTP 404 keeps it Unavailable."
-                                : "Check this subscription now."
-                          }
-                        >
-                          Queue now
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => editSubscription(sub)}>
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            editSubscription(sub);
-                            setNotice("Paste the corrected channel or playlist URL in the YouTube URL field, then save.");
-                          }}
-                          title="Load this subscription into the form so you can paste a corrected @handle or stable /channel/UC... URL."
-                        >
-                          Refresh URL
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => openYoutubeSubscriptionFolder(sub.id)}
-                        >
-                          Open folder
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => scanFolderSeedArchive(sub.id)}
-                          title="Scan this folder for videos you already have so they are not downloaded again."
-                        >
-                          Mark existing as done
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            setSubscriptionManualStatus(
-                              sub,
-                              sub.source_status === "deleted" ? "normal" : "deleted",
-                            )
-                          }
-                          title={
-                            sub.source_status === "deleted"
-                              ? "Restore this preserved subscription and allow refresh queueing again."
-                              : "Stop all future refresh queueing while keeping videos, subtitles, metadata, memberships, and history."
-                          }
-                        >
-                          {sub.source_status === "deleted"
-                            ? "Restore subscription"
-                            : "Mark subscription deleted"}
-                        </button>
-                      </div>
-                      <div style={{ color: "#64748b", fontSize: 12, marginTop: 8 }}>
-                        Preserved subscription safety: saved videos, subtitles, source memberships, metadata, and job history will be kept when marking deleted.
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* TAB 2: MEDIA */}
-                  {subscriptionDetailTab === "media" ? (
-                    <div className="sub-detail-videos">
-                      {subscriptionVideosLoading ? (
-                        <div className="sub-detail-progress">loading videos…</div>
-                      ) : (
-                        <>
-                          <div className="sub-video-selection-toolbar" aria-label="Subscription video selection actions">
-                            <strong>
-                              {subscriptionVideoSelectedIds.size} selected
-                            </strong>
-                            <button
-                              type="button"
-                              data-agent-safe-action="true"
-                              disabled={
-                                busy ||
-                                subscriptionVideos.downloaded.length +
-                                  subscriptionVideos.deleted.length ===
-                                  0
-                              }
-                              onClick={() =>
-                                setSubscriptionVideoSelectedIds(
-                                  new Set(
-                                    [
-                                      ...subscriptionVideos.downloaded,
-                                      ...subscriptionVideos.deleted,
-                                    ].map((item) => item.id),
-                                  ),
-                                )
-                              }
-                            >
-                              Select loaded
-                            </button>
-                            <button
-                              type="button"
-                              data-agent-safe-action="true"
-                              disabled={busy || subscriptionVideoSelectedIds.size === 0}
-                              onClick={() => setSubscriptionVideoSelectedIds(new Set())}
-                            >
-                              Clear
-                            </button>
-                            <label>
-                              <span>Delete method</span>
-                              <select
-                                value={libraryFileDeleteMode}
-                                disabled={busy}
-                                onChange={(event) =>
-                                  setLibraryFileDeleteMode(
-                                    event.currentTarget.value as "trash" | "permanent",
-                                  )
-                                }
-                              >
-                                <option value="trash">Recycle Bin</option>
-                                <option value="permanent">Permanent</option>
-                              </select>
-                            </label>
-                            <button
-                              type="button"
-                              disabled={busy || subscriptionSelectedAvailableIds.length === 0}
-                              onClick={() =>
-                                deleteSelectedVideoFiles(
-                                  subscriptionSelectedAvailableIds,
-                                  "subscription",
-                                )
-                              }
-                            >
-                              Delete selected ({subscriptionSelectedAvailableIds.length})
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy || subscriptionSelectedDeletedIds.length === 0}
-                              onClick={() =>
-                                redownloadSelectedDeletedVideos(
-                                  subscriptionSelectedDeletedIds,
-                                  "subscription",
-                                )
-                              }
-                            >
-                              Redownload selected ({subscriptionSelectedDeletedIds.length})
-                            </button>
-                          </div>
-                          <section className="sub-video-section" aria-label="Still to download">
-                            <div className="sub-video-section-head">
-                              <strong>Still to download</strong>
-                              <span>
-                                Showing {Math.min(pendingVideoRenderLimit, subscriptionVideos.pending.length)}
-                                {" "}of {subscriptionVideos.pending.length} loaded rows ·{" "}
-                                {activity.queued} queued total
-                              </span>
-                            </div>
-                            {subscriptionVideos.pending.length ? (
-                              <ul className="sub-video-list">
-                                {subscriptionVideos.pending
-                                  .slice(0, pendingVideoRenderLimit)
-                                  .map((video, index) => (
-                                  <li
-                                    key={`pending-${index}-${video?.url ?? ""}`}
-                                    className="sub-video-row"
-                                  >
-                                    <span className="sub-video-status">Queued</span>
-                                    <span className="sub-video-title">
-                                      {video?.title || video?.url || "(untitled)"}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <div className="sub-video-empty">Nothing pending.</div>
-                            )}
-                            {pendingVideoRenderLimit < subscriptionVideos.pending.length ? (
-                              <button
-                                type="button"
-                                data-agent-safe-action="true"
-                                className="sub-video-load-more"
-                                onClick={() =>
-                                  setPendingVideoRenderLimit((current) =>
-                                    Math.min(
-                                      current + SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                      subscriptionVideos.pending.length,
-                                    ),
-                                  )
-                                }
-                              >
-                                Load {Math.min(
-                                  SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                  subscriptionVideos.pending.length - pendingVideoRenderLimit,
-                                )} more pending videos
-                              </button>
-                            ) : null}
-                          </section>
-                          <section className="sub-video-section" aria-label="Downloaded videos">
-                            <div className="sub-video-section-head">
-                              <strong>Downloaded</strong>
-                              <span>
-                                Showing {Math.min(
-                                  downloadedVideoRenderLimit,
-                                  subscriptionVideos.downloaded.length,
-                                )} of {subscriptionVideos.downloaded.length} loaded rows ·{" "}
-                                {downloaded} archived total
-                              </span>
-                            </div>
-                            {subscriptionVideos.downloaded.length ? (
-                              <ul className="sub-video-list">
-                                {subscriptionVideos.downloaded
-                                  .slice(0, downloadedVideoRenderLimit)
-                                  .map((item, index) => (
-                                  <li
-                                    key={item?.id ?? `downloaded-${index}`}
-                                    className="sub-video-row sub-video-row-with-thumb"
-                                    title={item?.title ?? ""}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={subscriptionVideoSelectedIds.has(item.id)}
-                                      disabled={busy}
-                                      aria-label={`Select ${item.title || "downloaded video"}`}
-                                      onChange={() =>
-                                        toggleSelectedId(setSubscriptionVideoSelectedIds, item.id)
-                                      }
-                                    />
-                                    <ThumbnailPreview itemId={item.id} path={item.thumbnail_path} />
-                                    <span className="sub-video-title">
-                                      {item?.title || "(untitled)"}
-                                    </span>
-                                    <span className="sub-video-meta">{formatDuration(item.duration_ms)}</span>
-                                    <span className="sub-video-actions">
-                                      <button type="button" onClick={() => openMediaFile(item)}>
-                                        Open
-                                      </button>
-                                      <button type="button" onClick={() => revealMediaFile(item)}>
-                                        Folder
-                                      </button>
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <div className="sub-video-empty">Nothing downloaded yet.</div>
-                            )}
-                            {downloadedVideoRenderLimit < subscriptionVideos.downloaded.length ? (
-                              <button
-                                type="button"
-                                data-agent-safe-action="true"
-                                className="sub-video-load-more"
-                                onClick={() =>
-                                  setDownloadedVideoRenderLimit((current) =>
-                                    Math.min(
-                                      current + SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                      subscriptionVideos.downloaded.length,
-                                    ),
-                                  )
-                                }
-                              >
-                                Load {Math.min(
-                                  SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                  subscriptionVideos.downloaded.length -
-                                    downloadedVideoRenderLimit,
-                                )} more downloaded videos
-                              </button>
-                            ) : null}
-                          </section>
-                          <section className="sub-video-section" aria-label="Deleted videos">
-                            <div className="sub-video-section-head">
-                              <strong>Deleted</strong>
-                              <span>
-                                Showing {Math.min(
-                                  deletedVideoRenderLimit,
-                                  subscriptionVideos.deleted.length,
-                                )} of {subscriptionVideos.deleted.length} loaded rows
-                              </span>
-                            </div>
-                            {subscriptionVideos.deleted.length ? (
-                              <ul className="sub-video-list">
-                                {subscriptionVideos.deleted
-                                  .slice(0, deletedVideoRenderLimit)
-                                  .map((item, index) => (
-                                    <li
-                                      key={item?.id ?? `deleted-${index}`}
-                                      className="sub-video-row sub-video-row-with-thumb sub-video-row-deleted"
-                                      title={item?.title ?? ""}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={subscriptionVideoSelectedIds.has(item.id)}
-                                        disabled={busy}
-                                        aria-label={`Select deleted video ${item.title || ""}`}
-                                        onChange={() =>
-                                          toggleSelectedId(
-                                            setSubscriptionVideoSelectedIds,
-                                            item.id,
-                                          )
-                                        }
-                                      />
-                                      <ThumbnailPreview
-                                        itemId={item.id}
-                                        path={item.thumbnail_path}
-                                      />
-                                      <span className="sub-video-title">
-                                        {item?.title || "(untitled)"} · Deleted
-                                      </span>
-                                      <span className="sub-video-meta">
-                                        {item.file_status === "delete_pending"
-                                          ? "Deletion needs review"
-                                          : item.file_delete_method === "trash"
-                                            ? "Recycle Bin"
-                                            : "Removed"}
-                                      </span>
-                                    </li>
-                                  ))}
-                              </ul>
-                              ) : (
-                                <div className="sub-video-empty">
-                                  No deleted videos. Deleted files stay here so you can explicitly
-                                  redownload selected items.
-                                </div>
-                              )}
-                              {deletedVideoRenderLimit < subscriptionVideos.deleted.length ? (
-                                <button
-                                  type="button"
-                                  data-agent-safe-action="true"
-                                  className="sub-video-load-more"
-                                  onClick={() =>
-                                    setDeletedVideoRenderLimit((current) =>
-                                      Math.min(
-                                        current + SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                        subscriptionVideos.deleted.length,
-                                      ),
-                                    )
-                                  }
-                                >
-                                  Load {Math.min(
-                                    SUBSCRIPTION_VIDEO_RENDER_STEP,
-                                    subscriptionVideos.deleted.length - deletedVideoRenderLimit,
-                                  )} more deleted videos
-                                </button>
-                              ) : null}
-                            </section>
-                          </>
-                        )}
-                      </div>
-                    ) : null}
-
-                    {/* TAB 3: ACTIVITY */}
-                    {subscriptionDetailTab === "activity" ? (
-                      <div style={{ marginTop: 8 }}>
-                        <div className="sub-detail-progress" style={{ padding: 10, background: "rgba(255, 255, 255, 0.4)", borderRadius: 6 }}>
-                          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                            Drain &amp; Sync Status: {stateLabel}
-                          </div>
-                          {liveActive ? (
-                            <div>
-                              {runState === "checking" ? (
-                                "Checking channel for new videos…"
-                              ) : runState === "waiting" ? (
-                                <>
-                                  <strong>{activity.queued}</strong> queued · waiting to download
-                                </>
-                              ) : (
-                                <>
-                                  Queued <strong>{activity.queued}</strong> · Running <strong>{activity.running}</strong> · Succeeded <strong>{act?.succeeded ?? 0}</strong>
-                                  {act && act.failed > 0 ? <> · Failed <strong>{act.failed}</strong></> : null}
-                                </>
-                              )}
-                              {runState === "downloading" && act?.current_title ? (
-                                <div className="sub-detail-wrap" style={{ marginTop: 4, fontStyle: "italic" }}>
-                                  Downloading: {act.current_title}
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <div style={{ color: "#64748b" }}>
-                              No active refresh or download jobs in progress. Next scheduled check is governed by interval settings.
-                            </div>
-                          )}
-                        </div>
-                        <dl className="sub-detail-grid" style={{ marginTop: 12 }}>
-                          <dt>Last checked</dt>
-                          <dd>{sub.last_checked_at_ms ? `${new Date(sub.last_checked_at_ms).toLocaleString()} (${formatTimeAgo(sub.last_checked_at_ms)})` : "never"}</dd>
-                          <dt>Last queued</dt>
-                          <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "-"}</dd>
-                          <dt>Backoff status</dt>
-                          <dd>
-                            {sub.next_allowed_refresh_at_ms && sub.next_allowed_refresh_at_ms > Date.now()
-                              ? `retry allowed after ${new Date(sub.next_allowed_refresh_at_ms).toLocaleString()}`
-                              : "ready for refresh"}
-                          </dd>
-                        </dl>
-                      </div>
-                    ) : null}
-
-                    {/* TAB 4: SETTINGS */}
-                    {subscriptionDetailTab === "settings" ? (
-                      <div style={{ marginTop: 8 }}>
-                        <div className="row">
-                          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                            <span>Subfolder map name</span>
-                            <input
-                              value={sub.folder_map || ""}
-                              disabled={true}
-                              style={{ width: "100%" }}
-                            />
-                          </label>
-                        </div>
-                        <div className="row">
-                          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-                            <span>Folder override</span>
-                            <input
-                              value={sub.output_dir_override || ""}
-                              disabled={true}
-                              style={{ width: "100%" }}
-                            />
-                          </label>
-                        </div>
-                        <div className="row">
-                          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                            <span>Refresh interval</span>
-                            <input
-                              value={formatRefreshIntervalHours(sub.refresh_interval_minutes)}
-                              disabled={true}
-                              style={{ width: 120 }}
-                            />
-                          </label>
-                          <button type="button" disabled={busy} onClick={() => editSubscription(sub)}>
-                            Edit in Form
-                          </button>
-                        </div>
-                        <div style={{ color: "#64748b", fontSize: 12, marginTop: 12 }}>
-                          Provider capabilities: Managed through <strong>Options → Video Archiver</strong>. Pacing, quality thresholds, format preferences, and session tokens apply automatically.
-                        </div>
-                      </div>
-                    ) : null}
-                  </>
-                );
-              })() : (
-                <div className="sub-detail-empty">
-                  Select a subscription on the left to see its details and actions.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {/* Single posts lane: batch ingest form + recent Instagram media */}
-      {showInstagramArchive && (mode !== "instagram_archive" || instagramArchiverTab === "posts_single") ? (
-        <>
-        <div
-          className="card"
-          id={mode === "instagram_archive" ? "instagram-archiver-single-panel" : undefined}
-          role={mode === "instagram_archive" ? "tabpanel" : undefined}
-        >
-        <h2>Instagram posts, stories and reels</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Paste individual Instagram post, story, or reel links to save them once. For private accounts,
-          use your connected browser sign-in. To keep a complete profile updated over time, add it in the <strong>Subscriptions</strong> tab.
-        </div>
-        <textarea
-          aria-label="instagram source links" data-agent-action-id="archiver.instagram.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={instagramBatchText}
-          onChange={(e) => setInstagramBatchText(e.currentTarget.value)}
-          disabled={busy}
-          placeholder={"https://www.instagram.com/p/abc123\nhttps://www.instagram.com/yourdad/"}
-          rows={4}
-          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-        />
-        <div className="row"><button type="button" disabled={busy || parsedInstagramUrlCount === 0} data-agent-action-id="archiver.instagram.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueInstagramBatch}>Download posts ({parsedInstagramUrlCount})</button></div>
-        <details className="download-options"><summary>Sign-in and folder options</summary>
-        <div style={{ color: "#4b5563", marginTop: 8 }}>
-          Posts are saved to <code>{defaultInstagramDownloadsDir || "-"}</code>. You can change the
-          default in <strong>Options</strong>, or pick a folder just for this batch below.
-        </div>
-        <div className="row">
-          <label style={{ display: "grid", gap: 6, flex: 1 }}>
-            <span title="Your Instagram sign-in, needed only for private posts or profiles.">Sign-in (optional)</span>
-            <textarea
-              value={instagramBatchAuthCookie}
-              disabled={busy}
-              onChange={(e) => setInstagramBatchAuthCookie(e.currentTarget.value)}
-              placeholder="Paste your saved Instagram sign-in, or the path to a sign-in file"
-              rows={3}
-              style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-            />
-          </label>
-        </div>
-        <details>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-            Sign-in from your browser (optional)
-          </summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={instagramBatchUseBrowserCookies}
-                disabled={busy}
-                onChange={(e) => {
-                  const checked = e.currentTarget.checked;
-                  setInstagramBatchUseBrowserCookies(checked);
-                  if (checked && !instagramBatchBrowserCookieSource.trim()) {
-                    setInstagramBatchBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-                  }
-                }}
-              />
-              <span>Use browser cookies (fallback)</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Browser</span>
-              <select
-                value={instagramBatchBrowserCookieSource}
-                disabled={busy || !instagramBatchUseBrowserCookies}
-                onChange={(e) => setInstagramBatchBrowserCookieSource(e.currentTarget.value)}
-              >
-                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div style={{ color: "#4b5563" }}>
-              Only used as a backup when the pasted sign-in above is not enough.
-            </div>
-          </div>
-        </details>
-        <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>Save to folder (optional)</span>
-            <input
-              value={instagramBatchOutputDir}
-              disabled={busy}
-              onChange={(e) => setInstagramBatchOutputDir(e.currentTarget.value)}
-              placeholder="Optional absolute folder path"
-              style={{ width: "100%" }}
-              title="Pick a folder for just this batch. Leave blank to use the default Instagram folder."
-            />
-          </label>
-          <button type="button" disabled={busy} onClick={chooseInstagramOutputDir}>
-            Choose folder
-          </button>
-        </div>
-        </details>
-        </div>
-
-        <div className="card">
-        <h2>Recent Instagram media</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Latest 10 Instagram items already indexed in the library. Thumbnails are shown without
-          crop framing so posts, stories, and reels are easier to inspect quickly. Star items with ★ to save them to your Favorites gallery.
-        </div>
-        {recentInstagramItems.length ? (
-          <div
-            style={{
-              display: "grid",
-              gap: 12,
-              gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
-            }}
-          >
-            {recentInstagramItems.map((item) => {
-              const isFav = mediaFavorites.has(item.id);
-              return (
-              <article
-                key={item.id}
-                style={{
-                  display: "grid",
-                  gap: 10,
-                  padding: 12,
-                  borderRadius: 10,
-                  border: "1px solid rgba(126, 145, 167, 0.3)",
-                  background: "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
-                  position: "relative",
-                }}
-              >
-                <div style={{ position: "relative", width: 146, height: 146 }}>
-                  <ThumbnailPreview
-                    itemId={item.id}
-                    path={item.thumbnail_path}
-                    fit="contain"
-                    width={146}
-                    height={146}
-                  />
-                  <button
-                    type="button"
-                    aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
-                    title={isFav ? "Remove from favorites" : "Mark as favorite"}
-                    style={{
-                      position: "absolute",
-                      top: 4,
-                      right: 4,
-                      background: "rgba(0, 0, 0, 0.6)",
-                      border: "none",
-                      borderRadius: 6,
-                      cursor: "pointer",
-                      fontSize: 16,
-                      lineHeight: "1",
-                      padding: "3px 6px",
-                      color: isFav ? "#f59e0b" : "#e5e7eb",
-                    }}
-                    onClick={() => {
-                      setMediaFavorites((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(item.id)) next.delete(item.id);
-                        else next.add(item.id);
-                        return next;
-                      });
-                    }}
-                  >
-                    {isFav ? "★" : "☆"}
-                  </button>
-                </div>
-                <strong style={{ lineHeight: 1.2 }}>{item.title}</strong>
-                {titleProvenanceLabel(item.title_provenance) ? (
-                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                    {titleProvenanceLabel(item.title_provenance)}
-                    {item.title_problem ? ` · ${item.title_problem.replace(/_/g, " ")}` : ""}
-                  </div>
-                ) : null}
-                <div style={{ color: "#4b5563", fontSize: 12, wordBreak: "break-word" }}>
-                  {item.media_path}
-                </div>
-                <div className="row" style={{ marginTop: 0 }}>
-                  <button type="button" disabled={busy} onClick={() => openMediaFile(item)}>
-                    Open file
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => revealMediaFile(item)}>
-                    Open folder
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-          </div>
-        ) : (
-          <div style={{ color: "#4b5563" }}>
-            No Instagram items are indexed yet. Queue a batch or a saved subscription first.
-          </div>
-        )}
-        </div>
-        </>
-      ) : null}
-
-      {/* Subscriptions lane */}
-      {showInstagramArchive && (mode !== "instagram_archive" ? advancedMode : instagramArchiverTab === "subscriptions") ? (
-        <div
-          className="card"
-          id={mode === "instagram_archive" ? "instagram-archiver-subscriptions-panel" : undefined}
-          role={mode === "instagram_archive" ? "tabpanel" : undefined}
-        >
-        <h2>Instagram subscriptions</h2>
-        {/* Recurring profiles use the pinned profile provider and a browser session. */}
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Save an Instagram profile so VoxVulgi checks it for new posts on its own. To save an
-          individual post, story, or reel just once instead, use the first lane. Checking runs slowly and one profile at a
-          time &mdash; Meta is strict about automation, so this is kept deliberately passive.
-        </div>
-        <div
-          style={{
-            marginBottom: 10,
-            padding: "8px 10px",
-            borderRadius: 8,
-            background: "rgba(75, 123, 176, 0.10)",
-            color: "#2b557d",
-            fontSize: 13,
-          }}
-        >
-          Your connected Instagram browser in <strong>Options &rarr; Instagram sign-in</strong>{" "}
-          is used automatically. You can select a different signed-in browser for one profile below.
-        </div>
-        <div className="row" style={{ alignItems: "flex-end" }}>
-          <label style={{ display: "grid", gap: 6, flex: 2 }}>
-            <span>Profile name or label</span>
-            <input
-              value={instagramSubscriptionTitle}
-              disabled={busy}
-              onChange={(e) => setInstagramSubscriptionTitle(e.currentTarget.value)}
-              placeholder="e.g. Creator Name"
-            />
-          </label>
-          <label style={{ display: "grid", gap: 6, flex: 3 }}>
-            <span>Instagram profile link</span>
-            <input
-              value={instagramSubscriptionUrl}
-              disabled={busy}
-              onChange={(e) => setInstagramSubscriptionUrl(e.currentTarget.value)}
-              placeholder="https://www.instagram.com/username/"
-            />
-          </label>
-          <button
-            type="button"
-            disabled={busy || !instagramSubscriptionUrl.trim()}
-            onClick={saveInstagramSubscription}
-          >
-            {instagramSubscriptionEditId ? "Save changes" : "Add subscription"}
-          </button>
-          {instagramSubscriptionEditId ? (
-            <button type="button" disabled={busy} onClick={resetInstagramSubscriptionEditor}>
-              Cancel
-            </button>
-          ) : null}
-        </div>
-        <details style={{ marginTop: 8 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Extra options (folder, browser, media types, check schedule)
-          </summary>
-          <div className="row" style={{ marginTop: 8, flexWrap: "wrap", gap: 12 }}>
-            <label style={{ display: "grid", gap: 6, minWidth: 200, flex: 1 }}>
-              <span>Folder name inside downloads</span>
-              <input
-                value={instagramSubscriptionFolderMap}
-                disabled={busy}
-                onChange={(e) => setInstagramSubscriptionFolderMap(e.currentTarget.value)}
-                placeholder="Subfolder name (defaults to profile name)"
-              />
-            </label>
-            <div style={{ display: "grid", gap: 6, minWidth: 240, flex: 1 }}>
-              <span>Save to folder (overrides default)</span>
-              <div style={{ display: "flex", gap: 6 }}>
-                <input
-                  style={{ flex: 1 }}
-                  value={instagramSubscriptionOutputDirOverride}
-                  disabled={busy}
-                  onChange={(e) =>
-                    setInstagramSubscriptionOutputDirOverride(e.currentTarget.value)
-                  }
-                  placeholder={defaultInstagramSubscriptionDownloadsDir || "Optional absolute folder path"}
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={chooseInstagramSubscriptionOutputDir}
-                >
-                  Browse...
-                </button>
-              </div>
-            </div>
-            <label style={{ display: "grid", gap: 6, minWidth: 160 }}>
-              <span>Check for new posts</span>
-              <select
-                value={instagramSubscriptionRefreshIntervalMinutes}
-                disabled={busy}
-                onChange={(e) =>
-                  setInstagramSubscriptionRefreshIntervalMinutes(Number(e.currentTarget.value))
-                }
-              >
-                <option value={30}>Every 30 minutes</option>
-                <option value={60}>Every hour</option>
-                <option value={120}>Every 2 hours</option>
-                <option value={360}>Every 6 hours</option>
-                <option value={720}>Every 12 hours</option>
-                <option value={1440}>Once a day</option>
-              </select>
-            </label>
-            <label style={{ display: "grid", gap: 6, minWidth: 160 }}>
-              <span>Most recent items per refresh</span>
-              <input type="number" min={1} max={500} value={instagramSubscriptionMaxItems} disabled={busy} onChange={(e) => setInstagramSubscriptionMaxItems(Number(e.currentTarget.value))} />
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludePosts} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludePosts(e.currentTarget.checked)} />Posts</label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeReels} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeReels(e.currentTarget.checked)} />Reels</label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeStories} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeStories(e.currentTarget.checked)} />Stories</label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 160 }}>
-              <input
-                type="checkbox"
-                checked={instagramSubscriptionActive}
-                disabled={busy}
-                onChange={(e) => setInstagramSubscriptionActive(e.currentTarget.checked)}
-              />
-              <span>Active</span>
-            </label>
-          </div>
-          <div className="row" style={{ marginTop: 8 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={instagramSubscriptionUseBrowserCookies}
-                disabled={busy}
-                onChange={(e) => {
-                  const checked = e.currentTarget.checked;
-                  setInstagramSubscriptionUseBrowserCookies(checked);
-                  if (checked && !instagramSubscriptionBrowserCookieSource.trim()) {
-                    setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-                  }
-                }}
-              />
-              <span>Use a profile-specific browser sign-in</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Browser</span>
-              <select
-                value={instagramSubscriptionBrowserCookieSource}
-                disabled={busy || !instagramSubscriptionUseBrowserCookies}
-                onChange={(e) =>
-                  setInstagramSubscriptionBrowserCookieSource(e.currentTarget.value)
-                }
-              >
-                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </details>
-
-        {/* Master-detail subscription list */}
-        <div style={{ marginTop: 14 }}>
-          {/* Status strip */}
-          <div className="sub-overview-strip" role="region" aria-label="Instagram subscription status summary">
-            <span className="sub-overview-pill">
-              <strong>{instagramSubscriptionOverview.total}</strong> {instagramSubscriptionOverview.total === 1 ? "subscription" : "subscriptions"}
-            </span>
-            <span className="sub-overview-pill">
-              <strong>{activeInstagramSubscriptionCount}</strong> active
-            </span>
-            {activeRefreshSubIds.size > 0 ? (
-              <span className="sub-overview-pill sub-overview-pill--updating">
-                <span className="sub-status-dot sub-status-dot--updating" aria-hidden="true" />
-                <strong>{activeRefreshSubIds.size}</strong> checking
-              </span>
-            ) : null}
-            {instagramSubscriptionOverview.lastSync ? (
-              <span className="sub-overview-last-sync">
-                Last check: {new Date(instagramSubscriptionOverview.lastSync).toLocaleTimeString()}
-              </span>
-            ) : null}
-            <div className="sub-overview-actions">
-              <button
-                type="button"
-                className="sub-refresh-all-btn"
-                disabled={busy || !activeInstagramSubscriptionCount}
-                onClick={queueAllActiveInstagramSubscriptions}
-                title="Check every active Instagram subscription for new posts now"
-              >
-                Check all now
-              </button>
-            </div>
-          </div>
-
-          <div className="sub-master-detail" style={{ marginTop: 10 }}>
-            {/* Master: list */}
-            <div className="sub-master-list" role="listbox" aria-label="Instagram subscriptions">
-              {instagramSubscriptions.length ? (
-                instagramSubscriptions.map((sub) => {
-                  const isSelected = sub.id === selectedInstagramSubscriptionId;
-                  const isUpdating = activeRefreshSubIds.has(sub.id);
-                  return (
-                    <div
-                      key={sub.id}
-                      role="option"
-                      aria-selected={isSelected}
-                      tabIndex={0}
-                      className={`sub-master-row ${isSelected ? "sub-master-row--selected" : ""} ${isUpdating ? "sub-master-row--updating" : ""}`}
-                      onClick={() => setSelectedInstagramSubscriptionId(sub.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelectedInstagramSubscriptionId(sub.id);
-                        }
-                      }}
-                    >
-                      <span
-                        className={`sub-status-dot ${isUpdating ? "sub-status-dot--updating" : sub.active ? "sub-status-dot--active" : "sub-status-dot--paused"}`}
-                        title={isUpdating ? "Checking now" : sub.active ? "Active" : "Paused"}
-                        aria-hidden="true"
-                      />
-                      <div className="sub-master-row-main">
-                        <strong className="sub-master-title">{sub.title || sub.source_url}</strong>
-                        <span className="sub-master-url">{sub.source_url}</span>
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div style={{ padding: "16px 12px", color: "#4b5563", fontSize: 13 }}>
-                  No Instagram subscriptions yet. Add an Instagram profile link above.
-                </div>
-              )}
-            </div>
-
-            {/* Detail: selected subscription panel */}
-            <div className="sub-detail-panel" role="region" aria-label="Subscription details">
-              {selectedInstagramSubscription ? (
-                (() => {
-                  const sub = selectedInstagramSubscription;
-                  const isUpdating = activeRefreshSubIds.has(sub.id);
-                  return (
-                    <>
-                      <div className="sub-detail-header">
-                        <div className="sub-detail-title-block">
-                          <h3>{sub.title || sub.source_url}</h3>
-                          <a
-                            href={sub.source_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="sub-detail-url-link"
-                          >
-                            {sub.source_url} &rarr;
-                          </a>
-                        </div>
-                        <div className="sub-detail-badge-group">
-                          <span className={`sub-status-badge ${sub.active ? "sub-status-badge--active" : "sub-status-badge--paused"}`}>
-                            {sub.active ? "Active" : "Paused"}
-                          </span>
-                          {isUpdating ? (
-                            <span className="sub-status-badge sub-status-badge--updating">
-                              Checking now
-                            </span>
-                          ) : null}
-                          {sub.hold_reason ? (
-                            <span className="sub-status-badge" style={whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).pillStyle}>
-                              {whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).label}
-                            </span>
-                          ) : null}
-                          {sub.auth_session_configured ? (
-                            <span className="sub-status-badge" style={{ background: "rgba(22, 101, 52, 0.10)", color: "#166534" }}>
-                              Custom sign-in
-                            </span>
-                          ) : (
-                            <span className="sub-status-badge" style={{ background: "rgba(75, 123, 176, 0.10)", color: "#2b557d" }}>
-                              Options sign-in
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <dl className="sub-detail-meta-grid">
-                        <div>
-                          <dt>Folder name</dt>
-                          <dd><code>{sub.folder_map || sub.title || "—"}</code></dd>
-                        </div>
-                        <div>
-                          <dt>Folder location</dt>
-                          <dd>
-                            <code>
-                              {sub.output_dir_override || defaultInstagramDownloadsDir || "Default Instagram folder"}
-                            </code>
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Check frequency</dt>
-                          <dd>Every {sub.refresh_interval_minutes} minutes</dd>
-                        </div>
-                        <div>
-                          <dt>Last queued</dt>
-                          <dd>{sub.last_queued_at_ms ? new Date(sub.last_queued_at_ms).toLocaleString() : "Never"}</dd>
-                        </div>
-                        <div>
-                          <dt>Provider</dt>
-                          <dd>{sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · capability {sub.capability_epoch}</dd>
-                        </div>
-                        <div>
-                          <dt>Last successful check</dt>
-                          <dd>{sub.last_success_at_ms ? new Date(sub.last_success_at_ms).toLocaleString() : "Never"}</dd>
-                        </div>
-                        <div>
-                          <dt>Last discovery</dt>
-                          <dd>{sub.last_canonical_discovery_count} canonical item{sub.last_canonical_discovery_count === 1 ? "" : "s"} · checkpoint {sub.cursor_json ? "saved" : "not established"}</dd>
-                        </div>
-                        <div>
-                          <dt>Canonical profile</dt>
-                          <dd><code>{sub.canonical_profile_id || "Not resolved yet"}</code></dd>
-                        </div>
-                      </dl>
-                      {sub.hold_reason ? (
-                        <div className="error-inline" role="alert">
-                          <strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}
-                        </div>
-                      ) : null}
-                      {sub.last_error ? (
-                        <FailureExplainer
-                          failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}
-                          rawMessage={sub.last_error}
-                          lastErrorAtMs={sub.last_error_at_ms}
-                          nextCheckAtMs={sub.next_allowed_refresh_at_ms}
-                          actionHandlers={socialFailureActionHandlers(sub, "instagram")}
-                          disabled={busy}
-                        />
-                      ) : null}
-                      <div className="row sub-detail-actions">
-                        <button type="button" disabled={busy} onClick={() => queueInstagramSubscription(sub.id)}>
-                          Queue now
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => editInstagramSubscription(sub)}>
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => openInstagramSubscriptionFolder(sub.id)}
-                        >
-                          Open folder
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => deleteInstagramSubscription(sub.id)}>
-                          Archive
-                        </button>
-                      </div>
-                    </>
-                  );
-                })()
-              ) : (
-                <div className="sub-detail-empty">
-                  Select a profile on the left to see its details and actions.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-        </div>
-      ) : null}
-
-      {/* Gallery lane: dedicated Instagram gallery with subscription filter and favorites */}
-      {showInstagramArchive && (mode !== "instagram_archive" || instagramArchiverTab === "gallery") ? (
-        <div
-          className="card"
-          id={mode === "instagram_archive" ? "instagram-archiver-gallery-panel" : undefined}
-          role={mode === "instagram_archive" ? "tabpanel" : undefined}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-            <div>
-              <h2 style={{ margin: 0 }}>Instagram Gallery</h2>
-              <div style={{ color: "#4b5563", fontSize: 13, marginTop: 2 }}>
-                Browse your archived Instagram media by subscription, or filter for your starred favorites (★).
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <select
-                aria-label="Filter by Instagram profile"
-                value={instagramGalleryProfileFilter}
-                onChange={(e) => setInstagramGalleryProfileFilter(e.currentTarget.value)}
-                style={{ padding: "6px 10px", borderRadius: 6 }}
-              >
-                <option value="">All profiles ({instagramSubscriptions.length} subscriptions)</option>
-                {instagramSubscriptions.map((sub) => (
-                  <option key={sub.id} value={sub.id}>
-                    {sub.title || sub.source_url}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className={instagramGalleryFavoritesOnly ? "seg-on" : undefined}
-                aria-pressed={instagramGalleryFavoritesOnly}
-                onClick={() => setInstagramGalleryFavoritesOnly(!instagramGalleryFavoritesOnly)}
-                style={{
-                  padding: "6px 12px",
-                  fontWeight: 600,
-                  color: instagramGalleryFavoritesOnly ? "#d97706" : undefined,
-                }}
-              >
-                ★ Favorites only
-              </button>
-              <input
-                type="search"
-                placeholder="Search captions..."
-                value={instagramGallerySearch}
-                onChange={(e) => setInstagramGallerySearch(e.currentTarget.value)}
-                style={{ padding: "6px 10px", width: 180 }}
-              />
-              <span style={{ color: "#6b7280", fontSize: 12 }}>
-                {instagramGalleryItems.length} {instagramGalleryItems.length === 1 ? "post" : "posts"}
-              </span>
-            </div>
-          </div>
-
-          {instagramGalleryItems.length ? (
-            <div
-              style={{
-                display: "grid",
-                gap: 16,
-                gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
-              }}
-            >
-              {instagramGalleryItems.map((item) => {
-                const isFav = mediaFavorites.has(item.id);
-                return (
-                  <article
-                    key={item.id}
-                    style={{
-                      display: "grid",
-                      gap: 8,
-                      padding: 12,
-                      borderRadius: 10,
-                      border: "1px solid rgba(126, 145, 167, 0.3)",
-                      background: "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
-                      position: "relative",
-                    }}
-                  >
-                    <div style={{ position: "relative", width: "100%", height: 180, overflow: "hidden", borderRadius: 6, background: "#000" }}>
-                      <ThumbnailPreview
-                        itemId={item.id}
-                        path={item.thumbnail_path}
-                        fit="contain"
-                        width={200}
-                        height={180}
-                      />
-                      <button
-                        type="button"
-                        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
-                        title={isFav ? "Remove from favorites" : "Mark as favorite"}
-                        style={{
-                          position: "absolute",
-                          top: 6,
-                          right: 6,
-                          background: "rgba(0, 0, 0, 0.6)",
-                          border: "none",
-                          borderRadius: 6,
-                          cursor: "pointer",
-                          fontSize: 18,
-                          lineHeight: "1",
-                          padding: "4px 8px",
-                          color: isFav ? "#f59e0b" : "#e5e7eb",
-                        }}
-                        onClick={() => {
-                          setMediaFavorites((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(item.id)) next.delete(item.id);
-                            else next.add(item.id);
-                            return next;
-                          });
-                        }}
-                      >
-                        {isFav ? "★" : "☆"}
-                      </button>
-                    </div>
-                    <strong style={{ lineHeight: 1.25, fontSize: 13, minHeight: 32, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
-                      {item.title || "Instagram Post"}
-                    </strong>
-                    <div style={{ color: "#4b5563", fontSize: 11, wordBreak: "break-word", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {item.media_path}
-                    </div>
-                    <div className="row" style={{ marginTop: 2, gap: 6 }}>
-                      <button type="button" disabled={busy} onClick={() => openMediaFile(item)} style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}>
-                        Open
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => revealMediaFile(item)} style={{ flex: 1, padding: "4px 8px", fontSize: 12 }}>
-                        Folder
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div style={{ color: "#4b5563", padding: "24px 0", textAlign: "center" }}>
-              {instagramGalleryFavoritesOnly
-                ? "No favorite Instagram posts found. Star posts with ★ in the gallery or recent downloads to see them here."
-                : instagramGalleryProfileFilter
-                  ? "No media found for the selected Instagram profile."
-                  : "No Instagram media archived yet. Download single posts or add subscriptions to populate your gallery."}
-            </div>
-          )}
-        </div>
-      ) : null}
-
-      {showTiktokArchive ? (
-        <div className="archiver-workspace" data-testid="tiktok-archiver-workspace">
-          <div className="segmented archiver-workflow-tabs" role="tablist" aria-label="TikTok Archiver workflow">
-            <button type="button" role="tab" className={tiktokArchiverTab === "single" ? "seg-on" : undefined} aria-selected={tiktokArchiverTab === "single"} onClick={() => setTiktokArchiverTab("single")}>Single videos</button>
-            <button type="button" role="tab" className={tiktokArchiverTab === "subscriptions" ? "seg-on" : undefined} aria-selected={tiktokArchiverTab === "subscriptions"} onClick={() => setTiktokArchiverTab("subscriptions")}>Subscriptions</button>
-          </div>
-
-          {tiktokArchiverTab === "single" ? (
-            <div role="tabpanel" style={{ marginTop: 16 }}>
-              <h2>TikTok single videos</h2>
-              <p>Paste TikTok video links to download them once.</p>
-              <textarea aria-label="tiktok source links" data-agent-action-id="archiver.tiktok.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={tiktokBatchText} onChange={(event) => setTiktokBatchText(event.currentTarget.value)} rows={5} disabled={busy} placeholder={"https://www.tiktok.com/@creator/video/1234567890"} style={{ width: "100%", boxSizing: "border-box" }} />
-              <div className="row">
-                <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokBatchOutputDir} onChange={(event) => setTiktokBatchOutputDir(event.currentTarget.value)} disabled={busy} style={{ width: "100%" }} /></label>
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokBatchUseBrowserCookies} onChange={(event) => setTiktokBatchUseBrowserCookies(event.currentTarget.checked)} disabled={busy} />Use browser sign-in</label>
-                {tiktokBatchUseBrowserCookies ? <select value={tiktokBatchBrowserCookieSource} onChange={(event) => setTiktokBatchBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
-                <button type="button" disabled={busy || !tiktokBatchText.trim()} data-agent-action-id="archiver.tiktok.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueTiktokBatch}>Queue TikTok videos</button>
-              </div>
-            </div>
-          ) : (
-            <div role="tabpanel" style={{ marginTop: 16 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div><h2>TikTok profile subscriptions</h2><p>Automatically check these profiles for new videos.</p></div>
-                <button type="button" disabled={busy} onClick={queueAllTiktokSubscriptions}>Check for new videos</button>
-              </div>
-              <div className="row">
-                <label style={{ flex: 1 }}>Name<input value={tiktokSubscriptionTitle} onChange={(event) => setTiktokSubscriptionTitle(event.currentTarget.value)} style={{ width: "100%" }} /></label>
-                <label style={{ flex: 2 }}>Profile link<input value={tiktokSubscriptionUrl} onChange={(event) => setTiktokSubscriptionUrl(event.currentTarget.value)} placeholder="https://www.tiktok.com/@creator" style={{ width: "100%" }} /></label>
-              </div>
-              <div className="row">
-                <label>Check every (minutes)<input type="number" min={5} max={10080} value={tiktokSubscriptionRefreshMinutes} onChange={(event) => setTiktokSubscriptionRefreshMinutes(Number(event.currentTarget.value))} /></label>
-                <label>Most recent videos per refresh<input type="number" min={1} max={500} value={tiktokSubscriptionMaxItems} onChange={(event) => setTiktokSubscriptionMaxItems(Number(event.currentTarget.value))} /></label>
-                <label>Folder name<input value={tiktokSubscriptionFolderMap} onChange={(event) => setTiktokSubscriptionFolderMap(event.currentTarget.value)} /></label>
-                <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokSubscriptionOutputDir} onChange={(event) => setTiktokSubscriptionOutputDir(event.currentTarget.value)} style={{ width: "100%" }} /></label>
-              </div>
-              <div className="row">
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionActive} onChange={(event) => setTiktokSubscriptionActive(event.currentTarget.checked)} />Active</label>
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionUseBrowserCookies} onChange={(event) => setTiktokSubscriptionUseBrowserCookies(event.currentTarget.checked)} />Use browser sign-in</label>
-                {tiktokSubscriptionUseBrowserCookies ? <select value={tiktokSubscriptionBrowserCookieSource} onChange={(event) => setTiktokSubscriptionBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
-                <button type="button" disabled={busy} onClick={saveTiktokSubscription}>{tiktokSubscriptionEditId ? "Save changes" : "Add profile"}</button>
-                {tiktokSubscriptionEditId ? <button type="button" disabled={busy} onClick={resetTiktokSubscriptionEditor}>Cancel edit</button> : null}
-              </div>
-              <div style={{ display: "grid", gap: 8, marginTop: 16 }}>
-                {tiktokSubscriptions.length ? tiktokSubscriptions.map((sub) => (
-                  <div key={sub.id} className="row" style={{ justifyContent: "space-between", borderTop: "1px solid rgba(126,145,167,.3)", paddingTop: 10 }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong>{sub.title}</strong>
-                      <div style={{ color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.source_url}</div>
-                      <small>{sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · cap {sub.max_items_per_refresh} · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count} · checkpoint {sub.cursor_json ? "saved" : "not established"}</small>
-                      {sub.hold_reason ? <div className="error-inline" role="alert"><strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}</div> : null}
-                      {sub.last_error ? (
-                        <FailureExplainer
-                          failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}
-                          rawMessage={sub.last_error}
-                          nextCheckAtMs={sub.next_allowed_refresh_at_ms}
-                          actionHandlers={socialFailureActionHandlers(sub, "tiktok")}
-                          disabled={busy}
-                        />
-                      ) : null}
-                    </div>
-                    <button type="button" disabled={busy} onClick={() => queueTiktokSubscription(sub.id)}>Queue now</button>
-                    <button type="button" disabled={busy} onClick={() => editTiktokSubscription(sub)}>Edit</button>
-                    <button type="button" disabled={busy} onClick={() => deleteTiktokSubscription(sub.id)}>Archive</button>
-                  </div>
-                )) : <p>No TikTok profile subscriptions yet.</p>}
-              </div>
-            </div>
-          )}
-        </div>
-      ) : null}
-
-      {showImageArchive && advancedMode ? (
-        <div className="card">
-        <h2>Pinterest archive crawler</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Paste Pinterest board links to save whole boards at once. VoxVulgi follows each board so
-          you do not have to add pins one at a time.
-        </div>
-        <textarea
-          aria-label="pinterest source links" data-agent-action-id="archiver.pinterest.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={pinterestBatchText}
-          onChange={(e) => setPinterestBatchText(e.currentTarget.value)}
-          disabled={busy}
-          placeholder={"https://www.pinterest.com/example/board-name/\nhttps://www.pinterest.com/example/another-board/"}
-          rows={4}
-          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-        />
-        <div style={{ color: "#4b5563", marginTop: 8 }}>
-          Images are saved to <code>{defaultImageDownloadsDir || "-"}</code>. You can change the
-          default in <strong>Options</strong>, or pick a folder just for this batch below.
-        </div>
-        <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>Save to folder (optional)</span>
-            <input
-              value={pinterestBatchOutputDir}
-              disabled={busy}
-              onChange={(e) => setPinterestBatchOutputDir(e.currentTarget.value)}
-              placeholder="Optional absolute folder path"
-              style={{ width: "100%" }}
-              title="Pick a folder for just this batch. Leave blank to use the default image folder."
-            />
-          </label>
-          <button type="button" disabled={busy} onClick={choosePinterestOutputDir}>
-            Choose folder
-          </button>
-        </div>
-        <div style={{ color: "#4b5563", marginTop: 8 }}>
-          Parsed Pinterest URLs: {parsedPinterestUrlCount}
-        </div>
-        <div className="row">
-          <button
-            type="button"
-            disabled={busy || parsedPinterestUrlCount === 0}
-            data-agent-action-id="archiver.pinterest.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueuePinterestBatch}
-          >
-            Queue Pinterest crawl ({parsedPinterestUrlCount})
-          </button>
-        </div>
-        </div>
-      ) : null}
-
-      {showImageArchive && !advancedMode ? (
-        <div className="card">
-        <h2>Collect images</h2>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Paste web page links to collect their full-size images.
-        </div>
-        <div style={{ color: "#4b5563", marginBottom: 8 }}>
-          Images are saved to <code>{defaultImageDownloadsDir || "-"}</code>. You can change the
-          default in <strong>Options</strong>, or pick a folder just for this batch below.
-        </div>
-        <textarea
-          aria-label="images source links" data-agent-action-id="archiver.images.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={imageBatchUrlsText}
-          onChange={(e) => setImageBatchUrlsText(e.currentTarget.value)}
-          disabled={busy}
-          placeholder={"https://example.com/blog\nhttps://example.com/forum"}
-          rows={4}
-          style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-        />
-        <details>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-            Advanced options
-          </summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Max pages</span>
-              <input
-                type="number"
-                min={1}
-                max={5000}
-                value={imageBatchMaxPages}
-                disabled={busy}
-                onChange={(e) => setImageBatchMaxPages(Number(e.currentTarget.value))}
-                style={{ width: 120 }}
-                title="Most pages VoxVulgi will visit before stopping. Higher finds more but takes longer."
-              />
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Wait between pages (s)</span>
-              <input
-                type="number"
-                min={0}
-                step={0.05}
-                value={imageBatchDelaySeconds}
-                disabled={busy}
-                onChange={(e) => setImageBatchDelaySeconds(Number(e.currentTarget.value))}
-                style={{ width: 110 }}
-                title="Pause between pages, in seconds. A small wait is gentler on the website."
-              />
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={imageBatchFollowContentLinks}
-                disabled={busy}
-                onChange={(e) => setImageBatchFollowContentLinks(e.currentTarget.checked)}
-                title="Also open the individual posts or threads linked from each page to find more images."
-              />
-              <span>Also open linked posts</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={imageBatchAllowCrossDomain}
-                disabled={busy}
-                onChange={(e) => setImageBatchAllowCrossDomain(e.currentTarget.checked)}
-                title="Allow following links to other websites. Off keeps VoxVulgi on the site you pasted."
-              />
-              <span>Allow other websites</span>
-            </label>
-          </div>
-          <p className="muted">
-            Also open linked posts visits individual posts or threads found on each page. Allow other
-            websites permits those links to leave the website you pasted; leave it off to keep the
-            crawl on the original site.
-          </p>
-          <div className="row">
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-              <span>Skip words</span>
-              <input
-                value={imageBatchSkipKeywords}
-                disabled={busy}
-                onChange={(e) => setImageBatchSkipKeywords(e.currentTarget.value)}
-                placeholder="avatar profile userpic"
-                style={{ width: "100%" }}
-                title="Skip images whose link contains any of these words (space-separated), such as avatar or profile."
-              />
-            </label>
-          </div>
-        </details>
-        <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>Save to folder (optional)</span>
-            <input
-              value={imageBatchOutputDir}
-              disabled={busy}
-              onChange={(e) => setImageBatchOutputDir(e.currentTarget.value)}
-              placeholder="Optional absolute folder path"
-              style={{ width: "100%" }}
-              title="Pick a folder for just this batch. Leave blank to use the default image folder."
-            />
-          </label>
-          <button type="button" disabled={busy} onClick={chooseImageOutputDir}>
-            Choose folder
-          </button>
-        </div>
-
-        <details>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-            Sign-in for login-only sites (optional)
-          </summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-              <span>Sign-in</span>
-              <input
-                value={imageBatchAuthCookie}
-                disabled={busy}
-                onChange={(e) => setImageBatchAuthCookie(e.currentTarget.value)}
-                placeholder="session=...; auth=..."
-                style={{ width: "100%" }}
-                title="Paste your saved sign-in for sites that require a login. Leave blank for public pages."
-              />
-            </label>
-          </div>
-        </details>
-        <div style={{ color: "#4b5563", marginTop: 8 }}>
-          Parsed start URLs: {parsedImageUrlCount}
-        </div>
-        <div className="row">
-          <button
-            type="button"
-            disabled={busy || parsedImageUrlCount === 0}
-            data-agent-action-id="archiver.images.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueImageBatch}
-          >
-            Queue image batch ({parsedImageUrlCount})
-          </button>
-        </div>
-        </div>
-      ) : null}
-
-      {showMediaLibrary ? (
-        <div className="card">
-          <h2>Media library items</h2>
-          <div style={{ color: "#4b5563", marginTop: 6 }}>
-            Browse the videos and images you have saved, and start translating or dubbing them.
-            Everything is grouped by channel, playlist, and folder so large libraries stay easy to scan.
-          </div>
-          <div className="row">
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 260 }}>
-              <span>Filter</span>
-              <input
-                value={mediaLibrarySearch}
-                disabled={busy}
-                onChange={(e) => setMediaLibrarySearch(e.currentTarget.value)}
-                placeholder="Search title, path, codec, source..."
-                style={{ width: "100%" }}
-              />
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Type</span>
-              <select
-                value={mediaLibraryTypeFilter}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibraryTypeFilter(
-                    e.currentTarget.value as typeof mediaLibraryTypeFilter,
-                  )
-                }
-              >
-                <option value="all">All</option>
-                <option value="video">Video</option>
-                <option value="image">Image</option>
-                <option value="audio">Audio</option>
-                <option value="favorites">Favorites</option>
-                <option value="other">Other</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Source</span>
-              <select
-                value={mediaLibrarySourceFilter}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibrarySourceFilter(
-                    e.currentTarget.value as typeof mediaLibrarySourceFilter,
-                  )
-                }
-              >
-                <option value="all">All</option>
-                <option value="youtube">YouTube</option>
-                <option value="instagram">Instagram</option>
-                <option value="tiktok">TikTok</option>
-                <option value="local">Local import</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>File status</span>
-              <select
-                value={mediaLibraryFileStatus}
-                disabled={busy}
-                onChange={(event) =>
-                  setMediaLibraryFileStatus(
-                    event.currentTarget.value as typeof mediaLibraryFileStatus,
-                  )
-                }
-              >
-                <option value="available">Available</option>
-                <option value="operator_deleted">Deleted</option>
-                <option value="all">All (deleted last)</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={mediaLibrarySingleVideoOnly}
-                disabled={busy}
-                onChange={(e) => setMediaLibrarySingleVideoOnly(e.currentTarget.checked)}
-              />
-              <span>Single videos</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Sort</span>
-              <select
-                value={mediaLibrarySortBy}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibrarySortBy(e.currentTarget.value as typeof mediaLibrarySortBy)
-                }
-              >
-                <option value="date">Date added</option>
-                <option value="title">Title</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Direction</span>
-              <select
-                value={mediaLibrarySortDirection}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibrarySortDirection(
-                    e.currentTarget.value as typeof mediaLibrarySortDirection,
-                  )
-                }
-              >
-                <option value="desc">Descending</option>
-                <option value="asc">Ascending</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>View</span>
-              <select
-                value={mediaLibraryViewMode}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibraryViewMode(e.currentTarget.value as typeof mediaLibraryViewMode)
-                }
-              >
-                <option value="list">Archive list</option>
-                <option value="cards">Cards</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Group by</span>
-              <select
-                value={mediaLibraryGroupMode}
-                disabled={busy}
-                onChange={(e) =>
-                  setMediaLibraryGroupMode(e.currentTarget.value as typeof mediaLibraryGroupMode)
-                }
-              >
-                <option value="container">Container / folder</option>
-                <option value="flat">Flat list</option>
-              </select>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Singles</span>
-              <select
-                value={mediaLibrarySinglesPlacement}
-                disabled={busy || mediaLibraryGroupMode === "flat"}
-                onChange={(e) =>
-                  setMediaLibrarySinglesPlacement(
-                    e.currentTarget.value as typeof mediaLibrarySinglesPlacement,
-                  )
-                }
-              >
-                <option value="top">Top</option>
-                <option value="bottom">Bottom</option>
-                <option value="mixed">Mixed</option>
-              </select>
-            </label>
-          </div>
-          <div className="library-selection-toolbar" aria-label="Media library selection actions">
-            <strong>{mediaLibrarySelectedIds.size} selected</strong>
-            <button
-              type="button"
-              data-agent-safe-action="true"
-              disabled={busy || filteredMediaItems.length === 0}
-              onClick={() =>
-                setMediaLibrarySelectedIds(new Set(filteredMediaItems.map((item) => item.id)))
-              }
-            >
-              Select loaded
-            </button>
-            <button
-              type="button"
-              data-agent-safe-action="true"
-              disabled={busy || mediaLibrarySelectedIds.size === 0}
-              onClick={() => setMediaLibrarySelectedIds(new Set())}
-            >
-              Clear
-            </button>
-            <label>
-              <span>Delete method</span>
-              <select
-                value={libraryFileDeleteMode}
-                disabled={busy}
-                onChange={(event) =>
-                  setLibraryFileDeleteMode(
-                    event.currentTarget.value as "trash" | "permanent",
-                  )
-                }
-              >
-                <option value="trash">Recycle Bin</option>
-                <option value="permanent">Permanent</option>
-              </select>
-            </label>
-            <button
-              type="button"
-              disabled={busy || mediaLibrarySelectedAvailableIds.length === 0}
-              onClick={() =>
-                deleteSelectedVideoFiles(mediaLibrarySelectedAvailableIds, "media_library")
-              }
-            >
-              Delete selected ({mediaLibrarySelectedAvailableIds.length})
-            </button>
-            <button
-              type="button"
-              disabled={busy || mediaLibrarySelectedDeletedIds.length === 0}
-              onClick={() =>
-                redownloadSelectedDeletedVideos(
-                  mediaLibrarySelectedDeletedIds,
-                  "media_library",
-                )
-              }
-            >
-              Redownload selected ({mediaLibrarySelectedDeletedIds.length})
-            </button>
-          </div>
-          <div
-            className="table-wrap"
-            style={{ maxHeight: libraryViewportHeight, overflowY: "auto", padding: 14 }}
-            onScroll={handleItemsScroll}
-          >
-            {mediaLibraryRows.length ? (
-              <div style={{ display: "grid", gap: 18 }}>
-                {groupedMediaItems.map((group) => (
-                  <section key={group.key} style={{ display: "grid", gap: 10 }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        gap: 12,
-                        alignItems: "baseline",
-                      }}
-                    >
-                      <h3 style={{ margin: 0, fontSize: "0.96rem", letterSpacing: "0.04em" }}>
-                        {group.label}
-                      </h3>
-                      <div style={{ color: "#4b5563", fontSize: 12 }}>
-                        {group.items.length} item{group.items.length === 1 ? "" : "s"}
-                      </div>
-                    </div>
-                    {mediaLibraryViewMode === "list" ? (
-                      <div style={{ display: "grid", gap: 10 }}>
-                        {group.items.map((row) => {
-                          const item = row.item;
-                          return (
-                            <article
-                              key={item.id}
-                              style={{
-                                display: "grid",
-                                gap: 10,
-                                padding: 12,
-                                borderRadius: 8,
-                                border: "1px solid rgba(126, 145, 167, 0.3)",
-                                background:
-                                  isOperatorDeletedItem(item)
-                                    ? "linear-gradient(154deg, #e5e7eb 0%, #d1d5db 100%)"
-                                    : "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
-                                opacity: isOperatorDeletedItem(item) ? 0.82 : 1,
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: "flex",
-                                  gap: 12,
-                                  alignItems: "flex-start",
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={mediaLibrarySelectedIds.has(item.id)}
-                                  disabled={busy}
-                                  aria-label={`Select ${isOperatorDeletedItem(item) ? "deleted " : ""}${item.title}`}
-                                  onChange={() =>
-                                    toggleSelectedId(setMediaLibrarySelectedIds, item.id)
-                                  }
-                                />
-                                <ThumbnailPreview
-                                  itemId={item.id}
-                                  path={item.thumbnail_path}
-                                  width={96}
-                                  height={54}
-                                />
-                                <div
-                                  style={{
-                                    minWidth: 280,
-                                    flex: "1 1 420px",
-                                    display: "grid",
-                                    gap: 4,
-                                  }}
-                                >
-                                  <strong style={{ lineHeight: 1.2 }}>
-                                    {item.title}
-                                    {isOperatorDeletedItem(item) ? " · Deleted" : ""}
-                                  </strong>
-                                  {titleProvenanceLabel(item.title_provenance) ? (
-                                    <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                      {titleProvenanceLabel(item.title_provenance)}
-                                      {item.title_problem
-                                        ? ` · ${item.title_problem.replace(/_/g, " ")}`
-                                        : ""}
-                                    </div>
-                                  ) : null}
-                                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                    {row.mediaKind.toUpperCase()} · {formatDuration(item.duration_ms)} ·{' '}
-                                    {row.containerMeta.providerLabel}
-                                  </div>
-                                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                    Container type: {row.containerMeta.containerKindLabel}
-                                  </div>
-                                  <div style={{ color: "#334155", fontSize: 12 }}>
-                                    Container: {row.containerMeta.containerLabel}
-                                  </div>
-                                  <div
-                                    style={{
-                                      color: "#4b5563",
-                                      fontSize: 12,
-                                      wordBreak: "break-word",
-                                    }}
-                                  >
-                                    Source: {item.source_uri || item.source_type || "-"}
-                                  </div>
-                                </div>
-                                <div
-                                  style={{
-                                    minWidth: 220,
-                                    flex: "0 1 260px",
-                                    display: "grid",
-                                    gap: 4,
-                                  }}
-                                >
-                                  <div style={{ color: "#334155", fontSize: 12 }}>
-                                    Resolution: {item.width && item.height ? `${item.width}x${item.height}` : "-"}
-                                  </div>
-                                  <div style={{ color: "#334155", fontSize: 12 }}>
-                                    Video codec: {item.video_codec || "-"}
-                                  </div>
-                                  <div style={{ color: "#334155", fontSize: 12 }}>
-                                    Audio codec: {item.audio_codec || "-"}
-                                  </div>
-                                  <div style={{ color: "#334155", fontSize: 12 }}>
-                                    Added: {new Date(item.created_at_ms).toLocaleString()}
-                                  </div>
-                                </div>
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: "#334155",
-                                  lineHeight: 1.35,
-                                  wordBreak: "break-word",
-                                }}
-                              >
-                                {item.media_path}
-                              </div>
-                              <div className="row" style={{ marginTop: 0 }}>
-                                <button
-                                  type="button"
-                                  disabled={busy || isOperatorDeletedItem(item)}
-                                  onClick={() => openMediaFile(item)}
-                                >
-                                  Open file
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy || isOperatorDeletedItem(item)}
-                                  onClick={() => revealMediaFile(item)}
-                                >
-                                  Open folder
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          display: "grid",
-                          gap: 12,
-                          gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))",
-                        }}
-                      >
-                        {group.items.map((row) => {
-                          const item = row.item;
-                          return (
-                            <article
-                              key={item.id}
-                              style={{
-                                display: "grid",
-                                gap: 10,
-                                padding: 12,
-                                borderRadius: 8,
-                                border: "1px solid rgba(126, 145, 167, 0.3)",
-                                background:
-                                  isOperatorDeletedItem(item)
-                                    ? "linear-gradient(154deg, #e5e7eb 0%, #d1d5db 100%)"
-                                    : "linear-gradient(154deg, #edf2f7 0%, #dce3eb 54%, #c9d2dc 100%)",
-                                opacity: isOperatorDeletedItem(item) ? 0.82 : 1,
-                              }}
-                            >
-                              <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-                                <input
-                                  type="checkbox"
-                                  checked={mediaLibrarySelectedIds.has(item.id)}
-                                  disabled={busy}
-                                  aria-label={`Select ${isOperatorDeletedItem(item) ? "deleted " : ""}${item.title}`}
-                                  onChange={() =>
-                                    toggleSelectedId(setMediaLibrarySelectedIds, item.id)
-                                  }
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={mediaFavorites.has(item.id) ? "Remove from favorites" : "Add to favorites"}
-                                  style={{
-                                    background: "none",
-                                    border: "none",
-                                    cursor: "pointer",
-                                    fontSize: 16,
-                                    padding: "0 2px",
-                                    color: mediaFavorites.has(item.id) ? "#f59e0b" : "#9ca3af",
-                                  }}
-                                  onClick={() => {
-                                    setMediaFavorites((prev) => {
-                                      const next = new Set(prev);
-                                      if (next.has(item.id)) next.delete(item.id);
-                                      else next.add(item.id);
-                                      return next;
-                                    });
-                                  }}
-                                >
-                                  {mediaFavorites.has(item.id) ? "★" : "☆"}
-                                </button>
-                                <ThumbnailPreview itemId={item.id} path={item.thumbnail_path} />
-                                <div style={{ minWidth: 0, display: "grid", gap: 4 }}>
-                                  <strong style={{ lineHeight: 1.2 }}>
-                                    {item.title}
-                                    {isOperatorDeletedItem(item) ? " · Deleted" : ""}
-                                  </strong>
-                                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                    {row.mediaKind.toUpperCase()} · {formatDuration(item.duration_ms)}
-                                  </div>
-                                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                    {row.containerMeta.containerKindLabel}: {row.containerMeta.containerLabel}
-                                  </div>
-                                  <div style={{ color: "#4b5563", fontSize: 12 }}>
-                                    {item.width && item.height ? `${item.width}x${item.height}` : "-"}
-                                    {item.video_codec ? ` · ${item.video_codec}` : ""}
-                                    {item.audio_codec ? ` · ${item.audio_codec}` : ""}
-                                  </div>
-                                </div>
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: 12,
-                                  color: "#334155",
-                                  lineHeight: 1.35,
-                                  wordBreak: "break-word",
-                                }}
-                              >
-                                {item.media_path}
-                              </div>
-                              <div className="row" style={{ marginTop: 0 }}>
-                                <button
-                                  type="button"
-                                  disabled={busy || isOperatorDeletedItem(item)}
-                                  onClick={() => openMediaFile(item)}
-                                >
-                                  Open file
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy || isOperatorDeletedItem(item)}
-                                  onClick={() => revealMediaFile(item)}
-                                >
-                                  Open folder
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                ))}
-              </div>
-            ) : (
-              <div style={{ color: "#4b5563" }}>No items matched the current filter.</div>
-            )}
-          </div>
-          <div className="row">
-            <div style={{ color: "#4b5563" }}>
-              Loaded {items.length} of {mediaLibraryFilteredTotal} matching item
-              {mediaLibraryFilteredTotal === 1 ? "" : "s"}.
-              {itemsHasMore ? " More matching items are available." : ""}
-            </div>
-            <button
-              type="button"
-              disabled={busy || itemsLoadingMore || !itemsHasMore}
-              onClick={loadMoreItems}
-            >
-              {itemsLoadingMore ? "Loading..." : "Load more"}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      </details> : null}
     </section>
   );
 }

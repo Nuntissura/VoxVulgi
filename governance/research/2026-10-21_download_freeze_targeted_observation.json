@@ -1,0 +1,488 @@
+{
+  "file_id": "VV-DIAG-20261021-TARGETED-OBSERVATION",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20T22:32:45.519Z",
+  "status": "DECODED_POSITIVE_LOCAL_WRITEBACK_PROVEN_WITH_LOSS_LIMITS",
+  "capture_receipt": "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/capture_receipt.json",
+  "owned_npm_probe": "NOT_STARTED; coordinator180s timeout before WPR recording confirmation; no replacement launched",
+  "wpr_start_ms": 97392,
+  "recording_confirmed_at_ms": 1792533786805,
+  "observation_loop_ms": 36063,
+  "canonical_runtime_receipts": [
+    {
+      "admitted_at_ms": 1792533791715,
+      "batch_identity": null,
+      "enqueued_at_ms": 1792533791715,
+      "execution_ms": 2571,
+      "file_bytes_read": null,
+      "finished_at_ms": 1792533794286,
+      "lane": "database_maintenance",
+      "mode": "maintenance",
+      "native_diagnostics": {
+        "checkpoint_sql_before_wal_metadata_and_health_lock": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 53100
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 2570485800
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 5,
+              "name": "xRead",
+              "total_ns": 142800
+            },
+            {
+              "calls": 5,
+              "name": "xWrite",
+              "total_ns": 135900
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 2571172500
+        },
+        "maintenance_cycle": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 53100
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 2570485800
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 5,
+              "name": "xRead",
+              "total_ns": 142800
+            },
+            {
+              "calls": 5,
+              "name": "xWrite",
+              "total_ns": 135900
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "maintenance_cycle",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 2571355000
+        }
+      },
+      "operation": "wal_checkpoint_background",
+      "operation_id": 5445098,
+      "outcome": "checkpoint_completed",
+      "phase_ms": {
+        "checkpoint_sql": 2571
+      },
+      "priority": "maintenance",
+      "queue_wait_ms": 0,
+      "request_id": null,
+      "retry_count": 0,
+      "row_count": null,
+      "transaction_behavior": null
+    },
+    {
+      "admitted_at_ms": 1792533798937,
+      "batch_identity": null,
+      "enqueued_at_ms": 1792533798937,
+      "execution_ms": 2552,
+      "file_bytes_read": null,
+      "finished_at_ms": 1792533801490,
+      "lane": "database_maintenance",
+      "mode": "maintenance",
+      "native_diagnostics": {
+        "checkpoint_sql_before_wal_metadata_and_health_lock": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 51600
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 660754900
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 7,
+              "name": "xRead",
+              "total_ns": 284500
+            },
+            {
+              "calls": 7,
+              "name": "xWrite",
+              "total_ns": 811840600
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 2552218300
+        },
+        "maintenance_cycle": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 51600
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 660754900
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 7,
+              "name": "xRead",
+              "total_ns": 284500
+            },
+            {
+              "calls": 7,
+              "name": "xWrite",
+              "total_ns": 811840600
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "maintenance_cycle",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 2552660300
+        }
+      },
+      "operation": "wal_checkpoint_background",
+      "operation_id": 5445411,
+      "outcome": "checkpoint_completed",
+      "phase_ms": {
+        "checkpoint_sql": 2552
+      },
+      "priority": "maintenance",
+      "queue_wait_ms": 0,
+      "request_id": null,
+      "retry_count": 0,
+      "row_count": null,
+      "transaction_behavior": null
+    },
+    {
+      "admitted_at_ms": 1792533805292,
+      "batch_identity": null,
+      "enqueued_at_ms": 1792533805292,
+      "execution_ms": 3455,
+      "file_bytes_read": null,
+      "finished_at_ms": 1792533808747,
+      "lane": "database_maintenance",
+      "mode": "maintenance",
+      "native_diagnostics": {
+        "checkpoint_sql_before_wal_metadata_and_health_lock": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 32300
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 3454080300
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 5,
+              "name": "xRead",
+              "total_ns": 157000
+            },
+            {
+              "calls": 5,
+              "name": "xWrite",
+              "total_ns": 200500
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 3454881500
+        },
+        "maintenance_cycle": {
+          "cpu_error_code": null,
+          "kernel_100ns": 0,
+          "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+          "native_callbacks": [
+            {
+              "calls": 0,
+              "name": "xClose",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xShmUnmap",
+              "total_ns": 0
+            },
+            {
+              "calls": 4,
+              "name": "xShmLock",
+              "total_ns": 32300
+            },
+            {
+              "calls": 2,
+              "name": "xSync",
+              "total_ns": 3454080300
+            },
+            {
+              "calls": 0,
+              "name": "xDelete",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseOk",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xCloseError",
+              "total_ns": 0
+            },
+            {
+              "calls": 0,
+              "name": "xOpen",
+              "total_ns": 0
+            },
+            {
+              "calls": 5,
+              "name": "xRead",
+              "total_ns": 157000
+            },
+            {
+              "calls": 5,
+              "name": "xWrite",
+              "total_ns": 200500
+            }
+          ],
+          "nested_span_observed": false,
+          "same_thread_inclusive": true,
+          "scope": "maintenance_cycle",
+          "status": "OBSERVED",
+          "user_100ns": 0,
+          "wall_ns": 3455207300
+        }
+      },
+      "operation": "wal_checkpoint_background",
+      "operation_id": 5445670,
+      "outcome": "checkpoint_completed",
+      "phase_ms": {
+        "checkpoint_sql": 3454
+      },
+      "priority": "maintenance",
+      "queue_wait_ms": 0,
+      "request_id": null,
+      "retry_count": 0,
+      "row_count": null,
+      "transaction_behavior": null
+    }
+  ],
+  "limits": [
+    "Receipt timings establish database operation delay, not device/filter attribution",
+    "No npm failure reproduced in this capture",
+    "Observer file-mode recording adds I/O",
+    "Overall full-stack and image output caps hit; exact checkpoint windows and35 write Init fullstacks were retained",
+    "Checkpoint5445411 includes substantial xWrite and xSync; its entire2552ms is not pure synchronization"
+  ],
+  "capture": {
+    "trace_bytes": 5651824640,
+    "app_identity_unchanged": true,
+    "stop_exit_code": 0,
+    "stop_started_at_ms": 1792533822882,
+    "stop_finished_at_ms": 1792534836420,
+    "events_lost_reported_by_wpr": 10877166
+  },
+  "decode": {
+    "receipt": "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/decode_receipt.json",
+    "sha256": "F7630F9555F749AD8230CBF353D3FF6FB443E0F9E3A4F37F9655445ED26A5AE6",
+    "events_lost": 10877167,
+    "etl_unchanged": true,
+    "full_stacks_observed": 1296625,
+    "full_stacks_retained": 1000000,
+    "images_truncated": true,
+    "exact_checkpoint_windows_within_stack_prefix": true
+  }
+}

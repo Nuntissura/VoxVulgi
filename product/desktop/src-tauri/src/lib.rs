@@ -1,7 +1,20 @@
 mod agent_control;
+mod agent_library;
+mod library_query_rows;
+mod shell_paths;
+mod subscription_thumbnails;
+mod localization_workspace_query;
+#[cfg(test)]
+use shell_paths::{shell_paths_status_impl, windows_reveal_status_is_success};
+mod desktop_bootstrap;
+mod ui_preferences;
 mod agent_viewport;
+mod agent_snapshot;
+mod chrome_connector;
+mod youtube_auth_import;
 mod install_proof;
 mod phase2_transfer_delay;
+mod surreal_desktop_mode;
 use base64::Engine as _;
 #[cfg(target_os = "windows")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1630,21 +1643,6 @@ fn watcher_enabled(paths: &AppPaths) -> bool {
     }
 }
 
-/// WP-0254: 4KVDP-style startup auto-check + auto-download of due subscriptions. Default
-/// ON (operator choice); disablable without a rebuild via `config/subscription_auto_sync.txt`
-/// containing `0`/`false`/`off`/`no`. Unlike the WP-0227/WP-0228 pack-install regression,
-/// this only enqueues *due* subscription refreshes into the conservative recurring lane
-/// (limit 1), so it cannot swamp the app at startup.
-fn subscription_auto_sync_enabled(paths: &AppPaths) -> bool {
-    match std::fs::read_to_string(paths.config_dir().join("subscription_auto_sync.txt")) {
-        Ok(value) => {
-            let t = value.trim().to_ascii_lowercase();
-            !(t == "0" || t == "false" || t == "off" || t == "no")
-        }
-        Err(_) => true,
-    }
-}
-
 fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -1712,7 +1710,12 @@ fn handle_agent_request(stream: &mut std::net::TcpStream) {
         }
     }
 
-    if matches!(path, "/agent/command" | "/agent/ui_audit" | "/agent/ui_action") && content_length > 16 * 1024 {
+    let agent_body_limit = if (surreal_trial_mode::active() || surreal_desktop_mode::active()) && path == "/agent/command" {
+        128 * 1024
+    } else {
+        16 * 1024
+    };
+    if matches!(path, "/agent/command" | "/agent/ui_audit" | "/agent/ui_action") && content_length > agent_body_limit {
         let _ = stream.write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
@@ -1730,9 +1733,15 @@ fn handle_agent_request(stream: &mut std::net::TcpStream) {
     // never reaches the bridge" pattern.
     let (status, response_body) = if method == "OPTIONS" {
         ("204 No Content", String::new())
+    } else if surreal_desktop_mode::active() {
+        surreal_desktop_mode::bridge_route(method, path, &body_str)
     } else {
         match (method, path) {
             ("GET", "/agent/health") => ("200 OK", r#"{"status":"ok"}"#.to_string()),
+            ("GET", "/agent/capabilities" | "/agent/manual") if surreal_trial_mode::active() =>
+                ("200 OK", surreal_trial_mode::catalog().to_string()),
+            ("POST", "/agent/command") if surreal_trial_mode::active() =>
+                surreal_trial_mode::handle_command(&body_str),
             ("GET", "/agent/manual") => ("200 OK", agent_control::catalog().to_string()),
             ("GET", "/agent/capabilities") => ("200 OK", agent_control::capabilities().to_string()),
             ("POST", "/agent/command") => agent_control::handle(&body_str),
@@ -2543,6 +2552,18 @@ fn capture_hwnd_snapshot_png(hwnd: HWND, subfolder: &str, label: &str) -> Result
 
 fn agent_handle_snapshot(body: &str) -> (&'static str, String) {
     let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
+    if let Some(mode) = parsed.get("mode") {
+        if mode.as_str() != Some("viewport") || parsed.get("scroll_top").is_some() || parsed.get("scrollTop").is_some() {
+            return ("400 Bad Request", serde_json::json!({"error":"Unsupported snapshot mode or viewport scroll argument"}).to_string());
+        }
+        return match agent_snapshot::execute(
+            parsed.get("subfolder").and_then(|v| v.as_str()).unwrap_or(""),
+            parsed.get("label").and_then(|v| v.as_str()).unwrap_or(""),
+        ) {
+            Ok(path) => ("200 OK", serde_json::json!({"path":path}).to_string()),
+            Err((status,error)) => (status, serde_json::json!({"error":error}).to_string()),
+        };
+    }
     let subfolder = parsed
         .get("subfolder")
         .and_then(|v| v.as_str())
@@ -3648,6 +3669,7 @@ struct StartupStatus {
 
 #[derive(Debug, Clone, serde::Serialize)]
 struct DownloadDirStatus {
+    host_download_dir: String,
     current_dir: String,
     default_dir: String,
     exists: bool,
@@ -4120,6 +4142,15 @@ struct Phase2CanonicalInstall {
 
 fn phase2_canonical_install(paths: &AppPaths, job_id: Option<&str>) -> Result<Option<Phase2CanonicalInstall>, String> {
     use rusqlite::OptionalExtension;
+    // WP-0353: the SurrealDB desktop reads the same canonical selection from its job store.
+    if db::application_sqlite_retired() {
+        let Some(store) = AGENT_APP_HANDLE.get()
+            .and_then(|app| app.try_state::<std::sync::Arc<voxvulgi_engine::surreal_trial::SurrealTrial>>())
+        else { return Ok(None); };
+        return Ok(store.desktop_phase2_canonical_install(job_id)?.map(|install| Phase2CanonicalInstall {
+            id: install.id, attempt_no: install.attempt_no, status: install.status, force: install.force, held: install.held,
+        }));
+    }
     // Canonical type/identity selection, never the visible/paginated Jobs list.
     let conn=db::open_readonly(paths).map_err(|e|e.to_string())?;
     let tx=conn.unchecked_transaction().map_err(|e|e.to_string())?;
@@ -4138,9 +4169,18 @@ fn phase2_canonical_install(paths: &AppPaths, job_id: Option<&str>) -> Result<Op
     // All read-slot/transaction handles drop before the caller performs journal filesystem I/O.
 }
 
+#[cfg(test)]
 fn normalize_phase2_latest_state(
     paths: &AppPaths,
+    state: serde_json::Value,
+) -> (serde_json::Value, bool, bool, Option<String>) {
+    normalize_phase2_latest_state_with(state, |job_id| jobs::get_job(paths, job_id).map_err(|e| e.to_string()))
+}
+
+/// `lookup` reads the installer job from the build's job store (SQLite, or SurrealDB once retired).
+fn normalize_phase2_latest_state_with(
     mut state: serde_json::Value,
+    lookup: impl FnOnce(&str) -> Result<Option<jobs::JobRow>, String>,
 ) -> (serde_json::Value, bool, bool, Option<String>) {
     let active = phase2_latest_state_has_active_steps(&state);
     if !active {
@@ -4162,7 +4202,7 @@ fn normalize_phase2_latest_state(
         return (state, false, true, None);
     };
 
-    match jobs::get_job(paths, job_id) {
+    match lookup(job_id) {
         Ok(Some(job)) => {
             let job_status = job_status_as_str(&job.status).to_string();
             match job.status {
@@ -8445,6 +8485,7 @@ mod tests {
     fn phase2_latest_state_marks_interrupted_steps_when_job_failed() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().to_path_buf());
+        paths.ensure_dirs().expect("profile dirs");
         db::ensure_schema(&paths).expect("schema ready before enqueue");
         let job = jobs::enqueue_dummy_sleep(&paths, 1).expect("enqueue");
         let finished_at_ms = now_epoch_ms_i64();
@@ -8887,6 +8928,31 @@ mod tests {
         flush_diagnostics_trace_queue(&paths, Duration::from_secs(2)).expect("flush");
         let rows = read_recent_diagnostics_trace_entries(&paths, 10).expect("trace rows");
         assert!(rows.iter().any(|row| row.event == "before_flush_barrier"));
+    }
+
+    #[test]
+    fn desktop_bootstrap_partial_initialization_failure_exits_after_error_receipt() {
+        let run = include_str!("lib.rs").split_once("\npub fn run() {").unwrap().1;
+        let error = run.split_once("match initialized {").unwrap().1;
+        let failed = error.find("continuation_bootstrap.fail(error.clone())").unwrap();
+        let receipt = error.find("\"startup_initialization_failed\"").unwrap();
+        let exit = error.find("app.exit(1)").unwrap();
+        assert!(failed < receipt && receipt < exit);
+        let verification = run.split_once("let (paths, base_dir, install_proof) = match resolved {").unwrap().1;
+        let worker_failure = verification.split_once("if !worker_bootstrap.may_continue()").unwrap().0;
+        assert!(worker_failure.contains("worker_bootstrap.fail"));
+        assert!(!worker_failure.contains("app.exit("));
+    }
+
+    #[test]
+    fn desktop_setup_owns_install_proof_root_before_preferences() {
+        let run = include_str!("lib.rs").split_once("\npub fn run() {").unwrap().1;
+        let ownership = run.find("install_proof::prepare(").unwrap();
+        let preferences = run.find("ui_preferences::prepare(app, &base_dir, cli_agent_headless)").unwrap();
+        let window = run.find("tauri::WebviewWindowBuilder::from_config(app, &main_window)").unwrap();
+        let worker = run.find(".name(\"desktop-runtime-verification\"").unwrap();
+        let managed_runtime = run.find("AppPaths::installed(").unwrap();
+        assert!(ownership < preferences && preferences < window && window < worker && worker < managed_runtime);
     }
 
     #[test]
@@ -9416,6 +9482,7 @@ fn build_download_dir_status(paths: &AppPaths) -> Result<DownloadDirStatus, Stri
         root.free_space_bytes = *free_space_bytes;
     }
     Ok(DownloadDirStatus {
+        host_download_dir: paths.host_download_dir().to_string_lossy().into_owned(),
         current_dir: current_dir.to_string_lossy().to_string(),
         default_dir: default_dir.to_string_lossy().to_string(),
         exists,
@@ -9425,242 +9492,34 @@ fn build_download_dir_status(paths: &AppPaths) -> Result<DownloadDirStatus, Stri
     })
 }
 
-fn normalize_existing_shell_path(path: String, label: &str) -> Result<std::path::PathBuf, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(format!("{label} is empty"));
-    }
-    if trimmed.contains('\0') {
-        return Err(format!("{label} contains invalid characters"));
-    }
-    let mut target = std::path::PathBuf::from(trimmed);
-    if !target.is_absolute() {
-        target = std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(target);
-    }
-    let normalized = target.canonicalize().unwrap_or(target);
-    if !normalized.exists() {
-        return Err(format!(
-            "{label} does not exist: {}",
-            normalized.to_string_lossy()
-        ));
-    }
-    Ok(normalized)
-}
-
-fn normalize_shell_path(path: String, label: &str) -> Result<std::path::PathBuf, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(format!("{label} is empty"));
-    }
-    if trimmed.contains('\0') {
-        return Err(format!("{label} contains invalid characters"));
-    }
-    let mut target = std::path::PathBuf::from(trimmed);
-    if !target.is_absolute() {
-        target = std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(target);
-    }
-    Ok(target.canonicalize().unwrap_or(target))
-}
-
-fn run_shell_command(command: &mut std::process::Command, action: &str) -> Result<(), String> {
-    let status = command.status().map_err(|e| format!("{action}: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "{action} failed with exit code {:?}",
-            status.code()
-        ));
-    }
-    Ok(())
-}
-
-fn shell_open_target(path: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        // The pinned opener uses ShellExecuteExW with a literal UTF-16 lpFile.
-        // No command interpreter or intermediate console is involved.
-        return tauri_plugin_opener::open_path(path, None::<&str>)
-            .map_err(|error| format!("open path: {error}"));
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = std::process::Command::new("open");
-        command.arg(path.as_os_str());
-        return run_shell_command(&mut command, "open path");
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(path.as_os_str());
-        return run_shell_command(&mut command, "open path");
-    }
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn windows_reveal_status_is_success(
-    is_select: bool,
-    status_success: bool,
-    exit_code: Option<i32>,
-) -> bool {
-    status_success || (is_select && exit_code == Some(1))
-}
-
-fn shell_reveal_target(path: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut command = std::process::Command::new("explorer");
-        let is_select = !path.is_dir();
-        if path.is_dir() {
-            command.arg(path.as_os_str());
-        } else {
-            command.arg("/select,").arg(path.as_os_str());
-        }
-        // WP-0222: explorer.exe /select,<file> returns exit code 1 even when
-        // it successfully opens Explorer and selects the file. Treat exit 1
-        // as success only for the /select, call path; folder-only reveals
-        // keep strict success semantics.
-        let status = command.status().map_err(|e| format!("reveal path: {e}"))?;
-        if !windows_reveal_status_is_success(is_select, status.success(), status.code()) {
-            let code = status.code();
-            return Err(format!("reveal path failed with exit code {:?}", code));
-        }
-        return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = std::process::Command::new("open");
-        if path.is_dir() {
-            command.arg(path.as_os_str());
-        } else {
-            command.arg("-R").arg(path.as_os_str());
-        }
-        return run_shell_command(&mut command, "reveal path");
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let parent = if path.is_dir() {
-            path.to_path_buf()
-        } else {
-            path.parent()
-                .ok_or_else(|| format!("path has no parent: {}", path.to_string_lossy()))?
-                .to_path_buf()
-        };
-        let mut command = std::process::Command::new("xdg-open");
-        command.arg(parent.as_os_str());
-        return run_shell_command(&mut command, "reveal path");
-    }
-}
-
-fn resolve_shell_alias(
-    paths: Option<&AppPaths>,
-    path: std::path::PathBuf,
-) -> Result<std::path::PathBuf, String> {
-    let Some(paths) = paths else {
-        return Ok(path);
-    };
-    root_rebind::resolve_active_alias_path(paths, &path, false).map_err(|error| error.to_string())
-}
-
-fn shell_paths_status_impl(
-    app_paths: Option<&AppPaths>,
-    requested_paths: Vec<String>,
-) -> Result<Vec<ShellPathStatus>, String> {
-    let mut rows = Vec::with_capacity(requested_paths.len());
-    for path in requested_paths {
-        let normalized = normalize_shell_path(path, "Path")?;
-        let resolved = resolve_shell_alias(app_paths, normalized)?;
-        let (exists, is_dir) =
-            match voxvulgi_engine::paths::probe_path_bounded(&resolved, Duration::from_millis(300))
-            {
-                voxvulgi_engine::paths::BoundedPathKind::Directory => (true, true),
-                voxvulgi_engine::paths::BoundedPathKind::File => (true, false),
-                voxvulgi_engine::paths::BoundedPathKind::Missing
-                | voxvulgi_engine::paths::BoundedPathKind::Unreachable => (false, false),
-            };
-        rows.push(ShellPathStatus {
-            path: resolved.to_string_lossy().to_string(),
-            exists,
-            is_dir,
-        });
-    }
-    Ok(rows)
-}
-
 #[tauri::command]
-fn shell_paths_status(
+async fn shell_paths_status(
     state: State<'_, AppState>,
     paths: Vec<String>,
 ) -> Result<Vec<ShellPathStatus>, String> {
-    shell_paths_status_impl(Some(&state.paths), paths)
+    let _timer = InvokeTimer::start(state.paths.clone(), "shell_paths_status");
+    shell_paths::statuses(state.paths.clone(), paths).await
 }
 
 #[tauri::command]
-fn shell_open_path(state: State<'_, AppState>, path: String) -> Result<ShellPathResult, String> {
-    let normalized = normalize_shell_path(path, "Path")?;
-    let normalized = resolve_shell_alias(Some(&state.paths), normalized)?;
-    if !normalized.exists() {
-        return Err(format!(
-            "Path does not exist: {}",
-            normalized.to_string_lossy()
-        ));
-    }
-    shell_open_target(&normalized)?;
-    Ok(ShellPathResult {
-        path: normalized.to_string_lossy().to_string(),
-        method: "shell_open_path".to_string(),
-    })
+async fn shell_open_path(state: State<'_, AppState>, path: String) -> Result<ShellPathResult, String> {
+    let _timer = InvokeTimer::start(state.paths.clone(), "shell_open_path");
+    shell_paths::open(state.paths.clone(), path, shell_paths::ShellAction::Open).await
 }
 
 #[tauri::command]
-fn shell_reveal_path(state: State<'_, AppState>, path: String) -> Result<ShellPathResult, String> {
-    let normalized = normalize_shell_path(path, "Path")?;
-    let normalized = resolve_shell_alias(Some(&state.paths), normalized)?;
-    if !normalized.exists() {
-        return Err(format!(
-            "Path does not exist: {}",
-            normalized.to_string_lossy()
-        ));
-    }
-    shell_reveal_target(&normalized)?;
-    Ok(ShellPathResult {
-        path: normalized.to_string_lossy().to_string(),
-        method: "shell_reveal_path".to_string(),
-    })
+async fn shell_reveal_path(state: State<'_, AppState>, path: String) -> Result<ShellPathResult, String> {
+    let _timer = InvokeTimer::start(state.paths.clone(), "shell_reveal_path");
+    shell_paths::open(state.paths.clone(), path, shell_paths::ShellAction::Reveal).await
 }
 
 #[tauri::command]
-fn shell_open_parent_dir(
+async fn shell_open_parent_dir(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<ShellPathResult, String> {
-    let normalized = normalize_shell_path(path, "Path")?;
-    let normalized = resolve_shell_alias(Some(&state.paths), normalized)?;
-    if !normalized.exists() {
-        return Err(format!(
-            "Path does not exist: {}",
-            normalized.to_string_lossy()
-        ));
-    }
-    let target = if normalized.is_dir() {
-        normalized
-    } else {
-        normalized
-            .parent()
-            .ok_or_else(|| "Path has no parent directory".to_string())?
-            .to_path_buf()
-    };
-    shell_open_target(&target)?;
-    Ok(ShellPathResult {
-        path: target.to_string_lossy().to_string(),
-        method: "shell_open_parent_dir".to_string(),
-    })
+    let _timer = InvokeTimer::start(state.paths.clone(), "shell_open_parent_dir");
+    shell_paths::open(state.paths.clone(), path, shell_paths::ShellAction::OpenParent).await
 }
 
 fn build_diagnostics_trace_dir_status(
@@ -10368,12 +10227,14 @@ fn diagnostics_info(app: tauri::AppHandle, state: State<'_, AppState>) -> Diagno
     DiagnosticsInfo {
         app_data_dir: state.paths.base_dir.to_string_lossy().to_string(),
         runtime: state.paths.runtime_provenance(),
-        db_path: state
-            .paths
-            .db_dir()
-            .join("app.sqlite")
-            .to_string_lossy()
-            .to_string(),
+        // WP-0353: a SurrealDB profile has no `db/app.sqlite`; report its store folder.
+        db_path: if db::application_sqlite_retired() {
+            state.paths.base_dir.join("surrealkv")
+        } else {
+            state.paths.db_dir().join("app.sqlite")
+        }
+        .to_string_lossy()
+        .to_string(),
         app_name: package.name.to_string(),
         app_version: package.version.to_string(),
         engine_version: diagnostics::engine_version().to_string(),
@@ -10426,6 +10287,14 @@ fn summarize_tracks_for_outputs(
     tracks: &[subtitle_tracks::SubtitleTrackRow],
     include: impl Fn(&subtitle_tracks::SubtitleTrackRow) -> bool,
 ) -> TrackAvailabilitySummary {
+    summarize_tracks_for_outputs_with(tracks, include, |path| Some(std::path::PathBuf::from(path)))
+}
+
+fn summarize_tracks_for_outputs_with(
+    tracks: &[subtitle_tracks::SubtitleTrackRow],
+    include: impl Fn(&subtitle_tracks::SubtitleTrackRow) -> bool,
+    resolve: impl Fn(&str) -> Option<std::path::PathBuf>,
+) -> TrackAvailabilitySummary {
     let mut summary = TrackAvailabilitySummary::default();
     let mut latest_version = i64::MIN;
     let mut speakers = std::collections::BTreeSet::<String>::new();
@@ -10436,8 +10305,8 @@ fn summarize_tracks_for_outputs(
             latest_version = track.version;
             summary.latest_track_path = Some(track.path.clone());
         }
-        if let Ok(doc) = subtitle_tracks::load_document_from_path(std::path::Path::new(&track.path))
-        {
+        if let Some(doc) = resolve(&track.path)
+            .and_then(|path| subtitle_tracks::load_document_from_path(&path).ok()) {
             summary.usable_segment_count += subtitles::usable_segment_count(&doc);
             for speaker in doc
                 .segments
@@ -10924,28 +10793,67 @@ fn build_localization_home_item_outputs(
     let source_media = library::get_item_by_id(paths, item_id)
         .ok()
         .and_then(|item| library::resolve_media_path(paths, &item.media_path).ok());
-    let item_dir = paths.derived_item_dir(item_id);
-    let dub_preview_dir = item_dir.join("dub_preview");
-    let mix_path = dub_preview_dir.join("mix_dub_preview_v1.wav");
-    let mux_mp4_path = dub_preview_dir.join("mux_dub_preview_v1.mp4");
     let mux_mkv_path = localization_preview_consumer_path(
         paths,
         item_id,
         None,
-        dub_preview_dir.join("mux_dub_preview_v1.mkv"),
+        paths.derived_item_dir(item_id).join("dub_preview/mux_dub_preview_v1.mkv"),
     )?;
-    let export_pack_path = item_dir.join("exports").join("export_pack_v1.zip");
-    let source_summary =
-        summarize_tracks_for_outputs(paths, tracks, |track| track.kind == "source");
-    let translated_en_summary = summarize_tracks_for_outputs(paths, tracks, |track| {
+    Ok(build_localization_home_outputs_from_records(
+        paths, item_id, tracks, item_jobs, source_media, mux_mkv_path, None, None, false,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_localization_home_outputs_from_records(
+    paths: &AppPaths,
+    item_id: &str,
+    tracks: &[subtitle_tracks::SubtitleTrackRow],
+    item_jobs: &[jobs::JobRow],
+    source_media: Option<std::path::PathBuf>,
+    mux_mkv_path: std::path::PathBuf,
+    native_mix: Option<&voxvulgi_engine::surreal_desktop_dub::DesktopDubMixOutput>,
+    native_export: Option<&voxvulgi_engine::surreal_desktop_dub::DesktopDubExportOutput>,
+    isolated: bool,
+) -> ItemOutputs {
+    let item_dir = paths.derived_item_dir(item_id);
+    let dub_preview_dir = item_dir.join("dub_preview");
+    let mix_path = match native_mix {
+        Some(mix) => mix.validated_path(paths, item_id).unwrap_or_default(),
+        None => dub_preview_dir.join("mix_dub_preview_v1.wav"),
+    };
+    let mux_mp4_path = dub_preview_dir.join("mux_dub_preview_v1.mp4");
+    let export_pack_path = match native_export {
+        Some(pack) => pack.validated_path(paths, item_id).unwrap_or_default(),
+        None => item_dir.join("exports").join("export_pack_v1.zip"),
+    };
+    let resolve = |path: &str| {
+        if isolated {
+            voxvulgi_engine::surreal_desktop_localization::localization_profile_file(paths, path).ok()
+        } else {
+            Some(std::path::PathBuf::from(path))
+        }
+    };
+    let source_summary = summarize_tracks_for_outputs_with(tracks, |track| track.kind == "source", &resolve);
+    let translated_en_summary = summarize_tracks_for_outputs_with(tracks, |track| {
         track.kind == "translated" && is_english_lang_tag(&track.lang)
-    });
-    let item_jobs = item_jobs.iter().take(80).cloned().collect::<Vec<_>>();
-    let mix_exists = mix_path.exists();
-    let mux_mp4_exists = mux_mp4_path.exists();
-    let mux_mkv_exists = mux_mkv_path.exists();
-    let export_pack_exists = export_pack_path.exists();
-    let source_audio_fallback_mix = latest_mix_job_used_source_audio_fallback(&item_jobs);
+    }, &resolve);
+    let item_jobs = item_jobs.iter().take(80).cloned().map(|mut job| {
+        if isolated && resolve(&job.logs_path).is_none() {
+            job.logs_path.clear();
+        }
+        job
+    }).collect::<Vec<_>>();
+    let exists = |path: &std::path::Path| {
+        if isolated { resolve(&path.to_string_lossy()).is_some() } else { path.exists() }
+    };
+    let mix_exists = exists(&mix_path);
+    let mux_mp4_exists = exists(&mux_mp4_path);
+    let mux_mkv_exists = exists(&mux_mkv_path);
+    let export_pack_exists = exists(&export_pack_path);
+    let source_audio_fallback_mix = native_mix
+        .map(|mix| mix.used_source_audio_fallback)
+        .unwrap_or_else(|| latest_mix_job_used_source_audio_fallback(&item_jobs));
     let (
         terminal_state,
         terminal_summary,
@@ -10970,13 +10878,15 @@ fn build_localization_home_item_outputs(
         &item_dir,
     );
 
-    Ok(ItemOutputs {
+    ItemOutputs {
         item_id: item_id.to_string(),
         source_media_path: source_media
             .as_ref()
             .map(|path| path.to_string_lossy().to_string())
             .unwrap_or_default(),
-        source_media_exists: source_media.as_ref().is_some_and(|path| path.is_file()),
+        source_media_exists: source_media.as_ref().is_some_and(|path| {
+            if isolated { exists(path) } else { path.is_file() }
+        }),
         derived_item_dir: item_dir.to_string_lossy().to_string(),
         dub_preview_dir: dub_preview_dir.to_string_lossy().to_string(),
         source_track_count: source_summary.track_count,
@@ -11003,7 +10913,7 @@ fn build_localization_home_item_outputs(
         deliverable_path,
         deliverable_exists,
         recent_jobs: item_jobs.iter().take(40).cloned().collect(),
-    })
+    }
 }
 
 fn validate_media_asset_candidate(
@@ -11115,28 +11025,50 @@ async fn localization_home_item_outputs(
     }
     let paths = state.paths.clone();
     let trace_paths = paths.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let conn = db::open_readonly(&paths).map_err(|e| e.to_string())?;
-        let jobs_by_item = query_localization_home_jobs_by_item(&conn, &item_ids)?;
-        let tracks_by_item = query_localization_home_tracks_by_item(&conn, &item_ids)?;
-        let outputs = item_ids
-            .iter()
-            .map(|item_id| {
-                let jobs = jobs_by_item.get(item_id).map(Vec::as_slice).unwrap_or(&[]);
-                let tracks = tracks_by_item
-                    .get(item_id)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                build_localization_home_item_outputs(&paths, item_id, tracks, jobs)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok(outputs)
-    })
+    let result = tauri::async_runtime::spawn_blocking(move || build_localization_home_outputs(&paths, &item_ids))
     .await
     .map_err(|e| e.to_string())?;
     result.map_err(|e| {
         trace_database_command_error(&trace_paths, "localization_home_item_outputs", e)
     })
+}
+
+fn build_localization_home_outputs(paths: &AppPaths, item_ids: &[String]) -> Result<Vec<ItemOutputs>, String> {
+    let conn = db::open_readonly(paths).map_err(|e| e.to_string())?;
+    let jobs_by_item = query_localization_home_jobs_by_item(&conn, item_ids)?;
+    let tracks_by_item = query_localization_home_tracks_by_item(&conn, item_ids)?;
+    drop(conn);
+    item_ids.iter().map(|item_id| {
+        let jobs = jobs_by_item.get(item_id).map(Vec::as_slice).unwrap_or(&[]);
+        let tracks = tracks_by_item.get(item_id).map(Vec::as_slice).unwrap_or(&[]);
+        build_localization_home_item_outputs(paths, item_id, tracks, jobs)
+    }).collect()
+}
+
+#[cfg(test)]
+mod wp0338_home_reader_tests {
+    use super::*;
+
+    #[test]
+    fn wp0338_home_outputs_release_reader_before_nested_item_and_file_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        let media = dir.path().join("source.mkv");
+        std::fs::write(&media, b"reader-scope-fixture").unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('home-reader',1,'local',?1,'Reader title',?1)", [media.to_string_lossy().to_string()]).unwrap();
+        }
+        let database = db::AppDatabase::for_paths(&paths).unwrap();
+        let held = (0..3).map(|i| database.read_context(db::DatabaseOperationContext::new("wp0338", format!("held-{i}"))).unwrap()).collect::<Vec<_>>();
+        let outputs = build_localization_home_outputs(&paths, &["home-reader".into()]).unwrap();
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].source_media_exists);
+        assert!(!outputs[0].source_media_path.is_empty());
+        assert_eq!(database.snapshot().active_readers, 3);
+        drop(held);
+    }
 }
 
 // WP-0245: batched read for the Jobs page and other panels that previously
@@ -11199,23 +11131,7 @@ async fn item_outputs_many(
     }
     let paths = state.paths.clone();
     let trace_paths = paths.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let conn = db::open_readonly(&paths).map_err(|e| e.to_string())?;
-        let jobs_by_item = query_localization_home_jobs_by_item(&conn, &ids)?;
-        let tracks_by_item = query_localization_home_tracks_by_item(&conn, &ids)?;
-        let outputs = ids
-            .iter()
-            .map(|item_id| {
-                let jobs = jobs_by_item.get(item_id).map(Vec::as_slice).unwrap_or(&[]);
-                let tracks = tracks_by_item
-                    .get(item_id)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                build_localization_home_item_outputs(&paths, item_id, tracks, jobs)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok::<Vec<ItemOutputs>, String>(outputs)
-    })
+    let result = tauri::async_runtime::spawn_blocking(move || build_localization_home_outputs(&paths, &ids))
     .await
     .map_err(|e| e.to_string())?;
     result.map_err(|e| trace_database_command_error(&trace_paths, "item_outputs_many", e))
@@ -12347,9 +12263,26 @@ fn window_toggle_maximize(window: tauri::Window) -> Result<(), String> {
     }
 }
 
+fn request_desktop_exit(app: &tauri::AppHandle, restart: bool) {
+    static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+    if EXIT_REQUESTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if restart {
+        app.request_restart();
+    } else {
+        app.exit(0);
+    }
+}
+
 #[tauri::command]
-fn window_close(window: tauri::Window) -> Result<(), String> {
-    window.close().map_err(|e| e.to_string())
+fn window_close(app: tauri::AppHandle) {
+    request_desktop_exit(&app, false);
+}
+
+#[tauri::command]
+fn window_restart(app: tauri::AppHandle) {
+    request_desktop_exit(&app, true);
 }
 
 #[tauri::command]
@@ -12874,6 +12807,10 @@ async fn diagnostics_trace_clear(
         let dir = paths
             .effective_diagnostics_trace_dir()
             .map_err(|e| e.to_string())?;
+        // Clearing removes every entry: never let a misplaced override reach app data.
+        if ["surrealkv", "sqlite_backup", "db", "config"].iter().any(|name| dir.join(name).exists()) {
+            return Err("The diagnostics trace folder contains app data; choose a dedicated folder before clearing".to_string());
+        }
         clear_dir_entries_with_bytes(&dir)
     })
     .await
@@ -13226,6 +13163,15 @@ fn youtube_auth_status(
 }
 
 #[tauri::command]
+async fn youtube_chrome_connector_export(
+    parent_dir: String,
+) -> Result<chrome_connector::ExportReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || chrome_connector::export(&parent_dir))
+        .await
+        .map_err(|_| "Chrome connector export worker failed.".to_string())?
+}
+
+#[tauri::command]
 fn config_youtube_auth_get(state: State<'_, AppState>) -> Result<YoutubeAuthStatus, String> {
     let config_value = config::load_youtube_auth_config(&state.paths)
         .map_err(|e| jobs::redact_auth_credential_locators(&e.to_string()))?;
@@ -13243,6 +13189,17 @@ fn config_youtube_auth_set(
         .get_or_init(|| Mutex::new(()))
         .lock()
         .map_err(|_| "youtube auth operation lock is poisoned".to_string())?;
+    set_youtube_auth_config_locked(&state.paths, config_value,
+        expected_credential_generation, expected_credential_fingerprint)
+}
+
+// Callers must hold YOUTUBE_AUTH_OPERATION_LOCK through save and any source-bound test.
+fn set_youtube_auth_config_locked(
+    paths: &AppPaths,
+    config_value: config::YoutubeAuthConfig,
+    expected_credential_generation: Option<u64>,
+    expected_credential_fingerprint: Option<String>,
+) -> Result<YoutubeAuthStatus, String> {
     let config_value = config::YoutubeAuthConfig {
         netscape_cookie_json: jobs::normalize_youtube_auth_cookie_for_storage(
             config_value.netscape_cookie_json,
@@ -13255,17 +13212,28 @@ fn config_youtube_auth_set(
         last_verified_at_ms: None,
         reconnect_required_at_ms: None,
     };
+    save_normalized_youtube_auth_locked(
+        paths, config_value, expected_credential_generation, expected_credential_fingerprint,
+    )
+}
+
+fn save_normalized_youtube_auth_locked(
+    paths: &AppPaths,
+    config_value: config::YoutubeAuthConfig,
+    expected_credential_generation: Option<u64>,
+    expected_credential_fingerprint: Option<String>,
+) -> Result<YoutubeAuthStatus, String> {
     // The engine commits the credential CAS before clearing only the previous credential's
     // circuit. A stale writer therefore has zero runtime side effects and cannot clear a hold
     // belonging to the winning credential.
     let saved = jobs::replace_youtube_auth_config_and_clear_previous_block(
-        &state.paths,
+        paths,
         config_value,
         expected_credential_generation,
         expected_credential_fingerprint.as_deref(),
     )
     .map_err(|e| jobs::redact_auth_credential_locators(&e.to_string()))?;
-    let mut status = youtube_auth_status(&state.paths, &saved.config)?;
+    let mut status = youtube_auth_status(paths, &saved.config)?;
     status.cleanup_warning = saved.cleanup_warning;
     Ok(status)
 }
@@ -13787,6 +13755,10 @@ fn tools_phase2_packs_setup_estimate() -> tools::Phase2PacksSetupEstimate {
 /// Exact canonical install + existing per-job journal; shared by original Tauri and token-authenticated read route.
 pub(crate) fn phase2_transfer_status_readback(paths: &AppPaths, job_id: &str) -> Result<serde_json::Value, String> {
         uuid::Uuid::parse_str(&job_id).map_err(|_| "invalid exact install job ID".to_string())?;
+        // WP-0353: the SurrealDB desktop has no pack-install job type, so no install owns a transfer.
+        if db::application_sqlite_retired() {
+            return Ok(serde_json::json!({"canonical_install":null,"owner":null,"transfer":null}));
+        }
         let canonical=jobs::get_job(&paths,&job_id).map_err(|e|e.to_string())?
             .filter(|job|job.job_type=="install_phase2_packs_v1");
         let Some(job)=canonical else {return Ok(serde_json::json!({"canonical_install":null,"owner":null,"transfer":null}));};
@@ -13820,37 +13792,46 @@ async fn tools_phase2_packs_install_latest_state(
 ) -> Result<Phase2InstallLatestState, String> {
     let paths = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let canonical_install=phase2_canonical_install(&paths,job_id.as_deref())?;
-        let path = paths.install_logs_dir().join("phase2").join("latest.json");
-
-        if !path.exists() {
-            return Ok(Phase2InstallLatestState {
-                exists: false,
-                path: path.to_string_lossy().to_string(),
-                state: None,
-                active: false,
-                stale: false,
-                job_status: None,
-                canonical_install,
-            });
-        }
-
-        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-        let parsed: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let (state, active, stale, job_status) = normalize_phase2_latest_state(&paths, parsed);
-        Ok(Phase2InstallLatestState {
-            exists: true,
-            path: path.to_string_lossy().to_string(),
-            state: Some(state),
-            active,
-            stale,
-            job_status,
-            canonical_install,
+        phase2_install_latest_state_with(&paths, job_id.as_deref(), |id| {
+            jobs::get_job(&paths, id).map_err(|e| e.to_string())
         })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn phase2_install_latest_state_with(
+    paths: &AppPaths,
+    job_id: Option<&str>,
+    lookup: impl FnOnce(&str) -> Result<Option<jobs::JobRow>, String>,
+) -> Result<Phase2InstallLatestState, String> {
+    let canonical_install = phase2_canonical_install(paths, job_id)?;
+    let path = paths.install_logs_dir().join("phase2").join("latest.json");
+
+    if !path.exists() {
+        return Ok(Phase2InstallLatestState {
+            exists: false,
+            path: path.to_string_lossy().to_string(),
+            state: None,
+            active: false,
+            stale: false,
+            job_status: None,
+            canonical_install,
+        });
+    }
+
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let (state, active, stale, job_status) = normalize_phase2_latest_state_with(parsed, lookup);
+    Ok(Phase2InstallLatestState {
+        exists: true,
+        path: path.to_string_lossy().to_string(),
+        state: Some(state),
+        active,
+        stale,
+        job_status,
+        canonical_install,
+    })
 }
 
 #[tauri::command]
@@ -15170,6 +15151,8 @@ async fn library_query(
     single_video_only: Option<bool>,
     sort_by: Option<String>,
     direction: Option<String>,
+    favorite_item_ids: Option<Vec<String>>,
+    source_subscription_id: Option<String>,
     request_id: Option<String>,
     span_id: Option<String>,
 ) -> Result<library::LibraryPage, String> {
@@ -15186,17 +15169,22 @@ async fn library_query(
     let result = tauri::async_runtime::spawn_blocking(move || {
         phase_recorder.phase("dispatch_queue_wait", queued_at.elapsed());
         let db_started = Instant::now();
-        let result = library::query_items_page(
+        let result = library::query_items_page_with_options(
             &paths,
             limit,
             offset,
-            file_status.as_deref(),
-            query.as_deref(),
-            media_type.as_deref(),
-            source.as_deref(),
-            single_video_only.unwrap_or(false),
-            sort_by.as_deref(),
-            direction.as_deref(),
+            &library::LibraryQueryOptions {
+                file_status,
+                query,
+                media_type,
+                source,
+                single_video_only: single_video_only.unwrap_or(false),
+                sort_by,
+                direction,
+                favorite_item_ids,
+                source_subscription_id,
+                ..Default::default()
+            },
         )
         .map_err(|e| e.to_string());
         phase_recorder.phase("db_open_prepare_step_map", db_started.elapsed());
@@ -15208,6 +15196,99 @@ async fn library_query(
     let _ = serde_json::to_vec(&result);
     timer.phase("serialization", serialization_started.elapsed());
     result.map_err(|e| trace_database_command_error(&trace_paths, "library_query", e))
+}
+
+#[tauri::command]
+async fn library_selection_snapshot(
+    state: State<'_, AppState>,
+    file_status: Option<String>,
+    query: Option<String>,
+    media_type: Option<String>,
+    source: Option<String>,
+    single_video_only: Option<bool>,
+    sort_by: Option<String>,
+    direction: Option<String>,
+    favorite_item_ids: Option<Vec<String>>,
+    source_subscription_id: Option<String>,
+) -> Result<library::LibrarySelectionSnapshot, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        library::query_item_ids_snapshot(&paths, &library::LibraryQueryOptions {
+            file_status, query, media_type, source,
+            single_video_only: single_video_only.unwrap_or(false),
+            sort_by, direction, favorite_item_ids, source_subscription_id, ..Default::default()
+        }).map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn playlist_exclusion_page(
+    state: State<'_, AppState>,
+    subscription_id: String,
+    query: String,
+    excluded: bool,
+    offset: u32,
+    limit: u32,
+) -> Result<voxvulgi_engine::playlist_exclusions::PlaylistExclusionPage, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        voxvulgi_engine::playlist_exclusions::page(&paths, &subscription_id, &query, excluded, offset, limit)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn playlist_exclusion_matching_ids(
+    state: State<'_, AppState>,
+    subscription_id: String,
+    query: String,
+) -> Result<Vec<String>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        voxvulgi_engine::playlist_exclusions::matching_media_ids(&paths, &subscription_id, &query, false)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn playlist_exclude_selected(
+    state: State<'_, AppState>,
+    subscription_id: String,
+    media_ids: Vec<String>,
+) -> Result<voxvulgi_engine::playlist_exclusions::PlaylistExclusionReceipt, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        voxvulgi_engine::playlist_exclusions::exclude_selected(&paths, &subscription_id, &media_ids)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn playlist_restore_selected(
+    state: State<'_, AppState>,
+    subscription_id: String,
+    selections: Vec<jobs::PlaylistRestoreSelection>,
+) -> Result<jobs::PlaylistRestoreReceipt, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        jobs::enqueue_playlist_restores(&paths, &subscription_id, selections)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn library_subscription_removal_history(
+    state: State<'_, AppState>,
+    subscription_id: String,
+    query: String,
+    offset: u32,
+    limit: u32,
+) -> Result<library::LibraryRemovalPage, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        library::subscription_removal_history(&paths, &subscription_id, &query, offset, limit)
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -15224,6 +15305,44 @@ async fn library_file_delete(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn image_subscriptions_list(state: State<'_, AppState>) -> Result<Vec<voxvulgi_engine::image_subscriptions::ImageSubscriptionRow>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || voxvulgi_engine::image_subscriptions::list_image_subscriptions(&paths).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn image_subscriptions_upsert(
+    state: State<'_, AppState>,
+    subscription: voxvulgi_engine::image_subscriptions::ImageSubscriptionUpsert,
+) -> Result<voxvulgi_engine::image_subscriptions::ImageSubscriptionRow, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || voxvulgi_engine::image_subscriptions::upsert_image_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn image_subscriptions_queue_one(state: State<'_, AppState>, id: String) -> Result<Vec<jobs::JobRow>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || voxvulgi_engine::image_subscriptions::queue_image_subscription(&paths, &id).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn image_subscriptions_queue_due(state: State<'_, AppState>) -> Result<Vec<jobs::JobRow>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || voxvulgi_engine::image_subscriptions::queue_due_image_subscriptions(&paths).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn image_subscriptions_archive(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || voxvulgi_engine::image_subscriptions::archive_image_subscription(&paths, &id).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -15275,7 +15394,9 @@ async fn library_youtube_single_history(
     let _timer = InvokeTimer::start(state.paths.clone(), "library_youtube_single_history");
     let paths = state.paths.clone();
     let trace_paths = paths.clone();
+    let permit = library_query_rows::LIBRARY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
         library::list_youtube_single_history(
             &paths,
             limit,
@@ -15393,16 +15514,11 @@ async fn youtube_subscriptions_list(
 }
 
 #[tauri::command]
-fn youtube_subscriptions_output_dir(
+async fn youtube_subscriptions_output_dir(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<String, String> {
-    let sub = subscriptions::get_youtube_subscription_by_id(&state.paths, &id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("subscription not found: {id}"))?;
-    subscriptions::youtube_subscription_output_dir(&state.paths, &sub)
-        .map(|path| path.to_string_lossy().to_string())
-        .map_err(|e| e.to_string())
+    shell_paths::subscription_folder(state.paths.clone(), id, shell_paths::SubscriptionKind::Youtube).await
 }
 
 #[tauri::command]
@@ -15415,12 +15531,41 @@ fn youtube_subscriptions_preview_output_dir(
 }
 
 #[tauri::command]
-fn youtube_subscriptions_upsert(
+async fn youtube_subscriptions_upsert(
     state: State<'_, AppState>,
     subscription: subscriptions::YoutubeSubscriptionUpsert,
 ) -> Result<subscriptions::YoutubeSubscriptionRow, String> {
-    subscriptions::upsert_youtube_subscription(&state.paths, subscription)
-        .map_err(|e| e.to_string())
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || subscriptions::upsert_youtube_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn youtube_subscriptions_find_known_source(
+    state: State<'_, AppState>,
+    source_url: String,
+) -> Result<Option<subscriptions::YoutubeSubscriptionRow>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        subscriptions::find_known_youtube_subscription_source(&paths, &source_url)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn youtube_subscriptions_subscribe(
+    state: State<'_, AppState>,
+    subscription: subscriptions::YoutubeSubscriptionUpsert,
+) -> Result<subscriptions::YoutubeSubscriptionSubscribeResult, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        subscriptions::subscribe_youtube_subscription_with_outcome(&paths, subscription)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -16032,12 +16177,23 @@ fn instagram_subscriptions_list(
 }
 
 #[tauri::command]
-fn instagram_subscriptions_upsert(
+async fn instagram_subscriptions_upsert(
     state: State<'_, AppState>,
     subscription: instagram_subscriptions::InstagramSubscriptionUpsert,
 ) -> Result<instagram_subscriptions::InstagramSubscriptionRow, String> {
-    instagram_subscriptions::upsert_instagram_subscription(&state.paths, subscription)
-        .map_err(|e| e.to_string())
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || instagram_subscriptions::upsert_instagram_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn instagram_subscriptions_subscribe(
+    state: State<'_, AppState>,
+    subscription: instagram_subscriptions::InstagramSubscriptionUpsert,
+) -> Result<instagram_subscriptions::InstagramSubscriptionRow, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || instagram_subscriptions::subscribe_instagram_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -16073,18 +16229,11 @@ fn instagram_subscriptions_queue_all_active(
 }
 
 #[tauri::command]
-fn instagram_subscriptions_output_dir(
+async fn instagram_subscriptions_output_dir(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<String, String> {
-    let row = instagram_subscriptions::list_instagram_subscriptions(&state.paths)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|sub| sub.id == id)
-        .ok_or_else(|| format!("instagram subscription not found: {id}"))?;
-    instagram_subscriptions::instagram_subscription_output_dir(&state.paths, &row)
-        .map(|path| path.to_string_lossy().to_string())
-        .map_err(|e| e.to_string())
+    shell_paths::subscription_folder(state.paths.clone(), id, shell_paths::SubscriptionKind::Instagram).await
 }
 
 #[tauri::command]
@@ -16109,12 +16258,23 @@ fn tiktok_subscriptions_list(
 }
 
 #[tauri::command]
-fn tiktok_subscriptions_upsert(
+async fn tiktok_subscriptions_upsert(
     state: State<'_, AppState>,
     subscription: tiktok_subscriptions::TiktokSubscriptionUpsert,
 ) -> Result<tiktok_subscriptions::TiktokSubscriptionRow, String> {
-    tiktok_subscriptions::upsert_tiktok_subscription(&state.paths, subscription)
-        .map_err(|e| e.to_string())
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || tiktok_subscriptions::upsert_tiktok_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn tiktok_subscriptions_subscribe(
+    state: State<'_, AppState>,
+    subscription: tiktok_subscriptions::TiktokSubscriptionUpsert,
+) -> Result<tiktok_subscriptions::TiktokSubscriptionRow, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || tiktok_subscriptions::subscribe_tiktok_subscription(&paths, subscription).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -16286,10 +16446,22 @@ fn subtitles_export_doc_vtt(
     subtitle_tracks::export_document_vtt(&doc, &out_path).map_err(|e| e.to_string())
 }
 
+// Activity views can poll concurrently. Limit their database work before read admission.
+static JOB_ACTIVITY_PROJECTION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 #[tauri::command]
 async fn jobs_activity_page(state: State<'_, AppState>, source: String, view: String, offset: usize, limit: usize) -> Result<serde_json::Value, String> {
+    let _timer = InvokeTimer::start(state.paths.clone(), "jobs_activity_page");
     let paths = state.paths.clone();
-    tauri::async_runtime::spawn_blocking(move || jobs::operator_activity_page(&paths, &source, &view, offset, limit).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    let trace_paths = paths.clone();
+    let permit = JOB_ACTIVITY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        jobs::operator_activity_page(&paths, &source, &view, offset, limit).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_activity_page", e))
 }
 
 #[tauri::command]
@@ -16362,7 +16534,9 @@ async fn jobs_track_activity(
     let _timer = InvokeTimer::start(state.paths.clone(), "jobs_track_activity");
     let paths = state.paths.clone();
     let trace_paths = paths.clone();
+    let permit = JOB_ACTIVITY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
         jobs::jobs_track_activity_page(&paths, &track, limit, offset).map_err(|e| e.to_string())
     })
     .await
@@ -16403,6 +16577,59 @@ async fn jobs_search(
     .await
     .map_err(|e| e.to_string())?;
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_search", e))
+}
+
+#[tauri::command]
+async fn jobs_search_page(
+    state: State<'_, AppState>,
+    query: String,
+    limit: usize,
+    offset: usize,
+    track: Option<String>,
+    subscription_id: Option<String>,
+    status: Option<String>,
+    group_key: Option<String>,
+    extra_filter: Option<String>,
+) -> Result<jobs::JobSearchPage, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        jobs::search_jobs_page_with_filters(&paths, &query, limit, offset, track.as_deref(), subscription_id.as_deref(), status.as_deref(), group_key.as_deref(), extra_filter.as_deref())
+            .map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn jobs_group_members(
+    state: State<'_, AppState>, query: String, group_key: String,
+    track: Option<String>, subscription_id: Option<String>, status: Option<String>, extra_filter: Option<String>,
+) -> Result<Vec<jobs::JobGroupMember>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || jobs::search_job_group_members(&paths, &query, track.as_deref(), subscription_id.as_deref(), status.as_deref(), extra_filter.as_deref(), &group_key).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn jobs_groups_page(
+    state: State<'_, AppState>, query: String, limit: usize, offset: usize,
+    track: Option<String>, subscription_id: Option<String>, status: Option<String>, extra_filter: Option<String>,
+) -> Result<jobs::JobGroupPage, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || jobs::search_job_groups_page(&paths, &query, limit, offset, track.as_deref(), subscription_id.as_deref(), status.as_deref(), extra_filter.as_deref()).map_err(|error| error.to_string()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn jobs_subscription_index_status(
+    state: State<'_, AppState>,
+    job_id: Option<String>,
+    subscription_id: Option<String>,
+) -> Result<Option<jobs::SubscriptionIndexReceipt>, String> {
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || match job_id {
+        Some(id) => jobs::subscription_index_status(&paths, &id).map_err(|error| error.to_string()),
+        None => jobs::latest_subscription_index_status(&paths, subscription_id.as_deref().ok_or("subscription_id is required without job_id")?).map_err(|error| error.to_string()),
+    })
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -16457,7 +16684,7 @@ fn jobs_enqueue_install_phase2_packs_v1(
 }
 
 #[tauri::command]
-fn jobs_enqueue_download_batch(
+async fn jobs_enqueue_download_batch(
     state: State<'_, AppState>,
     urls: Vec<String>,
     auth_cookie: Option<String>,
@@ -16467,8 +16694,11 @@ fn jobs_enqueue_download_batch(
     preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>,
 ) -> Result<Vec<jobs::JobRow>, String> {
-    jobs::enqueue_download_direct_url_batch_with_repairs(
-        &state.paths,
+    let _timer = InvokeTimer::start(state.paths.clone(), "jobs_enqueue_download_batch");
+    let paths = state.paths.clone();
+    let trace_paths = paths.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || jobs::enqueue_download_direct_url_batch_with_repairs(
+        &paths,
         urls,
         auth_cookie,
         output_dir,
@@ -16477,7 +16707,8 @@ fn jobs_enqueue_download_batch(
         preset_id,
         approved_missing_item_ids.unwrap_or_default(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
+    result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_enqueue_download_batch", e))
 }
 
 #[tauri::command]
@@ -16494,11 +16725,14 @@ async fn jobs_enqueue_selected_download_batch(
     output_dir: Option<String>, use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>,
     preset_id: Option<String>, approved_missing_item_ids: Option<Vec<String>>, mode: String,
 ) -> Result<jobs::SelectedDownloadSubmissionReceipt, String> {
+    let _timer = InvokeTimer::start(state.paths.clone(), "jobs_enqueue_selected_download_batch");
     let paths = state.paths.clone();
-    let mut receipt = tauri::async_runtime::spawn_blocking(move || jobs::enqueue_selected_download_batch(
+    let trace_paths = paths.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || jobs::enqueue_selected_download_batch(
         &paths, urls, auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
         preset_id, approved_missing_item_ids.unwrap_or_default(), &mode,
-    ).map_err(|e|e.to_string())).await.map_err(|e|e.to_string())??;
+    ).map_err(|e|e.to_string())).await.map_err(|e|e.to_string())?;
+    let mut receipt = result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_enqueue_selected_download_batch", e))?;
     if let Some(start) = receipt.start.as_mut() { agent_control::reconcile_selected_runner_start(&state.paths, start); }
     Ok(receipt)
 }
@@ -17315,7 +17549,9 @@ async fn jobs_track_runtime_get(
     let _timer = InvokeTimer::start(state.paths.clone(), "jobs_track_runtime_get");
     let paths = state.paths.clone();
     let trace_paths = paths.clone();
+    let permit = JOB_ACTIVITY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
         jobs::get_job_tracks_runtime_snapshot(&paths).map_err(|e| e.to_string())
     })
     .await
@@ -18614,10 +18850,91 @@ fn offline_provider_verification_startup_outcome(
     }
 }
 
+#[tauri::command]
+fn desktop_bootstrap_status(state: State<'_, Arc<desktop_bootstrap::DesktopBootstrap>>) -> desktop_bootstrap::DesktopBootstrapStatus {
+    state.snapshot()
+}
+
+mod surreal_trial_mode;
+
+#[cfg(all(feature = "surreal_trial_build", feature = "surreal_desktop_build"))]
+compile_error!("Choose either the SurrealDB rehearsal build or the normal-start candidate");
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let args = std::env::args().collect::<Vec<_>>();
+    #[cfg(windows)]
+    if cfg!(any(feature = "surreal_trial_build", feature = "surreal_desktop_build")) {
+        if let Some(code) = voxvulgi_engine::surreal_desktop_runtime::run_surreal_shutdown_helper(&args[1..]) {
+            std::process::exit(code);
+        }
+    }
+    if args.iter().any(|argument| argument == ui_preferences::MIGRATION_FLAG) {
+        if let Err(error) = ui_preferences::run_helper(&args) {
+            eprintln!("UI preference migration failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let wants_trial = args.iter().any(|argument| argument == "--surreal-trial");
+    let wants_rehearsal = args.iter().any(|argument| argument == "--surreal-rehearsal");
+    let wants_installed_proof = args.iter().any(|argument| argument == surreal_desktop_mode::INSTALLED_PROOF_FLAG);
+    if cfg!(feature = "surreal_desktop_build") {
+        if wants_trial || wants_rehearsal {
+            eprintln!("This VoxVulgi build uses the normal SurrealDB startup path");
+            std::process::exit(1);
+        }
+        let startup = if wants_installed_proof {
+            surreal_desktop_mode::Startup::InstalledProof
+        } else if args.iter().any(|argument| argument == "--agent-headless") {
+            surreal_desktop_mode::Startup::NormalCopy
+        } else {
+            surreal_desktop_mode::Startup::Installed
+        };
+        if let Err(error) = surreal_desktop_mode::run(&args, startup) {
+            eprintln!("VoxVulgi SurrealDB startup failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if wants_installed_proof {
+        eprintln!("Installed SurrealDB proof requires a SurrealDB desktop build");
+        std::process::exit(1);
+    }
+    if cfg!(feature = "surreal_trial_build") != (wants_trial || wants_rehearsal)
+        || wants_trial && wants_rehearsal {
+        eprintln!("VoxVulgi SurrealDB trial requires the dedicated build and an isolated profile");
+        std::process::exit(1);
+    }
+    if wants_rehearsal {
+        if let Err(error) = surreal_desktop_mode::run(&args, surreal_desktop_mode::Startup::Rehearsal) {
+            eprintln!("VoxVulgi SurrealDB migration rehearsal startup failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if wants_trial {
+        if let Err(error) = surreal_trial_mode::run(&args) {
+            eprintln!("VoxVulgi SurrealDB trial startup failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    // Tauri creates configured windows before user setup. Keep the parent windowless
+    // until the sequential legacy import has published its verified native snapshot.
+    let mut context = tauri::generate_context!();
+    let main_window = context.config().app.windows.first().expect("main window configuration").clone();
+    for window in &mut context.config_mut().app.windows { window.create = false; }
     tauri::Builder::default()
-        .setup(|app| {
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    request_desktop_exit(window.app_handle(), false);
+                }
+            }
+        })
+        .setup(move |app| {
             let cli_args = std::env::args().collect::<Vec<_>>();
             let cli_offline_localization_proof =
                 parse_offline_localization_proof_cli(&cli_args).map_err(std::io::Error::other)?;
@@ -18628,6 +18945,24 @@ pub fn run() {
                 .iter()
                 .any(|value| value.trim() == "--agent-headless");
             let cli_agent_background = agent_background_requested(&cli_args).map_err(std::io::Error::other)?;
+            let app_data_dir = app.path().app_data_dir()?;
+            let base_dir = resolve_agent_headless_base_dir(app_data_dir.clone(), cli_agent_headless)?;
+            let install_proof = if cli_args.iter().any(|argument| matches!(argument.as_str(),
+                install_proof::FLAG | install_proof::REATTACH_SHA_FLAG | install_proof::WORKFLOW_FLAG
+            )) {
+                let app_local_data_dir = app.path().app_local_data_dir()?;
+                let runtime_root = app_local_data_dir.join("runtime");
+                install_proof::prepare(
+                    &cli_args, cli_agent_headless, &base_dir,
+                    &[app_data_dir, app_local_data_dir, runtime_root],
+                ).map_err(std::io::Error::other)?
+            } else {
+                None
+            };
+            let preference_startup = ui_preferences::prepare(app, &base_dir, cli_agent_headless)
+                .map_err(std::io::Error::other)?;
+            tauri::WebviewWindowBuilder::from_config(app, &main_window)?.build()?;
+            drop(preference_startup);
             if cli_agent_headless {
                 if let Some(window) = app.get_webview_window("main") {
                     hide_agent_headless_window(&window).map_err(std::io::Error::other)?;
@@ -18644,30 +18979,45 @@ pub fn run() {
                     window.set_focus().map_err(std::io::Error::other)?;
                 }
             }
-            let base_dir = resolve_agent_headless_base_dir(
-                app.path().app_data_dir()?,
-                cli_agent_headless,
-            )?;
+            let bootstrap = Arc::new(desktop_bootstrap::DesktopBootstrap::new());
+            app.manage(Arc::clone(&bootstrap));
+            let app = app.handle().clone();
+            let worker_app = app.clone();
+            let worker_bootstrap = Arc::clone(&bootstrap);
+            let spawn = std::thread::Builder::new()
+                .name("desktop-runtime-verification".to_string())
+                .spawn(move || {
+                    let app = worker_app;
+                    let resolved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, Box<dyn std::error::Error + Send + Sync>> {
+            let normalized_base = AppPaths::normalize_base_dir(&base_dir);
             // Headless isolation redirects mutable user state only. The managed runtime is an
             // immutable installed input, so exact-installer proof must select the same
             // LocalAppData generation as a normal launch instead of an empty synthetic tree.
-            let runtime_root = app.path().app_local_data_dir()?.join("runtime");
-            let normalized_base = AppPaths::normalize_base_dir(&base_dir);
-            let normalized_runtime = AppPaths::normalize_base_dir(&runtime_root);
-            let install_proof = install_proof::prepare(
-                &cli_args, cli_agent_headless, &base_dir,
-                &[app.path().app_data_dir()?, app.path().app_local_data_dir()?, runtime_root.clone()],
-            ).map_err(std::io::Error::other)?;
             let paths = if install_proof.is_some() {
-                AppPaths::new(normalized_base.clone())
-            } else { AppPaths::installed(
-                normalized_base.clone(),
-                normalized_runtime.clone(),
-                &app.package_info().version.to_string(),
-            )
-            .unwrap_or_else(|error| {
-                AppPaths::invalid_managed(normalized_base, normalized_runtime, error)
-            }) };
+                AppPaths::new(normalized_base)
+            } else {
+                let runtime_root = app.path().app_local_data_dir()?.join("runtime");
+                AppPaths::installed(
+                    normalized_base,
+                    AppPaths::normalize_base_dir(&runtime_root),
+                    &app.package_info().version.to_string(),
+                ).map_err(std::io::Error::other)?
+            };
+                        Ok((paths, base_dir, install_proof))
+                    }));
+                    let (paths, base_dir, install_proof) = match resolved {
+                        Ok(Ok(resolved)) => resolved,
+                        Ok(Err(error)) => { worker_bootstrap.fail(error.to_string()); return; }
+                        Err(_) => { worker_bootstrap.fail("Runtime verification worker failed".to_string()); return; }
+                    };
+                    if !worker_bootstrap.may_continue() { return; }
+                    let continuation_app = app.clone();
+                    let continuation_bootstrap = Arc::clone(&worker_bootstrap);
+                    let dispatched = app.run_on_main_thread(move || {
+                        if !continuation_bootstrap.begin_database_initialization() { return; }
+                        let app = continuation_app;
+                        let failure_paths = paths.clone();
+                        let initialized = (|| -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(target_os = "windows"))]
             if cli_offline_localization_proof.is_some()
                 || cli_offline_update_preservation_seed.is_some()
@@ -18739,7 +19089,7 @@ pub fn run() {
                 },
             ));
             let startup = Arc::new(Mutex::new(StartupTracker::new()));
-            let _ = AGENT_APP_HANDLE.set(app.handle().clone());
+            let _ = AGENT_APP_HANDLE.set(app.clone());
             set_startup_phase(&startup, &paths, "app_dirs", "running", None);
             paths.ensure_dirs()?;
             // WP-0298: restore an armed/active bounded incident capture before any
@@ -19208,7 +19558,7 @@ pub fn run() {
             // time). Background + best-effort; gated by safe-mode + config flag. Unlike the
             // WP-0227/WP-0228 pack-install regression, this is light (due-only refreshes,
             // paced by the recurring lane) so it cannot swamp the app.
-            if runtime_background_work && subscription_auto_sync_enabled(&paths) {
+            if runtime_background_work && voxvulgi_engine::config::subscription_auto_sync_enabled(&paths) {
                 let auto_sync_paths = paths.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(20));
@@ -19278,7 +19628,7 @@ pub fn run() {
             // job handler is kept — when the operator does click Install,
             // it correctly carries forward any previously-completed steps
             // rather than restarting from scratch.
-            app.manage(AppState {
+            let published = app.manage(AppState {
                 install_proof,
                 paths,
                 database,
@@ -19289,11 +19639,38 @@ pub fn run() {
                 safe_mode_cli: cli_safe_mode,
                 startup,
             });
+            if !published { return Err(std::io::Error::other("Application state was already published").into()); }
+                            Ok(())
+                        })();
+                        match initialized {
+                            Ok(()) => { continuation_bootstrap.mark_ready(); }
+                            Err(error) => {
+                                let error = error.to_string();
+                                continuation_bootstrap.fail(error.clone());
+                                let _ = append_diagnostics_trace_row_with_ack(
+                                    &failure_paths,
+                                    "startup_initialization_failed",
+                                    serde_json::json!({"error": error, "fatal": true}),
+                                    "error",
+                                    true,
+                                );
+                                // Partial startup can already own detached services. Preserve the
+                                // original setup-error exit instead of leaving them unowned.
+                                app.exit(1);
+                            }
+                        }
+                    });
+                    if let Err(error) = dispatched { worker_bootstrap.fail(error.to_string()); }
+                });
+            if let Err(error) = spawn { bootstrap.fail(error.to_string()); }
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            ui_preferences::desktop_ui_preferences_snapshot,
+            ui_preferences::desktop_ui_preferences_set,
+            desktop_bootstrap_status,
             diagnostics_info,
             database_runtime_status,
             database_checkpoint_passive,
@@ -19311,6 +19688,7 @@ pub fn run() {
             localization_home_item_outputs,
             library_get_many,
             library_thumbnail_data_url,
+            subscription_thumbnails::youtube_subscriptions_thumbnail_batch,
             item_artifacts_list_v1,
             item_export_mux_preview_mp4,
             item_qc_report_v1_load,
@@ -19357,6 +19735,7 @@ pub fn run() {
             youtube_auth_open_sign_in,
             config_youtube_auth_preflight,
             config_youtube_auth_set,
+            youtube_chrome_connector_export,
             config_instagram_auth_get,
             instagram_auth_open_sign_in,
             config_instagram_auth_preflight,
@@ -19374,7 +19753,20 @@ pub fn run() {
             library_get,
             library_list,
             library_query,
+            library_selection_snapshot,
+            library_query_rows::library_query_rows,
+            library_query_rows::library_collection_snapshot,
             library_file_delete,
+            library_subscription_removal_history,
+            playlist_exclusion_page,
+            playlist_exclusion_matching_ids,
+            playlist_exclude_selected,
+            playlist_restore_selected,
+            image_subscriptions_list,
+            image_subscriptions_upsert,
+            image_subscriptions_queue_one,
+            image_subscriptions_queue_due,
+            image_subscriptions_archive,
             library_operator_deleted_redownload,
             library_list_youtube_video_candidates,
             library_youtube_single_history,
@@ -19382,6 +19774,7 @@ pub fn run() {
             library_download_lineage_backfill_step,
             library_resync_local_fallback,
             localization_workspace_list,
+            localization_workspace_query::localization_workspace_query,
             youtube_subscription_groups_delete,
             youtube_subscription_groups_clear_memberships,
             youtube_subscription_groups_list,
@@ -19390,7 +19783,9 @@ pub fn run() {
             youtube_subscriptions_list,
             youtube_subscriptions_output_dir,
             youtube_subscriptions_preview_output_dir,
+            youtube_subscriptions_find_known_source,
             youtube_subscriptions_upsert,
+            youtube_subscriptions_subscribe,
             youtube_subscriptions_set_library,
             youtube_subscriptions_set_manual_status,
             youtube_subscriptions_delete,
@@ -19426,12 +19821,14 @@ pub fn run() {
             youtube_subscription_videos,
             instagram_subscriptions_list,
             instagram_subscriptions_upsert,
+            instagram_subscriptions_subscribe,
             instagram_subscriptions_delete,
             instagram_subscriptions_queue_one,
             instagram_subscriptions_queue_all_active,
             instagram_subscriptions_output_dir,
             tiktok_subscriptions_list,
             tiktok_subscriptions_upsert,
+            tiktok_subscriptions_subscribe,
             tiktok_subscriptions_delete,
             tiktok_subscriptions_queue_one,
             tiktok_subscriptions_queue_all_active,
@@ -19484,6 +19881,10 @@ pub fn run() {
             jobs_activity_page,
             jobs_list_for_item,
             jobs_search,
+            jobs_search_page,
+            jobs_groups_page,
+            jobs_group_members,
+            jobs_subscription_index_status,
             jobs_list_live,
             jobs_overview,
             jobs_track_activity,
@@ -19640,6 +20041,7 @@ pub fn run() {
             tools_ytdlp_status,
             tools_instagram_profile_provider_status,
             window_close,
+            window_restart,
             window_minimize,
             window_start_drag,
             window_start_resize_drag,
@@ -19660,10 +20062,26 @@ pub fn run() {
             agent_dump_complete,
             agent_ui_request_complete
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            if matches!(&event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+                voxvulgi_engine::jobs::request_job_runner_shutdown();
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if let Some(runner) = &state.runner {
+                        runner.stop();
+                    }
+                }
+                if let Some(bootstrap) = app_handle.try_state::<Arc<desktop_bootstrap::DesktopBootstrap>>() {
+                    bootstrap.cancel();
+                }
+            }
             if let tauri::RunEvent::Exit = event {
+                if let Some(store) = app_handle.try_state::<Arc<ui_preferences::Store>>() {
+                    if let Err(error) = store.close_and_drain(Duration::from_secs(30)) {
+                        eprintln!("UI preference shutdown incomplete: {error}");
+                    }
+                }
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     let mut guard = state.connection_reuse.lock().unwrap_or_else(|p| p.into_inner());
                     if let Some(owner) = guard.as_mut() {

@@ -13,6 +13,7 @@ const subscriptions = readFileSync(
 );
 const rebind = readFileSync(join(repoRoot, "product", "engine", "src", "root_rebind.rs"), "utf8");
 const bridge = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+const shellPaths = readFileSync(join(desktopRoot, "src-tauri", "src", "shell_paths.rs"), "utf8");
 
 test("historical MP4 compatibility matrix stays exhaustive while new outputs are MKV", async (t) => {
   await t.test("import and scan", () => {
@@ -22,9 +23,10 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
   });
 
   await t.test("open and reveal", () => {
-    assert.match(bridge, /fn shell_open_path[\s\S]{0,500}resolve_shell_alias/);
-    assert.match(bridge, /fn shell_reveal_path[\s\S]{0,500}resolve_shell_alias/);
-    assert.doesNotMatch(bridge, /shell_(?:open|reveal)_path[\s\S]{0,500}extension\(\)[\s\S]{0,120}mkv/);
+    assert.match(bridge, /async fn shell_open_path[\s\S]{0,250}shell_paths::ShellAction::Open/);
+    assert.match(bridge, /async fn shell_reveal_path[\s\S]{0,250}shell_paths::ShellAction::Reveal/);
+    assert.match(shellPaths, /fn dispatch[\s\S]{0,500}resolve_shell_alias/);
+    assert.doesNotMatch(shellPaths, /extension\(\)[\s\S]{0,120}mkv/);
   });
 
   await t.test("availability and item status", () => {

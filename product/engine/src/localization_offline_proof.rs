@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const JOB_TIMEOUT: Duration = Duration::from_secs(90 * 60);
+pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(90 * 60);
 const RUNNER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -76,12 +76,12 @@ pub struct OfflineLocalizationProofSummary {
     pub proof_summary_path: String,
 }
 
-struct OfflineEnvironmentGuard {
+pub(crate) struct OfflineEnvironmentGuard {
     previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
 }
 
 impl OfflineEnvironmentGuard {
-    fn apply() -> Self {
+    pub(crate) fn apply() -> Self {
         let values = [
             ("HF_HUB_OFFLINE", "1"),
             ("TRANSFORMERS_OFFLINE", "1"),
@@ -122,7 +122,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
@@ -136,7 +136,7 @@ fn sha256_file(path: &Path) -> Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn artifact(path: &Path, producer_job_id: &str) -> Result<OfflineLocalizationProofArtifact> {
+pub(crate) fn artifact(path: &Path, producer_job_id: &str) -> Result<OfflineLocalizationProofArtifact> {
     let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() || metadata.len() == 0 {
         return Err(EngineError::InstallFailed(format!(
@@ -152,7 +152,7 @@ fn artifact(path: &Path, producer_job_id: &str) -> Result<OfflineLocalizationPro
     })
 }
 
-fn publish_proof_artifact_atomic<F>(
+pub(crate) fn publish_proof_artifact_atomic<F>(
     source: &Path,
     final_path: &Path,
     proof_run_id: &str,
@@ -202,7 +202,7 @@ where
     Ok(final_artifact)
 }
 
-fn publish_proof_json_atomic(
+pub(crate) fn publish_proof_json_atomic(
     value: &serde_json::Value,
     final_path: &Path,
     proof_run_id: &str,
@@ -257,7 +257,7 @@ fn validate_proof_json(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_proof_export_zip(path: &Path) -> Result<()> {
+pub(crate) fn validate_proof_export_zip(path: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(File::open(path)?).map_err(|error| {
         EngineError::InstallFailed(format!("proof export ZIP is invalid: {error}"))
     })?;
@@ -298,7 +298,7 @@ fn validate_proof_export_zip(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_proof_mkv(paths: &AppPaths, path: &Path) -> Result<()> {
+pub(crate) fn validate_proof_mkv(paths: &AppPaths, path: &Path) -> Result<()> {
     let ffprobe = [
         paths.tools_dir().join("ffmpeg").join("ffprobe.exe"),
         paths
@@ -482,7 +482,7 @@ fn speaker_keys(paths: &AppPaths, track_id: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn wav_is_non_silent(path: &Path) -> Result<bool> {
+pub(crate) fn wav_is_non_silent(path: &Path) -> Result<bool> {
     let mut reader = WavReader::open(path).map_err(|error| {
         EngineError::InstallFailed(format!("failed to read {}: {error}", path.display()))
     })?;
@@ -542,7 +542,7 @@ fn newest_mkv(dir: &Path) -> Result<PathBuf> {
         .ok_or_else(|| EngineError::InstallFailed("muxed MKV output is missing".to_string()))
 }
 
-fn preflight(paths: &AppPaths) -> Result<String> {
+pub(crate) fn preflight(paths: &AppPaths) -> Result<String> {
     let ffmpeg = tools::ffmpeg_tools_status(paths);
     if !ffmpeg.installed || ffmpeg.ffmpeg_version.is_none() || ffmpeg.ffprobe_version.is_none() {
         return Err(EngineError::InstallFailed(

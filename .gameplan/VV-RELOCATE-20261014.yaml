@@ -1,0 +1,46 @@
+schema_version: handshake.gameplan.v1
+template_version: 1
+kind: gameplan
+instance_policy:
+  omit_empty_optional_fields: true
+  policy_lives_in_rule_refs_not_instance_fields: true
+  schema_ref: repo-governance/schemas/gameplan.schema.yaml
+rule_refs: []
+writing: 'no prose; terse fragments; determinism > grammar; verb object [op value]'
+precedence: 'on conflict CODEX, role profile, WP contract, WP-STATE, MT win; correct the step'
+scope: session
+assignment: VV-RELOCATE-20261014
+parent: null
+generation: 23
+expensive_actions: []
+steps:
+- {id: GP-001, role: any, at: before_round, do: verify HEAD == remote(branch); fetch first, check: {type: git, head_equals_remote: true}, source: 'preset:build-round', state: active}
+- {id: GP-002, role: any, at: before_round, do: verify tree clean, check: {type: git, clean: true}, source: 'preset:build-round', state: retired}
+- {id: GP-003, role: any, at: before_round, do: confirm heavy build|test processes on target disk == 0, check: {type: confirm}, source: 'preset:build-round', state: active}
+- {id: GP-004, role: any, at: before_round, do: verify free disk(CARGO_TARGET_DIR or repo) >= 50 GiB, check: {type: cmd, argv: [python, -c, 'import os,shutil,sys;g=shutil.disk_usage(os.environ.get(''CARGO_TARGET_DIR'') or ''.'').free/2**30;print(round(g,1),''GiB free'');sys.exit(0 if g>=float(''50'') else 1)'], expect_exit: 0, timeout_seconds: 15}, source: 'preset:build-round', state: active}
+- {id: GP-005, role: any, at: before_round, do: confirm deepest generated path < 260 chars or long paths enabled, check: {type: confirm}, source: 'preset:build-round', state: active}
+- {id: GP-006, role: any, at: before_round, do: confirm test entrypoint + config unchanged since last green round, check: {type: confirm}, source: 'preset:build-round', state: retired}
+- {id: GP-007, role: any, at: before_round, do: forbid timeout wrapper around test entrypoint, check: {type: confirm}, source: 'preset:build-round', state: active}
+- {id: GP-008, role: any, at: before_round, do: record candidate SHA = pushed HEAD; later pushes -> next round, check: {type: confirm}, source: 'preset:build-round', state: retired}
+- {id: GP-009, role: any, at: before_round, do: confirm env vars|config files read by changed code set for test run, check: {type: confirm}, source: 'preset:build-round', state: active}
+- {id: GP-010, role: any, at: on_resume, do: confirm reread state|notes|receipts|gameplan before new work, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-011, role: any, at: on_resume, do: confirm statuses recounted from source records; memory counts == 0, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-012, role: any, at: on_resume, do: confirm half-written records finished before new work, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-013, role: any, at: before_round, do: verify declared library relocation command exists, check: {type: file, path: product/desktop/src/lib/agentManual.json, contains: library.relocate}, source: 'risk: missing command catalog after partial edit anchor mismatch', state: active}
+- {id: GP-014, role: any, at: before_round, do: confirm candidate HEAD and changed input hashes recorded, check: {type: confirm}, source: 'WP-0336: uncommitted candidate identity before focused proof', state: active}
+- {id: GP-015, role: any, at: before_round, do: verify active gameplan matches relocation assignment, check: {type: file, path: .gameplan-active, contains: VV-RELOCATE-20261014.yaml}, source: 'infra: prior assignment hook exceeded20s before script creation', state: active}
+- {id: GP-016, role: any, at: before_round, do: verify relocation path types explicitly imported, check: {type: file, path: product/desktop/src-tauri/src/agent_control.rs, contains: 'use std::path::{Path, PathBuf};'}, source: 'review: new relocation helper path types require explicit import', state: active}
+- {id: GP-017, role: any, at: before_round, do: verify preserved engine green proof before resumed pipeline, check: {type: file, path: product/desktop/build_target/tool_artifacts/wp_runs/WP-0336/20261014/validation_initial.json, contains: '"exit_code": 0'}, source: 'preparation: source binding stopped after desktop import correction; engine remains green', state: active}
+- {id: GP-018, role: any, at: before_submit, do: verify no live app owns Current output before desktop publication, check: {type: cmd, argv: [python, .local/vv_current_output_guard.py], expect_exit: 0, timeout_seconds: 10}, source: 'risk: nonowned headless PID226836 executing Current artifact', state: active}
+- {id: GP-019, role: any, at: before_round, do: verify original desktop loader failure before resource-only test remedy, check: {type: file, path: product/desktop/build_target/tool_artifacts/wp_runs/WP-0336/20261014/desktop_bridge_test.log, contains: STATUS_ENTRYPOINT_NOT_FOUND}, source: desktop test failed before entrypoint0xC0000139; existing v6 manifest remedy, state: active}
+- {id: GP-020, role: any, at: before_round, do: verify absent native window before approved retained-process stop, check: {type: file, path: product/desktop/build_target/tool_artifacts/wp_runs/WP-0336/20261014/close_diagnosis_native.json, contains: '"windows": []'}, source: 'close blocked: proof WM_CLOSE already sent06Oct; retained PID has no native windows', state: active}
+- {id: GP-021, role: any, at: before_round, do: verify physical identity for short and long Windows proof-root aliases, check: {type: file, path: .local/vv_relocation_stop_approved.py, contains: samefile(side.parent)}, source: 'preparation: attested proof root uses ILJASM~1 alias; literal root equality refused', state: active}
+- {id: GP-022, role: any, at: before_round, do: verify packaged proof and transfer controllers parse before dispatch, check: {type: cmd, argv: [python, -c, 'import ast;from pathlib import Path;[ast.parse(Path(p).read_text(encoding=chr(117)+chr(116)+chr(102)+chr(45)+chr(56))) for p in [chr(46)+chr(108)+chr(111)+chr(99)+chr(97)+chr(108)+chr(47)+chr(118)+chr(118)+chr(95)+chr(114)+chr(101)+chr(108)+chr(111)+chr(99)+chr(97)+chr(116)+chr(105)+chr(111)+chr(110)+chr(95)+chr(112)+chr(97)+chr(99)+chr(107)+chr(97)+chr(103)+chr(101)+chr(100)+chr(95)+chr(112)+chr(114)+chr(111)+chr(111)+chr(102)+chr(46)+chr(112)+chr(121)]]'], expect_exit: 0, timeout_seconds: 10}, source: 'controller failed before app launch: extended path string escaped closing quote', state: retired}
+- {id: GP-023, role: any, at: before_round, do: verify packaged proof and transfer controllers parse before dispatch, check: {type: cmd, argv: [python, .local/vv_relocation_ast_check.py], expect_exit: 0, timeout_seconds: 10}, source: 'controller failed before app launch: malformed path string; readable owning syntax check', state: active}
+- {id: GP-024, role: any, at: before_round, do: forbid null source URI in isolated relocation fixture, check: {type: file, path: .local/vv_relocation_packaged_proof.py, not_contains: 'local'',NULL'}, source: 'fixture INSERT refused before command: library_item.source_uri is NOT NULL', state: active}
+- {id: GP-025, role: any, at: before_round, do: verify semantic manual readiness before visual capture, check: {type: file, path: .local/vv_relocation_manual_proof.py, contains: manual did not finish loading}, source: 'visual capture inspected: loading placeholder; manual readiness required before screenshot', state: active}
+- {id: GP-026, role: any, at: before_round, do: require nullable audit fields handled before filtering, check: {type: confirm}, source: inspection helper nullable product_action_id refused lower, state: active}
+- {id: GP-027, role: any, at: before_round, do: require UTF8 explicit for runtime JSON inspection, check: {type: confirm}, source: inspection failed cp1252 decoding; runtime dumps UTF8, state: active}
+- {id: GP-028, role: any, at: before_round, do: require failed admission canonical unchanged and zero waiting writers before retry, check: {type: confirm}, source: relocation writer timeout; inspected canonical old path and zero waiting writers, state: active}
+- {id: GP-029, role: any, at: before_round, do: require preserved failed metadata proof before distinct-source download, check: {type: file, path: product/desktop/build_target/tool_artifacts/wp_runs/WP-0336/20261014/failed_fresh_probe.json, contains: eng}, source: NASA source en-US rejected despite embedded eng audio; retain failed source proof, state: active}
+- {id: GP-030, role: any, at: before_round, do: require physical identity for mapped-drive and UNC download roots, check: {type: file, path: .local/vv_nas_fresh_verify.py, contains: p.parent.parent.samefile(dest)}, source: lexical containment refused mapped Z and UNC aliases; samefile proved equal, state: active}

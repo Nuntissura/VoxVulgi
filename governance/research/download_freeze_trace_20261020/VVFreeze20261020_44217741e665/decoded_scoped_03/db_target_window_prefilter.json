@@ -1,0 +1,1683 @@
+{
+  "status": "PREFILTER_NOT_FINAL_ATTRIBUTION",
+  "canonical_operation": 4520540,
+  "name_rows": [
+    {
+      "at_utc": "2026-10-20T18:19:24.2919746Z",
+      "relative_ms": 229654.5305,
+      "event_qpc": "28878782983798",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 10,
+      "fields": {
+        "FileKey": "18446631405307371904",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.2931908Z",
+      "relative_ms": 229655.7467,
+      "event_qpc": "28878782995960",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 28,
+      "fields": {
+        "FileKey": "18446631407556084096",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.4623302Z",
+      "relative_ms": 229824.8861,
+      "event_qpc": "28878784687354",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631406679069056",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.4623670Z",
+      "relative_ms": 229824.9229,
+      "event_qpc": "28878784687722",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631408391997776",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.4623692Z",
+      "relative_ms": 229824.9251,
+      "event_qpc": "28878784687744",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631409442449424",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.5950185Z",
+      "relative_ms": 229957.5744,
+      "event_qpc": "28878786014237",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 24,
+      "fields": {
+        "FileKey": "18446631410228586256",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.5950863Z",
+      "relative_ms": 229957.6422,
+      "event_qpc": "28878786014915",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 24,
+      "fields": {
+        "FileKey": "18446631410372986464",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.5951731Z",
+      "relative_ms": 229957.729,
+      "event_qpc": "28878786015783",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 24,
+      "fields": {
+        "FileKey": "18446631410372586064",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.8692964Z",
+      "relative_ms": 230231.8523,
+      "event_qpc": "28878788757016",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 1,
+      "fields": {
+        "FileKey": "18446631409889159696",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:24.8693160Z",
+      "relative_ms": 230231.8719,
+      "event_qpc": "28878788757212",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 1,
+      "fields": {
+        "FileKey": "18446631407685741152",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.1253864Z",
+      "relative_ms": 230487.9423,
+      "event_qpc": "28878791317916",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 20,
+      "fields": {
+        "FileKey": "18446631409982407040",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.3919959Z",
+      "relative_ms": 230754.5518,
+      "event_qpc": "28878793984011",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 8,
+      "fields": {
+        "FileKey": "18446631406055821696",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.3921530Z",
+      "relative_ms": 230754.7089,
+      "event_qpc": "28878793985582",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 8,
+      "fields": {
+        "FileKey": "18446631410402345344",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.3921807Z",
+      "relative_ms": 230754.7366,
+      "event_qpc": "28878793985859",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 8,
+      "fields": {
+        "FileKey": "18446631406854791552",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5546658Z",
+      "relative_ms": 230917.2217,
+      "event_qpc": "28878795610710",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631410858131840",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5546892Z",
+      "relative_ms": 230917.2451,
+      "event_qpc": "28878795610944",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631406881976704",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5549063Z",
+      "relative_ms": 230917.4622,
+      "event_qpc": "28878795613115",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631407581334032",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5550424Z",
+      "relative_ms": 230917.5983,
+      "event_qpc": "28878795614476",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631405897052544",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\Temp\\.tmpiL3k22\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5550558Z",
+      "relative_ms": 230917.6117,
+      "event_qpc": "28878795614610",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631405955461504",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\Temp\\.tmpEmniyQ\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5550568Z",
+      "relative_ms": 230917.6127,
+      "event_qpc": "28878795614620",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631407675781504",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\Temp\\.tmpEmniyQ\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5550866Z",
+      "relative_ms": 230917.6425,
+      "event_qpc": "28878795614918",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631414737985920",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\Temp\\.tmp6K0n8W\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:25.5551160Z",
+      "relative_ms": 230917.6719,
+      "event_qpc": "28878795615212",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 25,
+      "fields": {
+        "FileKey": "18446631408872261648",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\Temp\\.tmpmf1opQ\\app_state\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.2654825Z",
+      "relative_ms": 231628.0384,
+      "event_qpc": "28878802718877",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631412052353408",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.2655510Z",
+      "relative_ms": 231628.1069,
+      "event_qpc": "28878802719562",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631412183380352",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.2655723Z",
+      "relative_ms": 231628.1282,
+      "event_qpc": "28878802719775",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631419765879168",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.2656084Z",
+      "relative_ms": 231628.1643,
+      "event_qpc": "28878802720136",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 18,
+      "fields": {
+        "FileKey": "18446631406401030736",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.4252053Z",
+      "relative_ms": 231787.7612,
+      "event_qpc": "28878804316105",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 2,
+      "fields": {
+        "FileKey": "18446631409113127360",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:26.4252071Z",
+      "relative_ms": 231787.763,
+      "event_qpc": "28878804316123",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 2,
+      "fields": {
+        "FileKey": "18446631416533467520",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3460097Z",
+      "relative_ms": 232708.5656,
+      "event_qpc": "28878813524149",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 10,
+      "fields": {
+        "FileKey": "18446603920415157584",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite::$ATTRIBUTE_LIST"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3467448Z",
+      "relative_ms": 232709.3007,
+      "event_qpc": "28878813531500",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 10,
+      "fields": {
+        "FileKey": "18446631413543782928",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3480452Z",
+      "relative_ms": 232710.6011,
+      "event_qpc": "28878813544504",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 10,
+      "fields": {
+        "FileKey": "18446631412715588112",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3480460Z",
+      "relative_ms": 232710.6019,
+      "event_qpc": "28878813544512",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 10,
+      "fields": {
+        "FileKey": "18446631405322690944",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3496509Z",
+      "relative_ms": 232712.2068,
+      "event_qpc": "28878813560561",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 2,
+      "fields": {
+        "FileKey": "18446603920364694848",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\config\\queue_identity_backups\\youtube-queue-compact-8d0a1532-a592-4a4c-a0fd-12bc4de747e7\\app.sqlite::$ATTRIBUTE_LIST"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.3496522Z",
+      "relative_ms": 232712.2081,
+      "event_qpc": "28878813560574",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 2,
+      "fields": {
+        "FileKey": "18446603919742613024",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\config\\root_rebind_backups\\root-rebind-163d2da1-968d-47e3-a695-baa42fd94240\\app.sqlite::$ATTRIBUTE_LIST"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.6956920Z",
+      "relative_ms": 233058.2479,
+      "event_qpc": "28878817020972",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 29,
+      "fields": {
+        "FileKey": "18446603918740602896",
+        "FileName": "\\Device\\HarddiskVolumeShadowCopy20\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\config\\queue_identity_backups\\youtube-queue-compact-8d0a1532-a592-4a4c-a0fd-12bc4de747e7\\app.sqlite::$ATTRIBUTE_LIST"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:19:27.6962897Z",
+      "relative_ms": 233058.8456,
+      "event_qpc": "28878817026949",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/FileRundown",
+      "id": 65535,
+      "version": 2,
+      "opcode": 36,
+      "pid": -1,
+      "tid": -1,
+      "cpu": 29,
+      "fields": {
+        "FileKey": "18446603921501592816",
+        "FileName": "\\Device\\HarddiskVolumeShadowCopy21\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\config\\queue_identity_backups\\youtube-queue-compact-8d0a1532-a592-4a4c-a0fd-12bc4de747e7\\app.sqlite::$ATTRIBUTE_LIST"
+      }
+    }
+  ],
+  "fileio_window": [
+    {
+      "at_utc": "2026-10-20T18:16:54.9552766Z",
+      "relative_ms": 80317.8325,
+      "event_qpc": "28877289616818",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 28,
+      "fields": {
+        "Offset": "0",
+        "IrpPtr": "18446603921025319160",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 32,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:54.9553565Z",
+      "relative_ms": 80317.9124,
+      "event_qpc": "28877289617617",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Flush",
+      "id": 65535,
+      "version": 3,
+      "opcode": 73,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 28,
+      "fields": {
+        "IrpPtr": "18446603921025319160",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:54.9554676Z",
+      "relative_ms": 80318.0235,
+      "event_qpc": "28877289618728",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 28,
+      "fields": {
+        "Offset": "0",
+        "IrpPtr": "18446603920288524760",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:54.9827074Z",
+      "relative_ms": 80345.2633,
+      "event_qpc": "28877289891126",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 507372,
+      "cpu": 2,
+      "fields": {
+        "Offset": "127315968",
+        "IrpPtr": "18446603918803925384",
+        "FileObject": "18446603921408583024",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3431726Z",
+      "relative_ms": 80705.7285,
+      "event_qpc": "28877293495778",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "2097152",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3440777Z",
+      "relative_ms": 80706.6336,
+      "event_qpc": "28877293504829",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "3145728",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3449462Z",
+      "relative_ms": 80707.5021,
+      "event_qpc": "28877293513514",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "4194304",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3457416Z",
+      "relative_ms": 80708.2975,
+      "event_qpc": "28877293521468",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "5242880",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3465106Z",
+      "relative_ms": 80709.0665,
+      "event_qpc": "28877293529158",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "6291456",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3473535Z",
+      "relative_ms": 80709.9094,
+      "event_qpc": "28877293537587",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 6,
+      "fields": {
+        "Offset": "7340032",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3792150Z",
+      "relative_ms": 80741.7709,
+      "event_qpc": "28877293856202",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "46137344",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3802467Z",
+      "relative_ms": 80742.8026,
+      "event_qpc": "28877293866519",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "47185920",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3810700Z",
+      "relative_ms": 80743.6259,
+      "event_qpc": "28877293874752",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "48234496",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3818929Z",
+      "relative_ms": 80744.4488,
+      "event_qpc": "28877293882981",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "49283072",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3826617Z",
+      "relative_ms": 80745.2176,
+      "event_qpc": "28877293890669",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "50331648",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3834518Z",
+      "relative_ms": 80746.0077,
+      "event_qpc": "28877293898570",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "51380224",
+        "IrpPtr": "18446603923618957704",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:55.3842218Z",
+      "relative_ms": 80746.7777,
+      "event_qpc": "28877293906270",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 458688,
+      "cpu": 28,
+      "fields": {
+        "Offset": "52428800",
+        "IrpPtr": "18446603919939492232",
+        "FileObject": "18446603921236500160",
+        "FileKey": "18446631407873624592",
+        "IoSize": 1048576,
+        "FileName": "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\wt-gov-kernel\\.GOV\\task_packets\\WP-1-AI-UX-Rewrite"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1905894Z",
+      "relative_ms": 81553.1453,
+      "event_qpc": "28877301969946",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "0",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1906444Z",
+      "relative_ms": 81553.2003,
+      "event_qpc": "28877301970496",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "139264",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1906756Z",
+      "relative_ms": 81553.2315,
+      "event_qpc": "28877301970808",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "1747427328",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1907052Z",
+      "relative_ms": 81553.2611,
+      "event_qpc": "28877301971104",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "249348096",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1907390Z",
+      "relative_ms": 81553.2949,
+      "event_qpc": "28877301971442",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "135168",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1907686Z",
+      "relative_ms": 81553.3245,
+      "event_qpc": "28877301971738",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "1060212736",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.1908415Z",
+      "relative_ms": 81553.3974,
+      "event_qpc": "28877301972467",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 418768,
+      "cpu": 16,
+      "fields": {
+        "Offset": "2133934080",
+        "IrpPtr": "18446603919612629240",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.5940906Z",
+      "relative_ms": 81956.6465,
+      "event_qpc": "28877306004958",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 23488,
+      "cpu": 4,
+      "fields": {
+        "Offset": "307449856",
+        "IrpPtr": "18446603918214291704",
+        "FileObject": "18446603919634585472",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.5941499Z",
+      "relative_ms": 81956.7058,
+      "event_qpc": "28877306005551",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 23488,
+      "cpu": 4,
+      "fields": {
+        "Offset": "142733312",
+        "IrpPtr": "18446603918214291704",
+        "FileObject": "18446603919634585472",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.5941599Z",
+      "relative_ms": 81956.7158,
+      "event_qpc": "28877306005651",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 496024,
+      "cpu": 29,
+      "fields": {
+        "Offset": "157511680",
+        "IrpPtr": "18446603922737170904",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.5942188Z",
+      "relative_ms": 81956.7747,
+      "event_qpc": "28877306006240",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 496024,
+      "cpu": 29,
+      "fields": {
+        "Offset": "1040986112",
+        "IrpPtr": "18446603918214291704",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.7911685Z",
+      "relative_ms": 82153.7244,
+      "event_qpc": "28877307975737",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 345912,
+      "cpu": 11,
+      "fields": {
+        "Offset": "139689984",
+        "IrpPtr": "18446603918214291704",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4521330Z",
+      "relative_ms": 82814.6889,
+      "event_qpc": "28877314585382",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "Offset": "32",
+        "IrpPtr": "18446603922737156408",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 24,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4521713Z",
+      "relative_ms": 82814.7272,
+      "event_qpc": "28877314585765",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "Offset": "56",
+        "IrpPtr": "18446603922737156408",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4521954Z",
+      "relative_ms": 82814.7513,
+      "event_qpc": "28877314586006",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "Offset": "4152",
+        "IrpPtr": "18446603922737156408",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 24,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4522102Z",
+      "relative_ms": 82814.7661,
+      "event_qpc": "28877314586154",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "Offset": "4176",
+        "IrpPtr": "18446603922737156408",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4522501Z",
+      "relative_ms": 82814.806,
+      "event_qpc": "28877314586553",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Flush",
+      "id": 65535,
+      "version": 3,
+      "opcode": 73,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "IrpPtr": "18446603922737156408",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4523252Z",
+      "relative_ms": 82814.8811,
+      "event_qpc": "28877314587304",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 16,
+      "fields": {
+        "Offset": "0",
+        "IrpPtr": "18446603920931617160",
+        "FileObject": "18446603919791716032",
+        "FileKey": "18446631412715588112",
+        "IoSize": 12288,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8553252Z",
+      "relative_ms": 83217.8811,
+      "event_qpc": "28877318617304",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "0",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8554006Z",
+      "relative_ms": 83217.9565,
+      "event_qpc": "28877318618058",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "139264",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8554258Z",
+      "relative_ms": 83217.9817,
+      "event_qpc": "28877318618310",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "307449856",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8554506Z",
+      "relative_ms": 83218.0065,
+      "event_qpc": "28877318618558",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "142733312",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8554759Z",
+      "relative_ms": 83218.0318,
+      "event_qpc": "28877318618811",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "135168",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8554993Z",
+      "relative_ms": 83218.0552,
+      "event_qpc": "28877318619045",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "1185570816",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8555295Z",
+      "relative_ms": 83218.0854,
+      "event_qpc": "28877318619347",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "56",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603921536472496",
+        "FileKey": "18446631412715588112",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8555598Z",
+      "relative_ms": 83218.1157,
+      "event_qpc": "28877318619650",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "276377600",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8555927Z",
+      "relative_ms": 83218.1486,
+      "event_qpc": "28877318619979",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Read",
+      "id": 65535,
+      "version": 3,
+      "opcode": 67,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 2,
+      "fields": {
+        "Offset": "143638528",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603922950304784",
+        "FileKey": "18446631413543782928",
+        "IoSize": 4096,
+        "FileName": ""
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8746063Z",
+      "relative_ms": 83237.1622,
+      "event_qpc": "28877318810115",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Write",
+      "id": 65535,
+      "version": 3,
+      "opcode": 68,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 28,
+      "fields": {
+        "Offset": "114688",
+        "IrpPtr": "18446603920661790968",
+        "FileObject": "18446603917336748576",
+        "FileKey": "18446603917340196080",
+        "IoSize": 8192,
+        "FileName": ""
+      }
+    }
+  ],
+  "disk_flush_window": [
+    {
+      "at_utc": "2026-10-20T18:16:56.2081004Z",
+      "relative_ms": 81570.6563,
+      "event_qpc": "28877302145056",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushBuffers",
+      "id": 65535,
+      "version": 3,
+      "opcode": 14,
+      "pid": -1,
+      "tid": 17733230,
+      "cpu": 16,
+      "fields": {
+        "DiskNumber": 1,
+        "Irp": "18446603917860977312",
+        "ElapsedTimeMSec": 1773.323
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:56.8418114Z",
+      "relative_ms": 82204.3673,
+      "event_qpc": "28877308482166",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushBuffers",
+      "id": 65535,
+      "version": 3,
+      "opcode": 14,
+      "pid": -1,
+      "tid": 6336676,
+      "cpu": 8,
+      "fields": {
+        "DiskNumber": 1,
+        "Irp": "18446603917374089952",
+        "ElapsedTimeMSec": 633.6676
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.0670560Z",
+      "relative_ms": 82429.6119,
+      "event_qpc": "28877310734612",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushInit",
+      "id": 65535,
+      "version": 3,
+      "opcode": 15,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 1,
+      "fields": {
+        "Irp": "18446603921307499008"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.0692771Z",
+      "relative_ms": 82431.833,
+      "event_qpc": "28877310756823",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushInit",
+      "id": 65535,
+      "version": 3,
+      "opcode": 15,
+      "pid": 4,
+      "tid": 19460,
+      "cpu": 17,
+      "fields": {
+        "Irp": "18446603918245259776"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.4520063Z",
+      "relative_ms": 82814.5622,
+      "event_qpc": "28877314584115",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushBuffers",
+      "id": 65535,
+      "version": 3,
+      "opcode": 14,
+      "pid": -1,
+      "tid": 3849497,
+      "cpu": 16,
+      "fields": {
+        "DiskNumber": 1,
+        "Irp": "18446603921307499008",
+        "ElapsedTimeMSec": 384.9497
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8532132Z",
+      "relative_ms": 83215.7691,
+      "event_qpc": "28877318596184",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushBuffers",
+      "id": 65535,
+      "version": 3,
+      "opcode": 14,
+      "pid": -1,
+      "tid": 1203329,
+      "cpu": 2,
+      "fields": {
+        "DiskNumber": 1,
+        "Irp": "18446603920307198112",
+        "ElapsedTimeMSec": 120.3329
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:16:57.8750391Z",
+      "relative_ms": 83237.595,
+      "event_qpc": "28877318814443",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushInit",
+      "id": 65535,
+      "version": 3,
+      "opcode": 15,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 28,
+      "fields": {
+        "Irp": "18446603921821510304"
+      }
+    }
+  ]
+}

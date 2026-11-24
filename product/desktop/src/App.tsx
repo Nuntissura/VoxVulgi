@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   type ReactNode,
+  type PointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -14,6 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import html2canvas from "html2canvas";
 import "./App.css";
+import { LocalizationWorkspaceList } from "./components/LocalizationWorkspaceList";
 import { usePhase2Transfer, type Phase2TransferStatus } from "./lib/usePhase2Transfer";
 import { restorePhase2Install, type Phase2RestoreLatest } from "./lib/phase2InstallRestore";
 import { useDesktopActivity, usePageActivity, usePollingLoop } from "./lib/activity";
@@ -34,9 +36,12 @@ import {
 } from "./lib/diarizationSpeakerCount";
 import { openPathBestEffort, revealPath } from "./lib/pathOpener";
 import { joinPath } from "./lib/pathUtils";
+import { canStartWindowChromeDrag } from "./lib/windowChromeDrag";
+import { useHeaderChromeBounds } from "./lib/useHeaderChromeBounds";
 import { jobTrackLabel } from "./lib/archiverRuntime";
 import { featureRootStatus, useSharedDownloadDirStatus } from "./lib/sharedDownloadDir";
 import {
+  uiPreferencesMemorySnapshot,
   safeLocalStorageGet,
   safeLocalStorageSet,
   safeSessionStorageGet,
@@ -98,15 +103,9 @@ function installConsoleBuffer() {
 
 function buildVisualDebuggerDump(): Record<string, unknown> {
   const ls: Record<string, string> = {};
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith("voxvulgi.")) continue;
-      const raw = window.localStorage.getItem(key) ?? "";
-      ls[key] = raw.length > 4096 ? raw.slice(0, 4096) + "...[truncated]" : raw;
-    }
-  } catch {
-    // ignore
+  const preferenceSnapshot = uiPreferencesMemorySnapshot();
+  for (const [key, raw] of Object.entries(preferenceSnapshot.values)) {
+    ls[key] = raw.length > 4096 ? raw.slice(0, 4096) + "...[truncated]" : raw;
   }
   const mountedSectionIds: string[] = [];
   try {
@@ -123,6 +122,7 @@ function buildVisualDebuggerDump(): Record<string, unknown> {
     viewport: { width: window.innerWidth, height: window.innerHeight, device_pixel_ratio: window.devicePixelRatio, visual_viewport_scale: window.visualViewport?.scale ?? null },
     content_scroll_top: contentEl ? contentEl.scrollTop : null,
     localstorage_voxvulgi: ls,
+    ui_preferences: { hydrated: preferenceSnapshot.hydrated, revision: preferenceSnapshot.revision, pending_count: preferenceSnapshot.pending_count, last_write_error: preferenceSnapshot.last_write_error, hydration_started_ms: preferenceSnapshot.hydration_started_ms, hydration_finished_ms: preferenceSnapshot.hydration_finished_ms },
     mounted_section_ids: mountedSectionIds,
     console_buffer: consoleBuffer.slice(),
   };
@@ -517,7 +517,7 @@ const LOCALIZATION_HOME_HELP = {
     concepts: { "Working preview": "An intermediate file used to check the result before export.", "Deliverable": "A finished subtitle, audio, or combined MKV file intended for use outside the workspace." },
   },
   recent: {
-    what: "List recently used localization items with their current stage and next action.",
+    what: "List all localization workspace items with their current stage and next action.",
     when: "When the item you need is not selected as the current item.",
     steps: ["Find the item", "Check its status", "Open it directly into the editor, outputs, or advanced tools"],
   },
@@ -820,6 +820,7 @@ function inferViewportShellMode(): ShellWindowMode {
 
 function localizationHomeStateLabel(status: RecentLocalizationItemStatus | null | undefined): string {
   if (!status) return "Loading";
+  if (status.summary === "Status unavailable") return "Status unavailable";
   if (status.running) return "Running";
   if (status.state === "export_ready") return "Export ready";
   if (status.state === "preview_ready" || status.preview_video_path) return "Preview ready";
@@ -1050,8 +1051,14 @@ function LocalizationStudioHome({
   const [voiceSetupDeferred, setVoiceSetupDeferred] = useState(
     () => safeSessionStorageGet(VOICE_SETUP_LATER_SESSION_KEY) === "1",
   );
+  const [workspaceListRevision, setWorkspaceListRevision] = useState(0);
+  const [workspaceDrawerOpen, setWorkspaceDrawerOpen] = useState(false);
+  const [selectedWorkspaceRecord, setSelectedWorkspaceRecord] = useState<HomeLibraryItem | null>(null);
   const [recentItems, setRecentItems] = useState<HomeLibraryItem[]>([]);
   const [recentItemsBusy, setRecentItemsBusy] = useState(false);
+  const workspaceMembershipKey = recentItems.map((item) => item.id).join("|");
+  useEffect(() => { setWorkspaceListRevision((value) => value + 1); }, [workspaceMembershipKey]);
+
   const [recentItemStatuses, setRecentItemStatuses] = useState<
     Record<string, RecentLocalizationItemStatus>
   >({});
@@ -1360,27 +1367,33 @@ function LocalizationStudioHome({
     }
   }, []);
 
-  const refreshRecentItemStatuses = useCallback(async (items: HomeLibraryItem[]) => {
+  const refreshRecentItemStatuses = useCallback(async (items: Pick<HomeLibraryItem, "id">[]) => {
     if (items.length === 0) return;
     let outputsById = new Map<string, HomeItemOutputs>();
     try {
-      const outputs = await invoke<HomeItemOutputs[]>("localization_home_item_outputs", {
-        itemIds: items.map((item) => item.id),
-      });
+      const outputs: HomeItemOutputs[] = [];
+      for (let offset = 0; offset < items.length; offset += 40) {
+        outputs.push(...await invoke<HomeItemOutputs[]>("localization_home_item_outputs", {
+          itemIds: items.slice(offset, offset + 40).map((item) => item.id),
+        }));
+      }
       outputsById = new Map(
         (outputs ?? [])
           .filter((output) => Boolean(output.item_id))
           .map((output) => [String(output.item_id), output]),
       );
-      if (outputsById.size > 0) {
-        setRecentItemOutputsById((prev) => ({
-          ...prev,
-          ...Object.fromEntries(outputsById),
-        }));
-      }
     } catch {
       outputsById = new Map();
     }
+    setRecentItemOutputsById((previous) => {
+      const next = { ...previous };
+      for (const item of items) {
+        const output = outputsById.get(item.id);
+        if (output) next[item.id] = output;
+        else delete next[item.id];
+      }
+      return next;
+    });
     const pairs = items.map((item) => {
       const outputs = outputsById.get(item.id) ?? null;
       if (!outputs) {
@@ -1421,6 +1434,18 @@ function LocalizationStudioHome({
   }, []);
 
   useEffect(() => {
+    if (!currentEditorItemId || recentItems.some((item) => item.id === currentEditorItemId)) return;
+    let canceled = false;
+    void invoke<HomeLibraryItem>("library_get", { itemId: currentEditorItemId }).then((item) => {
+      if (!canceled) {
+        setSelectedWorkspaceRecord(item);
+        void refreshRecentItemStatuses([item]);
+      }
+    }).catch(() => undefined);
+    return () => { canceled = true; };
+  }, [currentEditorItemId, workspaceMembershipKey, refreshRecentItemStatuses]);
+
+  useEffect(() => {
     if (!pageVisible) return;
     void refreshRecentItems().then((items) => {
       void refreshRecentItemStatuses(items);
@@ -1451,7 +1476,7 @@ function LocalizationStudioHome({
       // have changed (currently running) — keeps per-tick IPC bounded under heavy host load.
       const targets = pendingImport
         ? items
-        : items.filter((item) => recentItemStatuses[item.id]?.running);
+        : Object.entries(recentItemStatuses).filter(([, status]) => status.running).map(([id]) => ({ id }));
       if (targets.length === 0) return;
       await refreshRecentItemStatuses(targets);
     },
@@ -1771,15 +1796,14 @@ function LocalizationStudioHome({
 
   const currentEditorStatus = currentEditorItemId ? recentItemStatuses[currentEditorItemId] ?? null : null;
   const currentEditorItem = currentEditorItemId
-    ? recentItems.find((item) => item.id === currentEditorItemId) ?? null
+    ? recentItems.find((item) => item.id === currentEditorItemId) ?? (selectedWorkspaceRecord?.id === currentEditorItemId ? selectedWorkspaceRecord : null)
     : null;
   const prioritizedRecentItems = useMemo(
     () => [...recentItems].sort((a, b) => (b.created_at_ms ?? 0) - (a.created_at_ms ?? 0)),
     [recentItems],
   );
-  const recentHomeItems = useMemo(() => prioritizedRecentItems.slice(0, 6), [prioritizedRecentItems]);
   const selectedWorkbenchItem = selectedWorkbenchItemId
-    ? prioritizedRecentItems.find((item) => item.id === selectedWorkbenchItemId) ?? null
+    ? prioritizedRecentItems.find((item) => item.id === selectedWorkbenchItemId) ?? (selectedWorkspaceRecord?.id === selectedWorkbenchItemId ? selectedWorkspaceRecord : null)
     : null;
   const currentHomeItem = workbenchCleared
     ? null
@@ -1832,12 +1856,6 @@ function LocalizationStudioHome({
       : currentHomeStatus?.preview_video_path
         ? 100
         : 0;
-  const successfulHomeItems = prioritizedRecentItems
-    .filter((item) => {
-      const status = recentItemStatuses[item.id];
-      return Boolean(status?.preview_video_path || status?.state === "export_ready");
-    })
-    .slice(0, 8);
   const activePipelinePreset = pipelinePresetCatalog?.presets.find(
     (preset) => preset.id === activePipelinePresetId,
   ) ?? null;
@@ -2564,12 +2582,12 @@ function LocalizationStudioHome({
         </section>
 
         {!compact ? (
-          <section className="loc-setup-history" aria-label="Successful localization jobs">
+          <section className="loc-setup-history" aria-label="Localization workspace outputs">
             <div className="loc-setup-history-header">
               <div>
-                <div className="loc-home-eyebrow">Successful jobs</div>
+                <div className="loc-home-eyebrow">Workspace outputs</div>
                 <h2>
-                  Latest usable outputs
+                  Localization files and outputs
                   <LocalizationHelpButton helpId="loc-home-outputs" content={LOCALIZATION_HOME_HELP.outputs} />
                 </h2>
               </div>
@@ -2577,6 +2595,7 @@ function LocalizationStudioHome({
                 type="button"
                 disabled={uiBusy || recentItemsBusy}
                 onClick={() => {
+                  setWorkspaceListRevision((value) => value + 1);
                   void refreshRecentItems().then((items) => refreshRecentItemStatuses(items));
                 }}
               >
@@ -2584,9 +2603,9 @@ function LocalizationStudioHome({
               </button>
             </div>
 
-            {successfulHomeItems.length ? (
-              <div className="loc-setup-job-list">
-                {successfulHomeItems.map((item) => {
+            <LocalizationWorkspaceList<HomeLibraryItem>
+              visible={pageVisible} revision={workspaceListRevision} label="All localization files and outputs"
+              estimateSize={124} onVisibleItems={refreshRecentItemStatuses} renderItem={(item) => {
                   const status = recentItemStatuses[item.id];
                   const outputs = recentItemOutputsById[item.id] ?? null;
                   const exportDir = localizationExportDirForItem(localizationRootDir, item);
@@ -2600,9 +2619,9 @@ function LocalizationStudioHome({
                         <div className="loc-setup-title">{item.title || "Untitled media"}</div>
                         <div className="loc-setup-path">{workFolder || item.media_path}</div>
                         <div className="loc-setup-job-meta">
-                          <span>Subtitles: English</span>
-                          <span>Dub: English</span>
-                          <span>{localizationHomeStateLabel(status)}</span>
+                          <span>{outputs ? subtitlePath ? "Subtitles available" : "No subtitle output" : "Subtitle availability not checked"}</span>
+                          <span>{outputs ? dubPath ? "Dub available" : "No dub output" : "Dub availability not checked"}</span>
+                          <span>{status ? localizationHomeStateLabel(status) : "Checking output availability…"}</span>
                         </div>
                       </div>
                       <div className="loc-setup-job-actions">
@@ -2637,21 +2656,13 @@ function LocalizationStudioHome({
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            ) : (
-              <div className="loc-setup-empty">
-                {recentItemsBusy
-                  ? "Loading successful localization jobs..."
-                  : "No successful localization outputs yet. Finished preview jobs will appear here with file and folder actions."}
-              </div>
-            )}
+              }} />
 
-            {recentHomeItems.length ? (
-              <details className="loc-setup-recent-drawer">
-                <summary>Load another recent workbench item</summary>
-                <div className="loc-setup-recent-list">
-                  {recentHomeItems.map((item) => {
+            <details className="loc-setup-recent-drawer" onToggle={(event) => setWorkspaceDrawerOpen(event.currentTarget.open)}>
+              <summary>Load another workbench item</summary>
+              <LocalizationWorkspaceList<HomeLibraryItem>
+                visible={pageVisible && workspaceDrawerOpen} revision={workspaceListRevision} label="All workbench items"
+                estimateSize={48} onVisibleItems={refreshRecentItemStatuses} renderItem={(item) => {
                     const status = recentItemStatuses[item.id];
                     return (
                       <div className="loc-setup-recent-row" key={item.id}>
@@ -2659,6 +2670,7 @@ function LocalizationStudioHome({
                           type="button"
                           onClick={() => {
                             setSelectedWorkbenchItemId(item.id);
+                            setSelectedWorkspaceRecord(item);
                             setWorkbenchCleared(false);
                             setNotice(null);
                             setError(null);
@@ -2681,10 +2693,8 @@ function LocalizationStudioHome({
                         </button>
                       </div>
                     );
-                  })}
-                </div>
-              </details>
-            ) : null}
+                }} />
+            </details>
           </section>
         ) : null}
       </div>
@@ -3227,7 +3237,7 @@ function LocalizationStudioHome({
               <div>
                 <div className="loc-home-eyebrow">Recent Work</div>
                 <h2 style={{ marginTop: 0, marginBottom: 6 }}>
-                  Recent localization items
+                  Localization workspace items
                   <LocalizationHelpButton helpId="loc-home-recent" content={LOCALIZATION_HOME_HELP.recent} />
                 </h2>
                 <div className="loc-home-support">
@@ -3240,16 +3250,17 @@ function LocalizationStudioHome({
                   type="button"
                   disabled={uiBusy || recentItemsBusy}
                   onClick={() => {
+                    setWorkspaceListRevision((value) => value + 1);
                     void refreshRecentItems();
                   }}
                 >
-                  Refresh recent items
+                  Refresh workspace items
                 </button>
               </div>
             </div>
-            {recentHomeItems.length ? (
-              <div className="loc-home-item-grid">
-                {recentHomeItems.map((item) => {
+            <LocalizationWorkspaceList<HomeLibraryItem>
+              visible={pageVisible} revision={workspaceListRevision} label="All localization workspace items"
+              estimateSize={240} onVisibleItems={refreshRecentItemStatuses} renderItem={(item) => {
                   const status = recentItemStatuses[item.id];
                   const isPending = pendingImportPath
                     ? normalizePathForMatch(item.media_path) ===
@@ -3351,15 +3362,7 @@ function LocalizationStudioHome({
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            ) : (
-              <div className="loc-home-empty">
-                {recentItemsBusy
-                  ? "Loading recent Localization items..."
-                  : "No recent localization items yet. Import a local file to start the main workflow."}
-              </div>
-            )}
+              }} />
           </div>
         </>
       )}
@@ -3368,6 +3371,7 @@ function LocalizationStudioHome({
 }
 
 function App() {
+  const headerRef = useHeaderChromeBounds();
   const initialPage = parseStoredPage(safeLocalStorageGet(ACTIVE_PAGE_KEY));
   const currentWindow = useMemo(() => getCurrentWindow(), []);
   const [page, setPage] = useState<AppPage>(initialPage);
@@ -3588,7 +3592,7 @@ function App() {
           }
         }
         if (target === "options" && typeof payload !== "string" && String(payload.section_id) === "options-manual") {
-          localStorage.setItem("voxvulgi.v1.options.active_module", "manual");
+          safeLocalStorageSet("voxvulgi.v1.options.active_module", "manual");
           window.dispatchEvent(new Event("voxvulgi-open-manual"));
         }
         switchPage(target);
@@ -3876,6 +3880,12 @@ function App() {
     },
   );
 
+  function onWindowChromePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element) || !canStartWindowChromeDrag(event.target, event.button, event.defaultPrevented)) return;
+    event.preventDefault();
+    void startWindowDrag();
+  }
+
   async function startWindowDrag() {
     try {
       await invoke("window_start_drag");
@@ -4131,6 +4141,7 @@ function App() {
           mode="media_library"
           visible={page === "media_library"}
           onOpenOptions={() => switchPage("options")}
+          onOpenLocalization={(itemId) => openLocalizationItem(itemId)}
         />
       ),
       jobs: <JobsPage visible={page === "jobs"} />,
@@ -4166,12 +4177,13 @@ function App() {
 
   return (
     <div className={`shell-host shell-host-${shellWindowMode}`}>
-      <div className={`app-shell app-shell-${shellWindowMode}`}>
-        <header className="topbar">
+      <div className={`app-shell app-shell-${shellWindowMode}`} onPointerDown={onWindowChromePointerDown}>
+        <header ref={headerRef} className="topbar" data-window-drag-region="true">
           <div className="topbar-main">
             <div className="topbar-leading">
               <div
                 className="brand"
+                data-testid="window-brand"
                 aria-label={
                   appInfo?.app_version
                     ? `VoxVulgi version ${appInfo.app_version}`
@@ -4183,8 +4195,6 @@ function App() {
                   <span className="brand-version">v{appInfo.app_version}</span>
                 ) : null}
               </div>
-            </div>
-            <div className="topbar-center">
               {startupBusy ? (
                 <button
                   type="button"
@@ -4207,71 +4217,6 @@ function App() {
                   Startup error
                 </button>
               ) : null}
-              <nav className="nav" data-no-drag="true">
-                <button
-                  className={page === "localization" ? "active" : ""}
-                  data-agent-action-id="navigation.localization" data-agent-effect-class="read_only" onClick={() => switchPage("localization")}
-                  type="button"
-                >
-                  Localization Studio
-                </button>
-                <button
-                  className={page === "video_ingest" ? "active" : ""}
-                  data-agent-action-id="navigation.video_ingest" data-agent-effect-class="read_only" onClick={() => switchPage("video_ingest")}
-                  type="button"
-                >
-                  Video Archiver
-                </button>
-                <button
-                  className={page === "instagram_archive" ? "active" : ""}
-                  data-agent-action-id="navigation.instagram_archive" data-agent-effect-class="read_only" onClick={() => switchPage("instagram_archive")}
-                  type="button"
-                >
-                  Instagram Archiver
-                </button>
-                <button
-                  className={page === "tiktok_archive" ? "active" : ""}
-                  data-agent-action-id="navigation.tiktok_archive" data-agent-effect-class="read_only" onClick={() => switchPage("tiktok_archive")}
-                  type="button"
-                >
-                  TikTok Archiver
-                </button>
-                <button
-                  className={page === "image_archive" ? "active" : ""}
-                  data-agent-action-id="navigation.image_archive" data-agent-effect-class="read_only" onClick={() => switchPage("image_archive")}
-                  type="button"
-                >
-                  Image Archive
-                </button>
-                <button
-                  className={page === "media_library" ? "active" : ""}
-                  data-agent-action-id="navigation.media_library" data-agent-effect-class="read_only" onClick={() => switchPage("media_library")}
-                  type="button"
-                >
-                  Media Library
-                </button>
-                <button
-                  className={page === "jobs" ? "active" : ""}
-                  data-agent-action-id="navigation.jobs" data-agent-effect-class="read_only" onClick={() => switchPage("jobs")}
-                  type="button"
-                >
-                  Jobs/Queue
-                </button>
-                <button
-                  className={page === "diagnostics" ? "active" : ""}
-                  data-agent-action-id="navigation.diagnostics" data-agent-effect-class="read_only" onClick={() => switchPage("diagnostics")}
-                  type="button"
-                >
-                  Diagnostics
-                </button>
-                <button
-                  className={page === "options" ? "active" : ""}
-                  data-agent-action-id="navigation.options" data-agent-effect-class="read_only" onClick={() => switchPage("options")}
-                  type="button"
-                >
-                  Options
-                </button>
-              </nav>
             </div>
             <div className="topbar-chrome">
               <button
@@ -4332,6 +4277,80 @@ function App() {
                 </button>
               </div>
             </div>
+          </div>
+          <div className="topbar-center">
+            <nav className="nav module-navigation" aria-label="Main navigation">
+              <div className="module-navigation-group module-navigation-left">
+                <button
+                  className={page === "localization" ? "active" : ""}
+                  data-agent-action-id="navigation.localization" data-agent-effect-class="read_only" onClick={() => switchPage("localization")}
+                  type="button"
+                >
+                  Localization Studio
+                </button>
+                <button
+                  className={page === "video_ingest" ? "active" : ""}
+                  data-agent-action-id="navigation.video_ingest" data-agent-effect-class="read_only" onClick={() => switchPage("video_ingest")}
+                  type="button"
+                >
+                  Video Archiver
+                </button>
+                <button
+                  className={page === "instagram_archive" ? "active" : ""}
+                  data-agent-action-id="navigation.instagram_archive" data-agent-effect-class="read_only" onClick={() => switchPage("instagram_archive")}
+                  type="button"
+                >
+                  Instagram Archiver
+                </button>
+                <button
+                  className={page === "tiktok_archive" ? "active" : ""}
+                  data-agent-action-id="navigation.tiktok_archive" data-agent-effect-class="read_only" onClick={() => switchPage("tiktok_archive")}
+                  type="button"
+                >
+                  TikTok Archiver
+                </button>
+              </div>
+              <section className="module-status-screen" aria-label="Module status display" data-testid="module-status-screen" data-window-drag-region="true">
+                <div id="voxvulgi-module-status" className="module-status-screen-glass" data-no-drag="true" />
+              </section>
+              <div className="module-navigation-group module-navigation-right">
+                <button
+                  className={page === "image_archive" ? "active" : ""}
+                  data-agent-action-id="navigation.image_archive" data-agent-effect-class="read_only" onClick={() => switchPage("image_archive")}
+                  type="button"
+                >
+                  Image Archive
+                </button>
+                <button
+                  className={page === "media_library" ? "active" : ""}
+                  data-agent-action-id="navigation.media_library" data-agent-effect-class="read_only" onClick={() => switchPage("media_library")}
+                  type="button"
+                >
+                  Media Library
+                </button>
+                <button
+                  className={page === "jobs" ? "active" : ""}
+                  data-agent-action-id="navigation.jobs" data-agent-effect-class="read_only" onClick={() => switchPage("jobs")}
+                  type="button"
+                >
+                  Jobs/Queue
+                </button>
+                <button
+                  className={page === "diagnostics" ? "active" : ""}
+                  data-agent-action-id="navigation.diagnostics" data-agent-effect-class="read_only" onClick={() => switchPage("diagnostics")}
+                  type="button"
+                >
+                  Diagnostics
+                </button>
+                <button
+                  className={page === "options" ? "active" : ""}
+                  data-agent-action-id="navigation.options" data-agent-effect-class="read_only" onClick={() => switchPage("options")}
+                  type="button"
+                >
+                  Options
+                </button>
+              </div>
+            </nav>
           </div>
         </header>
         <main className="content" data-no-drag="true">

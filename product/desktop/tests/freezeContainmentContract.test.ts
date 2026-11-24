@@ -158,16 +158,14 @@ test("Jobs context hydration is page-visible and fan-out bounded", () => {
     /const\s+JOB_CONTEXT_HYDRATION_LIMIT\s*=\s*25;/,
     "Jobs page must cap per-refresh library_get/item_outputs fan-out",
   );
-  assert.match(
-    jobsSource,
-    /\.slice\(0,\s*JOB_CONTEXT_HYDRATION_LIMIT\)/,
-    "Jobs item-id hydration must slice to the hydration limit",
-  );
-  const pageActiveGateCount = jobsSource.match(/if \(!shouldPoll\) return;/g)?.length ?? 0;
-  assert.ok(
-    pageActiveGateCount >= 3,
-    "both Jobs context hydration effects must stop while hidden",
-  );
+  assert.match(jobsSource, /batchSize: JOB_CONTEXT_HYDRATION_LIMIT/);
+  assert.match(jobsSource, /enabled: shouldPoll, requests: contextRequests/);
+  assert.match(jobsSource, /visibleJobContextRequests\(visibleRows\)/);
+  const hydration = readRepoFile("src", "lib", "useVisibleJobContext.ts");
+  assert.match(hydration, /!options.enabled/);
+  assert.match(hydration, /flight.current/);
+  assert.match(hydration, /slice\(0, Math.max\(1, options.batchSize\)\)/);
+
 });
 
 test("Jobs context hydration uses batched IPC commands (WP-0245)", () => {
@@ -519,8 +517,8 @@ test("Jobs tracks use persisted scheduler truth rather than a global concurrency
   assert.doesNotMatch(jobsSource, /Apply concurrency/);
   assert.match(
     jobsSource,
-    /Search is only a bounded preview[\s\S]{0,520}setOverviewCounts\(overview\.counts\)/,
-    "canonical totals must continue to refresh while the preview uses search",
+    /setOverviewCounts\(overview\.counts\)[\s\S]{0,220}refreshGroups\(\{ preserveRange: true \}\)/,
+    "canonical totals and complete group ranges must refresh independently of the rendered subset",
   );
   assert.match(
     jobsSource,

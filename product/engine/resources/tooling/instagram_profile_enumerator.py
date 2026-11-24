@@ -1,15 +1,32 @@
 import argparse
+from contextlib import redirect_stderr
+import io
 import json
 import sys
 from itertools import islice
+from datetime import timezone
 
 import instaloader
+
+
+def _published_at_ms(date):
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=timezone.utc)
+    return int(date.timestamp() * 1000)
+
+
+def _items(iterator, limit):
+    return islice(iterator, limit) if limit else iterator
 
 
 def _cookie_header(path):
     if not path:
         return {}
-    text = open(path, "r", encoding="utf-8").read().strip()
+    with open(path, "r", encoding="utf-8") as source:
+        return _parse_cookie_header(source.read())
+
+
+def _parse_cookie_header(text):
     cookies = {}
     for part in text.split(";"):
         if "=" not in part:
@@ -19,6 +36,43 @@ def _cookie_header(path):
         if name:
             cookies[name] = value.strip()
     return cookies
+
+
+def _verify_trial_cookie(loader, path):
+    required = "Instagram login required: supply a valid cookie header in the isolated trial profile"
+    try:
+        with open(path, "r", encoding="utf-8") as source:
+            header = source.read().strip()
+    except (OSError, UnicodeError):
+        raise instaloader.LoginRequiredException(required) from None
+    if header.startswith("{"):
+        try:
+            header = json.loads(header).get("cookie")
+        except json.JSONDecodeError:
+            raise instaloader.LoginRequiredException(required) from None
+    if not isinstance(header, str) or "\r" in header or "\n" in header:
+        raise instaloader.LoginRequiredException(required)
+    cookies = _parse_cookie_header(header)
+    if not cookies.get("sessionid"):
+        raise instaloader.LoginRequiredException(required)
+    provider_errors = io.StringIO()
+    try:
+        with redirect_stderr(provider_errors):
+            loader.context.update_cookies(cookies)
+            account = loader.test_login()
+    except Exception as error:
+        provider_errors.write(str(error))
+        account = None
+    if not account:
+        detail = provider_errors.getvalue().lower()
+        if any(reason in detail for reason in ("challenge", "checkpoint", "consent_required")):
+            raise RuntimeError("Instagram requires a checkpoint in the supplied trial session")
+        if any(reason in detail for reason in ("429", "rate limit", "too many requests")):
+            raise RuntimeError("Instagram session verification was rate limited")
+        if any(reason in detail for reason in ("timeout", "timed out", "connection", "500 ", "502 ", "503 ", "504 ")):
+            raise RuntimeError("Instagram session verification encountered a network error")
+        raise instaloader.LoginRequiredException(required)
+    loader.context.username = account
 
 
 def _post_assets(post):
@@ -57,7 +111,7 @@ def _post(post, kind):
         "description": caption or None,
         "creator_id": str(post.owner_id),
         "creator_name": post.owner_username,
-        "published_at_ms": int(post.date_utc.timestamp() * 1000),
+        "published_at_ms": _published_at_ms(post.date_utc),
         "thumbnail_url": post.url,
         "duration_seconds": getattr(post, "video_duration", None),
         "assets": _post_assets(post),
@@ -75,7 +129,7 @@ def _story(item, profile):
         "description": caption or None,
         "creator_id": str(item.owner_id),
         "creator_name": profile.username,
-        "published_at_ms": int(item.date_utc.timestamp() * 1000),
+        "published_at_ms": _published_at_ms(item.date_utc),
         "thumbnail_url": item.url,
         "duration_seconds": getattr(item, "video_duration", None),
         "assets": [
@@ -88,6 +142,50 @@ def _story(item, profile):
     }
 
 
+def _public_reels(context, profile):
+    if profile.is_private:
+        raise instaloader.LoginRequiredException("Login required to access reels from a private Instagram profile")
+    connection = None
+    for entry in context.get_page_data(f"{profile.username}/reels/"):
+        user = entry.get("xig_user_by_username") or {}
+        if "polaris_clips_connection" not in user:
+            continue
+        if str(user.get("pk")) != str(profile.userid) or connection is not None:
+            raise RuntimeError("Instagram public reels tab returned an unexpected profile or connection")
+        connection = user["polaris_clips_connection"]
+    if not isinstance(connection, dict) or not isinstance(connection.get("edges"), list):
+        raise RuntimeError("Instagram public reels tab did not return a reel connection")
+    page = connection.get("page_info")
+    has_next_page = page.get("has_next_page") if isinstance(page, dict) else None
+    if has_next_page is True:
+        raise instaloader.LoginRequiredException(
+            "Sign in to Instagram to refresh all reels. The public Reels page only provides the first page."
+        )
+    if has_next_page is not False:
+        raise RuntimeError("Instagram public reels tab did not prove complete reel coverage")
+    for edge in connection["edges"]:
+        shortcode = edge["node"]["code"]
+        post = instaloader.Post.from_shortcode(context, shortcode)
+        if post.shortcode != shortcode or not post.is_video:
+            raise RuntimeError("Instagram public reels tab returned an unexpected reel")
+        yield post
+
+
+def _profile_reels(context, profile, allow_public_page):
+    try:
+        reels = profile.get_reels()
+    except instaloader.ProfileNotExistsException:
+        if not allow_public_page or context.is_logged_in:
+            raise
+        yield from _public_reels(context, profile)
+        return
+    yield from reels
+    # Instaloader also stops on an empty or repeated continuation page.
+    page = (reels.freeze().remaining_data or {}).get("page_info")
+    if not isinstance(page, dict) or page.get("has_next_page") is not False:
+        raise RuntimeError("Instagram reels pagination ended before the provider confirmed the final page")
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -98,13 +196,15 @@ def main():
     target.add_argument("--profile")
     target.add_argument("--post-shortcode")
     parser.add_argument("--post-kind", choices=["post", "reel"], default="post")
-    parser.add_argument("--max-items", type=int, default=1)
+    parser.add_argument("--max-items", type=int, default=0)
     parser.add_argument("--include-posts", action="store_true")
     parser.add_argument("--include-reels", action="store_true")
+    parser.add_argument("--public-reels-page", action="store_true")
     parser.add_argument("--include-stories", action="store_true")
     parser.add_argument("--session-file")
     parser.add_argument("--session-user")
     parser.add_argument("--cookie-header-file")
+    parser.add_argument("--verified-auth-cookie-config")
     args = parser.parse_args()
 
     loader = instaloader.Instaloader(
@@ -120,7 +220,9 @@ def main():
         max_connection_attempts=3,
         request_timeout=30.0,
     )
-    if args.session_file:
+    if args.verified_auth_cookie_config:
+        _verify_trial_cookie(loader, args.verified_auth_cookie_config)
+    elif args.session_file:
         if not args.session_user:
             raise RuntimeError("session user is required with session file")
         loader.load_session_from_file(args.session_user, args.session_file)
@@ -155,23 +257,24 @@ def main():
         return
 
     profile = instaloader.Profile.from_username(loader.context, args.profile)
-    limit = max(1, min(args.max_items, 500))
+    limit = max(0, args.max_items)
     candidates = []
     capability_errors = {}
     if args.include_posts:
         try:
-            candidates.extend(_post(post, "post") for post in islice(profile.get_posts(), limit))
+            candidates.extend(_post(post, "post") for post in _items(profile.get_posts(), limit))
         except Exception as error:
             capability_errors["posts"] = f"{type(error).__name__}: {error}"
     if args.include_reels:
         try:
-            candidates.extend(_post(post, "reel") for post in islice(profile.get_reels(), limit))
+            reels = _profile_reels(loader.context, profile, args.public_reels_page)
+            candidates.extend(_post(post, "reel") for post in _items(reels, limit))
         except Exception as error:
             capability_errors["reels"] = f"{type(error).__name__}: {error}"
     if args.include_stories:
         try:
             for story in loader.get_stories(userids=[profile.userid]):
-                candidates.extend(_story(item, profile) for item in islice(story.get_items(), limit))
+                candidates.extend(_story(item, profile) for item in _items(story.get_items(), limit))
         except Exception as error:
             capability_errors["stories"] = f"{type(error).__name__}: {error}"
 
@@ -182,7 +285,9 @@ def main():
             by_media_id[item["media_id"]] = item
     items = sorted(
         by_media_id.values(), key=lambda item: item.get("published_at_ms") or 0, reverse=True
-    )[:limit]
+    )
+    if limit:
+        items = items[:limit]
     print(
         json.dumps(
             {
@@ -195,6 +300,8 @@ def main():
                     "source_url": f"https://www.instagram.com/{profile.username}/",
                 },
                 "items": items,
+                "source_complete": not limit and not capability_errors,
+                "requested_limit": limit or None,
                 "capability_errors": capability_errors,
             },
             ensure_ascii=False,

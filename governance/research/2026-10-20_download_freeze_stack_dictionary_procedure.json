@@ -1,0 +1,57 @@
+{
+  "file_id": "VV-DIAG-20261020-STACK-DICTIONARY-PROCEDURE",
+  "file_kind": "diagnostic_procedure",
+  "updated_at": "2026-10-20",
+  "status": "EXTRACTION_COMPLETE_CANDIDATE_DB_STACK_BINDING_REJECTED",
+  "outcome_record": "2026-10-20_download_freeze_stack_dictionary_assessment.json",
+  "historical_preparation_status": "The preparation and gate descriptions below record the policy and state when the root-authorized pass was prepared; the pass has since completed. They impose no new gameplan requirement.",
+  "objective": "Recover retained compressed kernel/user stack definitions for the exact TID14164 database flush interval from the existing completed ETL",
+  "research_basis": [
+    {"source":"https://raw.githubusercontent.com/microsoft/perfview/v3.2.8/src/TraceEvent/Parsers/KernelTraceEventParser.cs","anchors":"2322-2380;8958-9146","finding":"Ref opcodes37/38 carry triggering QPC and stack key; definitions35/36 carry a key and full address frames and have no target-process ownership. Installed DLL reflection confirms typed APIs."},
+    {"source":"https://raw.githubusercontent.com/microsoft/perfview/v3.2.8/src/TraceEvent/TraceLog.cs","anchors":"1819-1862;2616-2688;3024-3032","finding":"TraceLog defers references until their later definition, keeps separate kernel/user key namespaces and removes pending lists on definition. Classification uses the final frame with a pointer-size-dependent kernel-address threshold."},
+    {"source":".local/proofWP333/traceevent_tools/package_3.2.8/lib/netstandard2.0/Microsoft.Diagnostics.Tracing.TraceEvent.xml","finding":"Installed package documents StackWalkRefTraceData and StackWalkDefTraceData matching the pinned source."}
+  ],
+  "why_existing_outputs_are_insufficient": "02 and03 discarded process-independent dictionary events.02 retained616 distinct target-window stack keys but omitted their typed triggering QPC. FileIO flush starts are retained, so one selective dictionary/reference pass can test a concrete missing-evidence hypothesis.",
+  "extractor": ".local/download_freeze_stack_dictionary_20261020.ps1",
+  "compile_only_proof": "PASS: compiled installed TraceEvent3.2.8 typed APIs; output COMPILE_ONLY_PASS: no ETL opened; raw pass remains unexecuted by this subagent",
+  "combined_extractor": {
+    "path": ".local/download_freeze_stack_dictionary_combined_20261020.ps1",
+    "status": "ROOT_EXECUTED_SINGLE_PASS_EXIT0_CANDIDATE_DB_STACK_BINDING_REJECTED",
+    "original_preserved": true,
+    "compile_output": "COMPILE_ONLY_PASS: no ETL opened",
+    "additional_callbacks": ["Dynamic.All filtered to exact StorPort provider GUID","Kernel.DiskIOFlushBuffers"],
+    "provider_guid": "c4636a1e-7986-4646-bf10-7bc3b4a76e8e",
+    "additional_window_utc": ["2026-10-20T18:16:50Z","2026-10-20T18:17:02Z"],
+    "additional_outputs": ["storport_records.jsonl","diskflush_raw_records.jsonl"],
+    "storport_policy": "Preserve payload property names and all numeric values; exact64-bit strings; skip nonnumeric values while retaining omitted property names. No arbitrary string metadata.",
+    "disk_flush_policy": "Preserve parser PID/TID separately from documented version3 raw issuing-thread offset24 for64-bit pointers or20 for32-bit pointers; raw payload at most128bytes with length/truncation/layout flags. No invented corrected PID.",
+    "etl_mtime_guard": "2026-10-20T18:30:03.0760319Z",
+    "disk_schema_reference": "https://learn.microsoft.com/en-us/windows/desktop/ETW/diskio-typegroup3",
+    "qualification": "Provider requests beginning outside the selected window may be incomplete. These outputs supplement the same single planned dictionary pass; they do not authorize an additional recording or separate ETL pass."
+  },
+  "gameplan": ".gameplan/VV-DIAGNOSTIC-TRACE-20261020.yaml",
+  "proposed_run": {
+    "source_etl": "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/system_trace.etl",
+    "expected_sha256": "b9bb1f457186900abde96010e4c50333c7a9d9036b8c29ff2b7e5c0b0e74cdc9",
+    "callbacks": ["StackWalkStackKeyKernel","StackWalkStackKeyUser","StackWalkKeyDelete","StackWalkKeyRundown"],
+    "selection": "All definitions throughout the trace for the616 existing keys, plus keys dynamically discovered in target raw PID431688/TID14164 triggering-QPC window; no PID filter on definitions",
+    "trigger_qpc_window": ["28877280000000","28877340000000"],
+    "output": "decoded_stack_dictionary_04/stack_records.jsonl and dictionary_receipt.json under capture root",
+    "excluded_work": "No new recording, ETLX generation, global event materialization, symbol download, product change, queue action or process disruption",
+    "output_cap": null,
+    "full_pass_count": 1
+  },
+  "proof_constraints": [
+    "Compile-only must succeed without opening ETL; root runs current explicit gameplan check before the raw pass",
+    "Keep all matching definitions and reference occurrence timestamps; key reuse closes distinct observed epochs",
+    "Separate kernel and user namespaces even if numerical keys match",
+    "Emit header QPC and raw reference payload triggering QPC/PID/TID independently; identifiers use exact decimal/hex strings",
+    "Resolve pending references only through the corresponding later mode/key definition; retain unmatched, duplicate and temporally inconsistent records",
+    "175584701 globally lost events prevent proving that no intervening definition/key reuse was lost; parser-compatible joins remain qualified rather than definitive lifetime ownership",
+    "Direct matching to the retained flush triggering QPC is stronger than proximity; no proximity-based fabricated join",
+    "Resolve only addresses inside captured module ranges against independently matched PDB identities",
+    "A recovered database stack may establish a positive Windows callee path; it cannot inherit the thumbnail WinSetupMon finding without its own frames",
+    "Do not infer a complete critical path, resource owner or driver defect from stack presence alone"
+  ],
+  "not_executed_at_creation": "Only preparation/research; no new raw ETL pass"
+}

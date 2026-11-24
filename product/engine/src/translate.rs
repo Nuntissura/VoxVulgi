@@ -144,6 +144,59 @@ pub fn translate_doc_whisper_to_en(
     model_id: &str,
     options: TranslateOptions,
 ) -> Result<TranslateResult> {
+    let glossary_path = paths.glossary_path();
+    translate_doc_with_inference(
+        source_doc,
+        model_id,
+        &glossary_path,
+        options,
+        |entries| {
+            ensure_default_glossary(&glossary_path)?;
+            match entries {
+                Some(entries) => normalize_entries(entries),
+                None => load_glossary_entries(&glossary_path),
+            }
+        },
+        |lang, prompt| {
+            asr::translate_whisper_wav_16k_mono_to_en_with_stats(
+                paths, model_id, wav_path, lang, prompt,
+            )
+        },
+    )
+}
+
+pub(crate) fn translate_doc_with_verified_whisper_model(
+    source_doc: &SubtitleDocument,
+    wav_path: &Path,
+    model_id: &str,
+    model_path: &Path,
+    glossary_path: &Path,
+    options: TranslateOptions,
+) -> Result<TranslateResult> {
+    translate_doc_with_inference(
+        source_doc,
+        model_id,
+        glossary_path,
+        options,
+        |entries| {
+            normalize_entries(entries.ok_or_else(|| {
+                EngineError::InstallFailed("Translation job has no glossary snapshot".into())
+            })?)
+        },
+        |lang, prompt| {
+            asr::translate_verified_whisper_wav_16k_mono_to_en(model_path, wav_path, lang, prompt)
+        },
+    )
+}
+
+fn translate_doc_with_inference(
+    source_doc: &SubtitleDocument,
+    model_id: &str,
+    glossary_path: &Path,
+    options: TranslateOptions,
+    load_glossary: impl FnOnce(Option<Vec<GlossaryEntry>>) -> Result<Vec<GlossaryEntry>>,
+    infer: impl FnOnce(Option<&str>, Option<&str>) -> Result<asr::WhisperTranscriptResult>,
+) -> Result<TranslateResult> {
     if source_doc.schema_version != SUBTITLE_JSON_SCHEMA_VERSION {
         return Err(EngineError::InstallFailed(format!(
             "unsupported subtitle schema_version: {}",
@@ -151,12 +204,7 @@ pub fn translate_doc_whisper_to_en(
         )));
     }
 
-    let glossary_path = paths.glossary_path();
-    ensure_default_glossary(&glossary_path)?;
-    let glossary_entries = match options.glossary_entries.as_ref() {
-        Some(entries) => normalize_entries(entries.clone())?,
-        None => load_glossary_entries(&glossary_path)?,
-    };
+    let glossary_entries = load_glossary(options.glossary_entries.clone())?;
     let glossary_entries_sorted = glossary_entries_sorted(&glossary_entries);
     let glossary_prompt_entries = glossary_entries_for_source(&glossary_entries, source_doc);
     let translation_style =
@@ -170,13 +218,7 @@ pub fn translate_doc_whisper_to_en(
     };
 
     // Run Whisper.cpp in translate mode (speech -> English).
-    let translated_raw = asr::translate_whisper_wav_16k_mono_to_en_with_stats(
-        paths,
-        model_id,
-        wav_path,
-        source_lang.as_deref(),
-        translation_prompt.as_deref(),
-    )?;
+    let translated_raw = infer(source_lang.as_deref(), translation_prompt.as_deref())?;
 
     // Align Whisper segments onto the source segment windows to keep timing stable.
     let aligned_texts = align_translated_to_source(source_doc, &translated_raw.doc);

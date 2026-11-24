@@ -1,0 +1,362 @@
+{
+  "etl_bytes": 6964641792,
+  "decoder_pid": 38124,
+  "started_at_ms": 1792522038977,
+  "target_tids": [
+    475920,
+    439404,
+    450016,
+    508804,
+    445160,
+    503040
+  ],
+  "limitations": [
+    "WPR stop reported 175584701 dropped events; positive evidence only, no absence or complete causal-chain claims",
+    "Observer capture I/O on D: is included; recorder PID400724 must be separated",
+    "CSwitch waitmode values are raw decoder output, not accepted enum interpretation",
+    "A thread blocked before capture may emit no new call/stack event; absence cannot identify its wait",
+    "Per-process logical I/O and physical DiskIO are distinct; no unsourced attribution",
+    "Nonfinite metrics serialize as NaN/Infinity/-Infinity strings; negative or unknown parser durations remain unmodified and are not accepted as valid timings"
+  ],
+  "etl_hash_reuse_check": "Prior compile failed before ETL scan; exact length and last-write UTC match independently observed finalized artifact",
+  "result": {
+    "total_events": 93657154,
+    "selected_events": 1630740,
+    "disk_events": 49594,
+    "app_fileio_and_global_end_events": 1313214,
+    "image_events": 71844,
+    "old_thread_events": 6561,
+    "global_file_name_events": 189527,
+    "output_cap": null,
+    "payload_decode_errors": 0,
+    "selected_categories": {
+      "Windows Kernel/DiskIO/ReadInit": 3837,
+      "Windows Kernel/Image/DCStart": 2478,
+      "Windows Kernel/DiskIO/Write": 27536,
+      "Windows Kernel/DiskIO/Read": 11535,
+      "Windows Kernel/DiskIO/WriteInit": 4999,
+      "Windows Kernel/DiskIO/FlushBuffers": 1468,
+      "Windows Kernel/DiskIO/FlushInit": 219,
+      "Windows Kernel/Image/Load": 26907,
+      "Windows Kernel/FileIO/Opcode(96)": 698050,
+      "Windows Kernel/FileIO/Create": 26899,
+      "Windows Kernel/FileIO/Opcode(97)": 262693,
+      "Windows Kernel/FileIO/OperationEnd": 175510,
+      "Windows Kernel/FileIO/QueryInfo": 39266,
+      "Windows Kernel/FileIO/FSControl": 8001,
+      "Windows Kernel/FileIO/Cleanup": 24606,
+      "Windows Kernel/FileIO/Close": 24299,
+      "Windows Kernel/FileIO/Read": 37728,
+      "Windows Kernel/FileIO/Write": 6356,
+      "Windows Kernel/Image/Unload": 28837,
+      "Windows Kernel/FileIO/Delete": 1241,
+      "Windows Kernel/FileIO/Opcode(79)": 1241,
+      "Windows Kernel/FileIO/SetInfo": 40,
+      "Windows Kernel/FileIO/Flush": 111,
+      "Windows Kernel/FileIO/FileCreate": 5890,
+      "Windows Kernel/FileIO/FileDelete": 4030,
+      "Windows Kernel/FileIO/Rename": 14,
+      "Windows Kernel/FileIO/Opcode(80)": 11,
+      "Windows Kernel/Thread/CSwitch": 118,
+      "Windows Kernel/StackWalk/Stack": 239,
+      "Windows Kernel/Thread/Opcode(48)": 131,
+      "Windows Kernel/FileIO/Opcode(84)": 107,
+      "Windows Kernel/FileIO/Opcode(86)": 34,
+      "Windows Kernel/FileIO/DirEnum": 5483,
+      "Windows Kernel/FileIO/Opcode(100)": 1524,
+      "Windows Kernel/StackWalk/StackKeyKernel": 6031,
+      "Windows Kernel/StackWalk/StackKeyUser": 20,
+      "Windows Kernel/Thread/Stop": 1,
+      "Windows Kernel/Thread/Opcode(49)": 16,
+      "Windows Kernel/Image/DCStop": 13622,
+      "Windows Kernel/Thread/DCStop": 5,
+      "Windows Kernel/FileIO/FileRundown": 179607
+    },
+    "schema_field_names": {
+      "Windows Kernel/DiskIO/ReadInit": [
+        "Irp"
+      ],
+      "Windows Kernel/Image/DCStart": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/Write": [
+        "DiskNumber",
+        "IrpFlags",
+        "Priority",
+        "TransferSize",
+        "ByteOffset",
+        "Irp",
+        "ElapsedTimeMSec",
+        "DiskServiceTimeMSec",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/Read": [
+        "DiskNumber",
+        "IrpFlags",
+        "Priority",
+        "TransferSize",
+        "ByteOffset",
+        "Irp",
+        "ElapsedTimeMSec",
+        "DiskServiceTimeMSec",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/WriteInit": [
+        "Irp"
+      ],
+      "Windows Kernel/DiskIO/FlushBuffers": [
+        "DiskNumber",
+        "IrpFlags",
+        "Irp",
+        "ElapsedTimeMSec"
+      ],
+      "Windows Kernel/DiskIO/FlushInit": [
+        "Irp"
+      ],
+      "Windows Kernel/Image/Load": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(96)": [],
+      "Windows Kernel/FileIO/Create": [
+        "IrpPtr",
+        "FileObject",
+        "CreateOptions",
+        "CreateDisposition",
+        "FileAttributes",
+        "ShareAccess",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(97)": [],
+      "Windows Kernel/FileIO/OperationEnd": [
+        "IrpPtr",
+        "ExtraInfo",
+        "NtStatus"
+      ],
+      "Windows Kernel/FileIO/QueryInfo": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/FSControl": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Cleanup": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Close": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Read": [
+        "Offset",
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "IoSize",
+        "IoFlags",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Write": [
+        "Offset",
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "IoSize",
+        "IoFlags",
+        "FileName"
+      ],
+      "Windows Kernel/Image/Unload": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Delete": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(79)": [],
+      "Windows Kernel/FileIO/SetInfo": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Flush": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/FileCreate": [
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/FileDelete": [
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Rename": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(80)": [],
+      "Windows Kernel/Thread/CSwitch": [
+        "OldThreadID",
+        "OldProcessID",
+        "OldProcessName",
+        "NewThreadID",
+        "NewProcessID",
+        "NewProcessName",
+        "ProcessorNumber",
+        "NewThreadPriority",
+        "OldThreadPriority",
+        "NewThreadQuantum",
+        "OldThreadQuantum",
+        "OldThreadWaitReason",
+        "OldThreadWaitMode",
+        "OldThreadState",
+        "OldThreadWaitIdealProcessor",
+        "NewThreadWaitTime"
+      ],
+      "Windows Kernel/StackWalk/Stack": [
+        "EventTimeStampRelativeMSec",
+        "FrameCount",
+        "IP0",
+        "IP1",
+        "IP2",
+        "IP3"
+      ],
+      "Windows Kernel/Thread/Opcode(48)": [],
+      "Windows Kernel/FileIO/Opcode(84)": [],
+      "Windows Kernel/FileIO/Opcode(86)": [],
+      "Windows Kernel/FileIO/DirEnum": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "DirectoryName",
+        "Length",
+        "InfoClass",
+        "FileIndex",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(100)": [],
+      "Windows Kernel/StackWalk/StackKeyKernel": [
+        "EventTimeStampRelativeMSec",
+        "StackKey"
+      ],
+      "Windows Kernel/StackWalk/StackKeyUser": [
+        "EventTimeStampRelativeMSec",
+        "StackKey"
+      ],
+      "Windows Kernel/Thread/Stop": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/Thread/Opcode(49)": [],
+      "Windows Kernel/Image/DCStop": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/Thread/DCStop": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/FileIO/FileRundown": [
+        "FileKey",
+        "FileName"
+      ]
+    },
+    "target_thread_event_counts": {
+      "475920": 8,
+      "439404": 3156,
+      "450016": 2999,
+      "508804": 2626,
+      "445160": 2606,
+      "503040": 2851
+    },
+    "events_lost": 175584701,
+    "session_start_utc": "2026-10-20T18:15:34.6374441Z",
+    "session_end_utc": "2026-10-20T18:19:31.5611312Z",
+    "recorder_pid": 400724
+  },
+  "etl_last_write_utc": "2026-10-20T18:30:03.0760319Z",
+  "finished_at_ms": 1792522090517,
+  "etl_hash_reused_from": "D:\\Projects\\LLM projects\\VoxVulgi\\governance\\research\\download_freeze_trace_20261020\\VVFreeze20261020_44217741e665\\decoded_scoped_01\\decode_receipt.json",
+  "status": "decoded_pending_attribution",
+  "target_pid": 431688,
+  "etl_sha256": "B9BB1F457186900ABDE96010E4C50333C7A9D9036B8C29FF2B7E5C0B0E74CDC9",
+  "scope": "Offline selective streaming; no recording controls or app actions",
+  "script_sha256": "9315A2862955383D75FF6702DE5B5995692CC7C93601307FF0A029212FB7E1FC"
+}

@@ -1,0 +1,30 @@
+schema_version: handshake.gameplan.v1
+template_version: 1
+kind: gameplan
+instance_policy:
+  omit_empty_optional_fields: true
+  policy_lives_in_rule_refs_not_instance_fields: true
+  schema_ref: repo-governance/schemas/gameplan.schema.yaml
+rule_refs: []
+writing: 'no prose; terse fragments; determinism > grammar; verb object [op value]'
+precedence: 'on conflict CODEX, role profile, WP contract, WP-STATE, MT win; correct the step'
+scope: session
+assignment: VV-DIAGNOSTIC-TRACE-20261020
+parent: null
+generation: 12
+expensive_actions: []
+steps:
+- {id: GP-001, role: any, at: on_resume, do: confirm reread state|notes|receipts|gameplan before new work, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-002, role: any, at: on_resume, do: confirm statuses recounted from source records; memory counts == 0, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-003, role: any, at: on_resume, do: confirm half-written records finished before new work, check: {type: confirm}, source: 'preset:resume', state: active}
+- {id: GP-004, role: any, at: before_round, do: require unique recorder ownership and no foreign trace stop, check: {type: confirm}, source: 'risk: WPR stop must target only session created by this task', state: active}
+- {id: GP-005, role: any, at: before_round, do: require bounded30s capture and existing app left running, check: {type: confirm}, source: 'operator: elevated recording only; no application disruption', state: active}
+- {id: GP-006, role: any, at: before_round, do: require native output path and available disk space before recording, check: {type: confirm}, source: 'risk: filesystem virtualization and saturated local disks', state: active}
+- {id: GP-007, role: any, at: before_round, do: require confirmation note length at most120 characters, check: {type: confirm}, source: 'fail: preparation confirmation note exceeded120 character limit', state: active}
+- {id: GP-008, role: any, at: before_round, do: require completed owned capture and lossless scoped ETL decoder before analysis, check: {type: confirm}, source: 'risk: incomplete ETL and rounded64bit identifiers cannot support attribution', state: active}
+- {id: GP-009, role: any, at: before_round, do: require decoder compile proof and string keyed result before scan, check: {type: confirm}, source: 'fail: CS0618 compiler warning stopped first decoder before scan', state: active}
+- {id: GP-010, role: any, at: before_round, do: require full interval disk completion selection without driver prefix saturation, check: {type: confirm}, source: 'evidence gap: driver events exhausted disk cap before sampled database stall', state: active}
+- {id: GP-011, role: any, at: before_round, do: require exact stack key modes epochs and trigger timestamps with loss qualification, check: {type: confirm}, source: 'evidence gap: compressed DB stack references lacked global key definitions', state: active}
+- {id: GP-012, role: any, at: before_dispatch, do: require isolated helper port PID ownership and cleanup without production changes, check: {type: confirm}, source: 'diagnosis: reproduce only owned helper startup with ping and no provider request', state: active}
+- {id: GP-013, role: any, at: before_dispatch, do: require owned startup child tree identity and job cleanup with phase receipts, check: {type: confirm}, source: 'evidence gap: first isolated startup had an unidentified departed child', state: active}
+- {id: GP-014, role: any, at: before_dispatch, do: require diagnostic loader delegates unchanged and preserves runtime error behavior, check: {type: confirm}, source: 'diagnosis: attribute exact helper entrypoint startup without modifying runtime files', state: active}

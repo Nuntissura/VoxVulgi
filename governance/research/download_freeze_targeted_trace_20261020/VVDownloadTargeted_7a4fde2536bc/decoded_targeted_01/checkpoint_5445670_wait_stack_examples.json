@@ -1,0 +1,2710 @@
+[
+  {
+    "at_utc": "2026-10-20T22:03:25.7083388Z",
+    "tid": 454752,
+    "header_qpc": "29013197147440",
+    "trigger_qpc": "29013197147303",
+    "exact_flush_entry": false,
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862339,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862339,
+              "displacement": 51
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2865044,
+            "symbol": {
+              "name": "EtwpTraceStackWalk",
+              "start_rva": 2864608,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2865044,
+              "displacement": 436
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2871652,
+            "symbol": {
+              "name": "EtwpStackTraceDispatcher",
+              "start_rva": 2871328,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2871652,
+              "displacement": 324
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4322141,
+            "symbol": {
+              "name": "EtwpLogContextSwapEvent",
+              "start_rva": 4321072,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4322141,
+              "displacement": 1069
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4320918,
+            "symbol": {
+              "name": "EtwTraceContextSwap",
+              "start_rva": 4320736,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4320918,
+              "displacement": 182
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7039814,
+            "symbol": {
+              "name": "SwapContext",
+              "start_rva": 7038272,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7039814,
+              "displacement": 1542
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7038166,
+            "symbol": {
+              "name": "KiSwapContext",
+              "start_rva": 7038048,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7038166,
+              "displacement": 118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2933816,
+            "symbol": {
+              "name": "KiSwapThread",
+              "start_rva": 2933232,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2933816,
+              "displacement": 584
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2193925,
+            "symbol": {
+              "name": "KiCommitThreadWait",
+              "start_rva": 2193376,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2193925,
+              "displacement": 549
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2197238,
+            "symbol": {
+              "name": "KeWaitForSingleObject",
+              "start_rva": 2195120,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2197238,
+              "displacement": 2118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf706c2",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 132802,
+            "symbol": {
+              "name": "NtfsWaitOnIo",
+              "start_rva": 132672,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 132802,
+              "displacement": 130
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d16ddfa",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2219514,
+            "symbol": {
+              "name": "NtfsNonCachedIo",
+              "start_rva": 2217360,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2219514,
+              "displacement": 2154
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf6e0a6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 123046,
+            "symbol": {
+              "name": "NtfsCommonWrite",
+              "start_rva": 108640,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 123046,
+              "displacement": 14406
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf5ecb8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 60600,
+            "symbol": {
+              "name": "NtfsFsdWrite",
+              "start_rva": 59920,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 60600,
+              "displacement": 680
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1429",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2823209,
+            "symbol": {
+              "name": "MiIssueSynchronousFlush",
+              "start_rva": 2822824,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2823209,
+              "displacement": 385
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805751c790d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3963149,
+            "symbol": {
+              "name": "MiFlushSection",
+              "start_rva": 3961552,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3963149,
+              "displacement": 1597
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750f0786",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3082118,
+            "symbol": {
+              "name": "MmFlushSection",
+              "start_rva": 3081796,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3082118,
+              "displacement": 322
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750efdc8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3079624,
+            "symbol": {
+              "name": "CcFlushCacheOneRange",
+              "start_rva": 3078800,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3079624,
+              "displacement": 824
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750d1647",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2954823,
+            "symbol": {
+              "name": "CcFlushCachePriv",
+              "start_rva": 2954512,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2954823,
+              "displacement": 311
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057528efec",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4780012,
+            "symbol": {
+              "name": "CcCoherencyFlushAndPurgeCache",
+              "start_rva": 4779888,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4780012,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d09a80e",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1353742,
+            "symbol": {
+              "name": "NtfsFlushUserStream",
+              "start_rva": 1353408,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1353742,
+              "displacement": 334
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1b0644",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2491972,
+            "symbol": {
+              "name": "NtfsPerformOptimisticFlush",
+              "start_rva": 2491860,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2491972,
+              "displacement": 112
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d109d65",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1809765,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffers",
+              "start_rva": 1808948,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1809765,
+              "displacement": 817
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1099a9",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1808809,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffersCallout",
+              "start_rva": 1808784,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1808809,
+              "displacement": 25
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862500,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862500,
+              "displacement": 212
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862669,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutEx",
+              "start_rva": 2862640,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862669,
+              "displacement": 29
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d175c3c",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2251836,
+            "symbol": {
+              "name": "NtfsFsdFlushBuffers",
+              "start_rva": 2251488,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2251836,
+              "displacement": 348
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1fc6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826182,
+            "symbol": {
+              "name": "IopCallDriverReference",
+              "start_rva": 2825952,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826182,
+              "displacement": 230
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756eb3eb",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9352171,
+            "symbol": {
+              "name": "IopSynchronousServiceTail",
+              "start_rva": 9351392,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9352171,
+              "displacement": 779
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9954",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9214292,
+            "symbol": {
+              "name": "IopFlushBuffersFile",
+              "start_rva": 9213716,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9214292,
+              "displacement": 576
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c96fc",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213692,
+            "symbol": {
+              "name": "NtFlushBuffersFileEx",
+              "start_rva": 9213568,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213692,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9666",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213542,
+            "symbol": {
+              "name": "NtFlushBuffersFile",
+              "start_rva": 9213520,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213542,
+              "displacement": 22
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7085400,
+            "symbol": {
+              "name": "KiSystemServiceCopyEnd",
+              "start_rva": 7085360,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7085400,
+              "displacement": 40
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at_utc": "2026-10-20T22:03:25.8154069Z",
+    "tid": 454752,
+    "header_qpc": "29013198218121",
+    "trigger_qpc": "29013198217924",
+    "exact_flush_entry": false,
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862339,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862339,
+              "displacement": 51
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2865044,
+            "symbol": {
+              "name": "EtwpTraceStackWalk",
+              "start_rva": 2864608,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2865044,
+              "displacement": 436
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2871652,
+            "symbol": {
+              "name": "EtwpStackTraceDispatcher",
+              "start_rva": 2871328,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2871652,
+              "displacement": 324
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4322141,
+            "symbol": {
+              "name": "EtwpLogContextSwapEvent",
+              "start_rva": 4321072,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4322141,
+              "displacement": 1069
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4320918,
+            "symbol": {
+              "name": "EtwTraceContextSwap",
+              "start_rva": 4320736,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4320918,
+              "displacement": 182
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7039814,
+            "symbol": {
+              "name": "SwapContext",
+              "start_rva": 7038272,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7039814,
+              "displacement": 1542
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7038166,
+            "symbol": {
+              "name": "KiSwapContext",
+              "start_rva": 7038048,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7038166,
+              "displacement": 118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2933816,
+            "symbol": {
+              "name": "KiSwapThread",
+              "start_rva": 2933232,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2933816,
+              "displacement": 584
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2193925,
+            "symbol": {
+              "name": "KiCommitThreadWait",
+              "start_rva": 2193376,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2193925,
+              "displacement": 549
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2197238,
+            "symbol": {
+              "name": "KeWaitForSingleObject",
+              "start_rva": 2195120,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2197238,
+              "displacement": 2118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf706c2",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 132802,
+            "symbol": {
+              "name": "NtfsWaitOnIo",
+              "start_rva": 132672,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 132802,
+              "displacement": 130
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d16ddfa",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2219514,
+            "symbol": {
+              "name": "NtfsNonCachedIo",
+              "start_rva": 2217360,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2219514,
+              "displacement": 2154
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf6e0a6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 123046,
+            "symbol": {
+              "name": "NtfsCommonWrite",
+              "start_rva": 108640,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 123046,
+              "displacement": 14406
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf5ecb8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 60600,
+            "symbol": {
+              "name": "NtfsFsdWrite",
+              "start_rva": 59920,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 60600,
+              "displacement": 680
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1429",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2823209,
+            "symbol": {
+              "name": "MiIssueSynchronousFlush",
+              "start_rva": 2822824,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2823209,
+              "displacement": 385
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805751c790d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3963149,
+            "symbol": {
+              "name": "MiFlushSection",
+              "start_rva": 3961552,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3963149,
+              "displacement": 1597
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750f0786",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3082118,
+            "symbol": {
+              "name": "MmFlushSection",
+              "start_rva": 3081796,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3082118,
+              "displacement": 322
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750efdc8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3079624,
+            "symbol": {
+              "name": "CcFlushCacheOneRange",
+              "start_rva": 3078800,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3079624,
+              "displacement": 824
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750d1647",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2954823,
+            "symbol": {
+              "name": "CcFlushCachePriv",
+              "start_rva": 2954512,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2954823,
+              "displacement": 311
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057528efec",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4780012,
+            "symbol": {
+              "name": "CcCoherencyFlushAndPurgeCache",
+              "start_rva": 4779888,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4780012,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d09a80e",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1353742,
+            "symbol": {
+              "name": "NtfsFlushUserStream",
+              "start_rva": 1353408,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1353742,
+              "displacement": 334
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1b0644",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2491972,
+            "symbol": {
+              "name": "NtfsPerformOptimisticFlush",
+              "start_rva": 2491860,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2491972,
+              "displacement": 112
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d109d65",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1809765,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffers",
+              "start_rva": 1808948,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1809765,
+              "displacement": 817
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1099a9",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1808809,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffersCallout",
+              "start_rva": 1808784,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1808809,
+              "displacement": 25
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862500,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862500,
+              "displacement": 212
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862669,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutEx",
+              "start_rva": 2862640,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862669,
+              "displacement": 29
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d175c3c",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2251836,
+            "symbol": {
+              "name": "NtfsFsdFlushBuffers",
+              "start_rva": 2251488,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2251836,
+              "displacement": 348
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1fc6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826182,
+            "symbol": {
+              "name": "IopCallDriverReference",
+              "start_rva": 2825952,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826182,
+              "displacement": 230
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756eb3eb",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9352171,
+            "symbol": {
+              "name": "IopSynchronousServiceTail",
+              "start_rva": 9351392,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9352171,
+              "displacement": 779
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9954",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9214292,
+            "symbol": {
+              "name": "IopFlushBuffersFile",
+              "start_rva": 9213716,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9214292,
+              "displacement": 576
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c96fc",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213692,
+            "symbol": {
+              "name": "NtFlushBuffersFileEx",
+              "start_rva": 9213568,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213692,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9666",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213542,
+            "symbol": {
+              "name": "NtFlushBuffersFile",
+              "start_rva": 9213520,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213542,
+              "displacement": 22
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7085400,
+            "symbol": {
+              "name": "KiSystemServiceCopyEnd",
+              "start_rva": 7085360,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7085400,
+              "displacement": 40
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at_utc": "2026-10-20T22:03:28.3256337Z",
+    "tid": 454752,
+    "header_qpc": "29013223320389",
+    "trigger_qpc": "29013223320221",
+    "exact_flush_entry": false,
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862339,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862339,
+              "displacement": 51
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2865044,
+            "symbol": {
+              "name": "EtwpTraceStackWalk",
+              "start_rva": 2864608,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2865044,
+              "displacement": 436
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2871652,
+            "symbol": {
+              "name": "EtwpStackTraceDispatcher",
+              "start_rva": 2871328,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2871652,
+              "displacement": 324
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4322141,
+            "symbol": {
+              "name": "EtwpLogContextSwapEvent",
+              "start_rva": 4321072,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4322141,
+              "displacement": 1069
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4320918,
+            "symbol": {
+              "name": "EtwTraceContextSwap",
+              "start_rva": 4320736,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4320918,
+              "displacement": 182
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7039814,
+            "symbol": {
+              "name": "SwapContext",
+              "start_rva": 7038272,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7039814,
+              "displacement": 1542
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7038166,
+            "symbol": {
+              "name": "KiSwapContext",
+              "start_rva": 7038048,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7038166,
+              "displacement": 118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2933816,
+            "symbol": {
+              "name": "KiSwapThread",
+              "start_rva": 2933232,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2933816,
+              "displacement": 584
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2193925,
+            "symbol": {
+              "name": "KiCommitThreadWait",
+              "start_rva": 2193376,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2193925,
+              "displacement": 549
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2197238,
+            "symbol": {
+              "name": "KeWaitForSingleObject",
+              "start_rva": 2195120,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2197238,
+              "displacement": 2118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf706c2",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 132802,
+            "symbol": {
+              "name": "NtfsWaitOnIo",
+              "start_rva": 132672,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 132802,
+              "displacement": 130
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d16ddfa",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2219514,
+            "symbol": {
+              "name": "NtfsNonCachedIo",
+              "start_rva": 2217360,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2219514,
+              "displacement": 2154
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf6e0a6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 123046,
+            "symbol": {
+              "name": "NtfsCommonWrite",
+              "start_rva": 108640,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 123046,
+              "displacement": 14406
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf5ecb8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 60600,
+            "symbol": {
+              "name": "NtfsFsdWrite",
+              "start_rva": 59920,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 60600,
+              "displacement": 680
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1429",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2823209,
+            "symbol": {
+              "name": "MiIssueSynchronousFlush",
+              "start_rva": 2822824,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2823209,
+              "displacement": 385
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805751c790d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3963149,
+            "symbol": {
+              "name": "MiFlushSection",
+              "start_rva": 3961552,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3963149,
+              "displacement": 1597
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750f0786",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3082118,
+            "symbol": {
+              "name": "MmFlushSection",
+              "start_rva": 3081796,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3082118,
+              "displacement": 322
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750efdc8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 3079624,
+            "symbol": {
+              "name": "CcFlushCacheOneRange",
+              "start_rva": 3078800,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 3079624,
+              "displacement": 824
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750d1647",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2954823,
+            "symbol": {
+              "name": "CcFlushCachePriv",
+              "start_rva": 2954512,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2954823,
+              "displacement": 311
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057528efec",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4780012,
+            "symbol": {
+              "name": "CcCoherencyFlushAndPurgeCache",
+              "start_rva": 4779888,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4780012,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d09a80e",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1353742,
+            "symbol": {
+              "name": "NtfsFlushUserStream",
+              "start_rva": 1353408,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1353742,
+              "displacement": 334
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1b0644",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2491972,
+            "symbol": {
+              "name": "NtfsPerformOptimisticFlush",
+              "start_rva": 2491860,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2491972,
+              "displacement": 112
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d109d65",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1809765,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffers",
+              "start_rva": 1808948,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1809765,
+              "displacement": 817
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1099a9",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1808809,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffersCallout",
+              "start_rva": 1808784,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1808809,
+              "displacement": 25
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862500,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862500,
+              "displacement": 212
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862669,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutEx",
+              "start_rva": 2862640,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862669,
+              "displacement": 29
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d175c3c",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2251836,
+            "symbol": {
+              "name": "NtfsFsdFlushBuffers",
+              "start_rva": 2251488,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2251836,
+              "displacement": 348
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1fc6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826182,
+            "symbol": {
+              "name": "IopCallDriverReference",
+              "start_rva": 2825952,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826182,
+              "displacement": 230
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756eb3eb",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9352171,
+            "symbol": {
+              "name": "IopSynchronousServiceTail",
+              "start_rva": 9351392,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9352171,
+              "displacement": 779
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9954",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9214292,
+            "symbol": {
+              "name": "IopFlushBuffersFile",
+              "start_rva": 9213716,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9214292,
+              "displacement": 576
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c96fc",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213692,
+            "symbol": {
+              "name": "NtFlushBuffersFileEx",
+              "start_rva": 9213568,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213692,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9666",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213542,
+            "symbol": {
+              "name": "NtFlushBuffersFile",
+              "start_rva": 9213520,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213542,
+              "displacement": 22
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7085400,
+            "symbol": {
+              "name": "KiSystemServiceCopyEnd",
+              "start_rva": 7085360,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7085400,
+              "displacement": 40
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at_utc": "2026-10-20T22:03:28.5413970Z",
+    "tid": 454752,
+    "header_qpc": "29013225478022",
+    "trigger_qpc": "29013225477884",
+    "exact_flush_entry": false,
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862339,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862339,
+              "displacement": 51
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2865044,
+            "symbol": {
+              "name": "EtwpTraceStackWalk",
+              "start_rva": 2864608,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2865044,
+              "displacement": 436
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2871652,
+            "symbol": {
+              "name": "EtwpStackTraceDispatcher",
+              "start_rva": 2871328,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2871652,
+              "displacement": 324
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4322141,
+            "symbol": {
+              "name": "EtwpLogContextSwapEvent",
+              "start_rva": 4321072,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4322141,
+              "displacement": 1069
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 4320918,
+            "symbol": {
+              "name": "EtwTraceContextSwap",
+              "start_rva": 4320736,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 4320918,
+              "displacement": 182
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7039814,
+            "symbol": {
+              "name": "SwapContext",
+              "start_rva": 7038272,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7039814,
+              "displacement": 1542
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7038166,
+            "symbol": {
+              "name": "KiSwapContext",
+              "start_rva": 7038048,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7038166,
+              "displacement": 118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2933816,
+            "symbol": {
+              "name": "KiSwapThread",
+              "start_rva": 2933232,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2933816,
+              "displacement": 584
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2193925,
+            "symbol": {
+              "name": "KiCommitThreadWait",
+              "start_rva": 2193376,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2193925,
+              "displacement": 549
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2197238,
+            "symbol": {
+              "name": "KeWaitForSingleObject",
+              "start_rva": 2195120,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2197238,
+              "displacement": 2118
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf706c2",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 132802,
+            "symbol": {
+              "name": "NtfsWaitOnIo",
+              "start_rva": 132672,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 132802,
+              "displacement": 130
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d16ddfa",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2219514,
+            "symbol": {
+              "name": "NtfsNonCachedIo",
+              "start_rva": 2217360,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2219514,
+              "displacement": 2154
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf73291",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 144017,
+            "symbol": {
+              "name": "NtfsNonCachedUsaWrite",
+              "start_rva": 143792,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 144017,
+              "displacement": 225
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf6df5a",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 122714,
+            "symbol": {
+              "name": "NtfsCommonWrite",
+              "start_rva": 108640,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 122714,
+              "displacement": 14074
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf5ecb8",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 60600,
+            "symbol": {
+              "name": "NtfsFsdWrite",
+              "start_rva": 59920,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 60600,
+              "displacement": 680
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b16dc",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2823900,
+            "symbol": {
+              "name": "IoSynchronousPageWriteEx",
+              "start_rva": 2823552,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2823900,
+              "displacement": 348
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b0b6e",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2820974,
+            "symbol": {
+              "name": "IoSynchronousPageWrite",
+              "start_rva": 2820944,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2820974,
+              "displacement": 30
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf77b83",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 162691,
+            "symbol": {
+              "name": "LfsSynchronousPageWrite",
+              "start_rva": 162576,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 162691,
+              "displacement": 115
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf76b95",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 158613,
+            "symbol": {
+              "name": "LfsFlushLfcb",
+              "start_rva": 156896,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 158613,
+              "displacement": 1717
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf764c5",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 156869,
+            "symbol": {
+              "name": "LfsFlushLfcbCallout",
+              "start_rva": 156832,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 156869,
+              "displacement": 37
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862500,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862500,
+              "displacement": 212
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862669,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutEx",
+              "start_rva": 2862640,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862669,
+              "displacement": 29
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf790ca",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 168138,
+            "symbol": {
+              "name": "LfsFlushLfcbOnNewStack",
+              "start_rva": 168048,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 168138,
+              "displacement": 90
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d10a930",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1812784,
+            "symbol": {
+              "name": "LfsFlushToLsnPriv",
+              "start_rva": 1812432,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1812784,
+              "displacement": 352
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d10a761",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1812321,
+            "symbol": {
+              "name": "LfsFlushToLsnWithoutDiskCacheFlush",
+              "start_rva": 1812152,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1812321,
+              "displacement": 169
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d109fe2",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1810402,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffers",
+              "start_rva": 1808948,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1810402,
+              "displacement": 1454
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d1099a9",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 1808809,
+            "symbol": {
+              "name": "NtfsCommonFlushBuffersCallout",
+              "start_rva": 1808784,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 1808809,
+              "displacement": 25
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bada4",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862500,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutInternal",
+              "start_rva": 2862288,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862500,
+              "displacement": 212
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bae4d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2862669,
+            "symbol": {
+              "name": "KeExpandKernelStackAndCalloutEx",
+              "start_rva": 2862640,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2862669,
+              "displacement": 29
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d175c3c",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "rva": 2251836,
+            "symbol": {
+              "name": "NtfsFsdFlushBuffers",
+              "start_rva": 2251488,
+              "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+              "rva": 2251836,
+              "displacement": 348
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 46173,
+            "symbol": {
+              "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+              "start_rva": 45808,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 46173,
+              "displacement": 365
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "rva": 51032,
+            "symbol": {
+              "name": "FltpDispatch",
+              "start_rva": 50832,
+              "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+              "rva": 51032,
+              "displacement": 200
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2254",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826836,
+            "symbol": {
+              "name": "IofCallDriver",
+              "start_rva": 2826704,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826836,
+              "displacement": 132
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b1fc6",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 2826182,
+            "symbol": {
+              "name": "IopCallDriverReference",
+              "start_rva": 2825952,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 2826182,
+              "displacement": 230
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756eb3eb",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9352171,
+            "symbol": {
+              "name": "IopSynchronousServiceTail",
+              "start_rva": 9351392,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9352171,
+              "displacement": 779
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9954",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9214292,
+            "symbol": {
+              "name": "IopFlushBuffersFile",
+              "start_rva": 9213716,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9214292,
+              "displacement": 576
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c96fc",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213692,
+            "symbol": {
+              "name": "NtFlushBuffersFileEx",
+              "start_rva": 9213568,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213692,
+              "displacement": 124
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756c9666",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 9213542,
+            "symbol": {
+              "name": "NtFlushBuffersFile",
+              "start_rva": 9213520,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 9213542,
+              "displacement": 22
+            }
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "mapped": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "rva": 7085400,
+            "symbol": {
+              "name": "KiSystemServiceCopyEnd",
+              "start_rva": 7085360,
+              "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+              "rva": 7085400,
+              "displacement": 40
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

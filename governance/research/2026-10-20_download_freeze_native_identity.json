@@ -1,0 +1,154 @@
+{
+  "file_id": "VV-DIAG-20261020-NATIVE-IDENTITY",
+  "file_kind": "diagnostic_evidence",
+  "updated_at_ms": 1792518222594,
+  "package_result": 15700,
+  "diagnostic_pid": 463376,
+  "bridge": {
+    "pid": 431688,
+    "port": 51241,
+    "started_at_ms": 1792462479642
+  },
+  "scope": "Native read-only path/file identity and safe log metadata; no SQL, app actions or process disruption",
+  "process_image": {
+    "path": "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe",
+    "bytes": 63625216,
+    "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe",
+    "sha256": "0c8edddb8cfa95a3109a02e02153033d5b8656711f20a631d6e28f802c19b46e",
+    "stable_during_hash": true
+  },
+  "database": {
+    "path": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite",
+    "bytes": 2146631680,
+    "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+  },
+  "trace": {
+    "path": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\diagnostics\\traces\\diagnostics_trace.jsonl",
+    "bytes": 32182359,
+    "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\diagnostics\\traces\\diagnostics_trace.jsonl"
+  },
+  "sidecar_file": {
+    "path": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\agent_bridge.json",
+    "bytes": 139,
+    "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\agent_bridge.json"
+  },
+  "provider_logs": [
+    {
+      "path": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\logs\\install\\youtube_po_provider\\stdout.log",
+      "bytes": 3296960,
+      "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\logs\\install\\youtube_po_provider\\stdout.log",
+      "tail_start_markers": [
+        {
+          "version": "1.3.1",
+          "port": 49680
+        }
+      ],
+      "tail_marker_limit_bytes": 262144
+    },
+    {
+      "path": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\logs\\install\\youtube_po_provider\\stderr.log",
+      "bytes": 0,
+      "physical_path": "\\\\?\\C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\logs\\install\\youtube_po_provider\\stderr.log",
+      "tail_start_markers": [],
+      "tail_marker_limit_bytes": 262144
+    }
+  ],
+  "source_files": [
+    {
+      "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\tools.rs",
+      "bytes": 694987,
+      "physical_path": "\\\\?\\D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\tools.rs",
+      "sha256": "7f4efe32768a4f01f30689ad71b594d9972d428ea6cdb9b24f88b0a62ead5aed",
+      "stable_during_hash": true
+    },
+    {
+      "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\library.rs",
+      "bytes": 352358,
+      "physical_path": "\\\\?\\D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\library.rs",
+      "sha256": "24a930bd3f7c611a54dcb304c01675bd8688a51913dd3a555cd5c1a0ff7b73b4",
+      "stable_during_hash": true
+    },
+    {
+      "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\jobs.rs",
+      "bytes": 1841643,
+      "physical_path": "\\\\?\\D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\jobs.rs",
+      "sha256": "d837ea1d90f5e443e6612e04794e697f08464b960803bcf13d3ef725303eddd6",
+      "stable_during_hash": true
+    },
+    {
+      "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\database_runtime.rs",
+      "bytes": 268444,
+      "physical_path": "\\\\?\\D:\\Projects\\LLM projects\\VoxVulgi\\product\\engine\\src\\database_runtime.rs",
+      "sha256": "50ab479fb3ea19f1ae72e9f12d74504a98d3d9af5c232c2f5e58dd1820a02acd",
+      "stable_during_hash": true
+    }
+  ],
+  "finished_at_ms": 1792518225343,
+  "provenance": {
+    "checked_at_ms": 1792518348381,
+    "update_receipt": "product\\desktop\\build_target\\tool_artifacts\\wp_runs\\WP-0340\\20261019\\closed_core_update206_viewport\\result.json",
+    "update_receipt_sha256": "6ebecfb468c6b3159566ac1d58971b77c2ce1053f25aee98a7840a06e9796dcc",
+    "build_receipt": "product\\desktop\\build_target\\tool_artifacts\\wp_runs\\WP-0340\\20261019\\database_io_viewport_candidate\\repair_build_result.json",
+    "build_receipt_hash_matches": true,
+    "source_manifest": "product\\desktop\\build_target\\tool_artifacts\\wp_runs\\WP-0340\\20261019\\database_io_viewport_candidate\\repair_source_manifest.json",
+    "source_manifest_hash_matches": true,
+    "update_controller_sha_matches": true,
+    "candidate_hash": "da18e888ecc71470302f3f8d7a4d02682e18758b4153629c91df44316f121a3f",
+    "tauri_nsis_marker_transform_hash": "0c8edddb8cfa95a3109a02e02153033d5b8656711f20a631d6e28f802c19b46e",
+    "transform_matches_native_image": true,
+    "sources": [
+      {
+        "path": "product/engine/src/tools.rs",
+        "native_sha256": "7f4efe32768a4f01f30689ad71b594d9972d428ea6cdb9b24f88b0a62ead5aed",
+        "recorded_build_sha256": "7f4efe32768a4f01f30689ad71b594d9972d428ea6cdb9b24f88b0a62ead5aed",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/library.rs",
+        "native_sha256": "24a930bd3f7c611a54dcb304c01675bd8688a51913dd3a555cd5c1a0ff7b73b4",
+        "recorded_build_sha256": "24a930bd3f7c611a54dcb304c01675bd8688a51913dd3a555cd5c1a0ff7b73b4",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/jobs.rs",
+        "native_sha256": "d837ea1d90f5e443e6612e04794e697f08464b960803bcf13d3ef725303eddd6",
+        "recorded_build_sha256": "d837ea1d90f5e443e6612e04794e697f08464b960803bcf13d3ef725303eddd6",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/database_runtime.rs",
+        "native_sha256": "50ab479fb3ea19f1ae72e9f12d74504a98d3d9af5c232c2f5e58dd1820a02acd",
+        "recorded_build_sha256": "50ab479fb3ea19f1ae72e9f12d74504a98d3d9af5c232c2f5e58dd1820a02acd",
+        "matches": true
+      }
+    ],
+    "limits": "Four exact source files reconciled, not every checkout file; file hash is the running image path, not a memory-image hash",
+    "additional_source_matches": [
+      {
+        "path": "product/engine/src/db.rs",
+        "sha256": "eb4b2a05e67c17d4fd5b2f76c7b61c99b4ab33d9efbb26d0aaa68190b13b3971",
+        "build_sha256": "eb4b2a05e67c17d4fd5b2f76c7b61c99b4ab33d9efbb26d0aaa68190b13b3971",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/paths.rs",
+        "sha256": "16e36e5ba02522b94924f45b66aa927dd025e401bc8e56df299a32f12aed01ce",
+        "build_sha256": "16e36e5ba02522b94924f45b66aa927dd025e401bc8e56df299a32f12aed01ce",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/subscriptions.rs",
+        "sha256": "dff3589e8902d1b08c85530e0dc4771235fe8b21194b9daf42d4ca3d2a651de3",
+        "build_sha256": "dff3589e8902d1b08c85530e0dc4771235fe8b21194b9daf42d4ca3d2a651de3",
+        "matches": true
+      },
+      {
+        "path": "product/engine/src/job_shutdown_diagnostics.rs",
+        "sha256": "4a4b35d904812a4442e50832da1fe736f57ec529024de85ed0ef75ba9b038122",
+        "build_sha256": "4a4b35d904812a4442e50832da1fe736f57ec529024de85ed0ef75ba9b038122",
+        "matches": true
+      }
+    ]
+  },
+  "numeric_precision_limit": "64-bit device/file-id/nanosecond fields omitted from this projection; native path, safe-integer byte size and verified SHA256 retained"
+}

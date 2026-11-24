@@ -40,7 +40,9 @@ export function FailureExplainer({
   nextCheckAtMs,
   actionHandlers,
   variant = "full",
+  appearance = "default",
   disabled,
+  showRecoveryPlan = true,
 }: {
   failure: FailureState;
   rawMessage?: string | null;
@@ -48,7 +50,9 @@ export function FailureExplainer({
   nextCheckAtMs?: number | null;
   actionHandlers?: FailureActionHandlers;
   variant?: "full" | "compact";
+  appearance?: "default" | "display";
   disabled?: boolean;
+  showRecoveryPlan?: boolean;
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -56,13 +60,16 @@ export function FailureExplainer({
 
   const wiredActions = failure.actions.filter((id) => actionHandlers?.[id]);
   const lastFailed = formatLastFailed(lastErrorAtMs);
-  const nextTry = failure.whoActs === "app" ? formatNextTry(nextCheckAtMs) : null;
+  const nextTry = showRecoveryPlan && failure.whoActs === "app" ? formatNextTry(nextCheckAtMs) : null;
+  const labelStyle = appearance === "display"
+    ? { color: "#755c2b", background: "transparent", border: "none", padding: 0, fontWeight: 700 }
+    : toneStyle(failure.tone);
 
   if (variant === "compact") {
     return (
       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <span style={toneStyle(failure.tone)}>{failure.label}</span>
-        <span
+        <span style={labelStyle}>{failure.label}</span>
+        {showRecoveryPlan && <span
           style={{
             fontSize: 10,
             fontWeight: 600,
@@ -70,7 +77,7 @@ export function FailureExplainer({
           }}
         >
           {failure.whoActs === "you" ? "You fix this" : "App handles this"}
-        </span>
+        </span>}
       </span>
     );
   }
@@ -86,18 +93,18 @@ export function FailureExplainer({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, ...(appearance === "display" ? { borderLeft: "3px solid #b5a16a", padding: "7px 12px", background: "linear-gradient(90deg, #fffdf1b3, #fffdf100)" } : {}) }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={toneStyle(failure.tone)}>{failure.label}</span>
-        <span style={{ fontSize: 11, fontWeight: 600, color: failure.whoActs === "you" ? "#1d4ed8" : "#6b7280" }}>
+        <span style={labelStyle}>{failure.label}</span>
+        {showRecoveryPlan && <span style={{ fontSize: 11, fontWeight: 600, color: appearance === "display" ? "#69715b" : failure.whoActs === "you" ? "#1d4ed8" : "#6b7280" }}>
           {failure.whoActs === "you" ? "Who fixes this: You" : "The app handles this"}
-        </span>
+        </span>}
       </div>
       {failure.whatHappened ? <span style={{ fontSize: 12, color: "#374151" }}>{failure.whatHappened}</span> : null}
-      {failure.whoActs === "you" && failure.yourFix ? (
+      {showRecoveryPlan && failure.whoActs === "you" && failure.yourFix ? (
         <span style={{ fontSize: 12, color: "#374151" }}>{failure.yourFix}</span>
       ) : null}
-      {failure.whoActs === "app" && failure.appWillDo ? (
+      {showRecoveryPlan && failure.whoActs === "app" && failure.appWillDo ? (
         <span style={{ fontSize: 12, color: "#374151" }}>{failure.appWillDo}</span>
       ) : null}
       {lastFailed || nextTry ? (

@@ -1,5 +1,16 @@
 # VoxVulgi — Product Spec (Rebuild; Cross-Platform; Local-First)
 
+## YouTube source admission (WP-0344)
+
+- [VV-0344-POLICY-001] Adding a YouTube channel or playlist reports an already-known canonical source and skips saving or indexing it again. Preserve the existing subscription, settings, lifecycle, and jobs.
+- [VV-0344-POLICY-002] Index a newly saved source through its recurring track and canonical saved, active, and excluded media checks. Use playlist IDs and verified channel identity; never merge unrelated sources by title or URL resemblance.
+
+## Automatic archive retries (WP-0343)
+
+- [VV-0343-POLICY-001] Automatically retry a recoverable per-media failure in Video, Image, Instagram or TikTok Archiver after the exact original media is positively verified. Apply this to singles, batches and subscription members. Preserve successful members, original identity and prior attempts.
+- [VV-0343-POLICY-002] Allow at most two automatic retries after the original attempt. Keep deleted, excluded, invalid, unrelated, already saved, canceled and unverified media outside automatic download retries. Existing queue pause, provider limits, cooldown, sign-in and destination rules remain authoritative.
+- [VV-0343-POLICY-003] Jobs and archiver activity distinguish waiting for a retry, actively retrying, failed without a retry and exhausted retries. Show the failure reason and the scheduled retry time when available. A crawl with individual image failures exposes those failures.
+
 ## Selected foreground downloads (WP-0334)
 
 - [VV-0334-POLICY-001] Paused or provider-held single-video submissions, including multiple links submitted together, offer `Download only this video/batch` or `Continue all` and place this submission first; Cancel authorizes no execution.
@@ -48,6 +59,19 @@ Initial language focus: **Korean + Japanese → English**.
 
 ### 4.1 Library + Ingestion (core UX)
 
+- [VV-0341-UX-001] Video, Instagram, TikTok and Image Archive expose primary `Singles` and `Subscriptions` lanes. Each lane places its paste input before list filters; adding a playlist or channel must not require opening nested panels. Use compact lists, toolbars and contextual details rather than additional cards.
+- [VV-0346-UX-001] Video Archiver Singles shows submission stages and the outcome of every entered link, in input order. A link is queued only after its job is accepted. The results distinguish existing downloads, active jobs, duplicate or invalid inputs, and links that need review.
+- [VV-0346-UX-002] Singles activity resumes automatic refresh after a failed read. An open batch report refreshes accepted jobs without navigation and retains the last known status when a refresh fails.
+- [VV-0341-SEARCH-001] Search covers the full canonical matching library or job scope, including relevant displayed titles, source metadata and tags. A rendered page size is not a search limit. Show matching totals and provide access to every result; selecting all matches captures the same full predicate set across pages.
+- [VV-0341-DELETE-001] Confirmed bulk media deletion removes owned files to reclaim space while retaining metadata, source memberships and deletion identities. Subscription refresh and already-queued execution must respect those identities across shared playlists; explicit restoration remains a separate action.
+- [VV-0341-INDEX-001] Normal YouTube, Instagram and TikTok subscription refresh indexes the complete available source before admitting child downloads, resolves publication dates and queues dated eligible videos newest first. Show indexing coverage separately from transfer progress. Unresolved entries remain visible with a reason; bounded protection canaries must not claim complete indexing or replace source totals. Legacy saved refresh caps remain preserved as configuration history and do not truncate normal full-source checks.
+- [VV-0341-IMAGE-001] Image Archive supports saved recurring web/Pinterest sources with due checks, manual refresh and archive controls. Acquired images belong to the canonical library and source membership store; shared physical outputs and deletion identities prevent duplicate acquisition and unwanted redownloads.
+- [VV-0341-DESTINATION-001] If a configured download destination is unavailable, use the host Downloads directory independently of executable or worktree placement. Show the requested and actual destinations and the fallback reason; retain canonical job, source and library tracking.
+- [VV-0341-OPEN-001] Opening or revealing media and folders must leave the application responsive, bound background admission and report timeout or failure truthfully.
+- [VV-0341-STYLE-001] Compact workflows retain the operator-provided iTunes reference finish: metallic silver controls, glossy buttons and selected tabs, recessed slider tracks and metallic thumbs. Distinguish selected, pressed, disabled and keyboard-focus states without adding cards or reducing label readability.
+- [VV-0341-LAYOUT-001] Responsive metallic module tabs fill left and right groups around a permanent central glass screen whose matching dark frame bulges beneath the header. Empty dark chrome can drag the window; controls and glass content cannot. Video subscriptions supply status; other modules retain the blank screen for later purposes. Its Details control remains at the same right-side position while expanding. Subscription thumbnail rows reserve visible right-edge Open folder and info actions; info expands that row into cream-white speckled glossy details containing all existing warnings and actions. Use the actual YouTube mark in an unfilled rounded outline.
+- [VV-0341-LISTS-001] Media, subscription, activity, job, image-source and workspace lists expose every matching record through a continuous scroll range without manual page or load-more gates. Counts and Select all matches describe the complete canonical query. Rendering, metadata hydration and previews remain bounded to the visible neighborhood; showing the complete list must not start a full NAS scan or generate every thumbnail.
+
 - Import local video/audio files.
 - Drag-and-drop import: operators can drag media files onto the Localization Studio home screen to import; visual drop indicator during drag-over; supports multi-file batch; accepted formats include mp4, mkv, avi, mov, webm, mp3, wav, flac, ogg.
 - Downloading: provider layer + batch URL ingest:
@@ -64,6 +88,8 @@ Initial language focus: **Korean + Japanese → English**.
   - preserve the current mapped folder for an existing subscription and reconcile already-downloaded items where practical before queueing fresh downloads,
   - keep per-subscription "already downloaded" continuity state in VoxVulgi-managed storage rather than the physical output folder so imported/NAS overrides remain usable when the global root changes,
   - when one refresh cohort contains overlapping playlist and channel-page, `/videos`, or `/shorts` subscriptions, enumerate the non-playlist sources first so their canonical IDs claim the physical item before playlist discovery,
+  - explicit single-subscription checks may reuse equivalent pending work and receive bounded priority: at most three admitted manual checks before an eligible oldest background cohort; background cohort ordering and provider pacing remain intact,
+  - publish successful refresh metadata atomically before declaring the job successful; only a genuine successful equivalent refresh may satisfy older frozen pending requests, retaining their original rows/history with an explicit coalesced-by-success disposition rather than a fabricated execution,
   - record every playlist/feed association, but only suppress a playlist download when the canonical item is already present or actively claimed; historical membership alone must never hide a missing or unavailable video,
   - backfill existing subscription-source associations into durable source memberships idempotently so upgrades use the same cross-source behavior as newly discovered items,
   - retain a durable subscription source status distinct from the Active/pause toggle: `normal`, automatically recoverable `unavailable`, or manually controlled `deleted`,
@@ -168,7 +194,7 @@ Initial language focus: **Korean + Japanese → English**.
   - sort selector (Date added / Title),
   - view mode (Archive list / Cards),
   - group mode (Container/folder / Flat list),
-  - all filter state persists in localStorage across page switches.
+  - all filter state persists in native UI preferences across page switches; the UI reads an asynchronously hydrated memory projection and imports existing browser preferences without clearing them.
 - Default archive/output media policy:
   - every newly managed video download and newly muxed video deliverable must finalize as MKV; MP4 remains a supported input, playback, import, library, dedupe, and historical-media format but is not a permitted new managed video output,
   - MKV video deliverables contain the selected video and audio streams plus selected/available subtitle tracks with truthful language/title metadata; routine video downloads must not leave SRT/VTT sidecars as the user-facing deliverable after successful embedding,
@@ -239,6 +265,10 @@ Initial language focus: **Korean + Japanese → English**.
 - Cache/history cleanup must be split from output-folder deletion, and custom or external output folders must require a separate explicit opt-in before deletion.
 - Local config, override, and secret writes must be crash-safe and atomic rather than direct in-place truncation writes.
 - After schema readiness, app-owned SQLite access must pass through one bounded runtime with read-only admission, serialized FIFO writer admission, explicit overload/cancellation/shutdown receipts, and bounded WAL health. Automatic Diagnostics reads never checkpoint; passive checkpoint remains an explicit operator action.
+- [VV-0338-POLICY-001] Subscription activity, library title hydration and localization summaries must preserve complete canonical results while avoiding unrelated job-payload scans and reader reservations spanning nested reads or filesystem work; retain the frozen reader limits and admission timeout.
+
+- [VV-0339-POLICY-001] Chrome sign-in offers a shipped YouTube-only, explicit-gesture cookie-export connector and discoverable file import while Chrome stays open; preserve Firefox's direct connection and require explicit Save and test before replacing a saved credential source.
+- [VV-0339-POLICY-002] Connector export must not replace existing files, silently install an extension, read unrelated browser domains, upload cookies, or report successful YouTube authentication from file selection/export alone.
 - "Export diagnostics bundle" (logs + job metadata + redacted config).
 - Recovery UX:
   - a **Safe Mode** startup path to open the app without auto-refresh or heavy background work (so users can export/manage data even when providers regress).
@@ -447,6 +477,7 @@ Current implementation status:
 - Immediately before a queued direct YouTube job can start network or `yt-dlp` work, execution must revalidate canonical present/active/missing/unreachable state. Stale work suppressed by this gate must not start a downloader process, and its terminal record must explain the canonical reason.
 - Every VoxVulgi-owned `yt-dlp` process and its inherited descendants must terminate when the owning desktop process exits normally or crashes; a downloader that cannot be bound to this lifecycle must be terminated immediately and reported as a launch failure.
 - Operator-deleted media is a canonical lifecycle tombstone, not repairable missing media. Normal Video Archiver and Media Library projections exclude it; dedicated Deleted projections keep it discoverable. An All projection orders available rows before deleted rows. Delete and redownload actions operate on explicit stable item IDs and return per-item receipts.
+- Playlist cleanup must retain a searchable history of removed videos and successful restores. Removing a downloaded file must disclose that it affects every source that shares that file. Removing a discovered video without a local file must still block downloads of that provider identity across VoxVulgi. Neither action edits upstream playlists. Only an explicit restore and redownload may allow the exact replacement attempt; a failed or canceled attempt leaves the block in place.
 - Library maintenance must expose unified imported/current identity coverage, source memberships, duplicate candidates, keeper selection, quarantine state, and rollback through existing toolbar, drawer, table, and detail patterns without adding a new dashboard card.
 - Progress UI must update through bounded active projections and stable keyed rows. Heavy history, archive statistics, and filesystem/storage checks run at separate cadences only for visible surfaces, with bounded NAS health states and no whole-page loading flash on progress ticks.
 - **Diagnostics**: storage usage, logs export, version info, privacy settings, panel-switch latency, command overlap, database wait state, queue/identity-claim pressure, bounded NAS-stage timing, and host process-pressure evidence.
@@ -477,7 +508,9 @@ Current implementation status:
 - Browser-cookie auth and recovery flows default to Firefox because that is the operator's current browser session. Automated credential validation and operator-environment testing use Firefox only and must not launch, inspect, or source credentials from another browser; other product-supported sources remain outside this environment's automated test path.
 - **Localization Studio** Workflow Map buttons grouped into 4 categories (Captions & Translation, Voice & Dubbing, Quality & Review, Advanced) instead of a flat button row.
 - **Built-in visual debugger**: deterministic snapshot tool that captures the active worksurface to `governance/snapshots/` for AI orchestrators; supports subfolder and label for organized captures; triggered by Ctrl+Shift+S hotkey or `window.__voxVulgiRequestSnapshot()`.
+- Canonical relocation through `library.relocate` requires the exact prior stored path and verified copied-file SHA256. It updates metadata only; preserve source media until independently verifying the new canonical path and bytes. (WP-0336)
 - **Headless agent bridge**: localhost-only HTTP server that lets AI agents navigate pages (`POST /agent/navigate`), capture snapshots (`POST /agent/snapshot`), read state (`GET /agent/state`), and check health (`GET /agent/health`) without stealing window focus; port written to `agent_bridge_port.txt` in app data on startup.
+- WP-0340 adds explicit Windows POST /agent/snapshot mode:viewport: asynchronous private WebView capture of the current viewport, without a remote-debug port, foreground activation, geometry changes or DOM rasterization fallback. It rejects scroll arguments, bounds one capture and PNG output, and reports busy/unsupported/timeout/errors. Omitted mode retains the legacy snapshot behavior; viewport output does not imply full-scroll coverage or successful hidden/minimized performance until artifact-bound proof.
 
 ## 8.1) Stabilization priorities for commercial readiness (2026-03-03)
 
@@ -606,6 +639,7 @@ Current implementation status:
 - Automatic protection must expose current mode, cooldown attempt count, next test-download time, the first-wait/longest-wait cooldown settings, and manual `Retry now` / `Return to normal` actions. Raw outcome retention is bounded; durable rollups and transition history may grow over time.
 - YouTube PO-token provider capability is a separate readiness state from pacing. A missing/failed PO-token capability must not be misrepresented as a bandwidth or concurrency problem.
 - Canonical provider metadata is keyed by service plus media ID and records remote title, uploader/channel, source URL, published time, thumbnail reference, provider/runtime version, provenance, and observation time independently from job attempts and filename-derived library titles.
+- [WP0340-METADATA-DISCOVERY-001] Flat enumeration validates all discovery metadata before persistence and yields writer admission between bounded atomic chunks. A later failure may retain completed discovery chunks but must report failure without returning successful enumeration entries or publishing refresh success; the public metadata batch API remains atomic for its entire input.
 - Display-title precedence is operator override, canonical remote title, imported/file title, then a stable provider/ID fallback. Missing, placeholder, or encoding-damaged titles may be repaired, but operator-authored titles must never be overwritten automatically.
 - Structured downloader output must be parsed through an explicit UTF-8/JSON contract rather than delimiter parsing that can corrupt multilingual titles.
 - Options must provide module-scoped subnavigation for General, Localization Studio, Video Archiver, Instagram Archiver, TikTok Archiver, Image Archive, Media Library, Jobs/Queue, and Diagnostics. Narrow layouts use a compact accessible selector/rail rather than overflowing horizontal tabs.
@@ -617,7 +651,9 @@ Current implementation status:
 - Media Library primary tabs are All, Videos, Images, Audio, and Favorites. Provider, availability, lifecycle, source/subscription, date, and sort are compact dropdown filters applied by the backend to the canonical full set before pagination.
 - Favorites are additive metadata keyed by canonical library item ID. Missing, unreachable, deleted, or moved media must not silently remove favorite state or source metadata.
 - Media Library search covers canonical remote title, operator/file title, uploader/channel, provider ID, source URL/reference, and tags through an indexed full-set query. Search, counts, selection, and bulk actions must never operate only on the rendered page unless explicitly labeled `loaded`.
+- During a query change, previous results may remain visible for reference while selection and actions wait for the current query. Only a confirmed empty result displays zero. A result whose display title does not contain the query should identify the canonical field that matched when known.
 - Media Library is list-first with an optional bounded grid view, one compact toolbar, saved views where implemented, and a detail drawer for paths/provenance/activity. New card stacks are forbidden; large paths and technical provenance do not dominate the primary row.
+- Saved views preserve search, filters, sort, and layout. The detail drawer exposes file preview and supported actions for the selected item while retaining the result list position. File availability is the last non-invalidated check, separate from deletion status, and browsing does not probe storage.
 
 ## 9) Top 20 ROI backlog (next additions)
 
@@ -699,3 +735,7 @@ Jobs and all archivers use a shared title-first activity list with canonical pag
 - [VV-0320-POLICY-006] Finished job history is purgeable backup-first (dry-run preview, database backup before the first delete, rows before files, localization jobs and queued/running rows excluded) and may be pruned automatically by a `terminal_job_retention_days` setting that is off by default (0) and opt-in through Options; when enabled, the first automatic run happens no earlier than 24 h after app start and never at startup. Subscriptions, library rows, and archive tracking are never touched by history purges.
 
 - [VV-0321-POLICY-001] A direct video download keeps one durable job row per downloaded video/target for the life of that video's download history. Retrying or re-queueing that same video reopens the existing row in place (same job id, `attempt_no` increments) instead of inserting a new job row; the last five attempts are kept as bounded history for inspection. Other job types (localization, refresh, import, image) are unchanged and keep insert-and-link retry semantics with `retry_of_job_id`/`retry_replacement_job_id`. (WP-0321 S6, operator authorized 2026-09-23.)
+
+- [VV-0340-POLICY-STARTUP-STORAGE-001] Startup paints its responsive bootstrap before probing legacy UI preference storage, preserves the stored desktop font scale before mounting the main app, and must measure any remaining synchronous storage task rather than claim it was eliminated by deferral.
+
+- [VV-0340-SPEC-PREFLIGHT-BATCH-001] Subscription checks use bounded cancellation-aware preflight chunks, preserve legacy identity and existing media decisions, and stop at the next admission boundary during shutdown without reporting partial enumeration as a completed check.

@@ -4,12 +4,17 @@ use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
-use url::Url;
+use ureq::ResponseExt;
+use url::{Origin, Url};
+
+#[cfg(test)]
+#[path = "image_batch_tracking_tests.rs"]
+mod tracking_tests;
 
 const DEFAULT_MAX_PAGES: usize = 1500;
 const MAX_MAX_PAGES: usize = 5000;
@@ -143,6 +148,12 @@ pub struct ImageBatchSummary {
     pub skipped_profile_images: usize,
     pub duplicate_images: usize,
     pub failed_images: usize,
+    #[serde(default)]
+    pub failure_reasons: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub page_failure_reasons: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub suppressed_images: usize,
     pub manifest_path: String,
     pub output_dir: String,
 }
@@ -154,13 +165,63 @@ struct ImageCandidate {
     skip_profile: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum CandidateStatus {
     Downloaded,
     Duplicate,
     SkippedProfile,
     SkippedCustomKeyword,
-    Failed,
+    Failed(&'static str),
+    Retryable { url: String, reason: &'static str },
+    SkippedDeleted,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImageMemberRetry {
+    pub key: String,
+    pub page_url: String,
+    pub urls: Vec<String>,
+    pub verified_url: String,
+    pub number: u8,
+    pub not_before_ms: i64,
+    pub reason: String,
+}
+
+const IMAGE_RETRY_LIMIT: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageAdmission {
+    Acquire,
+    Existing,
+    Deleted,
+}
+
+pub trait ImageAcquisition {
+    fn request_origin(&self) -> Option<Origin> { None }
+    fn admit_candidate(&mut self, page_url: &str, urls: &[String]) -> Result<ImageAdmission>;
+    fn admit_variant(&mut self, url: &str) -> Result<ImageAdmission>;
+    fn before_write(&mut self, url: &str) -> Result<()>;
+    fn finalize(&mut self, page_url: &str, url: &str, urls: &[String], path: &Path) -> Result<()>;
+    fn finalize_guarded(&mut self, page_url: &str, url: &str, urls: &[String], path: &Path, _guard: &crate::library::PhysicalOutputGuard) -> Result<()> {
+        self.finalize(page_url, url, urls, path)
+    }
+    fn cleanup_failed_output(&self, _path: &Path) -> Result<bool> { Ok(true) }
+    fn abort(&mut self) -> Result<()>;
+    fn pending_retries(&self) -> Result<Vec<ImageMemberRetry>> { Ok(Vec::new()) }
+    fn save_retry(&self, _retry: &ImageMemberRetry) -> Result<()> { Ok(()) }
+    fn show_retry(&self, _retry: &ImageMemberRetry) -> Result<()> { Ok(()) }
+    fn finish_retry(&self, _key: &str) -> Result<()> { Ok(()) }
+    fn retry_allowed(&self) -> Result<bool> { Ok(true) }
+}
+
+struct UntrackedImageAcquisition;
+
+impl ImageAcquisition for UntrackedImageAcquisition {
+    fn admit_candidate(&mut self, _: &str, _: &[String]) -> Result<ImageAdmission> { Ok(ImageAdmission::Acquire) }
+    fn admit_variant(&mut self, _: &str) -> Result<ImageAdmission> { Ok(ImageAdmission::Acquire) }
+    fn before_write(&mut self, _: &str) -> Result<()> { Ok(()) }
+    fn finalize(&mut self, _: &str, _: &str, _: &[String], _: &Path) -> Result<()> { Ok(()) }
+    fn abort(&mut self) -> Result<()> { Ok(()) }
 }
 
 pub fn build_image_batch_request(
@@ -206,9 +267,27 @@ pub fn run_image_batch_download<FShouldCancel, FSetProgress, FLog>(
     request: &ImageBatchRequest,
     output_root: &Path,
     manifest_path: &Path,
+    should_cancel: FShouldCancel,
+    set_progress: FSetProgress,
+    log_line: FLog,
+) -> Result<ImageBatchSummary>
+where
+    FShouldCancel: FnMut() -> Result<bool>,
+    FSetProgress: FnMut(f32) -> Result<()>,
+    FLog: FnMut(&str, &str, serde_json::Value) -> Result<()>,
+{
+    run_image_batch_download_tracked(request, output_root, manifest_path, should_cancel,
+        set_progress, log_line, &mut UntrackedImageAcquisition)
+}
+
+pub fn run_image_batch_download_tracked<FShouldCancel, FSetProgress, FLog>(
+    request: &ImageBatchRequest,
+    output_root: &Path,
+    manifest_path: &Path,
     mut should_cancel: FShouldCancel,
     mut set_progress: FSetProgress,
     mut log_line: FLog,
+    acquisition: &mut impl ImageAcquisition,
 ) -> Result<ImageBatchSummary>
 where
     FShouldCancel: FnMut() -> Result<bool>,
@@ -229,6 +308,10 @@ where
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(25)))
         .user_agent(DEFAULT_USER_AGENT);
+    let network_origin = acquisition.request_origin();
+    if network_origin.is_some() {
+        config = config.proxy(None).max_redirects(0);
+    }
     let agent: ureq::Agent = config.build().into();
 
     let allowed_hosts: HashSet<String> = request
@@ -241,12 +324,23 @@ where
     let mut visited_pages: HashSet<String> = HashSet::new();
     let mut seen_image_urls: HashSet<String> = HashSet::new();
     let mut seen_hashes: HashSet<String> = HashSet::new();
+    let mut pending_retries = VecDeque::from(acquisition.pending_retries()?);
+    if pending_retries.iter().any(|retry| {
+        !allows_image_request(network_origin.as_ref(), &retry.page_url)
+            || !allows_image_request(network_origin.as_ref(), &retry.verified_url)
+    }) {
+        return Err(EngineError::InstallFailed("Image retry is outside the owned fixture origin".into()));
+    }
+    seen_image_urls.extend(pending_retries.iter().map(|retry| retry.key.clone()));
 
     let mut pages_crawled = 0_usize;
     let mut downloaded = 0_usize;
     let mut skipped_profile = 0_usize;
     let mut duplicate_images = 0_usize;
     let mut failed_images = 0_usize;
+    let mut failure_reasons = BTreeMap::new();
+    let mut page_failure_reasons = BTreeMap::new();
+    let mut suppressed_images = 0_usize;
 
     while let Some(page_url) = queue.pop_front() {
         if pages_crawled >= request.max_pages {
@@ -261,6 +355,10 @@ where
             continue;
         }
 
+        if !allows_image_request(network_origin.as_ref(), &page_url) {
+            *page_failure_reasons.entry("Image source is outside the owned fixture origin".into()).or_insert(0) += 1;
+            continue;
+        }
         if !request.allow_cross_domain {
             let Some(host) = host_of(&page_url) else {
                 continue;
@@ -274,6 +372,7 @@ where
             match call_get_with_cookie(&agent, &page_url, request.auth_cookie.as_deref()) {
                 Ok(resp) => resp,
                 Err(err) => {
+                    *page_failure_reasons.entry("Could not connect to the image source page".into()).or_insert(0) += 1;
                     log_line(
                         "warn",
                         "image_batch_page_fetch_failed",
@@ -286,12 +385,15 @@ where
                 }
             };
 
-        if response.status().as_u16() >= 400 {
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            *page_failure_reasons.entry(image_http_failure(status).into()).or_insert(0) += 1;
             continue;
         }
 
         let content_type = header_string(&response, "content-type");
         if !is_html_content_type(&content_type) {
+            *page_failure_reasons.entry("Source URL did not return a supported image page".into()).or_insert(0) += 1;
             continue;
         }
 
@@ -302,6 +404,7 @@ where
             .read_to_end(&mut html_buf)
             .is_err()
         {
+            *page_failure_reasons.entry("Source page transfer did not complete".into()).or_insert(0) += 1;
             continue;
         }
 
@@ -321,9 +424,17 @@ where
         )?;
 
         let candidates = extract_image_candidates(&document, &page_url);
-        for candidate in candidates {
+        for mut candidate in candidates {
             if should_cancel()? {
                 break;
+            }
+            if network_origin.is_some() {
+                candidate.urls.retain(|url| allows_image_request(network_origin.as_ref(), url));
+                if candidate.urls.is_empty() {
+                    failed_images += 1;
+                    *failure_reasons.entry("Image URL is outside the owned fixture origin".into()).or_insert(0) += 1;
+                    continue;
+                }
             }
             let Some(first_url) = candidate.urls.first() else {
                 continue;
@@ -340,21 +451,48 @@ where
             let image_out_dir = output_root.join(host_folder).join("images");
             std::fs::create_dir_all(&image_out_dir)?;
 
-            let (status, saved_path, byte_count, digest) = download_candidate_image(
+            let result = download_candidate_image(
                 &agent,
                 &candidate,
                 &image_out_dir,
                 &mut seen_hashes,
                 &request.skip_url_keywords,
                 request.auth_cookie.as_deref(),
+                acquisition,
+                None,
             );
+            let released = acquisition.abort();
+            let (status, saved_path, byte_count, digest) = match (result, released) {
+                (Ok(result), Ok(())) => result,
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => return Err(error),
+                (Err(error), Err(release_error)) => return Err(EngineError::InstallFailed(format!(
+                    "{error}; image claim release also failed: {release_error}"
+                ))),
+            };
 
-            match status {
+            match &status {
                 CandidateStatus::Downloaded => downloaded += 1,
                 CandidateStatus::Duplicate => duplicate_images += 1,
                 CandidateStatus::SkippedProfile => skipped_profile += 1,
                 CandidateStatus::SkippedCustomKeyword => {}
-                CandidateStatus::Failed => failed_images += 1,
+                CandidateStatus::Failed(reason) => {
+                    failed_images += 1;
+                    *failure_reasons.entry((*reason).to_string()).or_insert(0) += 1;
+                }
+                CandidateStatus::Retryable { url, reason } => {
+                    let retry = ImageMemberRetry {
+                        key: first_url.clone(),
+                        page_url: candidate.page_url.clone(),
+                        urls: candidate.urls.clone(),
+                        verified_url: url.clone(),
+                        number: 1,
+                        not_before_ms: retry_clock_ms().saturating_add(30_000),
+                        reason: (*reason).to_string(),
+                    };
+                    acquisition.save_retry(&retry)?;
+                    pending_retries.push_back(retry);
+                }
+                CandidateStatus::SkippedDeleted => suppressed_images += 1,
             }
 
             write_manifest_row(
@@ -362,11 +500,12 @@ where
                 &[
                     &candidate.page_url,
                     first_url,
-                    status_as_str(status),
+                    status_as_str(&status),
                     saved_path.as_deref().unwrap_or(""),
                     &byte_count.map(|v| v.to_string()).unwrap_or_default(),
                     digest.as_deref().unwrap_or(""),
                     &candidate.urls.len().to_string(),
+                    candidate_reason(&status),
                 ],
             )?;
         }
@@ -374,7 +513,7 @@ where
         let (next_links, content_links) =
             discover_links(&document, &page_url, request.follow_content_links);
         for link in next_links.into_iter().chain(content_links.into_iter()) {
-            if visited_pages.contains(&link) {
+            if visited_pages.contains(&link) || !allows_image_request(network_origin.as_ref(), &link) {
                 continue;
             }
             if !request.allow_cross_domain {
@@ -393,6 +532,69 @@ where
         }
     }
 
+    while let Some(mut retry) = pending_retries.pop_front() {
+        if should_cancel()? { break; }
+        acquisition.show_retry(&retry)?;
+        loop {
+            if should_cancel()? { break; }
+            let remaining = retry.not_before_ms.saturating_sub(retry_clock_ms());
+            if remaining <= 0 && acquisition.retry_allowed()? { break; }
+            thread::sleep(Duration::from_millis(if remaining > 0 { remaining.min(250) as u64 } else { 1000 }));
+        }
+        if should_cancel()? { break; }
+        let mut retry_urls: Vec<_> = retry.urls.iter()
+            .filter(|url| allows_image_request(network_origin.as_ref(), url))
+            .cloned().collect();
+        if network_origin.is_some() && retry_urls.is_empty() {
+            retry_urls.push(retry.verified_url.clone());
+        }
+        let candidate = ImageCandidate {
+            page_url: retry.page_url.clone(),
+            urls: retry_urls,
+            skip_profile: false,
+        };
+        let host_folder = sanitize_name(host_of(&candidate.page_url).as_deref().unwrap_or("unknown-host"));
+        let output_dir = output_root.join(host_folder).join("images");
+        std::fs::create_dir_all(&output_dir)?;
+        let result = download_candidate_image(
+            &agent, &candidate, &output_dir, &mut seen_hashes, &request.skip_url_keywords,
+            request.auth_cookie.as_deref(), acquisition, Some(&retry.verified_url),
+        );
+        acquisition.abort()?;
+        let (mut status, saved, bytes, digest) = result?;
+        if let CandidateStatus::Retryable { reason, .. } = &status {
+            if retry.number < IMAGE_RETRY_LIMIT {
+                retry.number += 1;
+                retry.not_before_ms = retry_clock_ms().saturating_add(120_000);
+                retry.reason = (*reason).to_string();
+                acquisition.save_retry(&retry)?;
+            } else {
+                status = CandidateStatus::Failed("Image transfer failed after two automatic retries");
+            }
+        }
+        let scheduled = matches!(&status, CandidateStatus::Retryable { .. });
+        write_manifest_row(&mut manifest, &[
+            &candidate.page_url, &retry.verified_url, status_as_str(&status),
+            saved.as_deref().unwrap_or(""), &bytes.map(|v| v.to_string()).unwrap_or_default(),
+            digest.as_deref().unwrap_or(""), &candidate.urls.len().to_string(), candidate_reason(&status),
+        ])?;
+        manifest.flush()?;
+        if scheduled {
+            pending_retries.push_back(retry);
+            continue;
+        }
+        acquisition.finish_retry(&retry.key)?;
+        match status {
+            CandidateStatus::Downloaded => downloaded += 1,
+            CandidateStatus::Duplicate => duplicate_images += 1,
+            CandidateStatus::SkippedDeleted => suppressed_images += 1,
+            CandidateStatus::Failed(reason) => {
+                failed_images += 1;
+                *failure_reasons.entry(reason.to_string()).or_insert(0) += 1;
+            }
+            _ => {}
+        }
+    }
     manifest.flush()?;
 
     Ok(ImageBatchSummary {
@@ -401,9 +603,18 @@ where
         skipped_profile_images: skipped_profile,
         duplicate_images,
         failed_images,
+        failure_reasons,
+        page_failure_reasons,
+        suppressed_images,
         manifest_path: manifest_path.to_string_lossy().to_string(),
         output_dir: output_root.to_string_lossy().to_string(),
     })
+}
+
+fn retry_clock_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis().min(i64::MAX as u128) as i64)
+        .unwrap_or_default()
 }
 
 fn normalize_start_urls(inputs: Vec<String>) -> Result<Vec<String>> {
@@ -1364,9 +1575,16 @@ fn download_candidate_image(
     seen_hashes: &mut HashSet<String>,
     skip_url_keywords: &[String],
     auth_cookie: Option<&str>,
-) -> (CandidateStatus, Option<String>, Option<u64>, Option<String>) {
+    acquisition: &mut impl ImageAcquisition,
+    retry_url: Option<&str>,
+) -> Result<(CandidateStatus, Option<String>, Option<u64>, Option<String>)> {
     if candidate.skip_profile {
-        return (CandidateStatus::SkippedProfile, None, None, None);
+        return Ok((CandidateStatus::SkippedProfile, None, None, None));
+    }
+    match acquisition.admit_candidate(&candidate.page_url, &candidate.urls)? {
+        ImageAdmission::Acquire => {}
+        ImageAdmission::Existing => return Ok((CandidateStatus::Duplicate, None, None, None)),
+        ImageAdmission::Deleted => return Ok((CandidateStatus::SkippedDeleted, None, None, None)),
     }
 
     struct DownloadedVariant {
@@ -1376,11 +1594,17 @@ fn download_candidate_image(
         digest: String,
     }
 
-    let mut queue: VecDeque<String> = candidate.urls.iter().cloned().collect();
+    let mut queue: VecDeque<String> = match retry_url {
+        Some(url) => VecDeque::from([url.to_string()]),
+        None => candidate.urls.iter().cloned().collect(),
+    };
     let mut visited: HashSet<String> = HashSet::new();
     let mut saw_custom_skip = false;
     let mut saw_duplicate: Option<(u64, String)> = None;
     let mut best: Option<DownloadedVariant> = None;
+    let mut retryable = None;
+    let mut failure = "Image source could not be verified";
+    let network_origin = acquisition.request_origin();
 
     while let Some(url) = queue.pop_front() {
         if visited.len() >= MAX_INLINE_RESOLVE_PAGES {
@@ -1390,6 +1614,10 @@ fn download_candidate_image(
             continue;
         }
 
+        if !allows_image_request(network_origin.as_ref(), &url) {
+            failure = "Image URL is outside the owned fixture origin";
+            continue;
+        }
         if keyword_match_dynamic(&url, skip_url_keywords) {
             saw_custom_skip = true;
             continue;
@@ -1398,18 +1626,35 @@ fn download_candidate_image(
             continue;
         }
 
+        match acquisition.admit_variant(&url)? {
+            ImageAdmission::Acquire => {}
+            ImageAdmission::Existing => return Ok((CandidateStatus::Duplicate, None, None, None)),
+            ImageAdmission::Deleted => return Ok((CandidateStatus::SkippedDeleted, None, None, None)),
+        }
         let mut response = match call_get_with_cookie(agent, &url, auth_cookie) {
             Ok(resp) => resp,
-            Err(_) => continue,
+            Err(_) => {
+                failure = "Connection failed before the image could be verified";
+                continue;
+            }
         };
-        if response.status().as_u16() >= 400 {
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            failure = image_http_failure(status);
+            continue;
+        }
+        let exact_response = Url::parse(&url).ok().is_some_and(|requested|
+            Url::parse(&response.get_uri().to_string()).is_ok_and(|final_url| final_url == requested)
+        );
+        if retry_url.is_some() && !exact_response {
+            failure = "Image retry redirected away from the verified image";
             continue;
         }
 
         let content_type = header_string(&response, "content-type");
 
         if !content_type.contains("image") && !looks_like_image_url(&url) {
-            if !is_html_content_type(&content_type) {
+            if retry_url.is_some() || !is_html_content_type(&content_type) {
                 continue;
             }
 
@@ -1446,16 +1691,30 @@ fn download_candidate_image(
         }
 
         let mut data = Vec::new();
-        if response
+        if let Err(error) = response
             .body_mut()
             .as_reader()
             .read_to_end(&mut data)
-            .is_err()
         {
+            failure = "Image connection ended before the transfer completed";
+            if exact_response && has_image_signature(&data) && matches!(
+                error.kind(),
+                std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::TimedOut |
+                std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset |
+                std::io::ErrorKind::BrokenPipe
+            ) {
+                retryable = Some(CandidateStatus::Retryable { url, reason: failure });
+            }
             continue;
         }
 
         if data.is_empty() {
+            continue;
+        }
+        let prefix = String::from_utf8_lossy(&data[..data.len().min(256)]).trim_start().to_ascii_lowercase();
+        if is_html_content_type(&content_type) || prefix.starts_with("<html") ||
+            prefix.starts_with("<!doctype html") || (retry_url.is_some() && !has_image_signature(&data)) {
+            failure = "Image link returned a page or an unverified image";
             continue;
         }
         if data.len() < 512 && keyword_match(&url, THUMB_HINTS) {
@@ -1527,27 +1786,117 @@ fn download_candidate_image(
         };
         let filename = format!("{stem}_{}{}", &chosen.digest[..12], ext);
         let out_path = output_dir.join(filename);
-        if std::fs::write(&out_path, &chosen.data).is_err() {
-            return (CandidateStatus::Failed, None, None, None);
+        let output_guard = crate::library::PhysicalOutputGuard::acquire(&out_path)?;
+        acquisition.before_write(&chosen.url)?;
+        let created = write_selected_image(&out_path, &chosen.data, &chosen.digest)?;
+        let created_identity = if created { output_file_identity(&out_path)? } else { None };
+        if let Err(error) = acquisition.finalize_guarded(&candidate.page_url, &chosen.url, &candidate.urls, &out_path, &output_guard) {
+            let unchanged = if created {
+                std::fs::read(&out_path).map(|bytes| hex::encode(Sha256::digest(&bytes)) == chosen.digest).unwrap_or(false)
+            } else { false };
+            let same_identity = created_identity.is_some() && output_file_identity(&out_path).ok().flatten() == created_identity;
+            let cleanup_allowed = created && unchanged && same_identity && acquisition.cleanup_failed_output(&out_path)?;
+            if cleanup_allowed {
+                if let Err(cleanup_error) = std::fs::remove_file(&out_path) {
+                    if cleanup_error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(EngineError::InstallFailed(format!(
+                            "{error}; newly created unregistered image could not be removed: {cleanup_error}"
+                        )));
+                    }
+                }
+            }
+            if created && !cleanup_allowed {
+                return Err(EngineError::InstallFailed(format!("{error}; image bytes preserved because concurrent canonical ownership cannot be excluded: {}", out_path.display())));
+            }
+            return Err(error);
         }
 
         seen_hashes.insert(chosen.digest.clone());
-        return (
+        return Ok((
             CandidateStatus::Downloaded,
             Some(out_path.to_string_lossy().to_string()),
             Some(chosen.data.len() as u64),
             Some(chosen.digest),
-        );
+        ));
     }
 
     if let Some((bytes, digest)) = saw_duplicate {
-        return (CandidateStatus::Duplicate, None, Some(bytes), Some(digest));
+        return Ok((CandidateStatus::Duplicate, None, Some(bytes), Some(digest)));
     }
 
-    if saw_custom_skip {
-        (CandidateStatus::SkippedCustomKeyword, None, None, None)
+    if let Some(retry) = retryable {
+        Ok((retry, None, None, None))
+    } else if saw_custom_skip {
+        Ok((CandidateStatus::SkippedCustomKeyword, None, None, None))
     } else {
-        (CandidateStatus::Failed, None, None, None)
+        Ok((CandidateStatus::Failed(failure), None, None, None))
+    }
+}
+
+fn has_image_signature(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n") ||
+        bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") ||
+        bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") ||
+        (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")) ||
+        (bytes.get(4..8) == Some(b"ftyp") && matches!(
+            bytes.get(8..12), Some(b"avif" | b"avis" | b"heic" | b"heix")
+        ))
+}
+
+fn image_http_failure(status: u16) -> &'static str {
+    match status {
+        401 | 403 => "Image source denied access",
+        404 => "Image source link was unavailable (HTTP 404)",
+        410 => "Image source link was removed (HTTP 410)",
+        429 => "Image source requested a cooldown (HTTP 429)",
+        _ => "Image source returned an unsuccessful HTTP response",
+    }
+}
+
+fn output_file_identity(path: &Path) -> Result<Option<(u64, u64)>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let file = std::fs::File::open(path)?;
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(Some((info.dwVolumeSerialNumber as u64, ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64)))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path)?;
+        Ok(Some((metadata.dev(), metadata.ino())))
+    }
+    #[cfg(not(any(windows, unix)))]
+    { let _ = path; Ok(None) }
+}
+
+fn write_selected_image(path: &Path, data: &[u8], expected_digest: &str) -> Result<bool> {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            if let Err(error) = file.write_all(data) {
+                drop(file);
+                let cleanup = std::fs::remove_file(path);
+                return Err(EngineError::InstallFailed(format!(
+                    "image write failed: {error}; partial-file cleanup: {cleanup:?}"
+                )));
+            }
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = std::fs::read(path)?;
+            if hex::encode(Sha256::digest(&existing)) != expected_digest {
+                return Err(EngineError::InstallFailed(
+                    "image output name conflicts with different existing bytes; existing file was preserved".into()
+                ));
+            }
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -1689,6 +2038,12 @@ fn call_get_with_cookie(
     request.call()
 }
 
+fn allows_image_request(origin: Option<&Origin>, raw: &str) -> bool {
+    origin.is_none_or(|origin| Url::parse(raw).is_ok_and(|url| {
+        &url.origin() == origin && url.username().is_empty() && url.password().is_none()
+    }))
+}
+
 fn header_string(response: &ureq::http::Response<ureq::Body>, key: &str) -> String {
     response
         .headers()
@@ -1731,18 +2086,27 @@ fn guess_extension(url: &str, content_type: &str) -> &'static str {
     }
 }
 
-fn status_as_str(value: CandidateStatus) -> &'static str {
+fn status_as_str(value: &CandidateStatus) -> &'static str {
     match value {
         CandidateStatus::Downloaded => "downloaded",
         CandidateStatus::Duplicate => "duplicate",
         CandidateStatus::SkippedProfile => "skipped_profile",
         CandidateStatus::SkippedCustomKeyword => "skipped_custom_keyword",
-        CandidateStatus::Failed => "failed_all_variants",
+        CandidateStatus::Failed(_) => "failed_all_variants",
+        CandidateStatus::Retryable { .. } => "retry_scheduled",
+        CandidateStatus::SkippedDeleted => "skipped_operator_deleted",
+    }
+}
+
+fn candidate_reason(status: &CandidateStatus) -> &str {
+    match status {
+        CandidateStatus::Failed(reason) | CandidateStatus::Retryable { reason, .. } => reason,
+        _ => "",
     }
 }
 
 fn write_manifest_header(writer: &mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()> {
-    writer.write_all(b"page_url,image_url,status,saved_path,bytes,sha256,variant_count\n")
+    writer.write_all(b"page_url,image_url,status,saved_path,bytes,sha256,variant_count,reason\n")
 }
 
 fn write_manifest_row(
@@ -1791,6 +2155,15 @@ mod tests {
         assert!(normalize_http_url("https://example.com").is_ok());
         assert!(normalize_http_url("http://example.com").is_ok());
         assert!(normalize_http_url("ftp://example.com").is_err());
+    }
+
+    #[test]
+    fn scoped_image_request_rejects_other_loopback_ports_and_userinfo() {
+        let origin = Url::parse("http://127.0.0.1:45671/").unwrap().origin();
+        assert!(allows_image_request(Some(&origin), "http://127.0.0.1:45671/nested/image.png"));
+        assert!(!allows_image_request(Some(&origin), "http://127.0.0.1:45672/image.png"));
+        assert!(!allows_image_request(Some(&origin), "http://fixture@127.0.0.1:45671/image.png"));
+        assert!(allows_image_request(None, "https://example.invalid/legacy.png"));
     }
 
     #[test]

@@ -97,8 +97,8 @@ class VoxVulgiArchiveMetadataPP(FFmpegPostProcessor):
         if info['ext'] != 'mkv':
             raise PostProcessingError('Archive metadata requires finalized MKV')
         audio = self.selected_audio_formats(info)
-        observed = [s for s in self.get_metadata_object(filename)['streams']
-                    if s.get('codec_type') == 'audio']
+        streams = self.get_metadata_object(filename)['streams']
+        observed = [s for s in streams if s.get('codec_type') == 'audio']
         # FFmpegMergerPP maps one audio stream per selected format, in selection order.
         # A progressive source is therefore safe only when it contains exactly one audio.
         if len(audio) != len(observed):
@@ -120,11 +120,36 @@ class VoxVulgiArchiveMetadataPP(FFmpegPostProcessor):
                                   'language': language or None, 'title': title or None})
         titles = {t['language']: t['title'] for t in
                   info.get('voxvulgi_archive_policy', {}).get('subtitles', [])}
+        tiktok = str(info.get('extractor_key', info.get('extractor', ''))).lower() == 'tiktok'
         for index, (lang, track) in enumerate(subtitles.items()):
-            track['name'] = titles.get(lang) or track.get('name') or lang
-            options.extend([f'-metadata:s:s:{index}',
-                            'language=' + (ISO639Utils.short2long(lang) or lang),
-                            f'-metadata:s:s:{index}', 'title=' + (track.get('name') or lang)])
+            title = titles.get(lang) or track.get('name')
+            language = ISO639Utils.short2long(lang) or lang
+            qualified = re.fullmatch(r'[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{1,8})+', lang)
+            if tiktok and len(subtitles) == 1 and qualified:
+                observed_subtitles = [s for s in streams if s.get('codec_type') == 'subtitle']
+                if len(observed_subtitles) != 1:
+                    raise PostProcessingError('TikTok subtitle locale has ambiguous embedded track mapping')
+                tags = {k.lower(): v for k, v in (observed_subtitles[0].get('tags') or {}).items()}
+                observed_language = str(tags.get('language', '')).lower()
+                observed_title = tags.get('title')
+                if (observed_language not in {language.lower(), lang.lower()}
+                        or (title and observed_title is not None and observed_title != title)):
+                    raise PostProcessingError('TikTok subtitle locale does not match the embedded track metadata')
+                if observed_language != lang.lower():
+                    # Rust verifies the caption payload against this sidecar before publication.
+                    sidecar = f'{os.path.splitext(filename)[0]}.{lang}.srt'
+                    selected_sidecar = track.get('filepath')
+                    if (not isinstance(selected_sidecar, str) or not os.path.isfile(sidecar)
+                            or os.path.islink(sidecar) or os.path.normcase(os.path.realpath(sidecar))
+                            != os.path.normcase(os.path.realpath(selected_sidecar))):
+                        raise PostProcessingError('TikTok subtitle locale is missing its selected SRT sidecar')
+                language = lang
+            else:
+                title = title or lang
+            options.extend([f'-metadata:s:s:{index}', 'language=' + language])
+            if title:
+                track['name'] = title
+                options.extend([f'-metadata:s:s:{index}', 'title=' + title])
         info['voxvulgi_archive_audio_metadata'] = {'schema_version': 1, 'tracks': audio_receipt}
         if len(options) == 4:
             return [], info

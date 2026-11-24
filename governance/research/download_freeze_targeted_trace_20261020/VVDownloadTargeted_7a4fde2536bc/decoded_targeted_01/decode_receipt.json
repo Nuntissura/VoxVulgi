@@ -1,0 +1,1581 @@
+{
+  "target_pid": 431688,
+  "etl_sha256": "F7630F9555F749AD8230CBF353D3FF6FB443E0F9E3A4F37F9655445ED26A5AE6",
+  "started_at_ms": 1792534876649,
+  "status": "decoded_pending_attribution",
+  "etl_unchanged": true,
+  "target_pids": [
+    431688
+  ],
+  "etl_last_write_utc": "2026-10-20T22:20:34.8921541Z",
+  "result": {
+    "total_events": 54091623,
+    "events_lost": 10877167,
+    "session_start_utc": "2026-10-20T22:01:26.6435875Z",
+    "session_end_utc": "2026-10-20T22:05:19.9867000Z",
+    "observed": {
+      "stacks": 1296625,
+      "files": 926213,
+      "disk": 91846,
+      "names": 15364,
+      "images": 164495,
+      "storport": 295443,
+      "threads": 630802,
+      "processes": 13908
+    },
+    "written": {
+      "stacks": 1000000,
+      "files": 926213,
+      "disk": 91846,
+      "names": 15364,
+      "images": 100000,
+      "storport": 295443,
+      "threads": 630802,
+      "processes": 13908
+    },
+    "caps": {
+      "stacks": 1000000,
+      "files": 1000000,
+      "disk": 1000000,
+      "names": 500000,
+      "images": 100000,
+      "storport": 1000000,
+      "threads": 1000000,
+      "processes": 100000
+    },
+    "truncated": {
+      "stacks": true,
+      "files": false,
+      "disk": false,
+      "names": false,
+      "images": true,
+      "storport": false,
+      "threads": false,
+      "processes": false
+    },
+    "payload_decode_errors": 0,
+    "categories": {
+      "Windows Kernel/DiskIO/Write": 30787,
+      "Windows Kernel/DiskIO/WriteInit": 25176,
+      "Windows Kernel/Image/Load": 71109,
+      "Windows Kernel/Image/Unload": 67821,
+      "Windows Kernel/DiskIO/ReadInit": 13815,
+      "Windows Kernel/FileIO/Create": 79469,
+      "Windows Kernel/FileIO/OperationEnd": 464379,
+      "Windows Kernel/FileIO/QueryInfo": 81502,
+      "Windows Kernel/FileIO/FSControl": 13506,
+      "Windows Kernel/FileIO/Cleanup": 66599,
+      "Windows Kernel/FileIO/Close": 62019,
+      "Windows Kernel/FileIO/Read": 121514,
+      "Windows Kernel/DiskIO/FlushBuffers": 2032,
+      "Windows Kernel/DiskIO/FlushInit": 1744,
+      "Windows Kernel/DiskIO/Read": 18292,
+      "Windows Kernel/Image/DCStart": 19817,
+      "Windows Kernel/Thread/CSwitch": 626398,
+      "Windows Kernel/FileIO/FileCreate": 7137,
+      "Windows Kernel/FileIO/Write": 18930,
+      "Windows Kernel/FileIO/Flush": 471,
+      "Windows Kernel/FileIO/DirEnum": 9970,
+      "Windows Kernel/FileIO/Rename": 25,
+      "Windows Kernel/FileIO/FileDelete": 2415,
+      "Windows Kernel/Thread/Stop": 1881,
+      "Windows Kernel/FileIO/SetInfo": 86,
+      "Windows Kernel/Thread/Start": 1913,
+      "Windows Kernel/FileIO/Opcode(84)": 7437,
+      "Windows Kernel/FileIO/Delete": 100,
+      "Windows Kernel/FileIO/Opcode(86)": 206,
+      "Windows Kernel/Thread/SetName": 520,
+      "Windows Kernel/Thread/DCStart": 69,
+      "Windows Kernel/Image/DCStop": 5748,
+      "Windows Kernel/Thread/DCStop": 21,
+      "Windows Kernel/FileIO/FileRundown": 5812
+    },
+    "schemas": {
+      "Windows Kernel/DiskIO/Write": [
+        "DiskNumber",
+        "IrpFlags",
+        "Priority",
+        "TransferSize",
+        "ByteOffset",
+        "Irp",
+        "ElapsedTimeMSec",
+        "DiskServiceTimeMSec",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/WriteInit": [
+        "Irp"
+      ],
+      "Windows Kernel/Image/Load": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/Image/Unload": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/ReadInit": [
+        "Irp"
+      ],
+      "Windows Kernel/FileIO/Create": [
+        "IrpPtr",
+        "FileObject",
+        "CreateOptions",
+        "CreateDisposition",
+        "FileAttributes",
+        "ShareAccess",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/OperationEnd": [
+        "IrpPtr",
+        "ExtraInfo",
+        "NtStatus"
+      ],
+      "Windows Kernel/FileIO/QueryInfo": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/FSControl": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Cleanup": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Close": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Read": [
+        "Offset",
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "IoSize",
+        "IoFlags",
+        "FileName"
+      ],
+      "Windows Kernel/DiskIO/FlushBuffers": [
+        "DiskNumber",
+        "IrpFlags",
+        "Irp",
+        "ElapsedTimeMSec"
+      ],
+      "Windows Kernel/DiskIO/FlushInit": [
+        "Irp"
+      ],
+      "Windows Kernel/DiskIO/Read": [
+        "DiskNumber",
+        "IrpFlags",
+        "Priority",
+        "TransferSize",
+        "ByteOffset",
+        "Irp",
+        "ElapsedTimeMSec",
+        "DiskServiceTimeMSec",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/Image/DCStart": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/Thread/CSwitch": [
+        "OldThreadID",
+        "OldProcessID",
+        "OldProcessName",
+        "NewThreadID",
+        "NewProcessID",
+        "NewProcessName",
+        "ProcessorNumber",
+        "NewThreadPriority",
+        "OldThreadPriority",
+        "NewThreadQuantum",
+        "OldThreadQuantum",
+        "OldThreadWaitReason",
+        "OldThreadWaitMode",
+        "OldThreadState",
+        "OldThreadWaitIdealProcessor",
+        "NewThreadWaitTime"
+      ],
+      "Windows Kernel/FileIO/FileCreate": [
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Write": [
+        "Offset",
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "IoSize",
+        "IoFlags",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Flush": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/DirEnum": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "DirectoryName",
+        "Length",
+        "InfoClass",
+        "FileIndex",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Rename": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/FileDelete": [
+        "FileKey",
+        "FileName"
+      ],
+      "Windows Kernel/Thread/Stop": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/FileIO/SetInfo": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/Thread/Start": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/FileIO/Opcode(84)": [],
+      "Windows Kernel/FileIO/Delete": [
+        "IrpPtr",
+        "FileObject",
+        "FileKey",
+        "ExtraInfo",
+        "InfoClass",
+        "FileName"
+      ],
+      "Windows Kernel/FileIO/Opcode(86)": [],
+      "Windows Kernel/Thread/SetName": [
+        "ThreadName"
+      ],
+      "Windows Kernel/Thread/DCStart": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/Image/DCStop": [
+        "ImageBase",
+        "ImageSize",
+        "ImageChecksum",
+        "TimeDateStamp",
+        "DefaultBase",
+        "BuildTime",
+        "FileName"
+      ],
+      "Windows Kernel/Thread/DCStop": [
+        "StackBase",
+        "StackLimit",
+        "UserStackBase",
+        "UserStackLimit",
+        "StartAddr",
+        "Win32StartAddr",
+        "TebBase",
+        "SubProcessTag",
+        "BasePriority",
+        "PagePriority",
+        "IoPriority",
+        "ThreadFlags",
+        "ThreadName",
+        "ParentThreadID",
+        "ParentProcessID"
+      ],
+      "Windows Kernel/FileIO/FileRundown": [
+        "FileKey",
+        "FileName"
+      ]
+    },
+    "app_thread_count": 2080,
+    "new_descendant_admissions": [
+      {
+        "pid": 495772,
+        "parent_pid": 431688,
+        "start_qpc": "29012149805160",
+        "unique_process_key": "0xffff8088238e7080"
+      },
+      {
+        "pid": 18644,
+        "parent_pid": 495772,
+        "start_qpc": "29012153319481",
+        "unique_process_key": "0xffff8087e2026080"
+      },
+      {
+        "pid": 5364,
+        "parent_pid": 431688,
+        "start_qpc": "29012305784768",
+        "unique_process_key": "0xffff8088221e9080"
+      },
+      {
+        "pid": 466100,
+        "parent_pid": 431688,
+        "start_qpc": "29012306136917",
+        "unique_process_key": "0xffff8087ffa85080"
+      },
+      {
+        "pid": 383348,
+        "parent_pid": 5364,
+        "start_qpc": "29012312325996",
+        "unique_process_key": "0xffff808788e03080"
+      },
+      {
+        "pid": 435516,
+        "parent_pid": 466100,
+        "start_qpc": "29012312453523",
+        "unique_process_key": "0xffff80882b3d0080"
+      },
+      {
+        "pid": 507420,
+        "parent_pid": 431688,
+        "start_qpc": "29012337084639",
+        "unique_process_key": "0xffff80879e825080"
+      },
+      {
+        "pid": 503324,
+        "parent_pid": 507420,
+        "start_qpc": "29012340285353",
+        "unique_process_key": "0xffff80883ccd8080"
+      },
+      {
+        "pid": 507520,
+        "parent_pid": 431688,
+        "start_qpc": "29012340317804",
+        "unique_process_key": "0xffff8088daf85080"
+      },
+      {
+        "pid": 522928,
+        "parent_pid": 507520,
+        "start_qpc": "29012343650803",
+        "unique_process_key": "0xffff8087c1db2080"
+      },
+      {
+        "pid": 390308,
+        "parent_pid": 431688,
+        "start_qpc": "29012421965475",
+        "unique_process_key": "0xffff8087f7a93080"
+      },
+      {
+        "pid": 435768,
+        "parent_pid": 390308,
+        "start_qpc": "29012430219718",
+        "unique_process_key": "0xffff8088c8c41080"
+      },
+      {
+        "pid": 503136,
+        "parent_pid": 431688,
+        "start_qpc": "29012443505649",
+        "unique_process_key": "0xffff80882a517080"
+      },
+      {
+        "pid": 427408,
+        "parent_pid": 503136,
+        "start_qpc": "29012459910703",
+        "unique_process_key": "0xffff808837469080"
+      },
+      {
+        "pid": 200212,
+        "parent_pid": 503136,
+        "start_qpc": "29012473036700",
+        "unique_process_key": "0xffff808899b65080"
+      },
+      {
+        "pid": 417508,
+        "parent_pid": 200212,
+        "start_qpc": "29012480928795",
+        "unique_process_key": "0xffff808886ee4080"
+      },
+      {
+        "pid": 497920,
+        "parent_pid": 503136,
+        "start_qpc": "29012483495150",
+        "unique_process_key": "0xffff8088cf0c7080"
+      },
+      {
+        "pid": 518596,
+        "parent_pid": 431688,
+        "start_qpc": "29012489183719",
+        "unique_process_key": "0xffff80887c9f1080"
+      },
+      {
+        "pid": 422672,
+        "parent_pid": 518596,
+        "start_qpc": "29012500035481",
+        "unique_process_key": "0xffff8088b54ee080"
+      },
+      {
+        "pid": 22340,
+        "parent_pid": 431688,
+        "start_qpc": "29012504175246",
+        "unique_process_key": "0xffff8088517ee080"
+      },
+      {
+        "pid": 220824,
+        "parent_pid": 22340,
+        "start_qpc": "29012511485147",
+        "unique_process_key": "0xffff8088192c8080"
+      },
+      {
+        "pid": 313384,
+        "parent_pid": 22340,
+        "start_qpc": "29012522493291",
+        "unique_process_key": "0xffff8088ca2b7080"
+      },
+      {
+        "pid": 326732,
+        "parent_pid": 313384,
+        "start_qpc": "29012524633583",
+        "unique_process_key": "0xffff8088144b4080"
+      },
+      {
+        "pid": 502980,
+        "parent_pid": 22340,
+        "start_qpc": "29012527708547",
+        "unique_process_key": "0xffff80882f14a080"
+      },
+      {
+        "pid": 421076,
+        "parent_pid": 431688,
+        "start_qpc": "29012585836307",
+        "unique_process_key": "0xffff80879cec6080"
+      },
+      {
+        "pid": 524008,
+        "parent_pid": 421076,
+        "start_qpc": "29012588856197",
+        "unique_process_key": "0xffff808844b56080"
+      },
+      {
+        "pid": 210356,
+        "parent_pid": 431688,
+        "start_qpc": "29012589881458",
+        "unique_process_key": "0xffff808830ad3080"
+      },
+      {
+        "pid": 472796,
+        "parent_pid": 210356,
+        "start_qpc": "29012593255798",
+        "unique_process_key": "0xffff80879f845080"
+      },
+      {
+        "pid": 476568,
+        "parent_pid": 210356,
+        "start_qpc": "29012593917509",
+        "unique_process_key": "0xffff80883f9a9080"
+      },
+      {
+        "pid": 500944,
+        "parent_pid": 476568,
+        "start_qpc": "29012594579257",
+        "unique_process_key": "0xffff80880d417080"
+      },
+      {
+        "pid": 408632,
+        "parent_pid": 431688,
+        "start_qpc": "29012604719670",
+        "unique_process_key": "0xffff8088ac668080"
+      },
+      {
+        "pid": 424492,
+        "parent_pid": 431688,
+        "start_qpc": "29012605138723",
+        "unique_process_key": "0xffff80882ac52080"
+      },
+      {
+        "pid": 392508,
+        "parent_pid": 431688,
+        "start_qpc": "29012610742761",
+        "unique_process_key": "0xffff8087ca253080"
+      },
+      {
+        "pid": 468108,
+        "parent_pid": 392508,
+        "start_qpc": "29012613270414",
+        "unique_process_key": "0xffff808856caa080"
+      },
+      {
+        "pid": 429708,
+        "parent_pid": 392508,
+        "start_qpc": "29012614045461",
+        "unique_process_key": "0xffff80886aad1080"
+      },
+      {
+        "pid": 410340,
+        "parent_pid": 429708,
+        "start_qpc": "29012614589070",
+        "unique_process_key": "0xffff8088ac28f080"
+      },
+      {
+        "pid": 464092,
+        "parent_pid": 392508,
+        "start_qpc": "29012616447934",
+        "unique_process_key": "0xffff8088139e3080"
+      },
+      {
+        "pid": 11568,
+        "parent_pid": 431688,
+        "start_qpc": "29012628293921",
+        "unique_process_key": "0xffff80888551d080"
+      },
+      {
+        "pid": 304676,
+        "parent_pid": 431688,
+        "start_qpc": "29012709661786",
+        "unique_process_key": "0xffff8087ca253080"
+      },
+      {
+        "pid": 461792,
+        "parent_pid": 304676,
+        "start_qpc": "29012716042377",
+        "unique_process_key": "0xffff8087cfa45080"
+      },
+      {
+        "pid": 325908,
+        "parent_pid": 304676,
+        "start_qpc": "29012728996911",
+        "unique_process_key": "0xffff8088b08ee080"
+      },
+      {
+        "pid": 479452,
+        "parent_pid": 431688,
+        "start_qpc": "29012760065951",
+        "unique_process_key": "0xffff80888bb2d080"
+      },
+      {
+        "pid": 305780,
+        "parent_pid": 479452,
+        "start_qpc": "29012762991649",
+        "unique_process_key": "0xffff808860d20080"
+      },
+      {
+        "pid": 426624,
+        "parent_pid": 431688,
+        "start_qpc": "29012783666372",
+        "unique_process_key": "0xffff8088a8a96080"
+      },
+      {
+        "pid": 440944,
+        "parent_pid": 426624,
+        "start_qpc": "29012788238412",
+        "unique_process_key": "0xffff80888eed9080"
+      },
+      {
+        "pid": 516456,
+        "parent_pid": 426624,
+        "start_qpc": "29012788841927",
+        "unique_process_key": "0xffff8088440c2080"
+      },
+      {
+        "pid": 197532,
+        "parent_pid": 516456,
+        "start_qpc": "29012789509267",
+        "unique_process_key": "0xffff8088d64d4080"
+      },
+      {
+        "pid": 314672,
+        "parent_pid": 426624,
+        "start_qpc": "29012791305052",
+        "unique_process_key": "0xffff80880d416080"
+      },
+      {
+        "pid": 489852,
+        "parent_pid": 431688,
+        "start_qpc": "29012800222626",
+        "unique_process_key": "0xffff808884505080"
+      },
+      {
+        "pid": 389156,
+        "parent_pid": 489852,
+        "start_qpc": "29012803070855",
+        "unique_process_key": "0xffff808878b32080"
+      },
+      {
+        "pid": 473040,
+        "parent_pid": 431688,
+        "start_qpc": "29012835326003",
+        "unique_process_key": "0xffff8088da7dc080"
+      },
+      {
+        "pid": 455572,
+        "parent_pid": 473040,
+        "start_qpc": "29012847375927",
+        "unique_process_key": "0xffff80885e78b080"
+      },
+      {
+        "pid": 348124,
+        "parent_pid": 473040,
+        "start_qpc": "29012849628640",
+        "unique_process_key": "0xffff8088622bc080"
+      },
+      {
+        "pid": 324664,
+        "parent_pid": 348124,
+        "start_qpc": "29012850426310",
+        "unique_process_key": "0xffff80889f0ec080"
+      },
+      {
+        "pid": 408336,
+        "parent_pid": 473040,
+        "start_qpc": "29012853171807",
+        "unique_process_key": "0xffff8088622bc080"
+      },
+      {
+        "pid": 136172,
+        "parent_pid": 431688,
+        "start_qpc": "29012857715175",
+        "unique_process_key": "0xffff808884505080"
+      },
+      {
+        "pid": 462940,
+        "parent_pid": 431688,
+        "start_qpc": "29012869009702",
+        "unique_process_key": "0xffff808884505080"
+      },
+      {
+        "pid": 504324,
+        "parent_pid": 462940,
+        "start_qpc": "29012874161272",
+        "unique_process_key": "0xffff8088170cf080"
+      },
+      {
+        "pid": 330056,
+        "parent_pid": 462940,
+        "start_qpc": "29012876812983",
+        "unique_process_key": "0xffff80889811d240"
+      },
+      {
+        "pid": 469940,
+        "parent_pid": 330056,
+        "start_qpc": "29012881373572",
+        "unique_process_key": "0xffff8087ca253080"
+      },
+      {
+        "pid": 201496,
+        "parent_pid": 431688,
+        "start_qpc": "29012892828420",
+        "unique_process_key": "0xffff8088cac4b080"
+      },
+      {
+        "pid": 423524,
+        "parent_pid": 431688,
+        "start_qpc": "29012897486284",
+        "unique_process_key": "0xffff8088a129f080"
+      },
+      {
+        "pid": 503384,
+        "parent_pid": 201496,
+        "start_qpc": "29012902351654",
+        "unique_process_key": "0xffff8088a0cf4080"
+      },
+      {
+        "pid": 284288,
+        "parent_pid": 423524,
+        "start_qpc": "29012907002734",
+        "unique_process_key": "0xffff8088a646b080"
+      },
+      {
+        "pid": 251228,
+        "parent_pid": 431688,
+        "start_qpc": "29012911542863",
+        "unique_process_key": "0xffff8088cac4b080"
+      },
+      {
+        "pid": 416796,
+        "parent_pid": 251228,
+        "start_qpc": "29012918924788",
+        "unique_process_key": "0xffff80885c1aa080"
+      },
+      {
+        "pid": 35896,
+        "parent_pid": 251228,
+        "start_qpc": "29012927822629",
+        "unique_process_key": "0xffff8088583f2080"
+      },
+      {
+        "pid": 484552,
+        "parent_pid": 35896,
+        "start_qpc": "29012929686631",
+        "unique_process_key": "0xffff8088a5cc80c0"
+      },
+      {
+        "pid": 443192,
+        "parent_pid": 251228,
+        "start_qpc": "29012935000061",
+        "unique_process_key": "0xffff808806039080"
+      },
+      {
+        "pid": 274168,
+        "parent_pid": 431688,
+        "start_qpc": "29012973847802",
+        "unique_process_key": "0xffff80885ed72080"
+      },
+      {
+        "pid": 510904,
+        "parent_pid": 274168,
+        "start_qpc": "29012977148628",
+        "unique_process_key": "0xffff808818366080"
+      },
+      {
+        "pid": 525020,
+        "parent_pid": 431688,
+        "start_qpc": "29012978811074",
+        "unique_process_key": "0xffff80887ec1d080"
+      },
+      {
+        "pid": 452724,
+        "parent_pid": 525020,
+        "start_qpc": "29012984995742",
+        "unique_process_key": "0xffff808807415080"
+      },
+      {
+        "pid": 502444,
+        "parent_pid": 525020,
+        "start_qpc": "29012986562174",
+        "unique_process_key": "0xffff80878aa17080"
+      },
+      {
+        "pid": 393568,
+        "parent_pid": 502444,
+        "start_qpc": "29012987663508",
+        "unique_process_key": "0xffff8087d5cf0080"
+      },
+      {
+        "pid": 254352,
+        "parent_pid": 525020,
+        "start_qpc": "29012992516285",
+        "unique_process_key": "0xffff80885a681080"
+      },
+      {
+        "pid": 366668,
+        "parent_pid": 431688,
+        "start_qpc": "29013016544444",
+        "unique_process_key": "0xffff8088213e9080"
+      },
+      {
+        "pid": 436684,
+        "parent_pid": 431688,
+        "start_qpc": "29013016668162",
+        "unique_process_key": "0xffff80876df03080"
+      },
+      {
+        "pid": 525084,
+        "parent_pid": 366668,
+        "start_qpc": "29013021316393",
+        "unique_process_key": "0xffff808802f50080"
+      },
+      {
+        "pid": 523180,
+        "parent_pid": 436684,
+        "start_qpc": "29013021448522",
+        "unique_process_key": "0xffff808816f27080"
+      },
+      {
+        "pid": 407964,
+        "parent_pid": 431688,
+        "start_qpc": "29013024445154",
+        "unique_process_key": "0xffff8087f8ab1080"
+      },
+      {
+        "pid": 397644,
+        "parent_pid": 407964,
+        "start_qpc": "29013028482689",
+        "unique_process_key": "0xffff808837469080"
+      },
+      {
+        "pid": 519412,
+        "parent_pid": 407964,
+        "start_qpc": "29013033079717",
+        "unique_process_key": "0xffff808780bf4080"
+      },
+      {
+        "pid": 291096,
+        "parent_pid": 519412,
+        "start_qpc": "29013033670753",
+        "unique_process_key": "0xffff808806324080"
+      },
+      {
+        "pid": 440076,
+        "parent_pid": 407964,
+        "start_qpc": "29013043945964",
+        "unique_process_key": "0xffff808780bf4080"
+      },
+      {
+        "pid": 373636,
+        "parent_pid": 431688,
+        "start_qpc": "29013058319497",
+        "unique_process_key": "0xffff80881fb2c080"
+      },
+      {
+        "pid": 476276,
+        "parent_pid": 373636,
+        "start_qpc": "29013069126477",
+        "unique_process_key": "0xffff80885fd840c0"
+      },
+      {
+        "pid": 464052,
+        "parent_pid": 431688,
+        "start_qpc": "29013080321369",
+        "unique_process_key": "0xffff8087b5317080"
+      },
+      {
+        "pid": 305900,
+        "parent_pid": 464052,
+        "start_qpc": "29013083269335",
+        "unique_process_key": "0xffff80882b42f080"
+      },
+      {
+        "pid": 469136,
+        "parent_pid": 464052,
+        "start_qpc": "29013086299772",
+        "unique_process_key": "0xffff80886eaab080"
+      },
+      {
+        "pid": 30336,
+        "parent_pid": 469136,
+        "start_qpc": "29013089252688",
+        "unique_process_key": "0xffff808802381080"
+      },
+      {
+        "pid": 428692,
+        "parent_pid": 464052,
+        "start_qpc": "29013092614858",
+        "unique_process_key": "0xffff8087c3a4f080"
+      },
+      {
+        "pid": 475568,
+        "parent_pid": 431688,
+        "start_qpc": "29013098409623",
+        "unique_process_key": "0xffff8087b441a080"
+      },
+      {
+        "pid": 422436,
+        "parent_pid": 475568,
+        "start_qpc": "29013102161810",
+        "unique_process_key": "0xffff808844d25080"
+      },
+      {
+        "pid": 445272,
+        "parent_pid": 431688,
+        "start_qpc": "29013112901834",
+        "unique_process_key": "0xffff8088246ae080"
+      },
+      {
+        "pid": 474088,
+        "parent_pid": 445272,
+        "start_qpc": "29013115852969",
+        "unique_process_key": "0xffff80883ea2b080"
+      },
+      {
+        "pid": 477860,
+        "parent_pid": 445272,
+        "start_qpc": "29013116631749",
+        "unique_process_key": "0xffff80886eaaa080"
+      },
+      {
+        "pid": 467224,
+        "parent_pid": 477860,
+        "start_qpc": "29013117543901",
+        "unique_process_key": "0xffff8088793df080"
+      },
+      {
+        "pid": 490924,
+        "parent_pid": 445272,
+        "start_qpc": "29013124945742",
+        "unique_process_key": "0xffff8088a76ea080"
+      },
+      {
+        "pid": 332744,
+        "parent_pid": 431688,
+        "start_qpc": "29013129249013",
+        "unique_process_key": "0xffff808818367080"
+      },
+      {
+        "pid": 239080,
+        "parent_pid": 431688,
+        "start_qpc": "29013129394745",
+        "unique_process_key": "0xffff8087d5e33080"
+      },
+      {
+        "pid": 331604,
+        "parent_pid": 332744,
+        "start_qpc": "29013136097143",
+        "unique_process_key": "0xffff8087d05ce080"
+      },
+      {
+        "pid": 194052,
+        "parent_pid": 239080,
+        "start_qpc": "29013137212187",
+        "unique_process_key": "0xffff8087afd65080"
+      },
+      {
+        "pid": 434876,
+        "parent_pid": 431688,
+        "start_qpc": "29013153297911",
+        "unique_process_key": "0xffff8088583f2080"
+      },
+      {
+        "pid": 449272,
+        "parent_pid": 434876,
+        "start_qpc": "29013159011526",
+        "unique_process_key": "0xffff8087fd6a7080"
+      },
+      {
+        "pid": 460740,
+        "parent_pid": 434876,
+        "start_qpc": "29013162265515",
+        "unique_process_key": "0xffff808892ce0080"
+      },
+      {
+        "pid": 466464,
+        "parent_pid": 460740,
+        "start_qpc": "29013165437387",
+        "unique_process_key": "0xffff8088939e1080"
+      },
+      {
+        "pid": 400708,
+        "parent_pid": 434876,
+        "start_qpc": "29013174406231",
+        "unique_process_key": "0xffff808837c90080"
+      },
+      {
+        "pid": 410088,
+        "parent_pid": 431688,
+        "start_qpc": "29013179402498",
+        "unique_process_key": "0xffff8088741ea080"
+      },
+      {
+        "pid": 269708,
+        "parent_pid": 431688,
+        "start_qpc": "29013179604944",
+        "unique_process_key": "0xffff8088681ec080"
+      },
+      {
+        "pid": 506504,
+        "parent_pid": 269708,
+        "start_qpc": "29013186888908",
+        "unique_process_key": "0xffff8088b27f7080"
+      },
+      {
+        "pid": 369872,
+        "parent_pid": 410088,
+        "start_qpc": "29013186920483",
+        "unique_process_key": "0xffff8088c1998080"
+      },
+      {
+        "pid": 465052,
+        "parent_pid": 239080,
+        "start_qpc": "29013188107467",
+        "unique_process_key": "0xffff8087cea71080"
+      },
+      {
+        "pid": 43416,
+        "parent_pid": 431688,
+        "start_qpc": "29013188893900",
+        "unique_process_key": "0xffff8088801f8080"
+      },
+      {
+        "pid": 493504,
+        "parent_pid": 43416,
+        "start_qpc": "29013194783647",
+        "unique_process_key": "0xffff8087f56e2080"
+      },
+      {
+        "pid": 460376,
+        "parent_pid": 43416,
+        "start_qpc": "29013195998785",
+        "unique_process_key": "0xffff808787b4a080"
+      },
+      {
+        "pid": 138116,
+        "parent_pid": 460376,
+        "start_qpc": "29013199461556",
+        "unique_process_key": "0xffff80883f791080"
+      },
+      {
+        "pid": 425776,
+        "parent_pid": 43416,
+        "start_qpc": "29013203386928",
+        "unique_process_key": "0xffff8088c8f5b080"
+      },
+      {
+        "pid": 518216,
+        "parent_pid": 465052,
+        "start_qpc": "29013221379755",
+        "unique_process_key": "0xffff8087b9376080"
+      },
+      {
+        "pid": 513452,
+        "parent_pid": 431688,
+        "start_qpc": "29013224695691",
+        "unique_process_key": "0xffff808892752080"
+      },
+      {
+        "pid": 485900,
+        "parent_pid": 431688,
+        "start_qpc": "29013227390544",
+        "unique_process_key": "0xffff8088200b4080"
+      },
+      {
+        "pid": 38916,
+        "parent_pid": 431688,
+        "start_qpc": "29013232969323",
+        "unique_process_key": "0xffff8088d8aaf080"
+      },
+      {
+        "pid": 474052,
+        "parent_pid": 513452,
+        "start_qpc": "29013233073711",
+        "unique_process_key": "0xffff80881fb2c080"
+      },
+      {
+        "pid": 188628,
+        "parent_pid": 465052,
+        "start_qpc": "29013233171486",
+        "unique_process_key": "0xffff808807c5e080"
+      },
+      {
+        "pid": 238928,
+        "parent_pid": 485900,
+        "start_qpc": "29013236064331",
+        "unique_process_key": "0xffff808886ee4080"
+      },
+      {
+        "pid": 472292,
+        "parent_pid": 465052,
+        "start_qpc": "29013240206359",
+        "unique_process_key": "0xffff8088c25c5080"
+      },
+      {
+        "pid": 359792,
+        "parent_pid": 38916,
+        "start_qpc": "29013240455721",
+        "unique_process_key": "0xffff8087fed03080"
+      },
+      {
+        "pid": 422284,
+        "parent_pid": 431688,
+        "start_qpc": "29013253011189",
+        "unique_process_key": "0xffff808834bba080"
+      },
+      {
+        "pid": 41420,
+        "parent_pid": 422284,
+        "start_qpc": "29013268029383",
+        "unique_process_key": "0xffff80889ef21080"
+      },
+      {
+        "pid": 470924,
+        "parent_pid": 465052,
+        "start_qpc": "29013272246773",
+        "unique_process_key": "0xffff80886130d080"
+      },
+      {
+        "pid": 464968,
+        "parent_pid": 422284,
+        "start_qpc": "29013276324033",
+        "unique_process_key": "0xffff80889fbec080"
+      },
+      {
+        "pid": 498328,
+        "parent_pid": 464968,
+        "start_qpc": "29013281071659",
+        "unique_process_key": "0xffff8088741e8080"
+      },
+      {
+        "pid": 386748,
+        "parent_pid": 422284,
+        "start_qpc": "29013308334875",
+        "unique_process_key": "0xffff8088606f3080"
+      },
+      {
+        "pid": 495196,
+        "parent_pid": 431688,
+        "start_qpc": "29013319090825",
+        "unique_process_key": "0xffff808802e05080"
+      },
+      {
+        "pid": 428016,
+        "parent_pid": 495196,
+        "start_qpc": "29013324129758",
+        "unique_process_key": "0xffff80885a179080"
+      },
+      {
+        "pid": 384768,
+        "parent_pid": 431688,
+        "start_qpc": "29013332726440",
+        "unique_process_key": "0xffff8087f6a1d080"
+      },
+      {
+        "pid": 522612,
+        "parent_pid": 384768,
+        "start_qpc": "29013335662183",
+        "unique_process_key": "0xffff80889c807080"
+      },
+      {
+        "pid": 374300,
+        "parent_pid": 384768,
+        "start_qpc": "29013336369483",
+        "unique_process_key": "0xffff8088b27f5080"
+      },
+      {
+        "pid": 490992,
+        "parent_pid": 374300,
+        "start_qpc": "29013337084765",
+        "unique_process_key": "0xffff808832e99080"
+      },
+      {
+        "pid": 449496,
+        "parent_pid": 384768,
+        "start_qpc": "29013339274093",
+        "unique_process_key": "0xffff808892752080"
+      },
+      {
+        "pid": 514488,
+        "parent_pid": 431688,
+        "start_qpc": "29013343268992",
+        "unique_process_key": "0xffff8087f6a1d080"
+      },
+      {
+        "pid": 476968,
+        "parent_pid": 514488,
+        "start_qpc": "29013347528130",
+        "unique_process_key": "0xffff8087b546e080"
+      },
+      {
+        "pid": 487376,
+        "parent_pid": 431688,
+        "start_qpc": "29013348600778",
+        "unique_process_key": "0xffff80883ec49080"
+      },
+      {
+        "pid": 328132,
+        "parent_pid": 487376,
+        "start_qpc": "29013351484643",
+        "unique_process_key": "0xffff8087e1430080"
+      },
+      {
+        "pid": 488020,
+        "parent_pid": 487376,
+        "start_qpc": "29013352261702",
+        "unique_process_key": "0xffff8087ec089080"
+      },
+      {
+        "pid": 470248,
+        "parent_pid": 488020,
+        "start_qpc": "29013353751487",
+        "unique_process_key": "0xffff8087d01ad080"
+      },
+      {
+        "pid": 243068,
+        "parent_pid": 487376,
+        "start_qpc": "29013355463084",
+        "unique_process_key": "0xffff8088975ce080"
+      },
+      {
+        "pid": 293116,
+        "parent_pid": 431688,
+        "start_qpc": "29013413796778",
+        "unique_process_key": "0xffff8088444d5080"
+      },
+      {
+        "pid": 9820,
+        "parent_pid": 431688,
+        "start_qpc": "29013463446353",
+        "unique_process_key": "0xffff808887189080"
+      },
+      {
+        "pid": 478376,
+        "parent_pid": 431688,
+        "start_qpc": "29013588909645",
+        "unique_process_key": "0xffff8088d3dd3080"
+      },
+      {
+        "pid": 512288,
+        "parent_pid": 478376,
+        "start_qpc": "29013595686750",
+        "unique_process_key": "0xffff808827d9c080"
+      },
+      {
+        "pid": 401316,
+        "parent_pid": 431688,
+        "start_qpc": "29013597167883",
+        "unique_process_key": "0xffff808861947080"
+      },
+      {
+        "pid": 351804,
+        "parent_pid": 401316,
+        "start_qpc": "29013606067292",
+        "unique_process_key": "0xffff8088c25c5080"
+      },
+      {
+        "pid": 473492,
+        "parent_pid": 431688,
+        "start_qpc": "29013617874376",
+        "unique_process_key": "0xffff80881ace5080"
+      },
+      {
+        "pid": 504000,
+        "parent_pid": 431688,
+        "start_qpc": "29013617989922",
+        "unique_process_key": "0xffff8088ca2b7080"
+      },
+      {
+        "pid": 191224,
+        "parent_pid": 465052,
+        "start_qpc": "29013623881549",
+        "unique_process_key": "0xffff8088b92f4080"
+      },
+      {
+        "pid": 470196,
+        "parent_pid": 504000,
+        "start_qpc": "29013625095280",
+        "unique_process_key": "0xffff80887b8a7080"
+      },
+      {
+        "pid": 519028,
+        "parent_pid": 473492,
+        "start_qpc": "29013625628584",
+        "unique_process_key": "0xffff8087e7521240"
+      },
+      {
+        "pid": 515376,
+        "parent_pid": 431688,
+        "start_qpc": "29013633816243",
+        "unique_process_key": "0xffff8088b5ce4080"
+      },
+      {
+        "pid": 221128,
+        "parent_pid": 515376,
+        "start_qpc": "29013636387469",
+        "unique_process_key": "0xffff80887b8a7080"
+      },
+      {
+        "pid": 178152,
+        "parent_pid": 515376,
+        "start_qpc": "29013637039943",
+        "unique_process_key": "0xffff8088b7b31080"
+      },
+      {
+        "pid": 510464,
+        "parent_pid": 178152,
+        "start_qpc": "29013637606747",
+        "unique_process_key": "0xffff80880588b080"
+      },
+      {
+        "pid": 486136,
+        "parent_pid": 515376,
+        "start_qpc": "29013639187430",
+        "unique_process_key": "0xffff80880f705080"
+      },
+      {
+        "pid": 365144,
+        "parent_pid": 431688,
+        "start_qpc": "29013644861636",
+        "unique_process_key": "0xffff80882f02a080"
+      },
+      {
+        "pid": 346044,
+        "parent_pid": 431688,
+        "start_qpc": "29013644977216",
+        "unique_process_key": "0xffff80885a4cf080"
+      },
+      {
+        "pid": 313484,
+        "parent_pid": 365144,
+        "start_qpc": "29013650199047",
+        "unique_process_key": "0xffff8087e3d10080"
+      },
+      {
+        "pid": 508324,
+        "parent_pid": 346044,
+        "start_qpc": "29013650353974",
+        "unique_process_key": "0xffff8088798b4080"
+      },
+      {
+        "pid": 430720,
+        "parent_pid": 431688,
+        "start_qpc": "29013651429206",
+        "unique_process_key": "0xffff808774287080"
+      },
+      {
+        "pid": 517108,
+        "parent_pid": 430720,
+        "start_qpc": "29013655188774",
+        "unique_process_key": "0xffff808802e04080"
+      },
+      {
+        "pid": 467484,
+        "parent_pid": 430720,
+        "start_qpc": "29013656169018",
+        "unique_process_key": "0xffff8087b3b2a080"
+      },
+      {
+        "pid": 523036,
+        "parent_pid": 467484,
+        "start_qpc": "29013656888351",
+        "unique_process_key": "0xffff8088b92ef080"
+      },
+      {
+        "pid": 476940,
+        "parent_pid": 430720,
+        "start_qpc": "29013664726072",
+        "unique_process_key": "0xffff80881a78a080"
+      },
+      {
+        "pid": 503060,
+        "parent_pid": 431688,
+        "start_qpc": "29013668394973",
+        "unique_process_key": "0xffff8088c312e080"
+      },
+      {
+        "pid": 478760,
+        "parent_pid": 503060,
+        "start_qpc": "29013672105010",
+        "unique_process_key": "0xffff808882930080"
+      },
+      {
+        "pid": 386824,
+        "parent_pid": 431688,
+        "start_qpc": "29013673251407",
+        "unique_process_key": "0xffff80885a42e080"
+      },
+      {
+        "pid": 365876,
+        "parent_pid": 386824,
+        "start_qpc": "29013679171456",
+        "unique_process_key": "0xffff80887f8ea080"
+      },
+      {
+        "pid": 484636,
+        "parent_pid": 386824,
+        "start_qpc": "29013679803035",
+        "unique_process_key": "0xffff808892c0e080"
+      },
+      {
+        "pid": 322296,
+        "parent_pid": 386824,
+        "start_qpc": "29013683323115",
+        "unique_process_key": "0xffff8087d1098080"
+      },
+      {
+        "pid": 518700,
+        "parent_pid": 431688,
+        "start_qpc": "29013692787415",
+        "unique_process_key": "0xffff80887107f080"
+      },
+      {
+        "pid": 513332,
+        "parent_pid": 431688,
+        "start_qpc": "29013692907861",
+        "unique_process_key": "0xffff8088a3e2d080"
+      },
+      {
+        "pid": 516124,
+        "parent_pid": 346044,
+        "start_qpc": "29013697006556",
+        "unique_process_key": "0xffff8087a9b2b080"
+      },
+      {
+        "pid": 387484,
+        "parent_pid": 518700,
+        "start_qpc": "29013698101302",
+        "unique_process_key": "0xffff8088c69ec080"
+      },
+      {
+        "pid": 479648,
+        "parent_pid": 513332,
+        "start_qpc": "29013701227841",
+        "unique_process_key": "0xffff8087dc5d9080"
+      },
+      {
+        "pid": 504052,
+        "parent_pid": 431688,
+        "start_qpc": "29013703837659",
+        "unique_process_key": "0xffff8087d4e47080"
+      },
+      {
+        "pid": 521024,
+        "parent_pid": 504052,
+        "start_qpc": "29013707235864",
+        "unique_process_key": "0xffff8088c08c7080"
+      },
+      {
+        "pid": 524244,
+        "parent_pid": 504052,
+        "start_qpc": "29013710246506",
+        "unique_process_key": "0xffff808813c66080"
+      },
+      {
+        "pid": 281732,
+        "parent_pid": 524244,
+        "start_qpc": "29013710827035",
+        "unique_process_key": "0xffff8087d6c5c080"
+      },
+      {
+        "pid": 345480,
+        "parent_pid": 504052,
+        "start_qpc": "29013713283414",
+        "unique_process_key": "0xffff8088583f1080"
+      },
+      {
+        "pid": 463600,
+        "parent_pid": 431688,
+        "start_qpc": "29013716135918",
+        "unique_process_key": "0xffff8087f3aef080"
+      },
+      {
+        "pid": 322636,
+        "parent_pid": 431688,
+        "start_qpc": "29013718749731",
+        "unique_process_key": "0xffff80881d904080"
+      },
+      {
+        "pid": 523368,
+        "parent_pid": 463600,
+        "start_qpc": "29013719225268",
+        "unique_process_key": "0xffff80881bfbc080"
+      },
+      {
+        "pid": 306552,
+        "parent_pid": 322636,
+        "start_qpc": "29013723459761",
+        "unique_process_key": "0xffff8088c8de8080"
+      },
+      {
+        "pid": 459700,
+        "parent_pid": 516124,
+        "start_qpc": "29013777981973",
+        "unique_process_key": "0xffff8088d7a8e080"
+      },
+      {
+        "pid": 446132,
+        "parent_pid": 516124,
+        "start_qpc": "29013783014917",
+        "unique_process_key": "0xffff8088a0fb4080"
+      },
+      {
+        "pid": 465512,
+        "parent_pid": 516124,
+        "start_qpc": "29013791383225",
+        "unique_process_key": "0xffff80887d9ba080"
+      },
+      {
+        "pid": 475488,
+        "parent_pid": 431688,
+        "start_qpc": "29013843100694",
+        "unique_process_key": "0xffff8087ca96e080"
+      },
+      {
+        "pid": 392312,
+        "parent_pid": 475488,
+        "start_qpc": "29013851436167",
+        "unique_process_key": "0xffff808882691080"
+      },
+      {
+        "pid": 324876,
+        "parent_pid": 431688,
+        "start_qpc": "29013858905300",
+        "unique_process_key": "0xffff8087f6182080"
+      }
+    ]
+  },
+  "file_kind": "diagnostic_evidence",
+  "decoder_pid": 339884,
+  "finished_at_ms": 1792534966391,
+  "file_id": "VV-TARGETED-DECODE-20261021",
+  "etl_bytes": 5651824640,
+  "limitations": [
+    "Full stacks only: no compressed-key reconstruction",
+    "Stack trigger QPC differs from stack delivery QPC",
+    "Disk completion parser TID is not trusted; retain documented raw flush issuing TID",
+    "IRP reuse requires matching request lifetimes",
+    "All explicit output caps and observed counts reported; truncation prohibits absence claims",
+    "Process command lines omitted; app FileIO and global filename metadata retained",
+    "CSwitch thread inventory is discovered in chronological order and can be incomplete",
+    "Recorded loss and observer I/O constrain attribution"
+  ],
+  "script_sha256": "1EBE34CF40FE7A4D59F426A42E97B219E4EC343FC9A051CD2F53EC9C0B4AD300"
+}

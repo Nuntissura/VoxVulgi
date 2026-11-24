@@ -1,0 +1,11 @@
+{
+  "file_id": "WP-0347-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-11",
+  "id": "WP-0347",
+  "status": "DONE",
+  "version": 1,
+  "title": "Bounded publication for new YouTube Singles",
+  "refinement": "WP-0347_SINGLES_QUEUE_PUBLICATION_v1_REFINEMENT.json",
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0347/summary.md"
+}

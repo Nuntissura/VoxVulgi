@@ -1,0 +1,121 @@
+{
+  "file_id": "WP-0338-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-16",
+  "id": "WP-0338",
+  "version": 1,
+  "title": "Slow reader exhaustion repair",
+  "status": "DONE",
+  "board": "../TASK_BOARD.md",
+  "refinement": "WP-0338_READER_EXHAUSTION_v1_REFINEMENT.json",
+  "operator_request": "Fix slow reads causing reader-pool exhaustion; preserve library data; verify in app; build exe and installer excluding offline installer",
+  "scope": [
+    "Exact traced subscription activity, subscription library/title hydration and localization output reader scopes",
+    "Clone-first bundled SQLite equivalence and counted-read proof",
+    "Concurrent regression and real-data quiet app verification",
+    "Operator-directed release0.1.206; CoreOnly EXE and NSIS; assign version separately; changelog only after exact release proof"
+  ],
+  "non_goals": [
+    "Higher reader limits/timeouts",
+    "Direct production SQL writes",
+    "Library/media/playlist/subscription deletion",
+    "Queue/checkpoint policy changes",
+    "Offline installer",
+    "Unapproved nonowned process stop"
+  ],
+  "acceptance": [
+    "Old/new original-data results equivalent;four-caller regression avoids reader exhaustion",
+    "Independent frozen library/source/playlist/subscription row preservation",
+    "Packaged app original workflows on real-data clone succeed under concurrent reads;scoped trace has no read-admission failures;affected snapshot opened",
+    "Canonical build produces exe and installer with protected source/version/changelog identity"
+  ],
+  "runtime_prerequisite": {
+    "trigger": "Operator explicitly assigned release206; installed immutable runtime205 declares compatibility only205",
+    "qualification": "Use unchanged qualify_offline_runtime.ps1 on bound existing prepared bytes with AppVersion206; no ISO, downloads, dependency upgrade or editing205 generation",
+    "sequence": [
+      "Require verified core206 artifacts and qualified206 runtime",
+      "Gracefully close installed205 under explicit operator authorization",
+      "Back up closed canonical database; standard silent NSIS Update206 without launch; independently verify protected data and installed206 bytes",
+      "Deploy qualified runtime206 only while all VoxVulgi processes remain closed and installed206 exact SHA plus PE file/product versions match",
+      "Verify Current206 against real-data clone, then close owned clone session",
+      "Reopen installed206 quietly and verify original production read workflows"
+    ],
+    "deployment": "Reviewed .local/wp0338_deploy_qualified_runtime.py; exact qualification receipt/current pointer/installed206 SHA; all VoxVulgi processes closed; fresh stage; canonical component digest and full file equality; retain205 generation; atomic previous/current pointers matching paths::activate_managed_runtime",
+    "authority": "Operator2026-10-16 autonomous decisions/scope expansion/version bump/close-reopen permission; existing immutable generation and pointer semantics; independent source review and isolated atomic-write probe",
+    "proof": [
+      "Independent qualified manifest/receipt and copied tree reconciliation",
+      "Unchanged old generation and previous pointer retains old current",
+      "Fresh206 real app startup resolves new runtime and remains healthy",
+      "Production library database bytes retained across silent Update before reopening"
+    ]
+  },
+  "runtime_continuation": {
+    "id": "WP-0338-RUNTIME-CONTINUATION-001",
+    "status": "AUTHORIZED_CONDITIONALLY_NO_EXECUTION_BEFORE_PRECONDITIONS",
+    "authority": "offline-installer-runtime/GUIDE.md [VV-OFFLINE-RESUME-001–007]; operator2026-10-16 autonomous decisions and scope expansion",
+    "entrypoint": ".local/wp0338_resume_runtime206.py",
+    "recorded_failure": "Original qualification reached the CosyVoice graph probe after assembly and main import success, then timed out at180000ms; original failure/result remain failed",
+    "recorded_recovery": "Observer-free exact staged graph completed and exited0 within180s; prior205 full canonical component identities independently match its qualification receipt",
+    "original_input_identity_sha256": "480a2d969caf004608098b9985219887688399b124694d907cb5dc28a5d0371a",
+    "canonical_recipe_sha256": "4e40005b305a7f489a74762a97842e8898d7e81f3ee260983baf38ee3fc95b42",
+    "preconditions": [
+      "Full retained/prior205 inventories cover148160 files each; zero missing/extra/unexplained differences; exact25 co_filename-only differences reconciled under VV-OFFLINE-RESUME-007; no exclusions or stage repair; preserve actual byte inequality",
+      "Reconciliation binds successful diagnostic05 and the no-writer phase barrier",
+      "Original failure and failed-stage identity, current prepared receipt/roots/options, graph producer, manifests, selected engine and7z identities match recorded inputs",
+      "Recompute original canonical ordered input identity for206; exact original480 hash required",
+      "No stage writers; fresh final path and absent payload directory; installed pointer and prior generations unchanged"
+    ],
+    "bytecode_reconciliation": {
+      "id": "WP-0338-RUNTIME-RECONCILIATION-001",
+      "supersedes": "Original zero-changed-files precondition only; original failed byte comparison remains immutable",
+      "strict_diff_sha256": "6ff5a35a669ff1d60120c22646cc91174e0fe6de833af29caf7f09e24622faba",
+      "independent_report_sha256": "5973fb65508a111a45cbe454ea5a4e5178a109ffae6bea7225b4e4daaeef963f",
+      "research": [
+        "https://github.com/python/cpython/blob/v3.11.9/Lib/importlib/_bootstrap_external.py",
+        "https://docs.python.org/3.11/library/py_compile.html"
+      ],
+      "observed": "148135 exact byte matches;25 same-size bytecode files have identical headers/source and every recursive code field except qualification-root co_filename; both sides match fresh trusted311 compile",
+      "selected": "Explicit exact-path/exact-SHA per-file accounting; no bytecode exclusion, restoration or mutation; retain all raw differences and rerun canonical import/hash/archive gates",
+      "rejected": "Restoring prior bytecode introduces unnecessary mutation and can be regenerated at the new import path",
+      "guards": [
+        "Exact25 path/SHA allowlist only; zero missing/extra/unexplained",
+        "Fresh bytecode/source SHA and header validation; recursive filename values must be exact old/new root plus corresponding source path",
+        "After-hash metadata fingerprint and exclusive no-writer workflow remain required",
+        "Never assert retained aggregate trees equal205; canonical post-import hashes bind actual output bytes"
+      ]
+    },
+    "implementation": [
+      "Hash-bind the unchanged canonical script; reuse exact AST function and post-assembly statement extents from both import probes through final directory promotion",
+      "Adapter prepared-input preflight must enforce the canonical schema/path/contract/root/exclusion checks with explicit canonical source context; do not misrepresent this adapter logic as unchanged canonical entrypoint execution",
+      "Rerun both original180000ms probes and all canonical remaining gates without timeout or readiness waiver",
+      "Create separate resume_provenance.json binding original failures, successful diagnostic, reconciliation, adapter/extracted-code and authority hashes; retain all failed evidence through promotion",
+      "Run in an owned hidden native controller; retain terminal status and all output emitted by canonical preflight/probe/controller, including probe PID markers and terminal errors; record that unchanged canonical timeout handling discards internal partial child output; no automatic retry"
+    ],
+    "forbidden": [
+      "Changing canonical qualifier or its recipe identity",
+      "Package/source/bytecode repair or exclusions under this continuation authority",
+      "Downloads, dependency upgrades, offline installer or ISO",
+      "Production app/database/runtime-pointer mutation during qualification",
+      "Claiming the original failed invocation passed"
+    ],
+    "proof": [
+      "Independent adapter source and boundary review before execution",
+      "Independent qualified receipt/manifest/archive/required-file/provenance reconciliation after continuation",
+      "Original failed result unchanged; old installed pointer/generation unchanged",
+      "Existing closed-update/deployment and actual206 app proof gates remain required"
+    ]
+  },
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0338/20261016/summary.md",
+  "release_verdict": {
+    "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0338/20261016/independent_final_release_verdict.json",
+    "sha256": "9702e79a08a0dcb29378d27a10e0967097a567fdbbc5185f3c6e5ebfa7746b85",
+    "status": "PASS_SCOPED_RELEASE_0_1_206_WITH_RECORDED_LIMITATIONS"
+  },
+  "remaining_observations": [
+    "Two startup writer_admission_timeout events remain; this verdict proves reader-admission recovery and does not claim all database errors fixed",
+    "Original installed UI audit504 followed observed54s frontend stall; same-process continuation recovered; underlying long-task cause unproven",
+    "Existing sticky media toolbar clips top scrolled row; not introduced by this repair",
+    "Archive badge3671, canonical available942,500loaded and24rendered are distinct",
+    "Actual operator Chrome extension installation/session import/YouTube authentication UNVERIFIED"
+  ]
+}

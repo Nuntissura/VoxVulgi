@@ -1,0 +1,14 @@
+{
+  "call_rva": 132790,
+  "return_rva": 132797,
+  "captured_rva": 132802,
+  "padding_nop_bytes": 5,
+  "import_slot_rva": 705424,
+  "imports": [
+    {
+      "dll": "ntoskrnl.exe",
+      "name": "KeWaitForSingleObject",
+      "iat_rva": 705424
+    }
+  ]
+}

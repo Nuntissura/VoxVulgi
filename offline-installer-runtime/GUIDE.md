@@ -179,7 +179,15 @@ Recovery rules:
 
 ## Package and release workflow
 
-The only authorized qualification and packaging commands are the two explicit entrypoints below. The separate input-preparation freeze command only prepares immutable inputs; it does not create an installer. A filename never overrides this contract.
+The authorized qualification and packaging commands are the two explicit entrypoints below, with only the scoped continuation exception [VV-OFFLINE-RESUME-001–007]. The separate input-preparation freeze command only prepares immutable inputs; it does not create an installer. A filename never overrides this contract.
+
+- [VV-OFFLINE-RESUME-001] For WP-0338 release `0.1.206` only, `.local/wp0338_resume_runtime206.py` may continue the retained failed `runtime_480a2d969caf004608098b99` qualification under the work packet's `runtime_continuation` contract; this does not authorize offline-installer packaging.
+- [VV-OFFLINE-RESUME-002] Before continuation, require independent complete prior-205 receipt/tree verification, zero missing/extra/changed files in the retained stage, the successful observer-free graph probe within 180 seconds, no stage writers, and exact original input/recipe/failure identity; no bytecode exclusions or unproven substitutions are allowed.
+- [VV-OFFLINE-RESUME-003] Preserve the unchanged canonical recipe identity, recompute the original full input identity, extract and bind the original functions and post-assembly statements exactly, and rerun both original 180-second import gates plus every remaining pin, tree, archive and manifest gate; separately identify adapter preflight logic.
+- [VV-OFFLINE-RESUME-004] Record adapter, extracted-code, authority, reconciliation, diagnostic and original-failure hashes in separate continuation provenance; retain failed evidence and never claim the original entrypoint completed uninterrupted.
+- [VV-OFFLINE-RESUME-005] Continuation may write only its owned qualification output and proof records; preserve prepared inputs, prior generations, installed pointers, application data and product artifacts, with no downloads, package upgrades, installer or ISO creation.
+- [VV-OFFLINE-RESUME-006] Independently verify the resulting qualification receipt, archives, required files and provenance before deployment; installed-runtime and app acceptance gates remain mandatory.
+- [VV-OFFLINE-RESUME-007] For this retained WP-0338 stage only, supersede the byte-equality clause of [VV-OFFLINE-RESUME-002] with exact per-file reconciliation: preserve the complete 148160-file inventories and their actual 25 byte differences; require zero missing, extra or unexplained differences; allow only the 25 paths and prior/retained SHA pairs in strict-diff SHA `6ff5a35a669ff1d60120c22646cc91174e0fe6de833af29caf7f09e24622faba`, independently proven by report SHA `5973fb65508a111a45cbe454ea5a4e5178a109ffae6bea7225b4e4daaeef963f` to have identical headers/source and recursive code fields except exact old/new qualification-root `co_filename` paths, with both code objects matching fresh trusted Python 3.11 compilation. Re-read all 25 bytecode/source pins and validate exact filename/header/source bindings before continuation; exclude, restore or modify no files, retain `same_generation_bytes=false`, and never claim aggregate tree equality. All other clauses and original canonical post-assembly gates remain mandatory.
 
 ### Current implementation conformity gate
 
@@ -293,6 +301,10 @@ No candidate may be copied, renamed, or described as released before the exact m
 - [VV-INSTALL-019] Phase A reads the selected app/core version and embeds or references it; Phase A does not write `package.json`, `tauri.conf.json`, `Cargo.toml`, lockfiles, product source, or `BUILD_CHANGELOG.md`.
 - [VV-INSTALL-020] Phase B and Phase C do not change the product version. A packaging or acceptance fix that does not change the selected app/core binary keeps the same version and invalidates only the outputs affected by that fix.
 - [VV-INSTALL-021] Record publication in the changelog only after Phase C succeeds, and do not represent failed attempts as released versions.
+
+## Single-installer rule
+
+- [VV-INSTALL-026–029] Operator rule (2026-11-23): [026] At any time, exactly one installer ISO exists outside `offline-installer-runtime/archive/`: the current candidate at `package_candidates/candidate_<app-version>_<runtime-id>/` + [027] before Phase A writes a new candidate, move every other candidate, intermediate and packaging root (including a same-version rebuild's predecessor) into `offline-installer-runtime/archive/<original-root-name>[_until_<yyyymmdd>]/`; never package into a second `package_candidates_*` root + [028] if Phase A then fails, the archived predecessor may be moved back so one installer remains + [029] delete archived candidates only on explicit operator request; tell the operator the exact ISO path and hash to install, and never leave a superseded ISO where it can be mistaken for the current one.
 
 ## Checklist
 

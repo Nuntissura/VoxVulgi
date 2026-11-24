@@ -1,0 +1,167 @@
+{
+  "file_id": "VV-DIAG-20261020-TARGETED-RECORD-PLAN",
+  "file_kind": "diagnostic_record_plan",
+  "updated_at": "2026-10-20",
+  "status": "PREPARED_PROFILE_PARSED_NOT_RECORDED",
+  "purpose": "A single reviewed native elevated WPR interval observing an owned npm version probe and existing application database I/O, without interrupting the running application",
+  "profile": {
+    "path": "governance/research/download_freeze_targeted_20261020.wprp",
+    "sha256": "3e83b6b913349ccf01cfd801c654d7004955af36e6b1c6da39a95c0acb417568",
+    "name": "VVDownloadCauses.Verbose",
+    "derived_from": "Local WPR10.0.26100 export of CPU.Light+FileIO.Verbose+DiskIO.Verbose in file mode",
+    "export_reference": ".local/download_freeze_builtin_minimal_20261020.wprp",
+    "validation": "Local wpr -profiles and -profiledetails accepted the custom profile, exit0; these commands did not start recording",
+    "system_keywords": [
+      "CpuConfig",
+      "CSwitch",
+      "DiskIO",
+      "DiskIOInit",
+      "FileIO",
+      "FileIOInit",
+      "Loader",
+      "ProcessThread",
+      "ReadyThread",
+      "SampledProfile"
+    ],
+    "stack_events": [
+      "DiskReadInit",
+      "DiskWriteInit",
+      "DiskFlushInit",
+      "FileCreate",
+      "FileCleanup",
+      "FileClose",
+      "FileRead",
+      "FileWrite",
+      "FileSetInformation",
+      "FileDelete",
+      "FileFlush",
+      "FileQueryInformation",
+      "ThreadCreate",
+      "ThreadDCEnd",
+      "CSwitch",
+      "SampledProfile"
+    ],
+    "event_providers": [
+      "Microsoft-Windows-StorPort",
+      "Microsoft-Windows-Performance-Recorder-Control"
+    ],
+    "excluded": [
+      "Drivers keyword",
+      "MiniFilterPreOpInit/MiniFilterPostOpInit stacks",
+      "Minifilter profile",
+      "Managed/JS rundown and unrelated GUI/network/power/antimalware provider collections"
+    ],
+    "stack_caching": "No StackCaching element at collector or profile reference. This requests no cache; runtime full-stack behavior must be verified from actual trace events before accepting stack proof.",
+    "buffer_configuration": "Preserved local built-in1024KB x60 buffers for each of two collectors:60MiB each,120MiB configured total. This arithmetic is not a throughput, peak-memory or event-loss prediction."
+  },
+  "prior_capture_configuration_discovery": {
+    "reference_export": ".local/download_freeze_builtin_minifilter_reference_20261020.wprp",
+    "finding": "Local built-in Minifilter.Verbose explicitly includes StackCaching BucketCount100/CacheSize1024 and Drivers plus MiniFilter pre/post stacks. Prior recorder requested Minifilter. The CPU.Light/FileIO/DiskIO export has no StackCaching element or Drivers keyword.",
+    "qualification": "This establishes the requested configuration difference, not a measured loss-rate prediction for the new profile."
+  },
+  "controller_sequence": [
+    "Root reviews profile, exact owned probe, output destination and process-preservation constraints before recording",
+    "Resolve native repo/profile/output paths, verify unchanged profile hash, fresh target PID/start identity and physical output destination; preserve all existing records",
+    "Generate a new instance name VVDownloadTargeted_<12freshhex>; refuse an existing run directory and never reuse the prior instance",
+    "Run WPR status only against that exact new instance; if it is already active or state is ambiguous, stop preparation without canceling any session",
+    "Start the custom profile in file mode using a unique run-local temp directory and instance name as the final argument",
+    "After successful start, query that instance's profile/collector status; record the actual confirmation time and collector configuration",
+    "Launch the separately reviewed owned npm probe only after recording is confirmed; retain probe process identity, monotonic phase times, CPU/logical-I/O deltas and exit/cleanup proof",
+    "Observe existing app behavior for a target35-second interval after confirmed start; preserve any incomplete probe result if OS/startup delays extend beyond the interval",
+    "Stop and merge only the session created by this controller, using the same final instance-name argument; record stop latency separately from the observed interval",
+    "Verify owned recorder termination/session closure and target app PID/start identity unchanged; do not stop app/helper or foreign traces",
+    "Analyze one narrow pass retaining full target stacks, triggering QPC and raw identities, file/physical I/O and numeric StorPort ancestry; keep command-line/credential payloads out of durable reports"
+  ],
+  "verified_cli_templates": {
+    "syntax_basis": "Local wpr -help profiles/start/stop/status/advanced; instancename must be the final argument",
+    "status_before": [
+      "wpr.exe",
+      "-status",
+      "profiles",
+      "collectors",
+      "-details",
+      "-instancename",
+      "<fresh-instance>"
+    ],
+    "start": [
+      "wpr.exe",
+      "-start",
+      "<verified-absolute-profile>!VVDownloadCauses.Verbose",
+      "-filemode",
+      "-recordtempto",
+      "<unique-run-local-temp>",
+      "-instancename",
+      "<fresh-instance>"
+    ],
+    "status_after_start": [
+      "wpr.exe",
+      "-status",
+      "profiles",
+      "collectors",
+      "-details",
+      "-instancename",
+      "<same-owned-instance>"
+    ],
+    "stop": [
+      "wpr.exe",
+      "-stop",
+      "<unique-output.etl>",
+      "Owned npm and passive database diagnostic",
+      "-skipPdbGen",
+      "-instancename",
+      "<same-owned-instance>"
+    ],
+    "native_wpr_verified_path": "C:/Windows/System32/wpr.exe",
+    "qualification": "Templates are not an instruction to run before root review. Resolve fresh paths/identity at execution time; pass argument arrays rather than concatenated shell strings."
+  },
+  "owned_probe_coordination": {
+    "reviewed_source": ".local/helper_npm_20261020/runner.py",
+    "planned_native_command": [
+      "C:/Python314/python.exe",
+      "<native-repo-root>/.local/helper_npm_20261020/runner.py"
+    ],
+    "provider_probe": "Exact npm.cmd --version15s, with a conditional direct exact node/npm-cli.js --version15s discrimination only if needed",
+    "ownership": "Probe uses its own assigned-before-resume Job Objects; root reviews ownership/cleanup independently. This plan grants no control over existing processes.",
+    "deviation": "Fresh owned local NODE_COMPILE_CACHE directory is a recorded cold-cache deviation; live actual working directory is read before launch",
+    "qualification": "The probe may not reproduce a historical app helper timeout; matching executable/version identity alone does not establish identical scheduling, cache or lifecycle conditions."
+  },
+  "acceptance_and_limits": [
+    "Require actual zero EventsLost and target event/stack pairing before treating a new stack as reliable; configuration alone does not prove loss-free capture",
+    "Verify full StackWalk/Stack frames and absence of compressed-key dependence for required target events; omitted StackCaching is not a substitute for this observation",
+    "If loss or missing full stacks recurs, preserve the failed proof and report the exact gap; do not guess a key generation or repeat without changed relevant inputs",
+    "File-mode recording adds its own I/O; recorder PID/path and merge interval must be excluded from claimed app/device ownership",
+    "A35-second intended observation interval is not a hard deadline for Windows WPR start, scheduling or merge calls",
+    "Existing DB activity is passive; a quiet interval cannot disprove intermittent stalls and does not authorize synthetic production writes",
+    "Full stacks may establish Windows callee paths but cannot alone identify a resource owner, a driver defect or a complete critical path",
+    "Do not change registry, DisablePagingExecutive, global stack caching, app configuration, queues, runtime dependencies or existing processes"
+  ],
+  "primary_sources": [
+    "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/stackcaching",
+    "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/systemcollector",
+    "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/stack-wpa",
+    "https://learn.microsoft.com/en-us/windows-hardware/test/wpt/recording-for-basic-system-diagnosis",
+    "https://devblogs.microsoft.com/performance-diagnostics/authoring-custom-profiles-part-1/"
+  ],
+  "changes": "Profile exports, one prepared custom WPRP and this plan only; no new recording, probe launch, runtime/registry change or process disruption",
+  "prepared_controller": {
+    "suffix": "7a4fde2536bc",
+    "instance_name": "VVDownloadTargeted_7a4fde2536bc",
+    "probe_folder": ".local/helper_npm_trace_20261020_7a4fde2536bc",
+    "capture_root": "governance/research/download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc",
+    "source_hashes": {
+      "runner.py": "3319393d72ccf575e90c25311e63b45e718902c2baa01ef520b5fed4a2a0994f",
+      "owned_process.py": "ab83b56be9174e43debbf6d7f502d0bb82d739b9291eb1a93016f52abc41d9f2"
+    },
+    "status": "PREPARED_NOT_RUN",
+    "coordinator_path": ".local/helper_npm_trace_20261020_7a4fde2536bc/coordinator.py",
+    "coordinator_sha256": "bf7747be348ffb12d02081607a8291c0375ad5a1538828d3441b23f550b09f61",
+    "recorder_path": ".local/download_freeze_targeted_capture_20261020.ps1",
+    "recorder_sha256": "a8a7c2e4dbd40092ae19e39a241ea8f3be4f08e43b658978d499146119746511",
+    "static_validation": "Python AST parse and byte-identical probe source comparison passed; no execution",
+    "sequence": "Root starts coordinator natively at medium integrity first; after waiting_for_recording receipt, root starts reviewed elevated controller with exact instance and CoordinatorReceipt path. No launch performed during preparation.",
+    "coordinator_wait_seconds": 180,
+    "coordinator_max_confirmation_age_ms": 8000,
+    "outer_owned_runner_deadline_seconds": 60,
+    "passive_db_retention": "Every2s intended cadence; max32 new slow/native receipts and max32 active operations per sample, explicit truncation flags and operation-ID dedupe. Existing endpoint response is filtered in recorder; no product endpoint change."
+  }
+}

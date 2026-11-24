@@ -1,0 +1,17 @@
+{
+  "id": "WP-0350",
+  "version": 1,
+  "title": "VoxVulgi SurrealDB copy trial",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0350_SURREALDB_COPY_TRIAL_v1_REFINEMENT.md",
+  "acceptance": [
+    "Build and exercise a disposable VoxVulgi SurrealDB mode with the exact 468 inputs.",
+    "Read copied playlist memberships and verify their linked NAS files read-only.",
+    "Verify original priority and attempt history after an owned process crash and restart.",
+    "Roll back acknowledged trial changes into a new SQLite copy and validate integrity.",
+    "Leave live processes and data, installed version, changelog and release artifacts untouched."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0350/app_proof_1794433982642375100/summary.md",
+  "build_sha256": "c8a1ea6ad40c57fa553790def0bbf8525446f92d465eea73a47b3664d8bf8471"
+}

@@ -1,0 +1,132 @@
+[
+  {
+    "name": "KeWaitForSingleObject",
+    "start_rva": 2195120,
+    "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+    "rva": 2197238,
+    "displacement": 2118,
+    "unwind_begin": 2195120,
+    "unwind_end": 2199220,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "MiIssueSynchronousFlush",
+    "start_rva": 2822824,
+    "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+    "rva": 2823209,
+    "displacement": 385,
+    "unwind_begin": 2822824,
+    "unwind_end": 2823509,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "CcFlushCacheOneRange",
+    "start_rva": 3078800,
+    "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+    "rva": 3079624,
+    "displacement": 824,
+    "unwind_begin": 3078800,
+    "unwind_end": 3080056,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsCommonWrite",
+    "start_rva": 108640,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 109184,
+    "displacement": 544,
+    "unwind_begin": 108640,
+    "unwind_end": 128154,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsCommonWrite",
+    "start_rva": 108640,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 122714,
+    "displacement": 14074,
+    "unwind_begin": 108640,
+    "unwind_end": 128154,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsCommonWrite",
+    "start_rva": 108640,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 123046,
+    "displacement": 14406,
+    "unwind_begin": 108640,
+    "unwind_end": 128154,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsWaitOnIo",
+    "start_rva": 132672,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 132802,
+    "displacement": 130,
+    "unwind_begin": 132672,
+    "unwind_end": 132918,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsFlushUserStream",
+    "start_rva": 1353408,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 1353742,
+    "displacement": 334,
+    "unwind_begin": 1353408,
+    "unwind_end": 1353933,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsNonCachedIo",
+    "start_rva": 2217360,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 2218782,
+    "displacement": 1422,
+    "unwind_begin": 2217360,
+    "unwind_end": 2221740,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsNonCachedIo",
+    "start_rva": 2217360,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 2219407,
+    "displacement": 2047,
+    "unwind_begin": 2217360,
+    "unwind_end": 2221740,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsNonCachedIo",
+    "start_rva": 2217360,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 2219514,
+    "displacement": 2154,
+    "unwind_begin": 2217360,
+    "unwind_end": 2221740,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsNonCachedIo",
+    "start_rva": 2217360,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 2219906,
+    "displacement": 2546,
+    "unwind_begin": 2217360,
+    "unwind_end": 2221740,
+    "symbol_start_matches_unwind": true
+  },
+  {
+    "name": "NtfsNonCachedIo",
+    "start_rva": 2217360,
+    "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+    "rva": 2221113,
+    "displacement": 3753,
+    "unwind_begin": 2217360,
+    "unwind_end": 2221740,
+    "symbol_start_matches_unwind": true
+  }
+]

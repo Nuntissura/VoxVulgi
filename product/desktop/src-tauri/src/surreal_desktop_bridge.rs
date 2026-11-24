@@ -1,0 +1,974 @@
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tauri::Manager;
+use voxvulgi_engine::{jobs, library, paths::AppPaths, subscriptions, surreal_trial::SurrealTrial};
+use voxvulgi_engine::localization_offline_proof::OfflineLocalizationProofRequest;
+
+use crate as desktop;
+use super::{library_ids, provider_uses_saved_session, queue_provider_subscription, queue_provider_subscriptions, DesktopQueue, MIGRATION, PROFILE_KIND};
+
+const BRIDGE_READS: &[&str] = &[
+    "jobs_list", "jobs_list_live", "jobs_detail", "jobs_overview", "jobs_groups_page",
+    "jobs_legacy_queue_classification",
+    "jobs_queue_control_get", "library_list", "library_get_many", "library_query",
+    "library_collection_snapshot", "library_query_rows", "library_download_preflight",
+    "localization_workspace_query", "item_outputs", "item_artifacts_list_v1", "item_qc_report_v1_load",
+    "youtube_subscriptions_list", "instagram_subscriptions_list",
+    "tiktok_subscriptions_list", "image_subscriptions_list",
+    "youtube_subscriptions_find_known_source", "youtube_subscriptions_preview_output_dir",
+    "youtube_subscriptions_archive_stats", "youtube_subscription_groups_list",
+    "voice_templates_list", "voice_templates_get", "voice_cast_packs_list",
+];
+const BRIDGE_QUEUE_WRITES: &[&str] = &[
+    "jobs_queue_control_set", "jobs_enqueue_download_batch", "jobs_enqueue_instagram_batch",
+    "jobs_enqueue_tiktok_batch", "jobs_enqueue_image_batch", "jobs_start_selected_downloads",
+    "youtube_subscriptions_queue_one", "instagram_subscriptions_queue_one", "tiktok_subscriptions_queue_one",
+    "youtube_subscriptions_subscribe", "youtube_subscriptions_upsert",
+    "youtube_subscription_groups_upsert", "youtube_subscription_groups_set_for_subscription",
+    "instagram_subscriptions_subscribe", "instagram_subscriptions_upsert",
+    "tiktok_subscriptions_subscribe", "tiktok_subscriptions_upsert",
+    "youtube_subscriptions_queue_all_active", "youtube_subscriptions_queue_group",
+    "instagram_subscriptions_queue_all_active", "tiktok_subscriptions_queue_all_active",
+    "instagram_subscriptions_delete", "tiktok_subscriptions_delete",
+    "image_subscriptions_queue_one", "image_subscriptions_queue_due",
+    "image_subscriptions_upsert", "image_subscriptions_archive",
+    "jobs_enqueue_import_local", "jobs_enqueue_asr_local", "jobs_enqueue_translate_local", "jobs_enqueue_diarize_local_v1",
+    "jobs_enqueue_localization_run_v1", "jobs_enqueue_dub_voice_preserving_v1",
+    "jobs_enqueue_mix_dub_preview_v1", "jobs_enqueue_mux_dub_preview_v1",
+    "jobs_enqueue_separate_audio_spleeter", "jobs_enqueue_separate_audio_demucs_v1",
+    "speakers_upsert",
+];
+const BRIDGE_EXPORTS: &[&str] = &[
+    "subtitles_export_doc_srt", "subtitles_export_doc_vtt",
+    "item_export_source_media", "item_export_mux_preview_mp4",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BridgeRoute {
+    Health, State, Capabilities, Manual, JobsTracks, SubscriptionsActivity,
+    ProviderVerifyStatus, ProviderVerifyStart, Navigate, Snapshot, Dump,
+    UiAudit, UiAction, Command, SubscriptionStatus, FreezeEvent, FreezeDump,
+    LocalizationProofStatus, LocalizationProofStart,
+}
+
+struct BridgeEndpoint {
+    route: BridgeRoute,
+    method: &'static str,
+    path: &'static str,
+    bridge_token: bool,
+    description: &'static str,
+}
+
+const fn endpoint(
+    route: BridgeRoute, method: &'static str, path: &'static str, bridge_token: bool, description: &'static str,
+) -> BridgeEndpoint {
+    BridgeEndpoint { route, method, path, bridge_token, description }
+}
+
+/// The one route table of the SurrealDB bridge: dispatch and `/agent/capabilities` both read it,
+/// so a route cannot be served without being listed or listed without being served.
+const BRIDGE_ENDPOINTS: &[BridgeEndpoint] = &[
+    endpoint(BridgeRoute::Health, "GET", "/agent/health", false, "Liveness; use a timeout of at most 3 seconds."),
+    endpoint(BridgeRoute::State, "GET", "/agent/state", false, "Current page, version, headless mode and UI action availability."),
+    endpoint(BridgeRoute::Capabilities, "GET", "/agent/capabilities", false, "Routes and backend commands this SurrealDB build serves."),
+    endpoint(BridgeRoute::Manual, "GET", "/agent/manual", false, "Built-in product manual, the same document as Options -> User manual."),
+    endpoint(BridgeRoute::JobsTracks, "GET", "/agent/jobs_tracks", false, "Job track runtime state."),
+    endpoint(BridgeRoute::SubscriptionsActivity, "GET", "/agent/subscriptions_activity", false, "YouTube subscription refresh activity."),
+    endpoint(BridgeRoute::ProviderVerifyStatus, "GET", "/agent/provider_verify", false, "Headless without queue workers: provider verification progress."),
+    endpoint(BridgeRoute::ProviderVerifyStart, "POST", "/agent/provider_verify", true, "Headless without queue workers: {bridge_token,actor_id,operation_id}; start provider verification."),
+    endpoint(BridgeRoute::Navigate, "POST", "/agent/navigate", false, "{page, section_id?}; no desktop focus."),
+    endpoint(BridgeRoute::Snapshot, "POST", "/agent/snapshot", false, "{subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds."),
+    endpoint(BridgeRoute::Dump, "POST", "/agent/dump", false, "{subfolder?,label?}; state and console dump path."),
+    endpoint(BridgeRoute::UiAudit, "POST", "/agent/ui_audit", true, "{bridge_token,limit?,include_offscreen?}; semantic UI inventory."),
+    endpoint(BridgeRoute::UiAction, "POST", "/agent/ui_action", true, "{bridge_token,audit_id,action,actor_id,expected_product_action_id,...}; audited safe UI actions."),
+    endpoint(BridgeRoute::Command, "POST", "/agent/command", true, "{bridge_token,actor_id,operation_id,command,input}; only the commands listed by /agent/capabilities. Queue and export commands follow `actions_enabled`."),
+    endpoint(BridgeRoute::SubscriptionStatus, "POST", "/agent/subscription_status", false, "Headless only: {id,status}; status deleted or normal, attributed to assistant; subscription, video, metadata and history records are kept; returns the updated row and the canceled refresh-job count."),
+    endpoint(BridgeRoute::FreezeEvent, "POST", "/agent/freeze_event", false, "Worker telemetry ingress; not a user action."),
+    endpoint(BridgeRoute::FreezeDump, "POST", "/agent/freeze_dump", false, "{limit?,note?}; freeze report, written even while the WebView is hung."),
+    endpoint(BridgeRoute::LocalizationProofStatus, "GET", "/agent/localization_offline_proof", false, "Isolated headless profile only: offline localization proof state, run ID and summary."),
+    endpoint(BridgeRoute::LocalizationProofStart, "POST", "/agent/localization_offline_proof", false, "Isolated headless profile with queue workers and a running queue: {media_path,asr_lang?,proof_run_id,proof_started_at_ms}; media inside the profile; runs the offline localization proof on the desktop job queue."),
+];
+
+/// SQLite-variant routes this build answers with 404, and why.
+const BRIDGE_UNAVAILABLE_ENDPOINTS: &[(&str, &str, &str)] = &[];
+
+fn resolve_route(method: &str, path: &str) -> Option<BridgeRoute> {
+    BRIDGE_ENDPOINTS.iter()
+        .find(|endpoint| endpoint.method == method && endpoint.path == path)
+        .map(|endpoint| endpoint.route)
+}
+
+pub(crate) fn bridge_route(method: &str, path: &str, body: &str) -> (&'static str, String) {
+    let Some(route) = resolve_route(method, path) else {
+        return ("404 Not Found", json!({"error":"Command is unavailable in the migration rehearsal"}).to_string());
+    };
+    match route {
+        BridgeRoute::Health => ("200 OK", json!({"status":"ok"}).to_string()),
+        BridgeRoute::State => ("200 OK", desktop::agent_handle_state()),
+        BridgeRoute::Capabilities => ("200 OK", bridge_capabilities().to_string()),
+        BridgeRoute::Manual => ("200 OK", desktop::agent_control::catalog().to_string()),
+        BridgeRoute::JobsTracks => bridge_jobs_tracks(),
+        BridgeRoute::SubscriptionsActivity => bridge_subscriptions_activity(),
+        BridgeRoute::ProviderVerifyStatus => super::provider_probe::status(),
+        BridgeRoute::ProviderVerifyStart => super::provider_probe::start(body),
+        BridgeRoute::Navigate => desktop::agent_handle_navigate(body),
+        BridgeRoute::Snapshot => desktop::agent_handle_snapshot(body),
+        BridgeRoute::Dump => desktop::agent_handle_dump(body),
+        BridgeRoute::UiAudit => desktop::agent_handle_ui_request("audit", body),
+        BridgeRoute::UiAction => desktop::agent_handle_ui_request("action", body),
+        BridgeRoute::Command => bridge_command(body),
+        BridgeRoute::SubscriptionStatus => bridge_subscription_status(body),
+        // WP-0221: both write files under the effective trace folder and run on the bridge
+        // thread, so the report is still produced while the WebView main thread is frozen.
+        BridgeRoute::FreezeEvent => desktop::agent_handle_freeze_event(body),
+        BridgeRoute::FreezeDump => desktop::agent_handle_freeze_dump(body),
+        BridgeRoute::LocalizationProofStatus => bridge_localization_proof_status(),
+        BridgeRoute::LocalizationProofStart => bridge_localization_proof_start(body),
+    }
+}
+
+fn bridge_capabilities() -> Value {
+    let app = desktop::AGENT_APP_HANDLE.get();
+    let workers_enabled = app.is_some_and(|app| app.try_state::<DesktopQueue>().is_some());
+    let queue_paused = if workers_enabled {
+        app.and_then(|app| app.try_state::<Arc<SurrealTrial>>())
+            .and_then(|store| store.desktop_queue_control().ok()).map(|state| state.paused)
+    } else { Some(true) };
+    let headless = bridge_headless();
+    // Same conditions `provider_probe` enforces: headless, and no queue workers.
+    let provider_verify = headless && !workers_enabled;
+    let actions_enabled = live_actions_enabled(headless, desktop::agent_live_actions_enabled());
+    let endpoints: Vec<Value> = BRIDGE_ENDPOINTS.iter()
+        .filter(|endpoint| match endpoint.route {
+            BridgeRoute::ProviderVerifyStatus | BridgeRoute::ProviderVerifyStart => provider_verify,
+            BridgeRoute::SubscriptionStatus | BridgeRoute::LocalizationProofStatus => headless,
+            BridgeRoute::LocalizationProofStart => headless && workers_enabled,
+            _ => true,
+        })
+        .map(|endpoint| json!({
+            "method": endpoint.method, "path": endpoint.path,
+            "bridge_token": endpoint.bridge_token, "description": endpoint.description,
+        }))
+        .collect();
+    let unavailable: Vec<Value> = BRIDGE_UNAVAILABLE_ENDPOINTS.iter()
+        .map(|(method, path, reason)| json!({"method": method, "path": path, "reason": reason}))
+        .collect();
+    json!({
+        "profile": PROFILE_KIND.get(),
+        "profile_root": desktop::AGENT_BRIDGE_FILES_DIR.get(),
+        "runtime": app.and_then(|app| app.try_state::<AppPaths>()).map(|paths| paths.runtime_provenance()),
+        "migration": MIGRATION.get(), "queue_paused": queue_paused,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "agent_headless": headless,
+        // One gate for both live UI actions and backend mutations, as in the SQLite catalog.
+        "actions_enabled": actions_enabled,
+        "actions_disabled_reason": if actions_enabled { Value::Null } else {
+            json!("VOXVULGI_AGENT_LIVE_ACTIONS explicitly disables live mutations (/agent/ui_action and the queue and export commands of /agent/command); inspection remains available")
+        },
+        "endpoints": endpoints,
+        "unavailable_endpoints": unavailable,
+        "commands": BRIDGE_READS, "queue_commands": if workers_enabled { BRIDGE_QUEUE_WRITES } else { &[] },
+        "export_commands": BRIDGE_EXPORTS,
+        "command_request": {
+            "path": "/agent/command",
+            "fields": ["bridge_token", "actor_id", "operation_id", "command", "input"],
+            "operation_id": "unique UUID",
+            "max_body_bytes": 128 * 1024,
+        },
+        "manual": "/agent/manual",
+        "manual_command_catalog_supported": false,
+        "manual_note": "The manual is the shared product document. Its dotted backend command catalog and any endpoint absent from `endpoints` here are not served by this build.",
+        "provider_verify": provider_verify.then_some("/agent/provider_verify"),
+        "coverage": "partial_native_desktop",
+    })
+}
+
+fn bridge_store() -> Result<(&'static tauri::AppHandle, Arc<SurrealTrial>, AppPaths), (&'static str, String)> {
+    let app = desktop::AGENT_APP_HANDLE.get()
+        .ok_or_else(|| ("503 Service Unavailable", json!({"error":"app handle unavailable"}).to_string()))?;
+    let unavailable = || ("503 Service Unavailable", json!({"error":"app state unavailable"}).to_string());
+    let store = app.try_state::<Arc<SurrealTrial>>().ok_or_else(unavailable)?;
+    let paths = app.try_state::<AppPaths>().ok_or_else(unavailable)?;
+    Ok((app, Arc::clone(&store), paths.inner().clone()))
+}
+
+fn bridge_json<T: serde::Serialize>(value: &T) -> (&'static str, String) {
+    match serde_json::to_string(value) {
+        Ok(body) => ("200 OK", body),
+        Err(error) => ("500 Internal Server Error", json!({"error": format!("serialize: {error}")}).to_string()),
+    }
+}
+
+/// Same producer as the `jobs_track_runtime_get` command.
+fn bridge_jobs_tracks() -> (&'static str, String) {
+    let (app, store, paths) = match bridge_store() {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let (providers, direct_video) = app.try_state::<DesktopQueue>().map_or((false, false), |queue| {
+        (queue.workers.providers_enabled(), queue.workers.direct_video_enabled())
+    });
+    match store.desktop_jobs_track_runtime(&paths, providers, direct_video) {
+        Ok(snapshot) => bridge_json(&snapshot),
+        Err(error) => ("503 Service Unavailable", json!({"error": error}).to_string()),
+    }
+}
+
+/// Same producer as the `youtube_subscriptions_activity` command.
+fn bridge_subscriptions_activity() -> (&'static str, String) {
+    let (_, store, _) = match bridge_store() {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    match store.desktop_youtube_subscriptions_activity() {
+        Ok(rows) => bridge_json(&rows),
+        Err(error) => ("500 Internal Server Error", json!({"error": error}).to_string()),
+    }
+}
+
+fn bridge_headless() -> bool {
+    desktop::agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner).agent_headless
+}
+
+/// The SQLite `agent_control::handle` decision: isolated headless sessions always act; a visible
+/// session acts unless `VOXVULGI_AGENT_LIVE_ACTIONS` explicitly disables live actions.
+fn live_actions_enabled(headless: bool, live_actions_env_enabled: bool) -> bool {
+    headless || live_actions_env_enabled
+}
+
+fn bridge_command_mutates(command: &str) -> bool {
+    BRIDGE_QUEUE_WRITES.contains(&command) || BRIDGE_EXPORTS.contains(&command)
+}
+
+/// Reads always pass; queue writes and exports get the SQLite refusal when live actions are off.
+fn command_mutation_gate(command: &str, actions_enabled: bool) -> Result<(), (&'static str, String)> {
+    if bridge_command_mutates(command) && !actions_enabled {
+        return Err(("403 Forbidden",
+            json!({"error":"live actions explicitly disabled; inspection remains available"}).to_string()));
+    }
+    Ok(())
+}
+
+/// WP-0282 port of the SQLite `agent_handle_subscription_status`: same headless gate, limits,
+/// statuses and receipt, on the store function behind `youtube_subscriptions_set_manual_status`,
+/// attributed to the assistant.
+fn bridge_subscription_status(body: &str) -> (&'static str, String) {
+    if !bridge_headless() {
+        return ("403 Forbidden", r#"{"error":"subscription status changes require --agent-headless"}"#.to_string());
+    }
+    if body.len() > 16 * 1024 {
+        return ("413 Payload Too Large", r#"{"error":"request exceeds 16 KiB"}"#.to_string());
+    }
+    let parsed = match serde_json::from_str::<Value>(body) {
+        Ok(value) if value.is_object() => value,
+        _ => return ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string()),
+    };
+    fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+        value.get(field).and_then(Value::as_str).map(str::trim).unwrap_or_default()
+    }
+    let (id, status) = (text(&parsed, "id"), text(&parsed, "status"));
+    if id.is_empty() || status.is_empty() {
+        return ("400 Bad Request", r#"{"error":"id and status are required"}"#.to_string());
+    }
+    let (_, store, paths) = match bridge_store() {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let actor = subscriptions::YOUTUBE_SUBSCRIPTION_STATUS_ACTOR_ASSISTANT;
+    match store.desktop_set_youtube_subscription_status(&paths, id, status, actor) {
+        Ok(receipt) => {
+            desktop::append_diagnostics_trace_row_best_effort(
+                &paths,
+                "subscription_manual_status_changed",
+                json!({
+                    "actor": actor,
+                    "subscription_id": receipt.subscription.id,
+                    "source_status": receipt.subscription.source_status,
+                    "canceled_refresh_jobs": receipt.canceled_refresh_jobs,
+                }),
+                "info",
+            );
+            bridge_json(&receipt)
+        }
+        Err(error) => ("400 Bad Request", json!({"error": error}).to_string()),
+    }
+}
+
+/// The SQLite `agent_headless_isolated_app_paths` gate. This build runs on the canonical
+/// profile path, so the configured root also matches when both resolve to the same folder.
+fn localization_proof_paths() -> Result<AppPaths, (&'static str, String)> {
+    let paths = desktop::agent_headless_app_paths()?;
+    let variable = desktop::AGENT_HEADLESS_BASE_DIR_ENV;
+    let configured = std::env::var_os(variable).ok_or_else(|| ("409 Conflict", json!({
+        "error": format!("{variable} is required for installed-app localization proof; refusing the operator profile")
+    }).to_string()))?;
+    let configured = std::path::PathBuf::from(configured);
+    let same_root = AppPaths::normalize_base_dir(&configured) == AppPaths::normalize_base_dir(&paths.base_dir)
+        || std::fs::canonicalize(&configured).ok()
+            .zip(std::fs::canonicalize(&paths.base_dir).ok())
+            .is_some_and(|(configured, active)| configured == active);
+    if !configured.is_absolute() || !same_root {
+        return Err(("409 Conflict", json!({
+            "error": format!("{variable} does not match the active isolated app-data root")
+        }).to_string()));
+    }
+    Ok(paths)
+}
+
+/// Port of the SQLite `agent_handle_localization_offline_proof_status`, on the same status record.
+fn bridge_localization_proof_status() -> (&'static str, String) {
+    if let Err(response) = localization_proof_paths() {
+        return response;
+    }
+    let status = desktop::agent_localization_offline_proof_status()
+        .lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    match serde_json::to_string(&status) {
+        Ok(body) => ("200 OK", body),
+        Err(error) => ("500 Internal Server Error", json!({"error": error.to_string()}).to_string()),
+    }
+}
+
+/// Port of the SQLite `agent_handle_localization_offline_proof_start`: same gate, request,
+/// receipts and status record. The proof's jobs run on this desktop's queue workers, so it also
+/// needs them running and able to claim work.
+fn bridge_localization_proof_start(body: &str) -> (&'static str, String) {
+    let paths = match localization_proof_paths() {
+        Ok(paths) => paths,
+        Err(response) => return response,
+    };
+    let request = match serde_json::from_str::<OfflineLocalizationProofRequest>(body) {
+        Ok(request) => request,
+        Err(error) => return ("400 Bad Request",
+            json!({"error": format!("invalid proof request: {error}")}).to_string()),
+    };
+    let media_path = match std::fs::canonicalize(request.media_path.trim()) {
+        Ok(path) if path.is_file() => path,
+        Ok(path) => return ("400 Bad Request",
+            json!({"error": format!("media_path is not a local file: {}", path.display())}).to_string()),
+        Err(error) => return ("400 Bad Request",
+            json!({"error": format!("media_path cannot be opened: {error}")}).to_string()),
+    };
+    let (app, store, _) = match bridge_store() {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    if app.try_state::<DesktopQueue>().is_none() {
+        return ("409 Conflict", json!({
+            "error": "The offline localization proof runs on the desktop job queue; this session was started without queue workers"
+        }).to_string());
+    }
+    match store.desktop_offline_localization_proof_hold() {
+        Ok(None) => {}
+        Ok(Some(reason)) => return ("409 Conflict", json!({"error": reason}).to_string()),
+        Err(error) => return ("503 Service Unavailable", json!({"error": error}).to_string()),
+    }
+
+    let run_id = format!("{}-{}", std::process::id(), desktop::now_epoch_ms_i64());
+    {
+        let mut status = desktop::agent_localization_offline_proof_status()
+            .lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if status.state == "running" {
+            return ("409 Conflict", json!({
+                "error": "an installed-app localization proof is already running",
+                "run_id": status.run_id,
+            }).to_string());
+        }
+        *status = desktop::AgentLocalizationOfflineProofStatus {
+            state: "running".to_string(),
+            run_id: Some(run_id.clone()),
+            started_at_ms: Some(desktop::now_epoch_ms_i64()),
+            finished_at_ms: None,
+            media_path: Some(media_path.to_string_lossy().to_string()),
+            error: None,
+            summary: None,
+        };
+    }
+
+    let mut owned_request = request;
+    owned_request.media_path = media_path.to_string_lossy().to_string();
+    let worker_run_id = run_id.clone();
+    let spawned = std::thread::Builder::new()
+        .name("voxvulgi-agent-localization-offline-proof".to_string())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let wake = || {
+                    if let Some(queue) = app.try_state::<DesktopQueue>() {
+                        queue.workers.wake();
+                    }
+                };
+                store.desktop_run_offline_localization_proof(&paths, owned_request, None, &wake)
+            }));
+            let mut status = desktop::agent_localization_offline_proof_status()
+                .lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            status.finished_at_ms = Some(desktop::now_epoch_ms_i64());
+            match result {
+                Ok(Ok(summary)) => {
+                    status.state = "succeeded".to_string();
+                    status.summary = Some(summary);
+                    status.error = None;
+                }
+                Ok(Err(error)) => {
+                    status.state = "failed".to_string();
+                    status.error = Some(error.to_string());
+                }
+                Err(_) => {
+                    status.state = "failed".to_string();
+                    status.error = Some("localization proof worker panicked".to_string());
+                }
+            }
+        });
+    match spawned {
+        Ok(_) => ("202 Accepted", json!({
+            "state": "running",
+            "run_id": run_id,
+            "status_path": "/agent/localization_offline_proof",
+        }).to_string()),
+        Err(error) => {
+            let mut status = desktop::agent_localization_offline_proof_status()
+                .lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if status.run_id.as_deref() == Some(worker_run_id.as_str()) {
+                status.state = "failed".to_string();
+                status.finished_at_ms = Some(desktop::now_epoch_ms_i64());
+                status.error = Some(format!("proof worker failed to start: {error}"));
+            }
+            ("500 Internal Server Error", json!({"error": error.to_string(), "run_id": run_id}).to_string())
+        }
+    }
+}
+
+fn bridge_command(body: &str) -> (&'static str, String) {
+    let Ok(request) = serde_json::from_str::<Value>(body) else {
+        return ("400 Bad Request", json!({"error":"Invalid command request"}).to_string());
+    };
+    let token = request["bridge_token"].as_str();
+    if token.is_none() || token != desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str) {
+        return ("403 Forbidden", json!({"error":"Invalid bridge token"}).to_string());
+    }
+    let operation = request["operation_id"].as_str().unwrap_or_default();
+    if uuid::Uuid::parse_str(operation).is_err()
+        || request["actor_id"].as_str().is_none_or(|actor| actor.is_empty() || actor.len() > 80)
+    {
+        return ("400 Bad Request", json!({"error":"Provide an actor ID and unique operation UUID"}).to_string());
+    }
+    let actions_enabled = live_actions_enabled(bridge_headless(), desktop::agent_live_actions_enabled());
+    if let Err(refusal) = command_mutation_gate(request["command"].as_str().unwrap_or_default(), actions_enabled) {
+        return refusal;
+    }
+    let result = (|| -> Result<Value, String> {
+        let app = desktop::AGENT_APP_HANDLE.get().ok_or("Migration rehearsal is starting")?;
+        let store = app.try_state::<Arc<SurrealTrial>>().ok_or("Migration rehearsal is starting")?;
+        let paths = app.try_state::<AppPaths>().ok_or("Migration profile is starting")?;
+        let input = &request["input"];
+        let output = match request["command"].as_str() {
+            Some("jobs_list") => serde_json::to_value(store.desktop_list_jobs(
+                input["limit"].as_u64().unwrap_or(50).min(500) as usize,
+                input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+            )?),
+            Some("jobs_list_live") => serde_json::to_value(store.desktop_list_jobs_live(2_000, 2_000, 1_000)?),
+            Some("jobs_detail") => serde_json::to_value(store.desktop_job_detail(
+                input["job_id"].as_str().ok_or("Provide an exact job ID")?,
+            )?),
+            Some("jobs_overview") => serde_json::to_value(store.desktop_jobs_overview(
+                input["view"].as_str(), input["track"].as_str(),
+            )?),
+            Some("jobs_groups_page") => serde_json::to_value(store.desktop_jobs_groups_page(
+                input["query"].as_str().unwrap_or(""),
+                input["limit"].as_u64().unwrap_or(50).min(500) as usize,
+                input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+                input["track"].as_str(), input["subscription_id"].as_str(), input["status"].as_str(),
+                input["extra_filter"].as_str(),
+            )?),
+            Some("jobs_legacy_queue_classification") => {
+                static CLASSIFICATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _read = CLASSIFICATION.try_lock().map_err(|_| "A copied queue classification is already running")?;
+                serde_json::to_value(store.desktop_classify_legacy_queue(&paths)?)
+            }
+            Some("jobs_queue_control_get") => serde_json::to_value(
+                if app.try_state::<DesktopQueue>().is_some() { store.desktop_queue_control()? }
+                else { jobs::JobQueueControlState { paused: true } }
+            ),
+            Some("item_outputs") => {
+                let id = input["item_id"].as_str().ok_or("Provide an exact library item ID")?;
+                let output = super::copied_localization_outputs(&store, &paths, &[id.to_owned()])?
+                    .pop().ok_or("Missing Localization Studio output status")?;
+                serde_json::to_value(output)
+            }
+            Some("item_artifacts_list_v1") => {
+                let id = input["item_id"].as_str().ok_or("Provide an exact library item ID")?;
+                serde_json::to_value(super::copied_dub_artifacts(&store, &paths, id)?)
+            }
+            Some("item_qc_report_v1_load") => {
+                let id = input["item_id"].as_str().ok_or("Provide an exact library item ID")?;
+                let track = input["track_id"].as_str().ok_or("Provide an exact subtitle track ID")?;
+                serde_json::to_value(super::copied_qc_report(
+                    &store, &paths, id, track, input["variant_label"].as_str(),
+                )?)
+            }
+            Some("library_list") => serde_json::to_value(store.desktop_list_library_items(
+                input["limit"].as_u64().unwrap_or(50).min(500) as usize,
+                input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+                input["file_status"].as_str(),
+            )?),
+            Some("library_get_many") => {
+                let ids: Vec<String> = serde_json::from_value(input["item_ids"].clone())
+                    .map_err(|_| "Provide exact library item IDs")?;
+                serde_json::to_value(store.desktop_get_library_items(&library_ids(ids))?)
+            }
+            Some("library_query") => {
+                let options = library::LibraryQueryOptions {
+                    file_status: input["file_status"].as_str().map(str::to_owned),
+                    query: input["query"].as_str().map(str::to_owned),
+                    media_type: input["media_type"].as_str().map(str::to_owned),
+                    source: input["source"].as_str().map(str::to_owned),
+                    single_video_only: input["single_video_only"].as_bool().unwrap_or(false),
+                    sort_by: input["sort_by"].as_str().map(str::to_owned),
+                    direction: input["direction"].as_str().map(str::to_owned),
+                    favorite_item_ids: input["favorite_item_ids"].as_array().map(|ids| {
+                        ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect()
+                    }),
+                    source_subscription_id: input["source_subscription_id"].as_str().map(str::to_owned),
+                    ..Default::default()
+                };
+                serde_json::to_value(store.desktop_query_library_items(
+                    input["limit"].as_u64().unwrap_or(50).min(500) as usize,
+                    input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+                    &options,
+                )?)
+            }
+            Some("library_collection_snapshot") => {
+                let options = serde_json::from_value(input["options"].clone())
+                    .map_err(|_| "Provide valid library query options")?;
+                serde_json::to_value(store.desktop_library_collection_snapshot(
+                    &options, input["include_grouping"].as_bool().unwrap_or(false),
+                )?)
+            }
+            Some("library_query_rows") => serde_json::to_value(store.desktop_library_query_rows(
+                &bridge_strings(input, "item_ids")?, input["search_query"].as_str(),
+            )?),
+            Some("library_download_preflight") => serde_json::to_value(store.desktop_download_preflight(
+                &bridge_strings(input, "urls")?,
+            )?),
+            Some("localization_workspace_query") => serde_json::to_value(store.desktop_localization_workspace(
+                input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+                input["limit"].as_u64().unwrap_or(50).min(500) as usize,
+            )?),
+            Some("voice_templates_list") => serde_json::to_value(store.desktop_voice_templates_list(&paths)?),
+            Some("voice_templates_get") => serde_json::to_value(store.desktop_voice_templates_get(
+                &paths, input["template_id"].as_str().ok_or("Provide an exact voice template ID")?,
+            )?),
+            Some("voice_cast_packs_list") => serde_json::to_value(store.desktop_voice_cast_packs_list()?),
+            Some("youtube_subscriptions_list") => serde_json::to_value(store.desktop_youtube_subscriptions(&paths)?),
+            Some("youtube_subscriptions_find_known_source") => serde_json::to_value(store.desktop_find_known_youtube_subscription(
+                &paths, input["source_url"].as_str().ok_or("Provide a subscription URL")?,
+            )?),
+            Some("youtube_subscriptions_preview_output_dir") => serde_json::to_value(
+                store.desktop_preview_youtube_subscription_output(&paths, serde_json::from_value(input["request"].clone())
+                    .map_err(|_| "Provide a valid YouTube subscription output request")?)?,
+            ),
+            Some("youtube_subscriptions_archive_stats") => serde_json::to_value(store.desktop_youtube_archive_stats()?),
+            Some("youtube_subscription_groups_list") => serde_json::to_value(store.desktop_youtube_subscription_groups()?),
+            Some("instagram_subscriptions_list") => serde_json::to_value(store.desktop_instagram_subscriptions(&paths)?),
+            Some("tiktok_subscriptions_list") => serde_json::to_value(store.desktop_tiktok_subscriptions()?),
+            Some("image_subscriptions_list") => serde_json::to_value(store.desktop_image_subscriptions()?),
+            Some("subtitles_export_doc_srt" | "subtitles_export_doc_vtt") => {
+                use voxvulgi_engine::surreal_desktop_export::{export_subtitle_document, SubtitleExportFormat};
+                let document = serde_json::from_value(input["doc"].clone())
+                    .map_err(|_| "Provide a valid subtitle document")?;
+                let out_path = input["out_path"].as_str().ok_or("Provide an isolated export path")?;
+                let format = if request["command"] == "subtitles_export_doc_srt" {
+                    SubtitleExportFormat::Srt
+                } else {
+                    SubtitleExportFormat::Vtt
+                };
+                export_subtitle_document(&paths, &document, out_path, format)?;
+                serde_json::to_value(())
+            }
+            Some("item_export_source_media" | "item_export_mux_preview_mp4") => {
+                let item_id = input["item_id"].as_str().ok_or("Provide an exact item ID")?;
+                let out_path = input["out_path"].as_str().ok_or("Provide an isolated export path")?;
+                let file_bytes = if request["command"] == "item_export_source_media" {
+                    store.desktop_export_source_mkv(&paths, item_id.trim(), out_path)?
+                } else {
+                    store.desktop_export_preview_mkv(&paths, item_id.trim(), out_path)?
+                };
+                serde_json::to_value(desktop::ExportedFile { out_path: out_path.trim().to_owned(), file_bytes })
+            }
+            Some(command) if BRIDGE_QUEUE_WRITES.contains(&command) => {
+                let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
+                return bridge_queue_command(&store, &paths, &queue, command, input);
+            }
+            _ => return Err("Unsupported migration rehearsal command".into()),
+        };
+        output.map_err(|error| error.to_string())
+    })();
+    match result {
+        Ok(result) => ("200 OK", json!({"status":"completed","operation_id":operation,"result":result}).to_string()),
+        Err(error) => ("422 Unprocessable Entity", json!({"status":"failed","error":error}).to_string()),
+    }
+}
+
+fn bridge_strings(input: &Value, field: &str) -> Result<Vec<String>, String> {
+    serde_json::from_value(input[field].clone()).map_err(|_| format!("Provide a list for {field}"))
+}
+
+fn bridge_queue_command(
+    store: &SurrealTrial, paths: &AppPaths, queue: &DesktopQueue, command: &str, input: &Value,
+) -> Result<Value, String> {
+    let result = match command {
+        "jobs_queue_control_set" => serde_json::to_value(store.desktop_set_queue_paused(
+            input["paused"].as_bool().ok_or("Provide queue pause state")?,
+        )?),
+        // The installed desktop gives agent-queued downloads the same SQLite-shaped parameters
+        // (default preset, video library root) as an Archiver request without saved options.
+        "jobs_enqueue_download_batch" if queue.workers.saves_destinations() => serde_json::to_value(
+            queue.workers.enqueue_installed_video_batch(
+                paths, bridge_strings(input, "urls")?,
+                super::installed_download_request(None, None, None, None, None, None),
+            )?,
+        ),
+        "jobs_enqueue_download_batch" => serde_json::to_value(
+            queue.workers.enqueue_desktop_video_batch(bridge_strings(input, "urls")?)?,
+        ),
+        "jobs_enqueue_import_local" => serde_json::to_value(store.desktop_import_local_file(
+            paths, input["path"].as_str().ok_or("Provide a copied media file path")?,
+            input["add_to_localization_workspace"].as_bool().unwrap_or(false),
+            input["apply_batch_on_import"].as_bool().unwrap_or(true),
+        )?),
+        "jobs_enqueue_asr_local" => serde_json::to_value(store.desktop_enqueue_asr(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            input["lang"].as_str().map(str::to_owned),
+        )?),
+        "jobs_enqueue_translate_local" => serde_json::to_value(store.desktop_enqueue_translation(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            input["source_track_id"].as_str().ok_or("Provide an exact source subtitle ID")?.to_owned(),
+        )?),
+        "jobs_enqueue_diarize_local_v1" => serde_json::to_value(store.desktop_enqueue_diarization(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            input["source_track_id"].as_str().ok_or("Provide an exact source subtitle ID")?.to_owned(),
+            input["backend"].as_str().map(str::to_owned),
+            serde_json::from_value(input["speaker_count"].clone())
+                .map_err(|_| "Provide a valid speaker count")?,
+        )?),
+        "jobs_enqueue_localization_run_v1" => serde_json::to_value(store.desktop_start_localization_run(
+            paths, serde_json::from_value(input["request"].clone()).map_err(|_| "Provide a valid Localization request")?,
+        )?),
+        "jobs_enqueue_dub_voice_preserving_v1" => serde_json::to_value(store.desktop_enqueue_dub_standalone(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            input["source_track_id"].as_str().ok_or("Provide an exact source subtitle ID")?.to_owned(),
+        )?),
+        "jobs_enqueue_mix_dub_preview_v1" => serde_json::to_value(store.desktop_enqueue_mix_standalone(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            serde_json::from_value(input.clone()).map_err(|_| "Provide valid audio mix options")?,
+        )?),
+        "jobs_enqueue_mux_dub_preview_v1" => serde_json::to_value(store.desktop_enqueue_mux_standalone(
+            paths, input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+            serde_json::from_value(input.clone()).map_err(|_| "Provide valid preview options")?,
+        )?),
+        "speakers_upsert" => serde_json::to_value(store.desktop_localization_speaker_upsert(
+            input["item_id"].as_str().ok_or("Provide an exact item ID")?,
+            input["speaker_key"].as_str().ok_or("Provide an exact speaker key")?,
+            serde_json::from_value(input.clone()).map_err(|_| "Provide valid speaker settings")?,
+        )?),
+        "jobs_enqueue_separate_audio_spleeter" | "jobs_enqueue_separate_audio_demucs_v1" => serde_json::to_value(
+            store.desktop_enqueue_separation_standalone(paths,
+                input["item_id"].as_str().ok_or("Provide an exact item ID")?.to_owned(),
+                if command == "jobs_enqueue_separate_audio_spleeter" { "spleeter" } else { "demucs" },
+            )?,
+        ),
+        "jobs_enqueue_instagram_batch" | "jobs_enqueue_tiktok_batch" => {
+            let service = if command == "jobs_enqueue_instagram_batch" { "instagram" } else { "tiktok" };
+            let auth = provider_uses_saved_session(store, paths, service)?;
+            serde_json::to_value(queue.workers.enqueue_desktop_provider_batch(service, bridge_strings(input, "urls")?, auth)?)
+        }
+        "jobs_enqueue_image_batch" => {
+            let receipt = queue.workers.enqueue_images(bridge_strings(input, "urls")?)?;
+            serde_json::to_value(queue.workers.desktop_job(receipt["id"].as_str().ok_or("Missing image job ID")?)?)
+        }
+        // The installed profile also checks subscriptions with a saved destination; a copy refuses them.
+        "image_subscriptions_queue_one" => serde_json::to_value(queue.workers.enqueue_installed_image_subscription(
+            store, input["id"].as_str().ok_or("Provide exact subscription ID")?,
+        )?),
+        "image_subscriptions_queue_due" => serde_json::to_value(queue.workers.enqueue_due_installed_image_subscriptions(store)?),
+        "image_subscriptions_upsert" => {
+            let request = serde_json::from_value(input["subscription"].clone())
+                .map_err(|_| "Provide valid image subscription settings")?;
+            serde_json::to_value(store.desktop_upsert_image_subscription(request)?)
+        }
+        "image_subscriptions_archive" => serde_json::to_value(
+            store.desktop_archive_image_subscription(input["id"].as_str().ok_or("Provide exact subscription ID")?)?,
+        ),
+        "instagram_subscriptions_delete" => serde_json::to_value(
+            store.desktop_archive_instagram_subscription(input["id"].as_str().ok_or("Provide exact subscription ID")?)?,
+        ),
+        "tiktok_subscriptions_delete" => serde_json::to_value(
+            store.desktop_archive_tiktok_subscription(input["id"].as_str().ok_or("Provide exact subscription ID")?)?,
+        ),
+        "jobs_start_selected_downloads" => serde_json::to_value(store.desktop_start_selected_downloads(
+            paths, &bridge_strings(input, "job_ids")?, input["mode"].as_str().ok_or("Provide selection mode")?,
+        )?),
+        "youtube_subscriptions_queue_one" | "instagram_subscriptions_queue_one" | "tiktok_subscriptions_queue_one" => {
+            let service = command.split('_').next().ok_or("Missing subscription service")?;
+            serde_json::to_value(queue_provider_subscription(
+                store, paths, service, input["id"].as_str().ok_or("Provide exact subscription ID")?,
+            )?)
+        }
+        "youtube_subscriptions_subscribe" | "youtube_subscriptions_upsert" => {
+            let subscribe = command.ends_with("_subscribe");
+            let receipt = store.desktop_save_youtube_subscription(paths, bridge_subscription(input)?, subscribe)?;
+            if subscribe { serde_json::to_value(receipt) } else { serde_json::to_value(receipt.subscription) }
+        }
+        "instagram_subscriptions_subscribe" | "instagram_subscriptions_upsert" => serde_json::to_value(
+            store.desktop_save_instagram_subscription(paths, bridge_subscription(input)?, command.ends_with("_subscribe"))?,
+        ),
+        "tiktok_subscriptions_subscribe" | "tiktok_subscriptions_upsert" => serde_json::to_value(
+            store.desktop_save_tiktok_subscription(bridge_subscription(input)?, command.ends_with("_subscribe"))?,
+        ),
+        "youtube_subscription_groups_upsert" => serde_json::to_value(store.desktop_save_youtube_group(
+            serde_json::from_value(input["group"].clone()).map_err(|_| "Provide a valid subscription group")?,
+        )?),
+        "youtube_subscription_groups_set_for_subscription" => serde_json::to_value(
+            store.desktop_set_youtube_groups_for_subscription(
+                paths, input["subscription_id"].as_str().ok_or("Provide exact subscription ID")?,
+                bridge_strings(input, "group_ids")?,
+            )?,
+        ),
+        "youtube_subscriptions_queue_all_active" | "youtube_subscriptions_queue_group"
+        | "instagram_subscriptions_queue_all_active" | "tiktok_subscriptions_queue_all_active" => {
+            let service = command.split('_').next().ok_or("Missing subscription service")?;
+            let group = if command.ends_with("_queue_group") {
+                Some(input["group_id"].as_str().ok_or("Provide exact subscription group ID")?)
+            } else { None };
+            let jobs = queue_provider_subscriptions(store, paths, service, false, group)?;
+            if command == "youtube_subscriptions_queue_all_active" { serde_json::to_value(()) }
+            else { serde_json::to_value(jobs) }
+        }
+        _ => return Err("Unsupported copied queue command".into()),
+    };
+    queue.workers.wake();
+    result.map_err(|error| error.to_string())
+}
+
+fn bridge_subscription<T: serde::de::DeserializeOwned>(input: &Value) -> Result<T, String> {
+    let subscription = &input["subscription"];
+    if !subscription["auth_session_input"].is_null() || subscription["clear_auth_session"] == true {
+        return Err("Edit the saved subscription session from the application".into());
+    }
+    serde_json::from_value(subscription.clone()).map_err(|_| "Provide valid subscription settings".into())
+}
+
+#[cfg(test)]
+mod surreal_desktop_bridge_tests {
+    use super::*;
+
+    const OPERATION: &str = "6f1c1d0e-5a57-4d0b-9a61-0d3d4c1b2a90";
+
+    fn bridge_token() -> &'static str {
+        let _ = desktop::AGENT_UI_ACTION_TOKEN.set("surreal-bridge-test-token".into());
+        desktop::AGENT_UI_ACTION_TOKEN.get().expect("bridge token")
+    }
+
+    #[test]
+    fn route_table_matches_method_and_path_exactly() {
+        for (method, path, route) in [
+            ("GET", "/agent/health", BridgeRoute::Health),
+            ("GET", "/agent/state", BridgeRoute::State),
+            ("GET", "/agent/capabilities", BridgeRoute::Capabilities),
+            ("GET", "/agent/manual", BridgeRoute::Manual),
+            ("GET", "/agent/jobs_tracks", BridgeRoute::JobsTracks),
+            ("GET", "/agent/subscriptions_activity", BridgeRoute::SubscriptionsActivity),
+            ("GET", "/agent/provider_verify", BridgeRoute::ProviderVerifyStatus),
+            ("POST", "/agent/provider_verify", BridgeRoute::ProviderVerifyStart),
+            ("POST", "/agent/navigate", BridgeRoute::Navigate),
+            ("POST", "/agent/snapshot", BridgeRoute::Snapshot),
+            ("POST", "/agent/dump", BridgeRoute::Dump),
+            ("POST", "/agent/ui_audit", BridgeRoute::UiAudit),
+            ("POST", "/agent/ui_action", BridgeRoute::UiAction),
+            ("POST", "/agent/command", BridgeRoute::Command),
+            ("POST", "/agent/subscription_status", BridgeRoute::SubscriptionStatus),
+            ("POST", "/agent/freeze_event", BridgeRoute::FreezeEvent),
+            ("POST", "/agent/freeze_dump", BridgeRoute::FreezeDump),
+            ("GET", "/agent/localization_offline_proof", BridgeRoute::LocalizationProofStatus),
+            ("POST", "/agent/localization_offline_proof", BridgeRoute::LocalizationProofStart),
+        ] {
+            assert_eq!(resolve_route(method, path), Some(route), "{method} {path}");
+        }
+        assert_eq!(BRIDGE_ENDPOINTS.len(), 19, "a served route is missing from the expectations above");
+        for (index, endpoint) in BRIDGE_ENDPOINTS.iter().enumerate() {
+            assert!(
+                BRIDGE_ENDPOINTS[..index].iter().all(|earlier| {
+                    (earlier.method, earlier.path) != (endpoint.method, endpoint.path) && earlier.route != endpoint.route
+                }),
+                "duplicate route {} {}", endpoint.method, endpoint.path,
+            );
+        }
+        for (method, path) in [
+            ("POST", "/agent/health"), ("POST", "/agent/manual"), ("POST", "/agent/capabilities"),
+            ("GET", "/agent/freeze_dump"), ("GET", "/agent/freeze_event"), ("GET", "/agent/command"),
+            ("POST", "/agent/jobs_tracks"), ("POST", "/agent/subscriptions_activity"),
+            ("GET", "/agent/ui_audit"), ("GET", "/agent/ui_action"),
+            ("POST", "/agent/freeze_dump/"), ("POST", "/agent/freeze_dump?limit=1"), ("POST", "/agent"),
+        ] {
+            assert_eq!(resolve_route(method, path), None, "{method} {path}");
+            assert_eq!(bridge_route(method, path, "{}").0, "404 Not Found", "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn routes_without_a_surrealdb_backing_stay_unserved_and_unadvertised() {
+        let capabilities = bridge_capabilities();
+        let advertised = capabilities["endpoints"].as_array().unwrap();
+        for (methods, path, reason) in BRIDGE_UNAVAILABLE_ENDPOINTS {
+            assert!(!reason.is_empty());
+            for method in ["GET", "POST"] {
+                assert_eq!(resolve_route(method, path), None, "{method} {path}");
+                assert_eq!(bridge_route(method, path, "{}").0, "404 Not Found", "{method} {path}");
+            }
+            assert!(advertised.iter().all(|endpoint| endpoint["path"] != *path), "{path}");
+            assert!(capabilities["unavailable_endpoints"].as_array().unwrap().iter()
+                .any(|endpoint| endpoint["path"] == *path && endpoint["method"] == *methods));
+        }
+    }
+
+    #[test]
+    fn capabilities_list_only_served_routes_and_never_the_token() {
+        let token = bridge_token();
+        let capabilities = bridge_capabilities();
+        let advertised = capabilities["endpoints"].as_array().unwrap();
+        for endpoint in advertised {
+            let (method, path) = (endpoint["method"].as_str().unwrap(), endpoint["path"].as_str().unwrap());
+            assert!(resolve_route(method, path).is_some(), "{method} {path}");
+        }
+        // No application is running in a unit test: not headless, so provider verification
+        // (headless-only) must not be advertised, and every other served route must be.
+        assert!(capabilities["provider_verify"].is_null());
+        assert!(advertised.iter().all(|endpoint| endpoint["path"] != "/agent/provider_verify"));
+        // Also headless-only.
+        assert!(advertised.iter().all(|endpoint| endpoint["path"] != "/agent/subscription_status"));
+        assert!(advertised.iter().all(|endpoint| endpoint["path"] != "/agent/localization_offline_proof"));
+        assert_eq!(advertised.len(), BRIDGE_ENDPOINTS.len() - 5);
+        assert_eq!(capabilities["unavailable_endpoints"], json!([]));
+        assert_eq!(capabilities["actions_enabled"],
+            live_actions_enabled(false, desktop::agent_live_actions_enabled()));
+        assert!(capabilities.get("ui_actions_enabled").is_none());
+        assert_eq!(capabilities["queue_commands"], json!([]), "queue writes need running workers");
+        assert_eq!(capabilities["commands"].as_array().unwrap().len(), BRIDGE_READS.len());
+        assert_eq!(capabilities["manual_command_catalog_supported"], false);
+        for route in ["/agent/ui_audit", "/agent/ui_action", "/agent/command"] {
+            assert!(advertised.iter().any(|endpoint| endpoint["path"] == route && endpoint["bridge_token"] == true));
+        }
+        for body in [capabilities.to_string(), bridge_route("GET", "/agent/capabilities", "").1,
+            bridge_route("GET", "/agent/manual", "").1, bridge_route("GET", "/agent/state", "").1] {
+            assert!(!body.contains(token));
+        }
+    }
+
+    #[test]
+    fn manual_is_the_shared_product_manual() {
+        let (status, body) = bridge_route("GET", "/agent/manual", "");
+        assert_eq!(status, "200 OK");
+        let manual: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(manual, desktop::agent_control::catalog());
+        assert!(manual["topics"].as_array().is_some_and(|topics| !topics.is_empty()));
+        let (status, capabilities) = bridge_route("GET", "/agent/capabilities", "");
+        assert_eq!(status, "200 OK");
+        assert_ne!(capabilities, body);
+    }
+
+    #[test]
+    fn token_routes_refuse_a_missing_or_wrong_token() {
+        let token = bridge_token();
+        for path in ["/agent/ui_audit", "/agent/ui_action"] {
+            for body in [json!({}), json!({"bridge_token": "wrong"}), json!({"bridge_token": format!("{token}x")})] {
+                let (status, response) = bridge_route("POST", path, &body.to_string());
+                assert_eq!(status, "403 Forbidden", "{path} {body}");
+                assert!(!response.contains(token));
+            }
+            // The right token passes the check; without a running application the request then
+            // stops at the missing app handle.
+            let (status, response) = bridge_route("POST", path, &json!({"bridge_token": token}).to_string());
+            assert_eq!(status, "503 Service Unavailable", "{path}");
+            assert!(!response.contains(token));
+        }
+        let command = |token: Option<&str>| {
+            let mut body = json!({"actor_id": "test.agent", "operation_id": OPERATION, "command": "jobs_list", "input": {}});
+            if let Some(token) = token { body["bridge_token"] = json!(token); }
+            bridge_route("POST", "/agent/command", &body.to_string())
+        };
+        assert_eq!(command(None).0, "403 Forbidden");
+        assert_eq!(command(Some("wrong")).0, "403 Forbidden");
+        let (status, response) = command(Some(token));
+        assert_eq!(status, "422 Unprocessable Entity");
+        assert!(!response.contains(token));
+        let (status, _) = bridge_route("POST", "/agent/provider_verify", &json!({
+            "actor_id": "test.agent", "operation_id": OPERATION,
+        }).to_string());
+        assert_eq!(status, "403 Forbidden");
+    }
+
+    #[test]
+    fn freeze_and_read_routes_reach_their_handlers_without_a_token() {
+        assert_eq!(bridge_route("POST", "/agent/freeze_event", "not json"),
+            ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string()));
+        assert_eq!(bridge_route("POST", "/agent/freeze_event", r#"{"event":"panel_switch"}"#),
+            ("400 Bad Request", r#"{"error":"unsupported freeze/heartbeat event"}"#.to_string()));
+        // Accepted events and the dump need the running application state.
+        for (path, body) in [
+            ("/agent/freeze_event", r#"{"event":"freeze_detected","details":{"ping_id":1}}"#),
+            ("/agent/freeze_dump", r#"{"limit":10,"note":"unit"}"#),
+            ("/agent/freeze_dump", ""),
+        ] {
+            assert_eq!(bridge_route("POST", path, body).0, "503 Service Unavailable", "{path}");
+        }
+        for path in ["/agent/jobs_tracks", "/agent/subscriptions_activity"] {
+            assert_eq!(bridge_route("GET", path, ""),
+                ("503 Service Unavailable", r#"{"error":"app handle unavailable"}"#.to_string()));
+        }
+    }
+
+    #[test]
+    fn command_mutations_follow_the_live_action_gate_and_reads_never_do() {
+        // Same truth table as the SQLite `agent_control::handle` gate.
+        assert!(live_actions_enabled(true, false), "isolated headless sessions are unaffected");
+        assert!(live_actions_enabled(true, true));
+        assert!(live_actions_enabled(false, true));
+        assert!(!live_actions_enabled(false, false));
+        let refusal = ("403 Forbidden",
+            r#"{"error":"live actions explicitly disabled; inspection remains available"}"#.to_string());
+        for command in BRIDGE_QUEUE_WRITES.iter().chain(BRIDGE_EXPORTS) {
+            assert!(bridge_command_mutates(command), "{command}");
+            assert_eq!(command_mutation_gate(command, false), Err(refusal.clone()), "{command}");
+            assert_eq!(command_mutation_gate(command, true), Ok(()), "{command}");
+        }
+        for command in BRIDGE_READS.iter().copied().chain(["", "unknown_command"]) {
+            assert!(!bridge_command_mutates(command), "{command}");
+            assert_eq!(command_mutation_gate(command, false), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn subscription_status_is_headless_only() {
+        // A unit test runs as a visible (non-headless) session: refused before anything is read.
+        for body in [r#"{"id":"sub","status":"deleted"}"#, r#"{"id":"sub","status":"normal"}"#, "not json", ""] {
+            assert_eq!(bridge_route("POST", "/agent/subscription_status", body),
+                ("403 Forbidden", r#"{"error":"subscription status changes require --agent-headless"}"#.to_string()));
+        }
+        assert_eq!(bridge_route("GET", "/agent/subscription_status", "").0, "404 Not Found");
+    }
+
+    #[test]
+    fn localization_proof_is_headless_only() {
+        // Same refusal as the SQLite route outside an isolated headless session, before the
+        // request is parsed or a proof is recorded.
+        let refusal = ("403 Forbidden", r#"{"error":"provider verification bridge is headless-only"}"#.to_string());
+        assert_eq!(bridge_route("GET", "/agent/localization_offline_proof", ""), refusal);
+        for body in ["", "not json", r#"{"media_path":"missing.mkv","proof_run_id":"x","proof_started_at_ms":1}"#] {
+            assert_eq!(bridge_route("POST", "/agent/localization_offline_proof", body), refusal);
+        }
+        let status = desktop::agent_localization_offline_proof_status()
+            .lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        assert_eq!(status.state, "idle");
+        assert!(status.run_id.is_none());
+    }
+}
+

@@ -52,8 +52,8 @@ export type OptionsPersistenceAdapterContract = {
 };
 
 export const OPTIONS_PERSISTENCE_ADAPTER_CONTRACTS: Readonly<Record<OptionsPersistenceAdapterId, OptionsPersistenceAdapterContract>> = {
-  font_scale: { canonicalReaderRoute: "localStorage:voxvulgi.v1.ui.font_scale_pct", writerRoutes: ["localStorage:voxvulgi.v1.ui.font_scale_pct"], structuredReceipt: "canonical_value" },
-  local_storage: { canonicalReaderRoute: "localStorage", writerRoutes: ["localStorage"], structuredReceipt: "canonical_value" },
+  font_scale: { canonicalReaderRoute: "desktop_ui_preferences_snapshot", writerRoutes: ["desktop_ui_preferences_set"], structuredReceipt: "canonical_value" },
+  local_storage: { canonicalReaderRoute: "desktop_ui_preferences_snapshot", writerRoutes: ["desktop_ui_preferences_set"], structuredReceipt: "canonical_value" },
   shared_root: { canonicalReaderRoute: "downloads_dir_status", writerRoutes: ["downloads_dir_set", "downloads_dir_use_default"], structuredReceipt: "status" },
   feature_root: { canonicalReaderRoute: "downloads_dir_status", writerRoutes: ["downloads_feature_root_set", "downloads_feature_root_use_default"], structuredReceipt: "status" },
   youtube_auth: { canonicalReaderRoute: "config_youtube_auth_get", writerRoutes: ["config_youtube_auth_set"], structuredReceipt: "status", capabilityRoute: "config_youtube_auth_preflight" },
@@ -576,7 +576,7 @@ export async function executeOptionsModuleReset(
   let rollbackAttempted = false;
   let rollbackSucceeded = true;
   for (const [adapter, descriptors] of groupedEntries) {
-    // Browser storage has no multi-key transaction. Execute those resets one key at a time so
+    // Native preference writes each carry their own durable receipt. Execute those resets one key at a time so
     // a quota/security failure cannot collapse a partially applied reset into one ambiguous
     // adapter-level receipt. Command-backed adapters remain grouped because their canonical
     // setters apply one coherent settings object at the engine boundary.

@@ -1,0 +1,140 @@
+{
+  "file_id": "VV-DIAG-20261020-LIVE-CONTINUATION",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20T21:51:11.912Z",
+  "app": {
+    "pid": 431688,
+    "version": "0.1.206",
+    "creation_time": "2026-10-20T04:14:03.2131064+02:00"
+  },
+  "fresh_dump": {
+    "path": "C:/Users/Ilja Smets/AppData/Roaming/com.voxvulgi.voxvulgi/diagnostics/traces/freeze_reports/freeze_report_1792532250910.json",
+    "sha256": "5c8b699c3e419693c9507e5615fae1c9e6f749964cbe8f1dcbda3df40ab32454",
+    "generated_at_ms": 1792532250859,
+    "pid": 431688,
+    "rows": 5000,
+    "first_at_ms": 1792530457916,
+    "last_at_ms": 1792532237578
+  },
+  "managed_nodes_observation": {
+    "scope": "Managed generation executable-path exact-prefix filter; no commandlines serialized",
+    "count": 1,
+    "processes": [
+      {
+        "pid": 221164,
+        "parent_pid": 431688,
+        "creation": "2026-10-20T23:35:26.753822+02:00",
+        "image": "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\generations\\runtime_480a2d969caf004608098b99\\tools\\js_runtime\\node\\node.exe",
+        "command_class": "provider_main"
+      }
+    ]
+  },
+  "provider_status": {
+    "observed_at_ms": 1792532211107,
+    "command": "tools.youtube_provider_status",
+    "running": false,
+    "healthy": false,
+    "managed_slot_error": "localhost provider is stopped",
+    "qualification": "Passive managed slot status does not expose an unpublished child still starting; not proof no Node process exists"
+  },
+  "gate_unavailable": {
+    "retained_count": 264,
+    "first": {
+      "details": {
+        "dedupe_interval_secs": 30,
+        "hold_reason": "youtube_po_provider_unavailable",
+        "next_eligible_at_ms": null,
+        "state": "held"
+      },
+      "event": "youtube_shared_gate_held",
+      "level": "warn",
+      "process": null,
+      "ts_ms": 1792530470291
+    },
+    "last": {
+      "details": {
+        "dedupe_interval_secs": 30,
+        "hold_reason": "youtube_po_provider_unavailable",
+        "next_eligible_at_ms": null,
+        "state": "held"
+      },
+      "event": "youtube_shared_gate_held",
+      "level": "warn",
+      "process": null,
+      "ts_ms": 1792532237285
+    }
+  },
+  "canonical_single_counts": {
+    "generated_at_ms": 1792532263440,
+    "queued": 0,
+    "running": 0,
+    "failed": 16,
+    "succeeded": 103,
+    "canceled": 2,
+    "total": 121,
+    "qualification": "Track-selected canonical counts, distinct from global37891jobs and8running"
+  },
+  "driver_context": {
+    "command": "Read-only service registry and Win32_SystemDriver query",
+    "name": "WinSetupMon",
+    "state": "Running",
+    "started": true,
+    "start_mode": "Boot",
+    "registry_start": 0,
+    "type": 2,
+    "group": "FSFilter Bottom",
+    "altitude": "40300",
+    "flags": 0,
+    "qualification": "Active driver identity/context only; not proof it causes database stalls"
+  },
+  "access_limits": [
+    "C:/Windows/Panther/setupact.log metadata815529351B lastwrite2025-06-26; tailread denied; no current setup or rollback state inferred",
+    "Read-only CIM driver query was slow and eventually completed; no process terminated"
+  ],
+  "actions": "Only passive bridge reads/freeze report and isolated owned diagnostic processes; no app helper stop/restart or queue mutation",
+  "fresh_canonical_failure": {
+    "observed_at_ms": 1792533071912,
+    "command": "jobs.inspect",
+    "id": "41e154e9-2a13-4e41-9ffb-0bde8f54595e",
+    "status": "failed",
+    "progress": 0.05000000074505806,
+    "error": "model/tool install failed: pinned localhost PO provider payload failed integrity validation (node_version=true, npm_version=false, node_bytes=true, npm_bytes=true, plugin_archive=true, plugin_tree=true, server_present=true, server_bytes=true, lock=true, node_modules_tree=true, audit=true, lifecycle=true)",
+    "started_at_ms": 1792532077735,
+    "finished_at_ms": 1792532109799
+  },
+  "later_provider_status": {
+    "observed_at_ms": 1792532651694,
+    "process_id": 190384,
+    "port": 62534,
+    "healthy": true,
+    "running": true,
+    "startup_ms": 23689,
+    "verification_revision": 10500,
+    "qualification": "Later passive product status after naturally observed helper PID replacement; no investigation restart"
+  },
+  "core_source_recheck": {
+    "at_ms": 1792533306862,
+    "sources": [
+      {
+        "path": "product/engine/src/tools.rs",
+        "sha256": "7f4efe32768a4f01f30689ad71b594d9972d428ea6cdb9b24f88b0a62ead5aed",
+        "matches_recorded_build": true
+      },
+      {
+        "path": "product/engine/src/library.rs",
+        "sha256": "24a930bd3f7c611a54dcb304c01675bd8688a51913dd3a555cd5c1a0ff7b73b4",
+        "matches_recorded_build": true
+      },
+      {
+        "path": "product/engine/src/jobs.rs",
+        "sha256": "d837ea1d90f5e443e6612e04794e697f08464b960803bcf13d3ef725303eddd6",
+        "matches_recorded_build": true
+      },
+      {
+        "path": "product/engine/src/database_runtime.rs",
+        "sha256": "50ab479fb3ea19f1ae72e9f12d74504a98d3d9af5c232c2f5e58dd1820a02acd",
+        "matches_recorded_build": true
+      }
+    ]
+  }
+}

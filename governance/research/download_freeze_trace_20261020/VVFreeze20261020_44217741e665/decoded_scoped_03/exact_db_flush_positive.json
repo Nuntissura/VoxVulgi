@@ -1,0 +1,193 @@
+{
+  "file_id": "VV-DIAG-20261020-EXACT-DB-FLUSH",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "status": "PARTIAL_POSITIVE_ATTRIBUTION_UPSTREAM_OWNER_UNRESOLVED",
+  "sources": {
+    "capture": "../capture_receipt.json",
+    "decoder": "decode_receipt.json",
+    "app_fileio": "app_fileio.jsonl",
+    "disk": "disk_events.jsonl",
+    "names": "file_names.jsonl",
+    "etl_sha256": "b9bb1f457186900abde96010e4c50333c7a9d9036b8c29ff2b7e5c0b0e74cdc9"
+  },
+  "canonical_database_operation": {
+    "operation_id": 4520540,
+    "mode": "write",
+    "callsite": "product/engine/src/jobs.rs:21548",
+    "admitted_at_ms": 1792520214955,
+    "finished_at_ms": 1792520217853,
+    "execution_ms": 2898,
+    "queue_wait_ms": 0,
+    "native_xsync_calls": 2,
+    "native_xsync_total_ns": 2897885100,
+    "native_xread_calls": 0,
+    "native_xwrite_calls": 5,
+    "native_xwrite_total_ns": 154000
+  },
+  "retained_app_flush_pairs": [
+    {
+      "begin": {
+        "at_utc": "2026-10-20T18:16:54.9553565Z",
+        "relative_ms": 80317.9124,
+        "event_qpc": "28877289617617",
+        "provider": "Windows Kernel",
+        "event_name": "FileIO/Flush",
+        "id": 65535,
+        "version": 3,
+        "opcode": 73,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 28,
+        "fields": {
+          "IrpPtr": "18446603921025319160",
+          "FileObject": "18446603919791716032",
+          "FileKey": "18446631412715588112",
+          "FileName": ""
+        }
+      },
+      "first_retained_end": {
+        "at_utc": "2026-10-20T18:16:57.4520761Z",
+        "relative_ms": 82814.632,
+        "event_qpc": "28877314584813",
+        "provider": "Windows Kernel",
+        "event_name": "FileIO/OperationEnd",
+        "id": 65535,
+        "version": 3,
+        "opcode": 76,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "IrpPtr": "18446603921025319160",
+          "ExtraInfo": "0",
+          "NtStatus": 0
+        }
+      },
+      "elapsed_qpc_units": "24967196",
+      "elapsed_ms_from_recorded_relative_time": 2496.7195999999967,
+      "status": "positive retained same-IRP/TID pair; event loss prevents universal lifecycle completeness"
+    },
+    {
+      "begin": {
+        "at_utc": "2026-10-20T18:16:57.4522501Z",
+        "relative_ms": 82814.806,
+        "event_qpc": "28877314586553",
+        "provider": "Windows Kernel",
+        "event_name": "FileIO/Flush",
+        "id": 65535,
+        "version": 3,
+        "opcode": 73,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "IrpPtr": "18446603922737156408",
+          "FileObject": "18446603919791716032",
+          "FileKey": "18446631412715588112",
+          "FileName": ""
+        }
+      },
+      "first_retained_end": {
+        "at_utc": "2026-10-20T18:16:57.8532822Z",
+        "relative_ms": 83215.8381,
+        "event_qpc": "28877318596874",
+        "provider": "Windows Kernel",
+        "event_name": "FileIO/OperationEnd",
+        "id": 65535,
+        "version": 3,
+        "opcode": 76,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 2,
+        "fields": {
+          "IrpPtr": "18446603922737156408",
+          "ExtraInfo": "0",
+          "NtStatus": 0
+        }
+      },
+      "elapsed_qpc_units": "4010321",
+      "elapsed_ms_from_recorded_relative_time": 401.0320999999967,
+      "status": "positive retained same-IRP/TID pair; event loss prevents universal lifecycle completeness"
+    }
+  ],
+  "file_identity_association": {
+    "file_key": "18446631412715588112",
+    "file_object": "18446603919791716032",
+    "rundown_rows": [
+      {
+        "at_utc": "2026-10-20T18:19:27.3480452Z",
+        "relative_ms": 232710.6011,
+        "event_qpc": "28878813544504",
+        "provider": "Windows Kernel",
+        "event_name": "FileIO/FileRundown",
+        "id": 65535,
+        "version": 2,
+        "opcode": 36,
+        "pid": -1,
+        "tid": -1,
+        "cpu": 10,
+        "fields": {
+          "FileKey": "18446631412715588112",
+          "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+        }
+      }
+    ],
+    "qualification": "Same retained FileKey maps to local app.sqlite-wal at later rundown. The flush rows themselves have empty filenames; this is a positive key association, not proof of every missing key lifecycle event."
+  },
+  "retained_physical_flush_exact_irp_pair": {
+    "init": {
+      "at_utc": "2026-10-20T18:16:57.0670560Z",
+      "relative_ms": 82429.6119,
+      "event_qpc": "28877310734612",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushInit",
+      "id": 65535,
+      "version": 3,
+      "opcode": 15,
+      "pid": 431688,
+      "tid": 14164,
+      "cpu": 1,
+      "fields": {
+        "Irp": "18446603921307499008"
+      }
+    },
+    "completion": {
+      "at_utc": "2026-10-20T18:16:57.4520063Z",
+      "relative_ms": 82814.5622,
+      "event_qpc": "28877314584115",
+      "provider": "Windows Kernel",
+      "event_name": "DiskIO/FlushBuffers",
+      "id": 65535,
+      "version": 3,
+      "opcode": 14,
+      "pid": -1,
+      "tid": 3849497,
+      "cpu": 16,
+      "fields": {
+        "DiskNumber": 1,
+        "Irp": "18446603921307499008",
+        "ElapsedTimeMSec": 384.9497
+      }
+    },
+    "elapsed_qpc_units": "3849503",
+    "elapsed_ms_from_recorded_relative_time": 384.9502999999968,
+    "disk_number": 1,
+    "mapping_to_drive": "NOT_INDEPENDENTLY_VERIFIED_IN_THIS_RECORD; report Disk1 only"
+  },
+  "findings": [
+    "App PID431688/TID14164 emitted two retained FileIO Flush operations during canonical native xSync interval; successful retained OperationEnd rows share exact IRP/TID",
+    "One retained physical FlushInit issued by that same app PID/TID matches exact IRP completion on Disk1 after approximately384.95ms",
+    "The FileIO Flush starts before this retained physical FlushInit; the intervening interval is unattributed. Missing events, filesystem/filter work, scheduling and other I/O cannot be separated by these rows",
+    "This narrows some delay to app filesystem synchronization and a physical-device flush; it does not identify the upstream resource holder, filter, competing process, hardware fault or NAS cause"
+  ],
+  "limitations": [
+    "175584701 dropped ETW events; positive observations only; no absence or complete critical-path claim",
+    "FileIO and physical IRPs differ; same-thread temporal overlap is retained, not a proven complete parent/child IRP chain",
+    "A later rundown name association does not establish every missing lifetime transition",
+    "DiskNumber1 is retained raw; drive-letter mapping requires separately cited native host evidence",
+    "WPR recording writes and rundown materially load the host; these timings cannot be treated as unperturbed historical16:05 reproduction",
+    "Predecessor02 generic IRP duration prefilter was invalidated; none of its candidate durations support this finding"
+  ],
+  "execution_changes": "Offline derived evidence only; no process, queue, product, media, database or OS mutation"
+}

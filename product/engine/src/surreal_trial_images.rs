@@ -1,0 +1,716 @@
+use crate::{
+    image_batch::{self, ImageAcquisition, ImageAdmission, ImageBatchRequest, ImageBatchSummary, ImageMemberRetry},
+    image_subscriptions::{ImageSubscriptionRow, ImageSubscriptionSourceKind},
+    library::{self, CanonicalMediaSource, PhysicalOutputGuard},
+    paths::AppPaths,
+    surreal_trial::SurrealTrial,
+    EngineError, Result,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use url::{Origin, Url};
+use uuid::Uuid;
+
+const RUNNING_IMAGE: &str = "
+LET $job = SELECT * FROM ONLY type::record('job', $job_id);
+LET $ticket = SELECT * FROM ONLY type::record('trial_worker_ticket', $job_id);
+IF ($job.status ?? '') != 'running' OR ($job.type ?? '') != 'download_image_batch'
+    OR ($job.attempt_no ?? 0) != $attempt OR ($ticket.attempt_no ?? 0) != $attempt {
+    THROW 'image attempt no longer owns the worker';
+};
+";
+
+const OWNED_IMAGE: &str = "
+LET $identity = type::record('media_source_identity', $source_id);
+IF ($identity.active_job_id ?? '') != $job_id OR ($identity.trial_image_claim_token ?? '') != $claim_token
+    OR ($identity.library_item_id ?? '') != '' {
+    THROW 'image candidate no longer owns the transfer';
+};
+";
+
+const RECORD_DISCOVERY: &str = "
+IF $subscription_id != NONE AND $subscription_id != NULL {
+    LET $member = type::record('provider_subscription_item', $member_id);
+    UPSERT $member SET service=$service, subscription_id=$subscription_id, media_id=$media_id,
+        source_url=$source_url, discovered_at_ms=$now, state=state ?? 'discovered', updated_at_ms=$now RETURN NONE;
+    UPSERT type::record('media_source_membership', $membership_id) SET service=$service, media_id=$media_id,
+        source_subscription_id=$subscription_id, source_kind=$source_kind, source_url_snapshot=$page_url,
+        source_title_snapshot=$page_url, evidence_kind='provider_discovery', created_at_ms=created_at_ms ?? $now,
+        updated_at_ms=$now RETURN NONE;
+};
+";
+
+const ENQUEUE_IMAGE_SUBSCRIPTION: &str = r#"
+BEGIN TRANSACTION;
+LET $source_id = IF $source_uuid { $source_bound } ELSE { string::slice($source_bound, 1) };
+LET $subscription = type::record('image_subscription', $source_id);
+LET $source = SELECT * FROM ONLY $subscription;
+IF $source = NONE OR $source = NULL OR $source.active NOT IN [1,true]
+    OR $source.updated_at_ms != $source_updated_at
+    OR $source.source_url != string::slice($source_url, 1)
+    OR ($source.last_job_id ?? '') != ($expected_last_job_id ?? '') {
+    THROW 'Image subscription changed before the refresh could be queued';
+};
+LET $last_status = IF $source.last_job_id != NONE AND $source.last_job_id != NULL {
+    SELECT VALUE status FROM ONLY type::record('job', $source.last_job_id)
+} ELSE { NONE };
+IF $last_status IN ['queued','running'] { THROW 'Image subscription already has an active refresh'; };
+CREATE type::record('job', $id) CONTENT object::extend($job, {
+    target_title: string::slice($title, 1), params_json: string::slice($params_json, 1)
+}) RETURN NONE;
+CREATE type::record('trial_worker_ticket', $id)
+    SET job_id=$id, attempt_no=1, enrolled_at_ms=$now RETURN NONE;
+UPDATE $subscription SET last_job_id=$id, last_queued_at_ms=$now, updated_at_ms=$now RETURN NONE;
+COMMIT TRANSACTION;
+"#;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageRefreshAdmission {
+    Manual,
+    Due,
+    Scheduled,
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+    use crate::image_subscriptions::ImageSubscriptionUpsert;
+
+    #[test]
+    #[ignore = "requires a fresh owned SurrealDB fixture for WP-0353"]
+    fn scheduled_image_refresh_preserves_copied_holds_and_settings() {
+        let profile = PathBuf::from(std::env::var_os("VOXVULGI_WP0353_IMAGE_SCHEDULE_PROOF_ROOT").unwrap());
+        let paths = AppPaths::new(profile.clone());
+        let store = SurrealTrial::connect(&profile).unwrap();
+        assert!(store.desktop_image_subscriptions().unwrap().is_empty());
+        assert_eq!(store.query("SELECT VALUE id FROM job LIMIT 1;", json!({})).unwrap(), [json!([])]);
+        store.prepare_trial_worker_queue().unwrap();
+
+        let origin = Url::parse("http://127.0.0.1:49999/").unwrap();
+        let save = |name: &str, output_dir_override| {
+            store.desktop_upsert_image_subscription(ImageSubscriptionUpsert {
+                id: None,
+                title: name.to_owned(),
+                source_url: origin.join(name).unwrap().to_string(),
+                source_kind: ImageSubscriptionSourceKind::Web,
+                output_dir_override,
+                active: true,
+                refresh_interval_minutes: Some(73),
+                max_pages: Some(2),
+                delay_ms: Some(125),
+                allow_cross_domain: Some(false),
+                follow_content_links: Some(false),
+                skip_url_keywords: vec!["irrelevant".into()],
+            }).unwrap()
+        };
+        let copied = save("scheduled", None);
+        let skipped = save("saved-destination", Some(profile.join("outside-worker").display().to_string()));
+        let config = paths.config_dir();
+        std::fs::create_dir_all(&config).unwrap();
+        let setting = config.join("subscription_auto_sync.txt");
+        let set = |key: &str, value: &str| {
+            store.query("UPSERT type::record('meta',$key) SET key=$key, value=$value RETURN NONE;",
+                json!({"key":key,"value":value})).unwrap();
+        };
+        let tick = || store.schedule_desktop_image_subscriptions(&paths, Some(&origin), || false).unwrap();
+        let jobs = || store.query("SELECT VALUE vv_id FROM job;", json!({})).unwrap();
+
+        set("surreal_desktop_dispatch_allowed", "1");
+        for disabled in ["0\n", "false", " OFF ", "no"] {
+            std::fs::write(&setting, disabled).unwrap();
+            tick();
+            assert_eq!(jobs(), [json!([])]);
+        }
+        std::fs::write(&setting, "1\n").unwrap();
+        for (key, hold, resume) in [
+            ("surreal_desktop_dispatch_allowed", "0", "1"),
+            ("trial_worker_paused", "1", "0"),
+            ("jobs_queue_paused", "1", "0"),
+            ("jobs_recurring_paused", "1", "0"),
+        ] {
+            set(key, hold);
+            tick();
+            assert_eq!(jobs(), [json!([])], "{key}");
+            set(key, resume);
+        }
+        store.schedule_desktop_image_subscriptions(&paths, Some(&origin), || true).unwrap();
+        assert_eq!(jobs(), [json!([])]);
+
+        tick();
+        tick();
+        let stored = store.desktop_image_subscription(&copied.id).unwrap().unwrap();
+        let unchanged = store.desktop_image_subscription(&skipped.id).unwrap().unwrap();
+        assert!(unchanged.last_job_id.is_none());
+        assert_eq!(unchanged.output_dir_override, skipped.output_dir_override);
+        assert_eq!(stored.refresh_interval_minutes, copied.refresh_interval_minutes);
+        assert_eq!(stored.delay_ms, copied.delay_ms);
+        let id = stored.last_job_id.as_deref().unwrap();
+        assert_eq!(jobs(), [json!([id])]);
+        assert_eq!(store.query("SELECT VALUE job_id FROM trial_worker_ticket;", json!({})).unwrap(), [json!([id])]);
+        assert_eq!(stored.last_job_status.as_deref(), Some("queued"));
+        assert!(!profile.join("db/app.sqlite").exists());
+    }
+}
+
+impl SurrealTrial {
+    pub(crate) fn desktop_enqueue_image_subscription(
+        &self, subscription_id: &str, origin: Option<&Url>,
+    ) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {
+        self.enqueue_image_subscription(subscription_id, origin, ImageRefreshAdmission::Manual, false)
+    }
+
+    pub(crate) fn desktop_enqueue_due_image_subscriptions(
+        &self, origin: Option<&Url>,
+    ) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {
+        self.enqueue_due_image_subscriptions(origin, ImageRefreshAdmission::Due, || false, false)
+    }
+
+    pub(crate) fn schedule_desktop_image_subscriptions(
+        &self, paths: &AppPaths, origin: Option<&Url>, stopping: impl Fn() -> bool,
+    ) -> std::result::Result<(), String> {
+        if !crate::config::subscription_auto_sync_enabled(paths) {
+            return Ok(());
+        }
+        // The installed profile also schedules subscriptions with a saved destination.
+        let saved_destinations = !crate::surreal_desktop_localization::self_contained_profile(paths);
+        self.enqueue_due_image_subscriptions(origin, ImageRefreshAdmission::Scheduled, stopping, saved_destinations)?;
+        Ok(())
+    }
+
+    pub(crate) fn enqueue_due_image_subscriptions(
+        &self, origin: Option<&Url>, admission: ImageRefreshAdmission, stopping: impl Fn() -> bool,
+        saved_destinations: bool,
+    ) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {
+        if stopping() || !self.image_refresh_allowed(admission)? { return Ok(Vec::new()); }
+        let now = now_ms();
+        let mut sources = self.desktop_image_subscriptions()?;
+        sources.retain(|source| image_subscription_due(source, now));
+        sources.sort_by(|left, right| left.last_queued_at_ms.unwrap_or_default()
+            .cmp(&right.last_queued_at_ms.unwrap_or_default()).then_with(|| left.id.cmp(&right.id)));
+        let mut jobs = Vec::new();
+        for source in sources {
+            if stopping() { break; }
+            jobs.extend(self.enqueue_image_subscription(&source.id, origin, admission, saved_destinations)?);
+        }
+        Ok(jobs)
+    }
+
+    fn image_refresh_allowed(&self, admission: ImageRefreshAdmission) -> std::result::Result<bool, String> {
+        if admission == ImageRefreshAdmission::Manual { return Ok(true); }
+        if self.desktop_queue_control()?.paused { return Ok(false); }
+        if admission == ImageRefreshAdmission::Due { return Ok(true); }
+        let result = self.query(
+            "RETURN meta:surreal_desktop_dispatch_allowed.value = '1'
+                AND (meta:trial_worker_paused.value ?? '0') != '1'
+                AND (meta:jobs_recurring_paused.value ?? '0') != '1';",
+            json!({}),
+        )?;
+        result.first().and_then(Value::as_bool).ok_or("Invalid Image Archiver schedule state".into())
+    }
+
+    /// `saved_destinations` is true only for the installed profile, which saves a subscription with
+    /// an `output_dir_override` into that folder as SQLite does; a copy refuses it.
+    pub(crate) fn enqueue_image_subscription(
+        &self, subscription_id: &str, origin: Option<&Url>, admission: ImageRefreshAdmission,
+        saved_destinations: bool,
+    ) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {
+        let _guard = self.lock_trial_work()?;
+        let source = self.desktop_image_subscription(subscription_id)?
+            .ok_or("Image subscription not found")?;
+        let now = now_ms();
+        if admission != ImageRefreshAdmission::Manual
+            && (!image_subscription_due(&source, now) || !self.image_refresh_allowed(admission)?)
+        {
+            return Ok(Vec::new());
+        }
+        if !source.active {
+            return Err("Image subscription is archived; enable it before checking".into());
+        }
+        if !image_source_allowed(origin, &source.source_url) {
+            if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }
+            return Err("Image subscription source is outside the authorized request scope".into());
+        }
+        if !saved_destinations && source.output_dir_override.as_deref().is_some_and(|path| !path.trim().is_empty()) {
+            if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }
+            return Err("Image subscription uses a saved destination outside the copied profile".into());
+        }
+        if matches!(source.last_job_status.as_deref(), Some("queued" | "running")) {
+            let job_id = source.last_job_id.as_deref().ok_or("Image subscription has no active job ID")?;
+            let jobs = self.read_image_refresh_job(job_id, subscription_id)?;
+            let receipt = self.query(
+                "SELECT VALUE attempt_no FROM ONLY type::record('trial_worker_ticket', $id);",
+                json!({"id":job_id}),
+            )?;
+            if receipt.first().and_then(Value::as_u64) != Some(u64::from(jobs[0].attempt_no)) {
+                return Err("A copied Image Archiver refresh is already queued without a native worker ticket".into());
+            }
+            return Ok(jobs);
+        }
+        let id = Uuid::new_v4().to_string();
+        let params_json = subscription_request(&source)?;
+        let job = json!({
+            "vv_id":id, "type":"download_image_batch", "track":"image_archive",
+            "lane":"recurring", "status":"queued", "progress":0.0, "attempt_no":1,
+            "batch_id":Uuid::new_v4().to_string(), "created_at_ms":now,
+            "logs_path":format!("logs/jobs/{id}.jsonl"), "app_busy_attempts":0,
+            "media_retry_count":0, "media_retry_not_before_ms":null,
+        });
+        let source_uuid = Uuid::parse_str(subscription_id).is_ok_and(|value| value.to_string() == subscription_id);
+        let source_bound = if source_uuid { source.id.clone() } else { format!("~{}", source.id) };
+        self.query(ENQUEUE_IMAGE_SUBSCRIPTION, json!({
+            "id":id, "job":job, "now":now, "title":format!("~{}",source.title),
+            "params_json":format!("~{params_json}"), "source_uuid":source_uuid,
+            "source_bound":source_bound, "source_updated_at":source.updated_at_ms,
+            "source_url":format!("~{}",source.source_url), "expected_last_job_id":source.last_job_id,
+        }))?;
+        self.read_image_refresh_job(&id, subscription_id)
+    }
+
+    fn read_image_refresh_job(&self, id: &str, subscription_id: &str) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {
+        let jobs = self.desktop_jobs_by_exact_ids(std::iter::once(id))?;
+        let [job] = jobs.as_slice() else { return Err("Image subscription refresh could not be read back".into()); };
+        let params: Value = serde_json::from_str(&job.params_json).map_err(|_| "Invalid image subscription refresh parameters")?;
+        if job.job_type != "download_image_batch" || job.track != "image_archive"
+            || params["source_subscription_id"].as_str() != Some(subscription_id) {
+            return Err("The last image refresh does not belong to this subscription".into());
+        }
+        Ok(jobs)
+    }
+}
+
+fn image_subscription_due(source: &ImageSubscriptionRow, now: i64) -> bool {
+    source.active && !matches!(source.last_job_status.as_deref(), Some("queued" | "running"))
+        && source.next_allowed_refresh_at_ms.is_none_or(|next| next <= now)
+        && source.last_queued_at_ms.is_none_or(|last|
+            last <= now.saturating_sub(source.refresh_interval_minutes.saturating_mul(60_000)))
+}
+
+fn subscription_request(source: &ImageSubscriptionRow) -> std::result::Result<String, String> {
+    let prefix = match source.source_kind {
+        ImageSubscriptionSourceKind::Web => "image_subscription",
+        ImageSubscriptionSourceKind::Pinterest => "pinterest_subscription",
+    };
+    let request = ImageBatchRequest {
+        start_urls: vec![source.source_url.clone()],
+        max_pages: source.max_pages,
+        delay_ms: source.delay_ms,
+        allow_cross_domain: source.allow_cross_domain,
+        follow_content_links: source.follow_content_links,
+        skip_url_keywords: source.skip_url_keywords.clone(),
+        output_subdir: format!("{prefix}_{}", source.id),
+        auth_cookie: None,
+    };
+    let mut params = serde_json::to_value(request).map_err(|error| error.to_string())?;
+    params["source_subscription_id"] = json!(&source.id);
+    params["output_dir"] = json!(&source.output_dir_override);
+    serde_json::to_string(&params).map_err(|error| error.to_string())
+}
+
+pub(crate) fn image_source_allowed(origin: Option<&Url>, raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https") && url.host().is_some()
+            && url.username().is_empty() && url.password().is_none()
+            && origin.is_none_or(|origin| raw.len() <= 2048 && url.origin() == origin.origin())
+    })
+}
+
+pub(crate) fn run_trial_images(
+    store: &SurrealTrial,
+    job_id: &str,
+    attempt: i64,
+    request: &ImageBatchRequest,
+    output: &Path,
+    origin: Option<&Url>,
+    canceled: impl Fn() -> bool,
+) -> Result<ImageBatchSummary> {
+    if !output.is_absolute() || attempt < 1 {
+        return Err(failed("Image worker requires a scoped absolute output and a valid attempt"));
+    }
+    let mut acquisition = Acquisition::new(store, job_id, attempt, output, origin.map(Url::origin))?;
+    acquisition.start_source()?;
+    std::fs::create_dir_all(output)?;
+    let output = output.canonicalize()?;
+    acquisition.output = output.clone();
+    let summary = image_batch::run_image_batch_download_tracked(
+        request,
+        &output,
+        &output.join("image_manifest.csv"),
+        || if canceled() { Err(EngineError::JobInterruptedByShutdown) } else { Ok(false) },
+        |progress| update_progress(store, job_id, attempt, progress),
+        |_, _, _| Ok(()),
+        &mut acquisition,
+    );
+    let released = acquisition.abort();
+    let summary = match (summary, released) {
+        (Ok(summary), Ok(())) => summary,
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => return Err(error),
+        (Err(error), Err(release)) => return Err(failed(format!("{error}; image claim release also failed: {release}"))),
+    };
+    if canceled() {
+        return Err(EngineError::JobInterruptedByShutdown);
+    }
+    std::fs::write(output.join("image_summary.json"), serde_json::to_vec_pretty(&summary)?)?;
+    Ok(summary)
+}
+
+fn failed(reason: impl Into<String>) -> EngineError {
+    EngineError::InstallFailed(reason.into())
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()
+        .try_into().unwrap_or(i64::MAX)
+}
+
+fn record_key(source: &CanonicalMediaSource) -> String {
+    format!("{}__{}", source.service, source.media_id)
+}
+
+fn canonical(url: &str) -> Result<CanonicalMediaSource> {
+    library::canonical_media_source(url).ok_or_else(|| failed("Image URL has no canonical HTTP identity"))
+}
+
+fn rowset(results: &[Value], index: usize) -> Result<&[Value]> {
+    results.get(index).and_then(Value::as_array).map(Vec::as_slice)
+        .ok_or_else(|| failed("SurrealDB image query did not return rows"))
+}
+
+pub(crate) fn update_progress(store: &SurrealTrial, job_id: &str, attempt: i64, progress: f32) -> Result<()> {
+    let sql = format!("BEGIN TRANSACTION; {RUNNING_IMAGE}
+        UPDATE type::record('job',$job_id) SET progress=$progress RETURN NONE; COMMIT TRANSACTION;");
+    let _guard = store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+    store.query(&sql, json!({"job_id":job_id,"attempt":attempt,"progress":progress})).map_err(failed)?;
+    Ok(())
+}
+
+pub(crate) struct Acquisition<'a> {
+    store: &'a SurrealTrial,
+    job_id: &'a str,
+    attempt: i64,
+    batch_id: Option<String>,
+    subscription_id: Option<String>,
+    claim_token: String,
+    pub(crate) output: PathBuf,
+    origin: Option<Origin>,
+    active: Option<CanonicalMediaSource>,
+    /// Where each image's thumbnail and derived data go. `None` keeps them below
+    /// `trial_metadata` in the output folder; the installed desktop sets the profile, as SQLite.
+    pub(crate) metadata: Option<AppPaths>,
+}
+
+impl<'a> Acquisition<'a> {
+    pub(crate) fn new(store: &'a SurrealTrial, job_id: &'a str, attempt: i64, output: &Path, origin: Option<Origin>) -> Result<Self> {
+        let result = store.query("SELECT batch_id, params_json FROM type::record('job',$job_id)
+            WHERE status='running' AND type='download_image_batch' AND attempt_no=$attempt;",
+            json!({"job_id":job_id,"attempt":attempt})).map_err(failed)?;
+        let job = rowset(&result, 0)?.first().ok_or_else(|| failed("Trial image job is no longer running"))?;
+        let params = job["params_json"].as_str().ok_or_else(|| failed("Image job has no persisted request"))?;
+        let params: Value = serde_json::from_str(params)?;
+        Ok(Self {
+            store, job_id, attempt, output: output.to_path_buf(), origin, active: None, metadata: None,
+            batch_id: job["batch_id"].as_str().map(str::to_owned),
+            subscription_id: params["source_subscription_id"].as_str().map(str::to_owned),
+            claim_token: Uuid::new_v4().to_string(),
+        })
+    }
+
+    fn mutate(&self, body: &str, mut vars: Value) -> Result<()> {
+        vars["job_id"] = json!(self.job_id);
+        vars["attempt"] = json!(self.attempt);
+        vars["claim_token"] = json!(self.claim_token);
+        vars["now"] = json!(now_ms());
+        let sql = format!("BEGIN TRANSACTION; {RUNNING_IMAGE} {body} COMMIT TRANSACTION;");
+        self.store.query(&sql, vars).map_err(failed)?;
+        Ok(())
+    }
+
+    pub(crate) fn start_source(&self) -> Result<()> {
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.mutate("IF $subscription_id != NONE AND $subscription_id != NULL {
+            LET $source = type::record('image_subscription',$subscription_id);
+            IF (($source.active ?? 0) != 1 AND ($source.active ?? false) != true)
+                OR ($source.last_job_id ?? '') != $job_id { THROW 'image subscription no longer authorizes this job'; };
+            UPDATE $source SET last_attempt_at_ms=$now, updated_at_ms=$now RETURN NONE;
+        };", json!({"subscription_id":self.subscription_id}))
+    }
+
+    fn source_rows(&self, urls: &[String]) -> Result<(Vec<Value>, Vec<Value>)> {
+        let keys = urls.iter().map(|url| canonical(url).map(|source| record_key(&source)))
+            .collect::<Result<Vec<_>>>()?;
+        let rows = self.store.query("
+            LET $aliases = SELECT VALUE string::concat(service,'__',media_id) FROM media_source_alias WHERE source_url IN $urls;
+            SELECT * FROM array::distinct(array::concat($keys,$aliases)).map(|$key| type::record('media_source_identity',$key));
+            SELECT vv_id, file_status FROM library_item WHERE source_uri IN $urls;
+        ", json!({"urls":urls,"keys":keys})).map_err(failed)?;
+        let identities = rowset(&rows, 1)?.to_vec();
+        let ids = identities.iter().filter_map(|row| row["library_item_id"].as_str()).collect::<Vec<_>>();
+        let mut items = rowset(&rows, 2)?.to_vec();
+        if !ids.is_empty() {
+            let linked = self.store.query("SELECT vv_id, file_status FROM $ids.map(|$id| type::record('library_item',$id));",
+                json!({"ids":ids})).map_err(failed)?;
+            items.extend(rowset(&linked, 0)?.iter().cloned());
+        }
+        Ok((identities, items))
+    }
+
+    fn active_source(&self) -> Result<&CanonicalMediaSource> {
+        self.active.as_ref().ok_or_else(|| failed("Image transfer has no acquired candidate"))
+    }
+
+    fn reserve_alias(&self, source: &CanonicalMediaSource, url: &str) -> Result<ImageAdmission> {
+        let (identities, items) = self.source_rows(&[url.to_string()])?;
+        if identities.iter().any(|row| row["repair_state"] == "operator_deleted") {
+            return Ok(ImageAdmission::Deleted);
+        }
+        if let Some(admission) = item_admission(&items)? {
+            return Ok(admission);
+        }
+        let different_source = |row: &Value| row["service"].as_str() != Some(source.service.as_str())
+            || row["media_id"].as_str() != Some(source.media_id.as_str());
+        let aliases = self.store.query("SELECT service, media_id FROM media_source_alias WHERE source_url=$url;",
+            json!({"url":url})).map_err(failed)?;
+        if rowset(&aliases, 0)?.iter().any(different_source)
+            || identities.iter().any(|row| different_source(row) && (row["library_item_id"].is_string()
+                || row["active_job_id"].is_string())) {
+            return Ok(ImageAdmission::Existing);
+        }
+        let key = format!("{}__{url}", record_key(source));
+        let body = format!("{OWNED_IMAGE}
+            UPSERT type::record('media_source_alias',$alias_key) SET service=$service, media_id=$media_id,
+                source_url=$url, created_at_ms=created_at_ms ?? $now RETURN NONE;");
+        self.mutate(&body, json!({"source_id":record_key(source),"alias_key":key,
+            "service":source.service,"media_id":source.media_id,"url":url}))?;
+        Ok(ImageAdmission::Acquire)
+    }
+
+    fn record_member(&self, source: &CanonicalMediaSource, page_url: &str, item_id: &Value, state: &str) -> Result<()> {
+        let Some(subscription) = &self.subscription_id else { return Ok(()); };
+        let mut vars = self.member_variables(source, page_url, subscription);
+        vars["item_id"] = item_id.clone();
+        vars["state"] = json!(state);
+        vars["source_id"] = json!(record_key(source));
+        let body = format!("LET $identity = type::record('media_source_identity',$source_id);
+            IF ($identity.service ?? '') = '' {{
+                CREATE $identity SET service=$service,media_id=$media_id,canonical_url=$source_url,
+                    library_item_id=$item_id,repair_state=IF $state='operator_deleted' {{ 'operator_deleted' }} ELSE {{ 'ready' }},
+                    created_at_ms=$now,updated_at_ms=$now RETURN NONE;
+            }};
+            {RECORD_DISCOVERY}
+            UPDATE type::record('provider_subscription_item',$member_id) SET state=$state,
+                library_item_id=$item_id, materialized_at_ms=materialized_at_ms ?? $now, updated_at_ms=$now RETURN NONE;");
+        self.mutate(&body, vars)
+    }
+
+    fn member_variables(&self, source: &CanonicalMediaSource, page_url: &str, subscription: &str) -> Value {
+        let source_kind = match source.service.as_str() {
+            "instagram" | "tiktok" => "profile_page",
+            _ if page_url.contains("/playlist") || page_url.contains("list=") => "playlist",
+            _ if page_url.trim_end_matches('/').ends_with("/shorts") => "shorts_page",
+            _ if page_url.trim_end_matches('/').ends_with("/videos") => "videos_page",
+            _ if page_url == source.canonical_url => "direct_video",
+            _ => "channel_page",
+        };
+        json!({"service":source.service,"media_id":source.media_id,"source_url":source.canonical_url,
+            "subscription_id":subscription,"page_url":page_url,"source_kind":source_kind,
+            "member_id":format!("{}__{subscription}__{}",source.service,source.media_id),
+            "membership_id":format!("{}__{subscription}",record_key(source))})
+    }
+}
+
+fn item_admission(items: &[Value]) -> Result<Option<ImageAdmission>> {
+    let ids = items.iter().filter_map(|row| row["vv_id"].as_str()).collect::<HashSet<_>>();
+    if ids.len() > 1 {
+        return Err(failed("Image variants resolve to different canonical library items"));
+    }
+    if items.iter().any(|row| matches!(row["file_status"].as_str(), Some("operator_deleted" | "delete_pending"))) {
+        return Ok(Some(ImageAdmission::Deleted));
+    }
+    Ok((!ids.is_empty()).then_some(ImageAdmission::Existing))
+}
+
+impl ImageAcquisition for Acquisition<'_> {
+    fn request_origin(&self) -> Option<Origin> {
+        self.origin.clone()
+    }
+
+    fn admit_candidate(&mut self, page_url: &str, urls: &[String]) -> Result<ImageAdmission> {
+        if self.active.is_some() || urls.is_empty() || urls.len() > 128 {
+            return Err(failed("Image claim requires one to 128 variants and no unsettled candidate"));
+        }
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        let (identities, items) = self.source_rows(urls)?;
+        let known = identities.iter().find(|row| row["library_item_id"].as_str().is_some())
+            .or_else(|| identities.first());
+        let source = canonical(known.and_then(|row| row["canonical_url"].as_str()).unwrap_or(&urls[0]))?;
+        if let Some(admission) = item_admission(&items)? {
+            if let Some(item_id) = items.iter().find_map(|row| row.get("vv_id").filter(|id| id.is_string())) {
+                self.record_member(&source, page_url, item_id,
+                    if admission == ImageAdmission::Deleted { "operator_deleted" } else { "materialized" })?;
+            }
+            return Ok(admission);
+        }
+        if identities.iter().any(|row| row["repair_state"] == "operator_deleted") {
+            return Ok(ImageAdmission::Deleted);
+        }
+        if identities.iter().any(|row| row["library_item_id"].as_str().is_some()
+            || row["active_job_id"].as_str().is_some_and(|owner| owner != self.job_id)) {
+            return Ok(ImageAdmission::Existing);
+        }
+        let mut vars = self.subscription_id.as_ref().map_or_else(|| json!({}), |subscription| {
+            self.member_variables(&source, page_url, subscription)
+        });
+        vars["source_id"] = json!(record_key(&source));
+        vars["source_url"] = json!(source.canonical_url);
+        vars["service"] = json!(source.service);
+        vars["media_id"] = json!(source.media_id);
+        vars["subscription_id"] = json!(self.subscription_id);
+        let body = format!("
+            LET $identity = type::record('media_source_identity',$source_id);
+            IF ($identity.active_job_id ?? $job_id) != $job_id OR ($identity.library_item_id ?? '') != ''
+                OR $identity.repair_state = 'operator_deleted' {{ THROW 'image candidate already has a canonical owner'; }};
+            UPSERT $identity SET service=$service,media_id=$media_id,canonical_url=$source_url,
+                active_job_id=$job_id,trial_image_claim_token=$claim_token,repair_state='downloading',
+                created_at_ms=created_at_ms ?? $now,updated_at_ms=$now RETURN NONE;
+            {RECORD_DISCOVERY}");
+        self.mutate(&body, vars)?;
+        self.active = Some(source);
+        for url in urls {
+            let admission = self.reserve_alias(self.active_source()?, url)?;
+            if admission != ImageAdmission::Acquire { return Ok(admission); }
+        }
+        Ok(ImageAdmission::Acquire)
+    }
+
+    fn admit_variant(&mut self, url: &str) -> Result<ImageAdmission> {
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.reserve_alias(self.active_source()?, url)
+    }
+
+    fn before_write(&mut self, url: &str) -> Result<()> {
+        match self.admit_variant(url)? {
+            ImageAdmission::Acquire => Ok(()),
+            ImageAdmission::Existing => Err(failed("Image variant is owned by another transfer")),
+            ImageAdmission::Deleted => Err(failed("operator_deleted: image was suppressed before file write")),
+        }
+    }
+
+    fn finalize(&mut self, page_url: &str, url: &str, urls: &[String], path: &Path) -> Result<()> {
+        let guard = PhysicalOutputGuard::acquire(path)?;
+        self.finalize_guarded(page_url, url, urls, path, &guard)
+    }
+
+    fn finalize_guarded(&mut self, _page_url: &str, url: &str, _urls: &[String], path: &Path, _guard: &PhysicalOutputGuard) -> Result<()> {
+        self.before_write(url)?;
+        let source = self.active_source()?;
+        let path = path.canonicalize()?;
+        if !path.starts_with(&self.output) {
+            return Err(failed("Image output escaped the disposable job directory"));
+        }
+        let paths = self.metadata.clone().unwrap_or_else(|| AppPaths::new(self.output.join("trial_metadata")));
+        let item = library::prepare_media_item(&paths, &path, "url_direct", &source.canonical_url, None)?;
+        let origin = if self.subscription_id.is_some() { "subscription" } else { "single" };
+        let mut media = serde_json::to_value(&item)?;
+        media.as_object_mut().ok_or_else(|| failed("Image library data was invalid"))?.remove("id");
+        media["vv_id"] = json!(item.id);
+        media["origin"] = json!("voxvulgi_download");
+        let member_id = self.subscription_id.as_ref().map(|subscription| format!("{}__{subscription}__{}",source.service,source.media_id));
+        let body = format!("{OWNED_IMAGE}
+            LET $existing = SELECT id FROM library_item WHERE media_path.?.lowercase() = string::lowercase($path)
+                AND media_path = $path LIMIT 1;
+            IF array::len($existing) != 0 {{ THROW 'image output already has a canonical owner'; }};
+            CREATE type::record('library_item',$item_id) CONTENT $item RETURN NONE;
+            CREATE type::record('ingest_provenance',$item_id) CONTENT $provenance RETURN NONE;
+            CREATE type::record('library_download_lineage',$item_id) CONTENT $lineage RETURN NONE;
+            UPDATE $identity SET library_item_id=$item_id,active_job_id=NULL,trial_image_claim_token=NONE,
+                repair_state='ready',last_failed_url=NULL,last_error=NULL,updated_at_ms=$now RETURN NONE;
+            IF $member_id != NONE AND $member_id != NULL {{
+                UPDATE type::record('provider_subscription_item',$member_id) SET state='materialized',
+                    library_item_id=$item_id,materialized_at_ms=$now,updated_at_ms=$now RETURN NONE;
+            }};");
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.mutate(&body, json!({"item_id":item.id,"source_id":record_key(source),"path":item.media_path,
+            "member_id":member_id,"item":media,
+            "provenance":{"item_id":item.id,"provider":"image_archive","source_url":source.canonical_url,
+                "rights_note":"unspecified","attested_at_ms":item.created_at_ms,"created_at_ms":item.created_at_ms},
+            "lineage":{"item_id":item.id,"source_job_id":self.job_id,"source_job_attempt_no":self.attempt,
+                "source_batch_id":self.batch_id,"source_subscription_id":self.subscription_id,"service":source.service,
+                "origin_kind":origin,"work_track":"image_archive","item_created_at_ms":item.created_at_ms,
+                "recorded_at_ms":now_ms()}}))?;
+        self.active = None;
+        Ok(())
+    }
+
+    fn cleanup_failed_output(&self, path: &Path) -> Result<bool> {
+        let canonical = path.canonicalize()?;
+        if !canonical.starts_with(&self.output) { return Ok(false); }
+        // The import-path index narrows the lookup; the exact path then decides, as before.
+        let result = self.store.query("SELECT id FROM library_item WHERE media_path.?.lowercase() = string::lowercase($path)
+            AND media_path = $path LIMIT 1;",
+            json!({"path":canonical.to_string_lossy()})).map_err(failed)?;
+        Ok(rowset(&result, 0)?.is_empty())
+    }
+
+    fn abort(&mut self) -> Result<()> {
+        let Some(source) = self.active.as_ref() else { return Ok(()); };
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.store.query("UPDATE type::record('media_source_identity',$id)
+            SET active_job_id=NULL,trial_image_claim_token=NONE,
+                repair_state=IF repair_state='operator_deleted' { repair_state } ELSE { 'ready' },updated_at_ms=$now
+            WHERE active_job_id=$job_id AND trial_image_claim_token=$claim_token RETURN NONE;",
+            json!({"id":record_key(source),"now":now_ms(),"job_id":self.job_id,"claim_token":self.claim_token})).map_err(failed)?;
+        self.active = None;
+        Ok(())
+    }
+
+    fn pending_retries(&self) -> Result<Vec<ImageMemberRetry>> {
+        let result = self.store.query("SELECT candidate_key, page_url, urls_json, verified_url, retry_number, not_before_ms, reason
+            FROM image_member_retry WHERE job_id=$job_id AND (attempt_no ?? $attempt)=$attempt ORDER BY not_before_ms,candidate_key;",
+            json!({"job_id":self.job_id,"attempt":self.attempt})).map_err(failed)?;
+        rowset(&result, 0)?.iter().map(|row| {
+            let text = |key: &str| row[key].as_str().ok_or_else(|| failed("Image retry data was invalid"));
+            Ok(ImageMemberRetry {
+                key: text("candidate_key")?.to_owned(), page_url: text("page_url")?.to_owned(),
+                urls: serde_json::from_str(text("urls_json")?)?, verified_url: text("verified_url")?.to_owned(),
+                number: row["retry_number"].as_u64().filter(|n| (1..=2).contains(n))
+                    .ok_or_else(|| failed("Image retry number was invalid"))? as u8,
+                not_before_ms: row["not_before_ms"].as_i64().ok_or_else(|| failed("Image retry deadline was invalid"))?,
+                reason: text("reason")?.to_owned(),
+            })
+        }).collect()
+    }
+
+    fn save_retry(&self, retry: &ImageMemberRetry) -> Result<()> {
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.mutate("
+            LET $row = type::record('image_member_retry',$retry_key);
+            IF ($row.retry_number ?? 0) < $retry_number AND ($row.attempt_no ?? $attempt)=$attempt {
+                UPSERT $row SET job_id=$job_id,attempt_no=$attempt,candidate_key=$candidate_key,page_url=$page_url,
+                    urls_json=$urls_json,verified_url=$verified_url,retry_number=$retry_number,
+                    not_before_ms=$not_before_ms,reason=$reason RETURN NONE;
+            };", json!({"retry_key":format!("{}__{}",self.job_id,retry.key),"candidate_key":retry.key,
+            "page_url":retry.page_url,"urls_json":serde_json::to_string(&retry.urls)?,"verified_url":retry.verified_url,
+            "retry_number":retry.number,"not_before_ms":retry.not_before_ms,"reason":retry.reason}))
+    }
+
+    fn show_retry(&self, retry: &ImageMemberRetry) -> Result<()> {
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        let message = format!("[media-retry:{}:{}:2] {}", retry.not_before_ms, retry.number, retry.reason);
+        self.mutate("UPDATE type::record('job',$job_id) SET error=$message RETURN NONE;", json!({"message":message}))
+    }
+
+    fn finish_retry(&self, key: &str) -> Result<()> {
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.mutate("DELETE type::record('image_member_retry',$key) WHERE (attempt_no ?? $attempt)=$attempt RETURN NONE;
+            UPDATE type::record('job',$job_id) SET error=NULL WHERE string::starts_with(error ?? '', '[media-retry:') RETURN NONE;",
+            json!({"key":format!("{}__{key}",self.job_id)}))
+    }
+
+    fn retry_allowed(&self) -> Result<bool> {
+        let result = self.store.query("RETURN (meta:trial_worker_paused.value ?? '0') != '1';", json!({})).map_err(failed)?;
+        result.first().and_then(Value::as_bool).ok_or_else(|| failed("Trial image retry pause state was invalid"))
+    }
+}

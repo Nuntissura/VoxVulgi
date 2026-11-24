@@ -1,0 +1,11 @@
+{
+  "file_id": "WP-0344-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-11",
+  "id": "WP-0344",
+  "status": "IN_PROGRESS",
+  "version": 1,
+  "title": "Skip existing YouTube channel and playlist subscriptions",
+  "refinement": "WP-0344_YOUTUBE_SOURCE_DEDUPE_v1_REFINEMENT.json",
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0344/summary.md"
+}

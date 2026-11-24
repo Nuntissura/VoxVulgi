@@ -1,0 +1,45 @@
+{
+  "file_id": "WP-0339-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-16",
+  "id": "WP-0339",
+  "version": 1,
+  "title": "Chrome session connector and import",
+  "status": "DONE",
+  "board": "../TASK_BOARD.md",
+  "refinement": "WP-0339_CHROME_SESSION_v1_REFINEMENT.json",
+  "scope": [
+    "User-initiated Chrome YouTube-only export extension",
+    "Discoverable file import and Chrome-specific guidance",
+    "Shipped connector and no-context manual",
+    "Focused parser/extension/UI boundary proof"
+  ],
+  "constraints": [
+    "Firefox code path unchanged",
+    "Do not open Firefox/Edge",
+    "Do not stop Chrome; operator explicitly permits closing/reopening VoxVulgi",
+    "No security-policy weakening or raw-cookie logging",
+    "No silent credential replacement; preserve CAS",
+    "Operator-directed0.1.206; no offline installer"
+  ],
+  "acceptance": [
+    "Extension requests only cookies and YouTube host permission; export requires user gesture",
+    "Chrome guidance offers open-browser import instead of sign-out/restart loop",
+    "Selected file remains draft until explicit save/test; errors preserve saved state",
+    "Packaged connector files match source; affected UI visually inspected",
+    "Live Chrome test requires user installation/export; distinguish any missing live proof"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0339/20261016/summary.md",
+  "release_verdict": {
+    "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0338/20261016/independent_final_release_verdict.json",
+    "sha256": "9702e79a08a0dcb29378d27a10e0967097a567fdbbc5185f3c6e5ebfa7746b85",
+    "status": "PASS_SCOPED_RELEASE_0_1_206_WITH_RECORDED_LIMITATIONS"
+  },
+  "remaining_observations": [
+    "Two startup writer_admission_timeout events remain; this verdict proves reader-admission recovery and does not claim all database errors fixed",
+    "Original installed UI audit504 followed observed54s frontend stall; same-process continuation recovered; underlying long-task cause unproven",
+    "Existing sticky media toolbar clips top scrolled row; not introduced by this repair",
+    "Archive badge3671, canonical available942,500loaded and24rendered are distinct",
+    "Actual operator Chrome extension installation/session import/YouTube authentication UNVERIFIED"
+  ]
+}

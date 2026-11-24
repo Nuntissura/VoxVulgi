@@ -1,0 +1,87 @@
+{
+  "file_id": "WP-0338-refinement-v1",
+  "file_kind": "refinement",
+  "updated_at": "2026-10-16",
+  "wp": "WP-0338",
+  "evidence": [
+    "PID398048:activity77106ms/93253632logical bytes;duplicate8019ms/87433216bytes;subscription list37047ms/67829760bytes;localization holds fourth reader",
+    "Library list reader remains during nested title query;localization summary reader remains during nested item/FS work"
+  ],
+  "spec_anchors": [
+    "AGENTS.md VV-DBRUNTIME001-008",
+    "PRODUCT_SPEC.md bounded database runtime",
+    "TECHNICAL_DESIGN.md indexed current-work-first queries",
+    "WP0333 frozen admission/checkpoint policy",
+    "WP0335 bundled VFS and equivalence"
+  ],
+  "research": {
+    "sources": [
+      "https://www.sqlite.org/queryplanner.html",
+      "https://www.sqlite.org/optoverview.html",
+      "https://www.sqlite.org/lang_with.html",
+      "https://docs.rs/rusqlite/0.40.2/rusqlite/struct.Connection.html"
+    ],
+    "patterns": [
+      "Own SQL results then release reader before nested DB or FS work",
+      "Measure actual existing indexes on frozen real data;preserve result filters/order/limit",
+      "Prefer equivalent query rewrite;startup-only additive index only if necessary"
+    ],
+    "reuse": [
+      "AppDatabase scopes/receipts/counted VFS",
+      "Read-only source SQLite backup",
+      "Existing semantic bridge",
+      "Canonical CoreOnly build/cache"
+    ],
+    "rejected": [
+      "Increase limits/timeouts",
+      "Live SQL tuning",
+      "Incomplete counts or disabled polling",
+      "Synthetic-only/Python-plan-only acceptance"
+    ],
+    "selected": "Shorten evidenced reader scopes;measure exact baseline to select equivalent indexed SQL;focused bundled tests and app proof on preserved data copy"
+  },
+  "red_team": [
+    {
+      "risk": "Nested reads exhaust four permits",
+      "control": "Concurrent four-caller regression;release before nested work"
+    },
+    {
+      "risk": "SQL drops memberships/statuses/ties or truncates counts",
+      "control": "Exact frozen-data old/new equivalence;available/deleted;unknown statuses;duplicate memberships;tied starts"
+    },
+    {
+      "risk": "Proof mutates user data",
+      "control": "Read-only-source backup;disposable clone;independent protected rows before/after"
+    },
+    {
+      "risk": "Cache/input drift creates false performance proof",
+      "control": "Bind baseline/candidate;alternate bundled counted-read comparisons;preserve failures;app attribution"
+    }
+  ],
+  "pending_subscription_read_selection": {
+    "sources": [
+      "https://www.sqlite.org/lang_with.html#materialization_hints",
+      "https://www.sqlite.org/expridx.html"
+    ],
+    "selected": "Materialize matching queued download rowids using the existing exact CASE json_valid/json_extract subscription expression; join only candidates for newest-first bounded result; retain escaped LIKE and final Rust ID/URL validation; release read admission before JSON parsing",
+    "basis": "Exact bundled SQLite3.53.2 selected idx_job_subscription_activity inside materialized candidates; current real clone returned500 identical ordered full rows for baseline/candidate; warm timings86ms/39ms do not reproduce cold or contended slow reads",
+    "semantic_boundary": "Canonical typed params have one root string subscription_id; independent backup scan found13164 queued download params valid with no duplicate root keys. SQLite json_extract is first-key-wins while serde Value is last-key-wins, so arbitrary duplicate-key JSON equivalence is not asserted. Canonical membership filtering before LIMIT intentionally prevents nested incidental LIKE matches consuming the limit; blank URLs remain rejected after the bounded SQL projection",
+    "validation": "Focused in-memory canonical ordering/limit, malformed JSON, blank URL and nested false-positive regression; exact bundled real-data results already matched; refreshed app-boundary concurrent reader proof remains required"
+  },
+  "library_covering_read_selection": {
+    "sources": [
+      "https://sqlite.org/queryplanner.html#covering_indexes",
+      "https://sqlite.org/lang_with.html#materialization_hints"
+    ],
+    "basis": "First packaged206 failed subscriptions inspect45s; runtime library SQL65s/26MB and unclassified99s/85MB; exact original debug-engine warm probe does not reproduce delay but confirms30MB/27MB logical reads. Bundled3.53.2 synthetic covering plan reduces page cache misses7021 to769 and count623 to12 with unchanged rows/count; actual frozen copy and app proof still required",
+    "selected": "Startup-only additive schema63: partial library_item(youtube_video_candidate,id) WHERE youtube_video_candidate=1; library_item(id,file_status,created_at_ms); materialized distinct subscription candidates and bounded narrow page explicitly using lifecycle covering index before full-row retrieval; count SQL unchanged",
+    "rejected": [
+      "Larger admission limits/timeouts",
+      "Count subtraction alone measured slower",
+      "One wide index not chosen for page/count",
+      "Warm timing accepted as cold/live proof"
+    ],
+    "preservation": "No row updates/deletes; independent23-table preservation and migration idempotence; original failed proof retained",
+    "validation": "Focused migration+count oracle+pending tests; exact bundled frozen-data full rows/count and query plan; headless and normal installed concurrent app proof with fresh trace and opened snapshots"
+  }
+}

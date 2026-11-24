@@ -69,5 +69,38 @@
     "stopped_user_jobs": [],
     "restart_proof": "isolated exact replacements, independent canonical reads, focused ownership tests",
     "installed_version": "0.1.204"
+  },
+  "manual_source_follow_up": {
+    "date": "2026-11-11",
+    "status": "source_updated_not_built",
+    "source": "product/desktop/src/lib/agentManual.json",
+    "scope": "Document Singles submission and selected starts, activity and retries, provider holds, subscription naming and playlist cleanup against current code.",
+    "verification": "Seven workflow content checks passed. Focused tests passed 20 of 21. The installed catalog and edited source share the existing missing command.const for the two YouTube authentication commands. Command input schemas and endpoints were preserved."
+  },
+  "manual_build_follow_up": {
+    "date": "2026-11-24",
+    "status": "surreal_build_published_to_current_app_boundary_unverified_not_installed",
+    "supersedes_status_of": "manual_source_follow_up",
+    "source_fix": "youtube.auth.status and youtube.auth.import_session now declare input_schema.properties.command.const equal to the command name.",
+    "focused_tests": "tests/agentManual.test.ts 6 of 6; with tests/phase2Transfer.test.ts 15 of 15.",
+    "current_build": {
+      "flavour": "surreal_desktop_build (--features surreal_desktop_build --config src-tauri/tauri.surreal.conf.json), core-only, retained version 0.1.208; changelog and version files byte-unchanged",
+      "build_log": "../../../product/desktop/build_target/logs/build_desktop_target_20261124-180111_0_1_208.log",
+      "desktop_exe_sha256": "A0521E2CB2251C89C78DCA6ECEC675ED26B8D2205C0E1AE9793BDEFAF98AB916",
+      "installer_sha256": "4263004B6392180A24A8C13D22EA40564DE5B92DB150B87A68D7B8E52BD86C03",
+      "verified": "The executable embeds both corrected command.const values (byte search); the 2026-11-21 SurrealDB executable does not.",
+      "app_boundary": "UNVERIFIED. --agent-headless on an empty isolated profile stops at db_schema with 'Pinned SurrealDB tool unavailable'; this flavour needs a prepared profile copy (tools plus a database to migrate), which was not set up."
+    },
+    "mistaken_default_flavour_build": {
+      "note": "The first build of this follow-up omitted the SurrealDB flags and produced the SQLite default flavour. It must not be installed over the SurrealDB live profile.",
+      "archived_at": "../../../product/desktop/build_target/old_versions/20261124-180111",
+      "build_log": "../../../product/desktop/build_target/logs/build_desktop_target_20261124-174305_0_1_208.log",
+      "desktop_exe_sha256": "6CA6E8E10D82EC0262D2E5B517C6157F15EC448A44867D46A670961F88351C60",
+      "installer_sha256": "A9B95BFD8CA1814A6192E2BD03BA34344F3A6FD22514C2E44DDD0C95870F813D",
+      "app_boundary": "Isolated --agent-headless run of this SQLite-flavour build: served /agent/manual and /agent/capabilities deep-equal the source (47 commands, 27 topics); Options User manual audited and snapshots inspected. Same manual source and frontend as the SurrealDB build, different startup and storage."
+    },
+    "previous_surreal_build_archived_at": "../../../product/desktop/build_target/old_versions/20261124-174305",
+    "not_covered": "Nothing installed; installed app catalog not checked. Builds include other uncommitted working-tree changes.",
+    "proof": "../../../product/desktop/build_target/tool_artifacts/wp_runs/WP-0317/manual_follow_up/summary.md"
   }
 }

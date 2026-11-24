@@ -151,10 +151,10 @@ pub struct ProviderTitleRepairStatus {
 }
 
 #[derive(Debug, Clone, Default)]
-struct RepairCandidate {
-    override_title: Option<String>,
-    remote_title: Option<String>,
-    imported_title: Option<String>,
+pub(crate) struct RepairCandidate {
+    pub(crate) override_title: Option<String>,
+    pub(crate) remote_title: Option<String>,
+    pub(crate) imported_title: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -166,14 +166,14 @@ struct RepairRequest {
     current_title: Option<String>,
 }
 
-fn valid_candidate_title(value: Option<String>, service: &str, media_id: &str) -> Option<String> {
+pub(crate) fn valid_candidate_title(value: Option<String>, service: &str, media_id: &str) -> Option<String> {
     normalized_optional(value).filter(|title| {
         !title_contains_encoding_damage(title)
             && !title_is_provider_placeholder(service, media_id, title)
     })
 }
 
-fn classify_repair_title(
+pub(crate) fn classify_repair_title(
     service: &str,
     media_id: &str,
     current: Option<&str>,
@@ -789,6 +789,54 @@ pub fn upsert_provider_metadata(
     Ok(receipt)
 }
 
+#[derive(Default)]
+struct ProviderMetadataBatchTiming {
+    batch_count: usize,
+    processed_count: usize,
+    started_at_ms: i64,
+    phase: &'static str,
+    normalize_ms: Option<u64>,
+    admission_ms: Option<u64>,
+    begin_ms: Option<u64>,
+    row_loop_ms: Option<u64>,
+    commit_ms: Option<u64>,
+    writer_release_ms: Option<u64>,
+    writer_held_ms: Option<u64>,
+    total_ms: u64,
+}
+
+fn provider_metadata_batch_phase_details(
+    timing: &ProviderMetadataBatchTiming,
+    error: Option<&EngineError>,
+) -> serde_json::Value {
+    let error_kind = error.map(|error| match error {
+        EngineError::Database(_) => "database",
+        EngineError::DatabaseRuntime(_) => "database_runtime",
+        EngineError::Json(_) => "json",
+        EngineError::InstallFailed(_) => "install_failed",
+        _ => "other",
+    });
+    serde_json::json!({
+        "batch_count": timing.batch_count,
+        "processed_count": timing.processed_count,
+        "committed_count": if error.is_none() { timing.processed_count } else { 0 },
+        "started_at_ms": timing.started_at_ms,
+        "phase": timing.phase,
+        "normalize_ms": timing.normalize_ms,
+        "admission_ms": timing.admission_ms,
+        "begin_ms": timing.begin_ms,
+        "row_loop_ms": timing.row_loop_ms,
+        "commit_ms": timing.commit_ms,
+        "writer_release_ms": timing.writer_release_ms,
+        "writer_held_ms": timing.writer_held_ms,
+        "total_ms": timing.total_ms,
+        "outcome": if error.is_some() { "failed" } else { "completed" },
+        "error_kind": error_kind,
+        "atomic_batch": true,
+        "processed_count_scope": "Successful loop receipts; failed transaction commits none",
+    })
+}
+
 pub fn upsert_provider_metadata_batch(
     paths: &AppPaths,
     observations: Vec<ProviderMetadataObservation>,
@@ -796,18 +844,123 @@ pub fn upsert_provider_metadata_batch(
     if observations.is_empty() {
         return Ok(Vec::new());
     }
-    let observations = observations
-        .into_iter()
-        .map(normalize_provider_metadata_observation)
-        .collect::<Result<Vec<_>>>()?;
-    let mut conn = db::write_context(paths)?;
-    let tx = conn.transaction()?;
-    let mut receipts = Vec::with_capacity(observations.len());
-    for observation in observations {
-        receipts.push(upsert_provider_metadata_tx(&tx, observation)?);
-    }
-    tx.commit()?;
-    Ok(receipts)
+    let started = std::time::Instant::now();
+    let ms = |start: std::time::Instant| {
+        start.elapsed().as_millis().min(u64::MAX as u128) as u64
+    };
+    let mut timing = ProviderMetadataBatchTiming {
+        batch_count: observations.len(),
+        started_at_ms: now_ms(),
+        phase: "normalize",
+        ..Default::default()
+    };
+    let result = (|| -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+        let phase_started = std::time::Instant::now();
+        let normalized = observations
+            .into_iter()
+            .map(normalize_provider_metadata_observation)
+            .collect::<Result<Vec<_>>>();
+        timing.normalize_ms = Some(ms(phase_started));
+        let observations = normalized?;
+        timing.phase = "admission";
+        let phase_started = std::time::Instant::now();
+        let admitted = db::write_context(paths);
+        timing.admission_ms = Some(ms(phase_started));
+        let mut conn = admitted?;
+        let writer_started = std::time::Instant::now();
+        let transaction_result = (|| -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+            timing.phase = "begin";
+            let phase_started = std::time::Instant::now();
+            let begun = conn.transaction();
+            timing.begin_ms = Some(ms(phase_started));
+            let tx = begun?;
+            timing.phase = "row_loop";
+            let phase_started = std::time::Instant::now();
+            let loop_result = (|| -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+                let mut receipts = Vec::with_capacity(observations.len());
+                for observation in observations {
+                    receipts.push(upsert_provider_metadata_tx(&tx, observation)?);
+                    timing.processed_count += 1;
+                }
+                Ok(receipts)
+            })();
+            timing.row_loop_ms = Some(ms(phase_started));
+            let receipts = loop_result?;
+            timing.phase = "commit";
+            let phase_started = std::time::Instant::now();
+            let committed = tx.commit();
+            timing.commit_ms = Some(ms(phase_started));
+            committed?;
+            Ok(receipts)
+        })();
+        let phase_started = std::time::Instant::now();
+        drop(conn);
+        timing.writer_release_ms = Some(ms(phase_started));
+        timing.writer_held_ms = Some(ms(writer_started));
+        transaction_result
+    })();
+    timing.total_ms = ms(started);
+    // The original Result and atomic transaction are settled; trace persistence is outside admission.
+    crate::diagnostics::emit_trace_event(
+        paths,
+        "provider_metadata_batch_phase",
+        if result.is_err() { "warn" } else { "info" },
+        provider_metadata_batch_phase_details(&timing, result.as_ref().err()),
+    );
+    result
+}
+
+const ENUMERATION_METADATA_CHUNK_SIZE: usize = 16;
+
+/// Discovery may retain completed chunks on failure; the caller must propagate that failure.
+pub(crate) fn upsert_provider_metadata_enumeration(
+    paths: &AppPaths,
+    observations: Vec<ProviderMetadataObservation>,
+) -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+    upsert_provider_metadata_enumeration_controlled(paths, observations, |_| Ok(()))
+}
+
+fn upsert_provider_metadata_enumeration_controlled(
+    paths: &AppPaths,
+    observations: Vec<ProviderMetadataObservation>,
+    mut after_chunk: impl FnMut(usize) -> Result<()>,
+) -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+    if observations.is_empty() { return Ok(Vec::new()); }
+    let input_count = observations.len();
+    let mut committed_count = 0;
+    let result = (|| -> Result<Vec<ProviderMetadataUpsertReceipt>> {
+        // Reject a late invalid member before any chunk can commit.
+        let normalized = observations.into_iter()
+            .map(normalize_provider_metadata_observation).collect::<Result<Vec<_>>>()?;
+        let mut pending = normalized.into_iter();
+        let mut receipts = Vec::with_capacity(input_count);
+        loop {
+            let chunk = pending.by_ref().take(ENUMERATION_METADATA_CHUNK_SIZE).collect::<Vec<_>>();
+            if chunk.is_empty() { break; }
+            let mut completed = upsert_provider_metadata_batch(paths, chunk)?;
+            committed_count += completed.len();
+            receipts.append(&mut completed);
+            // The atomic primitive has dropped its connection and FIFO writer permit.
+            after_chunk(committed_count)?;
+        }
+        Ok(receipts)
+    })();
+    let error_kind = result.as_ref().err().map(|error| match error {
+        EngineError::Database(_) => "database",
+        EngineError::DatabaseRuntime(_) => "database_runtime",
+        EngineError::Json(_) => "json",
+        EngineError::InstallFailed(_) => "install_failed",
+        _ => "other",
+    });
+    crate::diagnostics::emit_trace_event(paths, "provider_metadata_enumeration_persistence",
+        if result.is_err() { "warn" } else { "info" }, serde_json::json!({
+            "input_count": input_count, "committed_count": committed_count,
+            "chunk_limit": ENUMERATION_METADATA_CHUNK_SIZE, "chunk_atomic": true,
+            "whole_enumeration_atomic": false,
+            "outcome": if result.is_err() { "failed" } else { "completed" },
+            "error_kind": error_kind,
+        }));
+    result
 }
 
 pub fn set_operator_title_override(
@@ -873,6 +1026,13 @@ pub fn resolve_library_display_titles(
     items: &[(String, String)],
 ) -> Result<BTreeMap<String, ResolvedDisplayTitle>> {
     let conn = db::open_readonly(paths)?;
+    resolve_library_display_titles_conn(&conn, items)
+}
+
+pub(crate) fn resolve_library_display_titles_conn(
+    conn: &rusqlite::Connection,
+    items: &[(String, String)],
+) -> Result<BTreeMap<String, ResolvedDisplayTitle>> {
     let imported_by_item = items.iter().cloned().collect::<BTreeMap<_, _>>();
     let mut resolved = BTreeMap::new();
     for chunk in items.chunks(300) {
@@ -933,7 +1093,7 @@ ORDER BY identity.library_item_id,
     Ok(resolved)
 }
 
-fn resolve_display_title_values(
+pub(crate) fn resolve_display_title_values(
     service: &str,
     media_id: &str,
     override_title: Option<String>,
@@ -1025,6 +1185,65 @@ mod tests {
     }
 
     #[test]
+    fn wp0340_metadata_batch_phase_event_preserves_success_timings() {
+        let timing = ProviderMetadataBatchTiming {
+            batch_count: 2, processed_count: 2, started_at_ms: 100,
+            phase: "commit", normalize_ms: Some(1), admission_ms: Some(2),
+            begin_ms: Some(3), row_loop_ms: Some(40), commit_ms: Some(5),
+            writer_release_ms: Some(6), writer_held_ms: Some(54), total_ms: 57,
+        };
+        let event = provider_metadata_batch_phase_details(&timing, None);
+        assert_eq!(event["outcome"], "completed");
+        assert_eq!(event["committed_count"], 2);
+        assert_eq!(event["normalize_ms"], 1);
+        assert_eq!(event["admission_ms"], 2);
+        assert_eq!(event["begin_ms"], 3);
+        assert_eq!(event["row_loop_ms"], 40);
+        assert_eq!(event["commit_ms"], 5);
+        assert_eq!(event["writer_release_ms"], 6);
+        assert_eq!(event["writer_held_ms"], 54);
+        assert_eq!(event["total_ms"], 57);
+        assert_eq!(event["atomic_batch"], true);
+        assert!(event["error_kind"].is_null());
+    }
+
+    #[test]
+    fn wp0340_metadata_batch_phase_event_redacts_failed_atomic_work() {
+        let timing = ProviderMetadataBatchTiming {
+            batch_count: 2, processed_count: 1, phase: "row_loop",
+            row_loop_ms: Some(99), ..Default::default()
+        };
+        let error = EngineError::InstallFailed("private-title-url-cookie-secret".into());
+        let event = provider_metadata_batch_phase_details(&timing, Some(&error));
+        assert_eq!(event["outcome"], "failed");
+        assert_eq!(event["phase"], "row_loop");
+        assert_eq!(event["processed_count"], 1);
+        assert_eq!(event["committed_count"], 0);
+        assert_eq!(event["atomic_batch"], true);
+        assert_eq!(event["error_kind"], "install_failed");
+        assert!(event["commit_ms"].is_null());
+        assert!(!event.to_string().contains("private-title-url-cookie-secret"));
+        assert!(matches!(error, EngineError::InstallFailed(ref text) if text == "private-title-url-cookie-secret"));
+    }
+
+    #[test]
+    fn wp0340_metadata_batch_phase_event_retains_admission_failure_class() {
+        let error = EngineError::DatabaseRuntime("private-runtime-reason".into());
+        let timing = ProviderMetadataBatchTiming {
+            batch_count: 2, phase: "admission", normalize_ms: Some(3),
+            admission_ms: Some(10000), ..Default::default()
+        };
+        let event = provider_metadata_batch_phase_details(&timing, Some(&error));
+        assert_eq!(event["error_kind"], "database_runtime");
+        assert_eq!(event["phase"], "admission");
+        assert_eq!(event["committed_count"], 0);
+        assert!(event["begin_ms"].is_null());
+        assert!(event["writer_release_ms"].is_null());
+        assert!(!event.to_string().contains("private-runtime-reason"));
+        assert!(matches!(error, EngineError::DatabaseRuntime(ref text) if text == "private-runtime-reason"));
+    }
+
+    #[test]
     fn structured_utf8_metadata_round_trips_without_lossy_replacement() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().join("app"));
@@ -1049,6 +1268,129 @@ mod tests {
         assert_eq!(stored.0, title);
         assert_eq!(stored.1, "한국어 日本語 😀 العربية line two");
         assert!(parse_provider_json_line(b"{\"raw_title\":\"bad\xff\"}").is_err());
+    }
+
+    fn enumeration_observations(count: usize) -> Vec<ProviderMetadataObservation> {
+        (0..count).map(|index| {
+            let mut value = fixture("한국어 日本語", ProviderMetadataQuality::RemotePartial, 100 + index as i64);
+            value.media_id = format!("enumeration-{index:02}");
+            value
+        }).collect()
+    }
+
+    fn enumeration_rows(paths: &AppPaths) -> BTreeMap<String, Vec<String>> {
+        let conn = db::open_readonly(paths).unwrap();
+        let mut result = BTreeMap::new();
+        for table in ["media_provider_metadata", "media_provider_metadata_observation"] {
+            let columns = conn.prepare(&format!("PRAGMA table_info({table})")).unwrap()
+                .query_map([], |row| row.get::<_, String>(1)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            // Generated observation UUIDs differ; every persisted metadata value is compared.
+            let columns = columns.into_iter().filter(|name| name != "observation_id")
+                .map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(",");
+            let mut rows = conn.prepare(&format!("SELECT json_array({columns}) FROM {table}"))
+                .unwrap().query_map([], |row| row.get::<_, String>(0)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            rows.sort();
+            result.insert(table.to_string(), rows);
+        }
+        result
+    }
+
+    #[test]
+    fn wp0340_enumeration_chunks_match_atomic_ordered_receipts_and_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let atomic = AppPaths::new(dir.path().join("atomic"));
+        let chunked = AppPaths::new(dir.path().join("chunked"));
+        db::ensure_schema(&atomic).unwrap();
+        db::ensure_schema(&chunked).unwrap();
+        let mut values = enumeration_observations(35);
+        values[16] = values[0].clone();
+        values[32] = values[1].clone();
+        values[32].quality = ProviderMetadataQuality::RemoteCanonical;
+        values[32].observed_at_ms = 1;
+        values[34] = values[0].clone();
+        values[34].quality = ProviderMetadataQuality::Imported;
+        values[34].observed_at_ms = 9999;
+        let expected = upsert_provider_metadata_batch(&atomic, values.clone()).unwrap();
+        let actual = upsert_provider_metadata_enumeration(&chunked, values).unwrap();
+        let decisions = |rows: Vec<ProviderMetadataUpsertReceipt>| rows.into_iter()
+            .map(|r| (r.service, r.media_id, r.accepted, r.decision_reason, r.quality_class, r.quality_rank, r.observed_at_ms))
+            .collect::<Vec<_>>();
+        assert_eq!(decisions(actual), decisions(expected));
+        assert_eq!(enumeration_rows(&chunked), enumeration_rows(&atomic));
+    }
+
+    #[test]
+    fn wp0340_enumeration_late_invalid_member_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        let before = enumeration_rows(&paths);
+        let mut values = enumeration_observations(35);
+        values[34].media_id = " ".to_string();
+        let mut callbacks = 0;
+        assert!(upsert_provider_metadata_enumeration_controlled(&paths, values, |_| {
+            callbacks += 1; Ok(())
+        }).is_err());
+        assert_eq!(callbacks, 0);
+        assert_eq!(enumeration_rows(&paths), before);
+    }
+
+    #[test]
+    fn wp0340_enumeration_second_chunk_failure_preserves_prefix_and_original_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute_batch("CREATE TRIGGER owned_enumeration_abort BEFORE INSERT ON media_provider_metadata_observation WHEN NEW.media_id='enumeration-17' BEGIN SELECT RAISE(ABORT,'owned enumeration second chunk abort'); END;").unwrap();
+        }
+        let mut completed = Vec::new();
+        let error = upsert_provider_metadata_enumeration_controlled(&paths, enumeration_observations(40), |count| {
+            completed.push(count); Ok(())
+        }).unwrap_err();
+        match error {
+            EngineError::Database(rusqlite::Error::SqliteFailure(code, Some(message))) => {
+                assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER);
+                assert_eq!(message, "owned enumeration second chunk abort");
+            }
+            other => panic!("Original database error replaced: {other:?}"),
+        }
+        assert_eq!(completed, vec![16]);
+        let rows = enumeration_rows(&paths);
+        assert_eq!(rows["media_provider_metadata"].len(), 16);
+        assert_eq!(rows["media_provider_metadata_observation"].len(), 16);
+        let conn = db::open_readonly(&paths).unwrap();
+        let absent: i64 = conn.query_row("SELECT count(*) FROM media_provider_metadata WHERE media_id IN ('enumeration-16','enumeration-17','enumeration-32')", [], |r| r.get(0)).unwrap();
+        assert_eq!(absent, 0);
+    }
+
+    #[test]
+    fn wp0340_enumeration_chunks_release_writer_between_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        let database = db::AppDatabase::for_paths(&paths).unwrap();
+        let mut owner = database.start_checkpoint_maintenance().unwrap();
+        let mut reuse = database.start_connection_reuse().unwrap();
+        let mut completed = Vec::new();
+        let receipts = upsert_provider_metadata_enumeration_controlled(&paths, enumeration_observations(35), |count| {
+            assert!(!database.snapshot().writer_active);
+            let conn = db::write_context(&paths)?;
+            conn.execute("INSERT INTO meta(key,value) VALUES(?1,'writer got a turn')", [format!("owned-between-{count}")])?;
+            drop(conn);
+            completed.push(count);
+            Ok(())
+        }).unwrap();
+        assert_eq!(receipts.len(), 35);
+        assert_eq!(completed, vec![16, 32, 35]);
+        assert_eq!(database.connection_reuse_proof().unwrap().physical_writer_opens, 1);
+        reuse.begin_explicit_shutdown();
+        let deadline = std::time::Instant::now() + db::SHUTDOWN_DRAIN_TIMEOUT;
+        owner.stop_and_join(deadline.saturating_duration_since(std::time::Instant::now())).unwrap();
+        database.shutdown_and_drain(deadline.saturating_duration_since(std::time::Instant::now())).unwrap();
+        assert_eq!(database.connection_reuse_proof().unwrap().remaining_owners, 0);
     }
 
     #[test]
@@ -1100,6 +1442,46 @@ mod tests {
             )
             .expect("rollback count");
         assert_eq!(rollback_rows, 0);
+    }
+
+    #[test]
+    fn wp0340_metadata_batch_second_insert_failure_rolls_back_and_preserves_database_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).expect("schema");
+        {
+            let conn = db::write_context(&paths).expect("managed trigger setup");
+            conn.execute_batch(
+                "CREATE TRIGGER owned_fail_second_metadata_observation
+                 BEFORE INSERT ON media_provider_metadata_observation
+                 WHEN NEW.media_id='owned-second-rollback'
+                 BEGIN SELECT RAISE(ABORT,'owned second observation abort'); END;",
+            ).expect("owned trigger");
+        }
+        let mut first = fixture("first must roll back", ProviderMetadataQuality::RemoteCanonical, 100);
+        first.media_id = "owned-first-rollback".to_string();
+        let mut second = fixture("second aborts", ProviderMetadataQuality::RemoteCanonical, 101);
+        second.media_id = "owned-second-rollback".to_string();
+        let error = upsert_provider_metadata_batch(&paths, vec![first, second])
+            .expect_err("second insert aborts the single atomic transaction");
+        match error {
+            EngineError::Database(rusqlite::Error::SqliteFailure(code, Some(message))) => {
+                assert_eq!(code.code, rusqlite::ErrorCode::ConstraintViolation);
+                assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER);
+                assert_eq!(message, "owned second observation abort");
+            }
+            other => panic!("Original database error was replaced: {other:?}"),
+        }
+        let conn = db::open_readonly(&paths).expect("managed read after rollback");
+        for table in ["media_provider_metadata", "media_provider_metadata_observation"] {
+            let count: i64 = conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE service='youtube' AND media_id IN ('owned-first-rollback','owned-second-rollback')"),
+                [], |row| row.get(0),
+            ).expect("rollback count");
+            assert_eq!(count, 0, "Neither batch member may commit to {table}");
+        }
+        drop(conn);
+        assert!(!db::AppDatabase::for_paths(&paths).expect("managed runtime").snapshot().writer_active);
     }
 
     #[test]

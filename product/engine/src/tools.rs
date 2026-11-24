@@ -693,11 +693,34 @@ pub struct InstagramProfileProviderStatus {
     pub version: String,
     pub executable_path: String,
     pub enumerator_script_path: String,
+    pub enumerator_embedded_available: bool,
+    pub enumerator_script_staged: bool,
     pub readiness_error: Option<String>,
 }
 
 const INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT: &[u8] =
     include_bytes!("../resources/tooling/instagram_profile_enumerator.py");
+
+fn embedded_instagram_enumerator_path(paths: &AppPaths) -> std::path::PathBuf {
+    use sha2::Digest;
+    paths.cache_dir().join("embedded_tooling").join(hex::encode(sha2::Sha256::digest(INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT))).join("instagram_profile_enumerator.py")
+}
+
+/// Stage application-owned source without changing the verified managed Python/provider runtime.
+/// Dependency readiness remains mandatory at each launch caller.
+pub fn stage_instagram_profile_enumerator(paths: &AppPaths) -> Result<std::path::PathBuf> {
+    let script = embedded_instagram_enumerator_path(paths);
+    if std::fs::read(&script).is_ok_and(|bytes| bytes == INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT) {
+        return Ok(script);
+    }
+    let parent = script.parent().ok_or_else(|| EngineError::InstallFailed("embedded enumerator has no parent".into()))?;
+    std::fs::create_dir_all(parent)?;
+    crate::persistence::atomic_write_bytes(&script, INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT)?;
+    if std::fs::read(&script)? != INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT {
+        return Err(EngineError::InstallFailed("embedded Instagram enumerator failed exact byte verification".into()));
+    }
+    Ok(script)
+}
 
 fn instagram_profile_enumerator_version(paths: &AppPaths) -> Option<String> {
     let python = python_venv_python_path(paths).ok()?;
@@ -725,25 +748,25 @@ pub fn instagram_profile_provider_status(paths: &AppPaths) -> InstagramProfilePr
     let version_matches = hash_matches
         && tool_version_first_line_with_arg(&executable, "--version")
             .is_some_and(|version| version.trim() == pin.version);
-    let script = paths.instagram_profile_enumerator_script();
-    let script_matches = std::fs::read(&script)
-        .map(|bytes| bytes == INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT)
-        .unwrap_or(false);
-    let enumerator_ready = script_matches
+    let script = embedded_instagram_enumerator_path(paths);
+    let enumerator_embedded_available = !INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT.is_empty();
+    let enumerator_ready = enumerator_embedded_available
         && instagram_profile_enumerator_version(paths)
-            .is_some_and(|version| version == pin.version);
+            .is_some_and(|version| version == pinned_dependency_manifest::manifest().instagram_profile_enumerator.version);
     InstagramProfileProviderStatus {
         installed: version_matches,
         enumerator_ready,
         version: pin.version.clone(),
         executable_path: executable.to_string_lossy().to_string(),
         enumerator_script_path: script.to_string_lossy().to_string(),
+        enumerator_embedded_available,
+        enumerator_script_staged: std::fs::read(&script).is_ok_and(|bytes|bytes == INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT),
         readiness_error: if version_matches && enumerator_ready {
             None
         } else if !version_matches {
             Some("the pinned Instagram profile provider is missing or failed byte/version verification; rebuild or repair the offline tooling payload".to_string())
         } else {
-            Some("the pinned Instagram profile enumerator module/script is missing from the bundled Python environment; rebuild or repair the offline tooling payload".to_string())
+            Some("the pinned Instagram profile enumerator module is missing or has the wrong version in the bundled Python environment; rebuild or repair the offline tooling payload".to_string())
         },
     }
 }
@@ -897,6 +920,7 @@ struct ProviderNodeModulesProcessAttestation {
     install_generation: String,
     tree_sha256_hex: String,
     verified_at_ms: i64,
+    trial_commit_nonce: Option<String>,
 }
 
 // WP-0321 S3: persisted file-identity receipt for the provider node/application trees. See the
@@ -1329,6 +1353,14 @@ fn attest_provider_node_modules_tree(
     server_dir: &Path,
     tree_sha256_hex: &str,
 ) -> Result<ProviderNodeModulesProcessAttestation> {
+    attest_provider_node_modules_tree_with_lineage(server_dir, tree_sha256_hex, None)
+}
+
+fn attest_provider_node_modules_tree_with_lineage(
+    server_dir: &Path,
+    tree_sha256_hex: &str,
+    trial_commit_nonce: Option<String>,
+) -> Result<ProviderNodeModulesProcessAttestation> {
     let expected = &pinned_dependency_manifest::manifest()
         .youtube_po_provider
         .node_modules_tree_sha256_hex;
@@ -1343,6 +1375,7 @@ fn attest_provider_node_modules_tree(
         install_generation: provider_install_generation(),
         tree_sha256_hex: tree_sha256_hex.to_ascii_uppercase(),
         verified_at_ms: now_ms(),
+        trial_commit_nonce,
     };
     write_provider_node_modules_integrity_receipt(server_dir, &attestation.tree_sha256_hex)?;
     provider_node_modules_process_attestations()
@@ -1395,17 +1428,9 @@ pub fn verify_youtube_po_provider_node_modules(
 ) -> Result<YoutubePoProviderInstallStatus> {
     paths.ensure_dirs()?;
     let server_dir = paths.youtube_po_provider_server_dir();
-    let lifecycle = youtube_po_provider_lifecycle_lock();
-    let (_lifecycle_guard, waited_for_active_flight) = match lifecycle.try_lock() {
-        Ok(guard) => (guard, false),
-        Err(std::sync::TryLockError::WouldBlock) => (
-            lifecycle
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            true,
-        ),
-        Err(std::sync::TryLockError::Poisoned(error)) => (error.into_inner(), false),
-    };
+    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
+        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
+    )?;
     verify_youtube_po_provider_node_modules_single_flight_locked(
         paths,
         &server_dir,
@@ -1578,6 +1603,58 @@ fn authenticate_authoritative_installed_provider_identity(
         )
     })?;
     require_exact_committed_provider_identity_lineage(paths, &identity)?;
+    authenticate_committed_provider_trees(paths, &identity, progress_key)
+}
+
+fn authenticate_committed_provider_trees(
+    paths: &AppPaths,
+    identity: &ProviderInstalledIdentity,
+    progress_key: Option<&Path>,
+) -> Result<()> {
+    require_provider_identity_pins(identity)?;
+    let node_root = paths.node_runtime_dir();
+    let provider_root = paths.youtube_po_provider_dir();
+    let server_dir = paths.youtube_po_provider_server_dir();
+
+    // WP-0321 S3 fast path: if the persisted receipt proves nothing changed, skip both full
+    // tree walks below and accept exactly as a successful full hash would. See the comment on
+    // `accept_provider_tree_identity_receipt` for the accepted security trade-off.
+    if accept_provider_tree_identity_receipt(&server_dir, &node_root, &provider_root, identity) {
+        if let Some(key) = progress_key {
+            update_provider_verification_progress(key, "provider_receipt_verified_unchanged", 0, 0);
+        }
+        return Ok(());
+    }
+
+    verify_published_directory_lineage(
+        &node_root,
+        &identity.node_directory_identity,
+        &identity.node_tree_sha256,
+        canonical_provider_node_tree_sha256_hex,
+        "Node",
+    )?;
+    let actual_directory_identity = provider_directory_identity(&provider_root)?;
+    if actual_directory_identity != identity.provider_directory_identity {
+        return Err(EngineError::InstallFailed(
+            "provider published directory is a different filesystem object than the sealed staging directory".to_string(),
+        ));
+    }
+    let actual_tree = match progress_key {
+        Some(key) => canonical_provider_application_tree_sha256_hex_with_progress(&provider_root, key),
+        None => canonical_provider_application_tree_sha256_hex(&provider_root),
+    }?;
+    if !actual_tree.eq_ignore_ascii_case(&identity.provider_tree_sha256) {
+        return Err(EngineError::HashMismatch {
+            path: provider_root,
+            expected: identity.provider_tree_sha256.clone(),
+            actual: actual_tree,
+        });
+    }
+    write_current_provider_tree_identity_receipt(paths, identity);
+    Ok(())
+}
+
+fn require_provider_identity_pins(identity: &ProviderInstalledIdentity) -> Result<()> {
     if identity.install_generation != provider_install_generation() {
         return Err(EngineError::InstallFailed(
             "provider committed identity belongs to a different pinned install generation"
@@ -1599,60 +1676,22 @@ fn authenticate_authoritative_installed_provider_identity(
                 .to_string(),
         ));
     }
-    let node_root = paths.node_runtime_dir();
-    let provider_root = paths.youtube_po_provider_dir();
-    let server_dir = paths.youtube_po_provider_server_dir();
+    Ok(())
+}
 
-    // WP-0321 S3 fast path: if the persisted receipt proves nothing changed, skip both full
-    // tree walks below and accept exactly as a successful full hash would. See the comment on
-    // `accept_provider_tree_identity_receipt` for the accepted security trade-off.
-    if accept_provider_tree_identity_receipt(&server_dir, &node_root, &provider_root, &identity) {
-        if let Some(key) = progress_key {
-            update_provider_verification_progress(key, "provider_receipt_verified_unchanged", 0, 0);
-        }
-        return Ok(());
-    }
-
-    verify_published_directory_lineage(
-        &node_root,
-        &identity.node_directory_identity,
-        &identity.node_tree_sha256,
-        canonical_provider_node_tree_sha256_hex,
-        "Node",
-    )?;
-    let actual_directory_identity = provider_directory_identity(&provider_root)?;
-    if actual_directory_identity != identity.provider_directory_identity {
-        return Err(EngineError::InstallFailed(
-            "provider published directory is a different filesystem object than the sealed staging directory".to_string(),
-        ));
-    }
-    let actual_tree = match progress_key {
-        Some(key) => {
-            canonical_provider_application_tree_sha256_hex_with_progress(&provider_root, key)
-        }
-        None => canonical_provider_application_tree_sha256_hex(&provider_root),
-    }?;
-    if !actual_tree.eq_ignore_ascii_case(&identity.provider_tree_sha256) {
-        return Err(EngineError::HashMismatch {
-            path: provider_root,
-            expected: identity.provider_tree_sha256,
-            actual: actual_tree,
-        });
-    }
-    // Persist the receipt so the next launch can take the fast path above, if nothing changes.
+fn write_current_provider_tree_identity_receipt(paths: &AppPaths, identity: &ProviderInstalledIdentity) {
     if let (Some(node_files), Some(provider_files)) = (
-        provider_tree_file_stats(&node_root, PROVIDER_NODE_TREE_EXCLUSIONS),
-        provider_tree_file_stats(&provider_root, PROVIDER_APPLICATION_TREE_EXCLUSIONS),
+        provider_tree_file_stats(&paths.node_runtime_dir(), PROVIDER_NODE_TREE_EXCLUSIONS),
+        provider_tree_file_stats(&paths.youtube_po_provider_dir(), PROVIDER_APPLICATION_TREE_EXCLUSIONS),
     ) {
         let _ = write_provider_tree_identity_receipt(
-            &server_dir,
+            &paths.youtube_po_provider_server_dir(),
             &identity.node_tree_sha256,
             &identity.provider_tree_sha256,
             node_files,
             provider_files,
         );
     }
-    Ok(())
 }
 
 fn authenticate_embedded_complete_provider_payload(
@@ -2735,20 +2774,24 @@ fn provider_file_identity_stamps(paths: &AppPaths) -> Vec<ProviderFileStamp> {
 }
 
 fn compute_provider_file_identity(paths: &AppPaths) -> ProviderFileIdentity {
-    let pin = &pinned_dependency_manifest::manifest().youtube_po_provider;
+    let manifest = pinned_dependency_manifest::manifest();
+    let pin = &manifest.youtube_po_provider;
+    let node_exe_sha256_hex = file_sha256_hex(&paths.node_exe());
+    let npm_cmd_sha256_hex = file_sha256_hex(&paths.node_npm_cmd());
+    // Versions describe the authenticated pinned payload, not a second process/configuration
+    // probe. npm.cmd can follow a user prefix and its --version loads configuration/compile
+    // caches; neither a slow probe nor another global npm changes these installed bytes.
+    let authenticated_tree = provider_node_modules_process_attestation(
+        &paths.youtube_po_provider_server_dir(),
+    ).is_some_and(|attestation| attestation.tree_sha256_hex.eq_ignore_ascii_case(&pin.node_modules_tree_sha256_hex));
+    let (node_version, npm_version) = provider_versions_for_authenticated_bytes(
+        authenticated_tree, node_exe_sha256_hex.as_deref(), npm_cmd_sha256_hex.as_deref(),
+    );
     ProviderFileIdentity {
-        node_version: if paths.node_exe().exists() {
-            tool_version_first_line_with_arg(&paths.node_exe(), "--version")
-        } else {
-            None
-        },
-        npm_version: if paths.node_npm_cmd().exists() {
-            tool_version_first_line_with_arg(&paths.node_npm_cmd(), "--version")
-        } else {
-            None
-        },
-        node_exe_sha256_hex: file_sha256_hex(&paths.node_exe()),
-        npm_cmd_sha256_hex: file_sha256_hex(&paths.node_npm_cmd()),
+        node_version,
+        npm_version,
+        node_exe_sha256_hex,
+        npm_cmd_sha256_hex,
         plugin_tree_sha256_hex: provider_plugin_tree_sha256_hex(
             &paths.youtube_po_provider_plugin_dir(),
             &pin.plugin_files_sha256,
@@ -2760,6 +2803,20 @@ fn compute_provider_file_identity(paths: &AppPaths) -> ProviderFileIdentity {
                 .join("package-lock.json"),
         ),
     }
+}
+
+fn provider_versions_for_authenticated_bytes(
+    authenticated_tree: bool,
+    node_hash: Option<&str>,
+    npm_hash: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let pin = &pinned_dependency_manifest::manifest().node_windows;
+    let node_matches = node_hash.is_some_and(|hash| hash.eq_ignore_ascii_case(&pin.node_exe_sha256_hex));
+    let npm_matches = npm_hash.is_some_and(|hash| hash.eq_ignore_ascii_case(&pin.npm_cmd_sha256_hex));
+    (
+        (authenticated_tree && node_matches).then(|| format!("v{}", pin.version)),
+        (authenticated_tree && node_matches && npm_matches).then(|| pin.npm_version.clone()),
+    )
 }
 
 fn cached_provider_file_identity(
@@ -3608,7 +3665,7 @@ struct ProviderInstallLineage {
     owner_process_identity: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ProviderInstalledIdentity {
     lineage_attempt_id: String,
     commit_nonce: String,
@@ -5605,12 +5662,38 @@ pub struct YoutubePoProviderRuntimeStatus {
 struct ManagedYoutubePoProvider {
     child: std::process::Child,
     server_dir: PathBuf,
-    port: u16,
-    provider_version: String,
     install_identity: String,
     startup_ms: u64,
+    health_probe: YoutubePoProviderHealthProbe,
+    unhealthy_since: Option<std::time::Instant>,
     #[cfg(windows)]
     job_handle: isize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProviderChildReadiness { Ready, Hold, Replace }
+
+fn provider_child_readiness(
+    running: bool,
+    healthy: bool,
+    unhealthy_since: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> ProviderChildReadiness {
+    if !running {
+        *unhealthy_since = None;
+        return ProviderChildReadiness::Replace;
+    }
+    if healthy {
+        *unhealthy_since = None;
+        return ProviderChildReadiness::Ready;
+    }
+    let first_failure = *unhealthy_since.get_or_insert(now);
+    if now.saturating_duration_since(first_failure) >= std::time::Duration::from_secs(60) {
+        *unhealthy_since = None;
+        ProviderChildReadiness::Replace
+    } else {
+        ProviderChildReadiness::Hold
+    }
 }
 
 impl Drop for ManagedYoutubePoProvider {
@@ -5636,6 +5719,31 @@ fn youtube_po_provider_slot() -> &'static std::sync::Mutex<Option<ManagedYoutube
 fn youtube_po_provider_lifecycle_lock() -> &'static std::sync::Mutex<()> {
     static LIFECYCLE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
     LIFECYCLE_LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn lock_provider_lifecycle(
+    lifecycle: &std::sync::Mutex<()>,
+    timeout: std::time::Duration,
+) -> Result<(std::sync::MutexGuard<'_, ()>, bool)> {
+    let started = std::time::Instant::now();
+    let mut waited = false;
+    loop {
+        match lifecycle.try_lock() {
+            Ok(guard) => return Ok((guard, waited)),
+            Err(std::sync::TryLockError::Poisoned(error)) => return Ok((error.into_inner(), waited)),
+            Err(std::sync::TryLockError::WouldBlock) => waited = true,
+        }
+        if crate::jobs::external_command_cancel_requested() {
+            return Err(EngineError::InstallFailed("provider lifecycle wait canceled; no startup attempted".to_string()));
+        }
+        if started.elapsed() >= timeout {
+            return Err(EngineError::InstallFailed(format!(
+                "provider lifecycle is busy after {} ms waiting for verification/startup; no new startup attempted",
+                started.elapsed().as_millis(),
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10).min(timeout.saturating_sub(started.elapsed())));
+    }
 }
 
 const YOUTUBE_PO_PROVIDER_INSTALL_LOCK_TIMEOUT_MS: u32 = 5_000;
@@ -5760,20 +5868,74 @@ fn assign_kill_on_parent_exit(child: &std::process::Child) -> Result<isize> {
     }
 }
 
-fn ping_youtube_po_provider(port: u16) -> Option<String> {
-    let mut config = ureq::Agent::config_builder();
-    config = config.timeout_global(Some(std::time::Duration::from_secs(2)));
-    let agent: ureq::Agent = config.build().into();
-    let mut response = agent
-        .get(&format!("http://127.0.0.1:{port}/ping"))
-        .call()
-        .ok()?;
-    let body = response.body_mut().read_to_string().ok()?;
-    let payload: serde_json::Value = serde_json::from_str(&body).ok()?;
-    payload
-        .get("version")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
+const YOUTUBE_PO_PROVIDER_HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(1);
+const YOUTUBE_PO_PROVIDER_START_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
+struct YoutubePoProviderHealthProbe {
+    agent: ureq::Agent,
+    port: u16,
+    expected_version: String,
+    observed: Option<(std::time::Instant, bool)>,
+}
+
+impl YoutubePoProviderHealthProbe {
+    fn new(port: u16, expected_version: String) -> Self {
+        let config = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .max_idle_connections(1)
+            .max_idle_connections_per_host(1)
+            .timeout_global(Some(std::time::Duration::from_secs(2)))
+            .build();
+        Self {
+            agent: config.into(),
+            port,
+            expected_version,
+            observed: None,
+        }
+    }
+
+    fn passive(&mut self) -> bool {
+        if let Some((checked_at, healthy)) = self.observed {
+            if checked_at.elapsed() < YOUTUBE_PO_PROVIDER_HEALTH_TTL {
+                return healthy;
+            }
+        }
+        self.fresh().is_ok()
+    }
+
+    fn fresh(&mut self) -> std::result::Result<(), String> {
+        let result = self.check();
+        self.observed = Some((std::time::Instant::now(), result.is_ok()));
+        result
+    }
+
+    fn check(&self) -> std::result::Result<(), String> {
+        let mut response = self
+            .agent
+            .get(&format!("http://127.0.0.1:{}/ping", self.port))
+            .call()
+            .map_err(|error| format!("localhost health request failed: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("localhost health response status {}", response.status()));
+        }
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(4096)
+            .read_to_string()
+            .map_err(|error| format!("localhost health response read failed: {error}"))?;
+        let payload: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| "localhost health response is not valid JSON".to_string())?;
+        match payload.get("version").and_then(serde_json::Value::as_str) {
+            Some(version) if version == self.expected_version => Ok(()),
+            Some(version) => Err(format!(
+                "provider version mismatch: expected {}, observed {version}",
+                self.expected_version,
+            )),
+            None => Err("localhost health response has no version string".to_string()),
+        }
+    }
 }
 
 fn provider_install_identity(status: &YoutubePoProviderInstallStatus) -> String {
@@ -5804,10 +5966,15 @@ fn provider_install_identity(status: &YoutubePoProviderInstallStatus) -> String 
 /// The launch reader must not observe the temporary attestation gap during another
 /// consumer's full-byte verification. Verification failures remain fail-closed.
 pub fn youtube_po_provider_execution_status(paths: &AppPaths) -> YoutubePoProviderInstallStatus {
-    let _guard = youtube_po_provider_lifecycle_lock()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    youtube_po_provider_install_status_fresh(paths)
+    match lock_provider_lifecycle(youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60)) {
+        Ok((_guard, _)) => youtube_po_provider_install_status_fresh(paths),
+        Err(error) => {
+            let mut status = youtube_po_provider_install_status(paths);
+            status.installed = false;
+            status.readiness_error = Some(error.to_string());
+            status
+        }
+    }
 }
 
 pub fn youtube_po_provider_runtime_status(paths: &AppPaths) -> YoutubePoProviderRuntimeStatus {
@@ -5818,28 +5985,30 @@ pub fn youtube_po_provider_runtime_status(paths: &AppPaths) -> YoutubePoProvider
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut clear = false;
     let status = if let Some(managed) = slot.as_mut() {
-        let running = managed.child.try_wait().ok().flatten().is_none();
-        let health_version = running
-            .then(|| ping_youtube_po_provider(managed.port))
-            .flatten();
-        let healthy = managed.server_dir == paths.youtube_po_provider_server_dir()
-            && health_version.as_deref() == Some(managed.provider_version.as_str())
-            && managed.install_identity == identity;
+        let exit = managed.child.try_wait();
+        let running = matches!(exit, Ok(None));
+        let healthy = running
+            && installed.installed
+            && managed.server_dir == paths.youtube_po_provider_server_dir()
+            && managed.install_identity == identity
+            && managed.health_probe.passive();
+        if healthy { managed.unhealthy_since = None; }
         // Passive polling must not kill a living provider during the temporary
         // attestation gap. The serialized execution gate owns tamper teardown.
-        clear = !running;
+        clear = matches!(exit, Ok(Some(_)));
         YoutubePoProviderRuntimeStatus {
             installed: installed.installed,
             running,
             healthy,
-            provider_version: managed.provider_version.clone(),
-            port: Some(managed.port),
+            provider_version: managed.health_probe.expected_version.clone(),
+            port: Some(managed.health_probe.port),
             process_id: Some(managed.child.id()),
             startup_ms: Some(managed.startup_ms),
             error: if healthy {
                 None
             } else {
-                Some("localhost provider health check failed".to_string())
+                installed.readiness_error
+                    .or_else(|| Some("localhost provider health check failed".to_string()))
             },
         }
     } else {
@@ -5862,20 +6031,339 @@ pub fn youtube_po_provider_runtime_status(paths: &AppPaths) -> YoutubePoProvider
     status
 }
 
+/// True for a SurrealDB profile that is the installed application data rather than an isolated
+/// copy: its provider runtime is the managed runtime generation, outside the profile.
+fn trial_provider_profile_is_installed(paths: &AppPaths) -> bool {
+    paths.runtime_mode() != crate::paths::RuntimeMode::Isolated
+}
+
+fn validate_trial_provider_profile(paths: &AppPaths) -> Result<()> {
+    if trial_provider_profile_is_installed(paths) {
+        return validate_installed_trial_provider_runtime(paths);
+    }
+    if paths.runtime_mode() != crate::paths::RuntimeMode::Isolated
+        || !paths.base_dir.is_absolute()
+        || paths.base_dir.join("db/app.sqlite").exists()
+    {
+        return Err(EngineError::InstallFailed(
+            "YouTube trial provider requires the isolated SurrealDB profile".into(),
+        ));
+    }
+    let root = paths.base_dir.canonicalize()?;
+    for dir in [paths.tools_dir(), paths.node_runtime_dir(), paths.youtube_po_provider_dir()] {
+        let relative = dir.strip_prefix(&paths.base_dir).map_err(|_| {
+            EngineError::InstallFailed("Provider runtime is outside the isolated profile".into())
+        })?;
+        if dir.canonicalize()? != root.join(relative) {
+            return Err(EngineError::InstallFailed(
+                "Provider runtime redirects outside its assigned location in the trial profile".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Installed SurrealDB profile: the provider runtime must be the verified managed runtime
+/// generation (or the legacy app-data layout), with no redirect outside that assigned root. The
+/// profile itself must still be a SurrealDB profile, never one that holds an application SQLite.
+fn validate_installed_trial_provider_runtime(paths: &AppPaths) -> Result<()> {
+    let assigned = paths.runtime_generation_root();
+    if paths.runtime_mode() == crate::paths::RuntimeMode::ManagedOfflineInvalid
+        || !paths.base_dir.is_absolute()
+        || !assigned.is_absolute()
+        || paths.base_dir.join("db/app.sqlite").exists()
+    {
+        return Err(EngineError::InstallFailed(
+            "YouTube provider requires a SurrealDB profile with a valid managed runtime".into(),
+        ));
+    }
+    let root = assigned.canonicalize()?;
+    for dir in [paths.tools_dir(), paths.node_runtime_dir(), paths.youtube_po_provider_dir()] {
+        let relative = dir.strip_prefix(assigned).map_err(|_| {
+            EngineError::InstallFailed("Provider runtime is outside the managed runtime generation".into())
+        })?;
+        if dir.canonicalize()? != root.join(relative) {
+            return Err(EngineError::InstallFailed(
+                "Provider runtime redirects outside its assigned location in the managed runtime".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn load_trial_provider_identity(
+    store: &crate::surreal_trial::SurrealTrial,
+    profile_nonce: &str,
+) -> Result<Option<ProviderInstalledIdentity>> {
+    let rows = store.query(
+        "SELECT VALUE nonce FROM ONLY trial_profile:owner;
+         SELECT VALUE identity FROM ONLY trial_provider_install_lineage:youtube
+           WHERE phase = 'committed' AND profile_nonce = $profile_nonce;",
+        serde_json::json!({"profile_nonce": profile_nonce}),
+    ).map_err(EngineError::InstallFailed)?;
+    match rows.as_slice() {
+        [owner, identity] if owner.as_str() == Some(profile_nonce) => {
+            if identity.is_null() {
+                return Ok(None);
+            }
+            let identity: ProviderInstalledIdentity = serde_json::from_value(identity.clone())?;
+            if identity.lineage_attempt_id.is_empty() || identity.commit_nonce.is_empty() {
+                return Err(EngineError::InstallFailed("Incomplete SurrealDB provider lineage".into()));
+            }
+            Ok(Some(identity))
+        }
+        _ => Err(EngineError::InstallFailed("SurrealDB provider profile identity does not match".into())),
+    }
+}
+
+#[cfg(test)]
+mod trial_provider_profile_tests {
+    use super::*;
+
+    fn provider_dirs(paths: &AppPaths) {
+        std::fs::create_dir_all(paths.node_runtime_dir()).unwrap();
+        std::fs::create_dir_all(paths.youtube_po_provider_dir()).unwrap();
+    }
+
+    #[test]
+    fn isolated_profile_keeps_its_provider_runtime_inside_the_profile() {
+        let scratch = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
+        provider_dirs(&paths);
+        validate_trial_provider_profile(&paths).unwrap();
+
+        std::fs::create_dir_all(paths.base_dir.join("db")).unwrap();
+        std::fs::write(paths.base_dir.join("db/app.sqlite"), b"").unwrap();
+        let refused = validate_trial_provider_profile(&paths).unwrap_err().to_string();
+        assert!(refused.contains("requires the isolated SurrealDB profile"), "{refused}");
+    }
+
+    #[test]
+    fn installed_profile_uses_the_managed_runtime_generation() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let profile = root.join("profile");
+        let generation = root.join("runtime").join("generations").join("test-runtime");
+        std::fs::create_dir_all(&profile).unwrap();
+        let paths = AppPaths::managed_for_test(profile.clone(), generation.clone());
+        assert!(trial_provider_profile_is_installed(&paths));
+        assert!(!paths.tools_dir().starts_with(&profile));
+        provider_dirs(&paths);
+        validate_trial_provider_profile(&paths).unwrap();
+
+        // The profile must still be a SurrealDB profile.
+        std::fs::create_dir_all(profile.join("db")).unwrap();
+        std::fs::write(profile.join("db/app.sqlite"), b"").unwrap();
+        let refused = validate_trial_provider_profile(&paths).unwrap_err().to_string();
+        assert!(refused.contains("SurrealDB profile with a valid managed runtime"), "{refused}");
+        std::fs::remove_file(profile.join("db/app.sqlite")).unwrap();
+
+        // A missing provider payload or an unverified runtime is never accepted.
+        std::fs::remove_dir_all(paths.youtube_po_provider_dir()).unwrap();
+        assert!(validate_trial_provider_profile(&paths).is_err());
+        let invalid = AppPaths::invalid_managed(profile, root.join("runtime"), "test".into());
+        assert!(validate_trial_provider_profile(&invalid).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_profile_refuses_a_provider_runtime_redirected_out_of_its_generation() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let generation = root.join("runtime").join("generations").join("test-runtime");
+        let paths = AppPaths::managed_for_test(root.join("profile"), generation);
+        std::fs::create_dir_all(&paths.base_dir).unwrap();
+        std::fs::create_dir_all(paths.node_runtime_dir()).unwrap();
+        let outside = root.join("outside_provider");
+        std::fs::create_dir_all(&outside).unwrap();
+        // Directory links need a privilege on some Windows hosts; without it there is no redirect to test.
+        if std::os::windows::fs::symlink_dir(&outside, paths.youtube_po_provider_dir()).is_err() {
+            return;
+        }
+        let refused = validate_trial_provider_profile(&paths).unwrap_err().to_string();
+        assert!(refused.contains("redirects outside its assigned location"), "{refused}");
+    }
+}
+
+const TRIAL_PROVIDER_LINEAGE_CREATE: &str =
+    "CREATE trial_provider_install_lineage:youtube SET phase = 'committed',
+               profile_nonce = $profile_nonce, identity = $identity, verified_at_ms = $now RETURN NONE;";
+
+/// Installed profiles only: replaces a lineage that belongs to a previous managed runtime
+/// generation with the one just authenticated against the executable pins.
+const TRIAL_PROVIDER_LINEAGE_REBIND: &str =
+    "UPSERT trial_provider_install_lineage:youtube SET phase = 'committed',
+               profile_nonce = $profile_nonce, identity = $identity, verified_at_ms = $now RETURN NONE;";
+
+fn authenticate_trial_provider_installation(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+    server_dir: &Path,
+    waited_for_active_flight: bool,
+    profile_nonce: &str,
+    progress_key: Option<&Path>,
+) -> Result<YoutubePoProviderInstallStatus> {
+    let _guard = acquire_youtube_po_provider_install_interprocess_lock(
+        paths, YOUTUBE_PO_PROVIDER_INSTALL_LOCK_TIMEOUT_MS,
+    )?;
+    store.query("DEFINE TABLE IF NOT EXISTS trial_provider_install_lineage SCHEMALESS;", serde_json::json!({}))
+        .map_err(EngineError::InstallFailed)?;
+    let current = load_trial_provider_identity(store, profile_nonce)?;
+    // An isolated copy keeps one lineage for its lifetime. An installed profile outlives managed
+    // runtime generations: an update or reinstall publishes the executable-pinned bytes into a
+    // new generation directory, so a lineage that no longer authenticates is replaced, but only
+    // after both complete trees authenticate against the pins compiled into this executable.
+    let installed = trial_provider_profile_is_installed(paths);
+    let mut stale_lineage: Option<EngineError> = None;
+    if let Some(identity) = current.as_ref() {
+        match require_provider_identity_pins(identity) {
+            Ok(()) => {
+                if waited_for_active_flight && trial_provider_attestation_matches(paths, identity)? {
+                    return Ok(youtube_po_provider_install_status_fresh(paths));
+                }
+            }
+            Err(error) if installed => stale_lineage = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    clear_provider_node_modules_process_attestation(server_dir);
+    let committed = match current {
+        Some(identity) if stale_lineage.is_none() => {
+            match authenticate_committed_provider_trees(paths, &identity, progress_key) {
+                Ok(()) => Some(identity),
+                Err(error) if installed => {
+                    stale_lineage = Some(error);
+                    None
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        _ => None,
+    };
+    let identity = if let Some(identity) = committed {
+        identity
+    } else {
+        let rebinding = stale_lineage.is_some();
+        let mut verified = authenticate_embedded_complete_provider_payload_with_progress(paths, progress_key)
+            .map_err(|error| match stale_lineage.take() {
+                Some(previous) => EngineError::InstallFailed(format!(
+                    "{previous}; authenticated managed-runtime identity rebind failed: {error}"
+                )),
+                None => error,
+            })?;
+        verified.lineage_attempt_id = uuid::Uuid::new_v4().to_string();
+        verified.commit_nonce = random_provider_authority_nonce();
+        store.query(
+            if rebinding { TRIAL_PROVIDER_LINEAGE_REBIND } else { TRIAL_PROVIDER_LINEAGE_CREATE },
+            serde_json::json!({"profile_nonce": profile_nonce, "identity": &verified, "now": now_ms()}),
+        ).map_err(EngineError::InstallFailed)?;
+        if load_trial_provider_identity(store, profile_nonce)?.as_ref() != Some(&verified) {
+            return Err(EngineError::InstallFailed(
+                "SurrealDB did not retain the exact verified provider lineage".into(),
+            ));
+        }
+        write_current_provider_tree_identity_receipt(paths, &verified);
+        verified
+    };
+    attest_provider_node_modules_tree_with_lineage(
+        server_dir,
+        &pinned_dependency_manifest::manifest().youtube_po_provider.node_modules_tree_sha256_hex,
+        Some(identity.commit_nonce),
+    )?;
+    Ok(youtube_po_provider_install_status_fresh(paths))
+}
+
+fn trial_provider_attestation_matches(paths: &AppPaths, identity: &ProviderInstalledIdentity) -> Result<bool> {
+    let attested = provider_node_modules_process_attestation(&paths.youtube_po_provider_server_dir())
+        .is_some_and(|attestation| attestation.trial_commit_nonce.as_deref() == Some(identity.commit_nonce.as_str()));
+    Ok(attested && provider_directory_identity(&paths.node_runtime_dir())? == identity.node_directory_identity
+        && provider_directory_identity(&paths.youtube_po_provider_dir())? == identity.provider_directory_identity)
+}
+
+pub(crate) fn verify_trial_youtube_po_provider(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<()> {
+    let (_guard, _) = lock_provider_lifecycle(
+        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
+    )?;
+    let server_dir = paths.youtube_po_provider_server_dir();
+    let result = (|| {
+        validate_trial_provider_profile(paths)?;
+        let identity = load_trial_provider_identity(store, store.profile_nonce())?.ok_or_else(|| {
+            EngineError::InstallFailed("YouTube trial provider has no committed installation lineage".into())
+        })?;
+        require_provider_identity_pins(&identity)?;
+        if !trial_provider_attestation_matches(paths, &identity)? {
+            return Err(EngineError::InstallFailed(
+                "YouTube trial provider has no current process attestation for the committed installation".into(),
+            ));
+        }
+        let status = youtube_po_provider_install_status_fresh(paths);
+        if !status.installed {
+            return Err(EngineError::InstallFailed(status.readiness_error.unwrap_or_else(|| {
+                "The exact pinned YouTube trial provider failed integrity validation".into()
+            })));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        clear_provider_node_modules_process_attestation(&server_dir);
+        let mut slot = youtube_po_provider_slot().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.as_ref().is_some_and(|provider| provider.server_dir == server_dir) {
+            *slot = None;
+        }
+    }
+    result
+}
+
+pub(crate) fn ensure_trial_youtube_po_provider(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<YoutubePoProviderRuntimeStatus> {
+    validate_trial_provider_profile(paths)?;
+    ensure_youtube_po_provider_with(paths, |paths, server_dir, waited| {
+        authenticate_trial_provider_installation(paths, store, server_dir, waited, store.profile_nonce(), None)
+    })
+}
+
+pub fn probe_trial_youtube_po_provider(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<()> {
+    validate_trial_provider_profile(paths)?;
+    begin_provider_verification_progress(paths);
+    let result = ensure_youtube_po_provider_with(paths, |paths, server_dir, waited| {
+        authenticate_trial_provider_installation(
+            paths, store, server_dir, waited, store.profile_nonce(), Some(server_dir),
+        )
+    }).and_then(|status| {
+        if status.installed && status.running && status.healthy {
+            Ok(())
+        } else {
+            Err(EngineError::InstallFailed(status.error
+                .unwrap_or_else(|| "The verified copied PO helper did not become healthy".into())))
+        }
+    });
+    shutdown_youtube_po_provider();
+    finish_provider_verification_progress(paths, result.as_ref().err().map(ToString::to_string));
+    result
+}
+
 pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderRuntimeStatus> {
+    ensure_youtube_po_provider_with(paths, verify_youtube_po_provider_node_modules_single_flight_locked)
+}
+
+fn ensure_youtube_po_provider_with(
+    paths: &AppPaths,
+    verify: impl FnOnce(&AppPaths, &Path, bool) -> Result<YoutubePoProviderInstallStatus>,
+) -> Result<YoutubePoProviderRuntimeStatus> {
+    let requested = std::time::Instant::now();
     paths.ensure_dirs()?;
     let server_dir = paths.youtube_po_provider_server_dir();
-    let lifecycle = youtube_po_provider_lifecycle_lock();
-    let (_lifecycle_guard, waited_for_active_flight) = match lifecycle.try_lock() {
-        Ok(guard) => (guard, false),
-        Err(std::sync::TryLockError::WouldBlock) => (
-            lifecycle
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            true,
-        ),
-        Err(std::sync::TryLockError::Poisoned(error)) => (error.into_inner(), false),
-    };
+    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
+        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
+    )?;
     if provider_node_modules_integrity_verifying().load(std::sync::atomic::Ordering::Acquire) {
         return Err(EngineError::InstallFailed(
             "provider dependency integrity verification is still in progress".to_string(),
@@ -5885,17 +6373,15 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
     // Every execution gate re-authenticates the complete authoritative trees while both
     // lifecycle locks are held. A healthy child cannot authorize later lazy module loads after
     // same-process filesystem tamper. A failed scan also tears down and reaps the owned child.
-    if let Err(error) = verify_youtube_po_provider_node_modules_single_flight_locked(
-        paths,
-        &server_dir,
-        waited_for_active_flight,
-    ) {
-        *youtube_po_provider_slot()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        return Err(error);
-    }
-    let installed = youtube_po_provider_install_status_fresh(paths);
+    let installed = match verify(paths, &server_dir, waited_for_active_flight) {
+        Ok(installed) => installed,
+        Err(error) => {
+            *youtube_po_provider_slot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            return Err(error);
+        }
+    };
     if !installed.installed {
         *youtube_po_provider_slot()
             .lock()
@@ -5917,20 +6403,32 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
     if let Some(managed) = slot.as_mut() {
         if managed.server_dir == server_dir
             && managed.install_identity == identity
-            && managed.child.try_wait()?.is_none()
-            && ping_youtube_po_provider(managed.port).as_deref()
-                == Some(managed.provider_version.as_str())
         {
-            return Ok(YoutubePoProviderRuntimeStatus {
+            let running = managed.child.try_wait()?.is_none();
+            let health_error = if running {
+                managed.health_probe.fresh().err()
+            } else {
+                Some("provider child exited".to_string())
+            };
+            let readiness = provider_child_readiness(running, health_error.is_none(), &mut managed.unhealthy_since, std::time::Instant::now());
+            if readiness == ProviderChildReadiness::Hold {
+                // The bytes remain authenticated. A transient localhost timeout is not
+                // permission to kill an otherwise live child and trigger another startup.
+                return Err(EngineError::InstallFailed(format!(
+                    "authenticated localhost PO provider child pid {} is not ready; child retained during its 60-second recovery window: {}",
+                    managed.child.id(), health_error.unwrap_or_default(),
+                )));
+            }
+            if readiness == ProviderChildReadiness::Ready { return Ok(YoutubePoProviderRuntimeStatus {
                 installed: true,
                 running: true,
                 healthy: true,
-                provider_version: managed.provider_version.clone(),
-                port: Some(managed.port),
+                provider_version: managed.health_probe.expected_version.clone(),
+                port: Some(managed.health_probe.port),
                 process_id: Some(managed.child.id()),
                 startup_ms: Some(managed.startup_ms),
                 error: None,
-            });
+            }); }
         }
         *slot = None;
     }
@@ -5949,11 +6447,14 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
         .create(true)
         .append(true)
         .open(log_dir.join("stderr.log"))?;
+    let entrypoint = paths.youtube_po_provider_entrypoint();
+    // Node's Windows module loader rejects verbatim drive prefixes during realpath.
+    // Keep canonical paths for verification and use equivalent paths only for launch.
     let mut child = crate::cmd::command(paths.node_exe())
-        .arg(paths.youtube_po_provider_entrypoint())
+        .arg(dunce::simplified(&entrypoint))
         .arg("--port")
         .arg(port.to_string())
-        .current_dir(paths.youtube_po_provider_server_dir())
+        .current_dir(dunce::simplified(&server_dir))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(stdout))
         .stderr(std::process::Stdio::from(stderr))
@@ -5970,8 +6471,10 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
             return Err(error);
         }
     };
+    let preparation_ms = requested.elapsed().as_millis();
     let started = std::time::Instant::now();
     let deadline = started + std::time::Duration::from_secs(60);
+    let mut health_probe = YoutubePoProviderHealthProbe::new(port, installed.provider_version.clone());
     loop {
         if let Some(exit) = child.try_wait()? {
             return Err(EngineError::InstallFailed(format!(
@@ -5979,15 +6482,17 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
                 exit.code()
             )));
         }
-        if ping_youtube_po_provider(port).as_deref() == Some(installed.provider_version.as_str()) {
-            break;
-        }
+        let health_error = match health_probe.fresh() {
+            Ok(()) => break,
+            Err(error) => error,
+        };
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(EngineError::InstallFailed(
-                "localhost PO provider did not become healthy within 60 seconds".to_string(),
-            ));
+            return Err(EngineError::InstallFailed(format!(
+                "localhost PO provider child pid {} on port {port} did not become healthy during its 60-second readiness phase (preparation_ms={preparation_ms}, total_ms={}): {health_error}",
+                child.id(), requested.elapsed().as_millis(),
+            )));
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
@@ -6008,40 +6513,63 @@ pub fn ensure_youtube_po_provider(paths: &AppPaths) -> Result<YoutubePoProviderR
     *slot = Some(ManagedYoutubePoProvider {
         child,
         server_dir,
-        port,
-        provider_version: installed.provider_version,
         install_identity: identity,
         startup_ms,
+        health_probe,
+        unhealthy_since: None,
         #[cfg(windows)]
         job_handle,
     });
     Ok(status)
 }
 
+enum YoutubePoProviderStartState {
+    Idle { retry_after: Option<std::time::Instant> },
+    InFlight,
+}
+
+impl YoutubePoProviderStartState {
+    fn begin(&mut self, now: std::time::Instant) -> bool {
+        match *self {
+            Self::InFlight => false,
+            Self::Idle { retry_after: Some(deadline) } if now < deadline => false,
+            Self::Idle { .. } => {
+                *self = Self::InFlight;
+                true
+            }
+        }
+    }
+}
+
+struct YoutubePoProviderStartRequest(&'static Mutex<YoutubePoProviderStartState>);
+
+impl Drop for YoutubePoProviderStartRequest {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            YoutubePoProviderStartState::Idle {
+                retry_after: Some(std::time::Instant::now() + YOUTUBE_PO_PROVIDER_START_RETRY_DELAY),
+            };
+    }
+}
+
 pub fn request_youtube_po_provider_start(paths: &AppPaths) -> bool {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static START_REQUESTED: AtomicBool = AtomicBool::new(false);
-    if youtube_po_provider_runtime_status(paths).healthy {
+    static START_STATE: Mutex<YoutubePoProviderStartState> =
+        Mutex::new(YoutubePoProviderStartState::Idle { retry_after: None });
+    if !START_STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .begin(std::time::Instant::now()) {
         return false;
     }
-    if START_REQUESTED
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return false;
-    }
+    let request = YoutubePoProviderStartRequest(&START_STATE);
     let paths = paths.clone();
     std::thread::Builder::new()
         .name("youtube-po-provider-start".to_string())
         .spawn(move || {
-            let _ = ensure_youtube_po_provider(&paths);
-            START_REQUESTED.store(false, Ordering::Release);
+            let _request = request;
+            if !youtube_po_provider_runtime_status(&paths).healthy {
+                let _ = ensure_youtube_po_provider(&paths);
+            }
         })
-        .map(|_| true)
-        .unwrap_or_else(|_| {
-            START_REQUESTED.store(false, Ordering::Release);
-            false
-        })
+        .is_ok()
 }
 
 pub fn shutdown_youtube_po_provider() {
@@ -14432,6 +14960,139 @@ mod tests {
     }
 
     #[test]
+    fn provider_readiness_transient_health_retains_child_until_deadline_or_exit() {
+        let now = std::time::Instant::now();
+        let mut since = None;
+        assert_eq!(provider_child_readiness(true, false, &mut since, now), ProviderChildReadiness::Hold);
+        assert_eq!(provider_child_readiness(true, false, &mut since, now + std::time::Duration::from_secs(59)), ProviderChildReadiness::Hold);
+        assert_eq!(provider_child_readiness(true, true, &mut since, now + std::time::Duration::from_secs(59)), ProviderChildReadiness::Ready);
+        assert!(since.is_none(), "successful health resets recovery");
+        assert_eq!(provider_child_readiness(true, false, &mut since, now), ProviderChildReadiness::Hold);
+        assert_eq!(provider_child_readiness(true, false, &mut since, now + std::time::Duration::from_secs(60)), ProviderChildReadiness::Replace);
+        assert_eq!(provider_child_readiness(true, false, &mut since, now), ProviderChildReadiness::Hold);
+        assert_eq!(provider_child_readiness(false, false, &mut since, now), ProviderChildReadiness::Replace);
+        assert!(since.is_none(), "actual exit does not retain a failed slot");
+    }
+
+    #[test]
+    fn wp0340_provider_health_coalesces_polling_and_reuses_the_managed_child_socket() {
+        use std::io::{BufRead, BufReader};
+        use std::net::{Ipv4Addr, TcpListener};
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let received = Arc::new(AtomicUsize::new(0));
+        let served = received.clone();
+        let server = std::thread::spawn(move || {
+            for requests in [3, 1] {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+                let mut stream = BufReader::new(stream);
+                for _ in 0..requests {
+                    let mut line = String::new();
+                    stream.read_line(&mut line).unwrap();
+                    assert_eq!(line, "GET /ping HTTP/1.1\r\n");
+                    while line != "\r\n" {
+                        line.clear();
+                        assert!(stream.read_line(&mut line).unwrap() > 0);
+                    }
+                    let request_number = served.fetch_add(1, Ordering::Relaxed) + 1;
+                    let body = if request_number == 2 {
+                        r#"{"version":"wrong"}"#
+                    } else {
+                        r#"{"version":"1.3.1"}"#
+                    };
+                    write!(
+                        stream.get_mut(),
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
+                        body.len(),
+                    ).unwrap();
+                }
+            }
+        });
+
+        let mut health = YoutubePoProviderHealthProbe::new(port, "1.3.1".into());
+        for _ in 0..128 {
+            assert!(health.passive());
+        }
+        assert_eq!(received.load(Ordering::Relaxed), 1);
+        assert!(health.fresh().unwrap_err().contains("provider version mismatch"));
+        for _ in 0..128 {
+            assert!(!health.passive());
+        }
+        assert_eq!(received.load(Ordering::Relaxed), 2);
+        std::thread::sleep(YOUTUBE_PO_PROVIDER_HEALTH_TTL);
+        assert!(health.passive());
+        assert_eq!(received.load(Ordering::Relaxed), 3);
+        drop(health);
+
+        let mut replacement = YoutubePoProviderHealthProbe::new(port, "1.3.1".into());
+        assert!(replacement.passive());
+        assert_eq!(received.load(Ordering::Relaxed), 4);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn wp0340_provider_background_start_coalesces_in_flight_and_backs_off_after_completion() {
+        static STATE: Mutex<YoutubePoProviderStartState> =
+            Mutex::new(YoutubePoProviderStartState::Idle { retry_after: None });
+        let started = std::time::Instant::now();
+        assert!(STATE.lock().unwrap().begin(started));
+        let request = YoutubePoProviderStartRequest(&STATE);
+        assert!(!STATE.lock().unwrap().begin(started + YOUTUBE_PO_PROVIDER_START_RETRY_DELAY));
+        drop(request);
+
+        let mut state = STATE.lock().unwrap();
+        let YoutubePoProviderStartState::Idle { retry_after: Some(deadline) } = *state else {
+            panic!("completed provider start must publish a retry deadline");
+        };
+        assert!(deadline >= started + YOUTUBE_PO_PROVIDER_START_RETRY_DELAY);
+        assert!(!state.begin(deadline - std::time::Duration::from_millis(1)));
+        assert!(state.begin(deadline));
+    }
+
+    #[test]
+    fn provider_readiness_versions_require_authenticated_payload_and_exact_bytes() {
+        let pin = &pinned_dependency_manifest::manifest().node_windows;
+        let node = Some(pin.node_exe_sha256_hex.as_str());
+        let npm = Some(pin.npm_cmd_sha256_hex.as_str());
+        assert_eq!(provider_versions_for_authenticated_bytes(false, node, npm), (None, None));
+        assert_eq!(provider_versions_for_authenticated_bytes(true, Some("changed"), npm), (None, None));
+        assert_eq!(provider_versions_for_authenticated_bytes(true, node, Some("changed")), (Some(format!("v{}", pin.version)), None));
+        assert_eq!(provider_versions_for_authenticated_bytes(true, node, npm), (Some(format!("v{}", pin.version)), Some(pin.npm_version.clone())));
+    }
+
+    #[test]
+    fn provider_readiness_identity_does_not_launch_version_commands() {
+        let base = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(base.path().to_path_buf());
+        std::fs::create_dir_all(paths.node_runtime_dir()).unwrap();
+        std::fs::write(paths.node_exe(), b"untrusted node executable").unwrap();
+        std::fs::write(paths.node_npm_cmd(), b"untrusted npm wrapper").unwrap();
+        let before = tool_probe_spawn_count();
+        let identity = compute_provider_file_identity(&paths);
+        assert_eq!(tool_probe_spawn_count(), before, "readiness must not execute Node/npm version probes");
+        assert!(identity.node_exe_sha256_hex.is_some());
+        assert!(identity.npm_cmd_sha256_hex.is_some());
+        assert_eq!((identity.node_version, identity.npm_version), (None, None));
+    }
+
+    #[test]
+    fn provider_readiness_lifecycle_wait_is_bounded() {
+        let lifecycle = std::sync::Mutex::new(());
+        let held = lifecycle.lock().unwrap();
+        let error = lock_provider_lifecycle(&lifecycle, std::time::Duration::from_millis(1)).unwrap_err();
+        assert!(error.to_string().contains("lifecycle is busy"));
+        assert!(error.to_string().contains("no new startup attempted"));
+        drop(held);
+        let (_guard, waited) = lock_provider_lifecycle(&lifecycle, std::time::Duration::from_millis(1)).unwrap();
+        assert!(!waited);
+    }
+
+    #[test]
     fn wp0324_provider_file_identity_reuses_unchanged_stamps_and_rehashes_on_change_or_fresh() {
         let _guard = PROVIDER_INTEGRITY_TEST_LOCK
             .lock()
@@ -17308,5 +17969,48 @@ mod tests {
         assert_eq!(kokoro_cache_repo(&managed), generation.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
         assert_ne!(kokoro_cache_repo(&managed), base.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
         assert_eq!(kokoro_cache_repo(&AppPaths::new(base.clone())), base.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
+    }
+}
+
+#[cfg(test)]
+mod wp0341_embedded_instagram_tests {
+    use super::*;
+
+    #[test]
+    fn wp0341_embedded_enumerator_stages_exact_source_without_mutating_old_runtime_and_executes() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().join("state"));
+        let old_script = paths.instagram_profile_enumerator_script();
+        std::fs::create_dir_all(old_script.parent().unwrap()).unwrap();
+        std::fs::write(&old_script,b"legacy runtime script").unwrap();
+        let status = instagram_profile_provider_status(&paths);
+        assert!(status.enumerator_embedded_available);
+        assert!(!status.enumerator_script_staged);
+        assert!(!std::path::Path::new(&status.enumerator_script_path).exists(),"read-only status must not stage source");
+        assert!(!status.installed && !status.enumerator_ready,"embedded source must not bypass pinned runtime readiness");
+        let staged = stage_instagram_profile_enumerator(&paths).unwrap();
+        assert!(staged.starts_with(paths.cache_dir()));
+        assert_ne!(staged,old_script);
+        assert_eq!(std::fs::read(&old_script).unwrap(),b"legacy runtime script");
+        assert_eq!(std::fs::read(&staged).unwrap(),INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT);
+        assert_eq!(stage_instagram_profile_enumerator(&paths).unwrap(),staged);
+        std::fs::write(staged.parent().unwrap().join("instaloader.py"),r#"__version__ = 'isolated-fixture'
+class Instaloader:
+    def __init__(self, **kwargs): self.context = object()
+class Profile:
+    userid = 123
+    username = 'fixture'
+    full_name = 'Fixture'
+    @classmethod
+    def from_username(cls, *args): return cls()
+    def get_posts(self): return iter(())
+"#).unwrap();
+        let output = crate::cmd::command("python").arg(&staged).args(["--profile","fixture","--include-posts"]).env("PYTHONNOUSERSITE","1").owned_output().unwrap();
+        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["source_complete"],true);
+        assert_eq!(result["requested_limit"],serde_json::Value::Null);
+        assert_eq!(result["provider_version"],"isolated-fixture");
+        assert_eq!(std::fs::read(&old_script).unwrap(),b"legacy runtime script");
     }
 }

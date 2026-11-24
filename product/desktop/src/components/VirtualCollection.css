@@ -1,0 +1,12 @@
+.virtual-collection {
+  overflow: auto;
+  min-width: 0;
+  position: relative;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+.virtual-collection-space { position: relative; width: 100%; overflow: clip; }
+.virtual-collection-layer { position: absolute; top: 0; left: 0; width: 100%; }
+.virtual-collection-row { position: absolute; top: 0; left: 0; width: 100%; display: grid; gap: 12px; }
+.virtual-collection-item { min-width: 0; }
+.virtual-collection-loading, .virtual-collection-empty { padding: 12px; color: #526479; }

@@ -43,6 +43,9 @@ pub enum EngineError {
     #[error("job interrupted by app shutdown")]
     JobInterruptedByShutdown,
 
+    #[error("{0}")]
+    RetryableVerifiedMedia(String),
+
     #[error("hash mismatch for {path}: expected {expected}, got {actual}")]
     HashMismatch {
         path: PathBuf,

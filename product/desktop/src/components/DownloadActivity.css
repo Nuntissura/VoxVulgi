@@ -2,8 +2,15 @@
 .download-activity h2,.download-activity h3,.archiver-operator h1,.archiver-operator h2,.archiver-operator h3 {font-family:inherit;text-transform:none;letter-spacing:normal;line-height:1.3}
 .download-activity h2 {font-size:19px;margin:0}
 .activity-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 0;border-bottom:1px solid #a5b1bd}
-.activity-toolbar nav {display:flex;gap:4px;flex-wrap:wrap}
-.activity-toolbar button[aria-pressed=true] {background:#224c70;color:white}
+.activity-toolbar nav {display:flex;gap:0;flex-wrap:wrap;padding:2px}
+.activity-toolbar nav > button {border-radius:0;margin-left:-1px;border-color:var(--control-edge);background:var(--control-face);box-shadow:var(--control-bevel)}
+.activity-toolbar nav > button:first-child {margin-left:0;border-radius:5px 0 0 5px}
+.activity-toolbar nav > button:last-child {border-radius:0 5px 5px 0}
+.activity-toolbar nav > button:hover:not(:disabled) {background:var(--control-hover-face)}
+.activity-toolbar nav > button:active:not(:disabled) {background:var(--control-pressed-face);box-shadow:var(--control-pressed-bevel)}
+.activity-toolbar nav > button[aria-pressed=true] {background:var(--aqua-face);border-color:var(--aqua-edge);color:#fff;text-shadow:0 -1px 0 #205c94}
+.activity-toolbar nav > button[aria-pressed=true]:hover:not(:disabled) {background:var(--aqua-hover-face)}
+.activity-toolbar nav > button[aria-pressed=true]:active:not(:disabled) {background:var(--aqua-pressed-face)}
 .activity-toolbar button,.activity-actions button,.activity-pagination button {font-family:Arial,sans-serif;font-size:14px;line-height:20px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center}
 .activity-row {display:grid;grid-template-columns:minmax(180px,2fr) minmax(160px,1fr) auto;gap:12px;padding:12px 0;border-bottom:1px solid #bcc5cd}
 .activity-description,.activity-progress {display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}

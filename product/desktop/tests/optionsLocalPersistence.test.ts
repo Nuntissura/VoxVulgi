@@ -1,199 +1,86 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-
-import {
-  loadOptionsLocalPreferenceBaselines,
-  persistOptionsLocalPreference,
-  resetOptionsLocalPreference,
-  verifyOptionsLocalPreferencePersistence,
-} from "../src/lib/optionsLocalPersistence";
-import { verifiedLocalStorageSet } from "../src/lib/persist";
-import {
-  getDesktopFontScaleBaseline,
-  resetStoredDesktopFontScalePct,
-  setStoredDesktopFontScalePct,
-} from "../src/lib/fontScale";
-import {
-  OPTIONS_SETTINGS_REGISTRY,
-  projectOptionsSettingRuntime,
-} from "../src/lib/optionsSettingsRegistry";
-
-type StorageMode = "normal" | "quota" | "security" | "discard";
-
-function installStorage(initial: Record<string, string> = {}, mode: StorageMode = "normal") {
-  const values = new Map(Object.entries(initial));
-  const localStorage = {
-    getItem(key: string) {
-      if (mode === "security") throw new DOMException("blocked", "SecurityError");
-      return values.get(key) ?? null;
+import { createUiPreferenceRollbackChain } from "../src/lib/uiPreferences";
+import { createOptionsLocalPersistence } from "../src/lib/optionsLocalPersistence";
+const key = "voxvulgi.v1.library.cleanup_run_id";
+function fixture(initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial)); let revision = 0, denied = false;
+  let beforeWrite: (() => void) | null = null;
+  const calls: Array<{ key: string; value: string | null; expected?: { value: string | null; revision?: number } }> = [];
+  const api = createOptionsLocalPersistence({
+    baseline: (key) => ({ key, value: values.get(key) ?? null, available: !denied, error: denied ? "unavailable" : null }),
+    refresh: async () => {},
+    write: async (key, value, expected) => {
+      beforeWrite?.(); beforeWrite = null; calls.push({ key, value, expected });
+      if (denied) throw new Error("native atomic write unavailable");
+      if (expected && ((values.get(key) ?? null) !== expected.value || (expected.revision !== undefined && expected.revision !== revision))) throw new Error("CAS conflict");
+      if (value === null) values.delete(key); else values.set(key, value);
+      return { key, value, persisted: true as const, revision: ++revision };
     },
-    setItem(key: string, value: string) {
-      if (mode === "quota") throw new DOMException("full", "QuotaExceededError");
-      if (mode === "security") throw new DOMException("blocked", "SecurityError");
-      if (mode !== "discard") values.set(key, value);
-    },
-    removeItem(key: string) {
-      if (mode === "security") throw new DOMException("blocked", "SecurityError");
-      values.delete(key);
-    },
-  };
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: { localStorage },
   });
-  return values;
+  return { api, values, calls, external: (key: string, value: string) => { values.set(key, value); revision++; }, deny: () => { denied = true; }, race: (action: () => void) => { beforeWrite = action; } };
 }
-
-test("verified local persistence throws for quota, security, and discarded writes", () => {
-  installStorage({}, "quota");
-  assert.throws(() => verifiedLocalStorageSet("setting", "draft"), /QuotaExceededError|full/);
-
-  installStorage({}, "security");
-  assert.throws(() => verifiedLocalStorageSet("setting", "draft"), /SecurityError|blocked/);
-
-  installStorage({}, "discard");
-  assert.throws(
-    () => verifiedLocalStorageSet("setting", "draft"),
-    /was not retained by browser storage/,
-  );
+test("Options baseline distinguishes unavailable, empty and missing default", () => {
+  const f = fixture({ [key]: "" }); assert.equal(f.api.loadOptionsLocalPreferenceBaselines()[key].value, "");
+  assert.equal(f.api.loadOptionsLocalPreferenceBaselines()["voxvulgi.v1.library.legacy_archive_max_depth"].value, "4"); f.deny(); assert.equal(f.api.loadOptionsLocalPreferenceBaselines()[key].available, false);
+});
+test("cleanup restart identity reports success only after async durable write completes", async () => {
+  let finish!: () => void; const done = new Promise<void>((resolve) => { finish = resolve; }); let durable = false;
+  const api = createOptionsLocalPersistence({ baseline: (key) => ({ key, value: null, available: true, error: null }), refresh: async () => {}, write: async (key, value) => { await done; durable = true; return { key, value, persisted: true, revision: 1 }; } });
+  let published = false; const flight = api.persistOptionsLocalPreference(key, "run-42").then((receipt) => { assert.equal(durable, true); published = true; return receipt; });
+  await Promise.resolve(); assert.equal(published, false); finish(); assert.equal((await flight).value, "run-42");
+});
+test("failed native preference write retains confirmed value and returns no success receipt", async () => {
+  const f = fixture({ [key]: "old" }); f.deny(); await assert.rejects(f.api.persistOptionsLocalPreference(key, "new")); assert.equal(f.values.get(key), "old");
+});
+test("reset CAS cannot overwrite a concurrent third value and makes no restoring write", async () => {
+  const f = fixture({ [key]: "old" }); f.race(() => f.values.set(key, "another-window")); await assert.rejects(f.api.resetOptionsLocalPreference(key, ""), /retained/); assert.equal(f.values.get(key), "another-window"); assert.equal(f.calls.length, 1); assert.deepEqual(f.calls[0].expected, { value: "old" });
+});
+test("reset and rollback preserve exact absent versus empty values", async () => {
+  const f = fixture(); const receipt = await f.api.resetOptionsLocalPreference(key, ""); assert.equal(receipt.previousValue, null); assert.equal(f.values.has(key), true);
+  await f.api.restoreOptionsLocalPreference(key, null, "", receipt.revision); assert.equal(f.values.has(key), false);
+  const g = fixture({ [key]: "" }); const reset = await g.api.resetOptionsLocalPreference(key, "reset"); await g.api.restoreOptionsLocalPreference(key, "", "reset", reset.revision); assert.equal(g.values.has(key), true); assert.equal(g.values.get(key), "");
+});
+test("rollback CAS and probe cleanup preserve a newer concurrent winner", async () => {
+  const f = fixture({ [key]: "reset" }); f.race(() => f.values.set(key, "newer")); await assert.rejects(f.api.restoreOptionsLocalPreference(key, "old", "reset", 0), /CAS/); assert.equal(f.values.get(key), "newer");
+  const g = fixture(); await g.api.verifyOptionsLocalPreferencePersistence(); assert.equal(g.calls.length, 2); assert.deepEqual(g.calls[0].expected, { value: null }); assert.deepEqual(g.calls[1].expected, { value: g.calls[0].value, revision: 1 }); assert.equal(g.values.size, 0);
 });
 
-test("saved Options baseline is independently reloaded after a frontend restart", () => {
-  const values = installStorage();
-  const key = "voxvulgi.v1.library.legacy_archive_root" as const;
-  const before = loadOptionsLocalPreferenceBaselines();
-  assert.equal(before[key].value, "");
-  assert.equal(before[key].available, true);
-
-  const receipt = persistOptionsLocalPreference(key, "D:\\archive");
-  assert.deepEqual(receipt, { value: "D:\\archive", available: true, error: null });
-  assert.equal(values.get(key), "D:\\archive");
-
-  // A new load models a new WebView/frontend process: it does not reuse the prior draft object.
-  installStorage(Object.fromEntries(values));
-  const afterRestart = loadOptionsLocalPreferenceBaselines();
-  assert.equal(afterRestart[key].value, "D:\\archive");
-  assert.equal(afterRestart[key].available, true);
+test("same-target concurrent rewrite invalidates rollback by revision even when bytes match", async () => {
+  const f = fixture({ [key]: "old" }); const own = await f.api.resetOptionsLocalPreference(key, "reset");
+  f.external(key, "reset"); await assert.rejects(f.api.restoreOptionsLocalPreference(key, own.previousValue, own.value, own.revision), /CAS/); assert.equal(f.values.get(key), "reset");
+});
+test("rollback restores actual successful reset previous value instead of an earlier preflight snapshot", async () => {
+  const f = fixture({ [key]: "preflight-old" }); const preflight = f.values.get(key); f.external(key, "actual-before-reset");
+  const own = await f.api.resetOptionsLocalPreference(key, "reset"); assert.equal(own.previousValue, "actual-before-reset");
+  await f.api.restoreOptionsLocalPreference(key, own.previousValue, own.value, own.revision); assert.equal(f.values.get(key), "actual-before-reset"); assert.notEqual(f.values.get(key), preflight);
+});
+test("rejected request observing desired target never invents an owned reset acknowledgment", async () => {
+  let value = "old", writes = 0;
+  const api = createOptionsLocalPersistence({ baseline: (key) => ({ key, value, available: true, error: null }), refresh: async () => {}, write: async () => { writes++; value = "target"; throw new Error("transport rejected without receipt"); } });
+  await assert.rejects(api.resetOptionsLocalPreference(key, "target"), /no owned durable acknowledgment/); assert.equal(value, "target"); assert.equal(writes, 1);
 });
 
-test("cleanup run localStorage projection requires an exact persisted readback", () => {
-  const key = "voxvulgi.v1.library.cleanup_run_id" as const;
-  installStorage({}, "discard");
-  assert.throws(
-    () => persistOptionsLocalPreference(key, "cleanup-run-42"),
-    /was not retained by browser storage/,
-  );
-
-  installStorage({}, "quota");
-  assert.throws(
-    () => persistOptionsLocalPreference(key, "cleanup-run-42"),
-    /QuotaExceededError|full/,
-  );
-
-  const values = installStorage();
-  persistOptionsLocalPreference(key, "cleanup-run-42");
-  installStorage(Object.fromEntries(values));
-  assert.equal(loadOptionsLocalPreferenceBaselines()[key].value, "cleanup-run-42");
+test("two owned native resets reverse rollback both keys after a third adapter fails", async () => {
+  const other = "voxvulgi.v1.library.legacy_archive_root", f = fixture({ [key]: "old-a", [other]: "old-b" }), chain = createUiPreferenceRollbackChain();
+  const a = await f.api.resetOptionsLocalPreference(key, "reset-a"); chain.record(a.revision);
+  const b = await f.api.resetOptionsLocalPreference(other, "reset-b"); chain.record(b.revision);
+  await assert.rejects(Promise.reject(new Error("third adapter failed")));
+  const rb = await f.api.restoreOptionsLocalPreference(other, b.previousValue, b.value, chain.expectedRevision()); chain.advanced(rb.revision);
+  const ra = await f.api.restoreOptionsLocalPreference(key, a.previousValue, a.value, chain.expectedRevision()); chain.advanced(ra.revision);
+  assert.equal(f.values.get(key), "old-a"); assert.equal(f.values.get(other), "old-b");
 });
-
-test("localStorage capability probe reports denial and restores its probe key", () => {
-  installStorage({}, "security");
-  assert.throws(
-    () => verifyOptionsLocalPreferencePersistence(),
-    /Browser storage is unavailable|SecurityError|blocked/,
-  );
-
-  const probeKey = "voxvulgi.v1.options.persistence_probe";
-  const values = installStorage({ [probeKey]: "operator-value" });
-  verifyOptionsLocalPreferencePersistence();
-  assert.equal(values.get(probeKey), "operator-value");
+test("foreign same-value revision between own resets invalidates the entire rollback chain", async () => {
+  const other = "voxvulgi.v1.library.legacy_archive_root", f = fixture({ [key]: "old-a", [other]: "old-b" }), chain = createUiPreferenceRollbackChain();
+  const a = await f.api.resetOptionsLocalPreference(key, "reset-a"); chain.record(a.revision); f.external(key, "reset-a");
+  const b = await f.api.resetOptionsLocalPreference(other, "reset-b"); chain.record(b.revision);
+  assert.throws(() => chain.expectedRevision(), /contiguous owned/); assert.equal(f.calls.length, 2); assert.equal(f.values.get(key), "reset-a");
 });
-
-test("inaccessible storage produces an unavailable baseline instead of a clean default", () => {
-  installStorage({}, "security");
-  const baselines = loadOptionsLocalPreferenceBaselines();
-  for (const baseline of Object.values(baselines)) {
-    assert.equal(baseline.available, false);
-    assert.match(baseline.error ?? "", /SecurityError|blocked/);
-  }
-});
-
-test("unavailable hydration never persists fallback defaults", () => {
-  let writes = 0;
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem() { throw new DOMException("blocked", "SecurityError"); },
-        setItem() { writes += 1; },
-        removeItem() { writes += 1; },
-      },
-    },
-  });
-  const baselines = loadOptionsLocalPreferenceBaselines();
-  assert.equal(writes, 0);
-  assert.ok(Object.values(baselines).every(({ available }) => !available));
-});
-
-test("font scale reset cannot report success when persistence fails", () => {
-  installStorage({}, "normal");
-  assert.equal(setStoredDesktopFontScalePct(120), 120);
-  assert.deepEqual(getDesktopFontScaleBaseline(), { value: 120, available: true, error: null });
-
-  installStorage({}, "quota");
-  assert.throws(() => resetStoredDesktopFontScalePct(), /QuotaExceededError|full/);
-});
-
-test("local preference reset restores prior bytes when readback detects a partial write", () => {
-  const key = "voxvulgi.v1.library.cleanup_root" as const;
-  const values = new Map<string, string>([[key, "D:\\original"]]);
-  let writes = 0;
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem(storageKey: string) {
-          return values.get(storageKey) ?? null;
-        },
-        setItem(storageKey: string, value: string) {
-          writes += 1;
-          values.set(storageKey, writes === 1 ? `${value}-corrupt` : value);
-        },
-        removeItem(storageKey: string) {
-          values.delete(storageKey);
-        },
-      },
-    },
-  });
-
-  assert.throws(
-    () => resetOptionsLocalPreference(key, ""),
-    /previous value was restored/,
-  );
-  assert.equal(values.get(key), "D:\\original");
-  assert.equal(writes, 2, "one failed reset write plus one verified rollback");
-});
-
-test("local preference reset reports applied only after exact readback", () => {
-  const key = "voxvulgi.v1.library.cleanup_root" as const;
-  const values = installStorage({ [key]: "D:\\old" });
-  const receipt = resetOptionsLocalPreference(key, "");
-  assert.deepEqual(receipt, {
-    key,
-    previousValue: "D:\\old",
-    value: "",
-    outcome: "applied",
-  });
-  assert.equal(values.get(key), "");
-});
-
-test("registry restart projections stay immediate because no current adapter requires restart", () => {
-  for (const descriptor of OPTIONS_SETTINGS_REGISTRY) {
-    assert.equal(descriptor.restartRequirement, "none", descriptor.id);
-    const projection = projectOptionsSettingRuntime(descriptor, {
-      draftValue: "changed",
-      savedBaseline: "saved",
-    });
-    assert.equal(projection.restartPending, false, descriptor.id);
-  }
+test("foreign revision between reverse rollbacks refuses remaining restore without rebasing", async () => {
+  const other = "voxvulgi.v1.library.legacy_archive_root", f = fixture({ [key]: "old-a", [other]: "old-b" }), chain = createUiPreferenceRollbackChain();
+  const a = await f.api.resetOptionsLocalPreference(key, "reset-a"); chain.record(a.revision);
+  const b = await f.api.resetOptionsLocalPreference(other, "reset-b"); chain.record(b.revision);
+  const rb = await f.api.restoreOptionsLocalPreference(other, b.previousValue, b.value, chain.expectedRevision()); chain.advanced(rb.revision);
+  f.external(key, "reset-a"); await assert.rejects(f.api.restoreOptionsLocalPreference(key, a.previousValue, a.value, chain.expectedRevision()), /CAS/);
+  assert.equal(f.values.get(key), "reset-a"); assert.equal(f.values.get(other), "old-b");
 });

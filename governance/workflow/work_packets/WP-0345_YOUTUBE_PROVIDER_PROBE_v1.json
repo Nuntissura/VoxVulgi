@@ -1,0 +1,11 @@
+{
+  "file_id": "WP-0345-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-11",
+  "id": "WP-0345",
+  "status": "DONE",
+  "version": 1,
+  "title": "Bound YouTube provider health probes",
+  "refinement": "WP-0345_YOUTUBE_PROVIDER_PROBE_v1_REFINEMENT.json",
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0345/summary.md"
+}

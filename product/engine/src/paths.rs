@@ -20,6 +20,7 @@ pub enum BoundedPathKind {
 enum BoundedPathProbeOperation {
     Kind(mpsc::SyncSender<BoundedPathKind>),
     FreeSpace(mpsc::SyncSender<Option<u64>>),
+    EnsureDirectory(mpsc::SyncSender<std::io::Result<()>>),
 }
 
 struct BoundedPathProbeRequest {
@@ -61,6 +62,9 @@ fn bounded_path_probe_pool() -> &'static mpsc::SyncSender<BoundedPathProbeReques
                             std::thread::sleep(delay);
                         }
                         match request.operation {
+                            BoundedPathProbeOperation::EnsureDirectory(reply) => {
+                                let _ = reply.try_send(std::fs::create_dir_all(&request.path));
+                            }
                             BoundedPathProbeOperation::Kind(reply) => {
                                 let kind = match std::fs::metadata(&request.path) {
                                     Ok(metadata) if metadata.is_dir() => BoundedPathKind::Directory,
@@ -112,6 +116,24 @@ pub fn probe_path_bounded(path: &Path, timeout: Duration) -> BoundedPathKind {
         #[cfg(test)]
         None,
     )
+}
+
+/// Directory creation shares the fixed probe pool so an unavailable share cannot block a
+/// download worker indefinitely or spawn an unbounded number of detached filesystem calls.
+pub fn ensure_directory_bounded(path: &Path, timeout: Duration) -> std::io::Result<()> {
+    let (reply, receiver) = mpsc::sync_channel(1);
+    let request = BoundedPathProbeRequest {
+        path: path.to_path_buf(),
+        operation: BoundedPathProbeOperation::EnsureDirectory(reply),
+        #[cfg(test)]
+        artificial_delay: None,
+    };
+    bounded_path_probe_pool().try_send(request).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "destination probe capacity unavailable")
+    })?;
+    receiver.recv_timeout(timeout).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "destination directory did not respond")
+    })?
 }
 
 /// Quota-aware bytes available to this caller; errors and unsupported platforms are unknown.
@@ -779,12 +801,22 @@ impl AppPaths {
     }
 
     pub fn default_download_dir(&self) -> PathBuf {
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(parent) = exe_path.parent() {
-                return parent.join("downloads");
+        self.host_download_dir()
+    }
+
+    pub fn host_download_dir(&self) -> PathBuf {
+        if let Ok(path) = std::fs::read_to_string(
+            &self.config_dir().join("host_download_dir.txt"),
+        ) {
+            let path = PathBuf::from(path.trim());
+            if path.is_absolute() {
+                return path;
             }
         }
-        self.library_dir().join("downloads")
+        dirs::download_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+            .map(|root| root.join("VoxVulgi"))
+            .unwrap_or_else(|| self.library_dir().join("downloads"))
     }
 
     pub fn download_dir_override(&self) -> std::io::Result<Option<PathBuf>> {
@@ -832,18 +864,10 @@ impl AppPaths {
         self.base_dir.join("local_fallback_downloads")
     }
 
-    /// The download destination to use right now: the configured dir if its root is
-    /// reachable within a short bounded probe, otherwise the local fallback. The bool is
-    /// `true` when the fallback was used (so callers can record it for later resync).
-    /// Additive and non-destructive: never moves or deletes existing files.
+    /// Preserve the configured destination during outages. The compatibility flag remains
+    /// false; only unconfigured installations select the normal host download directory.
     pub fn effective_download_dir_with_fallback(&self) -> std::io::Result<(PathBuf, bool)> {
-        let configured = self.effective_download_dir()?;
-        if download_root_reachable(&configured, std::time::Duration::from_secs(3)) {
-            return Ok((configured, false));
-        }
-        let fallback = self.local_fallback_download_dir();
-        std::fs::create_dir_all(&fallback)?;
-        Ok((fallback, true))
+        Ok((self.effective_download_dir()?, false))
     }
 
     pub fn models_dir(&self) -> PathBuf {
@@ -1316,25 +1340,22 @@ pub fn activate_managed_runtime(
 /// Bounded reachability probe for a download/library root. Returns false if neither the
 /// path nor its nearest existing ancestor can be stat-ed within `timeout`. A dropped NAS
 /// share (UNC path) can block `metadata()` for the full OS SMB timeout, so the probe runs
-/// on a worker thread and the caller gives up after `timeout` — converting a multi-second
-/// hang into a quick "use local fallback" decision. (WP-0252 Item 2d.)
+/// on the shared fixed worker pool with one deadline for the entire ancestor walk.
 pub fn download_root_reachable(dir: &Path, timeout: std::time::Duration) -> bool {
-    let probe = dir.to_path_buf();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut current = probe.as_path();
-        let reachable = loop {
-            if std::fs::metadata(current).is_ok() {
-                break true;
-            }
-            match current.parent() {
+    let deadline = std::time::Instant::now() + timeout;
+    let mut current = dir;
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() { return false; }
+        match probe_path_bounded(current, remaining) {
+            BoundedPathKind::Directory => return true,
+            BoundedPathKind::Unreachable | BoundedPathKind::File => return false,
+            BoundedPathKind::Missing => match current.parent() {
                 Some(parent) if parent != current => current = parent,
-                _ => break false,
-            }
-        };
-        let _ = tx.send(reachable);
-    });
-    matches!(rx.recv_timeout(timeout), Ok(true))
+                _ => return false,
+            },
+        }
+    }
 }
 
 // WP-0255/WP-0306: bounded `is_dir`. A dropped NAS/UNC share makes a plain `Path::is_dir()`

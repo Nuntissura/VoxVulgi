@@ -1,0 +1,224 @@
+{
+  "file_id": "WP-0341-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-26",
+  "id": "WP-0341",
+  "version": 1,
+  "title": "Download workflows, complete search, responsiveness and modularity",
+  "status": "DONE",
+  "layout_followup": {
+    "id": "VV0341-018",
+    "date": "2026-10-26",
+    "request": "Remove the empty top navigation gap by expanding/contracting buttons as one bar; redesign the marked subscription list/details area.",
+    "scope": "Responsive connected metallic primary navigation; thumbnail subscription bars with pinned right Open folder and info icon; per-row expansion with all details/actions and subdued warnings on cream-white speckled high-gloss glass; actual YouTube logo in an unfilled rounded outline; subscription status display directly beneath the module tabs. Preserve provider data, actions, selection and glossy controls.",
+    "acceptance": "Navigation fills its rail. Long titles and narrow widths never push folder/info controls outside the visible viewport or behind scrollbars. Info expands the corresponding row with all existing details/actions and restyled warnings; actual thumbnails use bounded canonical data with truthful missing-image fallback. The actual YouTube mark replaces provider text without red badge fills. A separate glass status display directly below module navigation retains truthful counts and filter actions. Exact quiet packaged visual/semantic proof at wide/narrow and breakpoint widths plus independent review.",
+    "operator_refinement": "2026-10-26: operator superseded the intermediate table design with thumbnail bars, inline cream speckled glass expansion, pinned right actions, YouTube logo outline and status screen under module tabs. Intermediate table build retained as an unaccepted attempt, not delivered. Latest operator steering: permanent screen for every module; split module buttons left/right around its centered dark frame, which bulges downward; keep expand control fixed right; dark empty chrome drags the window.",
+    "research": [
+      "Existing App.css nav flex rules and LibraryPage subscription layout",
+      "Operator annotated screenshot and supplied iTunes reference",
+      "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/flex",
+      "https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Grid_layout/Basic_concepts",
+      "https://v2.tauri.app/learn/window-customization/"
+    ],
+    "approach": "Grow/shrink existing nav buttons; reuse canonical source projections and existing folder/detail handlers in a scoped row accordion. Reserve nonshrinking action width and scrollbar gutter; render active subscription status into an App-owned header slot through React portal. Cream gradients and restrained static speckles reuse existing metallic design tokens without expensive blur. Inspect existing canonical thumbnail ownership before retrieval changes.",
+    "risks_and_controls": [
+      "Narrow window label clipping: check intermediate and narrow viewports, preserve all labels",
+      "Subscription action or status loss: preserve handlers and inspect selected and unselected states",
+      "Invasive runtime proof: use existing isolated snapshot and private WebView profile; leave live app and production records untouched"
+    ],
+    "status": "DONE",
+    "additional_requirements": [
+      {
+        "id": "VV0341-018A",
+        "condition": "Permanent blank glass screen remains across modules; Video subscriptions supply scoped live status without inventing other-module purposes."
+      },
+      {
+        "id": "VV0341-018B",
+        "condition": "Left/right module button groups surround the centered screen; matching dark metallic frame visibly extends downward from the header; all labels remain readable at tested widths."
+      },
+      {
+        "id": "VV0341-018C",
+        "condition": "Status expand/collapse control retains its right-side position; expanded breakdown stays within viewport."
+      },
+      {
+        "id": "VV0341-018D",
+        "condition": "Empty dark header/frame surfaces invoke existing window drag behavior, excluding buttons, links, inputs and glass content."
+      }
+    ],
+    "final_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_thumbnail_header_final/summary.md",
+    "completion": "Exact build04 native/semantic proof and independent review pass with recorded limits; permanent centered bulging frame, split glossy navigation, fixed right Details, thumbnail rows and inline glass details delivered. OS pointer drag not exercised; guard and unchanged native path verified.",
+    "upward_extension": {
+      "id": "VV0341-018E",
+      "request": "Operator annotated the dark space above center glass: extend screen into this space. Preserve centered split module buttons and downward bulge.",
+      "evidence": "Build04 glass starts beneath top branding/window row; existing640px chrome begins inside center horizontal bounds.",
+      "approach": "Reserve same center grid column in branding/chrome and module rows; wrap branding and window controls in their own side columns. Existing bounded header observer measures actual rise; extend glass height and frame upward by same amount to preserve lower edge. Startup notice stays with branding, avoiding nav-column displacement.",
+      "research_reuse": "Existing ResizeObserver/useLayoutEffect and Tauri primary sources in header_paint_repair; same host-specific chrome path, no reusable asset or backend change.",
+      "acceptance": "Native wide/narrow collapsed/expanded and blank-module captures show glass reaching branding row, no screen/brand/chrome overlap, full navigation labels, fixed Details and preserved lower bulge.",
+      "status": "DONE",
+      "final_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_raised_screen_final/summary.md",
+      "limitations": "Native640/800/1251/1600 only; narrow wrapping raises header height; physical OS drag untested."
+    }
+  },
+  "board": "../TASK_BOARD.md",
+  "refinement": "WP-0341_DOWNLOAD_WORKFLOWS_v1_REFINEMENT.json",
+  "scope_requirement_ids": [
+    "VV0341-001",
+    "VV0341-002",
+    "VV0341-003",
+    "VV0341-004",
+    "VV0341-005",
+    "VV0341-006",
+    "VV0341-007",
+    "VV0341-008",
+    "VV0341-009",
+    "VV0341-010",
+    "VV0341-011",
+    "VV0341-012",
+    "VV0341-013",
+    "VV0341-014",
+    "VV0341-015",
+    "VV0341-016",
+    "VV0341-017",
+    "VV0341-018",
+    "VV0341-018A",
+    "VV0341-018B",
+    "VV0341-018C",
+    "VV0341-018D",
+    "VV0341-019"
+  ],
+  "acceptance": [
+    {
+      "id": "VV0341-AC01",
+      "condition": "Actual open/reveal file and folder paths leave UI and bridge responsive with bounded admission and meaningful outcomes; exact runtime delay reproduced or remaining external dependency stated."
+    },
+    {
+      "id": "VV0341-AC02",
+      "condition": "Every existing search surface queries complete canonical scope including displayed relevant metadata; every matching result is accessible with truthful counts independent of rendered rows."
+    },
+    {
+      "id": "VV0341-AC03",
+      "condition": "Cross-page selection and confirmed bulk physical deletion preserve metadata and block redownload across subscription refresh, retries, shared memberships and already-queued execution; explicit selected restore remains possible."
+    },
+    {
+      "id": "VV0341-AC04",
+      "condition": "Applicable download modules expose two clear primary Singles/Subscriptions lanes with immediate paste input, actual per-video progress, visible indexing coverage and newest-first subscription transfer ordering."
+    },
+    {
+      "id": "VV0341-AC05",
+      "condition": "New subscriber can add playlist/channel without opening nested panels or searching between filter inputs; compact lists and contextual details preserve existing supported settings and actions with no new cards."
+    },
+    {
+      "id": "VV0341-AC06",
+      "condition": "Unavailable target falls back to stable host Downloads without relying on executable/worktree location; actual destination, reason, canonical source membership and dedup/delete tracking reconcile."
+    },
+    {
+      "id": "VV0341-AC07",
+      "condition": "UI modules/components and smaller Rust crates follow verified responsibility/dependency boundaries and freshly inspected reusable assets; focused checks demonstrate logic preservation and affected performance measurements are explained."
+    },
+    {
+      "id": "VV0341-AC08",
+      "condition": "Exact packaged artifact passes required quiet visual/interaction proof and independent review; protected data, assigned version and release changelog preserved."
+    },
+    {
+      "id": "VV0341-AC09",
+      "condition": "Buttons, sliders and tabs retain metallic/glossy reference-aligned finish with clear selected/pressed/disabled/focus states; compact workflow layout and readability are preserved, verified on exact packaged artifact."
+    }
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/",
+  "blockers": [
+    {
+      "id": "VV0341-B01",
+      "scope": "Reusable implementation/crate selection",
+      "observed": "create-assets before-use STOPPED: incoming catalog update conflicts with unpublished local catalog; all work preserved",
+      "state": "RESOLVED_FOR_ISOLATED_DISCOVERY",
+      "constraint": "Do not reconcile unrelated catalog edits or use stale inventory without authority. Host-specific rendering/integration investigation may continue independently.",
+      "resolution": "Fresh clean worktree bootstrap succeeds; original unpublished changes untouched. Global parity remains explicitly DRIFT."
+    }
+  ],
+  "progress": {
+    "product_changes": [
+      "Primary Singles/Subscriptions lanes in Video, Instagram, TikTok and Image Archive; compact media rows and contextual options",
+      "Canonical whole-store library and Jobs queries, complete match selection and truthful pagination",
+      "Physical media deletion retains identities/memberships and blocks automatic redownload for all direct providers; image acquisitions track shared physical ownership",
+      "Full available YouTube/Instagram/TikTok indexing before dated newest-first publication; stopped/restarted index publication reconciles unpublished claims",
+      "Stable host Downloads fallback records requested/actual destination against the exact attempt",
+      "Bounded async shell dispatch with command timing and truthful in-memory direct HTTP byte telemetry",
+      "Query crate omits inactive joins, hydrates bounded pages and materializes full-text matches once; UI coalesces rapid search input",
+      "Real recurring Image source creation works at default interval and reuses one canonical image on repeat checks",
+      "Metallic silver buttons, glossy blue navigation/lane/activity tabs and recessed metallic sliders match the supplied reference treatment"
+    ],
+    "runtime_proof": {
+      "final_artifact": "0.1.206 EXE e7c860fec7129a5e418ae3f7c9f2b7c95321b9811d33255e49f8e02b459bd22e; core installer91a0a84d0bc43ab49d1f1b9425b60f950f5882d804dae3d040cbd1b58f703c5e; built not installed",
+      "canonical": "162414-media/56568-job isolated snapshot; full-query parity and actual all162414 selection over disjoint200-row pages",
+      "gui": "Actual file/folder dispatch with responsive pending JS audits; real Image creation/default360minutes/recheck oneGET and canonicalmembership; functional engine proof reused for unchanged finalCSS-only delta",
+      "visual": "28 exact final native viewport captures1600x1000/800x600 inspected; Jobs corrected to glossyblue selected; range preset100/110 and uncropped landing proof",
+      "watch": "Final GUI/Image and finalstyle windows each45samples,0notresponding/bridgefail/DBtimeouts/freeze-or-skew; no universal zero-stall claim",
+      "preservation": "Root independent main/WAL/SHM file hashing matches finalruntime manifest; allownedtestapps cleaned; version/changelogretained",
+      "independent_review": "PASS, no unresolvedfindings; exactauthorship andlimits in final_review.json"
+    },
+    "completion": "DONE against AC01–AC09 with concrete limits recorded in the final proof; no live authenticated provider or installer installation claim."
+  },
+  "final_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_complete_lists_final/summary.md",
+  "prior_final_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_final/summary.md",
+  "complete_list_followup": {
+    "id": "VV0341-019",
+    "status": "DONE",
+    "operator_request": "Media or any list should show all instead of50/200 at a time; explain speed/NAS reason.",
+    "scope": "Complete logical lists without manual Previous/Next/Load more gates; bounded viewport rendering and thumbnail demand; retain whole-query search/selection and all existing actions. Inventory covers media/provider galleries, subscription lists/media, Singles queue/history, Image sources, deletion receipts, download activity, Jobs, Options matches and Localization lists.",
+    "verified_cause": "library_query is SQLite metadata-only with200-row UI pages; mounted media thumbnails eagerly invoke ensure_thumbnail_path and can stat NAS files/run ffmpeg. Jobs overview is capped telemetry and must not be used as a complete list.",
+    "research_basis": {
+      "sources": [
+        "https://tanstack.com/virtual/latest/docs/introduction",
+        "https://tanstack.com/table/v8/docs/framework/react/examples/virtualized-infinite-scrolling",
+        "https://github.com/TanStack/virtual/blob/main/docs/api/virtualizer.md"
+      ],
+      "dependency": "@tanstack/react-virtual3.14.22; npm peer metadata supports React19.",
+      "assets": "Fresh create-assets bootstrap e37e61767b4a4a1cce8d8947841ac512b64b2cdd. Cabinet/Peak contract inspected: hierarchy/preview logic, host owns rendering/I/O. No flat React virtual-list adapter; use mature TanStack renderer with existing canonical product query APIs. Parity remains11 unrelated unindexedStudio packages plus Claude asset_sync.py mirror drift; no synchronization claim or asset edit.",
+      "selected": "Full logical count/scroll geometry with bounded viewport metadata pages, DOM and thumbnail demand; stable query-generation fencing and whole-query selection. Small fully loaded sources reuse virtual renderer over complete arrays.",
+      "rejected": [
+        "Removing LIMIT and mounting all162414 media: unbounded hydration/IPC/DOM and eager NAS thumbnail fan-out.",
+        "Only automatic append: does not expose full scroll range and accumulates unbounded rows."
+      ],
+      "risks_controls": [
+        "Filter/sort races: fence old page results and reset viewport/query generation.",
+        "Repeated full search cost: preserve canonical hydration and measure/reuse query snapshot where needed.",
+        "Jobs partial groups: do not infer canonical group counts from visible slice.",
+        "Thumbnail fanout: visibility gating, bounded admission/cache, no per-hidden-row generation."
+      ],
+      "verification": [
+        "Focused affected query/list contracts and stale-request handling",
+        "Exact hidden packaged first/middle/last scrolling across former caps; full search and selection",
+        "Bounded mounted rows/cache/thumbnail requests; narrow layouts and watcher"
+      ]
+    },
+    "native_remediation": {
+      "status": "DONE",
+      "rejected_candidate": "build07",
+      "findings": [
+        "Build07 one-column gallery clipped33554428 physical pixels against48074544 logical pixels. Shared scroll adapter now reaches canonical final item162414; independent component and native08/09 proof PASS.",
+        "Build07 native search took133822ms. Raw-field scans before identity joins reduce read amplification; current native search returned both canonical matches in2115ms. Scoped Rust and independent differential parity pass; timings are observations, not a controlled benchmark.",
+        "Subscription selection toolbar overlap fixed with static toolbar layout; final09 native1651-selected controls and first rows inspected.",
+        "Build08 clipped480px module/window controls and Jobs progress overlapped Timing. Final09 scoped CSS fixes pass all9 native image inspections and independent review."
+      ],
+      "quiet_proof": "Diagnostic viewport minimum480 retains hidden/PID/scale/pixel guards. Four focused Rust cases and exact native480/640/1600 with110% font pass. Final180s watch89 samples:0 responsiveness/bridge/DB failures;0 freeze/skew events."
+    },
+    "final_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_complete_lists_final/summary.md",
+    "completion": "Complete logical lists, canonical search/selection and bounded rendering/thumbnail work pass scoped tests, retained build08 functional proof and exact build09 native layout/watch/independent review. Built0.1.206, not installed; concrete limits retained in proof.",
+    "limitations": [
+      "Native localization fixture has three memberships; beyond1000 coverage is focused backend proof, not native fixture evidence.",
+      "Subscription-source count/end and seededImage250 end were checked; full canonical ID ordering was not compared for those two surfaces.",
+      "Responsive UI does not imply immediate backend completion: jobs_track_runtime_get took4054ms in09; build08 deep search took2115ms.",
+      "Expanded status at480px consumes most vertical space; content remains separately scrollable. This matches the requested fixed expandable screen and is not an overlap failure.",
+      "No installer installation, live download, destructive deletion or unrelated known agentManual/item_outputs_many issue is covered by this verdict.",
+      "Watch results are bounded observations, not a universal latency or freeze guarantee. Search timing is an observed isolated-fixture result, not a controlled NAS benchmark.",
+      "CoreOnly build; no offline payload refresh, installer installation, production download or destructive deletion was performed in this follow-up.",
+      "Generic agentManual command-schema and item_outputs_many contract failures outside this change remain outside the scoped PASS; no whole-suite green claim.",
+      "Asset discovery parity remains DRIFT for unrelated Studio inventory and Claude mirror entries; no shared asset publication or synchronization claimed."
+    ]
+  },
+  "proof_history": [
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_final/summary.md",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_thumbnail_header_final/summary.md",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0341/20261026_raised_screen_final/summary.md"
+  ]
+}

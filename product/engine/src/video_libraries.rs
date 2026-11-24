@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+pub(crate) use crate::path_identity::normalize_library_root;
+
 const ACTIVE_VIDEO_LIBRARY_META_KEY: &str = "active_video_library_id";
-const VIDEO_LIBRARY_BUNDLE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const VIDEO_LIBRARY_BUNDLE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoLibraryRow {
@@ -484,7 +486,7 @@ fn row_to_video_library(
     })
 }
 
-fn normalize_library_name(raw: String) -> Result<String> {
+pub(crate) fn normalize_library_name(raw: String) -> Result<String> {
     let name = raw.trim();
     if name.is_empty() {
         return Err(EngineError::InstallFailed(
@@ -492,25 +494,6 @@ fn normalize_library_name(raw: String) -> Result<String> {
         ));
     }
     Ok(name.chars().take(120).collect())
-}
-
-fn normalize_library_root(raw: String) -> Result<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(EngineError::InstallFailed(
-            "video library root cannot be empty".to_string(),
-        ));
-    }
-    if trimmed.contains('\0') {
-        return Err(EngineError::InstallFailed(
-            "video library root contains invalid characters".to_string(),
-        ));
-    }
-    let mut path = PathBuf::from(trimmed);
-    if !path.is_absolute() {
-        path = std::env::current_dir()?.join(path);
-    }
-    Ok(path.canonicalize().unwrap_or(path))
 }
 
 fn now_ms() -> i64 {

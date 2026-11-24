@@ -1,0 +1,38 @@
+{
+  "id": "WP-0352",
+  "version": 1,
+  "title": "YouTube, Instagram and TikTok workers on the SurrealDB copy",
+  "status": "IN_PROGRESS",
+  "taskboard": "../TASK_BOARD.md",
+  "extends": "WP-0351",
+  "refinement": "WP-0352_SURREALDB_PROVIDERS_v1_REFINEMENT.md",
+  "acceptance": [
+    "Explicitly enroll canonical provider singles and refreshes in the isolated SurrealDB runtime.",
+    "Preserve coverage, dedupe, priority, hold reasons, exact attempt retries and restart.",
+    "Exercise real provider downloads and retries and independently inspect the copy.",
+    "Exclude all live application state and browser sessions.",
+    "Repair the remaining TikTok and Instagram paths on the disposable copy and verify real media, complete refreshes and exact retries.",
+    "Verify terminal Instagram reels coverage, including continuation, and real authenticated TikTok and Instagram downloads, refreshes and exact retries on the copy.",
+    "Retry the existing failed TikTok job on the copy and independently verify the final MKV preserves the selected eng-US subtitle."
+  ],
+  "verified_scope": [
+    "Public YouTube single download and playlist refresh through the protected SurrealDB worker",
+    "Real public TikTok downloads, complete profile refresh, canonical deduplication and explicit retry of the same failed job",
+    "Real public Instagram post and reel downloads, complete posts-and-reels refresh, canonical indexing and explicit retry of the same failed discovery job",
+    "Exact verified HTTP retry across app and SurrealDB restart, terminal 404 after four write conflicts, and all 142 priority grants unchanged",
+    "Public Instagram and TikTok singles and refreshes recovered on the same job IDs after controlled local failures. Instagram refreshed four reels and TikTok refreshed five videos. Public Instagram pagination without a continuation was held and published no partial index.",
+    "The same previously failed TikTok job succeeded on attempt 4. Its published MKV decoded and contained the exact eng-US subtitle with all 11 source cues. All three earlier failures and 142 copied priority grants persisted."
+  ],
+  "remaining_scope": [
+    "Real authenticated provider verification after the operator-selected public-only run and future Chrome plugin reuse",
+    "Instagram anonymous reel continuation when the standard provider lookup fails and the public Reels tab exposes only the first page"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0352/wp0352_providers_1794444866408141900_youtube_windows/summary.md",
+  "build_sha256": "dcae13f5068d822b62dfb1a5ab0032338943634ef7c86ee585f24d7087ca7743",
+  "followup_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0352/provider_followup_1794449322423496500/summary.md",
+  "followup_build_sha256": "4d771f9eb758c752eefbf9be7b0a1bd17e031c153e880d5e1d7072fd8f083280",
+  "reels_followup_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0352/reels_and_retries_1794451140576604100/summary.md",
+  "reels_followup_build_sha256": "316e3716084be8001a57b23c91893a967a65874f8dffefc9a7685b89e2848999",
+  "tiktok_subtitle_proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0352/tiktok_subtitle_retry_1794453027514381900/summary.md",
+  "tiktok_subtitle_build_sha256": "2383907160c7a22f7bb66e2615a313fb8ee78319f2f3d6e122ea471e41f7b34c"
+}

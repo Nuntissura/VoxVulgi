@@ -285,7 +285,7 @@ fn bundled_resource(resource_id: &str) -> Result<&'static [u8]> {
     }
 }
 
-fn verify_file(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<()> {
+pub(crate) fn verify_file(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<()> {
     let meta = std::fs::metadata(path)?;
     let actual_size = meta.len();
     if actual_size != expected_size {

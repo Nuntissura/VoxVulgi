@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { safeLocalStorageGet, safeLocalStorageSet } from "../lib/persist";
+import { UI_PREFERENCES_CHANGED, safeLocalStorageGet, safeLocalStorageSet } from "../lib/persist";
 
 export type LocalizationHelpContent = {
   what: string;
@@ -27,14 +27,12 @@ function useShowAllHelp(): [boolean, (value: boolean) => void] {
     const onLocalChange = (event: Event) => {
       setShowAll(Boolean((event as CustomEvent<boolean>).detail));
     };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === HELP_ALL_KEY) setShowAll(event.newValue === "1");
-    };
+    const onStorage = () => { setShowAll(readShowAllHelp()); };
     window.addEventListener(HELP_ALL_EVENT, onLocalChange);
-    window.addEventListener("storage", onStorage);
+    window.addEventListener(UI_PREFERENCES_CHANGED, onStorage);
     return () => {
       window.removeEventListener(HELP_ALL_EVENT, onLocalChange);
-      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(UI_PREFERENCES_CHANGED, onStorage);
     };
   }, []);
 

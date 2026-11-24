@@ -1,0 +1,17 @@
+{
+  "file_id": "WP-0347-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-11",
+  "wp": "WP-0347",
+  "operator_request": "Reduce queue time for the exact 468 Singles URLs and verify faster, responsive submission in a disposable profile without submitting the batch to production.",
+  "spec_anchors": ["PRODUCT_SPEC.md: VV-0346-UX-001", "TECHNICAL_DESIGN.md: VV-TD-CP-002, VV-TD-CR-001, VV-0321-DESIGN-001 and download preflight"],
+  "research": [
+    "The exact 468-link WP-0346 empty-profile trace recorded 3.592 s for preflight and 276.582 s for queue publication, of 280.432 s end to end. Existing fresh publication commits the association, active claim and job separately.",
+    "https://sqlite.org/wal.html documents commit sync under FULL and concurrent WAL readers.",
+    "https://www.sqlite.org/lang_transaction.html documents one writer and atomic commit or rollback. Reuse the existing AppDatabase writer and the bounded transaction pattern already used for preflight and title stamping."
+  ],
+  "selected": "Publish consecutive fresh, cookie-secret-free YouTube Singles in bounded transactions. Check exact preflight evidence, current identity, target ownership and exclusion under the writer. Keep existing handling for retry, repair, subscription and other targets. Keep FULL durability and the existing admission and checkpoint policy.",
+  "rejected": ["Reduce SQLite durability", "Parallelize per-link writes behind the same writer", "Hold one writer transaction for the entire submission"],
+  "red_team": ["A post-preflight link, claim, terminal job or exclusion must be handled by the existing path", "An aborted transaction must leave no new claim without a job", "Committed results must stay ordered and identify canonical rows", "Release writer admission between groups"],
+  "validation": "Use the same WP-0346 exact URL fixture and fresh Safe Mode profile. Match all 468 results to canonical queued jobs, verify no downloads, record submission and renderer response times, and run focused ownership, retry and exclusion regressions."
+}

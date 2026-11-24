@@ -1,0 +1,67 @@
+{
+  "file_id": "VV-DIAG-TRACE-20261020-ACQUISITION",
+  "file_kind": "diagnostic_acquisition",
+  "updated_at": "2026-10-20T18:51:59.493Z",
+  "status": "analysis_recorded_upstream_owners_partly_unresolved",
+  "capture_receipt": "capture_receipt.json",
+  "instance": "VVFreeze20261020_44217741e665",
+  "recorder_pid": 400724,
+  "app_pid": 431688,
+  "app_still_running": true,
+  "trace_bytes": 6964641792,
+  "reported_dropped_events": 175584701,
+  "observations": {
+    "start_duration_ms": 74012,
+    "capture_loop_ms": 30018,
+    "health_checks": 16,
+    "health_check_errors": 0,
+    "sampling_first_at_ms": 1792520200506,
+    "sampling_last_at_ms": 1792520229626,
+    "distinct_database_receipts": 3639,
+    "slowest_observed_execution_ms": 2898
+  },
+  "limits": [
+    "175584701 dropped events; absence and complete causal chains cannot be inferred",
+    "File-mode trace and repeated sampling receipts add D: observer I/O",
+    "30s observation loop differs from longer WPR start/rundown/merge interval",
+    "No historical failed helper startup recreated; no app controls or process stops"
+  ],
+  "trace_sha256": "B9BB1F457186900ABDE96010E4C50333C7A9D9036B8C29FF2B7E5C0B0E74CDC9",
+  "decode": {
+    "receipt": "decoded_scoped_02/decode_receipt.json",
+    "prior_failed_compile": "decoded_scoped_01/decode_receipt.json",
+    "total_events": 93657154,
+    "lost_events": 175584701,
+    "payload_decode_errors": 0,
+    "selected_events": 250000,
+    "eligible_selected_events": 1691370,
+    "selected_output_truncated": true,
+    "disk_events": 500000,
+    "eligible_disk_events": 26069940,
+    "disk_output_truncated": true,
+    "target_thread_event_counts": {
+      "439404": 3156,
+      "445160": 2606,
+      "450016": 2999,
+      "475920": 8,
+      "503040": 2851,
+      "508804": 2626
+    },
+    "session_start_utc": "2026-10-20T18:15:34.6374441Z",
+    "session_end_utc": "2026-10-20T18:19:31.5611312Z"
+  },
+  "focused_decode": {
+    "receipt": "decoded_scoped_03/decode_receipt.json",
+    "status": "decoded_pending_attribution",
+    "output_cap": null,
+    "disk_events": 49594,
+    "app_fileio_events": 1313214,
+    "old_thread_events": 6561,
+    "file_name_events": 189527,
+    "payload_decode_errors": 0
+  },
+  "positive_findings": [
+    "four old workers execute synchronous thumbnail-cache size eviction",
+    "exact native database synchronization correlates with retained filesystem flushes and one same-thread physical flush"
+  ]
+}

@@ -1,0 +1,1191 @@
+use crate::library::{canonical_media_source, classify_direct_download_execution};
+use crate::paths::AppPaths;
+use crate::surreal_copy_destination::copied_destination_binding;
+use crate::surreal_trial::SurrealTrial;
+use crate::surreal_trial_work_store::{bounded_reason, now_ms, result_rows, TrialWork};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use url::Url;
+use uuid::Uuid;
+
+pub(crate) type ProviderEntry = (String, Option<String>, Option<i64>);
+
+/// What a finished subscription refresh reports in its `subscription_index.json` receipt.
+struct IndexReceiptCounts {
+    source_title: Option<String>,
+    discovered: usize,
+    resolved_dates: usize,
+    held_items: Vec<crate::jobs::HeldIndexItem>,
+}
+pub(crate) const INSTAGRAM_DISCOVERY: &str = "instagram_single_discovery_v1";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Provider {
+    Youtube,
+    Instagram,
+    Tiktok,
+}
+
+impl Provider {
+    pub(crate) const ALL: [Self; 3] = [Self::Youtube, Self::Instagram, Self::Tiktok];
+
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        Self::ALL.into_iter().find(|provider| provider.name() == value)
+            .ok_or_else(|| "Choose youtube, instagram or tiktok".into())
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube",
+            Self::Instagram => "instagram",
+            Self::Tiktok => "tiktok",
+        }
+    }
+
+    pub(crate) fn refresh_kind(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube_subscription_refresh_v1",
+            Self::Instagram => "instagram_subscription_refresh_v1",
+            Self::Tiktok => "tiktok_subscription_refresh_v1",
+        }
+    }
+
+    pub(crate) fn table(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube_subscription",
+            Self::Instagram => "instagram_subscription",
+            Self::Tiktok => "tiktok_subscription",
+        }
+    }
+
+    fn adapter(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube_yt_dlp_v1",
+            Self::Instagram => "instagram_instaloader",
+            Self::Tiktok => "tiktok_yt_dlp_v1",
+        }
+    }
+
+    fn public_url(self, raw: &str) -> Result<Url, String> {
+        let url = Url::parse(raw.trim()).map_err(|_| "Invalid provider URL")?;
+        let correct_host = match (self, url.host_str()) {
+            (Self::Youtube, Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "youtu.be")) |
+            (Self::Instagram, Some("www.instagram.com" | "instagram.com")) |
+            (Self::Tiktok, Some("www.tiktok.com" | "tiktok.com" | "m.tiktok.com")) => true,
+            _ => false,
+        };
+        if raw.len() > 2048 || !correct_host || url.scheme() != "https"
+            || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+        {
+            return Err("Provide a public HTTPS URL on the selected provider".into());
+        }
+        Ok(url)
+    }
+
+    pub(crate) fn subscription_url(self, raw: &str) -> Result<String, String> {
+        let mut url = self.public_url(raw)?;
+        let path = url.path().trim_end_matches('/');
+        let route: Vec<_> = path.trim_start_matches('/').split('/').collect();
+        let valid_segment = |part: &str| {
+            !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"_.-".contains(&ch))
+        };
+        let scoped = match (self, route.as_slice()) {
+            (Self::Youtube, ["playlist"]) => {
+                let list = url.query_pairs().find_map(|(key, value)| (key == "list").then(|| value.into_owned()))
+                    .filter(|value| valid_segment(value)).ok_or("Provide the exact YouTube playlist ID")?;
+                return Ok(format!("https://www.youtube.com/playlist?list={list}"));
+            }
+            (Self::Youtube, [handle, "videos" | "shorts"]) => {
+                handle.strip_prefix('@').is_some_and(valid_segment)
+            }
+            (Self::Youtube, ["channel" | "c" | "user", id, "videos" | "shorts"]) => valid_segment(id),
+            (Self::Instagram, [handle]) => valid_segment(handle)
+                && !matches!(*handle, "p" | "reel" | "reels" | "tv" | "stories" | "explore" | "accounts"),
+            (Self::Tiktok, [handle]) => handle.strip_prefix('@').is_some_and(valid_segment),
+            _ => false,
+        };
+        if !scoped {
+            return Err("Provide an exact playlist, channel section or provider profile".into());
+        }
+        let path = match self {
+            Self::Youtube => path.to_owned(),
+            Self::Instagram => format!("{}/", path.to_ascii_lowercase()),
+            Self::Tiktok => path.to_ascii_lowercase(),
+        };
+        url.set_host(Some(match self {
+            Self::Youtube => "www.youtube.com",
+            Self::Instagram => "www.instagram.com",
+            Self::Tiktok => "www.tiktok.com",
+        })).map_err(|_| "Could not canonicalize subscription host")?;
+        url.set_path(&path);
+        url.set_fragment(None);
+        url.set_query(None);
+        Ok(url.into())
+    }
+
+    pub(crate) fn single_url(self, raw: &str) -> Result<String, String> {
+        self.public_url(raw)?;
+        let source = canonical_media_source(raw)
+            .filter(|source| source.service == self.name())
+            .filter(|source| (self == Self::Instagram && source.media_id.starts_with("story:"))
+                || classify_direct_download_execution(&source.canonical_url, None)
+                    .is_some_and(|kind| kind.origin_kind == "single"))
+            .ok_or("Provide an exact public video or Instagram post")?;
+        Ok(source.canonical_url)
+    }
+}
+
+const ENQUEUE_PARENT: &str = r#"
+BEGIN TRANSACTION;
+IF $automatic AND (meta:surreal_desktop_dispatch_allowed.value != '1'
+    OR string::lowercase(string::trim(meta:jobs_queue_paused.value ?? '0')) IN ['1','true']
+    OR string::lowercase(string::trim(meta:jobs_recurring_paused.value ?? '0')) IN ['1','true']
+    OR string::lowercase(string::trim(meta:trial_worker_paused.value ?? '0')) IN ['1','true']) {
+    THROW 'Automatic refresh admission is paused';
+};
+IF $source_id != NULL {
+    LET $source = type::record($source_table, $source_id);
+    IF $new_source != NULL { CREATE $source CONTENT $new_source RETURN NONE; };
+    IF $desktop_manual {
+        UPDATE $source SET last_queued_at_ms=$now, updated_at_ms=$now RETURN NONE;
+    };
+    LET $enrollment = type::record('trial_provider_subscription', $enrollment_id);
+    UPSERT $enrollment SET source_id=$source_id, provider=$provider, source_url=$url, auth_required=$auth_required,
+        job_id=$id, due_at_ms=NULL, hold_reason=NULL,
+        failures=failures ?? 0 RETURN NONE;
+};
+CREATE type::record('job', $id) CONTENT $job RETURN NONE;
+CREATE type::record('trial_worker_ticket', $id)
+    SET job_id=$id, attempt_no=1, enrolled_at_ms=$now,
+        dispatch_queue=IF $youtube_plan != NULL { 'copied_refresh' } ELSE { 'standard' },
+        legacy_youtube_refresh=$youtube_plan RETURN NONE;
+IF $stamp_instagram {
+    UPSERT meta:antibot_instagram_last_enum_dispatch_ms SET key='antibot_instagram_last_enum_dispatch_ms',
+        value=<string>$now RETURN NONE;
+};
+COMMIT TRANSACTION;
+"#;
+
+const DESKTOP_SCHEDULE_STATE: &str = r#"
+RETURN {
+    worker_paused: string::lowercase(string::trim(meta:trial_worker_paused.value ?? '0')) IN ['1','true'],
+    queue_paused: string::lowercase(string::trim(meta:jobs_queue_paused.value ?? '0')) IN ['1','true'],
+    recurring_paused: string::lowercase(string::trim(meta:jobs_recurring_paused.value ?? '0')) IN ['1','true'],
+    dispatch_allowed: meta:surreal_desktop_dispatch_allowed.value = '1',
+    instagram_last: meta:antibot_instagram_last_enum_dispatch_ms.value ?? '0',
+    instagram_interval: meta:antibot_instagram_recurring_min_interval_secs.value,
+    youtube_batch: meta:antibot_update_all_batch_size.value
+};
+"#;
+
+const SCHEDULE_PENDING: &str = r#"
+SELECT params_json FROM job WITH INDEX idx_vv_provider_refresh_pending
+    WHERE type = $kind AND status IN ['queued','running'];
+"#;
+
+const SCHEDULE_CANDIDATES: &str = r#"
+SELECT *, last_queued_at_ms ?? 0 AS schedule_order
+FROM {table}
+WHERE active IN [1,true] AND (source_status ?? 'normal') != 'deleted'
+    AND (hold_reason ?? NULL) = NULL AND (next_allowed_refresh_at_ms ?? 0) <= $now
+    AND ($force OR (last_queued_at_ms ?? 0) = 0
+         OR last_queued_at_ms <= $now - math::max([1, refresh_interval_minutes ?? 60]) * 60000)
+    AND string::concat('~', <string>vv_id) NOT IN $pending
+    AND ($group = NULL OR string::concat('~', <string>vv_id) IN $group)
+ORDER BY schedule_order, updated_at_ms DESC, vv_id
+LIMIT $page_size START $offset;
+"#;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshAdmission {
+    Trial,
+    DesktopManual,
+    DesktopAutomatic,
+    DesktopBulk,
+}
+
+impl SurrealTrial {
+    pub(crate) fn prepare_trial_providers(&self) -> Result<(), String> {
+        self.prepare_legacy_youtube_refresh_functions()?;
+        self.query(
+            "DEFINE TABLE IF NOT EXISTS trial_provider_subscription SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS instagram_subscription SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS tiktok_subscription SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS youtube_subscription SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS provider_subscription_item SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS youtube_subscription_archive_member SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS media_provider_metadata SCHEMALESS;
+             DEFINE TABLE IF NOT EXISTS media_provider_metadata_observation SCHEMALESS;
+             DEFINE INDEX IF NOT EXISTS idx_vv_provider_refresh_pending ON job FIELDS type,status;
+             DEFINE INDEX IF NOT EXISTS idx_vv_provider_metadata_source
+                ON media_provider_metadata FIELDS service,media_id;
+             DEFINE INDEX IF NOT EXISTS idx_vv_provider_metadata_observation_source
+                ON media_provider_metadata_observation FIELDS service,media_id CONCURRENTLY;",
+            json!({}),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn enroll_provider_refresh(&self, provider: Provider, raw: &str, auth_required: bool) -> Result<Value, String> {
+        let url = provider.subscription_url(raw)?;
+        let _guard = self.lock_trial_work()?;
+        let rows = self.query(&format!(
+            "SELECT * FROM {} WHERE source_url IN $urls LIMIT 2;
+             SELECT * FROM trial_provider_subscription WHERE provider=$provider AND source_url=$url LIMIT 1;",
+            provider.table()
+        ), json!({"urls":[url,raw],"provider":provider.name(),"url":url}))?;
+        let sources = result_rows(&rows, 0)?;
+        if sources.len() > 1 {
+            return Err("Multiple copied subscriptions match this source".into());
+        }
+        if let Some(source) = sources.first() {
+            check_refresh_source(source, false, false)?;
+        }
+        if let Some(existing) = result_rows(&rows, 1)?.first() {
+            if let Some(receipt) = self.active_provider_refresh(existing, auth_required)? {
+                return Ok(receipt);
+            }
+        }
+        let id = Uuid::new_v4().to_string();
+        let source = sources.first();
+        let source_id = source.and_then(|row| row["vv_id"].as_str()).unwrap_or(&id);
+        let title = source.and_then(|row| row["title"].as_str()).unwrap_or(&url);
+        let new_source = source.is_none().then(|| json!({
+            "vv_id":source_id, "source_url":url, "title":title, "active":1, "use_browser_cookies":0,
+            "refresh_interval_minutes":60, "created_at_ms":now_ms(), "updated_at_ms":now_ms(),
+            "folder_map":""
+        }));
+        self.publish_provider_parent(provider, &url, title, Some(source_id), new_source, source, auth_required,
+            RefreshAdmission::Trial, None, None, None)
+    }
+
+    pub fn desktop_enqueue_provider_subscription(
+        &self, paths: &AppPaths, service: &str, subscription_id: &str, auth_required: bool,
+    ) -> Result<Vec<crate::jobs::JobRow>, String> {
+        let provider = Provider::parse(service)?;
+        if auth_required && provider == Provider::Youtube {
+            return Err("This sign-in option is for isolated Instagram and TikTok jobs".into());
+        }
+        let receipt = self.enroll_desktop_provider_refresh(paths, provider, subscription_id, auth_required)?;
+        let job_id = receipt["job_id"].as_str().ok_or("Missing queued refresh ID")?;
+        let jobs = self.desktop_jobs_by_exact_ids(std::iter::once(job_id))?;
+        if jobs.len() != 1 {
+            return Err("The native subscription refresh could not be read back".into());
+        }
+        Ok(jobs)
+    }
+
+    fn enroll_desktop_provider_refresh(
+        &self, paths: &AppPaths, provider: Provider, subscription_id: &str, auth_required: bool,
+    ) -> Result<Value, String> {
+        if subscription_id.trim().is_empty() {
+            return Err("Provide an exact subscription ID".into());
+        }
+        let _guard = self.lock_trial_work()?;
+        let enrollment_id = format!("{}__{subscription_id}", provider.name());
+        let rows = self.query(
+            "SELECT * FROM ONLY type::record($table,$id);
+             SELECT * FROM ONLY type::record('trial_provider_subscription',$enrollment);",
+            json!({"table":provider.table(),"id":subscription_id,"enrollment":enrollment_id}),
+        )?;
+        let source = rows.first().filter(|source| source["vv_id"].as_str() == Some(subscription_id))
+            .ok_or("Copied subscription was not found")?;
+        check_refresh_source(source, provider == Provider::Youtube, true)?;
+        let auth_required = auth_required || (provider != Provider::Youtube
+            && (flag(&source["use_browser_cookies"]) || flag(&source["include_stories"])))
+            || provider == Provider::Instagram
+                && crate::jobs::surreal_subscription_cookie(paths, "instagram", subscription_id)
+                    .map_err(|_| "Could not read the isolated Instagram subscription session")?.is_some();
+        if let Some(existing) = rows.get(1).filter(|row| row.is_object()) {
+            if let Some(receipt) = self.active_provider_refresh(existing, auth_required)? {
+                return Ok(receipt);
+            }
+        }
+        if provider == Provider::Youtube {
+            let tickets = self.query(
+                "SELECT job_id, legacy_youtube_refresh.manual_order ?? 2147483647 AS manual_order,
+                     legacy_youtube_refresh.created_at_ms AS created
+                 FROM trial_worker_ticket WITH INDEX idx_vv_worker_ticket_dispatch_queue
+                WHERE dispatch_queue='copied_refresh'
+                     AND <string>legacy_youtube_refresh.source_id=<string>$source
+                     AND fn::vv_legacy_youtube_refresh_matches(legacy_youtube_refresh)
+                     AND type::record('job',job_id).status IN ['queued','running']
+                     AND type::record('job',job_id).attempt_no=attempt_no
+                 ORDER BY manual_order, created, job_id LIMIT 1;",
+                json!({"source":subscription_id}),
+            )?;
+            if let Some(ticket) = result_rows(&tickets, 0)?.first() {
+                return Ok(json!({"status":"active","job_id":ticket["job_id"]}));
+            }
+        }
+        if self.pending_provider_sources(provider)?.contains(subscription_id) {
+            return Err("A copied refresh is already pending with different saved settings or sign-in requirements".into());
+        }
+        let raw = source["source_url"].as_str().ok_or("Missing subscription URL")?;
+        let url = if provider == Provider::Youtube {
+            crate::subscriptions::copied_youtube_refresh_url(raw).ok_or("Invalid saved YouTube subscription URL")?
+        } else {
+            provider.subscription_url(raw)?
+        };
+        let title = source["title"].as_str().unwrap_or(&url);
+        let destination = if provider == Provider::Youtube {
+            self.scheduled_youtube_destination(paths, source)?
+        } else {
+            None
+        };
+        self.publish_provider_parent(
+            provider, &url, title, Some(subscription_id), None, Some(source), auth_required,
+            RefreshAdmission::DesktopManual, destination.as_deref(), None, Some(paths),
+        )
+    }
+
+    fn active_provider_refresh(
+        &self, enrollment: &Value, auth_required: bool,
+    ) -> Result<Option<Value>, String> {
+        if enrollment["auth_required"].as_bool().unwrap_or(false) != auth_required {
+            return Err("The source is already enrolled with a different sign-in requirement".into());
+        }
+        let job = self.inspect_job(enrollment["job_id"].as_str().ok_or("Missing refresh job")?)?;
+        if matches!(job["job"]["status"].as_str(), Some("queued" | "running")) {
+            return Ok(Some(json!({"status":"active","job_id":enrollment["job_id"]})));
+        }
+        if enrollment["hold_reason"].as_str().is_some() {
+            return Err("The source is held after a provider failure".into());
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn enroll_instagram_discovery(&self, url: &str, auth_required: bool) -> Result<Value, String> {
+        let provider = Provider::Instagram;
+        let url = provider.single_url(url)?;
+        let _guard = self.lock_trial_work()?;
+        let existing = self.query(
+            "SELECT vv_id, status FROM job WHERE target_key=$key ORDER BY status LIMIT 10;",
+            json!({"key":format!("{INSTAGRAM_DISCOVERY}:{url}")}),
+        )?;
+        if let Some(job) = result_rows(&existing, 0)?.iter().find(|job|
+            matches!(job["status"].as_str(), Some("queued" | "running" | "succeeded"))) {
+            return Ok(json!({"status":job["status"],"job_id":job["vv_id"]}));
+        }
+        self.publish_provider_parent(provider, &url, &url, None, None, None, auth_required,
+            RefreshAdmission::Trial, None, None, None)
+    }
+
+    fn publish_provider_parent(&self, provider: Provider, url: &str, title: &str,
+                               source_id: Option<&str>, new_source: Option<Value>,
+                               copied_source: Option<&Value>, auth_required: bool,
+                               admission: RefreshAdmission, youtube_destination: Option<&str>,
+                               batch_id: Option<&str>, paths: Option<&AppPaths>) -> Result<Value, String> {
+        let now = now_ms();
+        let id = Uuid::new_v4().to_string();
+        let (kind, lane) = if source_id.is_some() {
+            (provider.refresh_kind(), "recurring")
+        } else {
+            (INSTAGRAM_DISCOVERY, "single")
+        };
+        let track = format!("{}_{lane}", provider.name());
+        let capability = |key, fallback| copied_source.and_then(|source| source.get(key))
+            .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|number| number != 0)))
+            .unwrap_or(fallback);
+        let mut params = json!({
+            "url":url,"subscription_id":source_id,"title":title,
+            "auth_required":auth_required,
+            "include_posts":capability("include_posts",true),
+            "include_reels":capability("include_reels",true),
+            "include_stories":capability("include_stories",false)
+        });
+        let is_desktop_schedule = matches!(admission, RefreshAdmission::DesktopAutomatic | RefreshAdmission::DesktopBulk);
+        let youtube_source = copied_source.filter(|_| paths.is_some() && provider == Provider::Youtube);
+        if let Some(source) = youtube_source {
+            params["source_page_url"] = source["source_url"].clone();
+            params["source_display_name"] = json!(title);
+            params["preset_id"] = source["preset_id"].clone();
+            params["output_dir"] = json!(youtube_destination);
+        } else if let Some((paths, id)) = paths.zip(source_id).filter(|_| provider == Provider::Instagram) {
+            if crate::jobs::surreal_subscription_cookie(paths, "instagram", id)
+                .map_err(|_| "Could not read the isolated Instagram subscription session")?.is_some()
+            {
+                params["auth_required"] = json!(true);
+                params["use_subscription_session"] = json!(true);
+            }
+        }
+        let job = json!({
+            "vv_id":id, "type":kind, "track":track, "lane":lane, "status":"queued",
+            "progress":0.0, "attempt_no":1, "created_at_ms":now, "target_title":title,
+            "target_key":format!("{kind}:{url}"), "logs_path":format!("logs/jobs/{id}.jsonl"),
+            "batch_id":batch_id,"params_json":params.to_string(),
+        });
+        let youtube_plan = youtube_source.map(|source| self.desktop_scheduled_youtube_plan(
+            paths.ok_or("Scheduled refresh has no isolated profile")?, &job, source,
+            admission == RefreshAdmission::DesktopManual))
+            .transpose()?;
+        self.query(ENQUEUE_PARENT, json!({
+            "id":id, "job":job, "now":now, "provider":provider.name(), "source_table":provider.table(),
+            "source_id":source_id, "new_source":new_source, "url":url, "auth_required":params["auth_required"],
+            "enrollment_id":source_id.map(|id| format!("{}__{id}",provider.name())),
+            "desktop_manual":admission != RefreshAdmission::Trial,
+            "automatic":admission == RefreshAdmission::DesktopAutomatic,
+            "youtube_plan":youtube_plan,
+            "stamp_instagram":is_desktop_schedule && provider == Provider::Instagram,
+        }))?;
+        Ok(json!({"status":"queued","job_id":id,"source_id":source_id,"source_url":url}))
+    }
+
+    pub(crate) fn queue_due_provider_refresh(
+        &self, provider: Provider, desktop: Option<&AppPaths>,
+    ) -> Result<(), String> {
+        if let Some(paths) = desktop {
+            self.admit_scheduled_provider_refreshes(paths, provider, false, None, RefreshAdmission::DesktopAutomatic)?;
+            return Ok(());
+        }
+        let _guard = self.lock_trial_work()?;
+        if self.trial_worker_is_paused()? { return Ok(()); }
+        let due = self.query(
+            "SELECT source_id, source_url, auth_required FROM trial_provider_subscription
+             WHERE provider=$provider AND hold_reason = NULL AND due_at_ms != NULL
+                AND due_at_ms <= $now ORDER BY due_at_ms LIMIT 1;",
+            json!({"provider":provider.name(),"now":now_ms()}),
+        )?;
+        if let Some(row) = result_rows(&due, 0)?.first() {
+            let id = row["source_id"].as_str().ok_or("Missing enrolled source ID")?;
+            let url = row["source_url"].as_str().ok_or("Missing enrolled source URL")?;
+            let source = self.query("SELECT * FROM ONLY type::record($table,$id);",
+                json!({"table":provider.table(),"id":id}))?;
+            let source = source.first().ok_or("Missing enrolled source")?;
+            if (source["active"] == 1 || source["active"] == true)
+                && source["source_status"] != "deleted"
+                && source["use_browser_cookies"] != 1 && source["use_browser_cookies"] != true {
+                self.publish_provider_parent(provider, url, source["title"].as_str().unwrap_or(url),
+                    Some(id), None, Some(source), row["auth_required"].as_bool().unwrap_or(false),
+                    RefreshAdmission::Trial, None, None, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn desktop_enqueue_provider_subscriptions(
+        &self, paths: &AppPaths, service: &str, force: bool, group_id: Option<&str>,
+    ) -> Result<Vec<crate::jobs::JobRow>, String> {
+        let provider = Provider::parse(service)?;
+        if group_id.is_some() && provider != Provider::Youtube {
+            return Err("Subscription groups are supported only for YouTube".into());
+        }
+        let ids = self.admit_scheduled_provider_refreshes(paths, provider, force, group_id, RefreshAdmission::DesktopBulk)?;
+        self.desktop_jobs_by_exact_ids(ids.iter().map(String::as_str))
+    }
+
+    fn pending_provider_sources(&self, provider: Provider) -> Result<HashSet<String>, String> {
+        let rows = self.query(SCHEDULE_PENDING, json!({"kind":provider.refresh_kind()}))?;
+        Ok(result_rows(&rows, 0)?.iter().filter_map(|row| {
+            let params: Value = serde_json::from_str(row["params_json"].as_str()?).ok()?;
+            params["subscription_id"].as_str().map(str::to_owned)
+        }).collect())
+    }
+
+    fn admit_scheduled_provider_refreshes(
+        &self, paths: &AppPaths, provider: Provider, force: bool, group_id: Option<&str>,
+        admission: RefreshAdmission,
+    ) -> Result<Vec<String>, String> {
+        let _guard = self.lock_trial_work()?;
+        let state = self.query(DESKTOP_SCHEDULE_STATE, json!({}))?;
+        let state = state.first().ok_or("Missing subscription scheduling state")?;
+        if state["worker_paused"] == true || (admission == RefreshAdmission::DesktopAutomatic
+            && (state["dispatch_allowed"] != true || state["queue_paused"] == true || state["recurring_paused"] == true))
+            || (provider != Provider::Youtube && state["queue_paused"] == true)
+        {
+            return Ok(Vec::new());
+        }
+        let now = now_ms();
+        if provider == Provider::Instagram {
+            let last_dispatch = saved_number(&state["instagram_last"]).unwrap_or(0);
+            let interval = saved_number(&state["instagram_interval"]).unwrap_or(900).clamp(0, 86400);
+            if last_dispatch > 0 && now.saturating_sub(last_dispatch) < interval * 1000 {
+                return Ok(Vec::new());
+            }
+        }
+        let group_ids = if let Some(group) = group_id {
+            let rows = self.query(
+                "SELECT VALUE <string>subscription_id FROM youtube_subscription_group_member
+                 WHERE <string>group_id=string::slice($group,1);",
+                json!({"group":format!("~{group}")}),
+            )?;
+            Some(result_rows(&rows, 0)?.iter().filter_map(Value::as_str).map(|id| format!("~{id}"))
+                .collect::<HashSet<_>>())
+        } else { None };
+        let pending = self.pending_provider_sources(provider)?;
+        if provider == Provider::Instagram && !pending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = match (provider, admission, force) {
+            (Provider::Youtube, RefreshAdmission::DesktopBulk, false) => usize::MAX,
+            (Provider::Youtube, RefreshAdmission::DesktopBulk, true) => {
+                saved_number(&state["youtube_batch"]).unwrap_or(25).clamp(1, 5000) as usize
+            }
+            _ => 1,
+        };
+        let sql = SCHEDULE_CANDIDATES.replace("{table}", provider.table());
+        let pending = pending.into_iter().map(|id| format!("~{id}")).collect::<Vec<_>>();
+        const PAGE_SIZE: usize = 64;
+        let mut candidates = Vec::new();
+        let mut offset = 0;
+        let mut rejected = 0;
+        while candidates.len() < limit {
+            let rows = self.query(&sql, json!({"now":now,"force":force,"pending":pending,"group":group_ids,
+                "page_size":PAGE_SIZE,"offset":offset}))?;
+            let page = result_rows(&rows, 0)?;
+            for source in page {
+                if !scheduled_source_due(source, now, force) { continue; }
+                if source["vv_id"].as_str().is_none() { continue; }
+                let Some(raw) = source["source_url"].as_str() else { continue; };
+                let url = if provider == Provider::Youtube {
+                    crate::subscriptions::copied_youtube_refresh_url(raw)
+                } else {
+                    provider.subscription_url(raw).ok()
+                };
+                let Some(url) = url else { continue; };
+                let destination = if provider == Provider::Youtube {
+                    match self.scheduled_youtube_destination(paths, source) {
+                        Ok(destination) => destination,
+                        Err(_) => {
+                            rejected += 1;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
+                candidates.push((source.clone(), url, destination));
+                if candidates.len() == limit { break; }
+            }
+            if page.len() < PAGE_SIZE { break; }
+            offset += PAGE_SIZE;
+        }
+        if provider == Provider::Youtube {
+            candidates.sort_by_key(|(_, url, _)| Url::parse(url).is_ok_and(|url| url.path() == "/playlist"));
+        }
+        let batch = (provider == Provider::Youtube).then(|| Uuid::new_v4().to_string());
+        let mut ids = Vec::with_capacity(candidates.len());
+        for (source, url, destination) in candidates {
+            let id = source["vv_id"].as_str().ok_or("Missing scheduled subscription ID")?;
+            let title = source["title"].as_str().unwrap_or(&url);
+            let auth_required = provider != Provider::Youtube && (flag(&source["use_browser_cookies"])
+                || provider == Provider::Instagram && flag(&source["include_stories"]));
+            let receipt = self.publish_provider_parent(
+                provider, &url, title, Some(id), None, Some(&source), auth_required,
+                admission, destination.as_deref(), batch.as_deref(), Some(paths),
+            )?;
+            ids.push(receipt["job_id"].as_str().ok_or("Missing scheduled refresh job")?.to_owned());
+        }
+        if rejected != 0 {
+            eprintln!("Skipped {rejected} YouTube subscriptions with invalid saved output settings");
+        }
+        Ok(ids)
+    }
+
+    fn scheduled_youtube_destination(&self, paths: &AppPaths, source: &Value) -> Result<Option<String>, String> {
+        use std::path::PathBuf;
+        let destination = if let Some(output) = source["output_dir_override"].as_str().map(str::trim).filter(|path| !path.is_empty()) {
+            let output = PathBuf::from(output);
+            Some(if output.is_absolute() { output } else { paths.host_download_dir().join(output) })
+        } else {
+            let id = source["library_id"].as_str().unwrap_or("default-video-library");
+            // Migrated libraries are keyed by a hash of their id, so select by the id field.
+            let rows = self.query("SELECT VALUE root_path FROM video_library WHERE <string>vv_id = $id LIMIT 1;",
+                json!({"id":id}))?;
+            let root = if let Some(root) = rows.first().and_then(|rows| rows.get(0)).and_then(Value::as_str) {
+                PathBuf::from(root)
+            } else {
+                crate::video_libraries::default_video_library_root(paths).map_err(|error| error.to_string())?
+            };
+            Some(root.join(crate::subscriptions::sanitize_folder_map(source["folder_map"].as_str().unwrap_or_default())))
+        };
+        let destination = destination.map(|path| path.to_string_lossy().into_owned());
+        copied_destination_binding(&json!({"output_dir":destination}).to_string(), 1)
+            .map_err(str::to_owned)?;
+        Ok(destination)
+    }
+
+    pub(crate) fn finish_provider_index(&self, work: &TrialWork, provider: Provider,
+                                       entries: &[ProviderEntry],
+                                       preset: Option<&crate::config::DownloadPreset>,
+                                       paths: &crate::paths::AppPaths) -> Result<(), String> {
+        let now = now_ms();
+        let legacy = work.legacy_youtube_refresh.as_ref();
+        let subscription = legacy.map(|plan| plan.source_id.as_str())
+            .or_else(|| work.params["subscription_id"].as_str());
+        // Installed profiles only: a migrated refresh saved without an output folder publishes its
+        // downloads to the subscription's current folder, as a scheduled refresh does. A copy
+        // keeps the saved parameters unchanged.
+        let installed_plan = match legacy {
+            Some(plan) if plan.output_dir.is_none() && crate::jobs::surreal_installed_profile(paths) => {
+                let mut plan = plan.clone();
+                plan.output_dir = self.scheduled_youtube_destination(paths, &plan.source_snapshot)?;
+                Some(plan)
+            }
+            _ => None,
+        };
+        let copied_preset = match legacy {
+            Some(plan) => Some((
+                installed_plan.as_ref().unwrap_or(plan),
+                preset.ok_or("Copied refresh finished without its saved preset")?,
+            )),
+            None => None,
+        };
+        let inherited_refresh_credential = if legacy.is_some() && !entries.is_empty() {
+            work.youtube_session.as_deref().map(|cookie|
+                crate::jobs::SurrealYoutubeJobCookies::retain_refresh(paths, &work.id, work.attempt, cookie)
+            ).transpose().map_err(|_| "Could not preserve the copied refresh sign-in for its downloads")?
+        } else {
+            None
+        };
+        let discovered = entries.len();
+        let mut entries = entries.to_vec();
+        entries.sort_by(|left, right| right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0)));
+        let mut seen = HashSet::new();
+        let mut children = Vec::new();
+        for (url, title, date) in entries {
+            let canonical = provider.single_url(&url)?;
+            let source = canonical_media_source(&canonical).ok_or("Invalid indexed media identity")?;
+            if !seen.insert(source.media_id.clone()) { continue; }
+            let target = crate::job_target_migration::download_target_key(&canonical, None)
+                .ok_or("Invalid indexed download target")?;
+            let id = Uuid::new_v4().to_string();
+            let lane = if subscription.is_some() { "recurring" } else { "single" };
+            let track = format!("{}_{lane}", provider.name());
+            let ordinal = (children.len() + 1) as u64;
+            let params = if let Some((plan, preset)) = copied_preset {
+                crate::jobs::copied_youtube_refresh_child_params(plan, preset, &canonical, ordinal, now)
+                    .map_err(|error| error.to_string())?
+            } else {
+                json!({
+                    "url":canonical,"canonical_source_url":canonical,
+                    "provider":provider.adapter(),"subscription_id":subscription,"title":title,
+                    "auth_required":work.params["auth_required"].as_bool().unwrap_or(false),
+                    "use_subscription_session":work.params["use_subscription_session"].as_bool().unwrap_or(false)
+                }).to_string()
+            };
+            let copied_recurring = legacy.map(|plan| crate::surreal_desktop_jobs::CopiedRecurring {
+                cohort_ms: now, ordinal, created_at_ms: now, parent_id: work.id.clone(),
+                requires_session: plan.requires_session || inherited_refresh_credential.is_some(),
+                inherited_refresh_credential: inherited_refresh_credential.clone(),
+            });
+            let destination = if copied_recurring.is_some() { copied_destination_binding(&params, 1)? } else { None };
+            let job = json!({
+                "vv_id":id,"type":"download_direct_url","track":track,"lane":lane,"status":"queued",
+                "progress":0.0,"attempt_no":1,"created_at_ms":now,"batch_id":work.id,
+                "trial_source_ordinal":ordinal,"target_title":title,"target_key":target,
+                "logs_path":format!("logs/jobs/{id}.jsonl"),"media_retry_count":0,
+                "params_json":params,
+            });
+            children.push(json!({
+                "id":id,"job":job,"target":format!("~{target}"),"url":canonical,
+                "title":title.as_ref().map(|title| format!("~{title}")),"date":date,
+                "media_id":format!("~{}",source.media_id),
+                "held":subscription.is_some() && date.is_none_or(|date| date <= 0),
+                "copied_recurring":copied_recurring, "copied_destination_sha256":destination,
+            }));
+        }
+        let cursor = json!({
+            "schema_version":1,
+            "newest_published_at_ms":children.iter().filter_map(|child| child["date"].as_i64()).max(),
+            "discovered_media_ids":children.iter().filter_map(|child| child["media_id"].as_str()
+                .and_then(|id| id.strip_prefix('~'))).collect::<Vec<_>>(),
+            "last_enumerated":children.len(),
+            "refreshed_at_ms":now
+        }).to_string();
+        let source_url = legacy.and_then(|plan| plan.source_snapshot["source_url"].as_str())
+            .or_else(|| work.params["url"].as_str());
+        let source_title = legacy.map(|plan| plan.title.as_str()).or_else(|| work.params["title"].as_str());
+        let mut binding = json!({
+            "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
+            "source_id":subscription,"source_table":provider.table(),
+            "source_url":source_url,
+            "source_title":source_title.map(|title| format!("~{title}")),
+            "source_kind":legacy.map_or("subscription", |plan| if plan.source_order == 1 { "playlist" } else { "channel" }),
+            "enrollment_id":subscription.map(|id| format!("{}__{id}",provider.name())),
+            "provider":provider.name(), "cursor":cursor, "legacy_refresh":legacy,
+            "youtube_outcome":self.youtube_trial_outcome(work, "success")?,
+            "indexed_count":children.len(),"held_count":children.iter().filter(|child| child["held"] == true).count()
+        });
+        let index_receipt = subscription.map(|_| IndexReceiptCounts {
+            source_title: source_title.map(str::to_owned),
+            discovered,
+            resolved_dates: children.iter().filter(|child| child["date"].as_i64().is_some_and(|date| date > 0)).count(),
+            held_items: children.iter().filter(|child| child["held"] == true).map(|child| crate::jobs::HeldIndexItem {
+                media_id: child["media_id"].as_str().map(|id| id.trim_start_matches('~').to_owned()).unwrap_or_default(),
+                url: child["url"].as_str().unwrap_or_default().to_owned(),
+                title: child["title"].as_str().map(|title| title.strip_prefix('~').unwrap_or(title).to_owned()),
+                reason: "Publication timestamp is unavailable; held for a future metadata check".into(),
+            }).collect(),
+        });
+        if legacy.is_some() {
+            for page in children.chunks(32) {
+                binding["children"] = json!(page);
+                binding["publish_complete"] = json!(false);
+                {
+                    let _guard = self.lock_trial_work()?;
+                    self.query(include_str!("surreal_trial_provider_index.surql"), binding.clone())?;
+                }
+                if index_receipt.is_some() {
+                    self.queueing_subscription_index_receipt(paths, work);
+                }
+            }
+            binding["children"] = json!([]);
+        } else {
+            binding["children"] = json!(children);
+        }
+        binding["publish_complete"] = json!(true);
+        {
+            let _guard = self.lock_trial_work()?;
+            self.query(include_str!("surreal_trial_provider_index.surql"), binding)?;
+        }
+        if let Some(counts) = index_receipt {
+            if let Err(error) = self.write_subscription_index_receipt(paths, work, counts) {
+                eprintln!("Could not write the subscription index receipt of {}: {error}", work.id);
+            }
+        }
+        Ok(())
+    }
+
+    /// This attempt's receipt: the one written so far when it still belongs to the attempt and start
+    /// stored on the job, else the `begin` fields. `None` when the job moved to another attempt or is
+    /// not in one of `statuses`.
+    fn attempt_subscription_index_receipt(
+        &self, paths: &AppPaths, work: &TrialWork, statuses: &[&str],
+    ) -> Result<Option<(crate::jobs::SubscriptionIndexReceipt, Value)>, String> {
+        let Some((subscription_id, requested_limit)) = subscription_index_scope(work) else { return Ok(None) };
+        let rows = self.query(
+            "SELECT attempt_no, started_at_ms, status, trial_queued, error FROM ONLY type::record('job', $id);",
+            json!({"id": work.id}),
+        )?;
+        let Some(job) = rows.into_iter().next().filter(|job| job["attempt_no"].as_i64() == Some(work.attempt)
+            && job["status"].as_str().is_some_and(|status| statuses.contains(&status))) else { return Ok(None) };
+        let started_at_ms = job["started_at_ms"].as_i64();
+        let receipt = read_subscription_index_receipt(paths, &work.id)
+            .filter(|receipt| receipt.attempt_no == work.attempt && receipt.started_at_ms == started_at_ms)
+            .unwrap_or_else(|| subscription_index_receipt_begin(work, subscription_id, requested_limit, started_at_ms));
+        Ok(Some((receipt, job)))
+    }
+
+    /// The SQLite `resolving_dates` and `ready` receipt phases of a running refresh.
+    pub(crate) fn subscription_index_progress(
+        &self, paths: &AppPaths, work: &TrialWork, progress: crate::jobs::TrialIndexProgress,
+    ) {
+        let result = self.attempt_subscription_index_receipt(paths, work, &["running"]).and_then(|current| {
+            let Some((mut receipt, _)) = current else { return Ok(()) };
+            match progress {
+                crate::jobs::TrialIndexProgress::ResolvingDates { discovered, source_title, eligible } => {
+                    receipt.discovered = discovered;
+                    receipt.source_title = source_title;
+                    receipt.source_complete = true;
+                    receipt.eligible = eligible;
+                    receipt.phase = "resolving_dates".into();
+                }
+                crate::jobs::TrialIndexProgress::Ready { resolved_dates, held_items } => {
+                    receipt.resolved_dates = resolved_dates;
+                    receipt.ordering_complete = held_items.is_empty();
+                    if !held_items.is_empty() {
+                        receipt.partial_reason = Some(format!(
+                            "{} videos remain held for metadata or storage verification", held_items.len()
+                        ));
+                    }
+                    receipt.held = held_items.len();
+                    receipt.held_items = held_items;
+                    receipt.phase = "ready".into();
+                }
+            }
+            save_subscription_index_receipt(paths, &receipt)
+        });
+        if let Err(error) = result {
+            eprintln!("Could not write the subscription index receipt of {}: {error}", work.id);
+        }
+    }
+
+    /// The SQLite `queueing` phase after each committed page of the publication.
+    fn queueing_subscription_index_receipt(&self, paths: &AppPaths, work: &TrialWork) {
+        let result = self.attempt_subscription_index_receipt(paths, work, &["running"]).and_then(|current| {
+            let Some((mut receipt, _)) = current else { return Ok(()) };
+            let queued = self.query(
+                "SELECT VALUE count() FROM job WITH INDEX idx_vv_job_batch_created WHERE batch_id = $id GROUP ALL;",
+                json!({"id": work.id}),
+            )?;
+            receipt.queued = queued.first().and_then(|rows| rows.get(0)).and_then(Value::as_u64).unwrap_or(0) as usize;
+            receipt.phase = "queueing".into();
+            save_subscription_index_receipt(paths, &receipt)
+        });
+        if let Err(error) = result {
+            eprintln!("Could not write the subscription index receipt of {}: {error}", work.id);
+        }
+    }
+
+    /// The SQLite refresh's `subscription_index.json` final receipt (read by
+    /// `jobs_subscription_index_status`), written once the publication committed: "complete" for a
+    /// refresh that succeeded as this attempt, "failed" when the publication refused it. Held items
+    /// keep the reasons the date resolution recorded.
+    fn write_subscription_index_receipt(
+        &self, paths: &AppPaths, work: &TrialWork, counts: IndexReceiptCounts,
+    ) -> Result<(), String> {
+        let Some((mut receipt, job)) = self.attempt_subscription_index_receipt(paths, work, &["succeeded", "failed"])? else {
+            return Err("the refresh did not finish as this attempt".into());
+        };
+        if job["status"] == "failed" {
+            // The publication refused a copied refresh whose source or intent changed while running.
+            return self.fail_subscription_index_receipt(paths, work, job["error"].as_str().unwrap_or_default());
+        }
+        let queued = job["trial_queued"].as_u64().unwrap_or(0) as usize;
+        let reasons: HashMap<String, String> = receipt.held_items.drain(..)
+            .map(|item| (item.media_id, item.reason)).collect();
+        let held_items: Vec<crate::jobs::HeldIndexItem> = counts.held_items.into_iter().map(|mut item| {
+            if let Some(reason) = reasons.get(&item.media_id) {
+                item.reason = reason.clone();
+            }
+            item
+        }).collect();
+        let held = held_items.len();
+        if held > 0 {
+            receipt.partial_reason = Some(format!("{held} videos remain held for metadata or storage verification"));
+        }
+        receipt.source_title = receipt.source_title.or(counts.source_title);
+        receipt.phase = "complete".into();
+        receipt.source_complete = true;
+        receipt.ordering_complete = held == 0;
+        receipt.discovered = counts.discovered;
+        if receipt.eligible == 0 {
+            receipt.eligible = queued;
+        }
+        receipt.resolved_dates = counts.resolved_dates;
+        receipt.queued = queued;
+        receipt.held = held;
+        receipt.held_items = held_items;
+        save_subscription_index_receipt(paths, &receipt)
+    }
+
+    /// The SQLite `SubscriptionIndexReceipt::begin` "indexing" receipt of a subscription refresh
+    /// that was just claimed; `started_at_ms` is the start the claim stored on the job.
+    pub(crate) fn begin_subscription_index_receipt(&self, paths: &AppPaths, work: &TrialWork, started_at_ms: i64) {
+        let Some((subscription_id, requested_limit)) = subscription_index_scope(work) else { return };
+        let receipt = subscription_index_receipt_begin(work, subscription_id, requested_limit, Some(started_at_ms));
+        if let Err(error) = save_subscription_index_receipt(paths, &receipt) {
+            eprintln!("Could not write the subscription index receipt of {}: {error}", work.id);
+        }
+    }
+
+    /// The SQLite `SubscriptionIndexReceipt::fail` after a refresh failure was recorded: the
+    /// attempt's receipt keeps what it had, with the "failed" phase and the redacted error.
+    fn fail_subscription_index_receipt(&self, paths: &AppPaths, work: &TrialWork, error: &str) -> Result<(), String> {
+        let Some((mut receipt, _)) = self.attempt_subscription_index_receipt(paths, work, &["failed"])? else {
+            return Err("the refresh failure was not recorded for this attempt".into());
+        };
+        receipt.last_error = Some(crate::jobs::redact_auth_credential_locators(error));
+        receipt.phase = "failed".into();
+        receipt.held = receipt.held_items.len();
+        save_subscription_index_receipt(paths, &receipt)
+    }
+
+    /// The SQLite `fail` of a canceled or interrupted refresh: the worker dropped this attempt
+    /// (canceled job, worker stop, or shutdown), so its receipt ends as "canceled".
+    pub(crate) fn cancel_subscription_index_receipt(&self, paths: &AppPaths, work: &TrialWork, error: Option<&str>) {
+        let result = self.attempt_subscription_index_receipt(paths, work, &["running", "canceled"])
+            .and_then(|current| {
+                let Some((mut receipt, _)) = current else { return Ok(()) };
+                if let Some(error) = error {
+                    receipt.last_error = Some(crate::jobs::redact_auth_credential_locators(error));
+                }
+                receipt.phase = "canceled".into();
+                receipt.held = receipt.held_items.len();
+                save_subscription_index_receipt(paths, &receipt)
+            });
+        if let Err(error) = result {
+            eprintln!("Could not write the subscription index receipt of {}: {error}", work.id);
+        }
+    }
+
+    pub(crate) fn finish_provider_refresh_failure(
+        &self, paths: &AppPaths, work: &TrialWork, provider: Provider, error: &str,
+    ) -> Result<(), String> {
+        self.record_provider_refresh_failure(work, provider, error)?;
+        if let Err(receipt_error) = self.fail_subscription_index_receipt(paths, work, error) {
+            eprintln!("Could not write the subscription index receipt of {}: {receipt_error}", work.id);
+        }
+        Ok(())
+    }
+
+    fn record_provider_refresh_failure(&self, work: &TrialWork, provider: Provider, error: &str) -> Result<(), String> {
+        if let Some(plan) = &work.legacy_youtube_refresh {
+            let (class, delay, hold) = match plan.source_error {
+                Some(error) => (error.class(), None, None),
+                None => youtube_refresh_failure(error, 1),
+            };
+            return self.finish_legacy_youtube_refresh_failure(work, error, class, delay, hold);
+        }
+        let id = work.params["subscription_id"].as_str().ok_or("Refresh has no source ID")?;
+        let key = format!("{}__{id}",provider.name());
+        let _guard = self.lock_trial_work()?;
+        let data = self.query("SELECT * FROM ONLY type::record('trial_provider_subscription',$key);",
+            json!({"key":key}))?;
+        let failures = data.first().and_then(|row| row["failures"].as_i64()).unwrap_or(0).saturating_add(1);
+        let now = now_ms();
+        let (class, delay, hold) = if provider == Provider::Youtube {
+            youtube_refresh_failure(error, failures)
+        } else {
+            crate::jobs::trial_provider_failure(provider.name(), error, failures)
+        };
+        let outcome = if class == "adaptive_youtube_cooldown" { "rate_limited" } else { "failure" };
+        let youtube_outcome = self.youtube_trial_outcome(work, outcome)?;
+        let due = delay.map(|delay| now.saturating_add(delay));
+        self.query(r#"
+            BEGIN TRANSACTION;
+            LET $job = type::record('job', $id);
+            LET $ticket = type::record('trial_worker_ticket', $id);
+            LET $enrollment = type::record('trial_provider_subscription', $key);
+            IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$attempt
+                AND $job.trial_claim_nonce=$nonce AND $enrollment.job_id=$id {
+                LET $policy_due = IF $youtube_outcome != NONE AND $youtube_outcome != NULL {
+                    fn::vv_youtube_policy_finish($youtube_outcome,$id,$attempt,$nonce,$now)
+                } ELSE { NULL };
+                LET $limited = $class = 'adaptive_youtube_cooldown' AND $policy_due != NULL;
+                LET $next = IF $limited { $policy_due } ELSE { $due };
+                LET $hold_reason = IF $limited { NULL } ELSE { $hold };
+                UPDATE $job SET status='failed', finished_at_ms=$now, trial_claim_nonce=NULL,
+                    error=$error, trial_failure_class=$class, trial_wait_until_ms=$next RETURN NONE;
+                UPDATE $enrollment SET failures=$failures, hold_reason=$hold_reason,
+                    due_at_ms=$next RETURN NONE;
+                UPDATE type::record($table,$source) SET last_attempt_at_ms=$now,
+                    last_error=$error, last_error_message=$error, last_error_at_ms=$now,
+                    last_failure_class=$class, hold_reason=$hold_reason, consecutive_failures=$failures,
+                    next_allowed_refresh_at_ms=$next, updated_at_ms=$now RETURN NONE;
+            };
+            COMMIT TRANSACTION;
+        "#, json!({
+            "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,
+            "key":key,"table":provider.table(),"source":id,"now":now,"error":bounded_reason(error),
+            "class":class,"failures":failures,"hold":hold,"due":due,"youtube_outcome":youtube_outcome,
+        }))?;
+        Ok(())
+    }
+}
+
+/// The subscription a provider refresh indexes and its requested source limit; `None` for any
+/// other job.
+fn subscription_index_scope(work: &TrialWork) -> Option<(String, Option<usize>)> {
+    if !Provider::ALL.iter().any(|provider| provider.refresh_kind() == work.kind) {
+        return None;
+    }
+    let plan = work.legacy_youtube_refresh.as_ref();
+    let subscription = plan.map(|plan| plan.source_id.clone())
+        .or_else(|| work.params["subscription_id"].as_str().map(str::to_owned))?;
+    Some((subscription, plan.and_then(|plan| plan.max_items)))
+}
+
+/// The receipt fields `SubscriptionIndexReceipt::begin` sets (no safety-probe limit here: the
+/// SurrealDB refresh always indexes the whole source).
+fn subscription_index_receipt_begin(
+    work: &TrialWork, subscription_id: String, requested_limit: Option<usize>, started_at_ms: Option<i64>,
+) -> crate::jobs::SubscriptionIndexReceipt {
+    crate::jobs::SubscriptionIndexReceipt {
+        job_id: work.id.clone(),
+        subscription_id,
+        source_title: None,
+        attempt_no: work.attempt,
+        started_at_ms,
+        phase: "indexing".into(),
+        source_complete: false,
+        ordering_complete: false,
+        partial_reason: requested_limit
+            .map(|_| "Caller-limited index; full source indexing is still required before downloads".into()),
+        requested_limit,
+        effective_limit: requested_limit.map(|limit| limit.max(1)),
+        canary_only: false,
+        followup_job_id: None,
+        discovered: 0,
+        eligible: 0,
+        resolved_dates: 0,
+        queued: 0,
+        held: 0,
+        held_items: Vec::new(),
+        last_error: None,
+        updated_at_ms: now_ms(),
+    }
+}
+
+fn read_subscription_index_receipt(paths: &AppPaths, job_id: &str) -> Option<crate::jobs::SubscriptionIndexReceipt> {
+    let bytes = std::fs::read(paths.job_artifacts_dir(job_id).join("subscription_index.json")).ok()?;
+    serde_json::from_slice::<crate::jobs::SubscriptionIndexReceipt>(&bytes).ok().filter(|receipt| receipt.job_id == job_id)
+}
+
+fn save_subscription_index_receipt(paths: &AppPaths, receipt: &crate::jobs::SubscriptionIndexReceipt) -> Result<(), String> {
+    let mut receipt = receipt.clone();
+    receipt.updated_at_ms = now_ms();
+    let folder = paths.job_artifacts_dir(&receipt.job_id);
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&receipt).map_err(|error| error.to_string())?;
+    let path = folder.join("subscription_index.json");
+    // On Windows the atomic replace is refused while a reader (the UI status poll) has the file
+    // open; a terminal phase lost that way would leave the UI at "indexing", so retry briefly.
+    let mut attempts = 0;
+    loop {
+        match crate::persistence::atomic_write_bytes(&path, &bytes) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied && attempts < 5 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result.map_err(|error| error.to_string()),
+        }
+    }
+}
+
+fn check_refresh_source(source: &Value, allow_paused: bool, hold_browser_session: bool) -> Result<(), String> {
+    let deleted = ["lifecycle_status", "manual_status", "subscription_status", "source_status"]
+        .iter().any(|field| source[*field] == "deleted");
+    if deleted || (!allow_paused && (source["active"] == 0 || source["active"] == false)) {
+        return Err("The copied subscription is paused or deleted".into());
+    }
+    let browser = &source["use_browser_cookies"];
+    if !hold_browser_session && flag(browser) {
+        return Err("The copied subscription requires its original browser session. Enroll a separate test source.".into());
+    }
+    if let Some(reason) = source["hold_reason"].as_str() {
+        return Err(format!("The copied subscription is held: {}", bounded_reason(reason)));
+    }
+    if source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now_ms()) {
+        return Err("The copied subscription is in its provider waiting period".into());
+    }
+    Ok(())
+}
+
+fn flag(value: &Value) -> bool {
+    value.as_bool().unwrap_or_else(|| value.as_i64().is_some_and(|number| number != 0))
+}
+
+fn saved_number(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+fn scheduled_source_due(source: &Value, now: i64, force: bool) -> bool {
+    if ["lifecycle_status", "manual_status", "subscription_status", "source_status"]
+        .iter().any(|field| source[*field] == "deleted")
+        || source["hold_reason"].as_str().is_some()
+        || source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now)
+    {
+        return false;
+    }
+    force || crate::subscriptions::compute_next_check_at_ms(
+        source["last_queued_at_ms"].as_i64(),
+        source["refresh_interval_minutes"].as_i64().unwrap_or(60),
+        None,
+    ).is_none_or(|due| due <= now)
+}
+
+#[cfg(test)]
+mod desktop_refresh_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an owned disposable SurrealDB fixture for WP-0353"]
+    fn copied_subscription_schedule_preserves_holds_and_deduplicates() {
+        let profile = std::path::PathBuf::from(std::env::var_os("VOXVULGI_WP0353_SCHEDULE_PROOF_ROOT").unwrap());
+        let paths = AppPaths::new(profile.clone());
+        let store = SurrealTrial::connect(&profile).unwrap();
+        store.prepare_trial_worker_queue().unwrap();
+        store.prepare_trial_providers().unwrap();
+        let set = |key: &str, value: &str| {
+            store.query("UPSERT type::record('meta',$key) SET key=$key,value=$value RETURN NONE;",
+                json!({"key":key,"value":value})).unwrap();
+        };
+        let now = now_ms();
+        let seeds = [
+            (Provider::Youtube, "youtube_due", "https://www.youtube.com/@example/videos", json!({
+                "preset_id":"saved_preset","output_dir_override":paths.base_dir.join("isolated_output"),
+                "use_browser_cookies":1,"browser_cookie_source":"firefox"
+            })),
+            (Provider::Youtube, "youtube_deleted", "https://www.youtube.com/@deleted/videos", json!({"source_status":"deleted"})),
+            (Provider::Youtube, "youtube_backoff", "https://www.youtube.com/@backoff/videos", json!({"next_allowed_refresh_at_ms":now+86_400_000})),
+            (Provider::Youtube, "youtube_existing", "https://www.youtube.com/@pending/videos", json!({})),
+            (Provider::Youtube, "youtube_recent", "https://www.youtube.com/@recent/videos", json!({"last_queued_at_ms":now})),
+            (Provider::Instagram, "instagram_due", "https://www.instagram.com/example/", json!({"include_posts":0,"include_reels":1,"include_stories":1})),
+            (Provider::Instagram, "instagram_next", "https://www.instagram.com/example_next/", json!({"last_queued_at_ms":now-86_400_000})),
+            (Provider::Tiktok, "tiktok_due", "https://www.tiktok.com/@example", json!({})),
+            (Provider::Tiktok, "tiktok_archived", "https://www.tiktok.com/@archived", json!({"active":0})),
+            (Provider::Tiktok, "tiktok_held", "https://www.tiktok.com/@held", json!({"hold_reason":"provider requires action"})),
+        ];
+        for (provider, id, url, settings) in seeds {
+            let mut row = json!({"vv_id":id,"source_url":url,"title":id,"active":1,"refresh_interval_minutes":73});
+            row.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+            store.query("CREATE type::record($table,$id) CONTENT $row RETURN NONE;",
+                json!({"table":provider.table(),"id":id,"row":row})).unwrap();
+        }
+        store.query("CREATE job:existing SET vv_id='existing',type='youtube_subscription_refresh_v1',
+                status='queued',attempt_no=3,params_json=$params RETURN NONE;",
+            json!({"params":json!({"subscription_id":"youtube_existing"}).to_string()})).unwrap();
+        let tick = || {
+            for provider in Provider::ALL {
+                store.queue_due_provider_refresh(provider, Some(&paths)).unwrap();
+            }
+        };
+        let counts = || store.query("SELECT VALUE count() FROM job GROUP ALL;", json!({})).unwrap();
+        set("surreal_desktop_dispatch_allowed", "1");
+        for flag in ["jobs_queue_paused", "jobs_recurring_paused", "trial_worker_paused"] {
+            set(flag, "true");
+            tick();
+            assert_eq!(counts(), [json!([1])]);
+            set(flag, "0");
+        }
+        set("surreal_desktop_dispatch_allowed", "0");
+        tick();
+        assert_eq!(counts(), [json!([1])]);
+        set("surreal_desktop_dispatch_allowed", "1");
+        tick();
+        tick();
+        assert_eq!(counts(), [json!([4])]);
+        let jobs = store.query("SELECT vv_id,status,attempt_no,params_json FROM job ORDER BY vv_id;", json!({})).unwrap();
+        let jobs = result_rows(&jobs, 0).unwrap();
+        let settings = jobs.iter().map(|job| serde_json::from_str::<Value>(job["params_json"].as_str().unwrap()).unwrap())
+            .collect::<Vec<_>>();
+        let find = |id: &str| settings.iter().find(|settings| settings["subscription_id"] == id).unwrap();
+        assert_eq!(find("youtube_due")["preset_id"], "saved_preset");
+        assert_eq!(find("youtube_due")["output_dir"], paths.base_dir.join("isolated_output").to_string_lossy().as_ref());
+        assert_eq!(find("instagram_due")["include_posts"], false);
+        assert_eq!(find("instagram_due")["include_reels"], true);
+        assert_eq!(find("instagram_due")["include_stories"], true);
+        assert_eq!(find("instagram_due")["auth_required"], true);
+        assert_eq!(find("tiktok_due")["auth_required"], false);
+        let tickets = store.query("SELECT job_id,dispatch_queue,legacy_youtube_refresh FROM trial_worker_ticket ORDER BY job_id;",
+            json!({})).unwrap();
+        let plan = result_rows(&tickets, 0).unwrap().iter()
+            .find(|row| row["dispatch_queue"] == "copied_refresh").unwrap();
+        assert_eq!(plan["legacy_youtube_refresh"]["source_snapshot"]["browser_cookie_source"], "firefox");
+        assert_eq!(plan["legacy_youtube_refresh"]["requires_session"], true);
+        assert_eq!(jobs.iter().find(|job| job["vv_id"] == "existing").unwrap()["attempt_no"], 3);
+        assert!(!profile.join("db/app.sqlite").exists());
+    }
+
+    #[test]
+    fn manual_youtube_refresh_accepts_paused_but_refuses_deleted_and_browser_backed() {
+        assert!(check_refresh_source(&json!({"active":0}), true, true).is_ok());
+        assert!(check_refresh_source(&json!({"active":0}), false, true).is_err());
+        assert!(check_refresh_source(&json!({"active":1,"source_status":"deleted"}), true, true).is_err());
+        assert!(check_refresh_source(&json!({"active":1,"use_browser_cookies":true}), true, false).is_err());
+        assert!(check_refresh_source(&json!({"active":1,"use_browser_cookies":true}), true, true).is_ok());
+        assert!(check_refresh_source(&json!({
+            "active":1,"next_allowed_refresh_at_ms":now_ms().saturating_add(60_000),
+        }), true, true).is_err());
+    }
+}
+
+fn youtube_refresh_failure(error: &str, failures: i64) -> (&'static str, Option<i64>, Option<&'static str>) {
+    use crate::youtube_protection::{classify_youtube_outcome, DownloaderOutcomeClass};
+    let class = classify_youtube_outcome(Some(error));
+    match class {
+        DownloaderOutcomeClass::RateLimited => {
+            let delay = (3_600_000_i64 << failures.saturating_sub(1).clamp(0, 3)).min(21_600_000);
+            ("adaptive_youtube_cooldown", Some(delay), Some("youtube_canary_required"))
+        }
+        DownloaderOutcomeClass::PoTokenOrClientCapability =>
+            ("youtube_po_provider_unavailable", None, Some("repair_youtube_provider")),
+        DownloaderOutcomeClass::AuthenticationRequiredOrInvalid =>
+            (class.as_str(), None, Some("youtube_authentication_required")),
+        DownloaderOutcomeClass::ContentUnavailableOrPrivate | DownloaderOutcomeClass::StorageOrLocalTool =>
+            (class.as_str(), None, Some(class.as_str())),
+        _ => (class.as_str(), Some(900_000), None),
+    }
+}

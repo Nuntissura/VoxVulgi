@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "VoxVulgi YouTube connector",
+  "version": "1.0.0",
+  "description": "Export this Chrome profile's YouTube session for explicit import into VoxVulgi.",
+  "permissions": ["cookies"],
+  "host_permissions": ["https://*.youtube.com/*"],
+  "action": { "default_popup": "popup.html", "default_title": "VoxVulgi YouTube connector" },
+  "incognito": "not_allowed",
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'" }
+}

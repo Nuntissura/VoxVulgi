@@ -9,7 +9,7 @@ use uuid::Uuid;
 const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 60;
 const MIN_REFRESH_INTERVAL_MINUTES: i64 = 5;
 const MAX_REFRESH_INTERVAL_MINUTES: i64 = 10080;
-const DEFAULT_MAX_ITEMS: i64 = 30;
+const DEFAULT_MAX_ITEMS: i64 = 0;
 const MAX_ITEMS: i64 = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,47 +78,39 @@ pub fn upsert_tiktok_subscription(
     paths: &AppPaths,
     req: TiktokSubscriptionUpsert,
 ) -> Result<TiktokSubscriptionRow> {
-    let title = normalize_title(&req.title)?;
-    let source_url = normalize_profile_url(&req.source_url)?;
-    let folder_map = sanitize_folder_map(
-        req.folder_map
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or(&title),
-    );
-    let output_dir_override = req
-        .output_dir_override
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    let browser_cookie_source = if req.use_browser_cookies {
-        Some(
-            jobs::normalize_browser_cookie_source(req.browser_cookie_source.as_deref())?
-                .ok_or_else(|| {
-                    EngineError::InstallFailed("choose a browser for TikTok cookies".to_string())
-                })?,
-        )
-    } else {
-        None
-    };
-    let interval = req
-        .refresh_interval_minutes
-        .unwrap_or(DEFAULT_REFRESH_INTERVAL_MINUTES)
-        .clamp(MIN_REFRESH_INTERVAL_MINUTES, MAX_REFRESH_INTERVAL_MINUTES);
-    let max_items = req
-        .max_items_per_refresh
-        .unwrap_or(DEFAULT_MAX_ITEMS)
-        .clamp(1, MAX_ITEMS);
-    let id = req
-        .id
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    upsert_tiktok_subscription_core(paths, req, false)
+}
+
+pub fn subscribe_tiktok_subscription(
+    paths: &AppPaths,
+    req: TiktokSubscriptionUpsert,
+) -> Result<TiktokSubscriptionRow> {
+    upsert_tiktok_subscription_core(paths, req, true)
+}
+
+fn upsert_tiktok_subscription_core(
+    paths: &AppPaths,
+    req: TiktokSubscriptionUpsert,
+    preserve_existing: bool,
+) -> Result<TiktokSubscriptionRow> {
+    let is_create = req.id.is_none();
+    let NormalizedTiktokSubscriptionInput {
+        id, title, source_url, folder_map, output_dir_override,
+        use_browser_cookies, browser_cookie_source, active, interval, max_items,
+    } = normalize_upsert(req)?;
+    let id = id.unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = now_ms();
     let conn = db::write_context(paths)?;
+    if preserve_existing && is_create {
+        if let Some(row) = by_source(&conn, &source_url)? {
+            return Ok(row);
+        }
+    }
     conn.execute(
         r#"INSERT INTO tiktok_subscription(id,title,source_url,folder_map,output_dir_override,use_browser_cookies,browser_cookie_source,active,refresh_interval_minutes,max_items_per_refresh,provider_name,provider_version,capability_epoch,created_at_ms,updated_at_ms)
 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'yt-dlp',?11,1,?12,?12)
 ON CONFLICT(source_url) DO UPDATE SET title=excluded.title,folder_map=excluded.folder_map,output_dir_override=excluded.output_dir_override,use_browser_cookies=excluded.use_browser_cookies,browser_cookie_source=excluded.browser_cookie_source,active=excluded.active,refresh_interval_minutes=excluded.refresh_interval_minutes,max_items_per_refresh=excluded.max_items_per_refresh,provider_version=excluded.provider_version,hold_reason=NULL,next_allowed_refresh_at_ms=NULL,updated_at_ms=excluded.updated_at_ms"#,
-        params![id,title,source_url,folder_map,output_dir_override,req.use_browser_cookies as i64,browser_cookie_source,req.active as i64,interval,max_items,crate::pinned_dependency_manifest::manifest().yt_dlp_windows.version,now],
+        params![id,title,source_url,folder_map,output_dir_override,use_browser_cookies as i64,browser_cookie_source,active as i64,interval,max_items,crate::pinned_dependency_manifest::manifest().yt_dlp_windows.version,now],
     )?;
     by_source(&conn, &source_url)?.ok_or_else(|| {
         EngineError::InstallFailed("failed to load saved TikTok subscription".to_string())
@@ -181,7 +173,7 @@ pub fn tiktok_subscription_output_dir(
         return Ok(if path.is_absolute() {
             path
         } else {
-            std::env::current_dir()?.join(path)
+            paths.host_download_dir().join(path)
         });
     }
     let configured = crate::config::load_feature_storage_roots_config(paths)?;
@@ -201,7 +193,7 @@ fn queue_row(paths: &AppPaths, row: &TiktokSubscriptionRow) -> Result<Vec<jobs::
         tiktok_subscription_output_dir(paths, row)?
             .to_string_lossy()
             .to_string(),
-        row.max_items_per_refresh as usize,
+        0, // Normal refresh indexes the complete source; preserve the saved cap.
         if row.use_browser_cookies {
             row.browser_cookie_source.clone()
         } else {
@@ -277,6 +269,64 @@ fn row_to_subscription(row: &rusqlite::Row<'_>) -> rusqlite::Result<TiktokSubscr
     })
 }
 
+pub(crate) struct NormalizedTiktokSubscriptionInput {
+    pub(crate) id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) source_url: String,
+    pub(crate) folder_map: String,
+    pub(crate) output_dir_override: Option<String>,
+    pub(crate) use_browser_cookies: bool,
+    pub(crate) browser_cookie_source: Option<String>,
+    pub(crate) active: bool,
+    pub(crate) interval: i64,
+    pub(crate) max_items: i64,
+}
+
+pub(crate) fn normalize_upsert(req: TiktokSubscriptionUpsert) -> Result<NormalizedTiktokSubscriptionInput> {
+    let title = normalize_title(&req.title)?;
+    let source_url = normalize_profile_url(&req.source_url)?;
+    let folder_map = sanitize_folder_map(
+        req.folder_map
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(&title),
+    );
+    let output_dir_override = req
+        .output_dir_override
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let browser_cookie_source = if req.use_browser_cookies {
+        Some(
+            jobs::normalize_browser_cookie_source(req.browser_cookie_source.as_deref())?
+                .ok_or_else(|| {
+                    EngineError::InstallFailed("choose a browser for TikTok cookies".to_string())
+                })?,
+        )
+    } else {
+        None
+    };
+    let interval = req
+        .refresh_interval_minutes
+        .unwrap_or(DEFAULT_REFRESH_INTERVAL_MINUTES)
+        .clamp(MIN_REFRESH_INTERVAL_MINUTES, MAX_REFRESH_INTERVAL_MINUTES);
+    let max_items = req
+        .max_items_per_refresh
+        .unwrap_or(DEFAULT_MAX_ITEMS)
+        .clamp(0, MAX_ITEMS);
+    Ok(NormalizedTiktokSubscriptionInput {
+        id: req.id.filter(|value| !value.trim().is_empty()),
+        title,
+        source_url,
+        folder_map,
+        output_dir_override,
+        use_browser_cookies: req.use_browser_cookies,
+        browser_cookie_source,
+        active: req.active,
+        interval,
+        max_items,
+    })
+}
+
 fn normalize_title(value: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -327,6 +377,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn duplicate_subscribe_preserves_existing_settings_while_explicit_edits_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        db::ensure_schema(&paths).unwrap();
+        let original = TiktokSubscriptionUpsert {
+            id: None, title: "Operator alias".into(), source_url: "https://www.tiktok.com/@creator".into(),
+            folder_map: Some("operator_folder".into()), output_dir_override: Some(dir.path().join("archive").to_string_lossy().into_owned()),
+            use_browser_cookies: true, browser_cookie_source: Some("firefox".into()), active: false,
+            refresh_interval_minutes: Some(480), max_items_per_refresh: Some(97),
+        };
+        let first = upsert_tiktok_subscription(&paths, original.clone()).unwrap();
+        let mut duplicate = original;
+        duplicate.title = duplicate.source_url.clone(); duplicate.folder_map = None; duplicate.output_dir_override = None;
+        duplicate.use_browser_cookies = false; duplicate.browser_cookie_source = None;
+        duplicate.active = true; duplicate.refresh_interval_minutes = Some(60); duplicate.max_items_per_refresh = Some(30);
+        let reused = subscribe_tiktok_subscription(&paths, duplicate.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(&reused).unwrap());
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(list_tiktok_subscriptions(&paths).unwrap().remove(0)).unwrap());
+        duplicate.id = Some(first.id); duplicate.title = "Explicit edit".into();
+        assert_eq!(upsert_tiktok_subscription(&paths, duplicate.clone()).unwrap().title, "Explicit edit");
+        duplicate.id = None; duplicate.title = "Legacy upsert".into();
+        assert_eq!(upsert_tiktok_subscription(&paths, duplicate).unwrap().title, "Legacy upsert");
+    }
+
+    #[test]
     fn tiktok_rows_are_provider_specific_and_survive_restart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().to_path_buf());
@@ -347,6 +422,15 @@ mod tests {
             },
         )
         .expect("save");
+        let cwd = std::env::current_dir().unwrap();
+        let mut relative = saved.clone();
+        relative.output_dir_override = Some("relative-tiktok".into());
+        assert_eq!(tiktok_subscription_output_dir(&paths, &relative).unwrap(), paths.host_download_dir().join("relative-tiktok"));
+        assert_eq!(std::env::current_dir().unwrap(), cwd);
+        let invalid = AppPaths::new(dir.path().join("invalid-config"));
+        std::fs::create_dir_all(invalid.config_dir()).unwrap();
+        std::fs::write(invalid.feature_storage_roots_config_path(), "invalid json").unwrap();
+        assert!(tiktok_subscription_output_dir(&invalid, &saved).is_err());
         assert_eq!(saved.max_items_per_refresh, 12);
         let conn = db::open_readonly(&paths).expect("db");
         let youtube_rows: i64 = conn
@@ -371,7 +455,8 @@ mod tests {
         assert_eq!(queued[0].track, "tiktok_recurring");
         let params: serde_json::Value =
             serde_json::from_str(&queued[0].params_json).expect("refresh params");
-        assert_eq!(params["max_items"], 12);
+        assert_eq!(params["max_items"], 0);
+        assert_eq!(saved.max_items_per_refresh, 12);
         assert_eq!(params["source_page_url"], saved.source_url);
 
         delete_tiktok_subscription(&paths, &saved.id).expect("archive subscription");

@@ -1,0 +1,5452 @@
+{
+  "file_id": "VV-DIAG-20261020-DISK-CONTINUATION",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "status": "EXACT_IRP_INIT_OWNERS_FOR_RETAINED_IO_NOT_COMPLETE_ROOT_CAUSE",
+  "sources": {
+    "directory": "governance\\research\\download_freeze_trace_20261020\\VVFreeze20261020_44217741e665\\decoded_scoped_03",
+    "etl_sha256": "b9bb1f457186900abde96010e4c50333c7a9d9036b8c29ff2b7e5c0b0e74cdc9",
+    "raw_etl_passes_this_analysis": 0
+  },
+  "method": "Chronological latest sameIRP Init -> expected completion only; nonnegative event timestamp delta must agree with raw HighResResponseTime-derived ElapsedTimeMSec within0.1ms. Ownership from Init only. Global FileName/FileRundown associations retained separately from owner proof.",
+  "all_record_counts": {
+    "DiskIO/ReadInit": 3837,
+    "DiskIO/Write": 27536,
+    "DiskIO/Read": 11535,
+    "DiskIO/WriteInit": 4999,
+    "DiskIO/FlushBuffers": 1468,
+    "DiskIO/FlushInit": 219
+  },
+  "accepted_pairs": 8034,
+  "unmatched_or_rejected": {
+    "DiskIO/Write": 22722,
+    "DiskIO/Read": 8194,
+    "DiskIO/FlushBuffers": 1293,
+    "inconsistent_or_reused_IRP": 296
+  },
+  "full_interval_owner_summary": {
+    "1/267248/DiskIO/Read": {
+      "count": 153,
+      "bytes": 632320,
+      "elapsed_sum_ms": 3709.382000000028,
+      "max_elapsed_ms": 153.793700000002,
+      "image_paths": []
+    },
+    "1/406956/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 66.16660000000002,
+      "max_elapsed_ms": 66.16660000000002,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\grep.exe"
+      ]
+    },
+    "1/470140/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 73.80799999999999,
+      "max_elapsed_ms": 73.80799999999999,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/244036/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 66.89150000000018,
+      "max_elapsed_ms": 66.89150000000018,
+      "image_paths": []
+    },
+    "1/495832/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 74.3252,
+      "max_elapsed_ms": 74.3252,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/466212/DiskIO/Read": {
+      "count": 3,
+      "bytes": 23552,
+      "elapsed_sum_ms": 186.3209000000004,
+      "max_elapsed_ms": 93.3416000000002,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/440784/DiskIO/Read": {
+      "count": 10,
+      "bytes": 137216,
+      "elapsed_sum_ms": 713.694400000014,
+      "max_elapsed_ms": 118.70059999999648,
+      "image_paths": []
+    },
+    "1/83012/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 67.07169999999996,
+      "max_elapsed_ms": 67.07169999999996,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\grep.exe"
+      ]
+    },
+    "1/294984/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 67.29379999999992,
+      "max_elapsed_ms": 67.29379999999992,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\Microsoft.YourPhone_1.26082.121.0_x64__8wekyb3d8bbwe\\YourPhoneAppProxyHost.exe"
+      ]
+    },
+    "1/518116/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 127.91930000000002,
+      "max_elapsed_ms": 67.3164999999999,
+      "image_paths": []
+    },
+    "1/134016/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 67.42309999999998,
+      "max_elapsed_ms": 67.42309999999998,
+      "image_paths": []
+    },
+    "1/138612/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.44069999999988,
+      "max_elapsed_ms": 67.44069999999988,
+      "image_paths": []
+    },
+    "1/521528/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.44229999999993,
+      "max_elapsed_ms": 67.44229999999993,
+      "image_paths": []
+    },
+    "1/317048/DiskIO/Read": {
+      "count": 30,
+      "bytes": 409600,
+      "elapsed_sum_ms": 2271.9170000000113,
+      "max_elapsed_ms": 233.33800000000338,
+      "image_paths": []
+    },
+    "1/198676/DiskIO/Read": {
+      "count": 24,
+      "bytes": 358400,
+      "elapsed_sum_ms": 1963.0446000000243,
+      "max_elapsed_ms": 167.17320000000473,
+      "image_paths": []
+    },
+    "1/221440/DiskIO/Read": {
+      "count": 1,
+      "bytes": 12288,
+      "elapsed_sum_ms": 67.58870000000002,
+      "max_elapsed_ms": 67.58870000000002,
+      "image_paths": [
+        "C:\\Program Files\\Adobe\\Adobe Creative Cloud\\ACC\\Creative Cloud UI Helper.exe"
+      ]
+    },
+    "1/135580/DiskIO/Read": {
+      "count": 8,
+      "bytes": 106496,
+      "elapsed_sum_ms": 658.5097999999987,
+      "max_elapsed_ms": 141.0090999999993,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\Claude_2.37337.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+      ]
+    },
+    "1/299196/DiskIO/Read": {
+      "count": 12,
+      "bytes": 154112,
+      "elapsed_sum_ms": 1578.9084999999961,
+      "max_elapsed_ms": 977.9030999999959,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\CEF\\NVIDIA Overlay.exe"
+      ]
+    },
+    "1/449748/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.60699999999997,
+      "max_elapsed_ms": 67.60699999999997,
+      "image_paths": []
+    },
+    "1/399496/DiskIO/Read": {
+      "count": 2,
+      "bytes": 12288,
+      "elapsed_sum_ms": 185.99399999999923,
+      "max_elapsed_ms": 118.33729999999923,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "1/402776/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.63429999999994,
+      "max_elapsed_ms": 67.63429999999994,
+      "image_paths": []
+    },
+    "1/489736/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.63560000000007,
+      "max_elapsed_ms": 67.63560000000007,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\CEF\\NVIDIA Overlay.exe"
+      ]
+    },
+    "1/416032/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 67.64879999999994,
+      "max_elapsed_ms": 67.64879999999994,
+      "image_paths": []
+    },
+    "1/197112/DiskIO/Read": {
+      "count": 2,
+      "bytes": 28672,
+      "elapsed_sum_ms": 169.15859999999998,
+      "max_elapsed_ms": 101.12339999999995,
+      "image_paths": [
+        "C:\\Windows\\System32\\svchost.exe"
+      ]
+    },
+    "1/311808/DiskIO/Read": {
+      "count": 3,
+      "bytes": 36864,
+      "elapsed_sum_ms": 152.59809999999288,
+      "max_elapsed_ms": 84.07490000000007,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\OpenAI\\Codex\\runtimes\\cua_node\\a9ba6825a525118c\\bin\\node_modules\\@oai\\sky\\bin\\windows\\swift\\x64\\codex-computer-use-swift.exe"
+      ]
+    },
+    "1/259724/DiskIO/Read": {
+      "count": 5,
+      "bytes": 45056,
+      "elapsed_sum_ms": 285.5139000000004,
+      "max_elapsed_ms": 109.68000000000006,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/469840/DiskIO/Read": {
+      "count": 5,
+      "bytes": 57344,
+      "elapsed_sum_ms": 289.52499999999986,
+      "max_elapsed_ms": 109.43000000000006,
+      "image_paths": []
+    },
+    "1/353000/DiskIO/Read": {
+      "count": 60,
+      "bytes": 834048,
+      "elapsed_sum_ms": 23406.951699999965,
+      "max_elapsed_ms": 7393.866399999999,
+      "image_paths": [
+        "C:\\Windows\\System32\\backgroundTaskHost.exe"
+      ]
+    },
+    "1/251792/DiskIO/Read": {
+      "count": 91,
+      "bytes": 1036288,
+      "elapsed_sum_ms": 6312.817099999989,
+      "max_elapsed_ms": 142.78519999999844,
+      "image_paths": [
+        "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26090.9-0\\MsMpEng.exe"
+      ]
+    },
+    "1/439092/DiskIO/Read": {
+      "count": 5,
+      "bytes": 20480,
+      "elapsed_sum_ms": 285.8439000000001,
+      "max_elapsed_ms": 109.36910000000012,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/526200/DiskIO/Read": {
+      "count": 6,
+      "bytes": 60928,
+      "elapsed_sum_ms": 292.34670000000006,
+      "max_elapsed_ms": 109.36329999999998,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/305028/DiskIO/Read": {
+      "count": 6,
+      "bytes": 286720,
+      "elapsed_sum_ms": 304.1605000000129,
+      "max_elapsed_ms": 110.33940000000007,
+      "image_paths": []
+    },
+    "1/268120/DiskIO/Read": {
+      "count": 5,
+      "bytes": 53248,
+      "elapsed_sum_ms": 351.34540000000015,
+      "max_elapsed_ms": 110.28839999999991,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\MicrosoftWindows.CrossDevice_1.26082.74.0_x64__cw5n1h2txyewy\\CrossDeviceService.exe"
+      ]
+    },
+    "1/213500/DiskIO/Read": {
+      "count": 127,
+      "bytes": 726016,
+      "elapsed_sum_ms": 4955.776899999999,
+      "max_elapsed_ms": 119.94509999999991,
+      "image_paths": []
+    },
+    "1/191548/DiskIO/Read": {
+      "count": 24,
+      "bytes": 282624,
+      "elapsed_sum_ms": 1435.7460999999964,
+      "max_elapsed_ms": 112.25270000000091,
+      "image_paths": [
+        "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26090.9-0\\NisSrv.exe"
+      ]
+    },
+    "1/397896/DiskIO/Read": {
+      "count": 56,
+      "bytes": 766976,
+      "elapsed_sum_ms": 3043.6004000000057,
+      "max_elapsed_ms": 125.76910000000134,
+      "image_paths": []
+    },
+    "1/286740/DiskIO/Read": {
+      "count": 2,
+      "bytes": 67584,
+      "elapsed_sum_ms": 138.66180000000008,
+      "max_elapsed_ms": 116.19160000000011,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\OpenAI\\Codex\\bin\\9614f1d9b40d9c4f\\codex.exe"
+      ]
+    },
+    "1/339248/DiskIO/Read": {
+      "count": 49,
+      "bytes": 662528,
+      "elapsed_sum_ms": 3254.9299999999794,
+      "max_elapsed_ms": 143.17499999999927,
+      "image_paths": []
+    },
+    "1/477628/DiskIO/Read": {
+      "count": 6,
+      "bytes": 124928,
+      "elapsed_sum_ms": 278.24599999999987,
+      "max_elapsed_ms": 110.11020000000008,
+      "image_paths": []
+    },
+    "1/339924/DiskIO/Read": {
+      "count": 5,
+      "bytes": 18432,
+      "elapsed_sum_ms": 255.00369999999998,
+      "max_elapsed_ms": 110.09719999999993,
+      "image_paths": []
+    },
+    "1/276092/DiskIO/Read": {
+      "count": 5,
+      "bytes": 18432,
+      "elapsed_sum_ms": 261.15039999999976,
+      "max_elapsed_ms": 110.41179999999986,
+      "image_paths": []
+    },
+    "1/0/DiskIO/Write": {
+      "count": 63,
+      "bytes": 1156096,
+      "elapsed_sum_ms": 2834.189099999955,
+      "max_elapsed_ms": 633.6252999999997,
+      "image_paths": [
+        "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+      ]
+    },
+    "1/268120/DiskIO/Write": {
+      "count": 1,
+      "bytes": 3584,
+      "elapsed_sum_ms": 100.05829999999992,
+      "max_elapsed_ms": 100.05829999999992,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\MicrosoftWindows.CrossDevice_1.26082.74.0_x64__cw5n1h2txyewy\\CrossDeviceService.exe"
+      ]
+    },
+    "1/493064/DiskIO/Read": {
+      "count": 3,
+      "bytes": 32768,
+      "elapsed_sum_ms": 225.1029000000019,
+      "max_elapsed_ms": 111.72019999999998,
+      "image_paths": []
+    },
+    "1/4200/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 107.40550000000007,
+      "max_elapsed_ms": 107.40550000000007,
+      "image_paths": []
+    },
+    "1/522392/DiskIO/Read": {
+      "count": 7,
+      "bytes": 77824,
+      "elapsed_sum_ms": 780.3472000000127,
+      "max_elapsed_ms": 126.82960000001185,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe"
+      ]
+    },
+    "1/343664/DiskIO/Read": {
+      "count": 5,
+      "bytes": 45056,
+      "elapsed_sum_ms": 226.33720000000017,
+      "max_elapsed_ms": 109.5426,
+      "image_paths": []
+    },
+    "1/4/DiskIO/Write": {
+      "count": 1786,
+      "bytes": 47069696,
+      "elapsed_sum_ms": 69942.16519999996,
+      "max_elapsed_ms": 3392.06259999999,
+      "image_paths": []
+    },
+    "1/0/DiskIO/Read": {
+      "count": 3,
+      "bytes": 24576,
+      "elapsed_sum_ms": 219.97039999999674,
+      "max_elapsed_ms": 109.25800000000004,
+      "image_paths": [
+        "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+      ]
+    },
+    "1/378728/DiskIO/Read": {
+      "count": 220,
+      "bytes": 995328,
+      "elapsed_sum_ms": 11264.10159999998,
+      "max_elapsed_ms": 177.58239999999932,
+      "image_paths": []
+    },
+    "1/4/DiskIO/Read": {
+      "count": 137,
+      "bytes": 9302016,
+      "elapsed_sum_ms": 15304.745499999852,
+      "max_elapsed_ms": 6205.422000000006,
+      "image_paths": []
+    },
+    "1/474968/DiskIO/Read": {
+      "count": 7,
+      "bytes": 40960,
+      "elapsed_sum_ms": 258.9820000000009,
+      "max_elapsed_ms": 107.50330000000008,
+      "image_paths": []
+    },
+    "1/413076/DiskIO/Read": {
+      "count": 7,
+      "bytes": 32768,
+      "elapsed_sum_ms": 278.33649999999966,
+      "max_elapsed_ms": 100.7772,
+      "image_paths": []
+    },
+    "1/306880/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 45.01639999998861,
+      "max_elapsed_ms": 39.509900000000016,
+      "image_paths": []
+    },
+    "1/438132/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 39.585399999999936,
+      "max_elapsed_ms": 39.585399999999936,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.cargo\\bin\\rg.exe"
+      ]
+    },
+    "1/421368/DiskIO/Read": {
+      "count": 11,
+      "bytes": 154624,
+      "elapsed_sum_ms": 1639.8673000000274,
+      "max_elapsed_ms": 1098.6847000000053,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe"
+      ]
+    },
+    "1/465800/DiskIO/Read": {
+      "count": 6,
+      "bytes": 24576,
+      "elapsed_sum_ms": 252.73270000000025,
+      "max_elapsed_ms": 100.62529999999992,
+      "image_paths": []
+    },
+    "1/438372/DiskIO/Read": {
+      "count": 17,
+      "bytes": 233472,
+      "elapsed_sum_ms": 1164.647800000004,
+      "max_elapsed_ms": 143.44700000000012,
+      "image_paths": []
+    },
+    "1/517428/DiskIO/Read": {
+      "count": 25,
+      "bytes": 356352,
+      "elapsed_sum_ms": 1710.5057000000038,
+      "max_elapsed_ms": 143.48489999999947,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/284288/DiskIO/Read": {
+      "count": 5,
+      "bytes": 20480,
+      "elapsed_sum_ms": 151.82110000000011,
+      "max_elapsed_ms": 100.53279999999995,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/299980/DiskIO/Read": {
+      "count": 5,
+      "bytes": 19968,
+      "elapsed_sum_ms": 208.94740000000002,
+      "max_elapsed_ms": 100.20629999999983,
+      "image_paths": []
+    },
+    "1/335248/DiskIO/Read": {
+      "count": 5,
+      "bytes": 671744,
+      "elapsed_sum_ms": 199.11119999999983,
+      "max_elapsed_ms": 106.81819999999993,
+      "image_paths": []
+    },
+    "1/305596/DiskIO/Read": {
+      "count": 105,
+      "bytes": 1052672,
+      "elapsed_sum_ms": 6369.59749999999,
+      "max_elapsed_ms": 156.72479999999996,
+      "image_paths": []
+    },
+    "1/474776/DiskIO/Read": {
+      "count": 4,
+      "bytes": 16384,
+      "elapsed_sum_ms": 184.12109999999961,
+      "max_elapsed_ms": 106.83549999999991,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/525360/DiskIO/Read": {
+      "count": 5,
+      "bytes": 303104,
+      "elapsed_sum_ms": 178.6208999999999,
+      "max_elapsed_ms": 106.93079999999986,
+      "image_paths": []
+    },
+    "1/501564/DiskIO/Read": {
+      "count": 5,
+      "bytes": 24576,
+      "elapsed_sum_ms": 162.25629999999978,
+      "max_elapsed_ms": 100.3297,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/1708/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 102.77790000000005,
+      "max_elapsed_ms": 102.77790000000005,
+      "image_paths": [
+        "C:\\Windows\\System32\\csrss.exe"
+      ]
+    },
+    "1/501800/DiskIO/Read": {
+      "count": 8,
+      "bytes": 52736,
+      "elapsed_sum_ms": 350.9962000000005,
+      "max_elapsed_ms": 111.87790000000018,
+      "image_paths": []
+    },
+    "0/0/DiskIO/Write": {
+      "count": 19,
+      "bytes": 12337152,
+      "elapsed_sum_ms": 2909.047599999986,
+      "max_elapsed_ms": 314.9481999999998,
+      "image_paths": [
+        "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+      ]
+    },
+    "0/337360/DiskIO/Write": {
+      "count": 4,
+      "bytes": 1712128,
+      "elapsed_sum_ms": 1022.4071000000001,
+      "max_elapsed_ms": 324.4039,
+      "image_paths": []
+    },
+    "0/7004/DiskIO/Write": {
+      "count": 1,
+      "bytes": 720896,
+      "elapsed_sum_ms": 182.38740000000007,
+      "max_elapsed_ms": 182.38740000000007,
+      "image_paths": []
+    },
+    "0/511808/DiskIO/Read": {
+      "count": 9,
+      "bytes": 137728,
+      "elapsed_sum_ms": 2640.2751000000117,
+      "max_elapsed_ms": 696.8451000000059,
+      "image_paths": [
+        "D:\\Projects\\LLM projects\\Ferric_Forager\\.fforager-artifacts\\cargo-target\\debug\\fforager-xtask.exe"
+      ]
+    },
+    "1/431688/DiskIO/FlushBuffers": {
+      "count": 62,
+      "bytes": 0,
+      "elapsed_sum_ms": 7223.064500000047,
+      "max_elapsed_ms": 384.9502999999968,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe"
+      ]
+    },
+    "1/431688/DiskIO/Read": {
+      "count": 8,
+      "bytes": 69632,
+      "elapsed_sum_ms": 626.4764999999948,
+      "max_elapsed_ms": 127.01499999999942,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe"
+      ]
+    },
+    "1/503480/DiskIO/Read": {
+      "count": 4,
+      "bytes": 16384,
+      "elapsed_sum_ms": 121.48100000000022,
+      "max_elapsed_ms": 107.33549999999991,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/29380/DiskIO/Read": {
+      "count": 15,
+      "bytes": 69632,
+      "elapsed_sum_ms": 610.6834000000006,
+      "max_elapsed_ms": 109.83079999999995,
+      "image_paths": [
+        "C:\\Windows\\System32\\svchost.exe"
+      ]
+    },
+    "1/280384/DiskIO/Read": {
+      "count": 3,
+      "bytes": 12288,
+      "elapsed_sum_ms": 104.55200000000036,
+      "max_elapsed_ms": 98.8402000000001,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/506828/DiskIO/Read": {
+      "count": 14,
+      "bytes": 201216,
+      "elapsed_sum_ms": 966.6951000000056,
+      "max_elapsed_ms": 126.26270000000659,
+      "image_paths": [
+        "C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_feedb8c0271ca811\\Display.NvContainer\\NVDisplay.Container.exe"
+      ]
+    },
+    "1/413836/DiskIO/Read": {
+      "count": 11,
+      "bytes": 150016,
+      "elapsed_sum_ms": 539.7752000000005,
+      "max_elapsed_ms": 108.41620000000012,
+      "image_paths": []
+    },
+    "1/424436/DiskIO/Read": {
+      "count": 34,
+      "bytes": 498176,
+      "elapsed_sum_ms": 2093.539600000002,
+      "max_elapsed_ms": 133.77080000000024,
+      "image_paths": []
+    },
+    "1/4980/DiskIO/Read": {
+      "count": 21,
+      "bytes": 401408,
+      "elapsed_sum_ms": 1443.438600000002,
+      "max_elapsed_ms": 119.86450000000013,
+      "image_paths": []
+    },
+    "1/241452/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 37.18820000000005,
+      "max_elapsed_ms": 37.18820000000005,
+      "image_paths": []
+    },
+    "1/44312/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 23.02319999999986,
+      "max_elapsed_ms": 23.02319999999986,
+      "image_paths": []
+    },
+    "1/436588/DiskIO/Read": {
+      "count": 6,
+      "bytes": 61440,
+      "elapsed_sum_ms": 103.87620000000015,
+      "max_elapsed_ms": 89.98889999999983,
+      "image_paths": []
+    },
+    "1/6880/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 70.21969999999988,
+      "max_elapsed_ms": 70.21969999999988,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "1/371432/DiskIO/Read": {
+      "count": 4,
+      "bytes": 28672,
+      "elapsed_sum_ms": 278.30120000000375,
+      "max_elapsed_ms": 109.62600000000384,
+      "image_paths": []
+    },
+    "1/414600/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 38.786800000000085,
+      "max_elapsed_ms": 38.786800000000085,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/465900/DiskIO/FlushBuffers": {
+      "count": 32,
+      "bytes": 0,
+      "elapsed_sum_ms": 4814.163300000004,
+      "max_elapsed_ms": 309.80169999999634,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/4/DiskIO/FlushBuffers": {
+      "count": 13,
+      "bytes": 0,
+      "elapsed_sum_ms": 1726.9647999999916,
+      "max_elapsed_ms": 326.213499999998,
+      "image_paths": []
+    },
+    "1/378728/DiskIO/Write": {
+      "count": 8,
+      "bytes": 86016,
+      "elapsed_sum_ms": 127.66520000000196,
+      "max_elapsed_ms": 126.24409999999989,
+      "image_paths": []
+    },
+    "1/299980/DiskIO/Write": {
+      "count": 1,
+      "bytes": 3072,
+      "elapsed_sum_ms": 0.5223000000000866,
+      "max_elapsed_ms": 0.5223000000000866,
+      "image_paths": []
+    },
+    "1/413836/DiskIO/Write": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 0.5797999999999774,
+      "max_elapsed_ms": 0.5797999999999774,
+      "image_paths": []
+    },
+    "1/371432/DiskIO/Write": {
+      "count": 3,
+      "bytes": 36864,
+      "elapsed_sum_ms": 108.428600000002,
+      "max_elapsed_ms": 106.10950000000003,
+      "image_paths": []
+    },
+    "1/213500/DiskIO/Write": {
+      "count": 4,
+      "bytes": 90112,
+      "elapsed_sum_ms": 4.555000000000746,
+      "max_elapsed_ms": 2.701100000000224,
+      "image_paths": []
+    },
+    "1/15800/DiskIO/Read": {
+      "count": 6,
+      "bytes": 98304,
+      "elapsed_sum_ms": 423.8987999999956,
+      "max_elapsed_ms": 118.16359999999986,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "1/335248/DiskIO/Write": {
+      "count": 2,
+      "bytes": 53248,
+      "elapsed_sum_ms": 13.335399999999936,
+      "max_elapsed_ms": 6.713999999999942,
+      "image_paths": []
+    },
+    "1/431688/DiskIO/Write": {
+      "count": 247,
+      "bytes": 3969024,
+      "elapsed_sum_ms": 10043.404700000036,
+      "max_elapsed_ms": 207.5847000000067,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe"
+      ]
+    },
+    "1/5644/DiskIO/Read": {
+      "count": 1,
+      "bytes": 245760,
+      "elapsed_sum_ms": 2.417799999999943,
+      "max_elapsed_ms": 2.417799999999943,
+      "image_paths": []
+    },
+    "0/4/DiskIO/Write": {
+      "count": 2203,
+      "bytes": 1235091456,
+      "elapsed_sum_ms": 53390.81930000001,
+      "max_elapsed_ms": 364.3839999999982,
+      "image_paths": []
+    },
+    "0/439092/DiskIO/Write": {
+      "count": 1,
+      "bytes": 24576,
+      "elapsed_sum_ms": 71.60179999999991,
+      "max_elapsed_ms": 71.60179999999991,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/284288/DiskIO/Read": {
+      "count": 38,
+      "bytes": 155648,
+      "elapsed_sum_ms": 10532.06469999998,
+      "max_elapsed_ms": 711.5570999999909,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/474776/DiskIO/Read": {
+      "count": 49,
+      "bytes": 200704,
+      "elapsed_sum_ms": 11001.03559999995,
+      "max_elapsed_ms": 718.2614999999932,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/440864/DiskIO/Read": {
+      "count": 29,
+      "bytes": 430080,
+      "elapsed_sum_ms": 2432.9661000000106,
+      "max_elapsed_ms": 137.49779999999737,
+      "image_paths": [
+        "C:\\Windows\\System32\\DriverStore\\FileRepository\\nv_dispi.inf_amd64_feedb8c0271ca811\\Display.NvContainer\\NVDisplay.Container.exe"
+      ]
+    },
+    "1/406092/DiskIO/Read": {
+      "count": 5,
+      "bytes": 159744,
+      "elapsed_sum_ms": 345.5695999999996,
+      "max_elapsed_ms": 108.53510000000006,
+      "image_paths": []
+    },
+    "0/276092/DiskIO/Read": {
+      "count": 8,
+      "bytes": 434176,
+      "elapsed_sum_ms": 1570.9042999999992,
+      "max_elapsed_ms": 251.84130000000005,
+      "image_paths": []
+    },
+    "0/477628/DiskIO/Read": {
+      "count": 7,
+      "bytes": 331776,
+      "elapsed_sum_ms": 1171.6667000000007,
+      "max_elapsed_ms": 298.77459999999974,
+      "image_paths": []
+    },
+    "0/525360/DiskIO/Read": {
+      "count": 133,
+      "bytes": 6671360,
+      "elapsed_sum_ms": 11116.333699999977,
+      "max_elapsed_ms": 783.2908999999927,
+      "image_paths": []
+    },
+    "0/335248/DiskIO/Read": {
+      "count": 5,
+      "bytes": 311296,
+      "elapsed_sum_ms": 1019.3489999999999,
+      "max_elapsed_ms": 281.81899999999996,
+      "image_paths": []
+    },
+    "0/0/DiskIO/Read": {
+      "count": 2,
+      "bytes": 67584,
+      "elapsed_sum_ms": 449.2660000000001,
+      "max_elapsed_ms": 359.0452,
+      "image_paths": [
+        "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+      ]
+    },
+    "0/526200/DiskIO/Read": {
+      "count": 7,
+      "bytes": 413696,
+      "elapsed_sum_ms": 1622.6077,
+      "max_elapsed_ms": 424.04900000000043,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/343664/DiskIO/Read": {
+      "count": 18,
+      "bytes": 73728,
+      "elapsed_sum_ms": 3378.458299999997,
+      "max_elapsed_ms": 583.4470000000001,
+      "image_paths": []
+    },
+    "0/501564/DiskIO/Read": {
+      "count": 52,
+      "bytes": 203776,
+      "elapsed_sum_ms": 11798.418300000023,
+      "max_elapsed_ms": 669.0901999999915,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/339924/DiskIO/Read": {
+      "count": 40,
+      "bytes": 1225216,
+      "elapsed_sum_ms": 9943.926000000036,
+      "max_elapsed_ms": 730.8013000000064,
+      "image_paths": []
+    },
+    "0/299980/DiskIO/Read": {
+      "count": 19,
+      "bytes": 1200128,
+      "elapsed_sum_ms": 3076.842300000006,
+      "max_elapsed_ms": 375.9217000000026,
+      "image_paths": []
+    },
+    "0/503480/DiskIO/Read": {
+      "count": 38,
+      "bytes": 155648,
+      "elapsed_sum_ms": 9392.036100000016,
+      "max_elapsed_ms": 703.4640999999974,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/15800/DiskIO/FlushBuffers": {
+      "count": 5,
+      "bytes": 0,
+      "elapsed_sum_ms": 535.355299999997,
+      "max_elapsed_ms": 208.19090000000006,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "0/501800/DiskIO/Read": {
+      "count": 6,
+      "bytes": 278528,
+      "elapsed_sum_ms": 1099.8911999999996,
+      "max_elapsed_ms": 292.5609999999997,
+      "image_paths": []
+    },
+    "0/280384/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 223.86570000000006,
+      "max_elapsed_ms": 223.86570000000006,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/513176/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 152.97690000000011,
+      "max_elapsed_ms": 152.97690000000011,
+      "image_paths": []
+    },
+    "1/422220/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 66.52089999999998,
+      "max_elapsed_ms": 66.52089999999998,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\tail.exe"
+      ]
+    },
+    "1/240132/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 66.52579999999989,
+      "max_elapsed_ms": 66.52579999999989,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\tail.exe"
+      ]
+    },
+    "1/392148/DiskIO/Read": {
+      "count": 38,
+      "bytes": 475136,
+      "elapsed_sum_ms": 2426.168200000001,
+      "max_elapsed_ms": 123.20769999999902,
+      "image_paths": []
+    },
+    "1/15800/DiskIO/Write": {
+      "count": 6,
+      "bytes": 86016,
+      "elapsed_sum_ms": 435.8715000000127,
+      "max_elapsed_ms": 117.7217999999998,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "1/465896/DiskIO/Read": {
+      "count": 3,
+      "bytes": 28672,
+      "elapsed_sum_ms": 237.25660000000153,
+      "max_elapsed_ms": 119.58690000000206,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\155.0.4283.62\\msedgewebview2.exe"
+      ]
+    },
+    "0/517428/DiskIO/Read": {
+      "count": 7,
+      "bytes": 315392,
+      "elapsed_sum_ms": 1341.139799999996,
+      "max_elapsed_ms": 354.9629,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "0/427368/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.4113,
+      "max_elapsed_ms": 342.4113,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/461932/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.43309999999997,
+      "max_elapsed_ms": 342.43309999999997,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/476956/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.42930000000024,
+      "max_elapsed_ms": 342.42930000000024,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/389828/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.4358,
+      "max_elapsed_ms": 342.4358,
+      "image_paths": []
+    },
+    "0/469840/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.4391999999998,
+      "max_elapsed_ms": 342.4391999999998,
+      "image_paths": []
+    },
+    "0/259724/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.4464999999998,
+      "max_elapsed_ms": 342.4464999999998,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/439092/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 342.60289999999986,
+      "max_elapsed_ms": 342.60289999999986,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/265344/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 190.2380999999998,
+      "max_elapsed_ms": 190.2380999999998,
+      "image_paths": []
+    },
+    "1/301172/DiskIO/Read": {
+      "count": 8,
+      "bytes": 155648,
+      "elapsed_sum_ms": 719.5623000000041,
+      "max_elapsed_ms": 149.36929999999847,
+      "image_paths": [
+        "C:\\Program Files\\Common Files\\Adobe\\Adobe Desktop Common\\Core\\Creative Cloud Helper.exe"
+      ]
+    },
+    "1/204060/DiskIO/Read": {
+      "count": 4,
+      "bytes": 49152,
+      "elapsed_sum_ms": 155.94710000000032,
+      "max_elapsed_ms": 91.68269999999984,
+      "image_paths": [
+        "C:\\Windows\\System32\\svchost.exe"
+      ]
+    },
+    "1/423180/DiskIO/Read": {
+      "count": 4,
+      "bytes": 53248,
+      "elapsed_sum_ms": 272.120599999997,
+      "max_elapsed_ms": 99.2541999999994,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT-Desktop_1.2026.190.0_x64__2p2nqsd0c76g0\\app\\ChatGPT Classic.exe"
+      ]
+    },
+    "1/487336/DiskIO/Read": {
+      "count": 7,
+      "bytes": 114688,
+      "elapsed_sum_ms": 358.13939999999957,
+      "max_elapsed_ms": 116.02080000000024,
+      "image_paths": [
+        "C:\\Program Files\\Git\\cmd\\git.exe",
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "1/443600/DiskIO/Read": {
+      "count": 15,
+      "bytes": 176128,
+      "elapsed_sum_ms": 972.1479000000068,
+      "max_elapsed_ms": 143.59330000000045,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/389828/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 29.445799999999963,
+      "max_elapsed_ms": 29.445799999999963,
+      "image_paths": []
+    },
+    "1/498372/DiskIO/Read": {
+      "count": 8,
+      "bytes": 77824,
+      "elapsed_sum_ms": 435.7664,
+      "max_elapsed_ms": 115.98399999999992,
+      "image_paths": []
+    },
+    "1/246560/DiskIO/Read": {
+      "count": 11,
+      "bytes": 155648,
+      "elapsed_sum_ms": 583.2806000000028,
+      "max_elapsed_ms": 111.24880000000121,
+      "image_paths": []
+    },
+    "1/392448/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 84.50630000000001,
+      "max_elapsed_ms": 84.50630000000001,
+      "image_paths": []
+    },
+    "1/494856/DiskIO/Read": {
+      "count": 5,
+      "bytes": 122880,
+      "elapsed_sum_ms": 296.771900000027,
+      "max_elapsed_ms": 107.81430000001274,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/206060/DiskIO/Read": {
+      "count": 4,
+      "bytes": 53248,
+      "elapsed_sum_ms": 82.21359999999959,
+      "max_elapsed_ms": 70.35059999999976,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\ShadowPlay\\nvsphelper64.exe"
+      ]
+    },
+    "1/230116/DiskIO/Read": {
+      "count": 21,
+      "bytes": 327680,
+      "elapsed_sum_ms": 1517.7967999999883,
+      "max_elapsed_ms": 120.1875,
+      "image_paths": []
+    },
+    "1/281464/DiskIO/Read": {
+      "count": 4,
+      "bytes": 40960,
+      "elapsed_sum_ms": 50.86510000000044,
+      "max_elapsed_ms": 38.119300000000294,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\155.0.4283.45\\msedgewebview2.exe"
+      ]
+    },
+    "1/388488/DiskIO/Read": {
+      "count": 14,
+      "bytes": 200704,
+      "elapsed_sum_ms": 1482.6393999999973,
+      "max_elapsed_ms": 601.9124999999913,
+      "image_paths": []
+    },
+    "1/4980/DiskIO/Write": {
+      "count": 5,
+      "bytes": 61440,
+      "elapsed_sum_ms": 113.9712999999947,
+      "max_elapsed_ms": 110.23289999999997,
+      "image_paths": []
+    },
+    "1/5644/DiskIO/Write": {
+      "count": 7,
+      "bytes": 114688,
+      "elapsed_sum_ms": 113.30650000000378,
+      "max_elapsed_ms": 101.3801000000094,
+      "image_paths": []
+    },
+    "1/280384/DiskIO/Write": {
+      "count": 2,
+      "bytes": 8192,
+      "elapsed_sum_ms": 90.6839,
+      "max_elapsed_ms": 90.02170000000024,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/337360/DiskIO/Write": {
+      "count": 7,
+      "bytes": 102400,
+      "elapsed_sum_ms": 460.2925999999766,
+      "max_elapsed_ms": 205.8125999999902,
+      "image_paths": []
+    },
+    "1/427368/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 0.21030000000018845,
+      "max_elapsed_ms": 0.21030000000018845,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/513176/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 383.81179999999995,
+      "max_elapsed_ms": 383.81179999999995,
+      "image_paths": []
+    },
+    "0/436588/DiskIO/Write": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 242.2166000000002,
+      "max_elapsed_ms": 193.64040000000023,
+      "image_paths": []
+    },
+    "0/443600/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 167.79170000000022,
+      "max_elapsed_ms": 167.79170000000022,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "0/413076/DiskIO/Read": {
+      "count": 6,
+      "bytes": 131072,
+      "elapsed_sum_ms": 654.1423000000018,
+      "max_elapsed_ms": 246.66570000000002,
+      "image_paths": []
+    },
+    "1/402112/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 99.346,
+      "max_elapsed_ms": 99.346,
+      "image_paths": []
+    },
+    "1/47624/DiskIO/Read": {
+      "count": 20,
+      "bytes": 270336,
+      "elapsed_sum_ms": 1688.8150000000169,
+      "max_elapsed_ms": 132.6255000000092,
+      "image_paths": []
+    },
+    "0/474968/DiskIO/Read": {
+      "count": 3,
+      "bytes": 84480,
+      "elapsed_sum_ms": 777.6713000000018,
+      "max_elapsed_ms": 315.97420000000056,
+      "image_paths": []
+    },
+    "0/465800/DiskIO/Read": {
+      "count": 10,
+      "bytes": 428032,
+      "elapsed_sum_ms": 1109.6731000000054,
+      "max_elapsed_ms": 287.85419999999976,
+      "image_paths": []
+    },
+    "0/213500/DiskIO/Read": {
+      "count": 49,
+      "bytes": 200704,
+      "elapsed_sum_ms": 10196.774799999997,
+      "max_elapsed_ms": 436.3040000000001,
+      "image_paths": []
+    },
+    "1/476956/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 110.21680000000015,
+      "max_elapsed_ms": 110.21680000000015,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/489736/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 110.17350000000033,
+      "max_elapsed_ms": 110.17350000000033,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\CEF\\NVIDIA Overlay.exe"
+      ]
+    },
+    "1/465900/DiskIO/Write": {
+      "count": 137,
+      "bytes": 2887680,
+      "elapsed_sum_ms": 9503.054800000047,
+      "max_elapsed_ms": 631.1496999999945,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/406300/DiskIO/Read": {
+      "count": 9,
+      "bytes": 79872,
+      "elapsed_sum_ms": 773.5317000000005,
+      "max_elapsed_ms": 117.77709999999979,
+      "image_paths": []
+    },
+    "1/381332/DiskIO/Read": {
+      "count": 5,
+      "bytes": 32768,
+      "elapsed_sum_ms": 377.3568,
+      "max_elapsed_ms": 112.54050000000007,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "1/330864/DiskIO/Read": {
+      "count": 7,
+      "bytes": 53248,
+      "elapsed_sum_ms": 468.67240000000083,
+      "max_elapsed_ms": 112.56860000000006,
+      "image_paths": []
+    },
+    "1/525472/DiskIO/Read": {
+      "count": 5,
+      "bytes": 20480,
+      "elapsed_sum_ms": 267.7683000000002,
+      "max_elapsed_ms": 109.9961000000003,
+      "image_paths": []
+    },
+    "1/506932/DiskIO/Read": {
+      "count": 7,
+      "bytes": 28672,
+      "elapsed_sum_ms": 480.30860000000075,
+      "max_elapsed_ms": 112.47629999999981,
+      "image_paths": []
+    },
+    "1/498260/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 6.295300000000225,
+      "max_elapsed_ms": 6.295300000000225,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/508496/DiskIO/Read": {
+      "count": 5,
+      "bytes": 36864,
+      "elapsed_sum_ms": 370.63120000000026,
+      "max_elapsed_ms": 119.67610000000013,
+      "image_paths": []
+    },
+    "1/282780/DiskIO/Read": {
+      "count": 7,
+      "bytes": 53248,
+      "elapsed_sum_ms": 372.56160000000045,
+      "max_elapsed_ms": 119.63200000000006,
+      "image_paths": []
+    },
+    "0/265344/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 440.05319999999983,
+      "max_elapsed_ms": 440.05319999999983,
+      "image_paths": []
+    },
+    "0/466212/DiskIO/Write": {
+      "count": 1,
+      "bytes": 1048576,
+      "elapsed_sum_ms": 243.59789999999975,
+      "max_elapsed_ms": 243.59789999999975,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "0/495832/DiskIO/Read": {
+      "count": 1,
+      "bytes": 5120,
+      "elapsed_sum_ms": 192.33469999999988,
+      "max_elapsed_ms": 192.33469999999988,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/3824/DiskIO/Read": {
+      "count": 3,
+      "bytes": 36864,
+      "elapsed_sum_ms": 332.19820000000027,
+      "max_elapsed_ms": 118.0929000000001,
+      "image_paths": [
+        "C:\\Windows\\System32\\svchost.exe"
+      ]
+    },
+    "1/485572/DiskIO/Read": {
+      "count": 6,
+      "bytes": 50176,
+      "elapsed_sum_ms": 493.2480000000005,
+      "max_elapsed_ms": 116.14610000000039,
+      "image_paths": [
+        "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+      ]
+    },
+    "0/469840/DiskIO/Write": {
+      "count": 1,
+      "bytes": 73728,
+      "elapsed_sum_ms": 18.434799999999996,
+      "max_elapsed_ms": 18.434799999999996,
+      "image_paths": []
+    },
+    "0/498408/DiskIO/Write": {
+      "count": 1,
+      "bytes": 73728,
+      "elapsed_sum_ms": 19.294200000000274,
+      "max_elapsed_ms": 19.294200000000274,
+      "image_paths": []
+    },
+    "0/389828/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 19.326000000000022,
+      "max_elapsed_ms": 19.326000000000022,
+      "image_paths": []
+    },
+    "0/413836/DiskIO/Write": {
+      "count": 2,
+      "bytes": 49152,
+      "elapsed_sum_ms": 35.872299999999996,
+      "max_elapsed_ms": 19.911600000000362,
+      "image_paths": []
+    },
+    "0/461932/DiskIO/Read": {
+      "count": 1,
+      "bytes": 5632,
+      "elapsed_sum_ms": 177.86119999999983,
+      "max_elapsed_ms": 177.86119999999983,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/4980/DiskIO/Read": {
+      "count": 1,
+      "bytes": 3072,
+      "elapsed_sum_ms": 232.24940000000015,
+      "max_elapsed_ms": 232.24940000000015,
+      "image_paths": []
+    },
+    "0/470140/DiskIO/Write": {
+      "count": 2,
+      "bytes": 274432,
+      "elapsed_sum_ms": 128.08300000000008,
+      "max_elapsed_ms": 64.16740000000027,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "0/30368/DiskIO/Write": {
+      "count": 2,
+      "bytes": 786432,
+      "elapsed_sum_ms": 132.1536000000001,
+      "max_elapsed_ms": 67.32310000000007,
+      "image_paths": []
+    },
+    "1/342580/DiskIO/Read": {
+      "count": 3,
+      "bytes": 49152,
+      "elapsed_sum_ms": 167.08179999999993,
+      "max_elapsed_ms": 119.86290000000008,
+      "image_paths": [
+        "C:\\Program Files\\Adobe\\Adobe Creative Cloud\\ACC\\Creative Cloud UI Helper.exe"
+      ]
+    },
+    "0/348212/DiskIO/Write": {
+      "count": 2,
+      "bytes": 2170880,
+      "elapsed_sum_ms": 230.04340000000002,
+      "max_elapsed_ms": 135.5364999999997,
+      "image_paths": []
+    },
+    "0/461932/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 365.14469999999983,
+      "max_elapsed_ms": 365.14469999999983,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/353000/DiskIO/Write": {
+      "count": 1,
+      "bytes": 1048576,
+      "elapsed_sum_ms": 126.58269999999993,
+      "max_elapsed_ms": 126.58269999999993,
+      "image_paths": [
+        "C:\\Windows\\System32\\backgroundTaskHost.exe"
+      ]
+    },
+    "0/251792/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 354.17999999999984,
+      "max_elapsed_ms": 354.17999999999984,
+      "image_paths": [
+        "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26090.9-0\\MsMpEng.exe"
+      ]
+    },
+    "0/466212/DiskIO/Read": {
+      "count": 1,
+      "bytes": 13824,
+      "elapsed_sum_ms": 168.9423999999999,
+      "max_elapsed_ms": 168.9423999999999,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "0/465900/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4608,
+      "elapsed_sum_ms": 144.6232,
+      "max_elapsed_ms": 144.6232,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/353000/DiskIO/Write": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 131.90099999999666,
+      "max_elapsed_ms": 131.22549999999683,
+      "image_paths": [
+        "C:\\Windows\\System32\\backgroundTaskHost.exe"
+      ]
+    },
+    "1/337360/DiskIO/Read": {
+      "count": 4,
+      "bytes": 28672,
+      "elapsed_sum_ms": 277.7004000000006,
+      "max_elapsed_ms": 109.27669999999989,
+      "image_paths": []
+    },
+    "1/495832/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 3.344300000000203,
+      "max_elapsed_ms": 3.344300000000203,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/317048/DiskIO/Write": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 1.8837000000003172,
+      "max_elapsed_ms": 1.8837000000003172,
+      "image_paths": []
+    },
+    "1/2148/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 1.256199999999808,
+      "max_elapsed_ms": 1.256199999999808,
+      "image_paths": []
+    },
+    "1/473792/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 11.411999999999807,
+      "max_elapsed_ms": 11.411999999999807,
+      "image_paths": []
+    },
+    "1/348720/DiskIO/Read": {
+      "count": 20,
+      "bytes": 307200,
+      "elapsed_sum_ms": 1009.9864000000016,
+      "max_elapsed_ms": 119.630799999999,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\Claude_2.37337.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+      ]
+    },
+    "0/494856/DiskIO/Write": {
+      "count": 1,
+      "bytes": 36864,
+      "elapsed_sum_ms": 185.80049999999983,
+      "max_elapsed_ms": 185.80049999999983,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/497172/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 31.308599999999842,
+      "max_elapsed_ms": 31.308599999999842,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/406960/DiskIO/Read": {
+      "count": 7,
+      "bytes": 159744,
+      "elapsed_sum_ms": 425.1449000000248,
+      "max_elapsed_ms": 111.42940000000817,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/282660/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 185.6794,
+      "max_elapsed_ms": 134.35039999999935,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/401816/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 56.08600000000024,
+      "max_elapsed_ms": 56.08600000000024,
+      "image_paths": []
+    },
+    "1/421368/DiskIO/Write": {
+      "count": 2,
+      "bytes": 28672,
+      "elapsed_sum_ms": 0.3775999999970736,
+      "max_elapsed_ms": 0.2595999999975902,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe"
+      ]
+    },
+    "1/350588/DiskIO/Read": {
+      "count": 6,
+      "bytes": 98304,
+      "elapsed_sum_ms": 898.6058000000176,
+      "max_elapsed_ms": 203.7624999999971,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT-Desktop_1.2026.190.0_x64__2p2nqsd0c76g0\\app\\ChatGPT Classic.exe"
+      ]
+    },
+    "1/29096/DiskIO/Write": {
+      "count": 8,
+      "bytes": 46592,
+      "elapsed_sum_ms": 571.9290999999967,
+      "max_elapsed_ms": 140.54210000000603,
+      "image_paths": []
+    },
+    "1/463152/DiskIO/Write": {
+      "count": 4,
+      "bytes": 16384,
+      "elapsed_sum_ms": 386.85589999999866,
+      "max_elapsed_ms": 122.42109999999957,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/13796/DiskIO/Read": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 270.09389999999803,
+      "max_elapsed_ms": 149.52499999999782,
+      "image_paths": []
+    },
+    "1/308536/DiskIO/Read": {
+      "count": 35,
+      "bytes": 238080,
+      "elapsed_sum_ms": 668.7040000000252,
+      "max_elapsed_ms": 119.6895999999997,
+      "image_paths": []
+    },
+    "1/220304/DiskIO/Read": {
+      "count": 10,
+      "bytes": 180224,
+      "elapsed_sum_ms": 720.7778999999973,
+      "max_elapsed_ms": 136.68830000000162,
+      "image_paths": []
+    },
+    "1/8148/DiskIO/Read": {
+      "count": 25,
+      "bytes": 307200,
+      "elapsed_sum_ms": 3016.151299999987,
+      "max_elapsed_ms": 999.8171999999977,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Steam\\bin\\cef\\cef.win64\\steamwebhelper.exe"
+      ]
+    },
+    "1/47624/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 127.59279999999853,
+      "max_elapsed_ms": 127.59279999999853,
+      "image_paths": []
+    },
+    "1/282996/DiskIO/Read": {
+      "count": 3,
+      "bytes": 43008,
+      "elapsed_sum_ms": 343.6381999999976,
+      "max_elapsed_ms": 159.7710999999981,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.lmstudio\\extensions\\frameworks\\lmlink-connector-win-x86_64-avx2-0.1.1\\lmlink-connector.exe"
+      ]
+    },
+    "1/474844/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 16.192300000000614,
+      "max_elapsed_ms": 16.192300000000614,
+      "image_paths": [
+        "C:\\Windows\\System32\\SearchProtocolHost.exe"
+      ]
+    },
+    "1/30368/DiskIO/Write": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 9.852799999991475,
+      "max_elapsed_ms": 9.320200000000114,
+      "image_paths": []
+    },
+    "1/493692/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 76.22830000000067,
+      "max_elapsed_ms": 76.22830000000067,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/472/DiskIO/Write": {
+      "count": 4,
+      "bytes": 32768,
+      "elapsed_sum_ms": 124.4966000000004,
+      "max_elapsed_ms": 123.3969999999972,
+      "image_paths": []
+    },
+    "0/427244/DiskIO/Write": {
+      "count": 2,
+      "bytes": 45056,
+      "elapsed_sum_ms": 1.3847999999979947,
+      "max_elapsed_ms": 0.9375999999992928,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "0/282660/DiskIO/Read": {
+      "count": 5,
+      "bytes": 138752,
+      "elapsed_sum_ms": 709.322299999998,
+      "max_elapsed_ms": 314.46019999999953,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/238948/DiskIO/Read": {
+      "count": 2,
+      "bytes": 90112,
+      "elapsed_sum_ms": 69.15789999999834,
+      "max_elapsed_ms": 65.52270000000135,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/500892/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 250.69190000000162,
+      "max_elapsed_ms": 128.40040000000045,
+      "image_paths": []
+    },
+    "1/395912/DiskIO/Read": {
+      "count": 20,
+      "bytes": 294912,
+      "elapsed_sum_ms": 1940.3384000000042,
+      "max_elapsed_ms": 193.35520000000542,
+      "image_paths": []
+    },
+    "1/339116/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 94.22789999999986,
+      "max_elapsed_ms": 94.22789999999986,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\155.0.4283.45\\msedgewebview2.exe"
+      ]
+    },
+    "0/477628/DiskIO/Write": {
+      "count": 2,
+      "bytes": 2199552,
+      "elapsed_sum_ms": 35.155800000000454,
+      "max_elapsed_ms": 22.768600000001243,
+      "image_paths": []
+    },
+    "1/503172/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 79.54629999999997,
+      "max_elapsed_ms": 79.54629999999997,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "1/518196/DiskIO/Write": {
+      "count": 6,
+      "bytes": 79360,
+      "elapsed_sum_ms": 128.40430000000015,
+      "max_elapsed_ms": 58.802700000000186,
+      "image_paths": []
+    },
+    "1/518196/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 59.38550000000032,
+      "max_elapsed_ms": 59.38550000000032,
+      "image_paths": []
+    },
+    "1/87020/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 101.23810000000049,
+      "max_elapsed_ms": 101.23810000000049,
+      "image_paths": []
+    },
+    "1/502600/DiskIO/Read": {
+      "count": 4,
+      "bytes": 53248,
+      "elapsed_sum_ms": 317.97729999999865,
+      "max_elapsed_ms": 124.84019999999873,
+      "image_paths": []
+    },
+    "1/397788/DiskIO/Read": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 174.61379999999554,
+      "max_elapsed_ms": 116.41299999999683,
+      "image_paths": [
+        "C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\TextInputHost.exe"
+      ]
+    },
+    "1/515160/DiskIO/Read": {
+      "count": 6,
+      "bytes": 102400,
+      "elapsed_sum_ms": 427.34100000000035,
+      "max_elapsed_ms": 143.5005999999994,
+      "image_paths": []
+    },
+    "1/465900/DiskIO/Read": {
+      "count": 24,
+      "bytes": 368640,
+      "elapsed_sum_ms": 1512.8451000000096,
+      "max_elapsed_ms": 149.4386999999988,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/29096/DiskIO/Read": {
+      "count": 5,
+      "bytes": 50176,
+      "elapsed_sum_ms": 274.5327000000034,
+      "max_elapsed_ms": 162.11190000000352,
+      "image_paths": []
+    },
+    "1/446856/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 8.854999999999563,
+      "max_elapsed_ms": 8.854999999999563,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\generations\\runtime_480a2d969caf004608098b99\\tools\\ffmpeg\\ffmpeg.exe"
+      ]
+    },
+    "1/367388/DiskIO/Read": {
+      "count": 16,
+      "bytes": 217088,
+      "elapsed_sum_ms": 1052.3930999999793,
+      "max_elapsed_ms": 113.04709999999977,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\154.0.4258.62\\msedgewebview2.exe"
+      ]
+    },
+    "1/369256/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 44.229300000002695,
+      "max_elapsed_ms": 44.229300000002695,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "0/4/DiskIO/FlushBuffers": {
+      "count": 2,
+      "bytes": 0,
+      "elapsed_sum_ms": 224.862000000001,
+      "max_elapsed_ms": 113.67309999999998,
+      "image_paths": []
+    },
+    "0/276092/DiskIO/Write": {
+      "count": 3,
+      "bytes": 118784,
+      "elapsed_sum_ms": 21.896499999998923,
+      "max_elapsed_ms": 17.18920000000071,
+      "image_paths": []
+    },
+    "1/493060/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 49.96060000000216,
+      "max_elapsed_ms": 49.96060000000216,
+      "image_paths": []
+    },
+    "0/276092/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 158.6883999999991,
+      "max_elapsed_ms": 158.6883999999991,
+      "image_paths": []
+    },
+    "1/446856/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 102.4288000000015,
+      "max_elapsed_ms": 102.4288000000015,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\generations\\runtime_480a2d969caf004608098b99\\tools\\ffmpeg\\ffmpeg.exe"
+      ]
+    },
+    "0/335248/DiskIO/Write": {
+      "count": 3,
+      "bytes": 12685312,
+      "elapsed_sum_ms": 545.8343000000023,
+      "max_elapsed_ms": 273.94750000000204,
+      "image_paths": []
+    },
+    "1/413960/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 12.399399999998423,
+      "max_elapsed_ms": 12.399399999998423,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/411600/DiskIO/Read": {
+      "count": 1,
+      "bytes": 24576,
+      "elapsed_sum_ms": 36.8836999999985,
+      "max_elapsed_ms": 36.8836999999985,
+      "image_paths": []
+    },
+    "0/496980/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 181.8918999999987,
+      "max_elapsed_ms": 181.8918999999987,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/437796/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 1.6788000000015018,
+      "max_elapsed_ms": 1.6788000000015018,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/518116/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 0.19800000000032014,
+      "max_elapsed_ms": 0.19800000000032014,
+      "image_paths": []
+    },
+    "1/391768/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 71.67359999999826,
+      "max_elapsed_ms": 71.67359999999826,
+      "image_paths": []
+    },
+    "1/525288/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 9.95260000000053,
+      "max_elapsed_ms": 9.95260000000053,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "1/518112/DiskIO/Read": {
+      "count": 4,
+      "bytes": 45056,
+      "elapsed_sum_ms": 161.01190000000497,
+      "max_elapsed_ms": 132.58790000000226,
+      "image_paths": []
+    },
+    "1/331888/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 60.81629999999859,
+      "max_elapsed_ms": 60.81629999999859,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/395916/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 14.46809999999823,
+      "max_elapsed_ms": 14.46809999999823,
+      "image_paths": []
+    },
+    "1/3340/DiskIO/Read": {
+      "count": 13,
+      "bytes": 602112,
+      "elapsed_sum_ms": 572.5391999999956,
+      "max_elapsed_ms": 140.73430000000008,
+      "image_paths": []
+    },
+    "1/497268/DiskIO/Read": {
+      "count": 19,
+      "bytes": 372736,
+      "elapsed_sum_ms": 8892.22130000002,
+      "max_elapsed_ms": 4362.517399999997,
+      "image_paths": []
+    },
+    "1/235928/DiskIO/Write": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 0.08910000000105356,
+      "max_elapsed_ms": 0.08910000000105356,
+      "image_paths": []
+    },
+    "1/400724/DiskIO/Read": {
+      "count": 36,
+      "bytes": 717824,
+      "elapsed_sum_ms": 2850.4237000000285,
+      "max_elapsed_ms": 152.7395000000106,
+      "image_paths": [
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+      ]
+    },
+    "1/339356/DiskIO/Read": {
+      "count": 14,
+      "bytes": 200704,
+      "elapsed_sum_ms": 1297.6513999999988,
+      "max_elapsed_ms": 160.2515999999996,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\154.0.4258.62\\msedgewebview2.exe"
+      ]
+    },
+    "1/328768/DiskIO/Read": {
+      "count": 5,
+      "bytes": 81920,
+      "elapsed_sum_ms": 466.7779999999948,
+      "max_elapsed_ms": 157.29339999999866,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\154.0.4258.62\\msedgewebview2.exe"
+      ]
+    },
+    "1/473896/DiskIO/Read": {
+      "count": 14,
+      "bytes": 168448,
+      "elapsed_sum_ms": 909.1346000000194,
+      "max_elapsed_ms": 128.9716000000044,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe"
+      ]
+    },
+    "1/29992/DiskIO/Read": {
+      "count": 2,
+      "bytes": 31744,
+      "elapsed_sum_ms": 129.59629999999743,
+      "max_elapsed_ms": 97.47169999999824,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.cargo\\bin\\cargo-nextest.exe"
+      ]
+    },
+    "1/235928/DiskIO/Read": {
+      "count": 3,
+      "bytes": 49152,
+      "elapsed_sum_ms": 202.80920000000697,
+      "max_elapsed_ms": 103.0801000000065,
+      "image_paths": []
+    },
+    "1/468396/DiskIO/Read": {
+      "count": 12,
+      "bytes": 49152,
+      "elapsed_sum_ms": 15067.227900000002,
+      "max_elapsed_ms": 5090.2359,
+      "image_paths": []
+    },
+    "0/518112/DiskIO/Read": {
+      "count": 6,
+      "bytes": 24576,
+      "elapsed_sum_ms": 1163.551400000004,
+      "max_elapsed_ms": 301.8595999999998,
+      "image_paths": []
+    },
+    "1/4340/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 77.14970000000176,
+      "max_elapsed_ms": 77.14970000000176,
+      "image_paths": []
+    },
+    "1/16316/DiskIO/Read": {
+      "count": 2,
+      "bytes": 65536,
+      "elapsed_sum_ms": 375.86549999999625,
+      "max_elapsed_ms": 249.90389999999752,
+      "image_paths": []
+    },
+    "0/496980/DiskIO/Read": {
+      "count": 11,
+      "bytes": 593920,
+      "elapsed_sum_ms": 954.3253999999979,
+      "max_elapsed_ms": 349.76910000000134,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "0/299980/DiskIO/Write": {
+      "count": 2,
+      "bytes": 102400,
+      "elapsed_sum_ms": 35.15469999999914,
+      "max_elapsed_ms": 34.0853999999963,
+      "image_paths": []
+    },
+    "1/468396/DiskIO/Write": {
+      "count": 7,
+      "bytes": 151552,
+      "elapsed_sum_ms": 99.94290000000183,
+      "max_elapsed_ms": 99.2890999999945,
+      "image_paths": []
+    },
+    "1/406204/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 31.728799999997136,
+      "max_elapsed_ms": 31.728799999997136,
+      "image_paths": []
+    },
+    "0/471192/DiskIO/Read": {
+      "count": 44,
+      "bytes": 180224,
+      "elapsed_sum_ms": 8769.31820000003,
+      "max_elapsed_ms": 546.1373000000021,
+      "image_paths": []
+    },
+    "0/4/DiskIO/Read": {
+      "count": 4,
+      "bytes": 569344,
+      "elapsed_sum_ms": 113.25629999999364,
+      "max_elapsed_ms": 52.81039999999484,
+      "image_paths": []
+    },
+    "1/426112/DiskIO/Read": {
+      "count": 2,
+      "bytes": 16384,
+      "elapsed_sum_ms": 109.07730000000447,
+      "max_elapsed_ms": 93.21760000000359,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell\\pwsh.exe"
+      ]
+    },
+    "0/517360/DiskIO/Read": {
+      "count": 13,
+      "bytes": 10485760,
+      "elapsed_sum_ms": 2599.044399999948,
+      "max_elapsed_ms": 332.4516999999978,
+      "image_paths": []
+    },
+    "1/459032/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 108.10489999999845,
+      "max_elapsed_ms": 108.10489999999845,
+      "image_paths": []
+    },
+    "1/426376/DiskIO/Write": {
+      "count": 4,
+      "bytes": 24576,
+      "elapsed_sum_ms": 15.928100000004633,
+      "max_elapsed_ms": 5.6005999999979394,
+      "image_paths": []
+    },
+    "1/16652/DiskIO/Read": {
+      "count": 15,
+      "bytes": 176128,
+      "elapsed_sum_ms": 1030.4245000000083,
+      "max_elapsed_ms": 186.26460000000225,
+      "image_paths": []
+    },
+    "0/472040/DiskIO/Read": {
+      "count": 58,
+      "bytes": 323584,
+      "elapsed_sum_ms": 9986.74330000001,
+      "max_elapsed_ms": 617.0146000000095,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/472992/DiskIO/Read": {
+      "count": 11,
+      "bytes": 139264,
+      "elapsed_sum_ms": 990.0700999999899,
+      "max_elapsed_ms": 117.34640000000218,
+      "image_paths": []
+    },
+    "1/500408/DiskIO/Read": {
+      "count": 11,
+      "bytes": 135168,
+      "elapsed_sum_ms": 561.9997000000003,
+      "max_elapsed_ms": 135.81579999999667,
+      "image_paths": []
+    },
+    "0/465800/DiskIO/Write": {
+      "count": 1,
+      "bytes": 1048576,
+      "elapsed_sum_ms": 31.080599999993865,
+      "max_elapsed_ms": 31.080599999993865,
+      "image_paths": []
+    },
+    "1/414704/DiskIO/Read": {
+      "count": 2,
+      "bytes": 81920,
+      "elapsed_sum_ms": 61.194400000000314,
+      "max_elapsed_ms": 51.143700000000536,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "0/523092/DiskIO/Read": {
+      "count": 31,
+      "bytes": 126976,
+      "elapsed_sum_ms": 8216.4968,
+      "max_elapsed_ms": 697.7888999999996,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/466164/DiskIO/Read": {
+      "count": 9,
+      "bytes": 131072,
+      "elapsed_sum_ms": 1535.129000000008,
+      "max_elapsed_ms": 1009.2804000000033,
+      "image_paths": [
+        "C:\\Windows\\System32\\CompatTelRunner.exe"
+      ]
+    },
+    "0/211116/DiskIO/Read": {
+      "count": 54,
+      "bytes": 221184,
+      "elapsed_sum_ms": 9286.512199999917,
+      "max_elapsed_ms": 715.0367999999871,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/18972/DiskIO/Read": {
+      "count": 4,
+      "bytes": 16384,
+      "elapsed_sum_ms": 201.8449999999866,
+      "max_elapsed_ms": 106.31109999999171,
+      "image_paths": []
+    },
+    "0/413076/DiskIO/Write": {
+      "count": 1,
+      "bytes": 73728,
+      "elapsed_sum_ms": 7.398600000000442,
+      "max_elapsed_ms": 7.398600000000442,
+      "image_paths": []
+    },
+    "1/422208/DiskIO/Read": {
+      "count": 6,
+      "bytes": 40960,
+      "elapsed_sum_ms": 165.32530000000406,
+      "max_elapsed_ms": 131.15299999999843,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "0/469396/DiskIO/Read": {
+      "count": 39,
+      "bytes": 159744,
+      "elapsed_sum_ms": 9248.215000000011,
+      "max_elapsed_ms": 704.1695999999938,
+      "image_paths": []
+    },
+    "1/295128/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 714.431899999996,
+      "max_elapsed_ms": 714.431899999996,
+      "image_paths": []
+    },
+    "1/29452/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 429.91419999999925,
+      "max_elapsed_ms": 429.91419999999925,
+      "image_paths": []
+    },
+    "1/479480/DiskIO/Read": {
+      "count": 2,
+      "bytes": 20480,
+      "elapsed_sum_ms": 117.09389999999985,
+      "max_elapsed_ms": 79.37619999999879,
+      "image_paths": []
+    },
+    "1/466248/DiskIO/Read": {
+      "count": 1,
+      "bytes": 3072,
+      "elapsed_sum_ms": 14.471900000004098,
+      "max_elapsed_ms": 14.471900000004098,
+      "image_paths": []
+    },
+    "1/405152/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 28.84730000000127,
+      "max_elapsed_ms": 28.84730000000127,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Steam\\bin\\cef\\cef.win64\\steamwebhelper.exe"
+      ]
+    },
+    "1/495340/DiskIO/Read": {
+      "count": 4,
+      "bytes": 40960,
+      "elapsed_sum_ms": 156.6443999999974,
+      "max_elapsed_ms": 84.60510000000068,
+      "image_paths": []
+    },
+    "1/497540/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 90.00430000000051,
+      "max_elapsed_ms": 90.00430000000051,
+      "image_paths": []
+    },
+    "0/505364/DiskIO/Write": {
+      "count": 2,
+      "bytes": 8192,
+      "elapsed_sum_ms": 149.01520000000164,
+      "max_elapsed_ms": 143.6661000000022,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\cargo.exe"
+      ]
+    },
+    "1/236628/DiskIO/Read": {
+      "count": 3,
+      "bytes": 40960,
+      "elapsed_sum_ms": 319.2410999999993,
+      "max_elapsed_ms": 143.488400000002,
+      "image_paths": []
+    },
+    "1/297952/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 55.88959999999497,
+      "max_elapsed_ms": 49.52629999999772,
+      "image_paths": []
+    },
+    "0/521772/DiskIO/Write": {
+      "count": 1,
+      "bytes": 307200,
+      "elapsed_sum_ms": 4.0239999999976135,
+      "max_elapsed_ms": 4.0239999999976135,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/415872/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 2.044000000001688,
+      "max_elapsed_ms": 2.044000000001688,
+      "image_paths": []
+    },
+    "1/207668/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 7.389200000005076,
+      "max_elapsed_ms": 7.389200000005076,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\OpenAI\\Codex\\runtimes\\cua_node\\a9ba6825a525118c\\bin\\node.exe"
+      ]
+    },
+    "1/5952/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 108.7045999999973,
+      "max_elapsed_ms": 108.7045999999973,
+      "image_paths": []
+    },
+    "1/394696/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 102.88510000000679,
+      "max_elapsed_ms": 102.88510000000679,
+      "image_paths": []
+    },
+    "1/494272/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 99.34570000000531,
+      "max_elapsed_ms": 99.34570000000531,
+      "image_paths": [
+        "C:\\Windows\\System32\\SearchFilterHost.exe"
+      ]
+    },
+    "1/353868/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 99.4204000000027,
+      "max_elapsed_ms": 99.4204000000027,
+      "image_paths": [
+        "C:\\Windows\\System32\\SearchFilterHost.exe"
+      ]
+    },
+    "1/466164/DiskIO/Write": {
+      "count": 17,
+      "bytes": 196608,
+      "elapsed_sum_ms": 5408.712599999984,
+      "max_elapsed_ms": 1778.1342000000004,
+      "image_paths": [
+        "C:\\Windows\\System32\\CompatTelRunner.exe"
+      ]
+    },
+    "1/317852/DiskIO/Read": {
+      "count": 2,
+      "bytes": 8192,
+      "elapsed_sum_ms": 253.9933000000019,
+      "max_elapsed_ms": 139.2557000000088,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "0/469524/DiskIO/Write": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 116.90609999999288,
+      "max_elapsed_ms": 116.90609999999288,
+      "image_paths": []
+    },
+    "1/304152/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 108.27219999999215,
+      "max_elapsed_ms": 108.27219999999215,
+      "image_paths": []
+    },
+    "1/336756/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 108.37459999999555,
+      "max_elapsed_ms": 108.37459999999555,
+      "image_paths": []
+    },
+    "1/334772/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 120.50960000000487,
+      "max_elapsed_ms": 120.50960000000487,
+      "image_paths": []
+    },
+    "1/318088/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 120.66939999999886,
+      "max_elapsed_ms": 120.66939999999886,
+      "image_paths": []
+    },
+    "1/408824/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 120.45209999999497,
+      "max_elapsed_ms": 120.45209999999497,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "1/296776/DiskIO/Read": {
+      "count": 1,
+      "bytes": 65536,
+      "elapsed_sum_ms": 126.30030000000261,
+      "max_elapsed_ms": 126.30030000000261,
+      "image_paths": []
+    },
+    "1/314044/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 212.2393999999913,
+      "max_elapsed_ms": 112.84919999999693,
+      "image_paths": []
+    },
+    "1/286740/DiskIO/Write": {
+      "count": 16,
+      "bytes": 106496,
+      "elapsed_sum_ms": 111.10809999996854,
+      "max_elapsed_ms": 105.15439999999944,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\OpenAI\\Codex\\bin\\9614f1d9b40d9c4f\\codex.exe"
+      ]
+    },
+    "1/367308/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 102.42530000000261,
+      "max_elapsed_ms": 102.42530000000261,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "1/374700/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 101.24869999999646,
+      "max_elapsed_ms": 101.24869999999646,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\155.0.4283.45\\msedgewebview2.exe"
+      ]
+    },
+    "1/263352/DiskIO/Read": {
+      "count": 1,
+      "bytes": 57344,
+      "elapsed_sum_ms": 101.36410000000615,
+      "max_elapsed_ms": 101.36410000000615,
+      "image_paths": []
+    },
+    "1/489584/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 82.28849999999511,
+      "max_elapsed_ms": 82.28849999999511,
+      "image_paths": []
+    },
+    "1/426408/DiskIO/Read": {
+      "count": 5,
+      "bytes": 65536,
+      "elapsed_sum_ms": 375.681299999982,
+      "max_elapsed_ms": 139.3070000000007,
+      "image_paths": []
+    },
+    "1/14036/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 151.33150000000023,
+      "max_elapsed_ms": 151.33150000000023,
+      "image_paths": [
+        "C:\\Program Files\\WSL\\wslrelay.exe"
+      ]
+    },
+    "1/213944/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 33.095100000005914,
+      "max_elapsed_ms": 32.20930000000226,
+      "image_paths": []
+    },
+    "1/5644/DiskIO/FlushBuffers": {
+      "count": 4,
+      "bytes": 0,
+      "elapsed_sum_ms": 384.36899999997695,
+      "max_elapsed_ms": 128.76870000000054,
+      "image_paths": []
+    },
+    "1/316220/DiskIO/Read": {
+      "count": 3,
+      "bytes": 49152,
+      "elapsed_sum_ms": 215.62159999998403,
+      "max_elapsed_ms": 89.69629999999597,
+      "image_paths": []
+    },
+    "1/198660/DiskIO/Read": {
+      "count": 1,
+      "bytes": 3584,
+      "elapsed_sum_ms": 66.34100000000035,
+      "max_elapsed_ms": 66.34100000000035,
+      "image_paths": []
+    },
+    "1/393968/DiskIO/Read": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 106.23229999998875,
+      "max_elapsed_ms": 101.78019999999378,
+      "image_paths": []
+    },
+    "1/505572/DiskIO/Read": {
+      "count": 3,
+      "bytes": 49152,
+      "elapsed_sum_ms": 149.25100000000384,
+      "max_elapsed_ms": 79.13720000001194,
+      "image_paths": []
+    },
+    "1/403084/DiskIO/Read": {
+      "count": 6,
+      "bytes": 86016,
+      "elapsed_sum_ms": 373.0345000000234,
+      "max_elapsed_ms": 105.09390000000712,
+      "image_paths": []
+    },
+    "1/493064/DiskIO/Write": {
+      "count": 3,
+      "bytes": 155648,
+      "elapsed_sum_ms": 0.5206000000180211,
+      "max_elapsed_ms": 0.21510000000125729,
+      "image_paths": []
+    },
+    "1/3020/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 4.25800000000163,
+      "max_elapsed_ms": 4.25800000000163,
+      "image_paths": [
+        "C:\\Windows\\System32\\svchost.exe"
+      ]
+    },
+    "1/19096/DiskIO/Read": {
+      "count": 2,
+      "bytes": 24576,
+      "elapsed_sum_ms": 216.30960000000778,
+      "max_elapsed_ms": 121.8758000000089,
+      "image_paths": []
+    },
+    "0/328000/DiskIO/Read": {
+      "count": 7,
+      "bytes": 6356992,
+      "elapsed_sum_ms": 840.5705999999773,
+      "max_elapsed_ms": 364.38240000000224,
+      "image_paths": []
+    },
+    "1/519836/DiskIO/Read": {
+      "count": 6,
+      "bytes": 86016,
+      "elapsed_sum_ms": 409.8926999999967,
+      "max_elapsed_ms": 134.33120000000054,
+      "image_paths": []
+    },
+    "1/301160/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 138.93989999999758,
+      "max_elapsed_ms": 138.93989999999758,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "0/343664/DiskIO/Write": {
+      "count": 4,
+      "bytes": 2572288,
+      "elapsed_sum_ms": 240.1362000000081,
+      "max_elapsed_ms": 170.20500000000175,
+      "image_paths": []
+    },
+    "1/474224/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 0.4342000000033295,
+      "max_elapsed_ms": 0.4342000000033295,
+      "image_paths": [
+        "C:\\Windows\\System32\\cmd.exe"
+      ]
+    },
+    "1/445884/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 128.3345999999874,
+      "max_elapsed_ms": 128.3345999999874,
+      "image_paths": []
+    },
+    "1/400188/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 29.382800000006682,
+      "max_elapsed_ms": 29.382800000006682,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Steam\\bin\\cef\\cef.win64\\steamwebhelper.exe"
+      ]
+    },
+    "1/367500/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 12.59649999999965,
+      "max_elapsed_ms": 12.59649999999965,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "0/367500/DiskIO/Write": {
+      "count": 2,
+      "bytes": 106496,
+      "elapsed_sum_ms": 9.601499999989755,
+      "max_elapsed_ms": 4.938099999999395,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/431000/DiskIO/Read": {
+      "count": 1,
+      "bytes": 4608,
+      "elapsed_sum_ms": 72.64079999999376,
+      "max_elapsed_ms": 72.64079999999376,
+      "image_paths": []
+    },
+    "0/367500/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 133.3481000000029,
+      "max_elapsed_ms": 133.3481000000029,
+      "image_paths": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
+      ]
+    },
+    "1/5376/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 29.134600000004866,
+      "max_elapsed_ms": 29.134600000004866,
+      "image_paths": [
+        "C:\\Windows\\System32\\DriverStore\\FileRepository\\logi_lamparray_usb.inf_amd64_dc165490f32791ad\\logi_lamparray_service.AMD64.exe"
+      ]
+    },
+    "1/209692/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 79.38150000000314,
+      "max_elapsed_ms": 79.38150000000314,
+      "image_paths": []
+    },
+    "1/445116/DiskIO/Read": {
+      "count": 10,
+      "bytes": 147456,
+      "elapsed_sum_ms": 512.7230000000272,
+      "max_elapsed_ms": 116.61820000001171,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/438372/DiskIO/Write": {
+      "count": 3,
+      "bytes": 40960,
+      "elapsed_sum_ms": 466.0015999999887,
+      "max_elapsed_ms": 210.77760000000126,
+      "image_paths": []
+    },
+    "1/485008/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 18.130099999994854,
+      "max_elapsed_ms": 18.130099999994854,
+      "image_paths": [
+        "C:\\Program Files\\Git\\cmd\\git.exe"
+      ]
+    },
+    "1/192372/DiskIO/Read": {
+      "count": 3,
+      "bytes": 36864,
+      "elapsed_sum_ms": 310.3313000000053,
+      "max_elapsed_ms": 118.9085999999952,
+      "image_paths": []
+    },
+    "1/203964/DiskIO/Read": {
+      "count": 6,
+      "bytes": 73728,
+      "elapsed_sum_ms": 171.2431000000215,
+      "max_elapsed_ms": 141.57290000001376,
+      "image_paths": []
+    },
+    "1/5152/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 0.11650000000372529,
+      "max_elapsed_ms": 0.11650000000372529,
+      "image_paths": [
+        "C:\\Windows\\System32\\vmwp.exe"
+      ]
+    },
+    "1/386616/DiskIO/Write": {
+      "count": 16,
+      "bytes": 188416,
+      "elapsed_sum_ms": 2157.045500000022,
+      "max_elapsed_ms": 164.03620000000228,
+      "image_paths": []
+    },
+    "1/386616/DiskIO/FlushBuffers": {
+      "count": 7,
+      "bytes": 0,
+      "elapsed_sum_ms": 1871.1252999999851,
+      "max_elapsed_ms": 318.6733999999997,
+      "image_paths": []
+    },
+    "0/386440/DiskIO/Read": {
+      "count": 22,
+      "bytes": 316416,
+      "elapsed_sum_ms": 7259.868000000002,
+      "max_elapsed_ms": 720.053700000004,
+      "image_paths": [
+        "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+      ]
+    },
+    "1/468396/DiskIO/FlushBuffers": {
+      "count": 2,
+      "bytes": 0,
+      "elapsed_sum_ms": 308.3318999999901,
+      "max_elapsed_ms": 302.79079999998794,
+      "image_paths": []
+    },
+    "1/516424/DiskIO/Read": {
+      "count": 8,
+      "bytes": 131072,
+      "elapsed_sum_ms": 616.4784000000218,
+      "max_elapsed_ms": 166.1365000000078,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/411396/DiskIO/Read": {
+      "count": 102,
+      "bytes": 1454080,
+      "elapsed_sum_ms": 7339.608500000017,
+      "max_elapsed_ms": 184.2563999999984,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/441860/DiskIO/Read": {
+      "count": 5,
+      "bytes": 61440,
+      "elapsed_sum_ms": 464.0590999999986,
+      "max_elapsed_ms": 150.6463000000076,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell\\pwsh.exe"
+      ]
+    },
+    "1/383808/DiskIO/Read": {
+      "count": 11,
+      "bytes": 122368,
+      "elapsed_sum_ms": 4130.666199999978,
+      "max_elapsed_ms": 3208.7764000000025,
+      "image_paths": []
+    },
+    "0/306904/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 8.420499999992899,
+      "max_elapsed_ms": 8.420499999992899,
+      "image_paths": [
+        "C:\\Windows\\System32\\conhost.exe"
+      ]
+    },
+    "1/383808/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 156.23530000000028,
+      "max_elapsed_ms": 156.23530000000028,
+      "image_paths": []
+    },
+    "1/301784/DiskIO/Write": {
+      "count": 10,
+      "bytes": 114688,
+      "elapsed_sum_ms": 1124.0950000000012,
+      "max_elapsed_ms": 161.15120000000752,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/4152/DiskIO/Read": {
+      "count": 1,
+      "bytes": 57344,
+      "elapsed_sum_ms": 108.59520000001066,
+      "max_elapsed_ms": 108.59520000001066,
+      "image_paths": []
+    },
+    "0/465900/DiskIO/Write": {
+      "count": 3,
+      "bytes": 589824,
+      "elapsed_sum_ms": 35.35350000001199,
+      "max_elapsed_ms": 13.09670000000915,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ]
+    },
+    "1/301784/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 136.6472000000067,
+      "max_elapsed_ms": 136.6472000000067,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/466212/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 7.422600000005332,
+      "max_elapsed_ms": 7.422600000005332,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
+      ]
+    },
+    "1/4200/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 0.5001999999949476,
+      "max_elapsed_ms": 0.5001999999949476,
+      "image_paths": []
+    },
+    "1/448864/DiskIO/Read": {
+      "count": 2,
+      "bytes": 9728,
+      "elapsed_sum_ms": 160.40679999999702,
+      "max_elapsed_ms": 127.642399999997,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "1/491268/DiskIO/Read": {
+      "count": 14,
+      "bytes": 176128,
+      "elapsed_sum_ms": 1221.0089999999764,
+      "max_elapsed_ms": 143.5749999999971,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell\\pwsh.exe"
+      ]
+    },
+    "0/411396/DiskIO/Write": {
+      "count": 1,
+      "bytes": 4096,
+      "elapsed_sum_ms": 0.336699999999837,
+      "max_elapsed_ms": 0.336699999999837,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ]
+    },
+    "1/516424/DiskIO/Write": {
+      "count": 5,
+      "bytes": 20480,
+      "elapsed_sum_ms": 34.7505000000092,
+      "max_elapsed_ms": 31.093999999997322,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/493064/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 3.363100000002305,
+      "max_elapsed_ms": 3.363100000002305,
+      "image_paths": []
+    },
+    "1/306880/DiskIO/Write": {
+      "count": 2,
+      "bytes": 65536,
+      "elapsed_sum_ms": 0.26600000000325963,
+      "max_elapsed_ms": 0.15120000000752043,
+      "image_paths": []
+    },
+    "1/306880/DiskIO/FlushBuffers": {
+      "count": 1,
+      "bytes": 0,
+      "elapsed_sum_ms": 5.660799999997835,
+      "max_elapsed_ms": 5.660799999997835,
+      "image_paths": []
+    },
+    "1/524664/DiskIO/Write": {
+      "count": 4,
+      "bytes": 262656,
+      "elapsed_sum_ms": 130.67389999997977,
+      "max_elapsed_ms": 100.86230000000796,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/524664/DiskIO/Read": {
+      "count": 7,
+      "bytes": 557056,
+      "elapsed_sum_ms": 427.24289999999746,
+      "max_elapsed_ms": 121.29259999998612,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\download_engines\\generations\\managed-66674953fe251b89f4d08c5f\\engine.exe"
+      ]
+    },
+    "1/7528/DiskIO/Read": {
+      "count": 2,
+      "bytes": 16384,
+      "elapsed_sum_ms": 74.2609000000084,
+      "max_elapsed_ms": 37.13670000000275,
+      "image_paths": []
+    },
+    "1/513972/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 101.42179999999644,
+      "max_elapsed_ms": 101.42179999999644,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+        "C:\\Program Files\\Git\\usr\\bin\\sleep.exe"
+      ]
+    },
+    "0/394012/DiskIO/Read": {
+      "count": 3,
+      "bytes": 1245184,
+      "elapsed_sum_ms": 1219.393299999996,
+      "max_elapsed_ms": 604.8473999999987,
+      "image_paths": [
+        "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+      ]
+    },
+    "1/424436/DiskIO/Write": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 108.85420000000158,
+      "max_elapsed_ms": 108.85420000000158,
+      "image_paths": []
+    },
+    "1/323428/DiskIO/Read": {
+      "count": 2,
+      "bytes": 81920,
+      "elapsed_sum_ms": 101.01539999998931,
+      "max_elapsed_ms": 96.09279999999853,
+      "image_paths": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1007.9446.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe"
+      ]
+    },
+    "1/513676/DiskIO/Read": {
+      "count": 4,
+      "bytes": 28672,
+      "elapsed_sum_ms": 122.92980000001262,
+      "max_elapsed_ms": 111.07159999999567,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Figma\\app-126.10.7\\Figma.exe"
+      ]
+    },
+    "1/491056/DiskIO/Read": {
+      "count": 1,
+      "bytes": 1536,
+      "elapsed_sum_ms": 11.66809999999532,
+      "max_elapsed_ms": 11.66809999999532,
+      "image_paths": []
+    },
+    "1/2148/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 69.00890000000072,
+      "max_elapsed_ms": 69.00890000000072,
+      "image_paths": []
+    },
+    "0/525360/DiskIO/Write": {
+      "count": 3,
+      "bytes": 122880,
+      "elapsed_sum_ms": 8.317999999999302,
+      "max_elapsed_ms": 7.212499999994179,
+      "image_paths": []
+    },
+    "0/524272/DiskIO/Read": {
+      "count": 6,
+      "bytes": 6291456,
+      "elapsed_sum_ms": 780.4723999999696,
+      "max_elapsed_ms": 246.99269999998796,
+      "image_paths": [
+        "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+      ]
+    },
+    "1/265504/DiskIO/Read": {
+      "count": 9,
+      "bytes": 139264,
+      "elapsed_sum_ms": 465.57350000001315,
+      "max_elapsed_ms": 106.3801000000094,
+      "image_paths": [
+        "C:\\Program Files\\Git\\usr\\bin\\cat.exe"
+      ]
+    },
+    "1/5152/DiskIO/Read": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 94.0390999999945,
+      "max_elapsed_ms": 94.0390999999945,
+      "image_paths": [
+        "C:\\Windows\\System32\\vmwp.exe"
+      ]
+    },
+    "1/280056/DiskIO/Read": {
+      "count": 1,
+      "bytes": 2560,
+      "elapsed_sum_ms": 79.5057000000088,
+      "max_elapsed_ms": 79.5057000000088,
+      "image_paths": []
+    },
+    "1/475444/DiskIO/Read": {
+      "count": 7,
+      "bytes": 81920,
+      "elapsed_sum_ms": 343.10929999996733,
+      "max_elapsed_ms": 115.03310000000056,
+      "image_paths": [
+        "C:\\Windows\\System32\\wpr.exe"
+      ]
+    },
+    "1/522720/DiskIO/Read": {
+      "count": 1,
+      "bytes": 8192,
+      "elapsed_sum_ms": 31.5853000000061,
+      "max_elapsed_ms": 31.5853000000061,
+      "image_paths": []
+    }
+  },
+  "exact_db_window_disk1_owner_summary": {
+    "299196": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 977.9030999999959,
+      "max_elapsed_ms": 977.9030999999959,
+      "image_paths": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\CEF\\NVIDIA Overlay.exe"
+      ],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    },
+    "0": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 633.6252999999997,
+      "max_elapsed_ms": 633.6252999999997,
+      "image_paths": [
+        "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+      ],
+      "kinds": {
+        "DiskIO/Write": 1
+      }
+    },
+    "465900": {
+      "count": 1,
+      "bytes": 12288,
+      "elapsed_sum_ms": 631.1496999999945,
+      "max_elapsed_ms": 631.1496999999945,
+      "image_paths": [
+        "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+      ],
+      "kinds": {
+        "DiskIO/Write": 1
+      }
+    },
+    "388488": {
+      "count": 2,
+      "bytes": 32768,
+      "elapsed_sum_ms": 715.9839999999967,
+      "max_elapsed_ms": 601.9124999999913,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Read": 2
+      }
+    },
+    "445116": {
+      "count": 3,
+      "bytes": 45056,
+      "elapsed_sum_ms": 341.70140000001993,
+      "max_elapsed_ms": 116.61820000001171,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc.exe"
+      ],
+      "kinds": {
+        "DiskIO/Read": 3
+      }
+    },
+    "485008": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 18.130099999994854,
+      "max_elapsed_ms": 18.130099999994854,
+      "image_paths": [
+        "C:\\Program Files\\Git\\cmd\\git.exe"
+      ],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    },
+    "4": {
+      "count": 13,
+      "bytes": 1390080,
+      "elapsed_sum_ms": 1813.2376000000077,
+      "max_elapsed_ms": 382.7274000000034,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Write": 13
+      }
+    },
+    "317048": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 233.33800000000338,
+      "max_elapsed_ms": 233.33800000000338,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    },
+    "305596": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 95.5680999999895,
+      "max_elapsed_ms": 95.5680999999895,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    },
+    "431688": {
+      "count": 4,
+      "bytes": 12288,
+      "elapsed_sum_ms": 767.0764000000054,
+      "max_elapsed_ms": 384.9502999999968,
+      "image_paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe"
+      ],
+      "kinds": {
+        "DiskIO/FlushBuffers": 1,
+        "DiskIO/Write": 3
+      }
+    },
+    "192372": {
+      "count": 3,
+      "bytes": 36864,
+      "elapsed_sum_ms": 310.3313000000053,
+      "max_elapsed_ms": 118.9085999999952,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Read": 3
+      }
+    },
+    "203964": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 8.713500000012573,
+      "max_elapsed_ms": 8.713500000012573,
+      "image_paths": [],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    },
+    "353000": {
+      "count": 1,
+      "bytes": 16384,
+      "elapsed_sum_ms": 2870.4483000000037,
+      "max_elapsed_ms": 2870.4483000000037,
+      "image_paths": [
+        "C:\\Windows\\System32\\backgroundTaskHost.exe"
+      ],
+      "kinds": {
+        "DiskIO/Read": 1
+      }
+    }
+  },
+  "exact_db_window_disk1_pairs": [
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:55.2407457Z",
+        "relative_ms": 80603.3016,
+        "event_qpc": "28877292471509",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 299196,
+        "tid": 235216,
+        "cpu": 3,
+        "fields": {
+          "Irp": "18446603923016059552"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.2186488Z",
+        "relative_ms": 81581.2047,
+        "event_qpc": "28877302250540",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 235216,
+        "cpu": 3,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "7151623847424",
+          "Irp": "18446603923016059552",
+          "ElapsedTimeMSec": 977.9034,
+          "FileKey": "18446631407687633424",
+          "FileName": "",
+          "disk_service_time_ms": 977.9034,
+          "elapsed_time_ms": 977.9034,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 977.9030999999959,
+      "owner_pid_from_init": 299196,
+      "owner_tid_from_init": 235216,
+      "late_file_key_name_associations": [
+        "C:\\Program Files\\NVIDIA Corporation\\NVIDIA app\\CEF\\libcef.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.2081972Z",
+        "relative_ms": 81570.7531,
+        "event_qpc": "28877302146024",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 0,
+        "tid": 0,
+        "cpu": 5,
+        "fields": {
+          "Irp": "18446603920905799520"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.8418225Z",
+        "relative_ms": 82204.3784,
+        "event_qpc": "28877308482277",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": -1,
+        "cpu": 5,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "6012818669568",
+          "Irp": "18446603920905799520",
+          "ElapsedTimeMSec": 633.6254,
+          "FileKey": "18446631414012338624",
+          "FileName": "",
+          "disk_service_time_ms": 633.6254,
+          "elapsed_time_ms": 633.6254,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 633.6252999999997,
+      "owner_pid_from_init": 0,
+      "owner_tid_from_init": 0,
+      "late_file_key_name_associations": [
+        "C:\\System Volume Information\\{89c6e70d-cbbb-11f1-9820-085bd6cc76d4}{3808876b-c176-4e48-b7ae-04046e6cc752}"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.2107823Z",
+        "relative_ms": 81573.3382,
+        "event_qpc": "28877302171875",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 465900,
+        "tid": 479256,
+        "cpu": 5,
+        "fields": {
+          "Irp": "18446603918898764448"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.8419320Z",
+        "relative_ms": 82204.4879,
+        "event_qpc": "28877308483372",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": 479256,
+        "cpu": 5,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 12288,
+          "ByteOffset": "3150090240",
+          "Irp": "18446603918898764448",
+          "ElapsedTimeMSec": 631.1492,
+          "FileKey": "18446603917340196080",
+          "FileName": "",
+          "disk_service_time_ms": 631.1492,
+          "elapsed_time_ms": 631.1492,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 631.1496999999945,
+      "owner_pid_from_init": 465900,
+      "owner_tid_from_init": 479256,
+      "late_file_key_name_associations": [
+        "C:\\$LogFile"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.2404279Z",
+        "relative_ms": 81602.9838,
+        "event_qpc": "28877302468331",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 388488,
+        "tid": 2120,
+        "cpu": 8,
+        "fields": {
+          "Irp": "18446603917781616160"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.8423404Z",
+        "relative_ms": 82204.8963,
+        "event_qpc": "28877308487456",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 2120,
+        "cpu": 8,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "2839221948928",
+          "Irp": "18446603917781616160",
+          "ElapsedTimeMSec": 601.9117,
+          "FileKey": "18446631416674255232",
+          "FileName": "",
+          "disk_service_time_ms": 601.9117,
+          "elapsed_time_ms": 601.9117,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 601.9124999999913,
+      "owner_pid_from_init": 388488,
+      "owner_tid_from_init": 2120,
+      "late_file_key_name_associations": [
+        "C:\\Program Files\\WindowsApps\\Claude_2.37337.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.8443211Z",
+        "relative_ms": 82206.877,
+        "event_qpc": "28877308507263",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 445116,
+        "tid": 491168,
+        "cpu": 19,
+        "fields": {
+          "Irp": "18446603920908843680"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.9609393Z",
+        "relative_ms": 82323.4952,
+        "event_qpc": "28877309673445",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 491168,
+        "cpu": 19,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "7572748786176",
+          "Irp": "18446603920908843680",
+          "ElapsedTimeMSec": 116.6177,
+          "FileKey": "18446631420738124576",
+          "FileName": "",
+          "disk_service_time_ms": 116.6177,
+          "elapsed_time_ms": 116.6177,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 116.61820000001171,
+      "owner_pid_from_init": 445116,
+      "owner_tid_from_init": 491168,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc_driver-e41b336de1bfe42c.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.9428228Z",
+        "relative_ms": 82305.3787,
+        "event_qpc": "28877309492280",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 485008,
+        "tid": 506024,
+        "cpu": 1,
+        "fields": {
+          "Irp": "18446603922145447952"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:56.9609529Z",
+        "relative_ms": 82323.5088,
+        "event_qpc": "28877309673581",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 506024,
+        "cpu": 1,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "5946139512832",
+          "Irp": "18446603922145447952",
+          "ElapsedTimeMSec": 18.1294,
+          "FileKey": "18446631405057799952",
+          "FileName": "",
+          "disk_service_time_ms": 18.1294,
+          "elapsed_time_ms": 18.1294,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 18.130099999994854,
+      "owner_pid_from_init": 485008,
+      "owner_tid_from_init": 506024,
+      "late_file_key_name_associations": [
+        "C:\\Windows\\System32\\shell32.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.8419860Z",
+        "relative_ms": 82204.5419,
+        "event_qpc": "28877308483912",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 435432,
+        "cpu": 11,
+        "fields": {
+          "Irp": "18446603919753150480"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0668103Z",
+        "relative_ms": 82429.3662,
+        "event_qpc": "28877310732155",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 435432,
+        "cpu": 11,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "6928532750336",
+          "Irp": "18446603919753150480",
+          "ElapsedTimeMSec": 224.8219,
+          "FileKey": "18446603917340728560",
+          "FileName": "",
+          "disk_service_time_ms": 224.8219,
+          "elapsed_time_ms": 224.8219,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 224.8243000000075,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 435432,
+      "late_file_key_name_associations": [
+        "C:\\$Mft"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.8420411Z",
+        "relative_ms": 82204.597,
+        "event_qpc": "28877308484463",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 19460,
+        "cpu": 21,
+        "fields": {
+          "Irp": "18446603917361579280"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0668616Z",
+        "relative_ms": 82429.4175,
+        "event_qpc": "28877310732668",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 19460,
+        "cpu": 21,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 20480,
+          "ByteOffset": "3150163968",
+          "Irp": "18446603917361579280",
+          "ElapsedTimeMSec": 224.8198,
+          "FileKey": "18446603917340196080",
+          "FileName": "",
+          "disk_service_time_ms": 224.8198,
+          "elapsed_time_ms": 224.8198,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 224.82050000000163,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 19460,
+      "late_file_key_name_associations": [
+        "C:\\$LogFile"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.9606835Z",
+        "relative_ms": 82323.2394,
+        "event_qpc": "28877309670887",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 510036,
+        "cpu": 9,
+        "fields": {
+          "Irp": "18446603922598029984"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0689825Z",
+        "relative_ms": 82431.5384,
+        "event_qpc": "28877310753877",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 460528,
+        "cpu": 9,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 1048576,
+          "ByteOffset": "5862579929088",
+          "Irp": "18446603922598029984",
+          "ElapsedTimeMSec": 108.2983,
+          "FileKey": "18446631423019801360",
+          "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\rrnwzxin.default-release\\sessionstore-backups\\recovery.jsonlz4.tmp",
+          "disk_service_time_ms": 108.2983,
+          "elapsed_time_ms": 108.2983,
+          "file_name_resolved": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\rrnwzxin.default-release\\sessionstore-backups\\recovery.jsonlz4.tmp"
+        }
+      },
+      "elapsed_ms": 108.29899999999907,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 510036,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\rrnwzxin.default-release\\sessionstore-backups\\recovery.jsonlz4",
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\rrnwzxin.default-release\\sessionstore-backups\\recovery.jsonlz4.tmp",
+        "D:\\Projects\\LLM projects\\Handshake\\Handshake Worktrees\\Handshake_Artifacts\\WP-KERNEL-STUDIO\\studio-round\\target\\debug\\deps\\adjustment_graph_contract-a3ad5d75a112ae55.pdb"
+      ],
+      "name_association_unique": false
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.9607448Z",
+        "relative_ms": 82323.3007,
+        "event_qpc": "28877309671500",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 523592,
+        "cpu": 17,
+        "fields": {
+          "Irp": "18446603918378234464"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0690047Z",
+        "relative_ms": 82431.5606,
+        "event_qpc": "28877310754099",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 523592,
+        "cpu": 17,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "13655334912",
+          "Irp": "18446603918378234464",
+          "ElapsedTimeMSec": 108.2596,
+          "FileKey": "18446603917340728560",
+          "FileName": "",
+          "disk_service_time_ms": 108.2596,
+          "elapsed_time_ms": 108.2596,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 108.25989999999001,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 523592,
+      "late_file_key_name_associations": [
+        "C:\\$Mft"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.0670616Z",
+        "relative_ms": 82429.6175,
+        "event_qpc": "28877310734668",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 19460,
+        "cpu": 21,
+        "fields": {
+          "Irp": "18446603917361579280"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0691919Z",
+        "relative_ms": 82431.7478,
+        "event_qpc": "28877310755971",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 19460,
+        "cpu": 21,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "3150114816",
+          "Irp": "18446603917361579280",
+          "ElapsedTimeMSec": 2.1303,
+          "FileKey": "18446603917340196080",
+          "FileName": "",
+          "disk_service_time_ms": 2.1303,
+          "elapsed_time_ms": 2.1303,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 2.130300000004354,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 19460,
+      "late_file_key_name_associations": [
+        "C:\\$LogFile"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.9619556Z",
+        "relative_ms": 82324.5115,
+        "event_qpc": "28877309683608",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 445116,
+        "tid": 491168,
+        "cpu": 21,
+        "fields": {
+          "Irp": "18446603921194094608"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0755547Z",
+        "relative_ms": 82438.1106,
+        "event_qpc": "28877310819599",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 491168,
+        "cpu": 21,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 12288,
+          "ByteOffset": "7572749277696",
+          "Irp": "18446603921194094608",
+          "ElapsedTimeMSec": 113.5981,
+          "FileKey": "18446631420738124576",
+          "FileName": "",
+          "disk_service_time_ms": 113.5981,
+          "elapsed_time_ms": 113.5981,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 113.59910000000673,
+      "owner_pid_from_init": 445116,
+      "owner_tid_from_init": 491168,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc_driver-e41b336de1bfe42c.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.8424022Z",
+        "relative_ms": 82204.9581,
+        "event_qpc": "28877308488074",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 317048,
+        "tid": 375176,
+        "cpu": 19,
+        "fields": {
+          "Irp": "18446603922237964944"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0757402Z",
+        "relative_ms": 82438.2961,
+        "event_qpc": "28877310821454",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 375176,
+        "cpu": 19,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "742592057344",
+          "Irp": "18446603922237964944",
+          "ElapsedTimeMSec": 233.3368,
+          "FileKey": "18446631405315854784",
+          "FileName": "",
+          "disk_service_time_ms": 233.3368,
+          "elapsed_time_ms": 233.3368,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 233.33800000000338,
+      "owner_pid_from_init": 317048,
+      "owner_tid_from_init": 375176,
+      "late_file_key_name_associations": [
+        "C:\\Windows\\System32\\RTMediaFrame.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.9801948Z",
+        "relative_ms": 82342.7507,
+        "event_qpc": "28877309866000",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 305596,
+        "tid": 349236,
+        "cpu": 28,
+        "fields": {
+          "Irp": "18446603919207336704"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.0757629Z",
+        "relative_ms": 82438.3188,
+        "event_qpc": "28877310821681",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 349236,
+        "cpu": 28,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "7389673551872",
+          "Irp": "18446603919207336704",
+          "ElapsedTimeMSec": 95.5672,
+          "FileKey": "18446631414415835520",
+          "FileName": "",
+          "disk_service_time_ms": 95.5672,
+          "elapsed_time_ms": 95.5672,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 95.5680999999895,
+      "owner_pid_from_init": 305596,
+      "owner_tid_from_init": 349236,
+      "late_file_key_name_associations": [
+        "C:\\Program Files\\Google\\Drive File Stream\\132.0.0.0\\GoogleDriveFS.exe"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.0670560Z",
+        "relative_ms": 82429.6119,
+        "event_qpc": "28877310734612",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 15,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 1,
+        "fields": {
+          "Irp": "18446603921307499008"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.4520063Z",
+        "relative_ms": 82814.5622,
+        "event_qpc": "28877314584115",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushBuffers",
+        "id": 65535,
+        "version": 3,
+        "opcode": 14,
+        "pid": -1,
+        "tid": 3849497,
+        "cpu": 16,
+        "fields": {
+          "DiskNumber": 1,
+          "Irp": "18446603921307499008",
+          "ElapsedTimeMSec": 384.9497
+        }
+      },
+      "elapsed_ms": 384.9502999999968,
+      "owner_pid_from_init": 431688,
+      "owner_tid_from_init": 14164,
+      "late_file_key_name_associations": [],
+      "name_association_unique": false
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.0693506Z",
+        "relative_ms": 82431.9065,
+        "event_qpc": "28877310757558",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 25,
+        "fields": {
+          "Irp": "18446603918171153952"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.4520780Z",
+        "relative_ms": 82814.6339,
+        "event_qpc": "28877314584832",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 25,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 20480,
+          "ByteOffset": "5925956272128",
+          "Irp": "18446603918171153952",
+          "ElapsedTimeMSec": 382.7267,
+          "FileKey": "18446631420615922048",
+          "FileName": "",
+          "disk_service_time_ms": 382.7267,
+          "elapsed_time_ms": 382.7267,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 382.7274000000034,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 446184,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Google\\DriveFS\\104527268636838821078\\metrics_store_sqlite.db-wal"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4522989Z",
+        "relative_ms": 82814.8548,
+        "event_qpc": "28877314587041",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 29,
+        "fields": {
+          "Irp": "18446603917353642656"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5797085Z",
+        "relative_ms": 82942.2644,
+        "event_qpc": "28877315861137",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 29,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 5120,
+          "ByteOffset": "4129273737216",
+          "Irp": "18446603917353642656",
+          "ElapsedTimeMSec": 127.4092,
+          "FileKey": "18446631405390524800",
+          "FileName": "",
+          "disk_service_time_ms": 127.4092,
+          "elapsed_time_ms": 127.4092,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 127.40959999999905,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 446184,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\.codex\\sessions\\2026\\10\\20\\rollout-2026-10-20T16-14-40-01a159aa-0f44-7b52-b164-6f13388b7758.jsonl"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4523484Z",
+        "relative_ms": 82814.9043,
+        "event_qpc": "28877314587536",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "Irp": "18446603920665974304"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5797358Z",
+        "relative_ms": 82942.2917,
+        "event_qpc": "28877315861410",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "301835485184",
+          "Irp": "18446603920665974304",
+          "ElapsedTimeMSec": 127.386,
+          "FileKey": "18446631412715588112",
+          "FileName": "",
+          "disk_service_time_ms": 127.386,
+          "elapsed_time_ms": 127.386,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 127.38740000000689,
+      "owner_pid_from_init": 431688,
+      "owner_tid_from_init": 14164,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4523787Z",
+        "relative_ms": 82814.9346,
+        "event_qpc": "28877314587839",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "Irp": "18446603921036099600"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5797508Z",
+        "relative_ms": 82942.3067,
+        "event_qpc": "28877315861560",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "2973859033088",
+          "Irp": "18446603921036099600",
+          "ElapsedTimeMSec": 127.372,
+          "FileKey": "18446631412715588112",
+          "FileName": "",
+          "disk_service_time_ms": 127.372,
+          "elapsed_time_ms": 127.372,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 127.37210000000778,
+      "owner_pid_from_init": 431688,
+      "owner_tid_from_init": 14164,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4524001Z",
+        "relative_ms": 82814.956,
+        "event_qpc": "28877314588053",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 431688,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "Irp": "18446603920103872368"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5797667Z",
+        "relative_ms": 82942.3226,
+        "event_qpc": "28877315861719",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": 14164,
+        "cpu": 16,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "2973928038400",
+          "Irp": "18446603920103872368",
+          "ElapsedTimeMSec": 127.3664,
+          "FileKey": "18446631412715588112",
+          "FileName": "",
+          "disk_service_time_ms": 127.3664,
+          "elapsed_time_ms": 127.3664,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 127.36659999999392,
+      "owner_pid_from_init": 431688,
+      "owner_tid_from_init": 14164,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4599909Z",
+        "relative_ms": 82822.5468,
+        "event_qpc": "28877314663961",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 510036,
+        "cpu": 3,
+        "fields": {
+          "Irp": "18446603918733520912"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5808311Z",
+        "relative_ms": 82943.387,
+        "event_qpc": "28877315872363",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 460528,
+        "cpu": 3,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 262144,
+          "ByteOffset": "2569249931264",
+          "Irp": "18446603918733520912",
+          "ElapsedTimeMSec": 120.8399,
+          "FileKey": "18446631414012338624",
+          "FileName": "",
+          "disk_service_time_ms": 120.8399,
+          "elapsed_time_ms": 120.8399,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 120.840200000006,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 510036,
+      "late_file_key_name_associations": [
+        "C:\\System Volume Information\\{89c6e70d-cbbb-11f1-9820-085bd6cc76d4}{3808876b-c176-4e48-b7ae-04046e6cc752}"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4679539Z",
+        "relative_ms": 82830.5098,
+        "event_qpc": "28877314743591",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 388488,
+        "tid": 2120,
+        "cpu": 3,
+        "fields": {
+          "Irp": "18446603923016059552"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5820254Z",
+        "relative_ms": 82944.5813,
+        "event_qpc": "28877315884306",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 2120,
+        "cpu": 3,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "2839222014464",
+          "Irp": "18446603923016059552",
+          "ElapsedTimeMSec": 114.071,
+          "FileKey": "18446631416674255232",
+          "FileName": "",
+          "disk_service_time_ms": 114.071,
+          "elapsed_time_ms": 114.071,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 114.07150000000547,
+      "owner_pid_from_init": 388488,
+      "owner_tid_from_init": 2120,
+      "late_file_key_name_associations": [
+        "C:\\Program Files\\WindowsApps\\Claude_2.37337.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.5797938Z",
+        "relative_ms": 82942.3497,
+        "event_qpc": "28877315861990",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 523592,
+        "cpu": 29,
+        "fields": {
+          "Irp": "18446603918725700320"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5820436Z",
+        "relative_ms": 82944.5995,
+        "event_qpc": "28877315884488",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 523592,
+        "cpu": 29,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "13665820672",
+          "Irp": "18446603918725700320",
+          "ElapsedTimeMSec": 2.2496,
+          "FileKey": "18446603917340728560",
+          "FileName": "",
+          "disk_service_time_ms": 2.2496,
+          "elapsed_time_ms": 2.2496,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 2.2497999999905005,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 523592,
+      "late_file_key_name_associations": [
+        "C:\\$Mft"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.4708553Z",
+        "relative_ms": 82833.4112,
+        "event_qpc": "28877314772605",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 445116,
+        "tid": 491168,
+        "cpu": 15,
+        "fields": {
+          "Irp": "18446603917682702368"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.5823394Z",
+        "relative_ms": 82944.8953,
+        "event_qpc": "28877315887446",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 491168,
+        "cpu": 15,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "7572745959936",
+          "Irp": "18446603917682702368",
+          "ElapsedTimeMSec": 111.4832,
+          "FileKey": "18446631420738124576",
+          "FileName": "",
+          "disk_service_time_ms": 111.4832,
+          "elapsed_time_ms": 111.4832,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 111.48410000000149,
+      "owner_pid_from_init": 445116,
+      "owner_tid_from_init": 491168,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\.rustup\\toolchains\\1.97.1-x86_64-pc-windows-msvc\\bin\\rustc_driver-e41b336de1bfe42c.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.5820896Z",
+        "relative_ms": 82944.6455,
+        "event_qpc": "28877315884948",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 459492,
+        "cpu": 3,
+        "fields": {
+          "Irp": "18446603920011524768"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.7329585Z",
+        "relative_ms": 83095.5144,
+        "event_qpc": "28877317393637",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 459492,
+        "cpu": 3,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "1232992043008",
+          "Irp": "18446603920011524768",
+          "ElapsedTimeMSec": 150.8683,
+          "FileKey": "18446631417547186560",
+          "FileName": "",
+          "disk_service_time_ms": 150.8683,
+          "elapsed_time_ms": 150.8683,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 150.8689000000013,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 459492,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Mozilla\\Firefox\\Profiles\\rrnwzxin.default-release\\cache2\\entries"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.6531608Z",
+        "relative_ms": 83015.7167,
+        "event_qpc": "28877316595660",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 192372,
+        "tid": 319628,
+        "cpu": 2,
+        "fields": {
+          "Irp": "18446603918057200288"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.7336599Z",
+        "relative_ms": 83096.2158,
+        "event_qpc": "28877317400651",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": 192372,
+        "tid": 319628,
+        "cpu": 2,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "127064772608",
+          "Irp": "18446603918057200288",
+          "ElapsedTimeMSec": 80.4983,
+          "FileKey": "18446631406569853312",
+          "FileName": "",
+          "disk_service_time_ms": 80.4983,
+          "elapsed_time_ms": 80.4983,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 80.49910000000091,
+      "owner_pid_from_init": 192372,
+      "owner_tid_from_init": 319628,
+      "late_file_key_name_associations": [
+        "C:\\Windows\\System32\\MSAudDecMFT.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.7330444Z",
+        "relative_ms": 83095.6003,
+        "event_qpc": "28877317394496",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 435432,
+        "cpu": 7,
+        "fields": {
+          "Irp": "18446603919908791392"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8533213Z",
+        "relative_ms": 83215.8772,
+        "event_qpc": "28877318597265",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 435432,
+        "cpu": 7,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "6928532824064",
+          "Irp": "18446603919908791392",
+          "ElapsedTimeMSec": 120.2759,
+          "FileKey": "18446603917340728560",
+          "FileName": "",
+          "disk_service_time_ms": 120.2759,
+          "elapsed_time_ms": 120.2759,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 120.27689999999711,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 435432,
+      "late_file_key_name_associations": [
+        "C:\\$Mft"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.7330516Z",
+        "relative_ms": 83095.6075,
+        "event_qpc": "28877317394568",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 17,
+        "fields": {
+          "Irp": "18446603917337889504"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8533415Z",
+        "relative_ms": 83215.8974,
+        "event_qpc": "28877318597467",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 446184,
+        "cpu": 17,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4608,
+          "ByteOffset": "268830851072",
+          "Irp": "18446603917337889504",
+          "ElapsedTimeMSec": 120.2894,
+          "FileKey": "18446631414577547792",
+          "FileName": "",
+          "disk_service_time_ms": 120.2894,
+          "elapsed_time_ms": 120.2894,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 120.2899000000034,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 446184,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\.codex\\sessions\\2026\\10\\20\\rollout-2026-10-20T16-52-43-01a159cc-e49e-73a2-b316-4889b8bd8add.jsonl"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.7331361Z",
+        "relative_ms": 83095.692,
+        "event_qpc": "28877317395413",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 491396,
+        "cpu": 6,
+        "fields": {
+          "Irp": "18446603919328669712"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8533770Z",
+        "relative_ms": 83215.9329,
+        "event_qpc": "28877318597822",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 491396,
+        "cpu": 6,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "288391106560",
+          "Irp": "18446603919328669712",
+          "ElapsedTimeMSec": 120.2404,
+          "FileKey": "18446631420948304320",
+          "FileName": "",
+          "disk_service_time_ms": 120.2404,
+          "elapsed_time_ms": 120.2404,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 120.24090000000433,
+      "owner_pid_from_init": 4,
+      "owner_tid_from_init": 491396,
+      "late_file_key_name_associations": [
+        "C:\\Users\\Ilja Smets\\AppData\\Local\\Steam\\htmlcache\\Default\\DawnGraphiteCache\\data_1"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.7351544Z",
+        "relative_ms": 83097.7103,
+        "event_qpc": "28877317415596",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 192372,
+        "tid": 510840,
+        "cpu": 15,
+        "fields": {
+          "Irp": "18446603919107910304"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8540630Z",
+        "relative_ms": 83216.6189,
+        "event_qpc": "28877318604682",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 510840,
+        "cpu": 15,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "127064756224",
+          "Irp": "18446603919107910304",
+          "ElapsedTimeMSec": 118.9069,
+          "FileKey": "18446631406569853312",
+          "FileName": "",
+          "disk_service_time_ms": 118.9069,
+          "elapsed_time_ms": 118.9069,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 118.9085999999952,
+      "owner_pid_from_init": 192372,
+      "owner_tid_from_init": 510840,
+      "late_file_key_name_associations": [
+        "C:\\Windows\\System32\\MSAudDecMFT.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.8453597Z",
+        "relative_ms": 83207.9156,
+        "event_qpc": "28877318517649",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 203964,
+        "tid": 273696,
+        "cpu": 8,
+        "fields": {
+          "Irp": "18446603917400586976"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8540732Z",
+        "relative_ms": 83216.6291,
+        "event_qpc": "28877318604784",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 273696,
+        "cpu": 8,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "1362963604480",
+          "Irp": "18446603917400586976",
+          "ElapsedTimeMSec": 8.7122,
+          "FileKey": "18446631417114628480",
+          "FileName": "",
+          "disk_service_time_ms": 8.7122,
+          "elapsed_time_ms": 8.7122,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 8.713500000012573,
+      "owner_pid_from_init": 203964,
+      "owner_tid_from_init": 273696,
+      "late_file_key_name_associations": [
+        "C:\\Python314\\DLLs\\libcrypto-3.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:57.7431722Z",
+        "relative_ms": 83105.7281,
+        "event_qpc": "28877317495774",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 192372,
+        "tid": 335596,
+        "cpu": 15,
+        "fields": {
+          "Irp": "18446603917763607200"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:57.8540958Z",
+        "relative_ms": 83216.6517,
+        "event_qpc": "28877318605010",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 335596,
+        "cpu": 15,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "127064768512",
+          "Irp": "18446603917763607200",
+          "ElapsedTimeMSec": 110.9226,
+          "FileKey": "18446631406569853312",
+          "FileName": "",
+          "disk_service_time_ms": 110.9226,
+          "elapsed_time_ms": 110.9226,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 110.92360000000917,
+      "owner_pid_from_init": 192372,
+      "owner_tid_from_init": 335596,
+      "late_file_key_name_associations": [
+        "C:\\Windows\\System32\\MSAudDecMFT.dll"
+      ],
+      "name_association_unique": true
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:16:56.8426770Z",
+        "relative_ms": 82205.2329,
+        "event_qpc": "28877308490822",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 353000,
+        "tid": 500488,
+        "cpu": 11,
+        "fields": {
+          "Irp": "18446603921770310304"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:16:59.7131253Z",
+        "relative_ms": 85075.6812,
+        "event_qpc": "28877337195305",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 500488,
+        "cpu": 0,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 16384,
+          "ByteOffset": "2033490732544",
+          "Irp": "18446603921770310304",
+          "ElapsedTimeMSec": 2870.4477,
+          "FileKey": "18446631420202570112",
+          "FileName": "",
+          "disk_service_time_ms": 2870.4477,
+          "elapsed_time_ms": 2870.4477,
+          "file_name_resolved": ""
+        }
+      },
+      "elapsed_ms": 2870.4483000000037,
+      "owner_pid_from_init": 353000,
+      "owner_tid_from_init": 500488,
+      "late_file_key_name_associations": [
+        "C:\\Program Files\\WindowsApps\\Microsoft.Todos_2.178.8571.0_x64__8wekyb3d8bbwe\\Todo.dll"
+      ],
+      "name_association_unique": true
+    }
+  ],
+  "rejected_pair_examples": [
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.4055948Z",
+        "relative_ms": 2768.1507,
+        "event_qpc": "28876514120000",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 267248,
+        "tid": 23396,
+        "cpu": 15,
+        "fields": {
+          "Irp": "18446603920513381600"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:37.6338826Z",
+        "relative_ms": 2996.4385,
+        "event_qpc": "28876516402878",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushBuffers",
+        "id": 65535,
+        "version": 3,
+        "opcode": 14,
+        "pid": -1,
+        "tid": 1012129,
+        "cpu": 5,
+        "fields": {
+          "DiskNumber": 1,
+          "Irp": "18446603920513381600",
+          "ElapsedTimeMSec": 101.2129
+        }
+      },
+      "observed_delta_ms": 228.28780000000006
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.4122555Z",
+        "relative_ms": 2774.8114,
+        "event_qpc": "28876514186607",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 4,
+        "tid": 510036,
+        "cpu": 3,
+        "fields": {
+          "Irp": "18446603923463540752"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:38.4992711Z",
+        "relative_ms": 3861.827,
+        "event_qpc": "28876525056763",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushBuffers",
+        "id": 65535,
+        "version": 3,
+        "opcode": 14,
+        "pid": -1,
+        "tid": 1197884,
+        "cpu": 14,
+        "fields": {
+          "DiskNumber": 1,
+          "Irp": "18446603923463540752",
+          "ElapsedTimeMSec": 119.7884
+        }
+      },
+      "observed_delta_ms": 1087.0156000000002
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.5863882Z",
+        "relative_ms": 2948.9441,
+        "event_qpc": "28876515927934",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 284288,
+        "tid": 466432,
+        "cpu": 16,
+        "fields": {
+          "Irp": "18446603917354326752"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:38.8790771Z",
+        "relative_ms": 4241.633,
+        "event_qpc": "28876528854823",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": 4,
+        "tid": 318604,
+        "cpu": 12,
+        "fields": {
+          "DiskNumber": 0,
+          "TransferSize": 1048576,
+          "ByteOffset": "10899460788224",
+          "Irp": "18446603917354326752",
+          "ElapsedTimeMSec": 276.2851,
+          "FileKey": "18446631411456459136",
+          "FileName": "",
+          "disk_service_time_ms": 276.2851,
+          "elapsed_time_ms": 276.2851,
+          "file_name_resolved": ""
+        }
+      },
+      "observed_delta_ms": 1292.6888999999996
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.5093420Z",
+        "relative_ms": 2871.8979,
+        "event_qpc": "28876515157472",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 0,
+        "tid": 0,
+        "cpu": 17,
+        "fields": {
+          "Irp": "18446603918257446928"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:39.4780403Z",
+        "relative_ms": 4840.5962,
+        "event_qpc": "28876534844455",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushBuffers",
+        "id": 65535,
+        "version": 3,
+        "opcode": 14,
+        "pid": -1,
+        "tid": 1030861,
+        "cpu": 8,
+        "fields": {
+          "DiskNumber": 1,
+          "Irp": "18446603918257446928",
+          "ElapsedTimeMSec": 103.0861
+        }
+      },
+      "observed_delta_ms": 1968.6983
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.5690719Z",
+        "relative_ms": 2931.6278,
+        "event_qpc": "28876515754771",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 501800,
+        "tid": 25436,
+        "cpu": 22,
+        "fields": {
+          "Irp": "18446603921163647712"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:41.9226607Z",
+        "relative_ms": 7285.2166,
+        "event_qpc": "28876559290659",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 384496,
+        "cpu": 22,
+        "fields": {
+          "DiskNumber": 0,
+          "TransferSize": 4096,
+          "ByteOffset": "12094575362048",
+          "Irp": "18446603921163647712",
+          "ElapsedTimeMSec": 342.761,
+          "FileKey": "18446631410039671312",
+          "FileName": "",
+          "disk_service_time_ms": 342.761,
+          "elapsed_time_ms": 342.761,
+          "file_name_resolved": ""
+        }
+      },
+      "observed_delta_ms": 4353.5887999999995
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:36.2977196Z",
+        "relative_ms": 1660.2755,
+        "event_qpc": "28876503041248",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 493064,
+        "tid": 266008,
+        "cpu": 7,
+        "fields": {
+          "Irp": "18446603921420046352"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:42.2146915Z",
+        "relative_ms": 7577.2474,
+        "event_qpc": "28876562210967",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/FlushBuffers",
+        "id": 65535,
+        "version": 3,
+        "opcode": 14,
+        "pid": -1,
+        "tid": 2020935,
+        "cpu": 22,
+        "fields": {
+          "DiskNumber": 1,
+          "Irp": "18446603921420046352",
+          "ElapsedTimeMSec": 202.0935
+        }
+      },
+      "observed_delta_ms": 5916.9719000000005
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.6651960Z",
+        "relative_ms": 3027.7519,
+        "event_qpc": "28876516716012",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/WriteInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 13,
+        "pid": 513176,
+        "tid": 524860,
+        "cpu": 30,
+        "fields": {
+          "Irp": "18446603922982710064"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:42.6955784Z",
+        "relative_ms": 8058.1343,
+        "event_qpc": "28876567019836",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Write",
+        "id": 65535,
+        "version": 3,
+        "opcode": 11,
+        "pid": -1,
+        "tid": 426420,
+        "cpu": 15,
+        "fields": {
+          "DiskNumber": 1,
+          "TransferSize": 4096,
+          "ByteOffset": "1258715430912",
+          "Irp": "18446603922982710064",
+          "ElapsedTimeMSec": 102.8542,
+          "FileKey": "0",
+          "FileName": "",
+          "disk_service_time_ms": 102.8542,
+          "elapsed_time_ms": 102.8542,
+          "file_name_resolved": ""
+        }
+      },
+      "observed_delta_ms": 5030.3823999999995
+    },
+    {
+      "init": {
+        "at_utc": "2026-10-20T18:15:37.5336155Z",
+        "relative_ms": 2896.1714,
+        "event_qpc": "28876515400207",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/ReadInit",
+        "id": 65535,
+        "version": 3,
+        "opcode": 12,
+        "pid": 392148,
+        "tid": 511284,
+        "cpu": 29,
+        "fields": {
+          "Irp": "18446603922753678128"
+        }
+      },
+      "completion": {
+        "at_utc": "2026-10-20T18:15:43.2128121Z",
+        "relative_ms": 8575.368,
+        "event_qpc": "28876572192173",
+        "provider": "Windows Kernel",
+        "event_name": "DiskIO/Read",
+        "id": 65535,
+        "version": 3,
+        "opcode": 10,
+        "pid": -1,
+        "tid": 473228,
+        "cpu": 6,
+        "fields": {
+          "DiskNumber": 0,
+          "TransferSize": 4096,
+          "ByteOffset": "10823844208640",
+          "Irp": "18446603922753678128",
+          "ElapsedTimeMSec": 589.0958,
+          "FileKey": "18446631414590157184",
+          "FileName": "",
+          "disk_service_time_ms": 589.0958,
+          "elapsed_time_ms": 589.0958,
+          "file_name_resolved": ""
+        }
+      },
+      "observed_delta_ms": 5679.1966
+    }
+  ],
+  "limitations": [
+    "175584701 dropped ETW events; missing requests/ownership cannot be inferred",
+    "Matching retained Init/Completion corroborates issuer identity for those IRPs only, not full disk ownership or blocker ownership",
+    "Elapsed sums over overlapping IO are not elapsed wall time; do not compute utilization or queue ownership from them",
+    "FileKey names may be available only at later rundown; even unique names are association, not proof of every missing object lifecycle",
+    "DiskIOFlushBuffersTraceData3.2.8 completion ThreadID fixup overlaps response-time field; completion PID/TID are not accepted ownership",
+    "Capture and decoder observer loads exist; recording System writes must be separated using file identity; not all System writes belong to recording"
+  ],
+  "live_drive_mapping": {
+    "method": "Get-Partition -DriveLetter C,D -ErrorAction Stop | Select DriveLetter,DiskNumber,PartitionNumber,Offset,Size,AccessPaths",
+    "scope": "Read-only current host mapping observed during continuation; no partition change made",
+    "partitions": [
+      {
+        "drive_letter": "C",
+        "disk_number": 1,
+        "partition_number": 3,
+        "offset": 240123904,
+        "size": 8000241664000,
+        "volume_path": "\\\\?\\Volume{114a2ae3-3fc2-4d25-9a83-758a833ae1f3}\\"
+      },
+      {
+        "drive_letter": "D",
+        "disk_number": 0,
+        "partition_number": 2,
+        "offset": 16777216,
+        "size": 16000881786880,
+        "volume_path": "\\\\?\\Volume{f8b579d6-4dd6-425d-a9a5-b5017d2ce68e}\\"
+      }
+    ],
+    "qualification": "This current partition query is distinct from capture-time ETL device metadata; do not infer a historical reconfiguration audit."
+  },
+  "decoder_flush_completion_owner_hazard": {
+    "source": "https://raw.githubusercontent.com/microsoft/perfview/v3.2.8/src/TraceEvent/Parsers/KernelTraceEventParser.cs#L4776-L4812",
+    "official_event_schema": "https://learn.microsoft.com/en-us/windows/desktop/ETW/diskio-typegroup3",
+    "mechanism": "TraceEvent3.2.8 FlushBuffers FixupData reads ThreadId at HostOffset(4,1), x64 offset8, which is HighResResponseTime offset. Official MOF places IssuingThreadId after pointer-sized Irp, x64 offset24.",
+    "observed_example": {
+      "completion_at_utc": "2026-10-20T18:16:56.2081004Z",
+      "decoded_tid": 17733230,
+      "elapsed_ms": 1773.323,
+      "decoded_pid": -1
+    },
+    "accepted_ownership": "Only retained exact sameIRP FlushInit caller PID/TID; completion PID/TID not used as ownership evidence",
+    "qualification": "Raw completion bytes and event length were not preserved in03, so no attempt was made to repair those headers from invented offsets."
+  },
+  "findings": [
+    "Retained independent small requests from multiple callers on Disk1 overlap the exact database flush window and show high response times. That is broader device/path latency evidence, not proof that any listed caller caused it.",
+    "Current live partition mapping places C: on Disk1 and D: on Disk0.",
+    "Retained System Volume Information and NTFS $LogFile write associations overlap the flush window; VSS/snapshot ownership or causal delay is not established.",
+    "The accountable upstream blocker/resource holder remains unresolved."
+  ],
+  "bounded_vss_and_media_queries": {
+    "utc_window": [
+      "2026-10-20T18:00:00Z",
+      "2026-10-20T18:30:00Z"
+    ],
+    "commands": [
+      "Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='volsnap';StartTime=<18:00UTC>;EndTime=<18:30UTC>} -MaxEvents40",
+      "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='VSS';StartTime=<18:00UTC>;EndTime=<18:30UTC>} -MaxEvents40",
+      "Get-CimInstance Win32_ShadowCopy -Property ID,InstallDate,VolumeName,DeviceObject,ProviderID,Persistent,ClientAccessible,NoWriters,State",
+      "Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_PhysicalDisk -Filter DeviceId='1' -OperationTimeoutSec5",
+      "Get-CimClass MSFT_PhysicalDisk schema inspection",
+      "Get-StorageAdvancedProperty -PhysicalDisk <actual DeviceId1 CIM instance>"
+    ],
+    "event_results": [
+      {
+        "provider": "volsnap",
+        "result": "No events were found that match the specified selection criteria."
+      },
+      {
+        "provider": "VSS",
+        "result": "No events were found that match the specified selection criteria."
+      }
+    ],
+    "shadow_copy_inventory": {
+      "status": "UNAVAILABLE",
+      "error": "Initialization failure",
+      "conclusion": "No shadow inventory or activity verdict; no service was started or modified"
+    },
+    "physical_device": {
+      "DeviceId": "1",
+      "FriendlyName": "Samsung SSD 870 QVO 8TB",
+      "FirmwareVersion": "SVQ01B6Q",
+      "MediaType": 4,
+      "Size": 8001563222016
+    },
+    "cache_policy": {
+      "status": "NOT_VERIFIED",
+      "IsDeviceCacheEnabled": null,
+      "IsPowerProtected": null,
+      "warnings": [
+        "Retrieving IsDeviceCacheEnabled failed with ErrorCode 40001.",
+        "Retrieving IsPowerProtected failed with ErrorCode 40001."
+      ],
+      "schema_limit": "Actual MSFT_PhysicalDisk class omits IsWriteCacheEnabled/IsPowerProtected, so first property-select query refused Invalid property; subsequent actual class and Get-StorageAdvancedProperty calls were used",
+      "conclusion": "Null retrieval failures do not mean disabled cache or absent power protection"
+    },
+    "limits": [
+      "No matching event in this bounded query does not prove VSS or volsnap was inactive",
+      "Device model/firmware are inventory facts, not fault or firmware-causality evidence",
+      "No disk benchmark, settings, services, shadowcopy creation/deletion, or physical media modification occurred"
+    ]
+  },
+  "disk_service_metric_limit": {
+    "source": "https://raw.githubusercontent.com/microsoft/perfview/v3.2.8/src/TraceEvent/Parsers/KernelTraceEventParser.cs#L4569-L4602",
+    "mechanism": "DiskServiceTimeMSec is derived as min(response elapsed, interval since previous observed completion on the disk). It is not an independent controller/device service-time measurement; dropped completions weaken it further.",
+    "accepted_metric": "Retained Init/Completion QPC elapsed with response-time agreement; does not partition controller service, queue, filesystem or scheduler ownership."
+  },
+  "available_storport_evidence": {
+    "category_counts": {
+      "Microsoft-Windows-StorPort/Port": 51188,
+      "Microsoft-Windows-StorPort/Isr/Completion": 25249,
+      "Microsoft-Windows-StorPort/Port/Queue": 58963,
+      "Microsoft-Windows-StorPort/win:None": 51687,
+      "Microsoft-Windows-StorPort/Port/Completion": 25479,
+      "Microsoft-Windows-StorPort/Port/Dispatch": 25493,
+      "Microsoft-Windows-StorPort/Port/Start": 41,
+      "Microsoft-Windows-StorPort/Port/Stop": 41
+    },
+    "schema_field_names": {
+      "Microsoft-Windows-StorPort/Port": [
+        "RequestDuration_100ns",
+        "Irp",
+        "Command",
+        "SrbStatus",
+        "OriginalIrp",
+        "Port",
+        "Bus",
+        "Target",
+        "LUN",
+        "ScsiStatus",
+        "ByteLengthOfTransfer",
+        "BuildIoDuration_100ns",
+        "StartIoDuration_100ns"
+      ],
+      "Microsoft-Windows-StorPort/Isr/Completion": [
+        "IsrRoutine",
+        "PortNumber",
+        "Processor",
+        "Duration_100ns"
+      ],
+      "Microsoft-Windows-StorPort/Port/Queue": [
+        "QueueTag",
+        "Operation",
+        "Status"
+      ],
+      "Microsoft-Windows-StorPort/win:None": [
+        "Operation",
+        "Duration_100ns"
+      ],
+      "Microsoft-Windows-StorPort/Port/Completion": [
+        "Irp",
+        "NTStatus",
+        "SrbStatus",
+        "ScsiStatus",
+        "SenseKey",
+        "AddSense",
+        "AddSenseQ",
+        "OriginalIrp"
+      ],
+      "Microsoft-Windows-StorPort/Port/Dispatch": [
+        "Irp",
+        "Command",
+        "LengthOfTransferinblocks",
+        "LBA",
+        "OriginalIrp",
+        "NvCachePriority"
+      ],
+      "Microsoft-Windows-StorPort/Port/Start": [
+        "PoHandle",
+        "PortNumber",
+        "Bus",
+        "Target",
+        "LUN",
+        "Component"
+      ],
+      "Microsoft-Windows-StorPort/Port/Stop": [
+        "PoHandle",
+        "PortNumber",
+        "Bus",
+        "Target",
+        "LUN",
+        "Component"
+      ]
+    },
+    "existing_extraction_gap": "02 selected app events retained Irp but omitted OriginalIrp and request/build/start duration, device addressing and SCSI status details.03 intentionally excluded StorPort. Raw existing capture contains these provider schemas/events; their absence in selected JSON is not source absence.",
+    "proposed_next_extract_not_executed": {
+      "scope": "Existing exact ETL, StorPort provider only, target UTC18:16:50\u201318:17:02 or full provider stream if needed for begin/end association; combine with independently justified stack-dictionary extraction to avoid separate raw pass",
+      "fields": "All runtime-verified StorPort numeric fields and IRP/OriginalIrp pointers, raw QPC/time, PID/TID/eventID/version; preserve64-bit strings and nonfinite markers",
+      "optional_same_pass": "Exact DiskIOFlushBuffers raw bytes/event length to independently recover IssuingThreadId per current actual schema instead of faulty3.2.8 header fixup",
+      "proof_goal": "Join exact app physical flush IRP through OriginalIrp and controller/miniport durations/statuses, distinguishing pre-dispatch Windows queue/filter wait from request dispatch/service; do not infer ownership from overlapping unrelated IO",
+      "limits": "Severe capture loss may still omit a mandatory edge; no new capture or automatic repeat authorized by this proposal"
+    }
+  }
+}

@@ -1,0 +1,622 @@
+use super::{
+    classify_provider_failure, direct_download_fallback_error, format_netscape_cookie_records,
+    netscape_cookie_text_to_records, now_ms, parse_flat_playlist_items, playlist_index,
+    redact_auth_credential_locators, resolve_tiktok_embed_video_target, run_trial_yt_dlp,
+    transfer_trial_video, trial_ytdlp_video_download, AppPaths, EngineError, Path, PathBuf, Result,
+    TrialYtDlpProvider, Url, YT_DLP_EXPAND_TIMEOUT_SECS,
+};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+
+const SESSION_FILENAME: &str = "tiktok_trial.cookies.txt";
+const SESSION_MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct TiktokAuthStatus {
+    pub configured: bool,
+    pub has_unexpired_session: bool,
+}
+
+impl crate::surreal_trial::SurrealTrial {
+    pub fn desktop_tiktok_auth_status(&self, paths: &AppPaths) -> Result<TiktokAuthStatus> {
+        saved_session_status(paths)
+    }
+
+    pub fn desktop_replace_tiktok_auth(
+        &self,
+        paths: &AppPaths,
+        netscape_cookie: Option<String>,
+    ) -> Result<TiktokAuthStatus> {
+        replace_saved_session(paths, netscape_cookie.as_deref())
+    }
+}
+
+pub(crate) fn trial_tiktok_download(
+    paths: &AppPaths,
+    url: &str,
+    id: &str,
+    output: &Path,
+    auth_required: bool,
+    canceled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    let (url, _) = video_url(url)
+        .ok_or_else(|| EngineError::InstallFailed("Invalid TikTok video URL".into()))?;
+    if canceled() {
+        return Err(EngineError::JobInterruptedByShutdown);
+    }
+    if auth_required {
+        let session = TrialCookieFile::stage(paths)?;
+        return trial_ytdlp_video_download(
+            paths,
+            url.as_str(),
+            id,
+            output,
+            TrialYtDlpProvider::Tiktok(Some(&session.0)),
+            canceled,
+        );
+    }
+    let direct_error = match resolve_tiktok_embed_video_target(url.as_str(), None) {
+        Ok(resolved) if is_tiktok_media_url(&resolved.target.url) => {
+            match transfer_trial_video(paths, &resolved.target.url, id, output, canceled) {
+                Ok(path) => return Ok(path),
+                Err(
+                    error @ (EngineError::JobInterruptedByShutdown
+                    | EngineError::RetryableVerifiedMedia(_)),
+                ) => return Err(error),
+                Err(error) => error,
+            }
+        }
+        Ok(_) => {
+            EngineError::InstallFailed("TikTok embed returned an unsupported media URL".into())
+        }
+        Err(error) => error,
+    };
+    match trial_ytdlp_video_download(
+        paths,
+        url.as_str(),
+        id,
+        output,
+        TrialYtDlpProvider::Tiktok(None),
+        canceled,
+    ) {
+        Err(error @ EngineError::RetryableVerifiedMedia(_)) => Err(error),
+        Err(error) => Err(direct_download_fallback_error(
+            url.as_str(),
+            direct_error,
+            error,
+        )),
+        Ok(path) => Ok(path),
+    }
+}
+
+pub(crate) fn trial_tiktok_refresh(
+    paths: &AppPaths,
+    url: &str,
+    auth_required: bool,
+    canceled: &dyn Fn() -> bool,
+) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
+    let url = source_url(url)
+        .filter(|url| valid_handle(url.path().trim_matches('/')))
+        .ok_or_else(|| EngineError::InstallFailed("Invalid TikTok profile URL".into()))?;
+    if canceled() {
+        return Err(EngineError::JobInterruptedByShutdown);
+    }
+
+    let mut args = playlist_index::flat_metadata_args(url.as_str(), None);
+    args.retain(|arg| arg != "--ignore-errors" && arg != "--no-warnings");
+    args.extend(["--abort-on-error", "--sleep-requests", "2"].map(str::to_owned));
+    let session = auth_required.then(|| TrialCookieFile::stage(paths)).transpose()?;
+    if let Some(session) = &session {
+        args.extend(["--cookies".to_owned(), session.0.to_string_lossy().into_owned()]);
+    }
+    let output = run_trial_yt_dlp(
+        paths,
+        &args,
+        None,
+        YT_DLP_EXPAND_TIMEOUT_SECS,
+        None,
+        canceled,
+    )?;
+    if canceled() {
+        return Err(EngineError::JobInterruptedByShutdown);
+    }
+    parse_refresh_items(&output.stdout, &output.stderr)
+}
+
+pub(crate) fn parse_refresh_items(
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
+    let index_error = |reason: String| {
+        let detail = redact_auth_credential_locators(&reason);
+        let class = classify_provider_failure("tiktok", &detail, 1).class;
+        if matches!(class, "session" | "private_content") {
+            EngineError::InstallFailed(detail)
+        } else {
+            EngineError::InstallFailed(format!("Source incomplete: TikTok {detail}"))
+        }
+    };
+    if let Some(error) = playlist_index::check_source_index_output(stdout, stderr)
+        .map_err(|error| index_error(error.to_string()))?
+    {
+        return Err(index_error(error));
+    }
+    let items = parse_flat_playlist_items(stdout);
+    if items.is_empty() {
+        return Err(index_error(
+            "provider returned no verified video entries".into(),
+        ));
+    }
+    items
+        .into_iter()
+        .map(|item| {
+            let (url, _) = video_url(&item.source_url)
+                .filter(|(_, id)| item.media_id.as_deref() == Some(id.as_str()))
+                .ok_or_else(|| {
+                    index_error("provider returned a video with an unverified identity".into())
+                })?;
+            Ok((
+                url.into(),
+                item.title,
+                item.published_at_ms.filter(|timestamp| *timestamp > 0),
+            ))
+        })
+        .collect()
+}
+
+pub(crate) struct TrialCookieFile(pub(crate) PathBuf);
+
+impl TrialCookieFile {
+    pub(crate) fn stage(paths: &AppPaths) -> Result<Self> {
+        let secrets = secret_directory(paths, false).map_err(|_| missing_session())?
+            .ok_or_else(missing_session)?;
+        let SavedSession::Ready(scoped) = read_saved_session(&secrets).map_err(|_| missing_session())? else {
+            return Err(missing_session());
+        };
+        let path = secrets.join(format!("tiktok_attempt_{}.cookies.txt", uuid::Uuid::new_v4()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&path)?;
+        let session = Self(path);
+        file.write_all(scoped.as_bytes())?;
+        Ok(session)
+    }
+}
+
+impl Drop for TrialCookieFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn missing_session() -> EngineError {
+    EngineError::InstallFailed("TikTok login required for isolated trial: provide a valid TikTok cookie file in this trial profile".into())
+}
+
+enum SavedSession {
+    Missing,
+    Unusable,
+    Ready(String),
+}
+
+impl SavedSession {
+    fn status(&self) -> TiktokAuthStatus {
+        TiktokAuthStatus {
+            configured: !matches!(self, Self::Missing),
+            has_unexpired_session: matches!(self, Self::Ready(_)),
+        }
+    }
+}
+
+fn saved_session_status(paths: &AppPaths) -> Result<TiktokAuthStatus> {
+    let session = match secret_directory(paths, false)? {
+        Some(secrets) => read_saved_session(&secrets)?,
+        None => SavedSession::Missing,
+    };
+    Ok(session.status())
+}
+
+fn replace_saved_session(paths: &AppPaths, input: Option<&str>) -> Result<TiktokAuthStatus> {
+    let replacement = input.map(import_session).transpose()?;
+    let Some(secrets) = secret_directory(paths, replacement.is_some())? else {
+        return Ok(SavedSession::Missing.status());
+    };
+    let source = secrets.join(SESSION_FILENAME);
+    let exists = open_saved_session(&source)?.is_some();
+    if let Some(scoped) = replacement {
+        crate::persistence::atomic_write_private_text(&source, &scoped)
+            .map_err(|_| session_storage_error())?;
+        return Ok(SavedSession::Ready(scoped).status());
+    }
+    if exists {
+        match fs::remove_file(source) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(session_storage_error()),
+        }
+    }
+    Ok(SavedSession::Missing.status())
+}
+
+fn secret_directory(paths: &AppPaths, create: bool) -> Result<Option<PathBuf>> {
+    if !paths.base_dir.is_absolute() {
+        return Err(session_storage_error());
+    }
+    let profile = paths.base_dir.canonicalize().map_err(|_| session_storage_error())?;
+    if !matches!(fs::symlink_metadata(profile.join("db/app.sqlite")), Err(error) if error.kind() == io::ErrorKind::NotFound) {
+        return Err(session_storage_error());
+    }
+    let secrets = profile.join("secrets");
+    if create {
+        #[cfg(unix)]
+        let creation = {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&secrets)
+        };
+        #[cfg(not(unix))]
+        let creation = fs::create_dir(&secrets);
+        match creation {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(session_storage_error()),
+        }
+    }
+    match fs::symlink_metadata(&secrets) {
+        Ok(metadata) if metadata.is_dir() && !is_reparse_entry(&metadata)
+            && secrets.canonicalize().ok().as_ref() == Some(&secrets) => Ok(Some(secrets)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !create => Ok(None),
+        _ => Err(session_storage_error()),
+    }
+}
+
+fn open_saved_session(source: &Path) -> Result<Option<File>> {
+    match fs::symlink_metadata(source) {
+        Ok(metadata) if metadata.is_file() && !is_reparse_entry(&metadata) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err(session_storage_error()),
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(source) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(session_storage_error()),
+    };
+    let metadata = file.metadata().map_err(|_| session_storage_error())?;
+    if !metadata.is_file() || is_reparse_entry(&metadata)
+        || source.canonicalize().ok().as_deref() != Some(source)
+        || !is_single_link(&file, &metadata)
+    {
+        return Err(session_storage_error());
+    }
+    Ok(Some(file))
+}
+
+fn is_reparse_entry(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+fn is_single_link(_file: &File, _metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+        let mut information = unsafe { std::mem::zeroed() };
+        (unsafe { GetFileInformationByHandle(_file.as_raw_handle(), &mut information) } != 0)
+            && information.nNumberOfLinks == 1
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        _metadata.nlink() == 1
+    }
+    #[cfg(not(any(windows, unix)))]
+    true
+}
+
+fn session_storage_error() -> EngineError {
+    EngineError::InstallFailed("TikTok saved session storage is unavailable in this isolated profile".into())
+}
+
+fn read_saved_session(secrets: &Path) -> Result<SavedSession> {
+    let Some(file) = open_saved_session(&secrets.join(SESSION_FILENAME))? else {
+        return Ok(SavedSession::Missing);
+    };
+    let mut raw = Vec::new();
+    file.take(SESSION_MAX_BYTES + 1).read_to_end(&mut raw).map_err(|_| session_storage_error())?;
+    if raw.len() as u64 > SESSION_MAX_BYTES {
+        return Ok(SavedSession::Unusable);
+    }
+    Ok(std::str::from_utf8(&raw).ok().and_then(scoped_session)
+        .map_or(SavedSession::Unusable, SavedSession::Ready))
+}
+
+fn import_session(raw: &str) -> Result<String> {
+    let invalid = || EngineError::InstallFailed(
+        "Use a Netscape cookie export containing only TikTok cookies and at least one unexpired row.".into(),
+    );
+    if raw.len() as u64 > SESSION_MAX_BYTES || !has_netscape_header(raw) {
+        return Err(invalid());
+    }
+    let mut row_count = 0;
+    for line in raw.lines().skip(1) {
+        let line = line.trim();
+        let payload = if let Some(cookie) = line.strip_prefix("#HttpOnly_") {
+            cookie
+        } else if line.is_empty() || line.starts_with('#') {
+            continue;
+        } else {
+            line
+        };
+        let fields: Vec<_> = payload.split('\t').collect();
+        let [domain, subdomains, path, secure, expires, _, _] = fields.as_slice() else {
+            return Err(invalid());
+        };
+        let domain = domain.trim().to_ascii_lowercase();
+        let hostname = domain.strip_prefix('.').unwrap_or(&domain);
+        let valid_label = |label: &str| !label.is_empty() && !label.starts_with('-')
+            && !label.ends_with('-') && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        let valid_bool = |value: &str| value.eq_ignore_ascii_case("TRUE") || value.eq_ignore_ascii_case("FALSE");
+        if !is_tiktok_cookie_domain(hostname) || !hostname.split('.').all(valid_label)
+            || !valid_bool(subdomains) || subdomains.eq_ignore_ascii_case("TRUE") != domain.starts_with('.')
+            || !path.starts_with('/') || !valid_bool(secure)
+            || !expires.parse::<i64>().is_ok_and(|timestamp| timestamp >= 0)
+            || payload.chars().any(|ch| ch != '\t' && ch.is_control())
+        {
+            return Err(invalid());
+        }
+        row_count += 1;
+    }
+    let records = netscape_cookie_text_to_records(raw);
+    if row_count != records.len() {
+        return Err(invalid());
+    }
+    format_netscape_cookie_records(&unexpired_tiktok_records(records))
+        .filter(|scoped| scoped.len() as u64 <= SESSION_MAX_BYTES).ok_or_else(invalid)
+}
+
+fn has_netscape_header(raw: &str) -> bool {
+    matches!(raw.lines().next(), Some("# Netscape HTTP Cookie File" | "# HTTP Cookie File"))
+}
+
+fn is_tiktok_cookie_domain(domain: &str) -> bool {
+    let domain = domain.trim_start_matches('.');
+    domain == "tiktok.com" || domain.ends_with(".tiktok.com")
+}
+
+fn unexpired_tiktok_records(records: Vec<super::NetscapeCookieRecord>) -> Vec<super::NetscapeCookieRecord> {
+    let now = now_ms() / 1000;
+    records.into_iter().filter(|record| {
+        is_tiktok_cookie_domain(&record.domain) && (record.expires == 0 || record.expires > now)
+    }).collect()
+}
+
+fn scoped_session(raw: &str) -> Option<String> {
+    if !has_netscape_header(raw) {
+        return None;
+    }
+    let records = netscape_cookie_text_to_records(raw);
+    format_netscape_cookie_records(&unexpired_tiktok_records(records))
+}
+
+pub(crate) fn source_url(url: &str) -> Option<Url> {
+    let mut url = Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !matches!(url.host_str(), Some("www.tiktok.com" | "tiktok.com"))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    url.set_scheme("https").ok()?;
+    url.set_host(Some("www.tiktok.com")).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
+pub(crate) fn valid_handle(value: &str) -> bool {
+    value.strip_prefix('@').is_some_and(|handle| {
+        !handle.is_empty()
+            && handle
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+    })
+}
+
+pub(crate) fn video_url(url: &str) -> Option<(Url, String)> {
+    let url = source_url(url)?;
+    let mut path = url.path().trim_matches('/').split('/');
+    if !valid_handle(path.next()?) || path.next()? != "video" {
+        return None;
+    }
+    let id = path.next()?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) || path.next().is_some() {
+        return None;
+    }
+    let id = id.to_string();
+    Some((url, id))
+}
+
+pub(crate) fn is_tiktok_media_url(value: &str) -> bool {
+    Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url.host_str().is_some_and(|host| {
+                [
+                    "tiktok.com",
+                    "tiktokcdn.com",
+                    "tiktokcdn-us.com",
+                    "tiktokcdn-eu.com",
+                    "tiktokv.com",
+                ]
+                .iter()
+                .any(|domain| {
+                    host == *domain
+                        || host
+                            .strip_suffix(*domain)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAVED_TIKTOK_FIXTURE: &str = concat!(
+        "# Netscape HTTP Cookie File\n",
+        "#HttpOnly_.tiktok.com\tTRUE\t/\tTRUE\t0\tsessionid\tsynthetic-fixture\n",
+    );
+
+    #[test]
+    fn surreal_tiktok_saved_session_reopens_and_rejects_bad_replacements() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().to_path_buf());
+        let missing = TiktokAuthStatus { configured: false, has_unexpired_session: false };
+        assert_eq!(saved_session_status(&paths).unwrap(), missing);
+        assert!(!paths.secrets_dir().exists());
+        let saved = TiktokAuthStatus { configured: true, has_unexpired_session: true };
+        assert_eq!(replace_saved_session(&paths, Some(SAVED_TIKTOK_FIXTURE)).unwrap(), saved);
+        let restarted = AppPaths::new(profile.path().to_path_buf());
+        assert_eq!(saved_session_status(&restarted).unwrap(), saved);
+        let source = restarted.secrets_dir().join(SESSION_FILENAME);
+        assert_eq!(fs::read_to_string(&source).unwrap(), SAVED_TIKTOK_FIXTURE);
+        for bad in [
+            format!("{SAVED_TIKTOK_FIXTURE}.tiktok.com.example\tTRUE\t/\tTRUE\t0\tforeign\tfixture\n"),
+            SAVED_TIKTOK_FIXTURE.replace("\t0\t", "\tnot-a-timestamp\t"),
+            SAVED_TIKTOK_FIXTURE.replace("\t0\t", "\t1\t"),
+            SAVED_TIKTOK_FIXTURE.replace(".tiktok.com\tTRUE", "tiktok.com\tTRUE"),
+            "sessionid=raw-header".to_owned(),
+        ] {
+            assert!(replace_saved_session(&restarted, Some(&bad)).is_err());
+            assert_eq!(fs::read_to_string(&source).unwrap(), SAVED_TIKTOK_FIXTURE);
+        }
+        let staged = TrialCookieFile::stage(&restarted).unwrap();
+        assert_eq!(fs::read_to_string(&staged.0).unwrap(), SAVED_TIKTOK_FIXTURE);
+        drop(staged);
+        fs::write(&source, SAVED_TIKTOK_FIXTURE.replace("\t0\t", "\t1\t")).unwrap();
+        assert_eq!(saved_session_status(&restarted).unwrap(),
+            TiktokAuthStatus { configured: true, has_unexpired_session: false });
+        assert!(TrialCookieFile::stage(&restarted).is_err());
+        assert_eq!(replace_saved_session(&restarted, None).unwrap(), missing);
+        assert_eq!(saved_session_status(&restarted).unwrap(), missing);
+    }
+
+    #[test]
+    fn surreal_tiktok_saved_session_rejects_linked_files_and_sqlite_profiles() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().to_path_buf());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other = elsewhere.path().join("fixture.txt");
+        fs::write(&other, SAVED_TIKTOK_FIXTURE).unwrap();
+        fs::create_dir(paths.secrets_dir()).unwrap();
+        let source = paths.secrets_dir().join(SESSION_FILENAME);
+        fs::hard_link(&other, &source).unwrap();
+        assert!(saved_session_status(&paths).is_err());
+        assert!(replace_saved_session(&paths, Some(SAVED_TIKTOK_FIXTURE)).is_err());
+        assert!(replace_saved_session(&paths, None).is_err());
+        assert_eq!(fs::read_to_string(&other).unwrap(), SAVED_TIKTOK_FIXTURE);
+        fs::remove_file(source).unwrap();
+        fs::create_dir(profile.path().join("db")).unwrap();
+        fs::write(profile.path().join("db/app.sqlite"), b"sqlite fixture").unwrap();
+        assert!(replace_saved_session(&paths, Some(SAVED_TIKTOK_FIXTURE)).is_err());
+    }
+
+    #[test]
+    fn surreal_tiktok_refresh_rejects_partial_or_mismatched_video_index() {
+        let video = br#"{"id":"123","webpage_url":"https://www.tiktok.com/@artist/video/123?tracking=1","title":"Clip","timestamp":1720000000}"#;
+        let entries = parse_refresh_items(video, b"").unwrap();
+        assert_eq!(
+            entries,
+            vec![(
+                "https://www.tiktok.com/@artist/video/123".into(),
+                Some("Clip".into()),
+                Some(1720000000000),
+            )]
+        );
+
+        let mixed = [video.as_slice(), b"\n{malformed}"].concat();
+        assert!(parse_refresh_items(&mixed, b"").is_err());
+        let error =
+            parse_refresh_items(video, b"ERROR: TikTok page 2 could not be read").unwrap_err();
+        assert_eq!(
+            super::super::classify_provider_failure("tiktok", &error.to_string(), 1).class,
+            "index_incomplete",
+        );
+
+        let mismatched =
+            br#"{"id":"124","webpage_url":"https://www.tiktok.com/@artist/video/123"}"#;
+        assert!(parse_refresh_items(mismatched, b"").is_err());
+
+        let login = parse_refresh_items(video, b"ERROR: TikTok is requiring login for access to this content")
+            .unwrap_err();
+        assert_eq!(classify_provider_failure("tiktok", &login.to_string(), 1).class, "session");
+    }
+
+    #[test]
+    fn surreal_tiktok_trial_cookies_are_scoped_and_temporary() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().to_path_buf());
+        fs::create_dir(paths.secrets_dir()).unwrap();
+        let source = paths.secrets_dir().join(SESSION_FILENAME);
+        let input = concat!(
+            "# Netscape HTTP Cookie File\n",
+            "#HttpOnly_.tiktok.com\tTRUE\t/\tTRUE\t0\tsessionid\tfixture\n",
+            "www.tiktok.com\tFALSE\t/other\tTRUE\t0\tpreference\tallowed\n",
+            ".tiktok.com\tTRUE\t/\tTRUE\t1\texpired\tdenied\n",
+            ".nottiktok.com\tTRUE\t/\tTRUE\t0\tunrelated\tdenied\n",
+            ".tiktok.com.example.com\tTRUE\t/\tTRUE\t0\tlookalike\tdenied\n",
+        );
+        fs::write(&source, input).unwrap();
+
+        let session = TrialCookieFile::stage(&paths).unwrap();
+        let staged_path = session.0.clone();
+        let staged = fs::read_to_string(&staged_path).unwrap();
+        assert_eq!(staged, concat!(
+            "# Netscape HTTP Cookie File\n",
+            "#HttpOnly_.tiktok.com\tTRUE\t/\tTRUE\t0\tsessionid\tfixture\n",
+            "www.tiktok.com\tFALSE\t/other\tTRUE\t0\tpreference\tallowed\n",
+        ));
+
+        fs::write(&staged_path, "fixture rewrite by downloader").unwrap();
+        drop(session);
+        assert!(!staged_path.exists());
+        assert_eq!(fs::read_to_string(source).unwrap(), input);
+    }
+
+    #[test]
+    fn surreal_tiktok_auth_required_jobs_reject_missing_session_before_network() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().to_path_buf());
+        let download = trial_tiktok_download(
+            &paths, "https://www.tiktok.com/@artist/video/123", "job-id",
+            profile.path(), true, &|| false,
+        ).unwrap_err();
+        let refresh = trial_tiktok_refresh(
+            &paths, "https://www.tiktok.com/@artist", true, &|| false,
+        ).unwrap_err();
+        for error in [download, refresh] {
+            assert_eq!(classify_provider_failure("tiktok", &error.to_string(), 1).class, "session");
+        }
+    }
+}

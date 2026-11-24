@@ -1,0 +1,71 @@
+{
+  "file_id": "WP-0336-refinement-v1",
+  "file_kind": "refinement",
+  "updated_at": "2026-10-14",
+  "wp": "WP-0336",
+  "operator_request": "Add bridge command; move all32 real WP0334 outputs to NAS without overwrite; update library paths; verify fresh NAS download; leave4 fixtures alone",
+  "spec_anchors": [
+    "PRODUCT_SPEC.md canonical identity/missing-media verified relocation",
+    "TECHNICAL_DESIGN.md 6.4 semantic bridge and AppDatabase policy"
+  ],
+  "research_basis": {
+    "sources": [
+      "product/engine/src/library.rs relocate_canonical_media",
+      "product/desktop/src-tauri/src/agent_control.rs validation/durable receipt/asynchronous mutation",
+      "product/desktop/src/lib/agentManual.json",
+      "https://www.sqlite.org/lang_update.html",
+      "https://v2.tauri.app/develop/calling-rust/"
+    ],
+    "patterns": [
+      "Parameter-bound UPDATE with WHERE old-path condition",
+      "Product-owned async mutation receipts; no arbitrary IPC",
+      "Canonical relocation invalidates persisted/memory file observations and source repair state"
+    ],
+    "reuse": [
+      "Existing relocation transaction",
+      "Existing streamed SHA256 helper",
+      "Existing token/actor/operation schema and Safe Mode gate"
+    ],
+    "rejected": [
+      "Live direct SQL writes",
+      "Arbitrary frontend script",
+      "Reimport duplicate library records",
+      "Overwrite collisions"
+    ],
+    "selected": "Expose existing canonical operation with hash check outside writer and exact prior-path guard within transaction",
+    "risks": [
+      "NAS interruption",
+      "Stale library row",
+      "Different-content filename collision",
+      "App update requires process stop approval"
+    ],
+    "mitigations": [
+      "Keep source until hash/canonical verification",
+      "Fail closed on prior-path change",
+      "Exclusive creation; preserve preexisting collision",
+      "Revalidate exact PID and request atomic approval phrase"
+    ],
+    "validation": [
+      "cargo engine checked relocation and existing canonical relocation regression",
+      "cargo desktop relocation schema/hash guard",
+      "Packaged isolated headless command/receipt and canonical database reread",
+      "Production recovery manifest and fresh download byte/ffprobe proof"
+    ]
+  },
+  "red_team": {
+    "failure_scenarios": [
+      "wrong copied file",
+      "same operation replay",
+      "concurrent path rewrite",
+      "partial copy interruption",
+      "test-fixture match"
+    ],
+    "minimum_controls": [
+      "SHA256 equality",
+      "Existing operation request hash/idempotence",
+      "Transactional exact old path",
+      "Retain source; no overwrite",
+      "Only32 canonical exact source paths"
+    ]
+  }
+}

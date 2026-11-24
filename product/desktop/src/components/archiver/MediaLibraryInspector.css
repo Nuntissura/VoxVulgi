@@ -1,0 +1,105 @@
+.media-library-inspector {
+  min-width: 0;
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  border-inline-start: 1px solid var(--panel-border, #a5b1bd);
+  background: var(--panel-0, #e8ecf1);
+  color: var(--ink, #171b20);
+}
+
+.media-library-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--panel-border, #a5b1bd);
+}
+
+.media-library-inspector-header > h3,
+.media-library-inspector-body > h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.media-library-inspector-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.media-library-inspector-body > h4 {
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.media-library-inspector-source,
+.media-library-inspector-availability,
+.media-library-inspector-preview-note {
+  margin: 6px 0;
+  color: var(--ink-soft, #4a525d);
+}
+
+.media-library-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.media-library-inspector-actions > button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.media-library-inspector-preview {
+  display: grid;
+  max-width: 320px;
+  margin: 0 0 12px;
+  aspect-ratio: 16 / 9;
+}
+
+.media-library-inspector-preview > span {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.media-library-inline-playback { display: block; width: 100%; max-height: 280px; object-fit: contain; margin-bottom: 12px; }
+
+.media-library-inspector-disclosure {
+  border-block-start: 1px solid var(--panel-border, #a5b1bd);
+}
+
+.media-library-inspector-disclosure > summary {
+  cursor: pointer;
+  padding: 9px 0;
+  font-weight: 600;
+}
+
+.media-library-inspector-disclosure > dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 6px 10px;
+  margin: 0 0 12px;
+}
+
+.media-library-inspector-disclosure dt {
+  color: var(--ink-soft, #4a525d);
+}
+
+.media-library-inspector-disclosure dd {
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .media-library-inspector {
+    max-height: none;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--panel-border, #a5b1bd);
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "file_id": "VV-DIAG-20261020-WAIT-CHAIN",
+  "file_kind": "diagnostic_observations",
+  "updated_at": "2026-10-20",
+  "observed_at": "2026-10-20T19:43:29.2598604+02:00",
+  "process_id": 431688,
+  "method": {
+    "implementation": "Transient PowerShell Add-Type P/Invoke wrapper; no helper source or executable persisted",
+    "enumeration": "System.Diagnostics.Process.Threads",
+    "thread_names": "OpenThread(THREAD_QUERY_LIMITED_INFORMATION=0x800), GetThreadDescription, LocalFree, CloseHandle",
+    "wait_chain": "OpenThreadWaitChainSession(flags=0,callback=NULL); GetThreadWaitChain(context=0,flags=0,node_capacity=16); CloseThreadWaitChainSession",
+    "native_structure": "WAITCHAIN_NODE_INFO, 280-byte native layout; ThreadObject offset8",
+    "scope": "Read-only Windows metadata and wait-chain queries; no process suspension, debugger attachment, injected execution, privilege adjustment, process stop or queue mutation",
+    "references": [
+      "https://learn.microsoft.com/en-us/windows/win32/debug/wait-chain-traversal",
+      "https://learn.microsoft.com/en-us/windows/win32/api/wct/ns-wct-waitchain_node_info",
+      "https://learn.microsoft.com/en-us/windows/win32/api/wct/nf-wct-getthreadwaitchain",
+      "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreaddescription"
+    ]
+  },
+  "worker_threads_observed": 12,
+  "later_thread_inventory": {
+    "observed_at": "2026-10-20T20:32:01.7124822+02:00",
+    "method": "Get-Process -Id431688 Threads, exact six previously observed TIDs; no new WCT query",
+    "present_threads": [
+      {"tid":439404,"thread_state":"Wait","wait_reason":"Executive","cpu_ms":9750},
+      {"tid":450016,"thread_state":"Wait","wait_reason":"Executive","cpu_ms":7859.375},
+      {"tid":508804,"thread_state":"Wait","wait_reason":"Executive","cpu_ms":4000},
+      {"tid":445160,"thread_state":"Wait","wait_reason":"Executive","cpu_ms":3953.125},
+      {"tid":503040,"thread_state":"Wait","wait_reason":"Executive","cpu_ms":3187.5}
+    ],
+    "absent_previous_tid": 475920,
+    "qualification": "CPU increased between snapshots, so these observations do not prove one uninterrupted wait. Thread disappearance does not establish the corresponding job's outcome or exact worker identity. The six-thread19:43 observation must not be represented as current after this read."
+  },
+  "older_worker_observations": [
+    {"tid":475920,"name":"vv-job-worker","created_at":"2026-10-20T16:01:44.3297006+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":8765.625,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false},
+    {"tid":439404,"name":"vv-job-worker","created_at":"2026-10-20T16:02:56.1631336+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":9531.25,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false},
+    {"tid":450016,"name":"vv-job-worker","created_at":"2026-10-20T16:03:40.0033269+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":7656.25,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false},
+    {"tid":508804,"name":"vv-job-worker","created_at":"2026-10-20T16:16:48.3934205+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":3843.75,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false},
+    {"tid":445160,"name":"vv-job-worker","created_at":"2026-10-20T16:17:39.6869677+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":3859.375,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false},
+    {"tid":503040,"name":"vv-job-worker","created_at":"2026-10-20T16:18:35.9415835+02:00","thread_state":"Wait","wait_reason":"Executive","cpu_ms":3000.0,"wct_node_count":1,"wct_object_type":8,"wct_object_status":3,"wct_cycle":false}
+  ],
+  "canonical_job_read": {
+    "method": "PID-validated bridge POST /agent/command, command jobs.inspect, exact original job_ids",
+    "timestamp_qualification": "Exact command collection wall timestamp was not recorded; read preceded the19:43:29 thread snapshot",
+    "job_id": "6eafc025-3db9-49d7-a2d2-5da77a692f81",
+    "attempt_no": 1,
+    "status": "failed",
+    "progress": 0.699999988079071,
+    "item_id": null,
+    "replacement_job_id": null,
+    "finished_at_ms": 1792512541145,
+    "error": "job stalled: no progress for 7209s (watchdog backstop). The underlying step may be deadlocked; check the job log.",
+    "corroborating_job_log": {
+      "relative_app_data_path": "logs/jobs/6eafc025-3db9-49d7-a2d2-5da77a692f81.jsonl",
+      "event": "job_stall_failed",
+      "ts_ms": 1792512541142,
+      "progress": 0.699999988079071,
+      "stalled_secs": 7209
+    }
+  },
+  "interpretation": [
+    "Six old worker threads remain present and blocked; WCT returned only each thread itself and supplied no owning synchronization object or owner thread",
+    "The original canonical job is now watchdog-failed rather than running; this SQL terminal status does not prove its owned worker has exited",
+    "Thread450016 creation coincides to the millisecond with original attempt_started1792505020003; this is temporal correlation, not an authoritative job-to-thread binding",
+    "WCT cycle=false is not proof that all application deadlocks are absent; supported synchronization types and exposed owner information limit its reach",
+    "These observations do not distinguish filesystem I/O, Rust synchronization, import preparation, source-identity query, projection refresh or database finalization as the exact current wait"
+  ],
+  "source_discoveries": [
+    {"path":"product/engine/src/job_shutdown_diagnostics.rs:128","observation":"Internal snapshot contains exact job IDs and native worker thread IDs"},
+    {"path":"product/engine/src/jobs.rs:9780","observation":"Found production caller emits that ownership snapshot while shutdown waits; no authorized read-only bridge exposure found"},
+    {"path":"product/engine/src/jobs.rs:21547","observation":"set_progress writes0.70 then synchronously refreshes subscription activity rollup; visible0.70 does not prove this function returned or import began"},
+    {"path":"product/engine/src/subscriptions.rs:5314","observation":"Progress rollup resolves subscription by read, explicitly drops read context, then reacquires writer for count/projection transaction. No recursive database entry or application mutex found inside the inspected rollup transaction"},
+    {"path":"product/engine/src/db.rs:403","observation":"write_context calls paths.ensure_dirs before runtime discovery and operation admission/registration"},
+    {"path":"product/engine/src/paths.rs:1116","observation":"ensure_dirs performs repeated filesystem create_dir_all calls for application folders; these folders are distinct from the selected download destination"},
+    {"path":"product/engine/src/database_runtime.rs:2422","observation":"for_paths resolves absolute_key before locking runtime_map and before reader/writer operation registration"},
+    {"path":"product/engine/src/database_runtime.rs:2984","observation":"absolute_key uses ordinary exists/canonicalize filesystem calls. Empty runtime active-operation diagnostics cannot exclude a worker waiting here before registration"}
+  ],
+  "rollup_lock_assessment": {
+    "verdict": "No demonstrated self-deadlock in the inspected set_progress/rollup boundaries",
+    "evidence": "set_progress drops original writer before rollup; rollup drops original reader before acquiring its writer; the rollup transaction contains SQL only and commits before returning",
+    "limitation": "Source inspection does not establish the running image's blocked call. Pre-runtime local filesystem calls and runtime/context cleanup remain possible regions; no specific wait is proven",
+    "progress_correction": "The exact observed0.70 row proves only that progress SQL became visible. It does not establish that set_progress returned, that is_canceled completed, or that library import began"
+  },
+  "remaining_blocker": "No observed lock owner/call stack or externally readable exact worker-to-job mapping. No process disruption authorized. Existing logs do not identify import subphases.",
+  "changes": "Only this diagnostic record; no product or runtime changes"
+}

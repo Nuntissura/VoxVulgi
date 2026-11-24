@@ -11,11 +11,16 @@ spec.loader.exec_module(policy)
 
 
 class ArchiveAudioMetadataTests(unittest.TestCase):
-    def publish(self, info, observed):
+    def publish(self, info, observed, *, sidecar_locale=None, selected_path=None):
         with tempfile.TemporaryDirectory() as folder:
             filename = Path(folder) / 'owned.mkv'
             filename.write_bytes(b'original')
             info = dict(info, filepath=str(filename), ext='mkv')
+            if sidecar_locale:
+                sidecar = filename.with_suffix(f'.{sidecar_locale}.srt')
+                sidecar.write_text('fixture captions')
+                info['requested_subtitles'] = {lang: dict(track) for lang, track in info['requested_subtitles'].items()}
+                info['requested_subtitles'][sidecar_locale]['filepath'] = selected_path or str(sidecar)
             pp = policy.VoxVulgiArchiveMetadataPP()
             pp.get_metadata_object = lambda path: {'streams': observed}
             calls = []
@@ -85,6 +90,40 @@ class ArchiveAudioMetadataTests(unittest.TestCase):
         calls, _, output = self.publish({'acodec': 'none'}, [{'codec_type': 'video'}])
         self.assertEqual(calls, [])
         self.assertEqual(output, b'original')
+
+    def test_tiktok_subtitle_locale_and_title_preserved_in_existing_remux(self):
+        info = {'extractor_key': 'TikTok', 'acodec': 'none',
+                'requested_subtitles': {'eng-US': {'name': 'English captions'}}}
+        calls, _, output = self.publish(info, [
+            {'codec_type': 'subtitle', 'tags': {'language': 'eng'}},
+        ], sidecar_locale='eng-US')
+        self.assertEqual(calls, [[
+            '-map', '0', '-c', 'copy', '-metadata:s:s:0', 'language=eng-US',
+            '-metadata:s:s:0', 'title=English captions',
+        ]])
+        self.assertEqual(output, b'remuxed')
+
+    def test_tiktok_subtitle_locale_requires_unambiguous_original_mapping(self):
+        info = {'extractor_key': 'TikTok', 'acodec': 'none',
+                'requested_subtitles': {'eng-US': {'name': 'English captions'}}}
+        for tags in ({'language': 'fra', 'title': 'English captions'},
+                     {'language': 'eng-GB', 'title': 'English captions'},
+                     {'language': 'eng', 'title': 'Another caption'}):
+            with self.subTest(tags=tags), self.assertRaisesRegex(policy.PostProcessingError, 'embedded track metadata'):
+                self.publish(info, [{'codec_type': 'subtitle', 'tags': tags}], sidecar_locale='eng-US')
+        observed = [{'codec_type': 'subtitle', 'tags': {'language': 'eng', 'title': 'English captions'}}]
+        with self.assertRaisesRegex(policy.PostProcessingError, 'ambiguous embedded track'):
+            self.publish(info, observed * 2, sidecar_locale='eng-US')
+        with self.assertRaisesRegex(policy.PostProcessingError, 'selected SRT sidecar'):
+            self.publish(info, observed)
+        with self.assertRaisesRegex(policy.PostProcessingError, 'selected SRT sidecar'):
+            self.publish(info, observed, sidecar_locale='eng-US', selected_path='unrelated.srt')
+
+    def test_tiktok_subtitle_locale_already_present_without_source_title(self):
+        info = {'extractor_key': 'TikTok', 'acodec': 'none', 'requested_subtitles': {'eng-US': {}}}
+        calls, receipt, _ = self.publish(info, [{'codec_type': 'subtitle', 'tags': {'language': 'eng-US'}}])
+        self.assertEqual(calls, [['-map', '0', '-c', 'copy', '-metadata:s:s:0', 'language=eng-US']])
+        self.assertNotIn('name', receipt['requested_subtitles']['eng-US'])
 
 
 if __name__ == '__main__':

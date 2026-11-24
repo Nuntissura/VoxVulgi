@@ -1,0 +1,14 @@
+.loc-qc-result-row {
+  display: grid;
+  grid-template-columns: 70px 100px 45px 80px 80px minmax(0, 1fr) 130px;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid #bdc6cf;
+}
+.loc-qc-result-row > * { min-width: 0; overflow-wrap: anywhere; }
+.loc-qc-result-header { font-weight: 600; background: #e8edf1; }
+@media (max-width: 900px) {
+  .loc-qc-result-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .loc-qc-result-row > :nth-child(6) { grid-column: 1 / -1; }
+  .loc-qc-result-row > :nth-child(7) { grid-column: 1 / -1; }
+}

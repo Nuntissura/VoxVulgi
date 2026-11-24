@@ -106,6 +106,24 @@ export type JobContextSummary = {
   track_label: string;
 };
 
+export function jobDownloadDestination(job: Pick<ArchiverJobRow, "params_json">): {
+  actualDir: string;
+  requestedDir: string | null;
+  hostDownloads: boolean;
+  fallback: boolean;
+} | null {
+  const raw: unknown = safeParseJobParams(job)?.destination_resolution;
+  if (!raw || typeof raw !== "object" || !("actual_dir" in raw)) return null;
+  const actualDir = stringOrNull(raw.actual_dir);
+  if (!actualDir) return null;
+  return {
+    actualDir,
+    requestedDir: "requested_dir" in raw ? stringOrNull(raw.requested_dir) : null,
+    hostDownloads: "host_downloads" in raw && raw.host_downloads === true,
+    fallback: "fallback_reason" in raw && Boolean(stringOrNull(raw.fallback_reason)),
+  };
+}
+
 export type LibraryContainerMeta = {
   providerLabel: string;
   containerKind: "subscription" | "playlist" | "folder" | "single_file";
@@ -137,11 +155,12 @@ export function safeParseJobParams(job: { params_json?: string }): Record<string
 
 export function inferArchiverMediaKind(item: ArchiverLibraryItem): ArchiverMediaKind {
   const path = (item.media_path ?? "").trim().toLowerCase();
-  const imageExts = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"];
+  const imageExts = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".svg", ".avif", ".heic"];
   const audioExts = [".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg"];
+  const videoExts = [".mp4", ".mkv", ".webm", ".mov", ".avi"];
   if (imageExts.some((ext) => path.endsWith(ext))) return "image";
   if (audioExts.some((ext) => path.endsWith(ext))) return "audio";
-  if (item.width || item.height || item.video_codec) return "video";
+  if (item.width != null || item.height != null || item.video_codec || videoExts.some((ext) => path.endsWith(ext))) return "video";
   if (item.audio_codec) return "audio";
   return "other";
 }
@@ -409,11 +428,15 @@ export function buildJobContextSummary(
   const params = safeParseJobParams(job);
   const origin = deriveJobOrigin(job, params, lookups);
   const track_label = jobTrackLabel(job.track);
+  const destination = jobDownloadDestination(job);
+  const destinationDetail = destination
+    ? `${destination.hostDownloads ? "Host Downloads" : "Saved to"}: ${destination.actualDir}${destination.fallback ? ` (fallback; requested ${destination.requestedDir ?? "configured folder"})` : ""}`
+    : null;
 
   const item = lookups.item;
   if (item) {
     const outcome = lookups.itemOutputs?.terminal_summary?.trim();
-    const detail = [outcome ? `Outcome: ${outcome}` : null, item.source_uri || item.media_path || null]
+    const detail = [outcome ? `Outcome: ${outcome}` : null, destinationDetail, item.source_uri || item.media_path || null]
       .filter(Boolean)
       .join(" | ");
     return {
@@ -428,12 +451,12 @@ export function buildJobContextSummary(
 
   if (job.job_type === "download_direct_url") {
     const urls = directDownloadUrls(params);
-    const outputDir = stringOrNull(params?.output_dir);
+    const outputDir = destination?.actualDir ?? stringOrNull(params?.output_dir);
     const targetTitle = stringOrNull(job.target_title);
     const sourceSummary = summarizeUrls(urls);
     const detail = [
       targetTitle && sourceSummary !== "Direct download" ? sourceSummary : null,
-      outputDir ? `Target root: ${outputDir}` : null,
+      destinationDetail ?? (outputDir ? `Target root: ${outputDir}` : null),
     ]
       .filter(Boolean)
       .join(" | ");
@@ -464,10 +487,10 @@ export function buildJobContextSummary(
 
   if (job.job_type === "download_image_batch") {
     const urls = stringArray(params?.start_urls);
-    const outputDir = stringOrNull(params?.output_dir);
+    const outputDir = destination?.actualDir ?? stringOrNull(params?.output_dir);
     return {
       label: summarizeUrls(urls),
-      detail: outputDir ? `Target root: ${outputDir}` : null,
+      detail: destinationDetail ?? (outputDir ? `Target root: ${outputDir}` : null),
       target_path: outputDir,
       target_action_label: outputDir ? "Open target root" : null,
       origin,

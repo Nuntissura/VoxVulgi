@@ -1,7 +1,7 @@
 {
   "name": "voxvulgi-desktop",
   "private": true,
-  "version": "0.1.205",
+  "version": "0.1.208",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,6 +23,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "3.14.22",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",
@@ -32,9 +33,11 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "@testing-library/react": "16.3.3",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
+    "jsdom": "26.1.0",
     "tsx": "^4.20.5",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"

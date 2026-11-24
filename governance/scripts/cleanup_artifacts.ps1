@@ -5,6 +5,7 @@ param(
   [switch]$PruneOldBuilds,
   [switch]$PruneOldBuildsOnly,
   [switch]$OfflineInstallerOnly,
+  [string[]]$AdditionalBuildArtifacts,
   [ValidateRange(1, 32)]
   [int]$BuildThrottleLimit = 1
 )
@@ -31,6 +32,31 @@ if ($OfflineInstallerOnly -and ($BuildOnly -or $IncludeBuildTarget -or $PruneOld
 
 if ($PruneOldBuildsOnly -and ($BuildOnly -or $IncludeBuildTarget -or $PruneOldBuilds)) {
   throw '-PruneOldBuildsOnly cannot be combined with -BuildOnly, -IncludeBuildTarget, or -PruneOldBuilds.'
+}
+
+if ($AdditionalBuildArtifacts) {
+  if (-not $BuildOnly -or $IncludeBuildTarget -or $PruneOldBuilds) {
+    throw '-AdditionalBuildArtifacts requires -BuildOnly without release cleanup.'
+  }
+  $repoLocal = (Join-Path $repoRoot '.local') + '\'
+  $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+  $tauriRoot = Join-Path $desktopRoot 'src-tauri'
+  foreach ($artifact in $AdditionalBuildArtifacts) {
+    $path = (Resolve-Path -LiteralPath $artifact).ProviderPath
+    $parent = Split-Path -Parent $path
+    $leaf = Split-Path -Leaf $path
+    $isDesktopTarget = $parent -eq $tauriRoot -and $leaf -match '^target_[a-zA-Z0-9_-]+$'
+    $isQueueProfile = $leaf -match '^VoxVulgi_queue_proof_[a-zA-Z0-9_-]+$' -and (
+      $parent -eq $localAppData -or $path.StartsWith($repoLocal, [StringComparison]::OrdinalIgnoreCase)
+    )
+    if ($path -ne $buildPaths.CargoCacheDir -and -not $isDesktopTarget -and -not $isQueueProfile) {
+      throw "Not a supported build or disposable queue-test artifact: $path"
+    }
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+      throw "Expected an artifact directory: $path"
+    }
+    $targets.Add($path)
+  }
 }
 
 if ($OfflineInstallerOnly) {
@@ -88,6 +114,21 @@ if ($IncludeBuildTarget) {
 $normalizedTargets = $targets |
   Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
   Sort-Object -Unique
+
+if ($AdditionalBuildArtifacts) {
+  foreach ($target in $normalizedTargets) {
+    if (-not (Test-Path -LiteralPath $target)) { continue }
+    $item = Get-Item -LiteralPath $target -Force
+    if (-not $item.PSIsContainer -or $item.FullName -ne $target) {
+      throw "Unexpected artifact path: $target"
+    }
+    for ($ancestor = $item; $ancestor; $ancestor = $ancestor.Parent) {
+      if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Artifact path crosses a reparse point: $($ancestor.FullName)"
+      }
+    }
+  }
+}
 
 Step "Repo root: $repoRoot"
 Step "Planned cleanup targets"

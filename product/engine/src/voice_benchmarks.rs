@@ -116,23 +116,23 @@ pub struct VoiceBenchmarkLeaderboardExport {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct TtsManifestMeta {
+pub(crate) struct TtsManifestMeta {
     #[serde(default)]
-    backend: Option<String>,
+    pub(crate) backend: Option<String>,
     #[serde(default)]
-    track_id: Option<String>,
+    pub(crate) track_id: Option<String>,
     #[serde(default)]
-    voice_clone_outcome: Option<VoiceCloneRunOutcome>,
+    pub(crate) voice_clone_outcome: Option<VoiceCloneRunOutcome>,
     #[serde(default)]
-    voice_clone_requested_segments: usize,
+    pub(crate) voice_clone_requested_segments: usize,
     #[serde(default)]
-    voice_clone_converted_segments: usize,
+    pub(crate) voice_clone_converted_segments: usize,
     #[serde(default)]
-    voice_clone_fallback_segments: usize,
+    pub(crate) voice_clone_fallback_segments: usize,
     #[serde(default)]
-    voice_clone_standard_tts_segments: usize,
+    pub(crate) voice_clone_standard_tts_segments: usize,
     #[serde(default)]
-    segments: Vec<TtsPreviewManifestSegment>,
+    pub(crate) segments: Vec<TtsPreviewManifestSegment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -146,22 +146,22 @@ struct VoicePreservingReport {
 }
 
 #[derive(Debug, Clone)]
-struct ManifestCandidateSpec {
-    candidate_id: String,
-    display_name: String,
-    backend_id: String,
-    variant_label: Option<String>,
-    manifest_path: PathBuf,
-    segments: Vec<TtsPreviewManifestSegment>,
-    durations_by_index: HashMap<u32, i64>,
-    converted_ratio: Option<f32>,
-    voice_clone_outcome: Option<VoiceCloneRunOutcome>,
-    voice_clone_requested_segments: usize,
-    voice_clone_converted_segments: usize,
-    voice_clone_fallback_segments: usize,
-    voice_clone_standard_tts_segments: usize,
-    final_mix_ready: bool,
-    export_pack_ready: bool,
+pub(crate) struct ManifestCandidateSpec {
+    pub(crate) candidate_id: String,
+    pub(crate) display_name: String,
+    pub(crate) backend_id: String,
+    pub(crate) variant_label: Option<String>,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) segments: Vec<TtsPreviewManifestSegment>,
+    pub(crate) durations_by_index: HashMap<u32, i64>,
+    pub(crate) converted_ratio: Option<f32>,
+    pub(crate) voice_clone_outcome: Option<VoiceCloneRunOutcome>,
+    pub(crate) voice_clone_requested_segments: usize,
+    pub(crate) voice_clone_converted_segments: usize,
+    pub(crate) voice_clone_fallback_segments: usize,
+    pub(crate) voice_clone_standard_tts_segments: usize,
+    pub(crate) final_mix_ready: bool,
+    pub(crate) export_pack_ready: bool,
 }
 
 pub fn generate_voice_benchmark_report(
@@ -508,7 +508,7 @@ fn load_manifest_candidate(
     }))
 }
 
-fn summarize_candidate(
+pub(crate) fn summarize_candidate(
     doc: &SubtitleDocument,
     spec: ManifestCandidateSpec,
     voice_report: VoiceQcReportSection,
@@ -713,7 +713,7 @@ fn summarize_candidate(
     }
 }
 
-fn rank_candidates(candidates: &mut [VoiceBenchmarkCandidate], goal: &str) {
+pub(crate) fn rank_candidates(candidates: &mut [VoiceBenchmarkCandidate], goal: &str) {
     for candidate in candidates.iter_mut() {
         let output_health = issue_health(
             candidate.output_warn_count,
@@ -841,7 +841,7 @@ fn rank_candidates(candidates: &mut [VoiceBenchmarkCandidate], goal: &str) {
     });
 }
 
-fn build_report_summary(candidates: &[VoiceBenchmarkCandidate]) -> Vec<String> {
+pub(crate) fn build_report_summary(candidates: &[VoiceBenchmarkCandidate]) -> Vec<String> {
     let Some(best) = candidates.first() else {
         return vec!["No benchmark candidates were found.".to_string()];
     };
@@ -881,7 +881,7 @@ fn build_report_summary(candidates: &[VoiceBenchmarkCandidate]) -> Vec<String> {
     summary
 }
 
-fn render_markdown(report: &VoiceBenchmarkReport) -> String {
+pub(crate) fn render_markdown(report: &VoiceBenchmarkReport) -> String {
     let mut out = String::new();
     out.push_str("# Voice Benchmark Lab\n\n");
     out.push_str(&format!(
@@ -937,7 +937,7 @@ fn render_markdown(report: &VoiceBenchmarkReport) -> String {
     out
 }
 
-fn benchmark_report_paths(
+pub(crate) fn benchmark_report_paths(
     paths: &AppPaths,
     item_id: &str,
     track_id: &str,
@@ -989,7 +989,7 @@ fn leaderboard_export_paths(
     )
 }
 
-fn archive_benchmark_snapshot(
+pub(crate) fn archive_benchmark_snapshot(
     paths: &AppPaths,
     report: &VoiceBenchmarkReport,
     json: &str,
@@ -1243,11 +1243,11 @@ fn csv_escape(value: &str) -> String {
     }
 }
 
-fn manifest_path(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
+pub(crate) fn manifest_path(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
     tts_variant_dir(item_dir, backend_dir, variant_label).join("manifest.json")
 }
 
-fn tts_variant_dir(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
+pub(crate) fn tts_variant_dir(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
     let mut dir = item_dir.join("tts_preview").join(backend_dir);
     if let Some(label) = normalize_variant_label(variant_label) {
         dir = dir.join("variants").join(label);
@@ -1255,7 +1255,7 @@ fn tts_variant_dir(item_dir: &Path, backend_dir: &str, variant_label: Option<&st
     dir
 }
 
-fn dub_variant_dir(item_dir: &Path, variant_label: Option<&str>) -> PathBuf {
+pub(crate) fn dub_variant_dir(item_dir: &Path, variant_label: Option<&str>) -> PathBuf {
     let mut dir = item_dir.join("dub_preview");
     if let Some(label) = normalize_variant_label(variant_label) {
         dir = dir.join("alternates").join(label);
@@ -1263,7 +1263,7 @@ fn dub_variant_dir(item_dir: &Path, variant_label: Option<&str>) -> PathBuf {
     dir
 }
 
-fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
     let raw = raw?.trim();
     if raw.is_empty() {
         return None;
@@ -1294,7 +1294,7 @@ fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
     }
 }
 
-fn normalize_goal(raw: Option<&str>) -> String {
+pub(crate) fn normalize_goal(raw: Option<&str>) -> String {
     match raw
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty())
@@ -1308,7 +1308,7 @@ fn normalize_goal(raw: Option<&str>) -> String {
     }
 }
 
-fn backend_display_name(backend_id: &str) -> &'static str {
+pub(crate) fn backend_display_name(backend_id: &str) -> &'static str {
     match backend_id {
         "dub_voice_preserving_v1" | "openvoice_v2" => "OpenVoice V2 + Kokoro",
         "cosyvoice" => "CosyVoice 2",
@@ -1318,14 +1318,14 @@ fn backend_display_name(backend_id: &str) -> &'static str {
     }
 }
 
-fn candidate_id(backend_id: &str, variant_label: Option<&str>) -> String {
+pub(crate) fn candidate_id(backend_id: &str, variant_label: Option<&str>) -> String {
     match variant_label {
         Some(label) => format!("{backend_id}:{label}"),
         None => backend_id.to_string(),
     }
 }
 
-fn sanitize_benchmark_path_component(value: &str) -> String {
+pub(crate) fn sanitize_benchmark_path_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut prev_underscore = false;
     for ch in value.chars() {
@@ -1352,7 +1352,7 @@ fn sanitize_benchmark_path_component(value: &str) -> String {
     }
 }
 
-fn load_voice_preserving_ratio(dir: &Path, variant_label: Option<&str>) -> Option<f32> {
+pub(crate) fn load_voice_preserving_ratio(dir: &Path, variant_label: Option<&str>) -> Option<f32> {
     let name = match variant_label {
         Some(label) => format!("tts_voice_preserving_report_{label}.json"),
         None => "tts_voice_preserving_report.json".to_string(),
@@ -1460,7 +1460,7 @@ fn weight_for_goal(goal: &str, key: &str) -> f32 {
     }
 }
 
-fn wav_duration_ms_best_effort(path: &Path) -> Option<i64> {
+pub(crate) fn wav_duration_ms_best_effort(path: &Path) -> Option<i64> {
     let reader = hound::WavReader::open(path).ok()?;
     let spec = reader.spec();
     if spec.sample_rate == 0 {
@@ -1482,7 +1482,7 @@ fn median(values: &[f32]) -> f32 {
     ordered[ordered.len() / 2]
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

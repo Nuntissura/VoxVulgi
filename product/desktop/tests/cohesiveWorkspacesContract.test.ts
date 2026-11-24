@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { SubscriptionMediaController, type SubscriptionMediaScope } from "../src/components/archiver/subscriptionMediaController";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -10,38 +11,37 @@ function readRepoFile(...parts: string[]): string {
   return readFileSync(join(root, ...parts), "utf8");
 }
 
-test("Video Archiver uses one workflow selector and bounded subscription video windows", () => {
+test("Video Archiver uses two primary lanes with contextual website choice and complete logical media lists", async () => {
   const source = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const videoModeStart = source.indexOf('const showVideoTabControls = mode === "video_ingest"');
-  const renderStart = source.indexOf("return (", videoModeStart);
-  const render = source.slice(renderStart);
-
-  assert.match(render, /aria-label="Video Archiver workflow"/);
-  assert.match(render, /<details className="archiver-presets">/);
-  assert.match(render, /<summary>Download presets<\/summary>/);
-  assert.match(render, />\s*Single videos\s*</);
-  assert.match(render, />\s*Subscriptions\s*</);
-  assert.match(render, />\s*Other websites\s*</);
-  assert.doesNotMatch(
-    render.slice(0, render.indexOf("{showVideoTabControls ?")),
-    /showVideoIngest \|\| showInstagramArchive \|\| showImageArchive/,
-  );
-  assert.match(source, /const SUBSCRIPTION_VIDEO_RENDER_STEP = 24/);
-  assert.match(source, /const SUBSCRIPTION_LIST_RENDER_STEP = 50/);
-  assert.match(source, /displayedSubscriptions\.slice\(0, subscriptionListRenderLimit\)/);
-  assert.match(source, /Showing \{Math\.min\(subscriptionListRenderLimit/);
-  assert.match(
-    source,
-    /data-agent-safe-action="true"[\s\S]*?setSubscriptionListRenderLimit/,
-  );
-  assert.match(source, /\.slice\(0, pendingVideoRenderLimit\)/);
-  assert.match(source, /\.slice\(0, downloadedVideoRenderLimit\)/);
-  assert.match(source, /setPendingVideoRenderLimit\(SUBSCRIPTION_VIDEO_RENDER_STEP\)/);
-  assert.match(source, /setDownloadedVideoRenderLimit\(SUBSCRIPTION_VIDEO_RENDER_STEP\)/);
-  assert.match(source, /Showing \{Math\.min\(pendingVideoRenderLimit/);
-  assert.match(source, /\{activity\.queued\} queued total/);
-  assert.match(source, /\{downloaded\} archived total/);
-  assert.match(source, /Load \{Math\.min\([\s\S]*?more pending videos/);
+  const lanes = readRepoFile("src", "components", "archiver", "ArchiverLaneTabs.tsx");
+  const media = readRepoFile("src", "components", "archiver", "SubscriptionMedia.tsx");
+  assert.match(source, /<ArchiverLaneTabs label="Video Archiver workflow"/);
+  assert.match(lanes, />Singles<\/button>/);
+  assert.match(lanes, />Subscriptions<\/button>/);
+  assert.doesNotMatch(lanes, /Other websites/);
+  assert.match(source, /<option value="website">Other websites<\/option>/);
+  assert.match(source, /<details className="download-options"><summary>Download options<\/summary>[\s\S]*?aria-label="Single video source"/);
+  assert.match(source, /<details className="archiver-presets">/);
+  assert.match(source, /<summary>Download presets<\/summary>/);
+  assert.match(source, /const renderedSubscriptions = displayedSubscriptions/);
+  assert.doesNotMatch(source, /SUBSCRIPTION_LIST_RENDER_STEP|setSubscriptionListRenderLimit/);
+  assert.match(media, /pageSize: 200/);
+  assert.match(media, /<VirtualCollection totalCount=\{total\}/);
+  assert.match(media, /onRangeChange=\{rows.ensureRange\}/);
+  assert.doesNotMatch(media, /<LibraryResultNavigation|slice\(0, (pending|downloaded)VideoRenderLimit/);
+  const controller = new SubscriptionMediaController();
+  const scope: SubscriptionMediaScope = { subscriptionId: "canonical-source", query: "", view: "pending", offset: 1200, limit: 200 };
+  controller.select(scope);
+  const result = await controller.read(scope, {
+    library: async () => { throw new Error("pending view cannot be a loaded-library projection"); },
+    jobs: async (request) => {
+      assert.equal(request.subscriptionId, "canonical-source");
+      assert.equal(request.offset, 1200); assert.equal(request.limit, 200);
+      return { jobs: [{ id: "deep-pending", target_title: "Video beyond the old cap", status: "queued", params_json: "{}" }], filtered_total: 5001 };
+    },
+  });
+  assert.equal(result.kind, "ready");
+  if (result.kind === "ready") assert.equal(result.page.total, 5001);
 });
 
 test("Jobs uses one canonical source filter, disclosed scheduler health, and bounded groups", () => {
@@ -51,17 +51,15 @@ test("Jobs uses one canonical source filter, disclosed scheduler health, and bou
   assert.match(source, /<details className="jobs-scheduler-health">/);
   assert.match(source, /data-testid="jobs-track-filter"/);
   assert.doesNotMatch(source, /jobs-track-tab-\$\{track\}/);
-  assert.match(source, /const JOB_GROUP_RENDER_STEP = 30/);
-  assert.match(source, /const JOB_GROUP_PREVIEW_RENDER_STEP = 50/);
-  assert.match(source, /\.slice\(0, groupRenderLimit\)/);
-  assert.match(source, /groupedJobs\.slice\(0, groupPreviewRenderLimit\)/);
-  assert.match(source, /Showing \{groupRenderLimit\} of \{group\.jobs\.length\} loaded attempts/);
-  assert.match(source, /Showing \{groupPreviewRenderLimit\} of \{groupedJobs\.length\} groups/);
-  assert.match(
-    source,
-    /data-agent-safe-action="true"[\s\S]*?setGroupPreviewRenderLimit/,
-  );
-  assert.match(source, /setGroupRenderLimits\(\{\}\)/);
+  assert.match(source, /invoke<JobGroupPage>\("jobs_groups_page"/);
+  assert.match(source, /totalCount=\{groupRows.total\}/);
+  assert.match(source, /onRangeChange=\{onGroupRangeChange\}/);
+  assert.match(source, /groupRows.ensureRange\(start, end\)/);
+  assert.match(source, /<JobsGroupAttempts<JobRow>/);
+  assert.doesNotMatch(source, /groupRenderLimit|groupPreviewRenderLimit|jobs.search.next|jobs.search.previous/);
+  const members = readRepoFile("src", "components", "JobsGroupAttempts.tsx");
+  assert.match(members, /totalCount=\{rows.total\}/);
+  assert.match(members, /jobs_search_page/);
   assert.match(styles, /\.jobs-table-wrap[\s\S]*?max-height:/);
   assert.match(styles, /\.jobs-scheduler-health:not\(\[open\]\)/);
 });
@@ -78,7 +76,7 @@ test("compact narrow shell preserves navigation, safe mode, and window-control o
   assert.match(chrome, /className="window-controls"/);
   assert.match(source, /data-tauri-drag-region=""/);
   assert.match(source, /data-no-drag="true" data-tauri-drag-region="false"/);
-  assert.match(styles, /@media \(max-width: 900px\)[\s\S]*?\.topbar-center \.nav button[\s\S]*?font-size: 0\.74rem/);
+  assert.match(styles, /@media \(max-width: 900px\)[\s\S]*?\.topbar-center \.module-navigation-group > button[\s\S]*?min-width: 0[\s\S]*?font-size: 0\.74rem/);
   assert.match(styles, /@media \(max-width: 900px\)[\s\S]*?\.content \{[\s\S]*?margin-top: 8px/);
 });
 
@@ -118,12 +116,13 @@ test("batch retry and repair use bounded background receipts without globally bl
   assert.match(source, /batchOperationRunning\(canonicalBatchId\)/);
   const retryGroup = source.slice(
     source.indexOf("async function retryGroup"),
-    source.indexOf("const retryableIds", source.indexOf("async function retryGroup")),
+    source.indexOf("\n    setBusy(true);", source.indexOf("async function retryGroup")),
   );
-  assert.doesNotMatch(
-    retryGroup,
-    /setBusy\(true\)/,
-  );
+  assert.match(retryGroup, /if \(groupBatchId && !group.isSingle\)/);
+  assert.match(retryGroup, /runBatchOperation\("dry_run", groupBatchId\)/);
+  assert.match(retryGroup, /runBatchOperation\("retry", groupBatchId\)/);
+  assert.match(retryGroup, /return;\s*}\s*$/);
+  assert.doesNotMatch(retryGroup, /setBusy\(true\)/);
   assert.match(styles, /\.jobs-batch-operations/);
 });
 

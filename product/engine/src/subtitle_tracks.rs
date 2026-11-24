@@ -12,7 +12,7 @@ use uuid::Uuid;
 // concurrent editor saves cannot choose the same version while keeping DB permits short.
 static SUBTITLE_VERSION_PUBLICATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubtitleTrackRow {
     pub id: String,
     pub item_id: String,
@@ -131,33 +131,42 @@ pub fn save_new_version(
     })
 }
 
-fn save_new_version_with_writer<ArtifactWriter>(
-    paths: &AppPaths,
-    base_track_id: &str,
+pub(crate) fn prepare_version_document(
+    base: &SubtitleTrackRow,
     mut doc: SubtitleDocument,
-    artifact_writer: ArtifactWriter,
-) -> Result<SubtitleTrackRow>
-where
-    ArtifactWriter: FnOnce(&SubtitleDocument, &Path, &Path, &Path) -> Result<()>,
-{
-    let base = get_track(paths, base_track_id)?;
+) -> Result<SubtitleDocument> {
     if doc.schema_version != SUBTITLE_JSON_SCHEMA_VERSION {
         return Err(EngineError::InstallFailed(format!(
             "unsupported subtitle schema_version: {}",
             doc.schema_version
         )));
     }
-
-    // Ensure doc kind/lang align with the track metadata.
     doc.kind = base.kind.clone();
     if doc.lang.trim().is_empty() {
         doc.lang = base.lang.clone();
     }
+    Ok(doc)
+}
 
-    let publication_guard = SUBTITLE_VERSION_PUBLICATION_LOCK
+pub(crate) fn lock_version_publication() -> std::sync::MutexGuard<'static, ()> {
+    SUBTITLE_VERSION_PUBLICATION_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn save_new_version_with_writer<ArtifactWriter>(
+    paths: &AppPaths,
+    base_track_id: &str,
+    doc: SubtitleDocument,
+    artifact_writer: ArtifactWriter,
+) -> Result<SubtitleTrackRow>
+where
+    ArtifactWriter: FnOnce(&SubtitleDocument, &Path, &Path, &Path) -> Result<()>,
+{
+    let base = get_track(paths, base_track_id)?;
+    let doc = prepare_version_document(&base, doc)?;
+    let publication_guard = lock_version_publication();
 
     let max_version: Option<i64> = {
         let conn = db::open_readonly(paths)?;
@@ -250,7 +259,7 @@ pub fn export_document_vtt(doc: &SubtitleDocument, out_path: &Path) -> Result<()
     Ok(())
 }
 
-fn versionless_stem(path: &Path) -> Option<String> {
+pub(crate) fn versionless_stem(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy().to_string();
     if let Some(pos) = stem.rfind(".v") {
         let suffix = &stem[(pos + 2)..];

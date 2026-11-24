@@ -1,0 +1,45 @@
+{
+  "file_id": "VV-FREEZE-TARGETED-STACK-FINDINGS-20261021",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-21",
+  "scope": "Existing decoded JSONL only; no additional ETL scan or capture; no product changes",
+  "artifact_root": "governance/research/download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01",
+  "target": {"pid": 431688, "tid": 454752, "operation_id": 5445670, "second_flush_begin_qpc": "29013196114936", "second_flush_end_qpc": "29013227538909", "elapsed_ms": 3142.3973},
+  "observations": [
+    "127 retained full stacks fall inside the target second-flush interval; 36 contain NtfsWaitOnIo, including 35 with identical wait chain.",
+    "The repeated positive wait chain is KeWaitForSingleObject -> NtfsWaitOnIo -> NtfsNonCachedIo -> NtfsCommonWrite -> NtfsFsdWrite -> MiIssueSynchronousFlush -> CcFlushCacheOneRange -> NtfsFlushUserStream, with intervening dispatch/cache frames preserved in raw resolved examples.",
+    "All 35 physical WriteInit events attributed independently to this checkpoint thread during the target second flush have exact trigger-QPC resolved full-stack matches showing the NTFS cached-flush/write dispatch chain.",
+    "All 23 physical WriteInit events in op5445098 second flush likewise have exact trigger-QPC resolved full-stack matches.",
+    "These are positive writeback and I/O-wait observations. Time before the final physical FLUSH must not be described as time without device I/O."
+  ],
+  "critical_function_proof": {
+    "method": "Matching cached kernel PDB/PE hashes, captured image ranges and metadata; then actual PE exception-function extents and instruction/import inspection",
+    "ntfs_wait_on_io_extent": [132672, 132918],
+    "captured_ntfs_wait_rva": 132802,
+    "call_rva": 132790,
+    "return_rva": 132797,
+    "post_call_nop_bytes": 5,
+    "import_slot_rva": 705424,
+    "import_target": "ntoskrnl.exe!KeWaitForSingleObject",
+    "other_extent_verified_symbols": ["NtfsNonCachedIo", "NtfsCommonWrite", "NtfsFlushUserStream", "KeWaitForSingleObject", "MiIssueSynchronousFlush", "CcFlushCacheOneRange"]
+  },
+  "example_trigger_qpcs": ["29013197147303", "29013198217924", "29013223320221", "29013225477884"],
+  "evidence_files": [
+    "targeted_symbol_inputs.json",
+    "targeted_resolved_symbols.json",
+    "targeted_fullstacks_resolved.json",
+    "checkpoint_5445670_wait_stack_examples.json",
+    "targeted_wait_symbol_extents.json",
+    "ntfs_wait_callsite.json",
+    "ntfs_wait_import_target.json",
+    "checkpoint_writeback_resolved_stack_join.json",
+    "checkpoint_writeback_correlations.json"
+  ],
+  "limitations": [
+    "Trace records 10877167 lost events; retained positive observations do not establish complete critical-path coverage.",
+    "No exact full-stack trigger match to CSwitch-out events was established by the independent CSwitch analysis; interval-qualified wait stacks must not inherit individual off-CPU span durations.",
+    "FindNameForRva returns preceding names; only explicitly extent-verified names are promoted to exact function claims. Large-displacement app names remain unvalidated preceding names.",
+    "This evidence does not identify an antivirus, filter driver, NAS or other external culprit, nor the identity of the synchronization object waited on.",
+    "The original stalled download canonical job is not directly bound to this checkpoint thread."
+  ]
+}

@@ -6,8 +6,36 @@ import {
   isCanonicalSingleVideoItem,
   isCanonicalYoutubeSingleVideoItem,
   jobTrackLabel,
+  jobDownloadDestination,
   summarizeJobGroupTargets,
+  inferArchiverMediaKind,
 } from "../src/lib/archiverRuntime.ts";
+
+test("download context shows the recorded fallback and opens its actual destination", () => {
+  const job = {
+    id: "fallback-job", item_id: null, job_type: "download_direct_url", track: "youtube_recurring",
+    params_json: JSON.stringify({
+      url: "https://example.com/video", output_dir: "Z:\\Archive",
+      destination_resolution: {
+        requested_dir: "Z:\\Archive", actual_dir: "C:\\Downloads\\VoxVulgi",
+        host_downloads: true, fallback_reason: "destination unavailable", attempt_no: 1,
+      },
+    }),
+  };
+  const context = buildJobContextSummary(job, {});
+  assert.equal(context.target_path, "C:\\Downloads\\VoxVulgi");
+  assert.match(context.detail ?? "", /Host Downloads/);
+  assert.match(context.detail ?? "", /requested Z:\\Archive/);
+  assert.deepEqual(jobDownloadDestination(job), {
+    actualDir: "C:\\Downloads\\VoxVulgi", requestedDir: "Z:\\Archive", hostDownloads: true, fallback: true,
+  });
+});
+
+test("download destination rejects malformed persisted receipt without inventing a path", () => {
+  for (const value of [null, "folder", [], { actual_dir: 12 }, { requested_dir: "elsewhere" }]) {
+    assert.equal(jobDownloadDestination({ params_json: JSON.stringify({ destination_resolution: value }) }), null);
+  }
+});
 
 function libraryItem(overrides = {}) {
   return {
@@ -27,6 +55,17 @@ function libraryItem(overrides = {}) {
     ...overrides,
   };
 }
+
+test("every crawler and canonical-query image format stays an image despite dimensions or decoder metadata", () => {
+  for (const extension of ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "svg", "avif", "heic"]) {
+    const image = libraryItem({ media_path: `  D:\\Archive\\Images\\portrait.${extension.toUpperCase()}  `, container: extension });
+    assert.equal(inferArchiverMediaKind(image), "image", extension);
+    assert.equal(isCanonicalSingleVideoItem({ ...image, lineage_origin_kind: "single" }), false, `${extension} must not appear in single videos`);
+  }
+  assert.equal(inferArchiverMediaKind(libraryItem({ media_path: "D:\\Archive\\video.mkv" })), "video");
+  assert.equal(inferArchiverMediaKind(libraryItem({ media_path: "D:\\Archive\\unprobed.mkv", width: null, height: null, video_codec: null, audio_codec: "aac" })), "video");
+  assert.equal(inferArchiverMediaKind(libraryItem({ media_path: "D:\\Archive\\cover.tiff.zip", width: null, height: null, video_codec: null, audio_codec: null })), "other");
+});
 
 test("download direct job context reads persisted single url", () => {
   const context = buildJobContextSummary(

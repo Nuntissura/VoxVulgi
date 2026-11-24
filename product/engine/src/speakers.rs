@@ -244,7 +244,7 @@ WHERE item_id=?1 AND speaker_key=?2
     .map_err(|e| EngineError::Database(e))
 }
 
-fn normalize_optional_string(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value.and_then(|v| {
         let t = v.trim().to_string();
         if t.is_empty() {
@@ -255,7 +255,7 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
     })
 }
 
-fn normalize_profile_paths(
+pub(crate) fn normalize_profile_paths(
     single_profile_path: Option<String>,
     profile_paths: Option<Vec<String>>,
 ) -> Vec<String> {
@@ -280,7 +280,7 @@ fn normalize_profile_paths(
     out
 }
 
-fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
+pub(crate) fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
     if profile_paths.is_empty() {
         None
     } else {
@@ -288,7 +288,7 @@ fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
     }
 }
 
-fn decode_profile_paths(
+pub(crate) fn decode_profile_paths(
     profile_paths_json: Option<String>,
     single_profile_path: Option<String>,
 ) -> Vec<String> {

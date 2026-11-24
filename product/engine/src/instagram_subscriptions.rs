@@ -127,8 +127,30 @@ pub fn upsert_instagram_subscription(
     paths: &AppPaths,
     req: InstagramSubscriptionUpsert,
 ) -> Result<InstagramSubscriptionRow> {
+    upsert_instagram_subscription_core(paths, req, false)
+}
+
+pub fn subscribe_instagram_subscription(
+    paths: &AppPaths,
+    req: InstagramSubscriptionUpsert,
+) -> Result<InstagramSubscriptionRow> {
+    upsert_instagram_subscription_core(paths, req, true)
+}
+
+fn upsert_instagram_subscription_core(
+    paths: &AppPaths,
+    req: InstagramSubscriptionUpsert,
+    preserve_existing: bool,
+) -> Result<InstagramSubscriptionRow> {
     let normalized = normalize_upsert(req)?;
     let conn = db::write_context(paths)?;
+    if preserve_existing && normalized.id.is_none() {
+        if let Some(mut row) = subscription_by_source_url_conn(&conn, &normalized.source_url)? {
+            drop(conn);
+            row.auth_session_configured = instagram_subscription_has_auth_session(paths, &row.id);
+            return Ok(row);
+        }
+    }
     let now = now_ms();
     let input_id = normalized.id.clone();
     let mut updated_existing = false;
@@ -339,7 +361,7 @@ pub fn instagram_subscription_output_dir(
     if let Some(override_dir) = normalize_output_dir(sub.output_dir_override.clone()) {
         let mut out = PathBuf::from(override_dir);
         if !out.is_absolute() {
-            out = std::env::current_dir()?.join(out);
+            out = paths.host_download_dir().join(out);
         }
         return Ok(out);
     }
@@ -376,7 +398,7 @@ fn queue_subscription_internal(
         sub.title.clone(),
         sub.source_url.clone(),
         output_dir,
-        sub.max_items_per_refresh.max(1) as usize,
+        0, // Normal refresh indexes the complete source; retain saved legacy cap as metadata.
         sub.include_posts,
         sub.include_reels,
         sub.include_stories,
@@ -445,6 +467,19 @@ fn sync_auth_session_secret(
 fn normalize_upsert(
     req: InstagramSubscriptionUpsert,
 ) -> Result<NormalizedInstagramSubscriptionInput> {
+    normalize_subscription_upsert(req, jobs::normalize_auth_cookie)
+}
+
+pub(crate) fn normalize_copied_upsert(
+    req: InstagramSubscriptionUpsert,
+) -> Result<NormalizedInstagramSubscriptionInput> {
+    normalize_subscription_upsert(req, jobs::normalize_auth_cookie_inline)
+}
+
+fn normalize_subscription_upsert(
+    req: InstagramSubscriptionUpsert,
+    normalize_session: impl FnOnce(Option<String>) -> Result<Option<String>>,
+) -> Result<NormalizedInstagramSubscriptionInput> {
     let title = normalize_title(req.title)?;
     let source_url = normalize_instagram_url(req.source_url)?;
     let folder_map = req
@@ -464,11 +499,11 @@ fn normalize_upsert(
         folder_map,
         output_dir_override: normalize_output_dir(req.output_dir_override),
         use_browser_cookies: req.use_browser_cookies,
-        auth_session_input: jobs::normalize_auth_cookie(req.auth_session_input)?,
+        auth_session_input: normalize_session(req.auth_session_input)?,
         clear_auth_session: req.clear_auth_session,
         active: req.active,
         refresh_interval_minutes: normalize_refresh_interval_minutes(req.refresh_interval_minutes),
-        max_items_per_refresh: req.max_items_per_refresh.unwrap_or(30).clamp(1, 500),
+        max_items_per_refresh: req.max_items_per_refresh.unwrap_or(0).clamp(0, 500),
         include_posts: req.include_posts,
         include_reels: req.include_reels,
         include_stories: req.include_stories,
@@ -546,7 +581,7 @@ fn normalize_instagram_url(raw: String) -> Result<String> {
     Ok(parsed.to_string())
 }
 
-fn sanitize_folder_map(input: &str) -> String {
+pub(crate) fn sanitize_folder_map(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
@@ -744,27 +779,56 @@ fn now_ms() -> i64 {
 }
 
 #[derive(Debug, Clone)]
-struct NormalizedInstagramSubscriptionInput {
-    id: Option<String>,
-    title: String,
-    source_url: String,
-    folder_map: String,
-    output_dir_override: Option<String>,
-    use_browser_cookies: bool,
-    browser_cookie_source: Option<String>,
-    auth_session_input: Option<String>,
-    clear_auth_session: bool,
-    active: bool,
-    refresh_interval_minutes: i64,
-    max_items_per_refresh: i64,
-    include_posts: bool,
-    include_reels: bool,
-    include_stories: bool,
+pub(crate) struct NormalizedInstagramSubscriptionInput {
+    pub(crate) id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) source_url: String,
+    pub(crate) folder_map: String,
+    pub(crate) output_dir_override: Option<String>,
+    pub(crate) use_browser_cookies: bool,
+    pub(crate) browser_cookie_source: Option<String>,
+    pub(crate) auth_session_input: Option<String>,
+    pub(crate) clear_auth_session: bool,
+    pub(crate) active: bool,
+    pub(crate) refresh_interval_minutes: i64,
+    pub(crate) max_items_per_refresh: i64,
+    pub(crate) include_posts: bool,
+    pub(crate) include_reels: bool,
+    pub(crate) include_stories: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_subscribe_preserves_existing_settings_while_explicit_edits_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        crate::db::ensure_schema(&paths).unwrap();
+        let original = InstagramSubscriptionUpsert {
+            id: None, title: "Operator alias".into(), source_url: "https://www.instagram.com/example/".into(),
+            folder_map: Some("operator_folder".into()), output_dir_override: Some(dir.path().join("archive").to_string_lossy().into_owned()),
+            use_browser_cookies: true, browser_cookie_source: Some("firefox".into()), auth_session_input: None,
+            clear_auth_session: false, active: false, refresh_interval_minutes: Some(480), max_items_per_refresh: Some(97),
+            include_posts: true, include_reels: false, include_stories: true,
+        };
+        let first = upsert_instagram_subscription(&paths, original.clone()).unwrap();
+        let mut duplicate = original;
+        duplicate.title = duplicate.source_url.clone();
+        duplicate.folder_map = None; duplicate.output_dir_override = None;
+        duplicate.use_browser_cookies = false; duplicate.browser_cookie_source = None;
+        duplicate.active = true; duplicate.refresh_interval_minutes = Some(60); duplicate.max_items_per_refresh = Some(30);
+        duplicate.include_reels = true; duplicate.include_stories = false;
+        let reused = subscribe_instagram_subscription(&paths, duplicate.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(&reused).unwrap());
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(list_instagram_subscriptions(&paths).unwrap().remove(0)).unwrap());
+        duplicate.id = Some(first.id);
+        duplicate.title = "Explicit edit".into();
+        assert_eq!(upsert_instagram_subscription(&paths, duplicate.clone()).unwrap().title, "Explicit edit");
+        duplicate.id = None; duplicate.title = "Legacy upsert".into();
+        assert_eq!(upsert_instagram_subscription(&paths, duplicate).unwrap().title, "Legacy upsert");
+    }
 
     #[test]
     fn queue_instagram_subscription_uses_subscription_output_dir() {
@@ -797,6 +861,15 @@ mod tests {
         )
         .expect("upsert");
 
+        let cwd = std::env::current_dir().unwrap();
+        let mut relative = sub.clone();
+        relative.output_dir_override = Some("relative-instagram".into());
+        assert_eq!(instagram_subscription_output_dir(&paths, &relative).unwrap(), paths.host_download_dir().join("relative-instagram"));
+        assert_eq!(std::env::current_dir().unwrap(), cwd);
+        let invalid = AppPaths::new(dir.path().join("invalid-config"));
+        std::fs::create_dir_all(invalid.config_dir()).unwrap();
+        std::fs::write(invalid.feature_storage_roots_config_path(), "invalid json").unwrap();
+        assert!(instagram_subscription_output_dir(&invalid, &sub).is_err());
         let queued = queue_instagram_subscription(&paths, &sub.id).expect("queue");
         assert_eq!(queued.len(), 1);
 
@@ -810,6 +883,7 @@ mod tests {
             )
             .expect("params");
         let params: serde_json::Value = serde_json::from_str(&params_json).expect("params json");
+        assert_eq!(params["max_items"], 0, "normal queue must index all available source items");
         let output_dir = params
             .get("output_dir")
             .and_then(|value| value.as_str())

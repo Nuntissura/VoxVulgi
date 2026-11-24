@@ -91,13 +91,9 @@ char *ytf_whisper_transcribe_json(const char *model_path,
     wparams.initial_prompt = initial_prompt;
     wparams.carry_initial_prompt = initial_prompt && initial_prompt[0] != '\0';
 
-    if (!language || language[0] == '\0' || std::strcmp(language, "auto") == 0) {
-        wparams.language = "auto";
-        wparams.detect_language = true;
-    } else {
-        wparams.language = language;
-        wparams.detect_language = false;
-    }
+    wparams.language = !language || language[0] == '\0' ? "auto" : language;
+    // Whisper's detect_language flag requests detection without decoding.
+    wparams.detect_language = false;
 
     const int rc = whisper_full(ctx, wparams, samples, n_samples);
     if (rc != 0) {

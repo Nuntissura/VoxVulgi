@@ -58,39 +58,39 @@ pub struct LicensingReportResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct DiagnosticsBundleManifest {
-    schema_version: u32,
-    created_at_ms: i64,
-    app: BundleAppInfo,
-    engine: BundleEngineInfo,
-    os: BundleOsInfo,
-    storage: StorageBreakdown,
-    models: BundleModelsInfo,
-    db: BundleDbInfo,
-    jobs: BundleJobsInfo,
-    retention: jobs::JobLogRetentionPolicy,
-    config: BundleConfigInfo,
+pub(crate) struct DiagnosticsBundleManifest {
+    pub(crate) schema_version: u32,
+    pub(crate) created_at_ms: i64,
+    pub(crate) app: BundleAppInfo,
+    pub(crate) engine: BundleEngineInfo,
+    pub(crate) os: BundleOsInfo,
+    pub(crate) storage: StorageBreakdown,
+    pub(crate) models: BundleModelsInfo,
+    pub(crate) db: BundleDbInfo,
+    pub(crate) jobs: BundleJobsInfo,
+    pub(crate) retention: jobs::JobLogRetentionPolicy,
+    pub(crate) config: BundleConfigInfo,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleAppInfo {
-    name: String,
-    version: String,
+pub(crate) struct BundleAppInfo {
+    pub(crate) name: String,
+    pub(crate) version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleEngineInfo {
-    version: String,
+pub(crate) struct BundleEngineInfo {
+    pub(crate) version: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleOsInfo {
-    os: String,
-    arch: String,
+pub(crate) struct BundleOsInfo {
+    pub(crate) os: String,
+    pub(crate) arch: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleModelsInfo {
+pub(crate) struct BundleModelsInfo {
     total_installed_bytes: u64,
     models: Vec<BundleModelRow>,
 }
@@ -115,33 +115,33 @@ struct BundleModelRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleDbInfo {
-    schema_version: Option<u32>,
-    counts: BTreeMap<String, u64>,
+pub(crate) struct BundleDbInfo {
+    pub(crate) schema_version: Option<u32>,
+    pub(crate) counts: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleJobsInfo {
-    recent_jobs: Vec<BundleJobRow>,
-    recent_failed_jobs: Vec<BundleJobRow>,
+pub(crate) struct BundleJobsInfo {
+    pub(crate) recent_jobs: Vec<BundleJobRow>,
+    pub(crate) recent_failed_jobs: Vec<BundleJobRow>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleJobRow {
-    id: String,
-    item_id: Option<String>,
-    batch_id: Option<String>,
-    job_type: String,
-    status: String,
-    progress: f32,
-    error: Option<String>,
-    created_at_ms: i64,
-    started_at_ms: Option<i64>,
-    finished_at_ms: Option<i64>,
+pub(crate) struct BundleJobRow {
+    pub(crate) id: String,
+    pub(crate) item_id: Option<String>,
+    pub(crate) batch_id: Option<String>,
+    pub(crate) job_type: String,
+    pub(crate) status: String,
+    pub(crate) progress: f32,
+    pub(crate) error: Option<String>,
+    pub(crate) created_at_ms: i64,
+    pub(crate) started_at_ms: Option<i64>,
+    pub(crate) finished_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct BundleConfigInfo {
+pub(crate) struct BundleConfigInfo {
     glossary_present: bool,
     glossary_bytes: u64,
     glossary_entries: Option<u64>,
@@ -159,7 +159,15 @@ pub fn storage_breakdown(paths: &AppPaths) -> Result<StorageBreakdown> {
     let derived_bytes = directory_size_bytes_best_effort(&paths.derived_dir());
     let cache_bytes = directory_size_bytes_best_effort(&paths.cache_dir());
     let logs_bytes = directory_size_bytes_best_effort(&paths.logs_dir());
-    let db_bytes = file_size_bytes_best_effort(&paths.db_dir().join("app.sqlite"));
+    // WP-0353: a SurrealDB profile keeps its database in `surrealkv`, plus the retained
+    // SQLite source and the copied-profile worker output.
+    let db_bytes = if crate::db::application_sqlite_retired() {
+        ["surrealkv", "sqlite_backup", "worker_media"].iter()
+            .map(|name| directory_size_bytes_best_effort(&paths.base_dir.join(name)))
+            .fold(0u64, u64::saturating_add)
+    } else {
+        file_size_bytes_best_effort(&paths.db_dir().join("app.sqlite"))
+    };
     let total_bytes = library_bytes
         .saturating_add(derived_bytes)
         .saturating_add(cache_bytes)
@@ -407,7 +415,7 @@ fn read_json_best_effort(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn export_models_inventory(inventory: ModelInventory) -> BundleModelsInfo {
+pub(crate) fn export_models_inventory(inventory: ModelInventory) -> BundleModelsInfo {
     BundleModelsInfo {
         total_installed_bytes: inventory.total_installed_bytes,
         models: inventory
@@ -482,7 +490,7 @@ fn export_db_and_jobs(
     ))
 }
 
-fn job_status_as_str(status: &jobs::JobStatus) -> &'static str {
+pub(crate) fn job_status_as_str(status: &jobs::JobStatus) -> &'static str {
     match status {
         jobs::JobStatus::Queued => "queued",
         jobs::JobStatus::Running => "running",
@@ -492,7 +500,7 @@ fn job_status_as_str(status: &jobs::JobStatus) -> &'static str {
     }
 }
 
-fn export_config_summary(paths: &AppPaths) -> BundleConfigInfo {
+pub(crate) fn export_config_summary(paths: &AppPaths) -> BundleConfigInfo {
     let glossary_path = paths.glossary_path();
     let (glossary_present, glossary_bytes, glossary_entries) =
         match std::fs::metadata(&glossary_path) {
@@ -570,7 +578,7 @@ fn add_redacted_failed_job_logs<W: Write + std::io::Seek>(
     Ok(())
 }
 
-fn log_path_candidates(base: &Path, max_backups: usize) -> Vec<PathBuf> {
+pub(crate) fn log_path_candidates(base: &Path, max_backups: usize) -> Vec<PathBuf> {
     let mut paths = Vec::with_capacity(1 + max_backups);
     paths.push(base.to_path_buf());
     for i in 1..=max_backups {
@@ -587,7 +595,7 @@ fn path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(format!("{file_name}{suffix}"))
 }
 
-fn write_pretty_json_to_zip<W: Write + std::io::Seek, T: Serialize>(
+pub(crate) fn write_pretty_json_to_zip<W: Write + std::io::Seek, T: Serialize>(
     zip: &mut zip::ZipWriter<W>,
     zip_path: &str,
     value: &T,
@@ -600,7 +608,7 @@ fn write_pretty_json_to_zip<W: Write + std::io::Seek, T: Serialize>(
     Ok(())
 }
 
-fn write_redacted_jsonl_file_to_zip<W: Write + std::io::Seek>(
+pub(crate) fn write_redacted_jsonl_file_to_zip<W: Write + std::io::Seek>(
     zip: &mut zip::ZipWriter<W>,
     zip_path: &str,
     src_path: &Path,
@@ -716,7 +724,7 @@ fn redact_string(value: &str) -> String {
     trimmed.to_string()
 }
 
-fn redact_free_text(value: &str) -> String {
+pub(crate) fn redact_free_text(value: &str) -> String {
     static URL_RE: OnceLock<Regex> = OnceLock::new();
     static WIN_ABS_PATH_RE: OnceLock<Regex> = OnceLock::new();
     static UNC_PATH_RE: OnceLock<Regex> = OnceLock::new();
@@ -829,7 +837,7 @@ pub(crate) fn directory_size_bytes_best_effort(path: &Path) -> u64 {
     sum
 }
 
-fn zip_err_to_io(err: zip::result::ZipError) -> std::io::Error {
+pub(crate) fn zip_err_to_io(err: zip::result::ZipError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Other, err)
 }
 

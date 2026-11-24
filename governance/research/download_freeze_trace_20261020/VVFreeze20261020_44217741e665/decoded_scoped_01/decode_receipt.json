@@ -1,0 +1,28 @@
+{
+  "finished_at_ms": 1792521331881,
+  "error": "System.Exception: (32,282): error CS0618: 'TraceEvent.TimeStampQPC' is obsolete: 'Not Obsolete but Discouraged.  Please use TimeStampRelativeMSec.'\r\n    if(name.Contains(\"DiskIO\")||e.ProviderName==\"Microsoft-Windows-Kernel-Disk\"){diskEligible++;if(diskWritten<500000){diskWritten++;diskWriter.WriteLine(JsonSerializer.Serialize(new {at_utc=e.TimeStamp.ToUniversalTime().ToString(\"O\"),relative_ms=e.TimeStampRelativeMSec,event_qpc=e.TimeStampQPC.ToString(CultureInfo.InvariantCulture),provider=e.ProviderName,event_name=name,pid=e.ProcessID,tid=e.ThreadID,fields=fields},JsonOptions));}}\r\n                                                                                                                                                                                                                                                                                         ^\r\n",
+  "status": "error",
+  "scope": "Offline selective streaming; no recording controls or app actions",
+  "limitations": [
+    "WPR stop reported 175584701 dropped events; positive evidence only, no absence or complete causal-chain claims",
+    "Observer capture I/O on D: is included; recorder PID400724 must be separated",
+    "CSwitch waitmode values are raw decoder output, not accepted enum interpretation",
+    "A thread blocked before capture may emit no new call/stack event; absence cannot identify its wait",
+    "Per-process logical I/O and physical DiskIO are distinct; no unsourced attribution",
+    "Nonfinite metrics serialize as NaN/Infinity/-Infinity strings; negative or unknown parser durations remain unmodified and are not accepted as valid timings"
+  ],
+  "decoder_pid": 496596,
+  "etl_bytes": 6964641792,
+  "started_at_ms": 1792521234042,
+  "etl_sha256": "B9BB1F457186900ABDE96010E4C50333C7A9D9036B8C29FF2B7E5C0B0E74CDC9",
+  "script_sha256": "A38BC58ADF409BB16B685263EDF2F89321CD3D666A20F10234F9728825CB1197",
+  "target_tids": [
+    475920,
+    439404,
+    450016,
+    508804,
+    445160,
+    503040
+  ],
+  "target_pid": 431688
+}

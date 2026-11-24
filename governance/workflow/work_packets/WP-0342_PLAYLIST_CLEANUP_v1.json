@@ -1,0 +1,20 @@
+{
+  "file_id": "WP-0342-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-10",
+  "id": "WP-0342",
+  "status": "DONE",
+  "version": 1,
+  "title": "Playlist cleanup and Media Library overhaul",
+  "refinement": "WP-0342_PLAYLIST_CLEANUP_v1_REFINEMENT.json",
+  "sequence": [
+    "Playlist cleanup: exact bulk selection, durable removal history, download suppression and explicit restore",
+    "Media Library toolbar, search states and result browsing",
+    "Preview, saved views and recovery"
+  ],
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0342/summary.md",
+  "proof": [
+    "Focused engine checks for refresh, queued execution and exact restore",
+    "Packaged wide and narrow UI proof with isolated state"
+  ]
+}

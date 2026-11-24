@@ -49,7 +49,8 @@ export function reconcileYoutubeAuthStatus(
 
   return {
     browserDraftSource: browserSource ?? (
-      browserSourceFieldPresent ? DEFAULT_YOUTUBE_BROWSER_DRAFT : previousBrowserDraft
+      browserSourceFieldPresent && !(receipt.manual_cookie_configured && previousBrowserDraft === "chrome")
+        ? DEFAULT_YOUTUBE_BROWSER_DRAFT : previousBrowserDraft
     ),
     browserBaselineSource: browserSource,
     browserEffectiveSource: browserSource,

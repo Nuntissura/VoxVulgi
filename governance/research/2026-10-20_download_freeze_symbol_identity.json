@@ -1,0 +1,58 @@
+{
+  "file_id": "VV-DIAG-20261020-SYMBOL-IDENTITY",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "scope": "Read-only PE CodeView extraction and cached local PDB identity verification; no ETL scan or additional recording",
+  "method": "System.Reflection.PortableExecutable.PEReader.ReadDebugDirectory/ReadCodeViewDebugDirectoryData; existing TraceEvent3.2.8 SymbolReader.OpenSymbolFile with CacheOnly and NoNGenSymbolCreation",
+  "candidate_executable": {
+    "path": "product/desktop/build_target/Current/release/desktop.exe",
+    "sha256": "da18e888ecc71470302f3f8d7a4d02682e18758b4153629c91df44316f121a3f",
+    "bytes": 63625216,
+    "coff_timestamp": 1792455588,
+    "image_size": 64196608,
+    "checksum": 0,
+    "codeview_guid": "5ac2ac57-a387-4741-bb8a-49093a925e40",
+    "codeview_age": 1,
+    "codeview_path": "desktop.pdb"
+  },
+  "verified_adjacent_pdb": {
+    "path": "product/desktop/build_target/Current/release/desktop.pdb",
+    "sha256": "51e7ca8a6e649f63a8b9c0fe59b86041b1f783d7a472d8c688aabcb5be61d838",
+    "bytes": 15306752,
+    "guid": "5ac2ac57-a387-4741-bb8a-49093a925e40",
+    "age": 1,
+    "result": "PDB GUID and age match candidate executable CodeView identity"
+  },
+  "shell_installed_path_view": {
+    "path": "C:/Users/Ilja Smets/AppData/Local/VoxVulgi/desktop.exe",
+    "bytes": 59975168,
+    "coff_timestamp": 1791051475,
+    "image_size": 60547072,
+    "checksum": 0,
+    "codeview_guid": "b1e025cb-0666-42d7-ac88-8086a34a7b87",
+    "codeview_age": 1,
+    "qualification": "This shell-visible file is not the native process image identity established by the separate native identity record; do not use it to resolve current206 frames"
+  },
+  "existing_reusable_helpers": [
+    ".local/proofWP333/resolve_wait_symbols_02.ps1",
+    ".local/proofWP333/resolve_flush_symbols_02.ps1",
+    ".local/proofWP333/map_stall_stacks.py"
+  ],
+  "existing_runtime_dependencies": {
+    "library_directory": ".local/proofWP333/traceevent_tools/package_3.2.8/lib/netstandard2.0",
+    "native_dia_relative_path": "amd64/msdia140.dll",
+    "existing_kernel_pdb_cache": ".local/proofWP333/wpr_capture_01/decoded_stream_03/symbol_resolution_02/cache",
+    "qualification": "Cached ntfs, ntkrnlmp and fltMgr PDB presence does not establish compatibility with current captured modules; verify captured PE identity and PDB GUID/age before resolution"
+  },
+  "analysis_contract": [
+    "Use the single scoped ETL decoder output; do not duplicate full trace scans",
+    "Match captured process module identity to the native image and verified candidate before using its PDB; candidate PDB compatibility alone does not establish running-image lineage",
+    "Correlate StackWalk typed EventTimeStampRelativeMSec and thread ID with the triggering event; stack event arrival/header time can differ",
+    "Use captured Image rundown address ranges to map each frame, then resolve RVA=instruction_address-image_base against the matched PDB",
+    "Preserve unmapped addresses and unresolved names rather than guessing callees",
+    "Preserve raw CSwitch WaitMode; values outside the documented domain are not accepted ownership, kernel-mode or packed-bit evidence",
+    "A worker blocked before capture may produce no new switch or sampled stack; missing stack events do not establish its blocking call",
+    "Thread creation-time correlation with a job is not an authoritative job-to-thread binding"
+  ],
+  "changes": "Only this diagnostic evidence record; no product, app state or capture changes"
+}

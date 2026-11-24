@@ -13,26 +13,26 @@
     "cosyvoice_windows_x64_cp311": "final_environment_locks/cosyvoice_windows_x64_cp311.lock.json"
   },
   "yt_dlp_windows": {
-    "version": "2026.07.04",
-    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.07.04/yt-dlp.exe",
-    "sha256_hex": "52FE3C26DCF71FBDC85B528589020BB0B8E383155CFA81B64DD447BBE35E24B8",
-    "file_bytes": 18226085,
+    "version": "2026.10.26",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe",
+    "sha256_hex": "F5389D3698ECDE4EF06F4E6B1CE0294FE9AC1396228C8990B8D3416D6D177A7D",
+    "file_bytes": 23575744,
     "source_label": "github:yt-dlp/yt-dlp"
   },
   "instagram_profile_provider": {
-    "version": "4.15.3",
-    "url": "https://github.com/instaloader/instaloader/releases/download/v4.15.3/instaloader-v4.15.3-windows-standalone.zip",
-    "sha256_hex": "F91EE705F04C2C679B43E7E2EA90ED279AF2CEF83A84EF733CBD958564C06FB4",
-    "file_bytes": 14118612,
-    "executable_sha256_hex": "3973F1B27202350AD1769DA2CF0482806093E14DB6FE24E36D43D6823C749007",
-    "executable_bytes": 14544442,
+    "version": "4.16",
+    "url": "https://github.com/instaloader/instaloader/releases/download/v4.16/instaloader-v4.16-windows-standalone.zip",
+    "sha256_hex": "75D2E8FD0D0E4BCEC117921889EDD578EE368F60AFBB8F940512FDBA90F43933",
+    "file_bytes": 14809412,
+    "executable_sha256_hex": "79E69CFCB594A333A871D222037F8EE6EB624DA6CA39FEB0A59116404EA996D1",
+    "executable_bytes": 15186662,
     "source_label": "github:instaloader/instaloader"
   },
   "instagram_profile_enumerator": {
-    "version": "4.15.3",
-    "url": "https://files.pythonhosted.org/packages/25/1e/bdccba210e5681fa3f7490d35e7561c8bb1c4adc0ecb35ac0c06286cdd9b/instaloader-4.15.3-py3-none-any.whl",
-    "sha256_hex": "17E25115A65923BCDC1A5A0F58D90728D96718EF129A753656A3EF75443A272B",
-    "file_bytes": 70830,
+    "version": "4.16",
+    "url": "https://files.pythonhosted.org/packages/96/e7/4ecfef2a49a869a27a314883804133a9937313b25e5fb679af04e5aa6839/instaloader-4.16-py3-none-any.whl",
+    "sha256_hex": "92824BE2C64793097F0FB97E9E4A150516996A594CC25B795ABD6976263EAA93",
+    "file_bytes": 75193,
     "source_label": "pypi:instaloader"
   },
   "portable_python_windows": {

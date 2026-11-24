@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, save } from "@tauri-apps/plugin-dialog";
 import { usePageActivity, usePollingLoop } from "../lib/activity";
@@ -6,9 +6,9 @@ import { copyPathToClipboard, openPathBestEffort, requireOpenablePath, revealPat
 import {
   buildJobContextSummary,
   jobTrackLabel,
+  jobDownloadDestination,
   safeParseJobParams,
   stringOrNull,
-  summarizeJobGroupTargets,
   type CanonicalJobTrack,
   type DisplayJobTrack,
   type JobContextSummary,
@@ -18,7 +18,16 @@ import { classifyFailure, toneStyle } from "../lib/failureStates";
 import { FailureExplainer, type FailureActionHandlers } from "../components/FailureExplainer";
 import { youtubeGateText } from "../lib/youtubeGateText";
 import { diagnosticsTrace } from "../lib/diagnosticsTrace";
+import { VirtualCollection } from "../components/VirtualCollection";
+import { JobsGroupAttempts } from "../components/JobsGroupAttempts";
+import "../components/JobsCollection.css";
+import { rowsInRange, visibleJobContextRequests, canonicalJobSourceCounts } from "../lib/jobsVisibleContext";
+import { useVisibleJobContext } from "../lib/useVisibleJobContext";
+import { usePagedRows } from "../lib/usePagedRows";
 import { DownloadActivity } from "../components/DownloadActivity";
+import { DownloadFailureStatus } from "../components/DownloadFailureStatus";
+import { downloadFailurePresentation, isMediaDownloadJob } from "../lib/downloadActivity";
+import { jobsSearchScope, SINGLE_VIDEO_SUMMARY_ID } from "../lib/jobsSearchScope";
 import {
   titleProvenanceLabel,
   type CanonicalTitleProjection,
@@ -144,10 +153,7 @@ type LibraryItem = {
   media_path: string;
 };
 
-const SINGLE_VIDEO_SUMMARY_ID = "__single_videos_no_subscription__";
 const SINGLE_VIDEO_SUMMARY_LABEL = "YouTube singles";
-const JOB_GROUP_RENDER_STEP = 30;
-const JOB_GROUP_PREVIEW_RENDER_STEP = 50;
 
 type YoutubeSubscriptionRow = {
   id: string;
@@ -165,15 +171,8 @@ type InstagramSubscriptionRow = {
   output_dir_override: string | null;
 };
 
-// WP-0261 / WP-0256: a live per-channel/subscription download roll-up. Operator: "if something
-// is downloading in Video Archiver / Instagram / Localization, i expect to see a job for that
-// channel/subscription in Jobs, per subscription/channel, in real time." We reuse the origin
-// label archiverRuntime already derives ("Channel · aespa", "Playlist · aespa", "Instagram · …",
-// "Direct download", "Image batch") as the grouping key, and count each download job's live state so
-// the queue answers, per channel, what is checking / downloading now / queued / done — off the
-// same existing poll (no new timers). Counts are over the loaded queue (same rows as the table
-// below), per [VV-SOT-003]; the label says so.
 type ChannelDownloadSummary = {
+  countsKnown: boolean;
   summaryId: string;
   label: string;
   sourceUrl: string | null;
@@ -467,6 +466,15 @@ function canonicalTrackRows(snapshot: JobsTrackRuntimeSnapshot | null): JobTrack
 function plainTrackHoldReason(reason: string | null | undefined): string | null {
   if (!reason) return null;
   const normalized = reason.trim().toLowerCase();
+  if (normalized === "youtube_publication_index_preparing") {
+    return "YouTube refreshes will resume when the saved publication dates are ready.";
+  }
+  if (normalized === "copied_queue_waiting_on_source_or_session") {
+    return "Queued YouTube work is waiting for its source refresh, sign-in, or next retry time.";
+  }
+  if (normalized === "recurring_paused") {
+    return "Recurring work is paused.";
+  }
   if (normalized.includes("queue") && normalized.includes("pause")) {
     return "The overall queue is paused, so this track cannot start new work.";
   }
@@ -498,12 +506,6 @@ function plainYoutubeGateState(state: string | null | undefined): string {
   }
 }
 
-function groupTrackLabel(jobs: JobRow[]): string {
-  const labels = Array.from(new Set(jobs.map((job) => jobTrackLabel(job.track))));
-  if (!labels.length) return "Unclassified";
-  return labels.length <= 2 ? labels.join(" · ") : `${labels.slice(0, 2).join(" · ")} +${labels.length - 2}`;
-}
-
 type JobSummaryGroup = {
   key: string;
   summaryId: string;
@@ -520,7 +522,23 @@ type JobSummaryGroup = {
   total: number;
   active: number;
   currentTitle: string | null;
+  jobCount: number;
+  progress: number;
+  batchCount: number;
+  tracks: string[];
+  types: string[];
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
 };
+
+type CanonicalJobGroup = {
+  key: string; job_count: number; checking: number; running: number; queued: number;
+  succeeded: number; failed: number; total: number; progress: number; batch_count: number;
+  batch_ids: string[]; tracks: string[]; types: string[]; created_at_ms: number;
+  started_at_ms: number | null; finished_at_ms: number | null; representative: JobRow;
+};
+type JobGroupPage = { groups: CanonicalJobGroup[]; total: number; job_total: number; failed_total: number };
 
 function joinPath(dir: string, file: string): string {
   const d = dir.trim().replace(/[\\/]+$/, "");
@@ -603,24 +621,8 @@ function isRetryable(status: JobStatus): boolean {
 
 // WP-0321 S6: downloads reopen the same row on retry, so retry_of_job_id/retry_replacement_job_id
 // stay null and attempt_no > 1 is the only signal; other job types still populate those fields.
-function wasRetried(job: JobRow): boolean {
-  if (job.job_type === "download_direct_url") return (job.attempt_no ?? 1) > 1;
-  return Boolean(job.retry_of_job_id || job.retry_replacement_job_id);
-}
-
 function isIndividuallyDeletable(status: JobStatus): boolean {
   return status === "failed" || status === "canceled";
-}
-
-function isAuthBlockedJob(job: JobRow): boolean {
-  const error = (job.error ?? "").toLowerCase();
-  return (
-    error.includes("youtube auth is blocked") ||
-    error.includes("sign in to confirm") ||
-    error.includes("not a bot") ||
-    error.includes("youtube rejected") ||
-    error.includes("saved youtube cookies")
-  );
 }
 
 // WP-0264: the WP-0257 (#6) job-error headline classifier is superseded by the shared
@@ -646,6 +648,10 @@ function jobRowsEqual(a: JobRow[], b: JobRow[]): boolean {
     const y = b[i];
     if (
       x.id !== y.id ||
+      x.job_type !== y.job_type ||
+      x.params_json !== y.params_json ||
+      x.logs_path !== y.logs_path ||
+      x.created_at_ms !== y.created_at_ms ||
       x.status !== y.status ||
       x.progress !== y.progress ||
       x.error !== y.error ||
@@ -747,12 +753,15 @@ function summarizeGroupStatusFromCounts(
 function summarizeGroupFailure(jobs: JobRow[]) {
   const states = jobs
     .filter((job) => job.status === "failed" && Boolean(job.error?.trim()))
-    .map((job) => classifyFailure(job.error));
+    .map((job) => {
+      const outcome = downloadFailurePresentation(job);
+      return outcome?.kind === "failure" ? outcome.failure : classifyFailure(job.error);
+    });
   if (!states.length) return null;
   const counts = new Map<string, { state: (typeof states)[number]; count: number }>();
   for (const state of states) {
-    const current = counts.get(state.kind);
-    counts.set(state.kind, { state, count: (current?.count ?? 0) + 1 });
+    const current = counts.get(state.label);
+    counts.set(state.label, { state, count: (current?.count ?? 0) + 1 });
   }
   const ranked = Array.from(counts.values()).sort((a, b) => b.count - a.count);
   return {
@@ -769,12 +778,6 @@ function jobDisplayLabel(job: JobRow, contextLabel: string | null | undefined): 
   const context = (contextLabel ?? "").trim();
   if (title) return title;
   return context || jobTrackLabel(job.track);
-}
-
-function summarizeGroupProgress(jobs: JobRow[]): number {
-  if (!jobs.length) return 0;
-  const total = jobs.reduce((sum, job) => sum + (Number.isFinite(job.progress) ? job.progress : 0), 0);
-  return Math.max(0, Math.min(1, total / jobs.length));
 }
 
 function summarizeGroupActivity(
@@ -809,13 +812,6 @@ function batchAttemptHealthText(health: JobBatchHealthSummary): string {
   return `${health.total_jobs} attempts: ${health.succeeded_jobs} succeeded / ${health.failed_jobs} failed / ${health.canceled_jobs} canceled / ${health.blocked_jobs} auth-blocked`;
 }
 
-function summarizeGroupType(jobs: JobRow[]): string {
-  const unique = Array.from(new Set(jobs.map((job) => job.job_type)));
-  if (!unique.length) return "-";
-  if (unique.length === 1) return `${unique[0]} batch`;
-  return "mixed batch";
-}
-
 function renderJobProgress(job: JobRow, outputs: ItemOutputs | null) {
   const pct = Math.round((job.progress ?? 0) * 100);
   const preparing = job.job_type === "download_direct_url" && job.status === "running" && (job.progress ?? 0) <= 0.05001;
@@ -844,25 +840,6 @@ function renderJobProgress(job: JobRow, outputs: ItemOutputs | null) {
       ) : null}
     </div>
   );
-}
-
-function summarizeCreatedTs(jobs: JobRow[]): number | null {
-  if (!jobs.length) return null;
-  return jobs.reduce((min, job) => Math.min(min, job.created_at_ms), jobs[0].created_at_ms);
-}
-
-function summarizeStartedTs(jobs: JobRow[]): number | null {
-  const values = jobs
-    .map((job) => job.started_at_ms)
-    .filter((value): value is number => value !== null);
-  if (!values.length) return null;
-  return Math.min(...values);
-}
-
-function summarizeFinishedTs(jobs: JobRow[]): number | null {
-  if (!jobs.length) return null;
-  if (jobs.some((job) => !job.finished_at_ms)) return null;
-  return jobs.reduce((max, job) => Math.max(max, job.finished_at_ms ?? 0), jobs[0].finished_at_ms ?? 0);
 }
 
 function parseExternalToolMissing(error: string | null): string | null {
@@ -931,8 +908,6 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
   });
   const [jobsLoaded, setJobsLoaded] = useState(false);
   const [primaryView, setPrimaryView] = useState<JobsPrimaryView>("now");
-  const [jobItemsById, setJobItemsById] = useState<Record<string, LibraryItem>>({});
-  const [itemOutputsById, setItemOutputsById] = useState<Record<string, ItemOutputs>>({});
   const [youtubeSubscriptionsById, setYoutubeSubscriptionsById] = useState<
     Record<string, YoutubeSubscriptionRow>
   >({});
@@ -940,10 +915,6 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     Record<string, InstagramSubscriptionRow>
   >({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [groupRenderLimits, setGroupRenderLimits] = useState<Record<string, number>>({});
-  const [groupPreviewRenderLimit, setGroupPreviewRenderLimit] = useState(
-    JOB_GROUP_PREVIEW_RENDER_STEP,
-  );
   const [appDataDir, setAppDataDir] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -962,6 +933,14 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
   const [trackRuntime, setTrackRuntime] = useState<JobsTrackRuntimeSnapshot | null>(null);
   const [trackRuntimeState, setTrackRuntimeState] = useState<"loading" | "ready" | "stale" | "error">("loading");
   const [jobSearchQuery, setJobSearchQuery] = useState("");
+  // The canonical search scans the whole job store; run it after typing pauses, not per keystroke.
+  const [appliedJobSearchQuery, setAppliedJobSearchQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedJobSearchQuery(jobSearchQuery), 400);
+    return () => window.clearTimeout(timer);
+  }, [jobSearchQuery]);
+  const [jobsSearchTotal, setJobsSearchTotal] = useState(0);
+  const [terminalShownCount, setTerminalShownCount] = useState(0);
   const [jobsFilter, setJobsFilter] = useState<JobsFilter>("all");
   const [selectedTrack, setSelectedTrack] = useState<DisplayJobTrack | "all">("all");
   const [batchDetailsById, setBatchDetailsById] = useState<Record<string, JobBatchDetail>>({});
@@ -991,53 +970,80 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     setError(`${actionLabel} failed: ${String(error)}.${suffix}`);
   }
 
+  const groupQuery = {
+    query: appliedJobSearchQuery.trim(), ...jobsSearchScope(selectedTrack, selectedSubscriptionId),
+    status: appliedJobSearchQuery.trim() ? "all" : primaryView === "now" ? "active" : primaryView === "attention" ? "failed" : "terminal",
+    extraFilter: jobsFilter,
+  };
+  const groupQueryKey = JSON.stringify(groupQuery);
+  const groupQueryRef = useRef(groupQueryKey);
+  groupQueryRef.current = groupQueryKey;
+  const loadGroups = useCallback(async (offset: number, limit: number) => {
+    const page = await invoke<JobGroupPage>("jobs_groups_page", { ...groupQuery, offset, limit });
+    if (groupQueryRef.current === groupQueryKey) {
+      setJobsSearchTotal(page.job_total);
+      setTerminalShownCount(page.failed_total);
+    }
+    return { items: page.groups, total: page.total };
+  }, [groupQueryKey]);
+  const groupRows = usePagedRows({ queryKey: groupQueryKey, enabled: shouldPoll, pageSize: 40, loadPage: loadGroups });
+  const refreshGroups = groupRows.refresh;
+  const [attemptRows, setAttemptRows] = useState<Record<string, JobRow[]>>({});
+  const onVisibleAttempts = useCallback((key: string, rows: JobRow[]) => {
+    setAttemptRows(current => {
+      if (jobRowsEqual(current[key] ?? [], rows)) return current;
+      const next = { ...current };
+      if (rows.length) next[key] = rows; else delete next[key];
+      return next;
+    });
+  }, []);
+  const [groupRange, setGroupRange] = useState({ key: groupQueryKey, start: 0, end: -1 });
+  const onGroupRangeChange = useCallback((start: number, end: number) => {
+    groupRows.ensureRange(start, end);
+    setGroupRange(current => current.key === groupQueryKey && current.start === start && current.end === end ? current : { key: groupQueryKey, start, end });
+  }, [groupQueryKey, groupRows.ensureRange]);
+  const renderedGroups = useMemo(() => groupRange.key === groupQueryKey
+    ? rowsInRange(groupRows.getItem, groupRows.total, groupRange.start, groupRange.end) : [],
+  [groupQueryKey, groupRange, groupRows.loadedItems, groupRows.total, groupRows.getItem]);
+  const visibleRows = useMemo(() => {
+    const merged = new Map(renderedGroups.map(group => [group.representative.id, group.representative]));
+    for (const group of renderedGroups) {
+      for (const job of attemptRows[`${groupQueryKey}:${group.key}`] ?? []) merged.set(job.id, job);
+    }
+    return [...merged.values()];
+  }, [renderedGroups, attemptRows, groupQueryKey]);
+  useEffect(() => { setJobs(current => jobRowsEqual(current, visibleRows) ? current : visibleRows); }, [visibleRows]);
+  const contextRequests = visibleJobContextRequests(visibleRows);
+  const loadContextItems = useCallback((itemIds: string[]) => invoke<LibraryItem[]>("library_get_many", { itemIds }), []);
+  const loadContextOutputs = useCallback((itemIds: string[]) => invoke<ItemOutputs[]>("item_outputs_many", { itemIds }), []);
+  const context = useVisibleJobContext({ queryKey: groupQueryKey, enabled: shouldPoll, requests: contextRequests,
+    batchSize: JOB_CONTEXT_HYDRATION_LIMIT, loadItems: loadContextItems, loadOutputs: loadContextOutputs });
+  const jobItemsById = context.items;
+  const itemOutputsById = context.outputs;
+  const refreshContext = context.refresh;
+
   const refreshJobsSnapshot = useCallback(async () => {
     const generation = ++jobsSnapshotGenerationRef.current;
     const requestId = `jobs-${generation}-${Date.now()}`;
     const started = performance.now();
     void diagnosticsTrace("frontend_request_started", { request_id: requestId, span_id: requestId, pane: "jobs" });
-    const query = jobSearchQuery.trim();
-    const overviewRequest = invoke<JobsOverviewSnapshot>("jobs_overview", {
-      view: primaryView,
-      track: selectedTrack,
-      requestId,
-      spanId: requestId,
-    });
-    if (!query) {
-      const overview = await overviewRequest;
-      void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "jobs", elapsed_ms: Math.round(performance.now() - started) });
-      if (generation !== jobsSnapshotGenerationRef.current) {
-        void diagnosticsTrace("frontend_request_stale", { request_id: requestId, span_id: requestId, pane: "jobs" }, "warn");
-        return;
-      }
-      setOverviewCounts(overview.counts);
-      setSelectedOverviewCounts(overview.selected_counts);
-      setJobs((current) => (jobRowsEqual(current, overview.jobs) ? current : overview.jobs));
-      setJobsLoaded(true);
-      setError((current) => (current?.includes("database is locked") ? null : current));
-      requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "jobs", elapsed_ms: Math.round(performance.now() - started) }));
-      return;
-    }
-    const [overview, next] = await Promise.all([
-      overviewRequest,
-      invoke<JobRow[]>("jobs_search", { query, limit: JOBS_SEARCH_LIMIT, track: selectedTrack }),
-    ]);
+    const overview = await invoke<JobsOverviewSnapshot>("jobs_overview", { view: primaryView, track: selectedTrack, requestId, spanId: requestId });
     void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "jobs", elapsed_ms: Math.round(performance.now() - started) });
-    if (generation !== jobsSnapshotGenerationRef.current) {
-      void diagnosticsTrace("frontend_request_stale", { request_id: requestId, span_id: requestId, pane: "jobs" }, "warn");
-      return;
-    }
-    // Search is only a bounded preview. Continue loading canonical overview
-    // counts in parallel so the status strip never becomes a rendered-subset count.
+    if (generation !== jobsSnapshotGenerationRef.current) return;
     setOverviewCounts(overview.counts);
     setSelectedOverviewCounts(overview.selected_counts);
-    // WP-0258 (2b): keep the previous array identity when the poll returned no material change so
-    // downstream effects (grouping, batch-detail fetch, context hydration) don't re-run needlessly.
-    setJobs((current) => (jobRowsEqual(current, next) ? current : next));
     setJobsLoaded(true);
+    refreshGroups({ preserveRange: true });
     setError((current) => (current?.includes("database is locked") ? null : current));
     requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "jobs", elapsed_ms: Math.round(performance.now() - started) }));
-  }, [jobSearchQuery, primaryView, selectedTrack]);
+  }, [primaryView, selectedTrack, refreshGroups]);
+
+  useEffect(() => {
+    jobsSnapshotGenerationRef.current += 1;
+    setJobsSearchTotal(0);
+    setTerminalShownCount(0);
+    setExpandedGroups({});
+  }, [groupQueryKey]);
 
   const refreshTrackRuntime = useCallback(async function refreshTrackRuntime() {
     try {
@@ -1142,6 +1148,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       await sleep(1_500);
       await refreshJobsSnapshot();
     }
+    refreshContext();
     await Promise.all([
       refreshQueueControls(),
       refreshSubscriptionLookups(),
@@ -1150,6 +1157,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     ]);
   }, [
     refreshJobsSnapshot,
+    refreshContext,
     refreshActiveSubscriptionRefreshes,
     refreshQueueControls,
     refreshSubscriptionDownloadActivity,
@@ -1173,91 +1181,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!shouldPoll) return;
-    let cancelled = false;
-    const itemIds = Array.from(
-      new Set(
-        jobs
-          .map((job) => job.item_id?.trim())
-          .filter((value): value is string => Boolean(value)),
-      ),
-    ).slice(0, JOB_CONTEXT_HYDRATION_LIMIT);
-    if (!itemIds.length) {
-      setJobItemsById({});
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    // WP-0245: single batched invoke replaces the prior `Promise.all(library_get
-    // per item)` fan-out. Previously a 50-job page fired 50 IPC dispatches per
-    // poll; the v0.1.50 freeze trace logged 672 slow `library_get` rows.
-    invoke<LibraryItem[]>("library_get_many", { itemIds })
-      .then((items) => {
-        if (cancelled) return;
-        const next: Record<string, LibraryItem> = {};
-        for (const item of items) {
-          next[item.id] = item;
-        }
-        setJobItemsById(next);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setJobItemsById({});
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [jobs, shouldPoll]);
-
-  useEffect(() => {
-    if (!shouldPoll) return;
-    let cancelled = false;
-    const itemIds = Array.from(
-      new Set(
-        jobs
-          .map((job) => job.item_id?.trim())
-          .filter((value): value is string => Boolean(value)),
-      ),
-    ).slice(0, JOB_CONTEXT_HYDRATION_LIMIT);
-    if (!itemIds.length) {
-      setItemOutputsById({});
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    // WP-0245: single batched invoke replaces the prior `Promise.all(item_outputs
-    // per item)` fan-out. The v0.1.50 trace logged 227 slow `item_outputs` rows.
-    invoke<ItemOutputs[]>("item_outputs_many", { itemIds })
-      .then((outputs) => {
-        if (cancelled) return;
-        const next: Record<string, ItemOutputs> = {};
-        for (const output of outputs) {
-          next[output.item_id] = output;
-        }
-        setItemOutputsById(next);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setItemOutputsById({});
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [jobs, shouldPoll]);
-
   const hasActive = overviewCounts.queued + overviewCounts.running > 0 || jobs.some((job) => isActive(job.status));
-  const terminalShownCount = useMemo(
-    () => jobs.filter((job) => isIndividuallyDeletable(job.status)).length,
-    [jobs],
-  );
-
-  // WP-0256: derive each job's source context (label + origin channel/subscription). Moved above
-  // `filteredJobs` so the origin can also drive the live per-channel summary and the channel filter.
   const jobContexts = useMemo(() => {
     const next: Record<string, JobContextSummary> = {};
     for (const job of jobs) {
@@ -1280,12 +1204,6 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     return next;
   }, [jobs]);
 
-  // WP-0261 / WP-0256: live per-channel/subscription download roll-up over the loaded queue.
-  // Downloads fanned out by a subscription refresh carry `subscription_id` in params, which
-  // archiverRuntime turns into an origin like "Channel · aespa" / "Instagram · user" — the same
-  // label shared by that subscription's own refresh job. Grouping by origin therefore ties every
-  // download back to its channel and lets us count what is checking / downloading now / queued /
-  // done, live, without any new command or timer.
   const downloadChannelSummaries = useMemo<ChannelDownloadSummary[]>(() => {
     const bySummaryId = new Map<string, ChannelDownloadSummary>();
     const ensureSummary = (summaryId: string, isSingle: boolean): ChannelDownloadSummary => {
@@ -1293,6 +1211,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       if (existing) return existing;
       const sourceUrl = isSingle ? null : youtubeSubscriptionsById[summaryId]?.source_url ?? null;
       const summary = {
+        countsKnown: false,
         summaryId,
         label: resolveSummaryLabel(summaryId, youtubeSubscriptionsById),
         sourceUrl,
@@ -1312,7 +1231,6 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       bySummaryId.set(summaryId, summary);
       return summary;
     };
-    const summariesWithJobs = new Set<string>();
 
     for (const job of jobs) {
       const summaryId = jobSummaryIdByJobId[job.id];
@@ -1328,45 +1246,18 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       if (jobContexts[job.id]?.origin && sourceSnapshot.name) {
         entry.label = jobContexts[job.id].origin!;
       }
-      summariesWithJobs.add(summaryId);
-      entry.jobCount += 1;
-
-      // An active subscription refresh means "this channel is being checked right now" — surface it
-      // as a checking marker but keep it out of the download totals (it produces no file itself).
-      if (isActiveRefresh) {
-        entry.checking += 1;
-        continue;
-      }
-
-      entry.total += 1;
-      if (job.status === "running") entry.running += 1;
-      else if (job.status === "queued") entry.queued += 1;
-      else if (job.status === "succeeded") entry.succeeded += 1;
-      else if (job.status === "failed" || job.status === "canceled") entry.failed += 1;
-      if (!entry.currentTitle && job.target_title) {
-        entry.currentTitle = job.target_title;
-      }
-      if (job.status === "running" && Number.isFinite(job.progress)) {
-        entry.runningProgressSum += job.progress;
-        entry.runningProgressCount += 1;
-      }
+      if (!entry.currentTitle && job.target_title) entry.currentTitle = job.target_title;
     }
 
     for (const activity of Object.values(subscriptionDownloadActivityById)) {
       if (!activity || !activity.subscription_id) continue;
-      if (summariesWithJobs.has(activity.subscription_id)) continue;
       const entry = ensureSummary(activity.subscription_id, false);
-      entry.running += Number(activity.running) || 0;
-      entry.queued += Number(activity.queued) || 0;
-      entry.succeeded += Number(activity.succeeded) || 0;
-      entry.failed += Number(activity.failed) || 0;
-      if (!entry.currentTitle && activity.current_title) {
-        entry.currentTitle = activity.current_title;
-      }
-      if (entry.currentProgress == null && Number.isFinite(activity.current_progress)) {
-        entry.currentProgress = Number(activity.current_progress);
-      }
+      entry.currentTitle = activity.current_title ?? entry.currentTitle;
+      entry.currentProgress = activity.current_progress ?? null;
     }
+
+    const singles = canonicalTrackRows(trackRuntime).find(track => track.track === "youtube_single");
+    if (singles) ensureSummary(SINGLE_VIDEO_SUMMARY_ID, true);
 
     for (const subscriptionId of activeRefreshSubscriptionIds) {
       const entry = ensureSummary(subscriptionId, false);
@@ -1374,9 +1265,10 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     }
 
     for (const summary of bySummaryId.values()) {
-      if (summary.currentProgress === null && summary.runningProgressCount > 0) {
-        summary.currentProgress = summary.runningProgressSum / summary.runningProgressCount;
-      }
+      const counts = canonicalJobSourceCounts(summary.summaryId, SINGLE_VIDEO_SUMMARY_ID, subscriptionDownloadActivityById, singles);
+      summary.countsKnown = counts !== null;
+      if (counts) Object.assign(summary, counts);
+      summary.total = summary.running + summary.queued + summary.succeeded + summary.failed;
     }
 
     return Array.from(bySummaryId.values()).sort((a, b) => {
@@ -1398,172 +1290,27 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     youtubeSubscriptionsById,
     subscriptionDownloadActivityById,
     activeRefreshSubscriptionIds,
+    trackRuntime,
   ]);
 
-  useEffect(() => {
-    if (!selectedSubscriptionId) return;
-    const exists = downloadChannelSummaries.some((summary) => summary.summaryId === selectedSubscriptionId);
-    if (!exists) {
-      setSelectedSubscriptionId(null);
-    }
-  }, [selectedSubscriptionId, downloadChannelSummaries]);
-
-  const filteredJobs = useMemo(() => {
-    const viewJobs = jobSearchQuery.trim()
-      ? jobs
-      : primaryView === "now"
-        ? jobs.filter((job) => job.status === "queued" || job.status === "running")
-        : primaryView === "attention"
-          ? jobs.filter((job) => job.status === "failed")
-          : jobs.filter(
-              (job) =>
-                job.status === "succeeded" || job.status === "failed" || job.status === "canceled",
-            );
-    const base =
-      jobsFilter === "all"
-        ? viewJobs
-        : viewJobs.filter((job) => {
-            if (jobsFilter === "failed") return job.status === "failed" || job.status === "canceled";
-            if (jobsFilter === "auth_blocked") return isAuthBlockedJob(job);
-            // WP-0321 S6: downloads reopen the same row on retry (retry_of_job_id/
-            // retry_replacement_job_id stay null there), so attempt_no > 1 is the retried
-            // signal for downloads. Other job types still insert+link a replacement row.
-            if (jobsFilter === "retried") return wasRetried(job);
-            if (jobsFilter === "unretried") {
-              return isRetryable(job.status) && !job.retry_replacement_job_id;
-            }
-            if (jobsFilter === "succeeded_retry") return job.status === "succeeded" && wasRetried(job);
-            if (jobsFilter === "missing_title") {
-              return job.job_type === "download_direct_url" && !job.target_title;
-            }
-            if (jobsFilter === "no_output") return job.status === "succeeded" && !job.item_id;
-            return true;
-          });
-    // WP-0261 / WP-0256: when a subscription chip is selected, show only its jobs so the
-    // live summary and the queue list stay coherent.
-    if (!selectedSubscriptionId) return base;
-    return base.filter((job) => (jobSummaryIdByJobId[job.id] ?? null) === selectedSubscriptionId);
-  }, [
-    jobSearchQuery,
-    jobs,
-    jobsFilter,
-    jobSummaryIdByJobId,
-    primaryView,
-    selectedSubscriptionId,
-  ]);
-
-  const groupedJobs = useMemo(() => {
-    const byKey = new Map<string, JobSummaryGroup>();
-    const groups: JobSummaryGroup[] = [];
-
-    for (const job of filteredJobs) {
-      const summaryId = jobSummaryIdByJobId[job.id] ?? NO_SUMMARY_ID;
-      const isSingleVideo = summaryId === SINGLE_VIDEO_SUMMARY_ID;
-      const groupKey = isSingleVideo ? `${summaryId}:${job.item_id ?? job.id}` : summaryId;
-      let group = byKey.get(groupKey);
-      if (!group) {
-        const sourceSnapshot = resolveJobSourceSnapshot(job);
-        const sourceUrl = summaryId === SINGLE_VIDEO_SUMMARY_ID
-          ? null
-          : youtubeSubscriptionsById[summaryId]?.source_url ?? sourceSnapshot.url;
-        const newGroup: JobSummaryGroup = {
-          key: groupKey,
-          summaryId,
-          label: sourceSnapshot.name && jobContexts[job.id]?.origin
-            ? jobContexts[job.id].origin!
-            : resolveSummaryLabel(summaryId, youtubeSubscriptionsById),
-          sourceUrl,
-          isSingle: summaryId === SINGLE_VIDEO_SUMMARY_ID,
-          jobs: [],
-          batchIds: [],
-          checking: 0,
-          running: 0,
-          queued: 0,
-          succeeded: 0,
-          failed: 0,
-          total: 0,
-          active: 0,
-          currentTitle: null,
-        };
-        group = newGroup;
-        byKey.set(groupKey, group);
-        groups.push(group);
-      }
-
-      const isActiveRefresh = job.job_type === "youtube_subscription_refresh_v1";
-      if (isActiveRefresh) {
-        if (job.status === "running" || job.status === "queued") {
-          group.checking += 1;
-        }
-      } else {
-        group.total += 1;
-      }
-
-      group.jobs.push(job);
-      if (job.batch_id) {
-        if (!group.batchIds.includes(job.batch_id)) {
-          group.batchIds.push(job.batch_id);
-        }
-      }
-
-      if (job.status === "running") {
-        group.running += 1;
-      } else if (job.status === "queued") {
-        group.queued += 1;
-      } else if (job.status === "failed" || job.status === "canceled") {
-        group.failed += 1;
-      } else if (job.status === "succeeded") {
-        group.succeeded += 1;
-      }
-
-      if (isActive(job.status)) {
-        group.active += 1;
-      }
-
-      if (!group.currentTitle && (job.target_title || jobContextLabelForJob(job))) {
-        group.currentTitle = job.target_title || jobContextLabelForJob(job);
-      }
-    }
-
-    groups.sort((a, b) => {
-      const aWork = a.checking + a.running + a.queued;
-      const bWork = b.checking + b.running + b.queued;
-      if (aWork !== bWork) return bWork - aWork;
-      if (a.running !== b.running) return b.running - a.running;
-      if (a.queued !== b.queued) return b.queued - a.queued;
-      if (a.succeeded !== b.succeeded) return b.succeeded - a.succeeded;
-      if (a.failed !== b.failed) return b.failed - a.failed;
-      return a.label.localeCompare(b.label);
-    });
-
-    return groups;
-  }, [filteredJobs, jobSummaryIdByJobId, youtubeSubscriptionsById, jobContexts]);
-  const visibleGroupedJobs = useMemo(
-    () => groupedJobs.slice(0, groupPreviewRenderLimit),
-    [groupPreviewRenderLimit, groupedJobs],
-  );
-
-  function jobContextLabelForJob(job: JobRow): string | null {
-    const context = jobContexts[job.id];
-    return context?.label ? context.label : null;
+  function projectGroup(row: CanonicalJobGroup): JobSummaryGroup {
+    const job = jobs.find(job => job.id === row.representative.id) ?? row.representative;
+    const summaryId = resolveJobSummaryId(job) ?? NO_SUMMARY_ID;
+    const snapshot = resolveJobSourceSnapshot(job);
+    return {
+      key: row.key, summaryId, label: snapshot.name && jobContexts[job.id]?.origin
+        ? jobContexts[job.id].origin! : resolveSummaryLabel(summaryId, youtubeSubscriptionsById),
+      sourceUrl: summaryId === SINGLE_VIDEO_SUMMARY_ID ? null : youtubeSubscriptionsById[summaryId]?.source_url ?? snapshot.url,
+      isSingle: summaryId === SINGLE_VIDEO_SUMMARY_ID, jobs: [job], batchIds: row.batch_ids,
+      checking: row.checking, running: row.running, queued: row.queued, succeeded: row.succeeded,
+      failed: row.failed, total: row.total, active: row.running + row.queued,
+      currentTitle: job.target_title || jobContexts[job.id]?.label || null,
+      jobCount: row.job_count, progress: row.progress, batchCount: row.batch_count,
+      tracks: row.tracks, types: row.types, createdAt: row.created_at_ms,
+      startedAt: row.started_at_ms, finishedAt: row.finished_at_ms,
+    };
   }
-
-  useEffect(() => {
-    setExpandedGroups((prev) => {
-      const next: Record<string, boolean> = {};
-      for (const group of groupedJobs) {
-        next[group.key] = Object.prototype.hasOwnProperty.call(prev, group.key)
-          ? prev[group.key]
-          : group.isSingle;
-      }
-      return next;
-    });
-  }, [groupedJobs]);
-
-  useEffect(() => {
-    setGroupRenderLimits({});
-    setGroupPreviewRenderLimit(JOB_GROUP_PREVIEW_RENDER_STEP);
-  }, [primaryView, selectedTrack, jobsFilter, jobSearchQuery, selectedSubscriptionId]);
+  const visibleGroupedJobs = renderedGroups.map(projectGroup);
 
   // WP-0258 v2: canonical batch detail is secondary information. Fetch it only after the operator
   // expands a multi-job group; the current-work overview must not fan out up to twelve heavyweight
@@ -1621,13 +1368,21 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     () => jobs.map((job) => job.id).slice(0, 500).sort().join(BATCH_ID_KEY_SEP),
     [jobs],
   );
+  const progressScope = useRef<{ key: string } | null>(null);
+  useLayoutEffect(() => {
+    progressScope.current = shouldPoll && visibleJobIdsKey ? { key: visibleJobIdsKey } : null;
+    return () => { progressScope.current = null; };
+  }, [shouldPoll, visibleJobIdsKey]);
 
-  const refreshVisibleJobProgress = useCallback(async () => {
-    if (!visibleJobIdsKey) return;
-    const ids = visibleJobIdsKey.split(BATCH_ID_KEY_SEP);
+  const refreshVisibleJobProgress = useCallback(async (signal: AbortSignal) => {
+    const scope = progressScope.current;
+    if (signal.aborted || !scope || scope.key !== visibleJobIdsKey) return;
+    const ids = scope.key.split(BATCH_ID_KEY_SEP);
     const updates = await invoke<JobRow[]>("jobs_progress_many", { jobIds: ids });
+    if (signal.aborted || progressScope.current !== scope) return;
     const byId = new Map(updates.map((job) => [job.id, job]));
     setJobs((current) => {
+      if (signal.aborted || progressScope.current !== scope) return current;
       let changed = false;
       const next = current.map((job) => {
         const update = byId.get(job.id);
@@ -1640,9 +1395,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
   }, [visibleJobIdsKey]);
 
   usePollingLoop(
-    async () => {
-      await refreshVisibleJobProgress().catch(() => undefined);
-    },
+    refreshVisibleJobProgress,
     {
       enabled: shouldPoll && Boolean(visibleJobIdsKey),
       intervalMs: hasActive
@@ -1689,6 +1442,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
 
   async function applyJobSearch(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    setAppliedJobSearchQuery(jobSearchQuery);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -1701,38 +1455,23 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  async function clearJobSearch() {
+  function clearJobSearch() {
+    jobsSnapshotGenerationRef.current += 1;
     setJobSearchQuery("");
-    setBusy(true);
+    setAppliedJobSearchQuery("");
+    setJobsLoaded(false);
     setError(null);
     setNotice(null);
-    try {
-      const requestId = `jobs-clear-search-${Date.now()}`;
-      const started = performance.now();
-      void diagnosticsTrace("frontend_request_started", { request_id: requestId, span_id: requestId, pane: "jobs_clear_search" });
-      const overview = await invoke<JobsOverviewSnapshot>("jobs_overview", {
-        view: primaryView,
-        track: selectedTrack,
-        requestId,
-        spanId: requestId,
-      });
-      void diagnosticsTrace("frontend_receive", { request_id: requestId, span_id: requestId, pane: "jobs_clear_search", elapsed_ms: Math.round(performance.now() - started) });
-      setOverviewCounts(overview.counts);
-      setSelectedOverviewCounts(overview.selected_counts);
-      setJobs((current) => (jobRowsEqual(current, overview.jobs) ? current : overview.jobs));
-      setJobsLoaded(true);
-      requestAnimationFrame(() => void diagnosticsTrace("frontend_render_commit", { request_id: requestId, span_id: requestId, pane: "jobs_clear_search" }));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function deleteTerminalJobsMatchingSearch() {
-    const query = jobSearchQuery.trim();
+    const query = appliedJobSearchQuery.trim();
     if (!query) {
       setError("Enter a Jobs search before deleting matching failed/canceled rows.");
+      return;
+    }
+    if (jobSearchQuery.trim() !== query) {
+      setError("The search results are still updating for the text you typed. Run the search, then delete.");
       return;
     }
     const ok = await confirm(
@@ -1782,18 +1521,17 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     }
   }
 
+  async function completeGroupJobs(group: JobSummaryGroup): Promise<Pick<JobRow, "id" | "status">[]> {
+    return invoke("jobs_group_members", { ...groupQuery, groupKey: group.key });
+  }
+
   async function cancelGroup(group: JobSummaryGroup) {
-    const activeIds = group.jobs.filter((job) => isActive(job.status)).map((job) => job.id);
-    if (!activeIds.length) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await Promise.all(
-        activeIds.map((jobId) =>
-          invoke("jobs_cancel", { jobId, job_id: jobId }),
-        ),
-      );
+      const activeIds = (await completeGroupJobs(group)).filter(job => isActive(job.status)).map(job => job.id);
+      for (const jobId of activeIds) await invoke("jobs_cancel", { jobId, job_id: jobId });
     setNotice(`Canceled ${activeIds.length} active job${activeIds.length === 1 ? "" : "s"} in ${group.label}.`);
       await refresh();
     } catch (e) {
@@ -1909,15 +1647,13 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
       return;
     }
 
-    const retryableIds = group.jobs
-      .filter((job) => isRetryable(job.status))
-      .map((job) => job.id);
-    if (!retryableIds.length) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const activeBefore = new Set(jobs.filter((job) => isActive(job.status)).map((job) => job.id));
+      const groupJobs = await completeGroupJobs(group);
+      const retryableIds = groupJobs.filter(job => isRetryable(job.status)).map(job => job.id);
+      const activeBefore = new Set(groupJobs.filter(job => isActive(job.status)).map(job => job.id));
       const returnedIds = new Set<string>();
       let queuedCount = 0;
       let reusedCount = 0;
@@ -2115,7 +1851,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
     const params = safeParseJobParams(job);
     try {
       if (job.job_type === "download_direct_url" || job.job_type === "download_image_batch") {
-        const outputDir = stringOrNull(params?.output_dir);
+        const outputDir = jobDownloadDestination(job)?.actualDir ?? stringOrNull(params?.output_dir);
         if (!outputDir) {
           throw new Error("No explicit target root was recorded for this job.");
         }
@@ -2433,7 +2169,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
         : "";
     const canOpenArtifacts = Boolean(artifactsDir) && job.status !== "queued";
     const canOpenOutputs = Boolean(outputsDir);
-  const jobContext = jobContexts[job.id];
+  const jobContext = jobContexts[job.id] ?? buildJobContextSummary(job, { youtubeSubscriptionsById, instagramSubscriptionsById });
   const itemOutputs = job.item_id ? itemOutputsById[job.item_id] : null;
   const canOpenContextTarget = !job.item_id && Boolean(jobContext?.target_action_label);
   const waitingForResume = queuePaused && job.status === "queued";
@@ -2451,6 +2187,15 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
             // "Show technical details" expander away. Non-terminal rows / empty errors: no chip.
             const isTerminalFailure = job.status === "failed" || job.status === "canceled";
             const rawError = (job.error ?? "").trim();
+            const downloadOutcome = downloadFailurePresentation(job);
+            if (downloadOutcome || (isMediaDownloadJob(job) && isTerminalFailure)) {
+              return <div>
+                {downloadOutcome?.kind !== "partial" && <div style={{ fontWeight: 700, fontSize: 12, color: "#4b5563" }}>
+                  {job.status === "failed" ? "Failed" : job.status === "canceled" ? "Canceled" : job.status === "queued" ? "Queued" : "Running"}
+                </div>}
+                <DownloadFailureStatus job={job} onRetry={() => void retry(job.id)} disabled={busy} showCompletionLabel />
+              </div>;
+            }
             if (!isTerminalFailure || !rawError) {
               return rawError ? `${job.status}: ${rawError}` : job.status;
             }
@@ -3031,7 +2776,9 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                       {attempt.output_dir ? <div>Target root: <code>{attempt.output_dir}</code></div> : null}
                     </td>
                     <td style={{ minWidth: 240, maxWidth: 420, overflowWrap: "anywhere" }}>
-                      {attempt.job.error || "-"}
+                      {downloadFailurePresentation(attempt.job)
+                        ? <DownloadFailureStatus job={attempt.job} showCompletionLabel />
+                        : attempt.job.error || "-"}
                     </td>
                     <td>
                       <div className="row" style={{ marginTop: 0 }}>
@@ -3146,29 +2893,39 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
             <span>Find</span>
             <input
               type="search"
+              data-agent-action-id="jobs.search.query"
+              data-agent-effect-class="read_only"
+              data-agent-input-kind="text"
               value={jobSearchQuery}
               onChange={(event) => setJobSearchQuery(event.currentTarget.value)}
               placeholder="Batch ID, job ID, URL, title, error"
               style={{ minWidth: 300 }}
             />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy} data-agent-action-id="jobs.search.submit" data-agent-effect-class="read_only">
             Search
           </button>
           <button type="button" disabled={busy || !jobSearchQuery.trim()} onClick={clearJobSearch}>
             Clear
           </button>
-          {downloadChannelSummaries.length ? (
+          {downloadChannelSummaries.length || selectedSubscriptionId ? (
             <label className="jobs-source-filter">
               <span>Source</span>
               <select
                 value={selectedSubscriptionId ?? ""}
-                onChange={(event) => setSelectedSubscriptionId(event.currentTarget.value || null)}
+                onChange={(event) => {
+                  const source = event.currentTarget.value || null;
+                  if (source === SINGLE_VIDEO_SUMMARY_ID) setSelectedTrack("youtube_single");
+                  setSelectedSubscriptionId(source);
+                }}
               >
-                <option value="">All sources in this preview</option>
+                <option value="">All sources</option>
+                {selectedSubscriptionId && !downloadChannelSummaries.some((summary) => summary.summaryId === selectedSubscriptionId) ? (
+                  <option value={selectedSubscriptionId}>{resolveSummaryLabel(selectedSubscriptionId, youtubeSubscriptionsById)}</option>
+                ) : null}
                 {downloadChannelSummaries.map((summary) => (
                   <option key={summary.summaryId} value={summary.summaryId}>
-                    {summary.label} · {summary.running} running · {summary.queued} queued · {summary.failed} failed
+                    {summary.label}{summary.countsKnown ? ` · ${summary.running} running · ${summary.queued} queued · ${summary.failed} failed` : " · activity counts unavailable"}
                   </option>
                 ))}
               </select>
@@ -3180,7 +2937,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
           <summary>Advanced filters and history cleanup</summary>
           <div className="row" style={{ marginTop: 8 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Filter loaded preview</span>
+              <span>Filter matching jobs</span>
               <select value={jobsFilter} onChange={(event) => setJobsFilter(event.currentTarget.value as JobsFilter)}>
                 <option value="all">No extra filter</option>
                 <option value="failed">Failed/canceled</option>
@@ -3203,48 +2960,28 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
         </details>
 
         <div className="jobs-preview-note">
-          {jobSearchQuery.trim()
-            ? `Search shows up to ${JOBS_SEARCH_LIMIT} matches. Exact job IDs, batch IDs, queued YouTube video IDs, and exact source URLs search the full store; other text searches the 10,000 newest attempts.`
-            : primaryView === "now"
-              ? `Canonical current work: ${overviewCounts.running} running and ${overviewCounts.queued} queued. The list shows the newest bounded preview and always includes running jobs.`
-              : primaryView === "attention"
-                ? `Canonical failed attempts: ${overviewCounts.failed}. The list shows the newest bounded preview; batch health distinguishes unresolved videos from historical failed attempts.`
-                : `Canonical terminal history: ${overviewCounts.succeeded} succeeded, ${overviewCounts.failed} failed, ${overviewCounts.canceled} canceled. The list is a bounded recent preview.`}
-          {selectedSubscriptionId
-            ? ` Source filter: "${resolveSummaryLabel(selectedSubscriptionId, youtubeSubscriptionsById)}".`
-            : ""}
-          {selectedTrack !== "all"
-            ? ` Track: "${selectedTrack === "unclassified" ? "Unclassified" : jobTrackTabLabel(selectedTrack)}". The backend selected this track before applying the bounded preview limit; canonical all-track totals above are unchanged.`
-            : ""}
+          {jobsSearchTotal} matching jobs in {groupRows.total} groups. Scroll to browse the complete list.
+          {selectedSubscriptionId ? ` Source: ${resolveSummaryLabel(selectedSubscriptionId, youtubeSubscriptionsById)}.` : ""}
         </div>
+        {groupRows.error && <p role="alert">{groupRows.error} <button type="button" onClick={groupRows.retry}>Retry loading groups</button></p>}
         <div className="table-wrap jobs-table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Work</th>
-                <th>Source</th>
-                <th>Progress</th>
-                <th>Timing</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groupedJobs.length ? (
-                visibleGroupedJobs.map((group) => {
-                  const isSingleGroup = group.jobs.length === 1;
+          <table className="jobs-virtual-table"><thead><tr><th>Status</th><th>Work</th><th>Source</th><th>Progress</th><th>Timing</th><th>Actions</th></tr></thead></table>
+          <VirtualCollection totalCount={groupRows.total} getItem={groupRows.getItem} onRangeChange={onGroupRangeChange}
+            resetKey={groupQueryKey} label="Job groups" testId="jobs-complete-groups" estimateSize={170}
+            loading={groupRows.loading} enabled={shouldPoll} getItemKey={row => row.key}
+            renderItem={row => {
+                  const group = projectGroup(row);
+                  const isSingleGroup = group.jobCount === 1;
                   const expanded = expandedGroups[group.key] ?? group.isSingle;
-                  const groupRenderLimit = groupRenderLimits[group.key] ?? JOB_GROUP_RENDER_STEP;
                   const status = summarizeGroupStatusFromCounts(group);
-                  const progress = summarizeGroupProgress(group.jobs);
-                  const activeCount = group.jobs.filter((job) => isActive(job.status)).length;
-                  const retryableCount = group.jobs.filter(
-                    (job) => isRetryable(job.status),
-                  ).length;
+                  const progress = group.progress;
+                  const activeCount = group.active;
+                  const retryableCount = group.failed;
                   const canonicalBatchId = group.batchIds.length === 1 ? group.batchIds[0] : null;
                   const canonicalDetail = canonicalBatchId ? batchDetailsById[canonicalBatchId] : null;
                   const health = canonicalDetail?.health ?? null;
-                  const displayedStatus = status;
+                  const singleOutcome = isSingleGroup && group.jobs[0] ? downloadFailurePresentation(group.jobs[0]) : null;
+                  const displayedStatus = singleOutcome?.kind === "partial" ? singleOutcome.status : status;
                   const groupFailure = status === "failed" ? summarizeGroupFailure(group.jobs) : null;
                   const displayedProgress = isSingleGroup
                     ? progress
@@ -3255,16 +2992,11 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                   const canOperateOnBatch = Boolean(canonicalBatchId) && !group.isSingle;
                   const waitingForResume = queuePaused && status === "queued" && activeCount > 0;
                   const groupSummaryText = summarizeGroupActivity(group);
-                  const finishedCount = group.jobs.filter(
-                    (job) =>
-                      job.status === "succeeded" ||
-                      job.status === "failed" ||
-                      job.status === "canceled",
-                  ).length;
+                  const finishedCount = group.succeeded + group.failed;
                   const groupLogPath = group.jobs.find((job) => Boolean(job.logs_path))?.logs_path ?? "";
 
                   return (
-                    <Fragment key={group.key}>
+                    <div data-testid={`jobs-group-${group.key}`} data-job-count={group.jobCount}><table className="jobs-virtual-table"><tbody>
                       <tr className="batch-row">
                         <td>
                           <div
@@ -3280,6 +3012,9 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                               {groupFailure.requirement}
                             </div>
                           ) : null}
+                          {!expanded && singleOutcome?.kind === "failure" && singleOutcome.retryText && (
+                            <div style={{ color: "#4b5563", fontSize: 12, lineHeight: 1.3 }}>{singleOutcome.retryText}</div>
+                          )}
                           <div style={{ color: "#4b5563", fontSize: 12, lineHeight: 1.3 }}>
                             {health && group.batchIds.length === 1
                               ? `(${health.succeeded_targets}/${health.canonical_targets} videos downloaded)`
@@ -3287,7 +3022,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                           </div>
                           {finishedCount > 0 ? (
                             <div style={{ color: "#4b5563", fontSize: 11, lineHeight: 1.3 }}>
-                              {`(${finishedCount}/${group.jobs.length} done)`}
+                              {`(${finishedCount}/${group.jobCount} done)`}
                             </div>
                           ) : null}
                           {waitingForResume ? (
@@ -3305,16 +3040,16 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                             <code>{(canonicalBatchId ?? group.key).slice(0, 8)}</code>
                           </div>
                           <div style={{ color: "#0f766e", fontSize: 12, lineHeight: 1.3 }}>
-                            {summarizeJobGroupTargets(group.jobs, jobContexts)}
+                            {group.currentTitle ?? `${group.jobCount} matching jobs`}
                           </div>
                           <div style={{ color: "#4b5563", fontSize: 12 }}>
                             {health
                               ? batchTargetHealthText(health)
-                              : `${group.jobs.length} loaded job${group.jobs.length === 1 ? "" : "s"} in this group`}
+                              : `${group.jobCount} matching job${group.jobCount === 1 ? "" : "s"} in this group`}
                           </div>
                           {health ? (
                             <div style={{ color: "#4b5563", fontSize: 12 }}>
-                              {batchAttemptHealthText(health)}. Loaded preview: {group.jobs.length}. Retryable unresolved videos: {health.retryable_targets}.
+                              {batchAttemptHealthText(health)}. Matching attempts: {group.jobCount}. Retryable unresolved videos: {health.retryable_targets}.
                             </div>
                           ) : null}
                           {health ? (
@@ -3327,8 +3062,8 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                               <span>
                                 Batch ID: <code>{canonicalBatchId}</code>
                               </span>
-                            ) : group.batchIds.length > 1 ? (
-                              <span>Batches: {group.batchIds.slice(0, 3).join(", ")}</span>
+                            ) : group.batchCount > 1 ? (
+                              <span>Batches: {group.batchCount}</span>
                             ) : (
                               "Batch ID: -"
                             )}
@@ -3341,10 +3076,10 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                             const groupOrigin = jobContexts[group.jobs[0]?.id]?.origin;
                             return (
                               <>
-                                <div style={{ fontWeight: 600 }}>{groupTrackLabel(group.jobs)}</div>
+                                <div style={{ fontWeight: 600 }}>{group.tracks.map(track => track === "unclassified" ? "Unclassified" : jobTrackLabel(track as CanonicalJobTrack)).join(" · ")}</div>
                                 {groupOrigin ? <div style={{ color: "#6b7a8a", fontSize: 11 }}>{groupOrigin}</div> : null}
                                 <div style={{ color: "#6b7a8a", fontSize: 11 }}>
-                                  {summarizeGroupType(group.jobs)}
+                                  {group.types.join(" · ")}
                                 </div>
                               </>
                             );
@@ -3361,12 +3096,12 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                           <div style={{ fontWeight: 600 }}>{Math.round(displayedProgress * 100)}%</div>
                         </td>
                         <td className="jobs-timing">
-                          <div>Created {formatTs(summarizeCreatedTs(group.jobs))}</div>
-                          {summarizeStartedTs(group.jobs) ? (
-                            <div>Started {formatTs(summarizeStartedTs(group.jobs))}</div>
+                          <div>Created {formatTs(group.createdAt)}</div>
+                          {group.startedAt ? (
+                            <div>Started {formatTs(group.startedAt)}</div>
                           ) : null}
-                          {summarizeFinishedTs(group.jobs) ? (
-                            <div>Finished {formatTs(summarizeFinishedTs(group.jobs))}</div>
+                          {group.finishedAt ? (
+                            <div>Finished {formatTs(group.finishedAt)}</div>
                           ) : null}
                         </td>
                         <td>
@@ -3375,6 +3110,8 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                               type="button"
                               disabled={busy}
                               aria-expanded={expanded}
+                              data-agent-action-id={`jobs.group.expand.${group.key}`}
+                              data-agent-effect-class="read_only"
                               onClick={() =>
                                 setExpandedGroups((prev) => ({
                                   ...prev,
@@ -3383,7 +3120,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                               }
                               title="Show or hide the individual videos in this group."
                             >
-                              {expanded ? "Collapse" : "Expand"} ({group.jobs.length})
+                              {expanded ? "Collapse" : "Expand"} ({group.jobCount})
                             </button>
                             <button
                               type="button"
@@ -3463,87 +3200,14 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                           </div>
                         </td>
                       </tr>
-                      {expanded
-                        ? group.jobs
-                            .slice(0, groupRenderLimit)
-                            .map((job) => renderJobRow(job, isSingleGroup ? false : true))
-                        : null}
-                      {expanded && groupRenderLimit < group.jobs.length ? (
-                        <tr className="jobs-group-load-more">
-                          <td colSpan={6}>
-                            <span>
-                              Showing {groupRenderLimit} of {group.jobs.length} loaded attempts.
-                            </span>
-                            <button
-                              type="button"
-                              data-agent-safe-action="true"
-                              onClick={() =>
-                                setGroupRenderLimits((current) => ({
-                                  ...current,
-                                  [group.key]: Math.min(
-                                    groupRenderLimit + JOB_GROUP_RENDER_STEP,
-                                    group.jobs.length,
-                                  ),
-                                }))
-                              }
-                            >
-                              Load {Math.min(
-                                JOB_GROUP_RENDER_STEP,
-                                group.jobs.length - groupRenderLimit,
-                              )} more
-                            </button>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
+                    </tbody></table>
+                    {expanded && (isSingleGroup
+                      ? <table className="jobs-virtual-table"><tbody>{renderJobRow(group.jobs[0], false)}</tbody></table>
+                      : <JobsGroupAttempts<JobRow> queryKey={`${groupQueryKey}:${group.key}`} query={{ ...groupQuery, groupKey: group.key }}
+                          visible={shouldPoll} renderJob={job => renderJobRow(job, true)} onVisibleRows={onVisibleAttempts} />)}
+                    </div>
                   );
-                })
-              ) : (
-                <tr className="jobs-empty-row">
-                  <td colSpan={6}>
-                    {!jobsLoaded
-                      ? "Loading current work…"
-                      : error && jobs.length === 0
-                        ? "Jobs could not be loaded. Use Refresh after the error above is resolved."
-                        : jobSearchQuery.trim()
-                          ? "No jobs match this search."
-                          : primaryView === "now"
-                            ? overviewCounts.running + overviewCounts.queued > 0
-                              ? "Current work exists in the canonical queue but is outside this preview. Search by job ID, video ID, or URL."
-                              : "Nothing is running or queued."
-                            : primaryView === "attention"
-                              ? overviewCounts.failed > 0
-                                ? "Failed attempts exist outside this recent preview. Search for the source, video ID, or batch."
-                                : "Nothing needs attention."
-                              : overviewCounts.total === 0
-                                ? "No job history exists yet."
-                                : "No terminal jobs match the current filters."}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {groupPreviewRenderLimit < groupedJobs.length ? (
-            <div className="jobs-preview-load-more">
-              <span>
-                Showing {groupPreviewRenderLimit} of {groupedJobs.length} groups in this canonical preview.
-              </span>
-              <button
-                type="button"
-                data-agent-safe-action="true"
-                onClick={() =>
-                  setGroupPreviewRenderLimit((current) =>
-                    Math.min(current + JOB_GROUP_PREVIEW_RENDER_STEP, groupedJobs.length),
-                  )
-                }
-              >
-                Load {Math.min(
-                  JOB_GROUP_PREVIEW_RENDER_STEP,
-                  groupedJobs.length - groupPreviewRenderLimit,
-                )} more groups
-              </button>
-            </div>
-          ) : null}
+                }} />
         </div>
       </section>
     </section>

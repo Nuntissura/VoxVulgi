@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const CATALOG: &str = include_str!("../../src/lib/agentManual.json");
 static OPERATIONS: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
@@ -142,7 +143,7 @@ fn confirm(request: &Value, command: &str, ids: &[String]) -> Result<(), String>
     Ok(())
 }
 
-fn safe_job(row: jobs::JobRow) -> Value {
+pub(super) fn safe_job(row: jobs::JobRow) -> Value {
     let params: Value = serde_json::from_str(&row.params_json).unwrap_or(Value::Null);
     json!({
         "id": row.id, "type": row.job_type, "status": row.status,
@@ -285,8 +286,47 @@ fn recover_interrupted_phase2_original(paths:&AppPaths, request:&Value, original
         "replacement_created":false,"installer_requeued":false,"journal_rewritten":false}))
 }
 
+fn verified_relocation_target(request: &Value) -> Result<PathBuf, String> {
+    let item_id = request["item_id"].as_str().ok_or("item_id required")?;
+    if !token(item_id) { return Err("invalid item_id".into()); }
+    for key in ["expected_path", "new_path"] {
+        let text = request[key].as_str().ok_or_else(||format!("{key} required"))?;
+        if text.is_empty() || text.len() > 2048 || !Path::new(text).is_absolute() {
+            return Err(format!("{key} must be a bounded absolute path"));
+        }
+    }
+    let expected_hash = request["sha256"].as_str().ok_or("sha256 required")?;
+    if expected_hash.len() != 64 || !expected_hash.bytes().all(|b|b.is_ascii_hexdigit()) {
+        return Err("sha256 must contain 64 hexadecimal characters".into());
+    }
+    if request["confirmation"].as_str() != Some(format!("LIBRARY.RELOCATE:{item_id}").as_str()) {
+        return Err("exact LIBRARY.RELOCATE:<item_id> confirmation required".into());
+    }
+    let target = PathBuf::from(request["new_path"].as_str().unwrap()).canonicalize().map_err(|e|e.to_string())?;
+    if !target.is_file() { return Err("relocation target must be an existing file".into()); }
+    if !sha256_hex_file(&target)?.eq_ignore_ascii_case(expected_hash) {
+        return Err("relocation target hash mismatch; library unchanged".into());
+    }
+    Ok(target)
+}
+
+fn inspect_subscription(paths: &AppPaths, request: &Value) -> Result<Value, String> {
+    let id = request["subscription_id"].as_str().filter(|id| !id.trim().is_empty() && id.len() <= 256)
+        .ok_or("subscription_id requires an exact nonempty ID of at most 256 bytes")?;
+    let limit = match request.get("limit") {
+        None => 500,
+        Some(value) => value.as_u64().filter(|limit| (1..=500).contains(limit))
+            .ok_or("limit must be an integer from 1 through 500")? as usize,
+    };
+    serde_json::to_value(subscriptions::youtube_subscription_videos(paths, id, limit)
+        .map_err(|error| error.to_string())?).map_err(|error| error.to_string())
+}
+
 fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, String> {
     match command {
+        "library.query" | "library.selection" | "jobs.search" | "subscriptions.images.list" | "subscriptions.index" => super::agent_library::execute(paths, command, request),
+        "youtube.auth.status" => youtube_auth_import::status(paths),
+        "youtube.auth.import_session" => youtube_auth_import::import(paths,request),
         "tools.phase2_transfer_delay.arm" | "tools.phase2_transfer_delay.status" => {
             let app=AGENT_APP_HANDLE.get().ok_or("application unavailable")?;
             let state=app.try_state::<AppState>().ok_or("startup not ready")?;
@@ -349,6 +389,27 @@ fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, St
             })?;
             lease.revalidate_fast(paths, nonce)?;
             Ok(json!({"pack":pack,"status":value,"completion":"original handler returned; independently inspect readiness and command_completed timing"}))
+        }
+        "tools.youtube_provider_status" => Ok(json!({
+            "install": tools::youtube_po_provider_install_status(paths),
+            "runtime": tools::youtube_po_provider_runtime_status(paths),
+            "verification": tools::youtube_po_provider_verification_progress(paths),
+            "scope": "same_process_passive_status_no_install_start_or_full_tree_verification",
+        })),
+        "tools.chrome_connector_export" => {
+            require_localization_mutation_ready()?;
+            let parent = request["parent_directory"].as_str().ok_or("parent_directory required")?;
+            serde_json::to_value(chrome_connector::export(parent)?).map_err(|error| error.to_string())
+        }
+        "library.relocate" => {
+            require_localization_mutation_ready()?;
+            let target = verified_relocation_target(request)?;
+            require_localization_mutation_ready()?;
+            let item = library::relocate_canonical_media_checked(paths,
+                request["item_id"].as_str().unwrap(), request["expected_path"].as_str().unwrap(), &target)
+                .map_err(|e|e.to_string())?;
+            Ok(json!({"item_id":item.id,"media_path":item.media_path,"sha256":request["sha256"],
+                "files_modified":false,"verification":"independently re-read canonical library and target bytes"}))
         }
         "media.import_local" => {
             require_localization_mutation_ready()?;
@@ -427,6 +488,7 @@ fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, St
                 "phase_semantics": "connection_use includes SQL and caller work after open; connection_close appears immediately before connection drop; terminal receipts contain its completed duration; zero on an active operation is an initial marker or a submillisecond close"
             })))
         }
+        "subscriptions.inspect" => inspect_subscription(paths, request),
         "subscriptions.failed_downloads" => jobs::failed_subscription_downloads(paths,
             request["since_ms"].as_i64().unwrap_or(0), request["until_ms"].as_i64().unwrap_or_else(now_epoch_ms_i64),
             request["after_id"].as_str().unwrap_or(""), request["limit"].as_u64().unwrap_or(200) as usize).map_err(|e|e.to_string()),
@@ -601,8 +663,9 @@ fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, St
 }
 
 fn is_read(command: &str) -> bool {
+    if matches!(command, "library.query" | "library.selection" | "jobs.search" | "subscriptions.images.list" | "subscriptions.index") { return true; }
     if command=="tools.phase2_transfer_delay.status" {return true;}
-    matches!(command, "ui.viewport.inspect" | "tools.voice_runtime_paths" | "tools.voice_readiness" | "tools.phase2_transfer_status" | "localization.inspect" | "database.runtime_status" | "jobs.list" | "jobs.inspect" | "jobs.logs" | "jobs.overview" | "jobs.activity" | "downloads.presets" | "downloads.batch_members" | "subscriptions.failed_downloads" | "operation.get")
+    matches!(command, "youtube.auth.status" | "ui.viewport.inspect" | "tools.youtube_provider_status" | "tools.voice_runtime_paths" | "tools.voice_readiness" | "tools.phase2_transfer_status" | "localization.inspect" | "database.runtime_status" | "jobs.list" | "jobs.inspect" | "jobs.logs" | "jobs.overview" | "jobs.activity" | "downloads.presets" | "downloads.batch_members" | "subscriptions.failed_downloads" | "subscriptions.inspect" | "operation.get")
 }
 
 pub(super) fn handle(body: &str) -> (&'static str, String) {
@@ -639,6 +702,11 @@ pub(super) fn handle(body: &str) -> (&'static str, String) {
     }
     if !agent_bridge_state().lock().unwrap().agent_headless && !agent_live_actions_enabled() {
         return ("403 Forbidden",json!({"error":"live actions explicitly disabled; inspection remains available"}).to_string());
+    }
+    if command == "youtube.auth.import_session" {
+        if let Err(error)=youtube_auth_import::require_isolated(&state.paths) {
+            return ("403 Forbidden",json!({"error":error}).to_string());
+        }
     }
     let operation = request["operation_id"].as_str().unwrap_or("");
     if !token(operation) { return ("400 Bad Request",json!({"error":"operation_id required for mutations"}).to_string()); }
@@ -686,6 +754,32 @@ pub(super) fn handle(body: &str) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn relocation_catalog_and_hash_guards_refuse_unsafe_input() {
+        let c = catalog();
+        let d = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="library.relocate").unwrap();
+        assert!(!is_read("library.relocate"));
+        assert!(validate_input(&json!({"actor_id":"test","command":"library.relocate"}), d).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("copied.mkv");
+        std::fs::write(&target, b"preserved").unwrap();
+        let mut request = json!({"actor_id":"test","operation_id":"relocate-1","command":"library.relocate",
+            "item_id":"item-1","expected_path":target.to_string_lossy(),"new_path":target.to_string_lossy(),
+            "sha256":sha256_hex_file(&target).unwrap(),"confirmation":"LIBRARY.RELOCATE:item-1"});
+        assert!(validate_input(&request,d).is_ok());
+        assert!(verified_relocation_target(&request).is_ok());
+        request["confirmation"]=json!("LIBRARY.RELOCATE:other");
+        assert!(verified_relocation_target(&request).is_err());
+        request["confirmation"]=json!("LIBRARY.RELOCATE:item-1");
+        request["sha256"]=json!("0".repeat(64));
+        assert!(verified_relocation_target(&request).unwrap_err().contains("hash mismatch"));
+        request["new_path"]=json!("relative.mkv");
+        assert!(verified_relocation_target(&request).is_err());
+        request["sql"]=json!("UPDATE library_item");
+        assert!(validate_input(&request,d).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(),b"preserved");
+    }
+
+    #[test]
     fn phase2_transfer_delay_catalog_requires_exact_bounded_mutation_and_read_only_status() {
         let c=catalog();let commands=c["commands"].as_array().unwrap();
         let arm=commands.iter().find(|v|v["name"]=="tools.phase2_transfer_delay.arm").unwrap();
@@ -706,6 +800,7 @@ mod tests {
         }
         let d=c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="ui.viewport.set").unwrap();
         assert!(validate_input(&json!({"actor_id":"test","command":"ui.viewport.set","expected_pid":1,"width":400,"height":300,"operation_id":"op"}),d).is_err());
+        assert!(validate_input(&json!({"actor_id":"test","command":"ui.viewport.set","expected_pid":1,"width":480,"height":700,"operation_id":"op"}),d).is_ok());
         assert!(validate_input(&json!({"actor_id":"test","command":"ui.viewport.set","expected_pid":1,"width":1600,"height":1200,"operation_id":"op"}),d).is_ok());
         assert!(super::super::agent_viewport::execute(&json!({"expected_pid":0}),false).is_err());
     }
@@ -734,6 +829,39 @@ mod tests {
             let mut request = json!({"actor_id":"test","command":"tools.voice_readiness","pack_id":"tts_neural_local_v1"});
             request[extra] = json!("forbidden");
             assert!(validate_input(&request, d).is_err());
+        }
+    }
+
+    #[test]
+    fn wp0340_auth_import_catalog_rejects_secrets_paths_and_missing_cas() {
+        let c=catalog();
+        let d=c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="youtube.auth.import_session").unwrap();
+        assert!(!is_read("youtube.auth.import_session"));assert!(is_read("youtube.auth.status"));
+        let request=json!({"command":"youtube.auth.import_session","actor_id":"test","operation_id":"import-1",
+            "confirmation":"YOUTUBE_AUTH_IMPORT:ISOLATED","expected_credential_generation":0,"expected_credential_fingerprint":"0".repeat(64)});
+        assert!(validate_input(&request,d).is_ok());
+        for field in ["path","cookies","url","browser_cookie_source"] {
+            let mut bad=request.clone();bad[field]=json!("forbidden");assert!(validate_input(&bad,d).is_err());
+        }
+        for field in ["operation_id","expected_credential_generation","expected_credential_fingerprint","confirmation"] {
+            let mut bad=request.clone();bad.as_object_mut().unwrap().remove(field);assert!(validate_input(&bad,d).is_err());
+        }
+    }
+
+    #[test]
+    fn wp0340_youtube_provider_status_is_read_only_and_rejects_mutation_inputs() {
+        let c = catalog();
+        let descriptor = c["commands"].as_array().unwrap().iter()
+            .find(|v| v["name"] == "tools.youtube_provider_status").unwrap();
+        assert!(is_read("tools.youtube_provider_status"));
+        assert_eq!(descriptor["read_only"], true);
+        assert_eq!(descriptor["effect"], "read_only");
+        let request = json!({"actor_id":"test", "command":"tools.youtube_provider_status"});
+        assert!(validate_input(&request, descriptor).is_ok());
+        for extra in ["operation_id", "force", "install", "start", "verify", "sql", "cookies"] {
+            let mut invalid = request.clone();
+            invalid[extra] = json!("refused");
+            assert!(validate_input(&invalid, descriptor).is_err(), "{extra}");
         }
     }
 
@@ -832,6 +960,31 @@ mod tests {
         let replacement = reopen_receipt("job-1", fake_job_row("job-2", 1));
         assert_eq!(replacement["reopened"], false);
     }
+    #[test]
+    fn wp0339_chrome_connector_catalog_requires_bounded_attributed_mutation() {
+        let catalog = catalog();
+        let descriptor = catalog["commands"].as_array().unwrap().iter()
+            .find(|value| value["name"] == "tools.chrome_connector_export").unwrap();
+        assert!(!is_read("tools.chrome_connector_export"));
+        assert_eq!(descriptor["read_only"], false);
+        let request = json!({"actor_id":"test", "operation_id":"chrome-export-1",
+            "command":"tools.chrome_connector_export", "parent_directory":"relative_folder"});
+        assert!(validate_input(&request, descriptor).is_ok());
+        let mut missing_operation = request.clone();
+        missing_operation.as_object_mut().unwrap().remove("operation_id");
+        assert!(validate_input(&missing_operation, descriptor).is_err());
+        let mut unexpected_secret = request.clone();
+        unexpected_secret["cookies"] = json!("refused");
+        assert!(validate_input(&unexpected_secret, descriptor).is_err());
+        assert!(chrome_connector::export(request["parent_directory"].as_str().unwrap()).is_err());
+        assert!(chrome_connector::export(&"x".repeat(4097)).is_err());
+        let folder = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(folder.path().join("unstarted_app"));
+        let error = execute(&paths, "tools.chrome_connector_export", &request).unwrap_err();
+        assert!(error.contains("Safe Mode"));
+        assert!(!paths.base_dir.exists());
+    }
+
     #[test] fn schemas_reject_unknown_fields_and_out_of_range_input() {
         let c = catalog();
         let descriptor = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="jobs.list").unwrap();
@@ -860,6 +1013,54 @@ mod tests {
         assert_eq!(std::fs::read_dir(paths.db_dir()).unwrap().count(), 0,
             "status must not create SQLite, WAL or SHM files");
     }
+    #[test]
+    fn wp0338_subscription_inspect_catalog_is_bounded_read_only() {
+        let c = catalog();
+        let d = c["commands"].as_array().unwrap().iter().find(|v| v["name"] == "subscriptions.inspect").unwrap();
+        assert!(is_read("subscriptions.inspect"));
+        assert_eq!(d["read_only"], true);
+        assert_eq!(d["effect"], "read_only");
+        let valid = json!({"actor_id":"test", "command":"subscriptions.inspect", "subscription_id":"sub", "limit":500});
+        assert!(validate_input(&valid, d).is_ok());
+        for extra in ["sql", "path", "cookie", "operation_id"] {
+            let mut bad = valid.clone(); bad[extra] = json!("refused");
+            assert!(validate_input(&bad, d).is_err());
+        }
+        for limit in [0, 501] {
+            let mut bad = valid.clone(); bad["limit"] = json!(limit);
+            assert!(validate_input(&bad, d).is_err());
+        }
+    }
+
+    #[test]
+    fn wp0338_subscription_inspect_preserves_original_nonempty_result() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms) VALUES('sub','Proof','https://www.youtube.com/@proof','',1,1)", []).unwrap();
+            for (id,status) in [("available-item","available"),("deleted-item","operator_deleted")] {
+                conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,file_status) VALUES(?1,1,'youtube',?2,?1,'unavailable.mkv',?3)", rusqlite::params![id,format!("https://www.youtube.com/watch?v={id}"),status]).unwrap();
+                conn.execute("INSERT INTO media_source_identity(service,media_id,canonical_url,library_item_id,created_at_ms,updated_at_ms) VALUES('youtube',?1,?2,?1,1,1)", rusqlite::params![id,format!("https://www.youtube.com/watch?v={id}")]).unwrap();
+                conn.execute("INSERT INTO media_source_membership(service,media_id,source_subscription_id,source_kind,source_url_snapshot,source_title_snapshot,evidence_kind,created_at_ms,updated_at_ms) VALUES('youtube',?1,'sub','channel','https://www.youtube.com/@proof','Proof','test',1,1)", [id]).unwrap();
+            }
+        }
+        let request = json!({"subscription_id":"sub", "limit":500});
+        let expected = serde_json::to_value(subscriptions::youtube_subscription_videos(&paths,"sub",500).unwrap()).unwrap();
+        let actual = execute(&paths,"subscriptions.inspect",&request).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual["downloaded"].as_array().unwrap().len(),1);
+        assert_eq!(actual["deleted"].as_array().unwrap().len(),1);
+        assert_eq!(actual["pending"].as_array().unwrap().len(),0);
+        for bad in [json!({"subscription_id":" "}),json!({"subscription_id":"sub","limit":0}),json!({"subscription_id":"sub","limit":501}),json!({"subscription_id":"missing"})] {
+            assert!(execute(&paths,"subscriptions.inspect",&bad).is_err());
+        }
+        let conn = db::open_readonly(&paths).unwrap();
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM job",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM library_item",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    }
+
     #[test] fn missing_token_never_reaches_dispatch() {
         let (status, _) = handle(r#"{"command":"jobs.cancel","actor_id":"test"}"#);
         assert_eq!(status, "403 Forbidden");

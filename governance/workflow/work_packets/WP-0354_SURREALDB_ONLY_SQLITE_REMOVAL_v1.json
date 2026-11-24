@@ -1,0 +1,78 @@
+{
+  "id": "WP-0354",
+  "version": 1,
+  "title": "SurrealDB-only VoxVulgi and SQLite removal",
+  "status": "IN_PROGRESS",
+  "taskboard": "../TASK_BOARD.md",
+  "extends": "WP-0353",
+  "refinement": "WP-0354_SURREALDB_ONLY_SQLITE_REMOVAL_v1_REFINEMENT.md",
+  "operator_request": [
+    "2026-11-24: transfer everything to SurrealDB so SQLite can be removed from this repo.",
+    "2026-11-24: a massive NAS video library is connected to VoxVulgi; it must not break and must be transferred too."
+  ],
+  "decision_record": {
+    "supersedes": "WP-0315 outcome 'reject' (operator decision 2026-09-23, keep SQLite) and the 'Keep SQLite for the installed app' line in governance/research/2026-11-11_database_choice_review.md and 2026-11-11_database_copy_trial.md",
+    "basis": "Operator instruction of 2026-11-24 quoted in operator_request. The live profile was already switched to the SurrealDB build on 2026-11-23 (WP-0353 verified_scope).",
+    "assistant_defaults_pending_operator_confirmation": [
+      "Keep the one-way SQLite to SurrealDB profile migrator (Python stdlib sqlite3, no Rust rusqlite) so not-yet-migrated profiles and the retained sqlite_backup stay convertible.",
+      "Keep the read-only 4K Video Downloader+ importer by isolating its SQLite reader outside the engine crate; third-party databases stay read-only.",
+      "Never delete or rewrite sqlite_backup/ or legacy_app.sqlite on any user profile; they are the only remaining recovery copy once the SQLite app no longer exists."
+    ]
+  },
+  "acceptance": [
+    "A brand-new profile starts on SurrealDB without creating or reading any SQLite file: tables, indexes, meta rows, the default video library and the startup verification record come from a native bootstrap.",
+    "The SurrealDB desktop is the only desktop startup path and the only build flavour; no build flag selects a SQLite runtime.",
+    "No Rust crate in product/ depends on rusqlite except an isolated read-only third-party importer if the operator confirms that default; the application database runtime, schema and migrations for SQLite are removed.",
+    "NAS library safety: on a fresh read-only-verified copy of the live profile, every library item, video library root, root alias, feature storage root, subscription folder override and queued destination resolves to the same absolute path as before the change, compared row by row; the NAS probe pool and its bounded timeouts still apply.",
+    "NAS runtime proof on the live layout through a dedicated test folder: saved-destination routing, library file delete, redownload and restore, with existing library files untouched.",
+    "Every open item listed in remaining_scope is either delivered with proof or recorded with an explicit operator decision.",
+    "Watch, offline-installer and governance scripts no longer probe or assert db/app.sqlite for the application database.",
+    "Specs and authority surfaces (PRODUCT_SPEC.md, TECHNICAL_DESIGN.md, CLAUDE.md and AGENTS.md database sections, build_rules.md) describe the SurrealDB runtime; the SQLite-only rules are retired with stable IDs preserved.",
+    "Version and changelog stay unchanged by builds; a release is a separate operator action."
+  ],
+  "microtasks": [
+    {"id": "WP-0354-MT-01", "title": "Native SurrealDB bootstrap for clean profiles", "status": "APP_BOUNDARY_FAILED_FIX_IN_PROGRESS", "app_boundary_failure": "2026-11-24 20:44: governed SurrealDB build (desktop.exe sha256 931AFE8E…16B31) staged with its bundled surreal.exe and launched hidden with --surreal-installed-profile-proof on an empty isolated profile: db_schema error 'Isolated SurrealDB refused sign-in' after 34.5 s. Stage file, credentials and a surrealkv store were created, no activation, zero SQLite-named files. The engine tests bypass this production path.", "evidence": "2026-11-24: engine tests `cargo test --lib -- --include-ignored surreal_desktop_bootstrap surreal_desktop_runtime` 11 passed incl. native_profile_equals_a_migrated_empty_sqlite_profile on pinned SurrealDB 4.0.1 (76 tables, 36 indexes, 9 seed rows, queue hold, no SQLite-named file in the native profile, interrupted-resume); `cargo check --features surreal_desktop_build` exit 0 before one last engine-internal change. Not yet proven at the packaged headless app boundary (VV-STARTUP-004); production shutdown helper not exercised. New files: product/engine/src/surreal_desktop_bootstrap.rs, product/engine/src/surreal_desktop_runtime/native_profile.rs. Follow-ups: drift tests still call db::ensure_schema and must become a frozen fixture before MT-05; a leftover surreal_migration_stage now also routes to migration; first launch of a new profile takes about 50 s for index definition.", "blocks": ["WP-0354-MT-03"]},
+    {"id": "WP-0354-MT-02", "title": "Path-identity baseline and comparator for the NAS library on a profile copy", "status": "DONE", "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0354/path_identity/20261124_184410/summary.md", "blocks": ["WP-0354-MT-03", "WP-0354-MT-06"]},
+    {"id": "WP-0354-MT-03", "title": "Extract engine code the SurrealDB runtime needs out of SQLite-bearing modules (jobs, library incl. NAS probe pool, subtitle_tracks, subscriptions, video_libraries, root_rebind, diagnostics, speakers, voice_plans, tools, job_target_migration, db constants and DTOs, library-query types, EngineError)", "status": "PENDING", "blocks": ["WP-0354-MT-04"]},
+    {"id": "WP-0354-MT-04", "title": "Make SurrealDB the only desktop startup; remove AppDatabase state, retired-switch branches, SQLite commands, fixtures and the desktop rusqlite dependency", "status": "PENDING", "blocks": ["WP-0354-MT-05"]},
+    {"id": "WP-0354-MT-05", "title": "Delete the SQLite default-runtime engine modules, examples, tests and bins; remove rusqlite from engine and library-query; isolate the 4KVDP reader", "status": "PENDING"},
+    {"id": "WP-0354-MT-06", "title": "Live-layout NAS runtime proof: routing, delete, redownload, restore, backpressure under concurrent load", "status": "PENDING"},
+    {"id": "WP-0354-MT-07", "title": "Close carried-over WP-0351/0352/0353 items (see remaining_scope)", "status": "PENDING"},
+    {"id": "WP-0354-MT-08", "title": "Scripts, installer assertions, specs and authority surfaces", "status": "PENDING"}
+  ],
+  "remaining_scope": [
+    "Carried from WP-0351: NAS wait and database backpressure worker parity; image partial banner totals across restart; close the provider-execution record already proven in WP-0352/0353.",
+    "Carried from WP-0352: real authenticated provider verification; Instagram anonymous reel continuation when only the first Reels page is exposed.",
+    "Carried from WP-0353: production destination routing and authenticated execution with saved browser and per-job sign-in settings; remaining subscription management and provider execution for newly scheduled refreshes; embedded streaming manifests; production installer with isolated Update proof and runtime provisioning; NAS backpressure under concurrent load.",
+    "Carried from WP-0353 behaviour differences: import-seeded archive IDs block re-downloads; migrated track limits allow 12 concurrent YouTube downloads; root rebind apply holds the writer lock about one minute at 27k jobs; chunked queue reconcile; re-pasted Instagram post is not re-resolved online; installed build refuses a junctioned profile root; SurrealKV commits can stall past the 20 s client timeout; archive merge-journal startup replay not ported.",
+    "Carried from WP-0353: first-launch startup screen invites closing the app although closing cancels the migration, and shows no progress.",
+    "Carried from WP-0353, pre-existing in both builds: library transfer and bundle export select 0 items because media paths are UNC while the library root is Z:.",
+    "Carried from WP-0353: Phase B clean-profile offline acceptance and release state CANDIDATE_NOT_RELEASED.",
+    "New: SQLite-era schema-v4 root-rebind receipts cannot be rolled back in the SurrealDB build; decide report-only versus conversion.",
+    "New: profiles below SQLite schema v68 cannot be migrated by the SurrealDB build; decide final SQLite bridge release versus stepped migrator versus unsupported.",
+    "New: exact-string path matching with canonicalize() producing \\\\?\\UNC forms is unverified on the NAS for re-added roots."
+  ],
+  "mt_03_progress": {
+    "plan": "WP-0354_SURREALDB_ONLY_SQLITE_REMOVAL_v1_microtasks/WP-0354_SURREALDB_ONLY_SQLITE_REMOVAL_v1_MT-03-05_EXTRACTION_PLAN.md",
+    "safety_snapshot_ref": "refs/wp0354/checkpoint_20261124 (67ec0a8d, whole working tree before P1; not on any branch)",
+    "done_2026_11_24": "P1 scaffolding (media_probe, path_identity, database_status, fourkvdp_reader declared; JOB_ATTEMPT_HISTORY_LIMIT in jobs.rs), N0 golden-vector tests, N1 media_probe.rs verbatim extraction, N2 path_identity.rs verbatim extraction, N3 root_rebind_sqlite.rs quarantine (23 functions, 17 tests).",
+    "evidence": "Engine cargo check --all-targets exit 0 after every step with unchanged warning counts; desktop cargo check exit 0 in both flavours after P1, N2, N3; cargo test --lib -- path_identity media_probe 14 passed; per-test status identical to baseline for root_rebind (20 pass, 12 fail) and video_libraries (3 pass, 1 fail). Line-multiset comparison shows only visibility prefixes changed.",
+    "baseline_already_red": "Before any change: 12 root_rebind and 1 video_libraries SQLite tests fail with Io(NotFound) from db::write_context on a fresh temp app dir; db wp0338 covering-migration test fails; library preflight_generation_index test fails or flakes; image_library wp0341 slow-transfer test is timing-unstable. None fixed.",
+    "not_yet": "Path-identity gate against the MT-02 baseline; packaged headless app-boundary run; Phase 2 quarantine groups A, B, C, D, Q1-Q3, S, L, T, J, X.",
+    "latent_path_defects_recorded_not_fixed": [
+      "path_is_under_root never matches a \\\\?\\UNC path against a plain \\\\server\\share root or a Z: root (path_key gives unc/mir/... versus //mir/... versus z:/...).",
+      "path_is_under_root with an empty or '/' root matches every UNC path.",
+      "replace_root_prefix performs no prefix check: it replaces the first len(source) bytes of any sufficiently long path, so sibling folders and unrelated paths are rewritten; it also always returns forward slashes.",
+      "normalize_library_root stores the canonical \\\\?\\ form for an existing directory but the text as typed for a missing or unreachable one."
+    ]
+  },
+  "mt_02_findings_to_resolve": [
+    "UNVERIFIED at runtime: surreal_desktop_downloads.rs:38 reads media_availability_observation by raw path while all 68,463 record ids are sha256 of the JSON [[\"str\",path]]; that read may miss every row.",
+    "The NAS share is stored in five textual forms and library_item.media_path mixes server-name case (MIR 153,482, mir 9,205); root and media paths meet only through the single active alias in config/root_aliases.json.",
+    "415 distinct media paths lie outside the active alias; 3,616 library rows share a media path with another row."
+  ],
+  "verified_scope": [
+    "2026-11-24 MT-02: path-identity baseline of a copy of the live store (81 tables, 3,198,497 rows, 1,034,245 path-bearing values, manifest sha256 0b7b7601…05b24); repeat snapshot identical; live store files re-hashed unchanged; 199 of 200 sampled media paths exist as stored and alias-resolved, 1 missing in both forms."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0354/summary.md"
+}

@@ -1,0 +1,2108 @@
+{
+  "file_id": "VV-DIAG-20261020-EVIDENCE",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20T16:55:01.7613504+02:00",
+  "scope": "Read-only diagnosis; no implementation or recovery authorized in this pass",
+  "bridge": {
+    "started_at_ms": 1792462479642,
+    "pid": 431688,
+    "state": {
+      "agent_background": false,
+      "agent_headless": false,
+      "app_version": "0.1.206",
+      "current_page": "video_ingest",
+      "editor_item_id": null,
+      "install_proof_ownership": null,
+      "live_agent_actions_enabled": true,
+      "runtime": {
+        "fallback_policy": "managed_generation_only",
+        "generation_root": "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime\\generations\\runtime_480a2d969caf004608098b99",
+        "manifest_sha256": "61ee120ffee728ae70e960d4351d55a28931e78644cda9b968efdd93256e1f6a",
+        "manifest_status": "verified",
+        "mode": "managed_offline",
+        "runtime_id": "runtime_480a2d969caf004608098b99",
+        "runtime_root": "C:\\Users\\Ilja Smets\\AppData\\Local\\com.voxvulgi.voxvulgi\\runtime",
+        "user_data_root": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi"
+      },
+      "safe_mode": false
+    }
+  },
+  "trace": {
+    "last_ms": 1792508100319,
+    "tail_lines": 14000,
+    "localization_command_counts": [],
+    "native_waits": [
+      {
+        "ts_ms": 1792505494599,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 6023,
+          "mode": "maintenance",
+          "native_diagnostics": {
+            "checkpoint_sql_before_wal_metadata_and_health_lock": {
+              "cpu_error_code": null,
+              "kernel_100ns": 312500,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 30900
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 5627751800
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 84,
+                  "name": "xRead",
+                  "total_ns": 345300
+                },
+                {
+                  "calls": 84,
+                  "name": "xWrite",
+                  "total_ns": 394240000
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 6023464600
+            },
+            "maintenance_cycle": {
+              "cpu_error_code": null,
+              "kernel_100ns": 312500,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 30900
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 5627751800
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 84,
+                  "name": "xRead",
+                  "total_ns": 345300
+                },
+                {
+                  "calls": 84,
+                  "name": "xWrite",
+                  "total_ns": 394240000
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "maintenance_cycle",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 6023589700
+            }
+          },
+          "operation": "wal_checkpoint_background",
+          "operation_id": 3540286
+        }
+      },
+      {
+        "ts_ms": 1792505494616,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 6522,
+          "mode": "write",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 6,
+                  "name": "xShmLock",
+                  "total_ns": 25300
+                },
+                {
+                  "calls": 1,
+                  "name": "xSync",
+                  "total_ns": 14739300
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 138,
+                  "name": "xRead",
+                  "total_ns": 6500223200
+                },
+                {
+                  "calls": 154,
+                  "name": "xWrite",
+                  "total_ns": 1031000
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 6522020300
+            }
+          },
+          "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+          "operation_id": 3540282
+        }
+      },
+      {
+        "ts_ms": 1792505496692,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 1924,
+          "mode": "read",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 2,
+                  "name": "xShmLock",
+                  "total_ns": 21400
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 495,
+                  "name": "xRead",
+                  "total_ns": 1620654100
+                },
+                {
+                  "calls": 0,
+                  "name": "xWrite",
+                  "total_ns": 0
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 1924194500
+            }
+          },
+          "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/provider_metadata.rs:1028",
+          "operation_id": 3540307
+        }
+      },
+      {
+        "ts_ms": 1792505497721,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 1592,
+          "mode": "read",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 156250,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 10,
+                  "name": "xShmLock",
+                  "total_ns": 78200
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 752,
+                  "name": "xRead",
+                  "total_ns": 1585861700
+                },
+                {
+                  "calls": 0,
+                  "name": "xWrite",
+                  "total_ns": 0
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 156250,
+              "wall_ns": 1591773500
+            }
+          },
+          "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/library.rs:3783",
+          "operation_id": 3540317
+        }
+      },
+      {
+        "ts_ms": 1792505498516,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 3876,
+          "mode": "write",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 156250,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 44500
+                },
+                {
+                  "calls": 1,
+                  "name": "xSync",
+                  "total_ns": 332303600
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 118,
+                  "name": "xRead",
+                  "total_ns": 3532864700
+                },
+                {
+                  "calls": 154,
+                  "name": "xWrite",
+                  "total_ns": 498500
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 156250,
+              "wall_ns": 3876535200
+            }
+          },
+          "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+          "operation_id": 3540302
+        }
+      },
+      {
+        "ts_ms": 1792505501344,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 6509,
+          "mode": "read",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 156250,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 2,
+                  "name": "xShmLock",
+                  "total_ns": 22500
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 342,
+                  "name": "xRead",
+                  "total_ns": 6500500800
+                },
+                {
+                  "calls": 0,
+                  "name": "xWrite",
+                  "total_ns": 0
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 6509331300
+            }
+          },
+          "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/jobs.rs:5424",
+          "operation_id": 3540294
+        }
+      },
+      {
+        "ts_ms": 1792505501542,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 2398,
+          "mode": "read",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 1093750,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 1,
+                  "name": "xClose",
+                  "total_ns": 457317500
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 2,
+                  "name": "xShmLock",
+                  "total_ns": 20600
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 1,
+                  "name": "xCloseOk",
+                  "total_ns": 457317500
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 1,
+                  "name": "xOpen",
+                  "total_ns": 449700
+                },
+                {
+                  "calls": 12465,
+                  "name": "xRead",
+                  "total_ns": 1158520400
+                },
+                {
+                  "calls": 6023,
+                  "name": "xWrite",
+                  "total_ns": 630414700
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 2031250,
+              "wall_ns": 2398433300
+            }
+          },
+          "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/library.rs:1300",
+          "operation_id": 3540338
+        }
+      },
+      {
+        "ts_ms": 1792505501544,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 5225,
+          "mode": "read",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 1875000,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 1,
+                  "name": "xClose",
+                  "total_ns": 749090900
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 2,
+                  "name": "xShmLock",
+                  "total_ns": 27700
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 1,
+                  "name": "xCloseOk",
+                  "total_ns": 749090900
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 1,
+                  "name": "xOpen",
+                  "total_ns": 503400
+                },
+                {
+                  "calls": 12467,
+                  "name": "xRead",
+                  "total_ns": 2857678800
+                },
+                {
+                  "calls": 6023,
+                  "name": "xWrite",
+                  "total_ns": 1459399000
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 1562500,
+              "wall_ns": 5225495200
+            }
+          },
+          "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/library.rs:1300",
+          "operation_id": 3540319
+        }
+      },
+      {
+        "ts_ms": 1792505501648,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 1768,
+          "mode": "write",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 33200
+                },
+                {
+                  "calls": 1,
+                  "name": "xSync",
+                  "total_ns": 793766900
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 149,
+                  "name": "xRead",
+                  "total_ns": 965937400
+                },
+                {
+                  "calls": 178,
+                  "name": "xWrite",
+                  "total_ns": 639200
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 156250,
+              "wall_ns": 1768167500
+            }
+          },
+          "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+          "operation_id": 3540363
+        }
+      },
+      {
+        "ts_ms": 1792505514472,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 11555,
+          "mode": "write",
+          "native_diagnostics": {
+            "admitted_lease_including_open_use_cleanup": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 6,
+                  "name": "xShmLock",
+                  "total_ns": 26200
+                },
+                {
+                  "calls": 0,
+                  "name": "xSync",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 16,
+                  "name": "xRead",
+                  "total_ns": 11552368600
+                },
+                {
+                  "calls": 0,
+                  "name": "xWrite",
+                  "total_ns": 0
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "admitted_lease_including_open_use_cleanup",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 11555623100
+            }
+          },
+          "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:1445",
+          "operation_id": 3540379
+        }
+      },
+      {
+        "ts_ms": 1792505515040,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 12275,
+          "mode": "maintenance",
+          "native_diagnostics": {
+            "checkpoint_sql_before_wal_metadata_and_health_lock": {
+              "cpu_error_code": null,
+              "kernel_100ns": 468750,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 8,
+                  "name": "xShmLock",
+                  "total_ns": 68600
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 12145208900
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 286,
+                  "name": "xRead",
+                  "total_ns": 125588000
+                },
+                {
+                  "calls": 286,
+                  "name": "xWrite",
+                  "total_ns": 4505300
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+              "status": "OBSERVED",
+              "user_100ns": 156250,
+              "wall_ns": 12275792200
+            },
+            "maintenance_cycle": {
+              "cpu_error_code": null,
+              "kernel_100ns": 468750,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 8,
+                  "name": "xShmLock",
+                  "total_ns": 68600
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 12145208900
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 286,
+                  "name": "xRead",
+                  "total_ns": 125588000
+                },
+                {
+                  "calls": 286,
+                  "name": "xWrite",
+                  "total_ns": 4505300
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "maintenance_cycle",
+              "status": "OBSERVED",
+              "user_100ns": 156250,
+              "wall_ns": 12275955100
+            }
+          },
+          "operation": "wal_checkpoint_background",
+          "operation_id": 3540380
+        }
+      },
+      {
+        "ts_ms": 1792505519373,
+        "event": "database_slow_native_phases",
+        "details": {
+          "execution_ms": 3601,
+          "mode": "maintenance",
+          "native_diagnostics": {
+            "checkpoint_sql_before_wal_metadata_and_health_lock": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 52100
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 3600701600
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 14,
+                  "name": "xRead",
+                  "total_ns": 108100
+                },
+                {
+                  "calls": 14,
+                  "name": "xWrite",
+                  "total_ns": 239500
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 3601410300
+            },
+            "maintenance_cycle": {
+              "cpu_error_code": null,
+              "kernel_100ns": 0,
+              "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+              "native_callbacks": [
+                {
+                  "calls": 0,
+                  "name": "xClose",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xShmUnmap",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 4,
+                  "name": "xShmLock",
+                  "total_ns": 52100
+                },
+                {
+                  "calls": 2,
+                  "name": "xSync",
+                  "total_ns": 3600701600
+                },
+                {
+                  "calls": 0,
+                  "name": "xDelete",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseOk",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xCloseError",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 0,
+                  "name": "xOpen",
+                  "total_ns": 0
+                },
+                {
+                  "calls": 14,
+                  "name": "xRead",
+                  "total_ns": 108100
+                },
+                {
+                  "calls": 14,
+                  "name": "xWrite",
+                  "total_ns": 239500
+                }
+              ],
+              "nested_span_observed": false,
+              "same_thread_inclusive": true,
+              "scope": "maintenance_cycle",
+              "status": "OBSERVED",
+              "user_100ns": 0,
+              "wall_ns": 3601583800
+            }
+          },
+          "operation": "wal_checkpoint_background",
+          "operation_id": 3540519
+        }
+      }
+    ],
+    "path_template": "%APPDATA%/com.voxvulgi.voxvulgi/diagnostics/traces/diagnostics_trace.jsonl",
+    "nas_longest_probes": [
+      {
+        "ts_ms": 1792507451261,
+        "details": {
+          "duration_ms": 3995,
+          "generation": 0,
+          "incident_id": null,
+          "request_id": null,
+          "result": "present",
+          "source": "nas_bounded_worker_pool",
+          "span_id": null
+        }
+      },
+      {
+        "ts_ms": 1792504157563,
+        "details": {
+          "duration_ms": 3946,
+          "generation": 0,
+          "incident_id": null,
+          "request_id": null,
+          "result": "present",
+          "source": "nas_bounded_worker_pool",
+          "span_id": null
+        }
+      },
+      {
+        "ts_ms": 1792504150323,
+        "details": {
+          "duration_ms": 3940,
+          "generation": 0,
+          "incident_id": null,
+          "request_id": null,
+          "result": "present",
+          "source": "nas_bounded_worker_pool",
+          "span_id": null
+        }
+      },
+      {
+        "ts_ms": 1792504294972,
+        "details": {
+          "duration_ms": 3657,
+          "generation": 0,
+          "incident_id": null,
+          "request_id": null,
+          "result": "present",
+          "source": "nas_bounded_worker_pool",
+          "span_id": null
+        }
+      },
+      {
+        "ts_ms": 1792507564288,
+        "details": {
+          "duration_ms": 3075,
+          "generation": 0,
+          "incident_id": null,
+          "request_id": null,
+          "result": "present",
+          "source": "nas_bounded_worker_pool",
+          "span_id": null
+        }
+      }
+    ],
+    "first_ms": 1792504006949,
+    "slow_commands": [
+      {
+        "ts_ms": 1792505514475,
+        "event": "command_slow",
+        "details": {
+          "cmd": "library_download_preflight",
+          "elapsed_ms": 19241,
+          "invocation_id": 53573,
+          "request_id": "preflight-6-1792505494862",
+          "span_id": "preflight-6-1792505494862",
+          "started_at_ms": 1792505494866
+        }
+      },
+      {
+        "ts_ms": 1792505359815,
+        "event": "command_slow",
+        "details": {
+          "cmd": "library_download_preflight",
+          "elapsed_ms": 17578,
+          "invocation_id": 53520,
+          "request_id": "preflight-enqueue-1792505342230",
+          "span_id": "preflight-enqueue-1792505342230",
+          "started_at_ms": 1792505342234
+        }
+      },
+      {
+        "ts_ms": 1792508018595,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_queue_control_get",
+          "elapsed_ms": 14096,
+          "invocation_id": 54953,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792508004496
+        }
+      },
+      {
+        "ts_ms": 1792506218012,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_activity",
+          "elapsed_ms": 13741,
+          "invocation_id": 53967,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792506204270
+        }
+      },
+      {
+        "ts_ms": 1792508048858,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_activity",
+          "elapsed_ms": 12839,
+          "invocation_id": 54960,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792508036017
+        }
+      },
+      {
+        "ts_ms": 1792508018903,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_activity",
+          "elapsed_ms": 12682,
+          "invocation_id": 54954,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792508005963
+        }
+      },
+      {
+        "ts_ms": 1792507075499,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_activity",
+          "elapsed_ms": 12382,
+          "invocation_id": 54446,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792507062645
+        }
+      },
+      {
+        "ts_ms": 1792505332623,
+        "event": "command_slow",
+        "details": {
+          "cmd": "library_download_preflight",
+          "elapsed_ms": 12269,
+          "invocation_id": 53510,
+          "request_id": "preflight-enqueue-1792505320346",
+          "span_id": "preflight-enqueue-1792505320346",
+          "started_at_ms": 1792505320349
+        }
+      },
+      {
+        "ts_ms": 1792508019247,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_runtime_get",
+          "elapsed_ms": 11958,
+          "invocation_id": 54955,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792508006741
+        }
+      },
+      {
+        "ts_ms": 1792505514320,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_queue_control_get",
+          "elapsed_ms": 11829,
+          "invocation_id": 53581,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505502277
+        }
+      },
+      {
+        "ts_ms": 1792505515042,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_runtime_get",
+          "elapsed_ms": 11564,
+          "invocation_id": 53583,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505502559
+        }
+      },
+      {
+        "ts_ms": 1792505514108,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_queue_control_get",
+          "elapsed_ms": 11549,
+          "invocation_id": 53582,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505502557
+        }
+      },
+      {
+        "ts_ms": 1792505460194,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_runtime_get",
+          "elapsed_ms": 11144,
+          "invocation_id": 53555,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505448846
+        }
+      },
+      {
+        "ts_ms": 1792505343641,
+        "event": "command_slow",
+        "details": {
+          "cmd": "library_download_preflight",
+          "elapsed_ms": 10506,
+          "invocation_id": 53514,
+          "request_id": "preflight-3-1792505333126",
+          "span_id": "preflight-3-1792505333126",
+          "started_at_ms": 1792505333131
+        }
+      },
+      {
+        "ts_ms": 1792507946377,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_runtime_get",
+          "elapsed_ms": 10250,
+          "invocation_id": 54930,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792507936125
+        }
+      },
+      {
+        "ts_ms": 1792505353651,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_runtime_get",
+          "elapsed_ms": 9299,
+          "invocation_id": 53521,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505344228
+        }
+      },
+      {
+        "ts_ms": 1792505088140,
+        "event": "command_slow",
+        "details": {
+          "cmd": "library_youtube_single_history",
+          "elapsed_ms": 9017,
+          "invocation_id": 53362,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505079121
+        }
+      },
+      {
+        "ts_ms": 1792505885587,
+        "event": "command_slow",
+        "details": {
+          "cmd": "jobs_track_activity",
+          "elapsed_ms": 8881,
+          "invocation_id": 53790,
+          "request_id": null,
+          "span_id": null,
+          "started_at_ms": 1792505876598
+        }
+      }
+    ],
+    "freezes": [
+      {
+        "ts_ms": 1792504186659,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 302,
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "blur",
+            "ts_ms": 1792498412119
+          },
+          "last_invoke": {
+            "age_ms": 398,
+            "cmd": "jobs_queue_control_get",
+            "completed_at_ms": 1792504185440,
+            "in_flight": false,
+            "invocation_id": 52306,
+            "started_at_ms": 1792504185440
+          },
+          "unanswered_ping_id": 383297
+        }
+      },
+      {
+        "ts_ms": 1792504186821,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "blur",
+            "ts_ms": 1792498412119
+          },
+          "last_invoke": {
+            "age_ms": 419,
+            "cmd": "jobs_queue_control_get",
+            "completed_at_ms": 1792504185440,
+            "in_flight": false,
+            "invocation_id": 52306,
+            "started_at_ms": 1792504185440
+          },
+          "total_freeze_ms": 322
+        }
+      },
+      {
+        "ts_ms": 1792505007884,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 318,
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505007334
+          },
+          "last_invoke": {
+            "age_ms": 1708,
+            "cmd": "jobs_track_runtime_get",
+            "completed_at_ms": 1792505006186,
+            "in_flight": false,
+            "invocation_id": 53268,
+            "started_at_ms": 1792505006175
+          },
+          "unanswered_ping_id": 390942
+        }
+      },
+      {
+        "ts_ms": 1792505010027,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505007334
+          },
+          "last_invoke": {
+            "age_ms": 1999,
+            "cmd": "jobs_track_runtime_get",
+            "completed_at_ms": 1792505006186,
+            "in_flight": false,
+            "invocation_id": 53268,
+            "started_at_ms": 1792505006175
+          },
+          "total_freeze_ms": 608
+        }
+      },
+      {
+        "ts_ms": 1792505090550,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 320,
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505089986
+          },
+          "last_invoke": {
+            "age_ms": 1022,
+            "cmd": "jobs_queue_control_get",
+            "completed_at_ms": 1792505089528,
+            "in_flight": false,
+            "invocation_id": 53367,
+            "started_at_ms": 1792505089528
+          },
+          "unanswered_ping_id": 391704
+        }
+      },
+      {
+        "ts_ms": 1792505095723,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505089986
+          },
+          "last_invoke": {
+            "age_ms": 1023,
+            "cmd": "jobs_queue_control_get",
+            "completed_at_ms": 1792505089528,
+            "in_flight": false,
+            "invocation_id": 53367,
+            "started_at_ms": 1792505089528
+          },
+          "total_freeze_ms": 321
+        }
+      },
+      {
+        "ts_ms": 1792505333105,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 302,
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "blur",
+            "ts_ms": 1792505321447
+          },
+          "last_invoke": {
+            "age_ms": 12586,
+            "cmd": "library_download_preflight",
+            "completed_at_ms": 1792505332619,
+            "in_flight": false,
+            "invocation_id": 53510,
+            "started_at_ms": 1792505320349
+          },
+          "unanswered_ping_id": 393511
+        }
+      },
+      {
+        "ts_ms": 1792505333344,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "blur",
+            "ts_ms": 1792505321447
+          },
+          "last_invoke": {
+            "age_ms": 12779,
+            "cmd": "library_download_preflight",
+            "completed_at_ms": 1792505332619,
+            "in_flight": false,
+            "invocation_id": 53510,
+            "started_at_ms": 1792505320349
+          },
+          "total_freeze_ms": 496
+        }
+      },
+      {
+        "ts_ms": 1792505491449,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 302,
+          "in_flight_invoke_count": 1,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505490989
+          },
+          "last_invoke": {
+            "age_ms": 1414,
+            "cmd": "jobs_track_runtime_get",
+            "completed_at_ms": null,
+            "in_flight": true,
+            "invocation_id": 53568,
+            "started_at_ms": 1792505490000
+          },
+          "unanswered_ping_id": 394987
+        }
+      },
+      {
+        "ts_ms": 1792505491612,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 1,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505490989
+          },
+          "last_invoke": {
+            "age_ms": 1577,
+            "cmd": "jobs_track_runtime_get",
+            "completed_at_ms": null,
+            "in_flight": true,
+            "invocation_id": 53568,
+            "started_at_ms": 1792505490000
+          },
+          "total_freeze_ms": 464
+        }
+      },
+      {
+        "ts_ms": 1792505517851,
+        "event": "freeze_detected",
+        "details": {
+          "current_page": "video_ingest",
+          "gap_ms": 301,
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505516707
+          },
+          "last_invoke": {
+            "age_ms": 1133,
+            "cmd": "startup_status",
+            "completed_at_ms": 1792505516718,
+            "in_flight": false,
+            "invocation_id": 53586,
+            "started_at_ms": 1792505516718
+          },
+          "unanswered_ping_id": 395227
+        }
+      },
+      {
+        "ts_ms": 1792505518031,
+        "event": "freeze_recovered",
+        "details": {
+          "current_page": "video_ingest",
+          "in_flight_invoke_count": 0,
+          "last_event": {
+            "name": "focus",
+            "ts_ms": 1792505516707
+          },
+          "last_invoke": {
+            "age_ms": 1313,
+            "cmd": "startup_status",
+            "completed_at_ms": 1792505516718,
+            "in_flight": false,
+            "invocation_id": 53586,
+            "started_at_ms": 1792505516718
+          },
+          "total_freeze_ms": 481
+        }
+      }
+    ],
+    "nas_probe_counts": [
+      {
+        "Name": "present",
+        "Count": 1288
+      }
+    ]
+  },
+  "tracks": [
+    {
+      "track": "youtube_single",
+      "configured_budget": 4,
+      "effective_budget": 4,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 103,
+      "failed": 16,
+      "canceled": 2,
+      "total": 121
+    },
+    {
+      "track": "youtube_recurring",
+      "configured_budget": 8,
+      "effective_budget": 8,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 14854,
+      "running": 9,
+      "succeeded": 18761,
+      "failed": 1777,
+      "canceled": 2245,
+      "total": 37646
+    },
+    {
+      "track": "instagram_single",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "canceled": 0,
+      "total": 0
+    },
+    {
+      "track": "instagram_recurring",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "canceled": 0,
+      "total": 0
+    },
+    {
+      "track": "tiktok_single",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "canceled": 0,
+      "total": 0
+    },
+    {
+      "track": "tiktok_recurring",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "canceled": 0,
+      "total": 0
+    },
+    {
+      "track": "other_video",
+      "configured_budget": 2,
+      "effective_budget": 2,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 92,
+      "failed": 2,
+      "canceled": 0,
+      "total": 94
+    },
+    {
+      "track": "image_archive",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 0,
+      "canceled": 0,
+      "total": 0
+    },
+    {
+      "track": "localization",
+      "configured_budget": 1,
+      "effective_budget": 1,
+      "paused": false,
+      "hold_reason": null,
+      "queued": 0,
+      "running": 0,
+      "succeeded": 0,
+      "failed": 1,
+      "canceled": 0,
+      "total": 1
+    }
+  ],
+  "provider_file_identity": {
+    "generation": 1,
+    "polling_requests": 62767,
+    "forced_fresh_requests": 8183,
+    "cache_hits": 62763,
+    "recomputations_started": 8187,
+    "recomputations_completed": 8187,
+    "recent_recomputations": [
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505624452,
+        "finished_at_ms": 1792505627055,
+        "elapsed_ms": 2603,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505627057,
+        "finished_at_ms": 1792505629114,
+        "elapsed_ms": 2057,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505629916,
+        "finished_at_ms": 1792505632417,
+        "elapsed_ms": 2500,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505833002,
+        "finished_at_ms": 1792505837454,
+        "elapsed_ms": 4452,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505837872,
+        "finished_at_ms": 1792505846747,
+        "elapsed_ms": 8874,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505846781,
+        "finished_at_ms": 1792505851572,
+        "elapsed_ms": 4791,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505851574,
+        "finished_at_ms": 1792505856948,
+        "elapsed_ms": 5374,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505881626,
+        "finished_at_ms": 1792505889160,
+        "elapsed_ms": 7533,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505893904,
+        "finished_at_ms": 1792505899579,
+        "elapsed_ms": 5674,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505899583,
+        "finished_at_ms": 1792505902875,
+        "elapsed_ms": 3291,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505902876,
+        "finished_at_ms": 1792505907152,
+        "elapsed_ms": 4275,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505950439,
+        "finished_at_ms": 1792505962451,
+        "elapsed_ms": 12012,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "forced_fresh",
+        "started_generation": 1,
+        "started_at_ms": 1792505962453,
+        "finished_at_ms": 1792505964153,
+        "elapsed_ms": 1699,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "ttl_expired",
+        "started_generation": 1,
+        "started_at_ms": 1792506565026,
+        "finished_at_ms": 1792506567231,
+        "elapsed_ms": 2205,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "ttl_expired",
+        "started_generation": 1,
+        "started_at_ms": 1792507172272,
+        "finished_at_ms": 1792507174002,
+        "elapsed_ms": 1729,
+        "input_stamps_stable": true
+      },
+      {
+        "reason": "ttl_expired",
+        "started_generation": 1,
+        "started_at_ms": 1792507783778,
+        "finished_at_ms": 1792507785248,
+        "elapsed_ms": 1469,
+        "input_stamps_stable": true
+      }
+    ]
+  },
+  "exact_jobs": {
+    "jobs": [
+      {
+        "attempt_no": 1,
+        "attempts": [],
+        "batch_id": "8d737cbb-8590-403b-a9a4-a32df3b45de0",
+        "created_at_ms": 1792505111276,
+        "download_sleep_secs": 8,
+        "error": "model/tool install failed: localhost PO provider did not become healthy within 60 seconds",
+        "finished_at_ms": 1792505549931,
+        "id": "20ebc027-cde5-4a8b-97cd-76b1f616677b",
+        "item_id": null,
+        "preset_id": "default",
+        "progress": 0.05000000074505806,
+        "replacement_job_id": null,
+        "request_sleep_secs": 6,
+        "retry_of_job_id": null,
+        "source_url": "https://www.youtube.com/shorts/tYaJbnCgoE8",
+        "stage": "job_progress",
+        "started_at_ms": 1792505114454,
+        "status": "failed",
+        "title": "YouTube video tYaJbnCgoE8",
+        "track": "youtube_single",
+        "type": "download_direct_url"
+      },
+      {
+        "attempt_no": 1,
+        "attempts": [],
+        "batch_id": "e9561fc4-0266-4f61-96c2-ab282830255f",
+        "created_at_ms": 1792505100946,
+        "download_sleep_secs": 8,
+        "error": "model/tool install failed: localhost PO provider did not become healthy within 60 seconds",
+        "finished_at_ms": 1792505481617,
+        "id": "316df7d4-4186-4c60-96cd-e9a47746ce12",
+        "item_id": null,
+        "preset_id": "default",
+        "progress": 0.05000000074505806,
+        "replacement_job_id": null,
+        "request_sleep_secs": 6,
+        "retry_of_job_id": null,
+        "source_url": "https://www.youtube.com/shorts/UjA8Ym-IGQc",
+        "stage": "job_progress",
+        "started_at_ms": 1792505103173,
+        "status": "failed",
+        "title": "YouTube video UjA8Ym-IGQc",
+        "track": "youtube_single",
+        "type": "download_direct_url"
+      },
+      {
+        "attempt_no": 1,
+        "attempts": [],
+        "batch_id": "d518ea1c-16c4-4c26-aef4-5f225529fda9",
+        "created_at_ms": 1791374811213,
+        "download_sleep_secs": 10,
+        "error": null,
+        "finished_at_ms": null,
+        "id": "6eafc025-3db9-49d7-a2d2-5da77a692f81",
+        "item_id": null,
+        "preset_id": "default",
+        "progress": 0.699999988079071,
+        "replacement_job_id": null,
+        "request_sleep_secs": 6,
+        "retry_of_job_id": null,
+        "source_url": "https://www.youtube.com/shorts/S0Fb7UYchCs",
+        "stage": "job_progress",
+        "started_at_ms": 1792505018569,
+        "status": "running",
+        "title": "리믹스버전🫶 #dancechallenge #trendingvideo #댄스챌린지 #원픽이엔티 #onepickent",
+        "track": "youtube_recurring",
+        "type": "download_direct_url"
+      }
+    ],
+    "scope": "exact_canonical_ids"
+  },
+  "database_runtime": {
+    "active_readers": 0,
+    "waiting_writers": 0,
+    "active": [],
+    "checkpoint_maintenance": {
+      "backlog_bytes": 0,
+      "backlog_warning": false,
+      "consecutive_errors": 0,
+      "cycle_age_ms": 491,
+      "cycles": 43445,
+      "enabled": true,
+      "last_checkpoint": {
+        "busy": 0,
+        "checkpointed_frames": 35,
+        "elapsed_ms": 0,
+        "log_frames": 35,
+        "mode": "passive"
+      },
+      "last_cycle_at_ms": 1792508101218,
+      "last_error": null,
+      "max_physical_wal_bytes": 40874552,
+      "owner_state": "running",
+      "physical_wal_bytes": 40874552,
+      "writer_backpressure": null
+    },
+    "waiting_readers": 0
+  },
+  "limits": [
+    "Selected existing diagnostic events, not a controlled reproduction",
+    "Source checkout contains preexisting uncommitted changes; live binary/source identity not reconciled",
+    "Raw helper stdout excluded because it includes tokens",
+    "SMB connection details query denied; mapped drive does not prove current network route",
+    "Formatted WMI latency fields rounded to zero; not valid latency measurements"
+  ],
+  "completion_job_log_events": [
+    {
+      "ts_ms": 1792505293943,
+      "event": "managed_video_output_validated",
+      "job_id": "6eafc025-3db9-49d7-a2d2-5da77a692f81",
+      "data": {
+        "audio_stream_count": 1,
+        "container": "matroska",
+        "path": "<redacted>",
+        "removed_embedded_subtitle_sidecars": 1,
+        "selected_subtitle_tracks": [
+          {
+            "language": "en",
+            "title": null
+          }
+        ],
+        "subtitle_selection_receipt": "embedded_selected_subtitles",
+        "subtitle_stream_count": 1,
+        "subtitle_tracks": [
+          {
+            "codec_name": "subrip",
+            "index": 2,
+            "language": "eng",
+            "title": "English (Original) [automatic original]"
+          }
+        ],
+        "video_stream_count": 1
+      }
+    },
+    {
+      "ts_ms": 1792505952031,
+      "event": "job_stalled",
+      "job_id": "6eafc025-3db9-49d7-a2d2-5da77a692f81",
+      "data": {
+        "fail_threshold_secs": 7200,
+        "progress": 0.699999988079071,
+        "stalled_secs": 619,
+        "warn_threshold_secs": 600
+      }
+    }
+  ],
+  "passive_helper_runtime": {
+    "error": null,
+    "healthy": true,
+    "installed": true,
+    "port": 49680,
+    "process_id": 460324,
+    "provider_version": "1.3.1",
+    "running": true,
+    "startup_ms": 17363
+  },
+  "host_counter_observation": {
+    "observed_on": "2026-10-20",
+    "queue_length": 33,
+    "cpu_attribution": "Not established; inconsistent aggregate process counters",
+    "scope": "Single later formatted WMI sample; not the16:05 failure window",
+    "device": "C: Samsung SSD870 QVO8TB",
+    "percent_idle": 0,
+    "smb_connection_query": "Access denied"
+  },
+  "read_commands": [
+    "PID-validated GET /agent/state",
+    "GET /agent/jobs_tracks",
+    "POST /agent/command jobs.inspect exact three IDs",
+    "POST /agent/command database.runtime_status",
+    "POST /agent/command jobs.logs exact stalled ID",
+    "POST /agent/command tools.youtube_provider_status",
+    "Get-Content diagnostics_trace.jsonl -Tail14000; allowlisted event projections only"
+  ]
+}

@@ -1,6 +1,6 @@
 use crate::paths::AppPaths;
 use crate::Result;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ mod database_runtime;
 pub use database_runtime::{
     ConnectionReuseGuard, ConnectionReuseProof,
     CheckpointMaintenanceGuard, CheckpointMaintenanceHealth, CheckpointMaintenanceShutdownReceipt,
+    application_sqlite_retired, require_application_sqlite, APPLICATION_SQLITE_RETIRED_MESSAGE,
     ActiveDatabaseOperation, AppDatabase, DatabaseCancellation, DatabaseContentionReceipt,
     DatabaseMode, DatabaseOperationContext, DatabaseOperationReceipt, DatabasePriority,
     DatabaseReadContext, DatabaseRuntime, DatabaseRuntimeSnapshot, DatabaseWriteContext,
@@ -20,12 +21,8 @@ pub use database_runtime::{
     WRITER_QUEUE_CAPACITY,
 };
 
-const CURRENT_SCHEMA_VERSION: u32 = 62;
-/// WP-0321 S6: bounded archived-attempt history kept in `job_attempt` per surviving `job` row
-/// once it is superseded by a later attempt for the same video (`job.target_key`). Older
-/// superseded rows beyond this count are still deduped and deleted during the v58 migration, but
-/// do not get a `job_attempt` record. Shared with `jobs.rs`'s reopen/archive path.
-pub const JOB_ATTEMPT_HISTORY_LIMIT: u32 = 5;
+const CURRENT_SCHEMA_VERSION: u32 = 68;
+pub use crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT;
 // WP-0258: raised from 750ms to 4000ms so read-only UI queries wait out a WAL
 // checkpoint instead of erroring "database is locked". Evidence: 47 subscription
 // refreshes failed with "database is locked" under DB contention.
@@ -284,12 +281,37 @@ pub(crate) const MIGRATION_STEPS: &[MigrationStep] = &[
         apply: apply_schema_v61,
     },
     MigrationStep {
-        version: CURRENT_SCHEMA_VERSION,
+        version: 62,
         apply: apply_schema_v62,
+    },
+    MigrationStep {
+        version: 63,
+        apply: apply_schema_v63,
+    },
+    MigrationStep {
+        version: 64,
+        apply: apply_schema_v64,
+    },
+    MigrationStep {
+        version: 65,
+        apply: apply_schema_v65,
+    },
+    MigrationStep {
+        version: 66,
+        apply: apply_schema_v66,
+    },
+    MigrationStep {
+        version: 67,
+        apply: apply_schema_v67,
+    },
+    MigrationStep {
+        version: CURRENT_SCHEMA_VERSION,
+        apply: apply_schema_v68,
     },
 ];
 
 fn open_write_raw(db_path: &Path) -> Result<Connection> {
+    database_runtime::refuse_retired_application_sqlite()?;
     if let Some(db_dir) = db_path.parent() {
         std::fs::create_dir_all(db_dir)?;
     }
@@ -367,7 +389,6 @@ fn open_checkpoint_maintenance_raw(db_path: &Path) -> Result<Connection> {
 /// [`AppDatabase::write`] with a named [`DatabaseOperationContext`].
 #[cfg(not(test))]
 pub fn open(paths: &AppPaths) -> Result<DatabaseWriteContext> {
-    paths.ensure_dirs()?;
     AppDatabase::for_paths(paths)?
         .write_context(DatabaseOperationContext::legacy(DatabaseMode::Write))
 }
@@ -390,7 +411,8 @@ pub fn open(paths: &AppPaths) -> Result<Connection> {
 #[track_caller]
 pub fn write_context(paths: &AppPaths) -> Result<DatabaseWriteContext> {
     let caller = std::panic::Location::caller();
-    paths.ensure_dirs()?;
+    // Startup owns directory/schema readiness. Runtime database operations must not
+    // probe or recreate unrelated library, voice, cache and model directories.
     AppDatabase::for_paths(paths)?.write_context(DatabaseOperationContext::new(
         caller.file(),
         format!("{}:{}", caller.file(), caller.line()),
@@ -3433,6 +3455,120 @@ fn apply_schema_v62(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// WP-0338: keep narrow lifecycle paging and candidate counts off full library rows.
+fn apply_schema_v63(conn: &Connection) -> Result<()> {
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_library_item_youtube_candidate_id
+        ON library_item(youtube_video_candidate,id) WHERE youtube_video_candidate=1;
+        CREATE INDEX IF NOT EXISTS idx_library_item_lifecycle_page
+        ON library_item(id,file_status,created_at_ms);")?;
+    Ok(())
+}
+
+// Candidate generation is committed atomically with every change that can alter raw50 membership/order.
+const LIBRARY_CANDIDATE_TRIGGER_INSERT: &str = r#"CREATE TRIGGER trg_library_source_candidates_insert AFTER INSERT ON library_item BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM derived_projection_state WHERE projection='library_source_candidates' AND typeof(dirty)='integer' AND dirty=0 AND typeof(updated_at_ms)='integer' AND updated_at_ms>=0 AND updated_at_ms<9223372036854775807) THEN RAISE(ABORT,'library_source_candidates_generation_invalid') END;
+ UPDATE derived_projection_state SET updated_at_ms=updated_at_ms+1 WHERE projection='library_source_candidates';
+END"#;
+const LIBRARY_CANDIDATE_TRIGGER_DELETE: &str = r#"CREATE TRIGGER trg_library_source_candidates_delete AFTER DELETE ON library_item BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM derived_projection_state WHERE projection='library_source_candidates' AND typeof(dirty)='integer' AND dirty=0 AND typeof(updated_at_ms)='integer' AND updated_at_ms>=0 AND updated_at_ms<9223372036854775807) THEN RAISE(ABORT,'library_source_candidates_generation_invalid') END;
+ UPDATE derived_projection_state SET updated_at_ms=updated_at_ms+1 WHERE projection='library_source_candidates';
+END"#;
+const LIBRARY_CANDIDATE_TRIGGER_UPDATE: &str = r#"CREATE TRIGGER trg_library_source_candidates_update AFTER UPDATE ON library_item
+WHEN OLD.id COLLATE BINARY IS NOT NEW.id COLLATE BINARY OR OLD.source_uri COLLATE BINARY IS NOT NEW.source_uri COLLATE BINARY OR OLD.created_at_ms IS NOT NEW.created_at_ms OR OLD.rowid IS NOT NEW.rowid
+BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM derived_projection_state WHERE projection='library_source_candidates' AND typeof(dirty)='integer' AND dirty=0 AND typeof(updated_at_ms)='integer' AND updated_at_ms>=0 AND updated_at_ms<9223372036854775807) THEN RAISE(ABORT,'library_source_candidates_generation_invalid') END;
+ UPDATE derived_projection_state SET updated_at_ms=updated_at_ms+1 WHERE projection='library_source_candidates';
+END"#;
+const LIBRARY_CANDIDATE_TRIGGERS: &[(&str, &str)] = &[
+    ("trg_library_source_candidates_insert", LIBRARY_CANDIDATE_TRIGGER_INSERT),
+    ("trg_library_source_candidates_delete", LIBRARY_CANDIDATE_TRIGGER_DELETE),
+    ("trg_library_source_candidates_update", LIBRARY_CANDIDATE_TRIGGER_UPDATE),
+];
+
+fn apply_schema_v64(conn: &Connection) -> Result<()> {
+    conn.execute("INSERT OR IGNORE INTO derived_projection_state(projection,dirty,updated_at_ms) VALUES('library_source_candidates',0,0)", [])?;
+    for (_, sql) in LIBRARY_CANDIDATE_TRIGGERS { conn.execute_batch(sql)?; }
+    library_source_candidate_version(conn)?;
+    Ok(())
+}
+
+fn apply_schema_v65(conn: &Connection) -> Result<()> {
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_media_source_membership_subscription_service_media ON media_source_membership(source_subscription_id,service,media_id);")?;
+    Ok(())
+}
+
+pub(crate) fn library_source_candidate_version(conn: &Connection) -> Result<(i64, i64)> {
+    let invalid = || crate::EngineError::InstallFailed("library_source_candidates_generation_invalid".to_string());
+    // REPLACE may delete conflicting rows without DELETE triggers when recursive_triggers is off.
+    // Only the canonical id primary-key uniqueness is supported by this generation contract.
+    let mut indexes=conn.prepare("PRAGMA index_list(library_item)")?;
+    let unexpected=indexes.query_map([],|row|Ok((row.get::<_,i64>(2)?,row.get::<_,String>(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?.into_iter().any(|(unique,origin)|unique!=0 && origin!="pk");
+    if unexpected {return Err(invalid());}
+    let generation = conn.query_row("SELECT updated_at_ms FROM derived_projection_state WHERE projection='library_source_candidates' AND typeof(dirty)='integer' AND dirty=0 AND typeof(updated_at_ms)='integer' AND updated_at_ms>=0 AND updated_at_ms<9223372036854775807", [], |row| row.get::<_,i64>(0)).optional()?.ok_or_else(invalid)?;
+    for (name, expected) in LIBRARY_CANDIDATE_TRIGGERS {
+        let actual = conn.query_row("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1 AND tbl_name='library_item'", [*name], |row| row.get::<_,String>(0)).optional()?.ok_or_else(invalid)?;
+        if actual.split_whitespace().collect::<Vec<_>>() != expected.split_whitespace().collect::<Vec<_>>() { return Err(invalid()); }
+    }
+    let schema = conn.pragma_query_value(None,"schema_version",|row|row.get::<_,i64>(0))?;
+    Ok((generation,schema))
+}
+
+fn apply_schema_v67(conn: &Connection) -> Result<()> {
+    conn.execute_batch(include_str!("library_removal_history.sql"))?;
+    crate::playlist_exclusions::migrate(conn)?;
+    Ok(())
+}
+
+fn apply_schema_v68(conn: &Connection) -> Result<()> {
+    ensure_column(conn, "job", "media_retry_count", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "job", "media_retry_not_before_ms", "INTEGER")?;
+    conn.execute_batch(include_str!("image_retry.sql"))?;
+    Ok(())
+}
+
+fn apply_schema_v66(conn: &Connection) -> Result<()> {
+    conn.execute_batch(r#"
+CREATE TABLE IF NOT EXISTS image_subscription (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    source_url TEXT NOT NULL UNIQUE,
+    source_kind TEXT NOT NULL DEFAULT 'web' CHECK(source_kind IN ('web','pinterest')),
+    output_dir_override TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    refresh_interval_minutes INTEGER NOT NULL DEFAULT 360 CHECK(refresh_interval_minutes BETWEEN 5 AND 10080),
+    max_pages INTEGER NOT NULL DEFAULT 1500 CHECK(max_pages BETWEEN 1 AND 5000),
+    delay_ms INTEGER NOT NULL DEFAULT 350 CHECK(delay_ms BETWEEN 0 AND 10000),
+    allow_cross_domain INTEGER NOT NULL DEFAULT 0 CHECK(allow_cross_domain IN (0,1)),
+    follow_content_links INTEGER NOT NULL DEFAULT 0 CHECK(follow_content_links IN (0,1)),
+    skip_url_keywords_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(skip_url_keywords_json) AND json_type(skip_url_keywords_json)='array'),
+    last_job_id TEXT REFERENCES job(id) ON DELETE SET NULL,
+    last_queued_at_ms INTEGER,
+    last_attempt_at_ms INTEGER,
+    last_success_at_ms INTEGER,
+    last_error_at_ms INTEGER,
+    last_error TEXT,
+    next_allowed_refresh_at_ms INTEGER,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK(consecutive_failures>=0),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_image_subscription_due ON image_subscription(active,next_allowed_refresh_at_ms,last_queued_at_ms,id);
+CREATE INDEX IF NOT EXISTS idx_image_subscription_last_job ON image_subscription(last_job_id);
+CREATE INDEX IF NOT EXISTS idx_job_subscription_index_source ON job(
+    CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.subscription_id') END,
+    created_at_ms DESC,id DESC
+) WHERE type IN ('youtube_subscription_refresh_v1','instagram_subscription_refresh_v1','tiktok_subscription_refresh_v1');
+CREATE INDEX IF NOT EXISTS idx_job_subscription_publication_order ON job(
+    track,
+    COALESCE(CASE WHEN json_valid(params_json) THEN CAST(json_extract(params_json,'$.subscription_batch_created_at_ms') AS INTEGER) END,created_at_ms),
+    COALESCE(CASE WHEN json_valid(params_json) THEN CAST(json_extract(params_json,'$.subscription_order') AS INTEGER) END,0),
+    created_at_ms,id,batch_id,error
+) WHERE track IN ('youtube_recurring','instagram_recurring','tiktok_recurring') AND status='queued' AND type='download_direct_url';
+"#)?;
+    Ok(())
+}
+
 fn ensure_column(conn: &Connection, table: &str, column: &str, column_def: &str) -> Result<()> {
     let table_exists: bool = conn.query_row(
         "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name=?1",
@@ -3466,6 +3602,219 @@ pub fn ensure_schema(paths: &AppPaths) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wp0343_media_retry_migration_preserves_existing_job_and_attempt() {
+        let conn = Connection::open_in_memory().unwrap();
+        for step in MIGRATION_STEPS.iter().filter(|step| step.version <= 67) {
+            let tx = conn.unchecked_transaction().unwrap();
+            (step.apply)(&tx).unwrap();
+            tx.pragma_update(None, "user_version", step.version).unwrap();
+            upsert_schema_version_meta(&tx, step.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,batch_id,error,attempt_no)
+             VALUES('old','download_direct_url','failed',0.6,'{}',1,'kept.log','kept-batch','old failure',2);
+             INSERT INTO job_attempt(job_id,attempt_no,status,created_at_ms,logs_path,error)
+             VALUES('old',1,'failed',1,'first.log','first failure');",
+        ).unwrap();
+        for _ in 0..2 {
+            migrate(&conn).unwrap();
+            assert_eq!(schema_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+            let job: (String, u32, String, String, i64, Option<i64>) = conn.query_row(
+                "SELECT status,attempt_no,batch_id,error,media_retry_count,media_retry_not_before_ms
+                 FROM job WHERE id='old'", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+            ).unwrap();
+            assert_eq!(job, ("failed".into(), 2, "kept-batch".into(), "old failure".into(), 0, None));
+            let attempt: (i64, String, String) = conn.query_row(
+                "SELECT attempt_no,error,logs_path FROM job_attempt WHERE job_id='old'", [],
+                |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            ).unwrap();
+            assert_eq!(attempt, (1, "first failure".into(), "first.log".into()));
+        }
+    }
+
+    #[test]
+    fn wp0341_image_subscription_migration66_is_additive_and_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        for step in MIGRATION_STEPS.iter().filter(|step| step.version <= 65) {
+            let tx = conn.unchecked_transaction().unwrap();
+            (step.apply)(&tx).unwrap();
+            tx.pragma_update(None, "user_version", step.version).unwrap();
+            upsert_schema_version_meta(&tx, step.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('kept-image-source',1,'local','original','Original','historical.mp4')", []).unwrap();
+        let before = wp0335_protected_rows(&conn);
+        migrate(&conn).unwrap();
+        assert_eq!(schema_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        let mut after = wp0335_protected_rows(&conn);
+        assert_eq!(after.remove("image_subscription").unwrap().len(), 0);
+        assert_eq!(before, after, "every preexisting table and row is preserved");
+        let columns = conn.prepare("PRAGMA table_info(image_subscription)").unwrap().query_map([], |row| row.get::<_,String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert!(columns.iter().any(|column| column == "last_job_id"));
+        assert!(columns.iter().any(|column| column == "source_kind"));
+        conn.execute("INSERT INTO image_subscription(id,title,source_url,created_at_ms,updated_at_ms) VALUES('image-source','Image source','https://example.com/gallery',1,1)", []).unwrap();
+        let before_repeat = wp0335_protected_rows(&conn);
+        migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT title FROM image_subscription WHERE id='image-source'", [], |row| row.get::<_,String>(0)).unwrap(), "Image source");
+        assert_eq!(before_repeat, wp0335_protected_rows(&conn), "repeat migration preserves new and preexisting rows");
+    }
+
+    #[test]
+    fn wp0340_membership_covering_migration65_preserves_schema64_rows_and_is_idempotent() {
+        let conn=Connection::open_in_memory().unwrap();
+        for step in MIGRATION_STEPS.iter().filter(|step|step.version<=64) {
+            let tx=conn.unchecked_transaction().unwrap();(step.apply)(&tx).unwrap();tx.pragma_update(None,"user_version",step.version).unwrap();upsert_schema_version_meta(&tx,step.version).unwrap();tx.commit().unwrap();
+        }
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('kept',1,'local','original','Original','historical.mp4')",[]).unwrap();
+        conn.execute("INSERT INTO meta(key,value) VALUES('owned-option','original')",[]).unwrap();
+        for (service,id,sid) in [("youtube","same","s"),("instagram","same","s"),("youtube","other","other")] {
+            conn.execute("INSERT INTO media_source_identity(service,media_id,canonical_url,created_at_ms,updated_at_ms) VALUES(?1,?2,'original',1,1)",params![service,id]).unwrap();
+            conn.execute("INSERT INTO media_source_membership(service,media_id,source_subscription_id,source_kind,source_url_snapshot,source_title_snapshot,evidence_kind,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,'videos_page','original-url','Original title','runtime',1,1)",params![service,id,sid]).unwrap();
+        }
+        let before=wp0335_protected_rows(&conn);migrate(&conn).unwrap();assert_eq!(schema_user_version(&conn).unwrap(),CURRENT_SCHEMA_VERSION);{let mut after=wp0335_protected_rows(&conn);assert!(after.remove("image_subscription").unwrap().is_empty());assert_eq!(before,after);}
+        let columns=conn.prepare("PRAGMA index_info(idx_media_source_membership_subscription_service_media)").unwrap().query_map([],|row|row.get::<_,String>(2)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();assert_eq!(columns,vec!["source_subscription_id","service","media_id"]);
+        let sql="SELECT media_id FROM media_source_membership WHERE source_subscription_id = ?1 AND service = 'youtube'";
+        let ids=conn.prepare(sql).unwrap().query_map(["s"],|row|row.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();assert_eq!(ids,vec!["same"]);
+        let plan=conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap().query_map(["s"],|row|row.get::<_,String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();assert!(plan.iter().any(|line|line.contains("COVERING INDEX idx_media_source_membership_subscription_service_media")&&line.contains("source_subscription_id=? AND service=?")),"{plan:?}");
+        migrate(&conn).unwrap();{let mut after=wp0335_protected_rows(&conn);assert!(after.remove("image_subscription").unwrap().is_empty());assert_eq!(before,after);}assert_eq!(conn.query_row("SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='idx_media_source_membership_subscription_service_media'",[],|row|row.get::<_,i64>(0)).unwrap(),1);
+    }
+
+    #[test]
+    fn wp0340_membership_covering_index_tracks_insert_update_delete() {
+        let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
+        for (service,id) in [("youtube","A"),("instagram","A"),("youtube","B")] {
+            conn.execute("INSERT INTO media_source_identity(service,media_id,canonical_url,created_at_ms,updated_at_ms) VALUES(?1,?2,'original',1,1)",params![service,id]).unwrap();
+            conn.execute("INSERT INTO media_source_membership(service,media_id,source_subscription_id,source_kind,source_url_snapshot,source_title_snapshot,evidence_kind,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,'videos_page','url','title','runtime',1,1)",params![service,id,if id=="B"{"other"}else{"s"}]).unwrap();
+        }
+        let ids=|sid:&str|{let mut rows=conn.prepare("SELECT media_id FROM media_source_membership WHERE source_subscription_id=?1 AND service='youtube'").unwrap().query_map([sid],|row|row.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();rows.sort();rows};
+        assert_eq!(ids("s"),vec!["A"]);assert!(ids("absent").is_empty());
+        conn.execute("UPDATE media_source_membership SET source_subscription_id='s' WHERE service='youtube' AND media_id='B'",[]).unwrap();assert_eq!(ids("s"),vec!["A","B"]);
+        conn.execute("UPDATE media_source_membership SET source_subscription_id='moved' WHERE service='youtube' AND media_id='A'",[]).unwrap();assert_eq!(ids("s"),vec!["B"]);
+        conn.execute("DELETE FROM media_source_membership WHERE service='youtube' AND media_id='B'",[]).unwrap();assert!(ids("s").is_empty());assert_eq!(conn.query_row("SELECT count(*) FROM media_source_membership WHERE service='instagram' AND media_id='A' AND source_subscription_id='s'",[],|row|row.get::<_,i64>(0)).unwrap(),1);
+    }
+    #[test]
+    fn wp0340_candidate_generation_migration_preserves_rows_and_tracks_rowid_aliases() {
+        let conn=Connection::open_in_memory().unwrap();
+        for step in MIGRATION_STEPS.iter().filter(|step|step.version<=63) {
+            let tx=conn.unchecked_transaction().unwrap();(step.apply)(&tx).unwrap();tx.pragma_update(None,"user_version",step.version).unwrap();upsert_schema_version_meta(&tx,step.version).unwrap();tx.commit().unwrap();
+        }
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('kept',1,'url_direct','https://youtu.be/Gen00000001','Original','original.mkv')",[]).unwrap();
+        let before=wp0335_protected_rows(&conn);migrate(&conn).unwrap();assert_eq!(schema_user_version(&conn).unwrap(),CURRENT_SCHEMA_VERSION);
+        let mut after=wp0335_protected_rows(&conn);
+        let projection=rusqlite::types::Value::Text("library_source_candidates".into());
+        let derived=after.get_mut("derived_projection_state").unwrap();
+        let added=derived.iter().filter(|row|row.first()==Some(&projection)).cloned().collect::<Vec<_>>();
+        assert_eq!(added,vec![vec![projection.clone(),rusqlite::types::Value::Integer(0),rusqlite::types::Value::Integer(0)]]);
+        derived.retain(|row|row.first()!=Some(&projection));
+        assert_eq!(before,after,"Only the exact schema64 derived counter row may be added");
+        assert_eq!(library_source_candidate_version(&conn).unwrap().0,0);
+        conn.execute("UPDATE library_item SET title='New title',media_path='new.mkv',file_status='operator_deleted' WHERE id='kept'",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,0);
+        for (i,sql) in ["UPDATE library_item SET id='renamed' WHERE id='kept'","UPDATE library_item SET source_uri='https://youtu.be/Gen00000002' WHERE id='renamed'","UPDATE library_item SET created_at_ms=2 WHERE id='renamed'","UPDATE library_item SET rowid=100 WHERE id='renamed'","UPDATE library_item SET _rowid_=101 WHERE id='renamed'","UPDATE library_item SET oid=102 WHERE id='renamed'"].iter().enumerate() {
+            conn.execute(sql,[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,i as i64+1);
+        }
+        conn.execute("DELETE FROM library_item WHERE id='renamed'",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,7);
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('new',1,'local','new','New','new.mkv')",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,8);
+        migrate(&conn).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,8);
+    }
+
+    #[test]
+    fn wp0340_candidate_generation_rollback_and_invalid_counter_refuse_mutation() {
+        let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
+        let sql="INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('owned',1,'local','owned','Original','owned.mkv')";
+        {let tx=conn.unchecked_transaction().unwrap();tx.execute(sql,[]).unwrap();assert_eq!(library_source_candidate_version(&tx).unwrap().0,1);}
+        assert_eq!(library_source_candidate_version(&conn).unwrap().0,0);assert_eq!(conn.query_row("SELECT count(*) FROM library_item",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        for invalid in ["updated_at_ms=-1","updated_at_ms=1.5","updated_at_ms='corrupt'","updated_at_ms=9223372036854775807","dirty=1"] {
+            conn.execute("UPDATE derived_projection_state SET dirty=0,updated_at_ms=0 WHERE projection='library_source_candidates'",[]).unwrap();
+            conn.execute(&format!("UPDATE derived_projection_state SET {invalid} WHERE projection='library_source_candidates'"),[]).unwrap();
+            assert!(library_source_candidate_version(&conn).is_err());assert!(conn.execute(sql,[]).is_err());assert_eq!(conn.query_row("SELECT count(*) FROM library_item",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+        conn.execute("DELETE FROM derived_projection_state WHERE projection='library_source_candidates'",[]).unwrap();assert!(library_source_candidate_version(&conn).is_err());assert!(conn.execute(sql,[]).is_err());
+    }
+
+    #[test]
+    fn wp0340_candidate_generation_external_unique_replace_refuses_snapshot() {
+        let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
+        conn.execute_batch("PRAGMA recursive_triggers=OFF; CREATE UNIQUE INDEX owned_external_title ON library_item(title);").unwrap();
+        assert!(library_source_candidate_version(&conn).is_err());
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('winner',1,'local','winner','Winner','winner.mkv'),('survivor',2,'local','survivor','Survivor','survivor.mkv')",[]).unwrap();
+        let before:i64=conn.query_row("SELECT updated_at_ms FROM derived_projection_state WHERE projection='library_source_candidates'",[],|r|r.get(0)).unwrap();
+        conn.execute("UPDATE OR REPLACE library_item SET title='Winner' WHERE id='survivor'",[]).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM library_item WHERE id='winner'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT updated_at_ms FROM derived_projection_state WHERE projection='library_source_candidates'",[],|r|r.get::<_,i64>(0)).unwrap(),before);
+        assert!(library_source_candidate_version(&conn).is_err());
+        conn.execute_batch("DROP INDEX owned_external_title").unwrap();assert!(library_source_candidate_version(&conn).is_ok());
+    }
+
+    #[test]
+    fn wp0340_candidate_generation_binary_changes_under_foreign_collation() {
+        let conn=Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE library_item(id TEXT PRIMARY KEY COLLATE NOCASE,source_uri TEXT COLLATE NOCASE,created_at_ms INTEGER); CREATE TABLE derived_projection_state(projection TEXT PRIMARY KEY,dirty INTEGER,updated_at_ms INTEGER); INSERT INTO derived_projection_state VALUES('library_source_candidates',0,0);").unwrap();
+        for (_,sql) in LIBRARY_CANDIDATE_TRIGGERS {conn.execute_batch(sql).unwrap();}
+        conn.execute("INSERT INTO library_item VALUES('ABC','https://youtu.be/ABC',1)",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,1);
+        conn.execute("UPDATE library_item SET id='abc' WHERE id='ABC'",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,2);
+        conn.execute("UPDATE library_item SET source_uri='https://youtu.be/abc' WHERE id='abc'",[]).unwrap();assert_eq!(library_source_candidate_version(&conn).unwrap().0,3);
+    }
+
+    #[test]
+    fn wp0340_candidate_generation_missing_or_replaced_trigger_refuses_snapshot() {
+        let conn=Connection::open_in_memory().unwrap();migrate(&conn).unwrap();
+        conn.execute_batch("DROP TRIGGER trg_library_source_candidates_insert").unwrap();assert!(library_source_candidate_version(&conn).is_err());
+        conn.execute_batch("CREATE TRIGGER trg_library_source_candidates_insert AFTER INSERT ON library_item BEGIN SELECT 1; END").unwrap();assert!(library_source_candidate_version(&conn).is_err());
+    }
+
+    #[test]
+    fn wp0338_library_covering_migration_preserves_rows_and_covers_queries() {
+        let conn = Connection::open_in_memory().unwrap();
+        for step in MIGRATION_STEPS.iter().filter(|step| step.version <= 62) {
+            let tx = conn.unchecked_transaction().unwrap();
+            (step.apply)(&tx).unwrap();
+            tx.pragma_update(None, "user_version", step.version).unwrap();
+            upsert_schema_version_meta(&tx, step.version).unwrap();
+            tx.commit().unwrap();
+        }
+        for n in 0..12 {
+            conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path)
+                VALUES(?1,?2,'url_direct','https://youtube.com/watch?v=fixture','retained',?3)",
+                params![format!("item-{n}"),n,format!("fixture-{n}.mkv")]).unwrap();
+            if n % 3 == 0 {
+                conn.execute("INSERT INTO library_download_lineage(item_id,source_job_id,service,origin_kind,work_track,item_created_at_ms,recorded_at_ms)
+                    VALUES(?1,'retained-job','youtube','single','youtube_single',0,0)",
+                    [format!("item-{n}")]).unwrap();
+            }
+        }
+        conn.execute("INSERT INTO meta(key,value) VALUES('operator-preference','retained')", []).unwrap();
+        let before = wp0335_protected_rows(&conn);
+        let count_sql = "SELECT COUNT(*) FROM library_item WHERE youtube_video_candidate=1
+            AND NOT EXISTS(SELECT 1 FROM library_download_lineage WHERE item_id=library_item.id)";
+        let before_count: i64 = conn.query_row(count_sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(before_count, 8);
+        migrate(&conn).unwrap();
+        assert_eq!(schema_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(before, wp0335_protected_rows(&conn));
+        migrate(&conn).unwrap();
+        assert_eq!(before, wp0335_protected_rows(&conn));
+        assert_eq!(conn.query_row(count_sql, [], |r|r.get::<_,i64>(0)).unwrap(), before_count);
+        for (name, expected) in [
+            ("idx_library_item_youtube_candidate_id", vec!["youtube_video_candidate","id"]),
+            ("idx_library_item_lifecycle_page", vec!["id","file_status","created_at_ms"]),
+        ] {
+            let columns = conn.prepare(&format!("PRAGMA index_info({name})")).unwrap()
+                .query_map([], |r| r.get::<_,String>(2)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            assert_eq!(columns, expected);
+            assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name=?1",[name],|r|r.get::<_,i64>(0)).unwrap(),1);
+        }
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {count_sql}")).unwrap();
+        let plan = stmt.query_map([], |r|r.get::<_,String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert!(plan.iter().any(|p| p.contains("COVERING INDEX idx_library_item_youtube_candidate_id")), "{plan:?}");
+        let page_plan = conn.prepare("EXPLAIN QUERY PLAN SELECT id,file_status,created_at_ms
+            FROM library_item INDEXED BY idx_library_item_lifecycle_page WHERE id='item-1'").unwrap()
+            .query_map([], |r|r.get::<_,String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert!(page_plan.iter().any(|p|p.contains("COVERING INDEX idx_library_item_lifecycle_page")), "{page_plan:?}");
+    }
+
     fn wp0335_schema61(conn: &Connection) {
         for step in MIGRATION_STEPS.iter().filter(|step| step.version <= 61) {
             let tx = conn.unchecked_transaction().unwrap();
@@ -3525,7 +3874,7 @@ mod tests {
         conn.execute("INSERT INTO meta(key,value) VALUES('operator-preference','retained')", []).unwrap();
         let before = wp0335_protected_rows(&conn);
         migrate(&conn).unwrap();
-        assert_eq!(schema_user_version(&conn).unwrap(), 62);
+        assert_eq!(schema_user_version(&conn).unwrap(), CURRENT_SCHEMA_VERSION);
         assert_eq!(before, wp0335_protected_rows(&conn));
         migrate(&conn).unwrap();
         assert_eq!(before, wp0335_protected_rows(&conn));
@@ -3596,6 +3945,24 @@ mod tests {
     use super::*;
     use crate::paths::AppPaths;
     use rusqlite::{params, OptionalExtension};
+
+    #[test]
+    fn runtime_write_does_not_bootstrap_unrelated_app_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().join("database_only"));
+        let setup = open_write_raw(&paths.db_dir().join("app.sqlite")).unwrap();
+        migrate(&setup).unwrap();
+        drop(setup);
+        // An unrelated cache path must not prevent an already-ready DB write.
+        std::fs::write(paths.cache_dir(), b"unrelated cache blocker").unwrap();
+        let connection = write_context(&paths).expect("database access is independent of cache setup");
+        connection.execute("INSERT INTO meta(key,value) VALUES('runtime_fs_independent','yes')", [])
+            .unwrap();
+        drop(connection);
+        let independent = open_readonly_raw(&paths.db_dir().join("app.sqlite")).unwrap();
+        assert_eq!(independent.query_row("SELECT value FROM meta WHERE key='runtime_fs_independent'", [], |r|r.get::<_,String>(0)).unwrap(), "yes");
+        assert!(paths.cache_dir().is_file());
+    }
 
     fn rust_source_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         fn visit(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

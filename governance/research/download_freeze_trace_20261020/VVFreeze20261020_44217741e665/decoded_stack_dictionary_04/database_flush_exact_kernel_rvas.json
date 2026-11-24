@@ -1,0 +1,520 @@
+[
+  {
+    "reference": {
+      "kind": "reference",
+      "callback_ordinal": 779706,
+      "event_name": "StackWalk/StackKeyKernel",
+      "opcode": 37,
+      "header_qpc": "28877289617714",
+      "trigger_qpc": "28877289617617",
+      "trigger_relative_ms": 80317.9124,
+      "pid": 431688,
+      "tid": 14164,
+      "raw_pid": 431688,
+      "raw_tid": 14164,
+      "header_agrees": true,
+      "stack_key": "0xffff8087ecb5d180",
+      "mode": "kernel",
+      "observed_epoch": 13
+    },
+    "definition": {
+      "kind": "definition",
+      "callback_ordinal": 784283,
+      "event_name": "StackWalk/KeyDelete",
+      "opcode": 35,
+      "header_qpc": "28877290142410",
+      "pid": -1,
+      "tid": -1,
+      "stack_key": "0xffff8087ecb5d180",
+      "mode": "kernel",
+      "pointer_size": 8,
+      "frame_count": 29
+    },
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2862339
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2865044
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2871652
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4322141
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4320918
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7039814
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7038166
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2933816
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2193925
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2197238
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057501ff62",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2228066
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057501ec29",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2223145
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050cf55f57",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "base": "18446735299308748800",
+            "rva": 24407
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d140a80",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "base": "18446735299308748800",
+            "rva": 2034304
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8050d13fe8a",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+            "base": "18446735299308748800",
+            "rva": 2031242
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b3221",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2830881
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805752ac6b7",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4900535
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2284",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2826884
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6b45d",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "base": "18446735299203956736",
+            "rva": 46173
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506b6c758",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+            "base": "18446735299203956736",
+            "rva": 51032
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b3221",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2830881
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805752ac6b7",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4900535
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750b2284",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2826884
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057566c4e8",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 8832232
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057566d0f8",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 8835320
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750ba268",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2859624
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575672871",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 8857713
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575670ff9",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 8851449
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7085400
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "reference": {
+      "kind": "reference",
+      "callback_ordinal": 979389,
+      "event_name": "StackWalk/StackKeyKernel",
+      "opcode": 37,
+      "header_qpc": "28877314586638",
+      "trigger_qpc": "28877314586553",
+      "trigger_relative_ms": 82814.806,
+      "pid": 431688,
+      "tid": 14164,
+      "raw_pid": 431688,
+      "raw_tid": 14164,
+      "header_agrees": true,
+      "stack_key": "0xffff808838a21e00",
+      "mode": "kernel",
+      "observed_epoch": 17
+    },
+    "definition": {
+      "kind": "definition",
+      "callback_ordinal": 1060833,
+      "event_name": "StackWalk/KeyDelete",
+      "opcode": 35,
+      "header_qpc": "28877320455406",
+      "pid": -1,
+      "tid": -1,
+      "stack_key": "0xffff808838a21e00",
+      "mode": "kernel",
+      "pointer_size": 8,
+      "frame_count": 16
+    },
+    "frames": [
+      {
+        "address": "0xfffff805750bad03",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2862339
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bb794",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2865044
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750bd164",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2871652
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521f35d",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4322141
+          }
+        ]
+      },
+      {
+        "address": "0xfffff8057521ee96",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 4320918
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b6b46",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7039814
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754b64d6",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7038166
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750cc438",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2933816
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80575017a05",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2193925
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750186f6",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2197238
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805750169b1",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 2189745
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805756717d5",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 8853461
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80503dc3520",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\win32kfull.sys",
+            "base": "18446735299155853312",
+            "rva": 275744
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80503dc2ee4",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\win32kfull.sys",
+            "base": "18446735299155853312",
+            "rva": 274148
+          }
+        ]
+      },
+      {
+        "address": "0xfffff80506d110fd",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\System32\\win32k.sys",
+            "base": "18446735299205726208",
+            "rva": 4349
+          }
+        ]
+      },
+      {
+        "address": "0xfffff805754c1d58",
+        "modules": [
+          {
+            "path": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+            "base": "18446735301052203008",
+            "rva": 7085400
+          }
+        ]
+      }
+    ]
+  }
+]

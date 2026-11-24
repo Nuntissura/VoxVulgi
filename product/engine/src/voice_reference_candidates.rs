@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CANDIDATE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const CANDIDATE_SCHEMA_VERSION: u32 = 1;
 const TARGET_DURATION_MS: i64 = 8_000;
 const MIN_CLIP_DURATION_MS: i64 = 900;
 const MAX_CLIP_DURATION_MS: i64 = 6_500;
@@ -116,16 +116,14 @@ pub fn generate_reference_candidates(
         });
     }
 
+    let source = VoiceReferenceSource { item_id, track_id: &track.id, media_path: &media_path, segments: &doc.segments };
     let mut bundles = Vec::new();
     for speaker_key in target_speakers {
-        let bundle = generate_bundle_for_speaker(
-            paths,
-            item_id,
-            &track.id,
-            &media_path,
-            &doc.segments,
-            &speaker_key,
-        )?;
+        let speaker_root = candidate_speaker_root(paths, item_id, &speaker_key);
+        let bundle = generate_bundle_for_speaker(paths, &source, &speaker_key, &speaker_root, None)?
+            .ok_or_else(|| EngineError::InstallFailed(format!(
+                "no usable subtitle segments found for speaker {speaker_key}"
+            )))?;
         bundles.push(bundle);
     }
     bundles.sort_by(|a, b| a.speaker_key.cmp(&b.speaker_key));
@@ -284,26 +282,39 @@ struct StoredVoiceReferenceCandidateBundle {
     bundle: VoiceReferenceCandidateBundle,
 }
 
+pub(crate) struct VoiceReferenceSource<'a> {
+    pub item_id: &'a str,
+    pub track_id: &'a str,
+    pub media_path: &'a Path,
+    pub segments: &'a [SubtitleSegment],
+}
+
+pub(crate) fn generate_isolated_reference_bundle(
+    paths: &AppPaths,
+    source: &VoiceReferenceSource<'_>,
+    speaker_key: &str,
+    attempt_dir: &Path,
+    canceled: &dyn Fn() -> bool,
+) -> Result<Option<VoiceReferenceCandidateBundle>> {
+    let speaker_root = attempt_dir.join(candidate_speaker_directory_name(speaker_key));
+    generate_bundle_for_speaker(paths, source, speaker_key, &speaker_root, Some(canceled))
+}
+
 fn generate_bundle_for_speaker(
     paths: &AppPaths,
-    item_id: &str,
-    track_id: &str,
-    media_path: &Path,
-    segments: &[SubtitleSegment],
+    source: &VoiceReferenceSource<'_>,
     speaker_key: &str,
-) -> Result<VoiceReferenceCandidateBundle> {
-    let selected_segments = choose_segments_for_speaker(segments, speaker_key);
+    speaker_root: &Path,
+    canceled: Option<&dyn Fn() -> bool>,
+) -> Result<Option<VoiceReferenceCandidateBundle>> {
+    let selected_segments = choose_segments_for_speaker(source.segments, speaker_key);
     if selected_segments.is_empty() {
-        return Err(EngineError::InstallFailed(format!(
-            "no usable subtitle segments found for speaker {speaker_key}"
-        )));
+        return Ok(None);
     }
 
-    let speaker_root = candidate_speaker_root(paths, item_id, speaker_key);
     let clips_dir = speaker_root.join("clips");
     std::fs::create_dir_all(&clips_dir)?;
     let temp_dir = speaker_root.join(format!("tmp_{}", now_ms()));
-    std::fs::create_dir_all(&temp_dir)?;
 
     let mut clips: Vec<VoiceReferenceCandidateClip> = Vec::new();
     let mut clip_paths: Vec<PathBuf> = Vec::new();
@@ -314,13 +325,14 @@ fn generate_bundle_for_speaker(
             segment.start_ms.max(0),
             segment.end_ms.max(0)
         ));
-        ffmpeg::extract_audio_clip_wav_16k_mono(
-            paths,
-            media_path,
-            &clip_path,
-            segment.start_ms,
-            segment.end_ms,
-        )?;
+        match canceled {
+            Some(canceled) => ffmpeg::extract_isolated_audio_clip(
+                paths, source.media_path, &clip_path, segment.start_ms, segment.end_ms, canceled,
+            )?,
+            None => ffmpeg::extract_audio_clip_wav_16k_mono(
+                paths, source.media_path, &clip_path, segment.start_ms, segment.end_ms,
+            )?,
+        }
         clip_paths.push(clip_path.clone());
         clips.push(VoiceReferenceCandidateClip {
             segment_index: segment.index,
@@ -334,9 +346,18 @@ fn generate_bundle_for_speaker(
     }
 
     let candidate_path = speaker_root.join("candidate_bundle_v1.wav");
-    ffmpeg::concat_wav_files_16k_mono(paths, &clip_paths, &candidate_path)?;
-    let candidate_stats =
-        jobs::analyze_audio_for_qc(paths, &candidate_path, &temp_dir, "candidate")?;
+    let candidate_stats = match canceled {
+        Some(canceled) => {
+            ffmpeg::concat_isolated_audio_clips(paths, &clip_paths, &candidate_path, canceled)?;
+            jobs::analyze_wav_stats(&candidate_path)?
+        }
+        None => {
+            ffmpeg::concat_wav_files_16k_mono(paths, &clip_paths, &candidate_path)?;
+            let stats = jobs::analyze_audio_for_qc(paths, &candidate_path, &temp_dir, "candidate")?;
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            stats
+        }
+    };
     let warnings = jobs::voice_qc_messages(&candidate_stats, true, None, Some(speaker_key))
         .into_iter()
         .map(|(_, _, message, _)| message)
@@ -371,18 +392,17 @@ fn generate_bundle_for_speaker(
     };
     let stored = StoredVoiceReferenceCandidateBundle {
         generated_at_ms: now_ms(),
-        item_id: item_id.to_string(),
-        track_id: track_id.to_string(),
+        item_id: source.item_id.to_string(),
+        track_id: source.track_id.to_string(),
         speaker_key: speaker_key.to_string(),
-        source_media_path: media_path.to_string_lossy().to_string(),
+        source_media_path: source.media_path.to_string_lossy().to_string(),
         bundle: bundle.clone(),
     };
     std::fs::write(
         speaker_root.join("candidate_bundle_v1.json"),
         format!("{}\n", serde_json::to_string_pretty(&stored)?),
     )?;
-    let _ = std::fs::remove_dir_all(&temp_dir);
-    Ok(bundle)
+    Ok(Some(bundle))
 }
 
 fn select_track_with_speakers(
@@ -498,9 +518,13 @@ fn candidates_root(paths: &AppPaths, item_id: &str) -> PathBuf {
 }
 
 fn candidate_speaker_root(paths: &AppPaths, item_id: &str, speaker_key: &str) -> PathBuf {
+    candidates_root(paths, item_id).join(candidate_speaker_directory_name(speaker_key))
+}
+
+pub(crate) fn candidate_speaker_directory_name(speaker_key: &str) -> String {
     let slug = sanitize_segment(speaker_key);
     let hash = stable_key_hash(speaker_key);
-    candidates_root(paths, item_id).join(format!("{slug}__{hash}"))
+    format!("{slug}__{hash}")
 }
 
 fn sanitize_segment(raw: &str) -> String {
@@ -548,7 +572,7 @@ fn trim_text_preview(raw: &str) -> String {
     }
 }
 
-fn unique_paths<I>(values: I) -> Vec<String>
+pub(crate) fn unique_paths<I>(values: I) -> Vec<String>
 where
     I: IntoIterator<Item = String>,
 {
@@ -563,7 +587,7 @@ where
     out
 }
 
-fn normalize_apply_mode(raw: &str) -> Result<&str> {
+pub(crate) fn normalize_apply_mode(raw: &str) -> Result<&str> {
     let mode = raw.trim().to_ascii_lowercase();
     match mode.as_str() {
         "replace" => Ok("replace"),

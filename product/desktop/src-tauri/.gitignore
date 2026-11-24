@@ -13,3 +13,6 @@
 /offline/tools/
 /offline/models/
 /offline/cache/
+
+# Staged SurrealDB server for the SurrealDB desktop build (governance/scripts/stage_surrealdb_runtime.ps1)
+/runtime/

@@ -22,7 +22,7 @@ fn cancel_queued(state: &AtomicU8) -> bool {
     state.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_ok()
 }
 fn target_size(width: u64, height: u64, mode: i32, scale: f64, zoom: f64) -> Result<(i32, i32), String> {
-    if !(640..=2560).contains(&width) || !(480..=1920).contains(&height)
+    if !(480..=2560).contains(&width) || !(480..=1920).contains(&height)
         || !scale.is_finite() || scale <= 0.0 || !zoom.is_finite() || zoom <= 0.0
         || !matches!(mode, 0 | 1)
     { return Err("Unsupported dimensions or unknown controller scale/zoom/bounds mode".into()); }
@@ -154,6 +154,7 @@ mod tests {
         assert!(!eligible(true,false,false,true));assert!(!eligible(false,false,true,false));assert!(!eligible(false,true,false,true));
     }
     #[test] fn wp0330_viewport_bounds_reject_unknown_scaling_and_pixel_overflow() {
+        assert_eq!(target_size(480,700,0,1.0,1.0).unwrap(),(480,700));
         assert_eq!(target_size(1600,1200,0,2.0,2.0).unwrap(),(1600,1200));
         assert!(target_size(2560,1920,1,2.0,1.0).is_err());
         assert!(target_size(400,300,0,1.0,1.0).is_err());assert!(target_size(800,600,2,1.0,1.0).is_err());

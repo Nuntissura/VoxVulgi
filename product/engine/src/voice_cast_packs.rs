@@ -573,7 +573,7 @@ fn map_reusable_voice_plan_default(
     )
 }
 
-fn unique_role_key(used: &mut HashSet<String>, raw: &str) -> String {
+pub(crate) fn unique_role_key(used: &mut HashSet<String>, raw: &str) -> String {
     let base = sanitize_role_key(raw);
     if used.insert(base.clone()) {
         return base;

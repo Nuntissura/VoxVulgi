@@ -1,0 +1,19 @@
+{
+  "file_id": "WP-0346-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-11",
+  "wp": "WP-0346",
+  "operator_request": "Fix status refresh first, then make Singles batch submission responsive and explain the outcome of each input. Prove the workflow with the operator's exact 468 links without switching tabs.",
+  "spec_anchors": ["PRODUCT_SPEC.md: Video Archiver Singles and Download Activity", "TECHNICAL_DESIGN.md: canonical direct download identity and selected queue admission"],
+  "research": [
+    "Current usePollingLoop schedules its next callback only after successful completion. An isolated test of the actual hook reproduced loss of refresh after one rejection.",
+    "Earlier exact 468-link proof showed 84 to 144 seconds of submission time and a responsive renderer. A live preflight spent 11.8 seconds on storage probes. The existing UI discarded ready preflight rows and reduced publication to a count.",
+    "https://react.dev/reference/react/useEffect",
+    "https://v2.tauri.app/develop/calling-rust/",
+    "https://www.sqlite.org/wal.html"
+  ],
+  "selected": "Keep the normal Singles submission and atomic queue policy. Continue failed polls at the existing cadence with one request at a time. Show real submission stages and a paged per-input report in original order, distinguishing input checks, accepted jobs, and unresolved or interrupted publication. Use existing preflight and exact job receipts. Keep refresh active after the batch settles.",
+  "rejected": ["Replace SQLite", "Split queue mutations into UI-driven chunks that could alter selected-start policy", "Poll the entire library for each status update", "Claim that eligible means queued"],
+  "red_team": ["Rejected or stale reads must not terminate refresh or overwrite new view state", "Duplicates and normalization cannot attach the wrong job", "Concurrent claims, cancellation and partial publication must retain truthful outcomes", "A full 468-row result must remain inspectable without rendering every row at once"],
+  "validation": "Reproduce a failed status read followed by recovery while staying on Singles. Submit all 468 exact URLs in an isolated app profile copied from the operator's data, collect renderer heartbeat and exact input/canonical job reconciliation, and inspect the rendered report and activity without switching tabs."
+}

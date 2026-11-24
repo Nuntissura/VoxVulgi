@@ -1,0 +1,939 @@
+{
+  "file_id": "VV-DIAG-20261020-DISK-POSITIVE",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "source": "decoded_scoped_02 complete bounded derived streams; original ETL not rescanned",
+  "loss": 175584701,
+  "selected_prefix": {
+    "count": 250000,
+    "bounds": [
+      "2026-10-20T18:15:36.1213225Z",
+      "2026-10-20T18:17:04.3779674Z"
+    ]
+  },
+  "disk_prefix": {
+    "count": 500000,
+    "bounds": [
+      "2026-10-20T18:15:36.1208024Z",
+      "2026-10-20T18:15:47.1011468Z"
+    ]
+  },
+  "canonical_db_fileio_counts": {
+    "FileIO/Create": 2252,
+    "FileIO/QueryInfo": 6404,
+    "FileIO/FSControl": 2087,
+    "FileIO/Cleanup": 2076,
+    "FileIO/Close": 2058,
+    "FileIO/Delete": 1
+  },
+  "canonical_db_keys": {
+    "18446631413543782928": {
+      "first_relative_ms": 1558.0307,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite",
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      ]
+    },
+    "18446631409984326224": {
+      "first_relative_ms": 18903.8743,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+      ]
+    },
+    "18446631412715588112": {
+      "first_relative_ms": 21598.5179,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-wal"
+      ]
+    },
+    "18446631407139916304": {
+      "first_relative_ms": 34758.3419,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+      ]
+    },
+    "18446631422777868672": {
+      "first_relative_ms": 47275.8677,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+      ]
+    },
+    "18446631407789935120": {
+      "first_relative_ms": 61751.5856,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+      ]
+    },
+    "18446631405322690944": {
+      "first_relative_ms": 75448.6859,
+      "paths": [
+        "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite-shm"
+      ]
+    }
+  },
+  "disk_stats": {
+    "0/DiskIO/Write": {
+      "count": 421,
+      "bytes": 87748608,
+      "elapsed_max_ms": 365.1486,
+      "filename_missing": 418
+    },
+    "0/DiskIO/Read": {
+      "count": 200,
+      "bytes": 4338176,
+      "elapsed_max_ms": 764.6589,
+      "filename_missing": 194
+    },
+    "1/DiskIO/Write": {
+      "count": 254,
+      "bytes": 5269504,
+      "elapsed_max_ms": 4436.8811,
+      "filename_missing": 247
+    },
+    "1/DiskIO/FlushBuffers": {
+      "count": 29,
+      "bytes": 0,
+      "elapsed_max_ms": null,
+      "filename_missing": 29
+    },
+    "1/DiskIO/Read": {
+      "count": 1031,
+      "bytes": 13384192,
+      "elapsed_max_ms": 4658.4244,
+      "filename_missing": 1022
+    },
+    "0/DiskIO/FlushBuffers": {
+      "count": 14,
+      "bytes": 0,
+      "elapsed_max_ms": null,
+      "filename_missing": 14
+    }
+  },
+  "disk_db_key_matches": [],
+  "limitations": [
+    "Both derived streams truncated; severe original event loss; positive observations only",
+    "Pairing uses most recently observed DB begin for reused IRP and chronological OperationEnd; lost or overwritten begin/end can invalidate a pair and require exact stack/status reconciliation",
+    "Disk FileKey matching requires earlier selected DB mapping and one observed path; this is file association evidence, not lower-layer cause ownership",
+    "DiskServiceTimeMSec/elapsed values depend on available init/history; no causality conclusion from timing alone",
+    "Recorded System disk writes include WPR observer overhead; not attributed wholesale to ordinary workload"
+  ],
+  "rejected_irp_pair_prefilter": {
+    "status": "INVALIDATED_NOT_EVIDENCE",
+    "reason": "Initial prefilter retained DB begin across intervening non-DB IRP reuse; severe event loss prevents accepting these apparent durations. No root-cause or timing claim may use them.",
+    "candidate_count": 12741,
+    "candidates": [
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:55.1004801Z",
+          "relative_ms": 20463.036,
+          "event_qpc": "28876691068853",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Cleanup",
+          "id": 65535,
+          "version": 3,
+          "opcode": 65,
+          "pid": 431688,
+          "tid": 418768,
+          "cpu": 28,
+          "fields": {
+            "IrpPtr": "18446603917348202648",
+            "FileObject": "18446603923501632560",
+            "FileKey": "18446631413543782928",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:17:03.7501350Z",
+          "relative_ms": 89112.6909,
+          "event_qpc": "28877377565402",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 144192,
+          "cpu": 8,
+          "fields": {
+            "IrpPtr": "18446603917348202648",
+            "ExtraInfo": "0",
+            "NtStatus": -1073741533
+          }
+        },
+        "elapsed_ms": 68649.6549
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:48.5277378Z",
+          "relative_ms": 13890.2937,
+          "event_qpc": "28876625341430",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 5,
+          "fields": {
+            "IrpPtr": "18446603919192217992",
+            "FileObject": "18446603923626387664",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:46.7482178Z",
+          "relative_ms": 72110.7737,
+          "event_qpc": "28877207546230",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 503296,
+          "cpu": 1,
+          "fields": {
+            "IrpPtr": "18446603919192217992",
+            "ExtraInfo": "0",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 58220.48
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:46.9599086Z",
+          "relative_ms": 12322.4645,
+          "event_qpc": "28876609663138",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 4,
+          "fields": {
+            "IrpPtr": "18446603920109465848",
+            "FileObject": "18446603918177114832",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:39.6913734Z",
+          "relative_ms": 65053.9293,
+          "event_qpc": "28877136977786",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 4,
+          "fields": {
+            "IrpPtr": "18446603920109465848",
+            "ExtraInfo": "104",
+            "NtStatus": -2147483643
+          }
+        },
+        "elapsed_ms": 52731.4648
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:04.0382593Z",
+          "relative_ms": 29400.8152,
+          "event_qpc": "28876780446645",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 418768,
+          "cpu": 8,
+          "fields": {
+            "IrpPtr": "18446603918803925384",
+            "FileObject": "18446603920352875632",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:54.9827418Z",
+          "relative_ms": 80345.2977,
+          "event_qpc": "28877289891470",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 507372,
+          "cpu": 2,
+          "fields": {
+            "IrpPtr": "18446603918803925384",
+            "ExtraInfo": "4096",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 50944.4825
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:58.5022438Z",
+          "relative_ms": 23864.7997,
+          "event_qpc": "28876725086490",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 507372,
+          "cpu": 23,
+          "fields": {
+            "IrpPtr": "18446603918032586920",
+            "FileObject": "18446603919378577888",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:49.1401937Z",
+          "relative_ms": 74502.7496,
+          "event_qpc": "28877231465989",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 4,
+          "fields": {
+            "IrpPtr": "18446603918032586920",
+            "ExtraInfo": "0",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 50637.94989999999
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:06.8559763Z",
+          "relative_ms": 32218.5322,
+          "event_qpc": "28876808623815",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/FSControl",
+          "id": 65535,
+          "version": 3,
+          "opcode": 75,
+          "pid": 431688,
+          "tid": 496024,
+          "cpu": 8,
+          "fields": {
+            "IrpPtr": "18446603922590970104",
+            "FileObject": "18446603922660064272",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:54.5810393Z",
+          "relative_ms": 79943.5952,
+          "event_qpc": "28877285874445",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 24,
+          "fields": {
+            "IrpPtr": "18446603922590970104",
+            "ExtraInfo": "0",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 47725.062999999995
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:06.6534476Z",
+          "relative_ms": 32016.0035,
+          "event_qpc": "28876806598528",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 23488,
+          "cpu": 31,
+          "fields": {
+            "IrpPtr": "18446603921009056136",
+            "FileObject": "18446603919798929264",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:49.1393763Z",
+          "relative_ms": 74501.9322,
+          "event_qpc": "28877231457815",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 458688,
+          "cpu": 15,
+          "fields": {
+            "IrpPtr": "18446603921009056136",
+            "ExtraInfo": "2",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 42485.9287
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:12.3151434Z",
+          "relative_ms": 37677.6993,
+          "event_qpc": "28876863215486",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 310984,
+          "cpu": 30,
+          "fields": {
+            "IrpPtr": "18446603920190343560",
+            "FileObject": "18446603922056460992",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:51.9582771Z",
+          "relative_ms": 77320.833,
+          "event_qpc": "28877259646823",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 418768,
+          "cpu": 18,
+          "fields": {
+            "IrpPtr": "18446603920190343560",
+            "ExtraInfo": "142",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 39643.1337
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:36.4778110Z",
+          "relative_ms": 1840.3669,
+          "event_qpc": "28876504842162",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 310984,
+          "cpu": 13,
+          "fields": {
+            "IrpPtr": "18446603918758926728",
+            "FileObject": "18446603918103017776",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:12.3145686Z",
+          "relative_ms": 37677.1245,
+          "event_qpc": "28876863209738",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 418768,
+          "cpu": 0,
+          "fields": {
+            "IrpPtr": "18446603918758926728",
+            "ExtraInfo": "1",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 35836.7576
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:07.8621067Z",
+          "relative_ms": 33224.6626,
+          "event_qpc": "28876818685119",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Create",
+          "id": 65535,
+          "version": 3,
+          "opcode": 64,
+          "pid": 431688,
+          "tid": 496024,
+          "cpu": 29,
+          "fields": {
+            "IrpPtr": "18446603918138640728",
+            "FileObject": "18446603918344832192",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:39.0494460Z",
+          "relative_ms": 64412.0019,
+          "event_qpc": "28877130558512",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 454752,
+          "cpu": 23,
+          "fields": {
+            "IrpPtr": "18446603918138640728",
+            "ExtraInfo": "24",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 31187.3393
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:23.2474792Z",
+          "relative_ms": 48610.0351,
+          "event_qpc": "28876972538844",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Create",
+          "id": 65535,
+          "version": 3,
+          "opcode": 64,
+          "pid": 431688,
+          "tid": 418768,
+          "cpu": 21,
+          "fields": {
+            "IrpPtr": "18446603921352677736",
+            "FileObject": "18446603923230078576",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:49.1377815Z",
+          "relative_ms": 74500.3374,
+          "event_qpc": "28877231441867",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 4,
+          "fields": {
+            "IrpPtr": "18446603921352677736",
+            "ExtraInfo": "104",
+            "NtStatus": -2147483643
+          }
+        },
+        "elapsed_ms": 25890.302300000003
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:39.0188342Z",
+          "relative_ms": 64381.3901,
+          "event_qpc": "28877130252394",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 507372,
+          "cpu": 23,
+          "fields": {
+            "IrpPtr": "18446603923436194184",
+            "FileObject": "18446603919378507888",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:17:03.4841615Z",
+          "relative_ms": 88846.7174,
+          "event_qpc": "28877374905667",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 402728,
+          "cpu": 21,
+          "fields": {
+            "IrpPtr": "18446603923436194184",
+            "ExtraInfo": "0",
+            "NtStatus": -1073741533
+          }
+        },
+        "elapsed_ms": 24465.327299999997
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:41.5721896Z",
+          "relative_ms": 66934.7455,
+          "event_qpc": "28877155785948",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/FSControl",
+          "id": 65535,
+          "version": 3,
+          "opcode": 75,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 30,
+          "fields": {
+            "IrpPtr": "18446603921899292872",
+            "FileObject": "18446603922056452192",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:17:01.9945158Z",
+          "relative_ms": 87357.0717,
+          "event_qpc": "28877360009210",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 505044,
+          "cpu": 10,
+          "fields": {
+            "IrpPtr": "18446603921899292872",
+            "ExtraInfo": "0",
+            "NtStatus": -1073741533
+          }
+        },
+        "elapsed_ms": 20422.326199999996
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:42.3154948Z",
+          "relative_ms": 7678.0507,
+          "event_qpc": "28876563219000",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 22,
+          "fields": {
+            "IrpPtr": "18446603918195454264",
+            "FileObject": "18446603923501664160",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:00.4350608Z",
+          "relative_ms": 25797.6167,
+          "event_qpc": "28876744414660",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 454752,
+          "cpu": 21,
+          "fields": {
+            "IrpPtr": "18446603918195454264",
+            "ExtraInfo": "0",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 18119.566
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:50.1287684Z",
+          "relative_ms": 15491.3243,
+          "event_qpc": "28876641351736",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 507372,
+          "cpu": 1,
+          "fields": {
+            "IrpPtr": "18446603921799678344",
+            "FileObject": "18446603917361021664",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:02.4258565Z",
+          "relative_ms": 27788.4124,
+          "event_qpc": "28876764322617",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 514620,
+          "cpu": 4,
+          "fields": {
+            "IrpPtr": "18446603921799678344",
+            "ExtraInfo": "8",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 12297.0881
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:02.6270509Z",
+          "relative_ms": 27989.6068,
+          "event_qpc": "28876766334561",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Create",
+          "id": 65535,
+          "version": 3,
+          "opcode": 64,
+          "pid": 431688,
+          "tid": 310984,
+          "cpu": 0,
+          "fields": {
+            "IrpPtr": "18446603921823390152",
+            "FileObject": "18446603922786755328",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:14.6136017Z",
+          "relative_ms": 39976.1576,
+          "event_qpc": "28876886200069",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 23488,
+          "cpu": 9,
+          "fields": {
+            "IrpPtr": "18446603921823390152",
+            "ExtraInfo": "56",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 11986.550799999997
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:43.8770601Z",
+          "relative_ms": 9239.616,
+          "event_qpc": "28876578834653",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Create",
+          "id": 65535,
+          "version": 3,
+          "opcode": 64,
+          "pid": 431688,
+          "tid": 345912,
+          "cpu": 2,
+          "fields": {
+            "IrpPtr": "18446603917764175624",
+            "FileObject": "18446603921174097280",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:15:54.3718918Z",
+          "relative_ms": 19734.4477,
+          "event_qpc": "28876683782970",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 20540,
+          "cpu": 8,
+          "fields": {
+            "IrpPtr": "18446603917764175624",
+            "ExtraInfo": "0",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 10494.8317
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:16:52.5632229Z",
+          "relative_ms": 77925.7788,
+          "event_qpc": "28877265696281",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 496024,
+          "cpu": 22,
+          "fields": {
+            "IrpPtr": "18446603922198968712",
+            "FileObject": "18446603923501684160",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:17:00.6354837Z",
+          "relative_ms": 85998.0396,
+          "event_qpc": "28877346418889",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 427788,
+          "cpu": 6,
+          "fields": {
+            "IrpPtr": "18446603922198968712",
+            "ExtraInfo": "104",
+            "NtStatus": -2147483643
+          }
+        },
+        "elapsed_ms": 8072.260800000004
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:55.8876166Z",
+          "relative_ms": 21250.1725,
+          "event_qpc": "28876698940218",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/Create",
+          "id": 65535,
+          "version": 3,
+          "opcode": 64,
+          "pid": 431688,
+          "tid": 23488,
+          "cpu": 7,
+          "fields": {
+            "IrpPtr": "18446603917903675640",
+            "FileObject": "18446603923795711680",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:03.4326883Z",
+          "relative_ms": 28795.2442,
+          "event_qpc": "28876774390935",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 496024,
+          "cpu": 15,
+          "fields": {
+            "IrpPtr": "18446603917903675640",
+            "ExtraInfo": "1",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 7545.0717
+      },
+      {
+        "begin": {
+          "at_utc": "2026-10-20T18:15:53.0139851Z",
+          "relative_ms": 18376.541,
+          "event_qpc": "28876670203903",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/QueryInfo",
+          "id": 65535,
+          "version": 3,
+          "opcode": 74,
+          "pid": 431688,
+          "tid": 507372,
+          "cpu": 3,
+          "fields": {
+            "IrpPtr": "18446603922952733576",
+            "FileObject": "18446603918245083232",
+            "FileKey": "18446631413543782928",
+            "ExtraInfo": "0",
+            "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite"
+          }
+        },
+        "end": {
+          "at_utc": "2026-10-20T18:16:00.5299209Z",
+          "relative_ms": 25892.4768,
+          "event_qpc": "28876745363261",
+          "provider": "Windows Kernel",
+          "event_name": "FileIO/OperationEnd",
+          "id": 65535,
+          "version": 3,
+          "opcode": 76,
+          "pid": 431688,
+          "tid": 471732,
+          "cpu": 19,
+          "fields": {
+            "IrpPtr": "18446603922952733576",
+            "ExtraInfo": "16384",
+            "NtStatus": 0
+          }
+        },
+        "elapsed_ms": 7515.935799999999
+      }
+    ]
+  },
+  "accepted_db_irp_pairs": [],
+  "accepted_db_irp_pair_count": 0,
+  "attribution_verdict": "NO_SQLITE_FILE_TO_PHYSICAL_DISK_ASSOCIATION_PROVEN_IN_PREFIX"
+}

@@ -2,7 +2,7 @@ use crate::paths::AppPaths;
 use crate::{db, jobs, library, persistence, root_rebind, video_libraries, EngineError, Result};
 use csv::ReaderBuilder;
 use regex::Regex;
-use rusqlite::{params, OpenFlags};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
@@ -12,8 +12,10 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use url::Url;
 use uuid::Uuid;
 
-const EXPORT_SCHEMA_VERSION: u32 = 2;
-const MIN_SUPPORTED_EXPORT_SCHEMA_VERSION: u32 = 1;
+pub(crate) use crate::fourkvdp_reader::*;
+
+pub(crate) const EXPORT_SCHEMA_VERSION: u32 = 2;
+pub(crate) const MIN_SUPPORTED_EXPORT_SCHEMA_VERSION: u32 = 1;
 const DEFAULT_SUBSCRIPTION_MAP: &str = "subscription";
 pub const YOUTUBE_SUBSCRIPTION_STATUS_NORMAL: &str = "normal";
 pub const YOUTUBE_SUBSCRIPTION_STATUS_UNAVAILABLE: &str = "unavailable";
@@ -23,12 +25,12 @@ pub const YOUTUBE_SUBSCRIPTION_STATUS_ACTOR_ASSISTANT: &str = "assistant";
 // WP-0255: operator does not expect uploads frequently per subscription; default a new
 // subscription to a 12-hour refresh (was 60 min). UI edits this in hours. Storage stays
 // minutes; existing rows keep their stored value. MIN 5 min / MAX 7 days unchanged.
-const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 720;
+pub(crate) const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 720;
 const MIN_REFRESH_INTERVAL_MINUTES: i64 = 5;
 const MAX_REFRESH_INTERVAL_MINUTES: i64 = 10080;
-const FOURKVDP_SUBSCRIPTIONS_JSON_FILENAME: &str = "subscriptions.json";
-const FOURKVDP_SUBSCRIPTION_ENTRIES_CSV_FILENAME: &str = "subscription_entries.csv";
-const YT_DLP_ARCHIVE_FILENAME: &str = "voxvulgi_youtube_archive.txt";
+pub(crate) const FOURKVDP_SUBSCRIPTIONS_JSON_FILENAME: &str = "subscriptions.json";
+pub(crate) const FOURKVDP_SUBSCRIPTION_ENTRIES_CSV_FILENAME: &str = "subscription_entries.csv";
+pub(crate) const YT_DLP_ARCHIVE_FILENAME: &str = "voxvulgi_youtube_archive.txt";
 const YT_DLP_ARCHIVE_MERGE_JOURNAL_FILENAME: &str = "voxvulgi_youtube_archive.merge-journal";
 const YOUTUBE_ARCHIVE_JOURNAL_REPLAY_LIMIT: usize = 128;
 const YOUTUBE_ARCHIVE_CARRIER_CLEANUP_RETRY_LIMIT: usize = 16;
@@ -88,18 +90,18 @@ struct YoutubeArchiveMergeIntentRow {
 }
 const DEFAULT_LEGACY_ANALYSIS_MAX_DEPTH: usize = 4;
 const DEFAULT_LEGACY_ANALYSIS_MAX_FILES: usize = 2500;
-const DEFAULT_LEGACY_IMPORT_MAX_DEPTH: usize = 8;
-const DEFAULT_LEGACY_IMPORT_MAX_FILES: usize = 25000;
-const MAX_LEGACY_ANALYSIS_MAX_DEPTH: usize = 16;
-const MAX_LEGACY_ANALYSIS_MAX_FILES: usize = 100000;
+pub(crate) const DEFAULT_LEGACY_IMPORT_MAX_DEPTH: usize = 8;
+pub(crate) const DEFAULT_LEGACY_IMPORT_MAX_FILES: usize = 25000;
+pub(crate) const MAX_LEGACY_ANALYSIS_MAX_DEPTH: usize = 16;
+pub(crate) const MAX_LEGACY_ANALYSIS_MAX_FILES: usize = 100000;
 const LEGACY_CONTAINER_HINT_SCAN_DIR_LIMIT: usize = 120;
 const LEGACY_SAMPLE_NAME_LIMIT: usize = 24;
 // WP-0259: operator treats 4K Video Downloader-imported and new subscriptions identically and
 // wants no "legacy" wording in the app. Neutral display names for the groups an import creates
 // (identifiers kept internal). Existing "Legacy 4KVDP*" groups are renamed in place by db v19.
-const LEGACY_4KVDP_GROUP_ALL: &str = "Imported";
-const LEGACY_4KVDP_GROUP_SUBSCRIPTIONS: &str = "Imported subscriptions";
-const LEGACY_4KVDP_GROUP_PLAYLISTS: &str = "Imported playlists";
+pub(crate) const LEGACY_4KVDP_GROUP_ALL: &str = "Imported";
+pub(crate) const LEGACY_4KVDP_GROUP_SUBSCRIPTIONS: &str = "Imported subscriptions";
+pub(crate) const LEGACY_4KVDP_GROUP_PLAYLISTS: &str = "Imported playlists";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct YoutubeSubscriptionRow {
@@ -151,6 +153,19 @@ pub struct YoutubeSubscriptionRow {
     pub last_refresh_queued: Option<i64>,
     #[serde(default)]
     pub group_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum YoutubeSubscriptionSubscribeDisposition {
+    Created,
+    AlreadyKnown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YoutubeSubscriptionSubscribeResult {
+    pub subscription: YoutubeSubscriptionRow,
+    pub disposition: YoutubeSubscriptionSubscribeDisposition,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,31 +363,31 @@ pub struct YoutubeImportedIdentityEnrichmentSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct YoutubeSubscriptionsExportFile {
-    schema_version: u32,
-    exported_at_ms: i64,
-    app: String,
-    subscriptions: Vec<YoutubeSubscriptionsExportEntry>,
+pub(crate) struct YoutubeSubscriptionsExportFile {
+    pub(crate) schema_version: u32,
+    pub(crate) exported_at_ms: i64,
+    pub(crate) app: String,
+    pub(crate) subscriptions: Vec<YoutubeSubscriptionsExportEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct YoutubeSubscriptionsExportEntry {
-    title: String,
-    source_url: String,
-    folder_map: Option<String>,
-    output_dir_override: Option<String>,
-    use_browser_cookies: bool,
+pub(crate) struct YoutubeSubscriptionsExportEntry {
+    pub(crate) title: String,
+    pub(crate) source_url: String,
+    pub(crate) folder_map: Option<String>,
+    pub(crate) output_dir_override: Option<String>,
+    pub(crate) use_browser_cookies: bool,
     #[serde(default)]
-    browser_cookie_source: Option<String>,
-    active: bool,
+    pub(crate) browser_cookie_source: Option<String>,
+    pub(crate) active: bool,
     #[serde(default = "default_youtube_subscription_source_status")]
-    source_status: String,
+    pub(crate) source_status: String,
     #[serde(default)]
-    preset_id: Option<String>,
+    pub(crate) preset_id: Option<String>,
     #[serde(default)]
-    group_ids: Vec<String>,
+    pub(crate) group_ids: Vec<String>,
     #[serde(default)]
-    refresh_interval_minutes: Option<i64>,
+    pub(crate) refresh_interval_minutes: Option<i64>,
 }
 
 pub fn list_youtube_subscriptions(paths: &AppPaths) -> Result<Vec<YoutubeSubscriptionRow>> {
@@ -455,12 +470,79 @@ pub fn upsert_youtube_subscription(
 ) -> Result<YoutubeSubscriptionRow> {
     let normalized = normalize_upsert(req)?;
     let conn = db::write_context(paths)?;
-    let now = now_ms();
-    let input_id = normalized.id.clone();
-    let mut updated_existing = false;
-    validate_video_library_id(&conn, normalized.library_id.as_deref())?;
+    let row = upsert_youtube_subscription_conn(&conn, &normalized)?;
+    drop(conn);
+    finish_saved_youtube_subscription(paths, normalized, row)
+}
 
-    if let Some(id) = input_id.as_deref() {
+pub fn subscribe_youtube_subscription(
+    paths: &AppPaths,
+    req: YoutubeSubscriptionUpsert,
+) -> Result<YoutubeSubscriptionRow> {
+    if req.id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+        return upsert_youtube_subscription(paths, req);
+    }
+    Ok(subscribe_youtube_subscription_with_outcome(paths, req)?.subscription)
+}
+
+pub fn find_known_youtube_subscription_source(
+    paths: &AppPaths,
+    source_url: &str,
+) -> Result<Option<YoutubeSubscriptionRow>> {
+    let source_url = normalize_youtube_url(source_url.to_owned())?;
+    let mut conn = db::open_readonly(paths)?;
+    let tx = conn.transaction()?;
+    let mut row = known_youtube_subscription_conn(&tx, &source_url)?;
+    tx.commit()?;
+    drop(conn);
+    if let Some(row) = row.as_mut() {
+        row.auth_session_configured = youtube_subscription_has_auth_session(paths, &row.id);
+    }
+    Ok(row)
+}
+
+pub fn subscribe_youtube_subscription_with_outcome(
+    paths: &AppPaths,
+    req: YoutubeSubscriptionUpsert,
+) -> Result<YoutubeSubscriptionSubscribeResult> {
+    let normalized = normalize_upsert(req)?;
+    if normalized.id.is_some() {
+        return Err(EngineError::InstallFailed(
+            "new subscription cannot specify an existing ID".into(),
+        ));
+    }
+    let mut conn = db::write_context(paths)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(mut subscription) = known_youtube_subscription_conn(&tx, &normalized.source_url)? {
+        tx.commit()?;
+        drop(conn);
+        subscription.auth_session_configured =
+            youtube_subscription_has_auth_session(paths, &subscription.id);
+        return Ok(YoutubeSubscriptionSubscribeResult {
+            subscription,
+            disposition: YoutubeSubscriptionSubscribeDisposition::AlreadyKnown,
+        });
+    }
+    let row = upsert_youtube_subscription_conn(&tx, &normalized)?;
+    tx.commit()?;
+    drop(conn);
+    let subscription = finish_saved_youtube_subscription(paths, normalized, row)?;
+    Ok(YoutubeSubscriptionSubscribeResult {
+        subscription,
+        disposition: YoutubeSubscriptionSubscribeDisposition::Created,
+    })
+}
+
+fn upsert_youtube_subscription_conn(
+    conn: &rusqlite::Connection,
+    normalized: &NormalizedSubscriptionInput,
+) -> Result<YoutubeSubscriptionRow> {
+    let now = now_ms();
+    let input_id = normalized.id.as_deref();
+    let mut updated_existing = false;
+    validate_video_library_id(conn, normalized.library_id.as_deref())?;
+
+    if let Some(id) = input_id {
         let changed = conn.execute(
             r#"
 UPDATE youtube_subscription
@@ -515,7 +597,7 @@ WHERE id = ?12
     }
 
     if !updated_existing {
-        let id = input_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+        let id = input_id.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
         conn.execute(
             r#"
 INSERT INTO youtube_subscription (
@@ -569,12 +651,19 @@ ON CONFLICT(source_url) DO UPDATE SET
         )?;
     }
 
-    let mut row = subscription_by_source_url_conn(&conn, normalized.source_url.as_str())?
+    let row = subscription_by_source_url_conn(conn, normalized.source_url.as_str())?
         .ok_or_else(|| {
             EngineError::InstallFailed("failed to load saved subscription".to_string())
         })?;
-    set_subscription_group_memberships_conn(&conn, &row.id, &normalized.group_ids)?;
-    drop(conn);
+    set_subscription_group_memberships_conn(conn, &row.id, &normalized.group_ids)?;
+    Ok(row)
+}
+
+fn finish_saved_youtube_subscription(
+    paths: &AppPaths,
+    normalized: NormalizedSubscriptionInput,
+    mut row: YoutubeSubscriptionRow,
+) -> Result<YoutubeSubscriptionRow> {
     sync_auth_session_secret(
         paths,
         row.id.as_str(),
@@ -730,7 +819,7 @@ pub fn queue_youtube_subscription(paths: &AppPaths, id: &str) -> Result<Vec<jobs
         .ok_or_else(|| EngineError::InstallFailed(format!("subscription not found: {id}")))?;
     ensure_subscription_is_not_deleted(&sub)?;
     drop(conn);
-    queue_subscription_internal(paths, &sub, Some(Uuid::new_v4().to_string()))
+    queue_subscription_with_intent(paths, &sub, Some(Uuid::new_v4().to_string()), true)
 }
 
 pub fn queue_all_active_youtube_subscriptions(paths: &AppPaths) -> Result<Vec<jobs::JobRow>> {
@@ -845,7 +934,7 @@ fn is_subscription_backoff_ready(sub: &YoutubeSubscriptionRow, now_ms_value: i64
 ///   `record_subscription_refresh_failure_with_error`), or `None` when not backed off.
 /// - `next_check_at_ms` = the later of the two present timestamps; `None` (due now) only when
 ///   both are `None`.
-fn compute_next_check_at_ms(
+pub(crate) fn compute_next_check_at_ms(
     last_queued_at_ms: Option<i64>,
     refresh_interval_minutes: i64,
     next_allowed_refresh_at_ms: Option<i64>,
@@ -1667,7 +1756,7 @@ fn build_legacy_archive_recommendations(
     out
 }
 
-fn normalize_legacy_scan_limit(
+pub(crate) fn normalize_legacy_scan_limit(
     value: Option<usize>,
     default_value: usize,
     hard_max: usize,
@@ -1772,25 +1861,25 @@ pub struct SubscriptionsExportSettings {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct SubscriptionsExportState {
+pub(crate) struct SubscriptionsExportState {
     #[serde(default)]
-    last_export_at_ms: Option<i64>,
+    pub(crate) last_export_at_ms: Option<i64>,
     #[serde(default)]
-    last_export_path: Option<String>,
+    pub(crate) last_export_path: Option<String>,
     #[serde(default)]
-    last_export_count: Option<i64>,
+    pub(crate) last_export_count: Option<i64>,
     #[serde(default)]
-    last_error: Option<String>,
+    pub(crate) last_error: Option<String>,
 }
 
-fn read_subscriptions_export_state(paths: &AppPaths) -> SubscriptionsExportState {
+pub(crate) fn read_subscriptions_export_state(paths: &AppPaths) -> SubscriptionsExportState {
     std::fs::read_to_string(paths.subscriptions_export_state_path())
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
 
-fn write_subscriptions_export_state(
+pub(crate) fn write_subscriptions_export_state(
     paths: &AppPaths,
     state: &SubscriptionsExportState,
 ) -> Result<()> {
@@ -1819,7 +1908,7 @@ fn is_subscriptions_export_filename(name: &str) -> bool {
 /// Deletes every file in `dir` matching [`is_subscriptions_export_filename`] beyond the newest
 /// [`SUBSCRIPTIONS_EXPORT_KEEP`] (filenames sort lexicographically == chronologically because
 /// the timestamp is fixed-width and zero-padded). Any other file in the folder is left alone.
-fn prune_subscriptions_export_dir(dir: &Path) -> Result<()> {
+pub(crate) fn prune_subscriptions_export_dir(dir: &Path) -> Result<()> {
     let mut names: Vec<String> = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -1889,6 +1978,7 @@ pub fn set_subscriptions_export_dir(
 /// [`SUBSCRIPTIONS_EXPORT_KEEP`] files, and records the outcome (time/path/count/error) so
 /// [`get_subscriptions_export_settings`] can show it without rescanning the folder.
 pub fn export_subscriptions_snapshot(paths: &AppPaths) -> Result<SubscriptionsExportReceipt> {
+    db::require_application_sqlite()?;
     let result = (|| -> Result<SubscriptionsExportReceipt> {
         let dir = paths.effective_subscriptions_export_dir()?;
         std::fs::create_dir_all(&dir)?;
@@ -2080,7 +2170,7 @@ ON CONFLICT(source_url) DO UPDATE SET
     })
 }
 
-fn normalize_imported_source_status(value: &str) -> Result<String> {
+pub(crate) fn normalize_imported_source_status(value: &str) -> Result<String> {
     let normalized = value.trim().to_ascii_lowercase();
     match normalized.as_str() {
         YOUTUBE_SUBSCRIPTION_STATUS_NORMAL
@@ -2093,24 +2183,24 @@ fn normalize_imported_source_status(value: &str) -> Result<String> {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct FourkvdSubscription {
-    id: i64,
+pub(crate) struct FourkvdSubscription {
+    pub(crate) id: i64,
     #[serde(default)]
-    dirname: String,
+    pub(crate) dirname: String,
     #[serde(default)]
-    service: String,
+    pub(crate) service: String,
     #[serde(default)]
-    url: String,
+    pub(crate) url: String,
     #[serde(default)]
     handler: String,
     #[serde(default)]
-    state: Option<i64>,
+    pub(crate) state: Option<i64>,
     #[serde(default)]
     metadata: Vec<FourkvdSubscriptionMetadata>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct FourkvdSubscriptionMetadata {
+pub(crate) struct FourkvdSubscriptionMetadata {
     #[serde(default)]
     r#type: i64,
     #[serde(default)]
@@ -2118,25 +2208,25 @@ struct FourkvdSubscriptionMetadata {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct FourkvdSubscriptionEntryRow {
-    downloader_subscription_info_id: i64,
-    reference: String,
-    status: i64,
+pub(crate) struct FourkvdSubscriptionEntryRow {
+    pub(crate) downloader_subscription_info_id: i64,
+    pub(crate) reference: String,
+    pub(crate) status: i64,
 }
 
 #[derive(Debug, Clone)]
-struct Legacy4kvdpStateRow {
-    id: i64,
-    container_type: i64,
-    dirname: String,
-    title: String,
-    service_name: String,
-    source_url: String,
-    active: bool,
+pub(crate) struct Legacy4kvdpStateRow {
+    pub(crate) id: i64,
+    pub(crate) container_type: i64,
+    pub(crate) dirname: String,
+    pub(crate) title: String,
+    pub(crate) service_name: String,
+    pub(crate) source_url: String,
+    pub(crate) active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Legacy4kvdpContainerKind {
+pub(crate) enum Legacy4kvdpContainerKind {
     Subscription,
     Playlist,
 }
@@ -2151,18 +2241,18 @@ impl Legacy4kvdpContainerKind {
 }
 
 #[derive(Debug, Clone)]
-struct LegacyResolvedOutputDir {
-    path: PathBuf,
-    matched_root_dir: bool,
-    retained_legacy_dir: bool,
+pub(crate) struct LegacyResolvedOutputDir {
+    pub(crate) path: PathBuf,
+    pub(crate) matched_root_dir: bool,
+    pub(crate) retained_legacy_dir: bool,
 }
 
 #[derive(Debug, Clone)]
-struct FourkvdDownloadEvidence {
-    record_key: String,
-    filename: String,
-    source_url: String,
-    media_id: String,
+pub(crate) struct FourkvdDownloadEvidence {
+    pub(crate) record_key: String,
+    pub(crate) filename: String,
+    pub(crate) source_url: String,
+    pub(crate) media_id: String,
 }
 
 pub fn import_youtube_subscriptions_4kvdp_dir(
@@ -2767,21 +2857,13 @@ fn detect_legacy_4kvdp_state_db_path() -> Option<PathBuf> {
     candidates.into_iter().map(|(_, path)| path).next()
 }
 
-fn resolve_legacy_4kvdp_state_db_path(explicit: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_legacy_4kvdp_state_db_path(explicit: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = normalize_optional_existing_path(explicit) {
         if path.is_file() {
             return Some(path);
         }
     }
     detect_legacy_4kvdp_state_db_path()
-}
-
-fn open_legacy_4kvdp_state_db(path: &Path) -> Result<rusqlite::Connection> {
-    rusqlite::Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(Into::into)
 }
 
 pub fn enrich_imported_youtube_identity_4kvdp(
@@ -3116,68 +3198,6 @@ ON CONFLICT(item_id) DO NOTHING
     Ok(summary)
 }
 
-fn read_4kvdp_download_evidence(
-    legacy_conn: &rusqlite::Connection,
-) -> Result<Vec<FourkvdDownloadEvidence>> {
-    if !has_4kvdp_download_evidence_schema(legacy_conn)? {
-        return Ok(Vec::new());
-    }
-    let mut stmt = legacy_conn.prepare(
-        r#"
-SELECT d.id, m.id, u.id, COALESCE(d.filename, ''), COALESCE(u.url, '')
-FROM download_item d
-JOIN media_item_description m ON m.download_item_id=d.id
-JOIN url_description u ON u.media_item_description_id=m.id
-WHERE lower(COALESCE(u.service_name, ''))='youtube'
-ORDER BY d.id ASC, m.id ASC, u.id ASC
-"#,
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            let download_id: i64 = row.get(0)?;
-            let description_id: i64 = row.get(1)?;
-            let url_id: i64 = row.get(2)?;
-            let filename: String = row.get(3)?;
-            let source_url: String = row.get(4)?;
-            Ok((
-                format!("{download_id}:{description_id}:{url_id}"),
-                filename,
-                source_url,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|(record_key, filename, source_url)| {
-            if filename.trim().is_empty() {
-                return None;
-            }
-            let media_id = youtube_video_id_from_url(&source_url)?;
-            Some(FourkvdDownloadEvidence {
-                record_key,
-                filename,
-                source_url,
-                media_id,
-            })
-        })
-        .collect())
-}
-
-fn has_4kvdp_download_evidence_schema(legacy_conn: &rusqlite::Connection) -> Result<bool> {
-    for table in ["download_item", "media_item_description", "url_description"] {
-        let exists = legacy_conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-            [table],
-            |row| row.get::<_, i64>(0),
-        )? != 0;
-        if !exists {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 fn ensure_imported_media_identity(
     conn: &rusqlite::Connection,
     media_id: &str,
@@ -3267,7 +3287,7 @@ WHERE service='youtube' AND media_id=?6 AND source_subscription_id=?7
     Ok(inserted)
 }
 
-fn youtube_source_membership_kind(source_url: &str) -> &'static str {
+pub(crate) fn youtube_source_membership_kind(source_url: &str) -> &'static str {
     let lower = source_url.trim().to_ascii_lowercase();
     if lower.contains("/playlist") || lower.contains("list=") {
         "playlist"
@@ -3292,7 +3312,7 @@ fn subscription_refresh_source_priority(source_url: &str) -> u8 {
     }
 }
 
-fn normalize_import_match_path(path: &str) -> String {
+pub(crate) fn normalize_import_match_path(path: &str) -> String {
     let mut value = path.trim().replace('/', "\\");
     if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
         value = format!(r"\\{rest}");
@@ -3391,43 +3411,7 @@ ON CONFLICT(source_path) DO UPDATE SET
     Ok(())
 }
 
-fn read_legacy_4kvdp_state_rows(conn: &rusqlite::Connection) -> Result<Vec<Legacy4kvdpStateRow>> {
-    let mut stmt = conn.prepare(
-        r#"
-SELECT
-  s.id,
-  s.type,
-  COALESCE(s.dirname, ''),
-  COALESCE(MAX(CASE WHEN m.type = 1 THEN m.value END), ''),
-  COALESCE(u.service_name, ''),
-  COALESCE(u.url, ''),
-  COALESCE(st.state, 1)
-FROM downloader_subscription_info s
-LEFT JOIN subscription_url_description u ON u.downloader_subscription_info_id = s.id
-LEFT JOIN subscription_state st ON st.downloader_subscription_info_id = s.id
-LEFT JOIN subscription_metadata m ON m.downloader_subscription_info_id = s.id
-GROUP BY s.id, s.type, s.dirname, u.service_name, u.url, st.state
-ORDER BY s.id ASC
-"#,
-    )?;
-
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(Legacy4kvdpStateRow {
-                id: row.get(0)?,
-                container_type: row.get(1)?,
-                dirname: row.get(2)?,
-                title: row.get(3)?,
-                service_name: row.get(4)?,
-                source_url: row.get(5)?,
-                active: row.get::<_, i64>(6)? != 0,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
-}
-
-fn classify_legacy_4kvdp_kind(container_type: i64, source_url: &str) -> Legacy4kvdpContainerKind {
+pub(crate) fn classify_legacy_4kvdp_kind(container_type: i64, source_url: &str) -> Legacy4kvdpContainerKind {
     if container_type == 3 || is_youtube_playlist_reference(source_url) {
         Legacy4kvdpContainerKind::Playlist
     } else {
@@ -3448,7 +3432,7 @@ fn is_youtube_playlist_reference(source_url: &str) -> bool {
     parsed.query_pairs().any(|(key, _)| key == "list") || parsed.path().starts_with("/playlist")
 }
 
-fn resolve_legacy_output_dir(root_dir: &Path, legacy_dirname: &str) -> LegacyResolvedOutputDir {
+pub(crate) fn resolve_legacy_output_dir(root_dir: &Path, legacy_dirname: &str) -> LegacyResolvedOutputDir {
     let normalized_dir = PathBuf::from(fourkvd_normalize_dirname(legacy_dirname));
     if let Some(base_name) = fourkvd_basename(legacy_dirname) {
         let root_candidate = root_dir.join(base_name);
@@ -4366,11 +4350,19 @@ pub(crate) fn merge_youtube_archive_member(
     subscription_id: &str,
     video_id: &str,
 ) -> Result<()> {
+    merge_youtube_archive_members(paths, subscription_id, &HashSet::from([video_id.to_string()]))
+}
+
+pub(crate) fn merge_youtube_archive_members(
+    paths: &AppPaths,
+    subscription_id: &str,
+    video_ids: &HashSet<String>,
+) -> Result<()> {
     let path = paths.youtube_subscription_archive_state_path(subscription_id);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    merge_archive_file(paths, &path, &HashSet::from([video_id.to_string()]))?;
+    merge_archive_file(paths, &path, video_ids)?;
     Ok(())
 }
 
@@ -4388,7 +4380,7 @@ pub(crate) fn mark_youtube_archive_projection_dirty(paths: &AppPaths) -> Result<
     Ok(())
 }
 
-fn read_archive_file_ids(path: &Path) -> std::io::Result<HashSet<String>> {
+pub(crate) fn read_archive_file_ids(path: &Path) -> std::io::Result<HashSet<String>> {
     let mut out: HashSet<String> = HashSet::new();
     if !path.exists() {
         return Ok(out);
@@ -4418,7 +4410,7 @@ pub fn youtube_subscription_output_dir(
     if let Some(override_dir) = normalize_output_dir(sub.output_dir_override.clone()) {
         let mut p = PathBuf::from(override_dir);
         if !p.is_absolute() {
-            p = std::env::current_dir()?.join(p);
+            p = paths.host_download_dir().join(p);
         }
         return root_rebind::resolve_active_alias_path(paths, &p, false);
     }
@@ -4460,7 +4452,7 @@ pub fn preview_youtube_subscription_output_dir(
     {
         let mut p = PathBuf::from(override_dir);
         if !p.is_absolute() {
-            p = std::env::current_dir()?.join(p);
+            p = paths.host_download_dir().join(p);
         }
         (p, true)
     } else {
@@ -4559,38 +4551,56 @@ pub fn youtube_subscription_videos(
 }
 
 /// Read-only, bounded lookup of the still-`queued` `download_direct_url` jobs that carry this
-/// `subscription_id` in their `params_json`. Pre-filters in SQL with an escaped `LIKE` on the
-/// exact `"subscription_id":"<id>"` needle (the id is a UUID, so no realistic false positives),
-/// then re-parses `params_json` per row to confirm the id and pull the source `url`. The job
-/// `target_title` column supplies the display title.
+/// `subscription_id` in their canonical `params_json`. Materialize subscription-indexed rowids
+/// before fetching/sorting job data; retain the escaped LIKE and final ID/URL validation.
 fn list_pending_subscription_videos(
     paths: &AppPaths,
     subscription_id: &str,
     limit: usize,
 ) -> Result<Vec<PendingVideo>> {
-    let conn = db::open_readonly(paths)?;
+    let rows = {
+        let conn = db::open_readonly(paths)?;
+        pending_subscription_video_rows(&conn, subscription_id, limit)?
+    };
+    Ok(parse_pending_subscription_video_rows(rows, subscription_id))
+}
+
+fn pending_subscription_video_rows(
+    conn: &rusqlite::Connection,
+    subscription_id: &str,
+    limit: usize,
+) -> Result<Vec<(Option<String>, String)>> {
     // The literal `"subscription_id":"..."` contains `_`, a LIKE wildcard, so it must be escaped.
     let needle = format!("\"subscription_id\":\"{subscription_id}\"");
     let pattern = format!("%{}%", escape_like_pipe(&needle));
 
     let mut stmt = conn.prepare(
         r#"
-SELECT target_title, params_json
-FROM job
-WHERE type = 'download_direct_url'
-  AND status = 'queued'
+WITH candidates AS MATERIALIZED (
+  SELECT rowid FROM job
+  WHERE type = 'download_direct_url'
+    AND status = 'queued'
+    AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.subscription_id') END = ?3
   AND params_json LIKE ?1 ESCAPE '|'
-ORDER BY created_at_ms DESC
+)
+SELECT j.target_title, j.params_json
+FROM candidates JOIN job j ON j.rowid = candidates.rowid
+ORDER BY j.created_at_ms DESC
 LIMIT ?2
 "#,
     )?;
     let rows = stmt
-        .query_map(params![pattern, limit as i64], |row| {
+        .query_map(params![pattern, limit as i64, subscription_id], |row| {
             Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
+    Ok(rows)
+}
 
+pub(crate) fn parse_pending_subscription_video_rows(
+    rows: Vec<(Option<String>, String)>,
+    subscription_id: &str,
+) -> Vec<PendingVideo> {
     let mut pending = Vec::with_capacity(rows.len());
     for (target_title, params_json) in rows {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&params_json) else {
@@ -4616,7 +4626,7 @@ LIMIT ?2
             url: url.to_string(),
         });
     }
-    Ok(pending)
+    pending
 }
 
 /// Escape SQLite `LIKE` wildcards (`|`, `%`, `_`) using `|` as the ESCAPE character, matching the
@@ -4980,7 +4990,7 @@ fn youtube_archive_file_generation(paths: &AppPaths) -> Result<Vec<(String, u64,
 // Kept under the established canonical-stat scanner name because desktop contracts distinguish
 // this explicit rebuild-only filesystem path from the routine persisted-rollup reader. The
 // returned member sets are the prepared snapshot from which both counts and rows are published.
-fn compute_youtube_subscriptions_archive_stats(
+pub(crate) fn compute_youtube_subscriptions_archive_stats(
     paths: &AppPaths,
 ) -> Result<HashMap<String, HashSet<String>>> {
     #[cfg(test)]
@@ -5019,6 +5029,7 @@ fn compute_youtube_subscriptions_archive_stats(
 #[derive(Debug, Clone, Serialize)]
 pub struct SubscriptionActivityRow {
     pub subscription_id: String,
+    pub refresh_job_id: Option<String>,
     pub phase: String, // "checking" | "downloading" | "idle"
     pub queued: i64,
     pub running: i64,
@@ -5027,6 +5038,20 @@ pub struct SubscriptionActivityRow {
     pub current_title: Option<String>,
     pub current_progress: Option<f32>,
 }
+
+// Materialize the indexed batch before filtering type/status so the planner cannot scan
+// every direct-download payload to count one refresh's children (WP-0338).
+const REFRESH_ACTIVITY_COUNTS_SQL: &str = "WITH batch AS MATERIALIZED (
+    SELECT type,status FROM job WHERE batch_id=?1
+) SELECT status,COUNT(*) FROM batch WHERE type='download_direct_url' GROUP BY status";
+const REFRESH_ACTIVITY_CURRENT_SQL: &str = "WITH batch AS MATERIALIZED (
+    SELECT type,status,target_title,progress,started_at_ms FROM job WHERE batch_id=?1
+) SELECT target_title,progress FROM batch WHERE type='download_direct_url' AND status='running'
+  ORDER BY started_at_ms DESC LIMIT 1";
+
+#[cfg(test)]
+#[path = "subscription_activity_read_tests.rs"]
+mod activity_read_tests;
 
 pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<SubscriptionActivityRow>> {
     let conn = db::open_readonly(paths)?;
@@ -5044,11 +5069,14 @@ pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<Subscripti
         "SELECT id, params_json FROM job \
          WHERE type = 'youtube_subscription_refresh_v1' AND status = 'running'",
     )?;
-    let refreshers: Vec<(String, String)> = stmt
+    let refresh_jobs: Vec<(String, String)> = stmt
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    drop(conn);
+    let refreshers = refresh_jobs
         .into_iter()
         .filter_map(|(job_id, params)| {
             serde_json::from_str::<serde_json::Value>(&params)
@@ -5060,15 +5088,12 @@ pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<Subscripti
                 })
                 .map(|sub_id| (sub_id, job_id))
         })
-        .collect();
-    drop(stmt);
+        .collect::<Vec<_>>();
 
     let mut out = Vec::new();
     for (sub_id, refresh_job_id) in refreshers {
-        let mut cnt = conn.prepare(
-            "SELECT status, COUNT(*) FROM job \
-             WHERE type = 'download_direct_url' AND batch_id = ?1 GROUP BY status",
-        )?;
+        let conn = db::open_readonly(paths)?;
+        let mut cnt = conn.prepare(REFRESH_ACTIVITY_COUNTS_SQL)?;
         let counts = cnt
             .query_map(params![refresh_job_id], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -5088,11 +5113,7 @@ pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<Subscripti
         }
         let child_total = queued + running + succeeded + failed;
 
-        let mut inflight = conn.prepare(
-            "SELECT target_title, progress FROM job \
-             WHERE type = 'download_direct_url' AND batch_id = ?1 AND status = 'running' \
-             ORDER BY started_at_ms DESC LIMIT 1",
-        )?;
+        let mut inflight = conn.prepare(REFRESH_ACTIVITY_CURRENT_SQL)?;
         let (current_title, current_progress) = inflight
             .query_row(params![refresh_job_id], |row| {
                 Ok((
@@ -5103,6 +5124,7 @@ pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<Subscripti
             .optional()?
             .unwrap_or((None, None));
         drop(inflight);
+        drop(conn);
 
         let phase = if running > 0 || queued > 0 {
             "downloading"
@@ -5114,6 +5136,7 @@ pub fn youtube_subscriptions_activity(paths: &AppPaths) -> Result<Vec<Subscripti
 
         out.push(SubscriptionActivityRow {
             subscription_id: sub_id,
+            refresh_job_id: Some(refresh_job_id),
             phase: phase.to_string(),
             queued,
             running,
@@ -5406,7 +5429,7 @@ pub fn subscription_download_activity(
     Ok(rows)
 }
 
-fn fourkvd_title(raw: &FourkvdSubscription) -> String {
+pub(crate) fn fourkvd_title(raw: &FourkvdSubscription) -> String {
     if let Some(value) = raw
         .metadata
         .iter()
@@ -5426,7 +5449,7 @@ fn fourkvd_title(raw: &FourkvdSubscription) -> String {
     "Imported subscription".to_string()
 }
 
-fn fourkvd_basename(dirname: &str) -> Option<String> {
+pub(crate) fn fourkvd_basename(dirname: &str) -> Option<String> {
     let trimmed = dirname.trim();
     if trimmed.is_empty() {
         return None;
@@ -5440,7 +5463,7 @@ fn fourkvd_basename(dirname: &str) -> Option<String> {
     parts.last().map(|v| v.to_string())
 }
 
-fn fourkvd_normalize_dirname(dirname: &str) -> String {
+pub(crate) fn fourkvd_normalize_dirname(dirname: &str) -> String {
     let trimmed = dirname.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -5497,19 +5520,24 @@ fn queue_subscription_internal(
     sub: &YoutubeSubscriptionRow,
     batch_id: Option<String>,
 ) -> Result<Vec<jobs::JobRow>> {
+    queue_subscription_with_intent(paths,sub,batch_id,false)
+}
+
+fn queue_subscription_with_intent(paths:&AppPaths,sub:&YoutubeSubscriptionRow,batch_id:Option<String>,manual:bool)->Result<Vec<jobs::JobRow>> {
     ensure_subscription_is_not_deleted(sub)?;
     let output_dir = youtube_subscription_output_dir(paths, sub)?
         .to_string_lossy()
         .to_string();
     let auth_cookie =
         jobs::read_auth_cookie_secret_path(&paths.youtube_subscription_cookie_secret_path(&sub.id));
-    let queued = jobs::enqueue_youtube_subscription_refresh_v1(
+    let queued = jobs::enqueue_youtube_subscription_refresh_with_intent(
         paths,
         sub.id.clone(),
         Some(output_dir),
         batch_id,
         auth_cookie,
         sub.preset_id.clone(),
+        manual,
     )?;
 
     let conn = db::write_context(paths)?;
@@ -5718,7 +5746,7 @@ fn resolve_seed_target_subscriptions(
     Ok(matched)
 }
 
-fn infer_youtube_ids_from_dir(scan_dir: &Path) -> HashSet<String> {
+pub(crate) fn infer_youtube_ids_from_dir(scan_dir: &Path) -> HashSet<String> {
     static YT_ID_RE: OnceLock<Regex> = OnceLock::new();
     let regex = YT_ID_RE.get_or_init(|| {
         Regex::new(r"(?i)(?:^|[^A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?:$|[^A-Za-z0-9_-])").unwrap()
@@ -5770,7 +5798,7 @@ fn infer_youtube_ids_from_dir(scan_dir: &Path) -> HashSet<String> {
     ids
 }
 
-fn collect_media_files(scan_dir: &Path, max_depth: usize, max_files: usize) -> Vec<PathBuf> {
+pub(crate) fn collect_media_files(scan_dir: &Path, max_depth: usize, max_files: usize) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(scan_dir.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
@@ -5901,7 +5929,71 @@ WHERE source_url = ?1
     Ok(row)
 }
 
+fn known_youtube_subscription_conn(
+    conn: &rusqlite::Connection,
+    source_url: &str,
+) -> Result<Option<YoutubeSubscriptionRow>> {
+    let mut row = match subscription_by_source_url_conn(conn, source_url)? {
+        Some(row) => row,
+        None => {
+            let Some(identity) = youtube_subscription_source_identity(source_url) else {
+                return Ok(None);
+            };
+            let mut stmt = conn.prepare(
+                "SELECT source_url FROM youtube_subscription ORDER BY source_url",
+            )?;
+            let mut candidates = stmt.query([])?;
+            let mut matching_url = None;
+            while let Some(candidate) = candidates.next()? {
+                let candidate_url: String = candidate.get(0)?;
+                if youtube_subscription_source_identity(&candidate_url).as_ref() == Some(&identity) {
+                    matching_url = Some(candidate_url);
+                    break;
+                }
+            }
+            let Some(matching_url) = matching_url else {
+                return Ok(None);
+            };
+            subscription_by_source_url_conn(conn, &matching_url)?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+        }
+    };
+    row.group_ids = list_group_ids_for_subscription_conn(conn, &row.id)?;
+    (
+        row.last_checked_at_ms,
+        row.upstream_total,
+        row.last_new_found,
+        row.last_refresh_queued,
+        row.last_error_message,
+    ) = conn.query_row(
+        "SELECT last_checked_at_ms, upstream_total, last_new_found, last_refresh_queued, last_error_message
+         FROM youtube_subscription WHERE id = ?1",
+        [&row.id],
+        |value| {
+            Ok((
+                value.get(0)?,
+                value.get(1)?,
+                value.get(2)?,
+                value.get(3)?,
+                value.get(4)?,
+            ))
+        },
+    )?;
+    Ok(Some(row))
+}
+
 fn normalize_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscriptionInput> {
+    normalize_subscription_upsert(req, jobs::normalize_auth_cookie)
+}
+
+pub(crate) fn normalize_copied_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscriptionInput> {
+    normalize_subscription_upsert(req, jobs::normalize_auth_cookie_inline)
+}
+
+fn normalize_subscription_upsert(
+    req: YoutubeSubscriptionUpsert,
+    normalize_session: impl FnOnce(Option<String>) -> Result<Option<String>>,
+) -> Result<NormalizedSubscriptionInput> {
     let title = normalize_title(req.title)?;
     let source_url = normalize_youtube_url(req.source_url)?;
     let folder_map = req
@@ -5946,7 +6038,7 @@ fn normalize_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscrip
         library_id,
         use_browser_cookies: req.use_browser_cookies,
         browser_cookie_source,
-        auth_session_input: jobs::normalize_auth_cookie(req.auth_session_input)?,
+        auth_session_input: normalize_session(req.auth_session_input)?,
         clear_auth_session: req.clear_auth_session,
         active: req.active,
         preset_id,
@@ -6011,7 +6103,7 @@ fn normalize_title(raw: String) -> Result<String> {
     Ok(out)
 }
 
-fn normalize_youtube_url(raw: String) -> Result<String> {
+pub(crate) fn normalize_youtube_url(raw: String) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(EngineError::InstallFailed(
@@ -6046,7 +6138,152 @@ fn normalize_youtube_url(raw: String) -> Result<String> {
     Ok(parsed.to_string())
 }
 
-fn sanitize_folder_map(input: &str) -> String {
+#[derive(PartialEq, Eq)]
+pub(crate) enum YoutubeSubscriptionSourceIdentity {
+    Playlist(String),
+    Channel {
+        route: YoutubeChannelRoute,
+        section: Option<String>,
+        query: Vec<(String, String)>,
+    },
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum YoutubeChannelRoute {
+    Handle(String),
+    Id(String),
+    Custom(String),
+    User(String),
+}
+
+pub(crate) fn youtube_subscription_source_identity(raw: &str) -> Option<YoutubeSubscriptionSourceIdentity> {
+    let url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(
+            url.host_str()?,
+            "youtube.com" | "www.youtube.com" | "m.youtube.com"
+        )
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let path = url.path().strip_prefix('/')?;
+    let mut segments = path.strip_suffix('/').unwrap_or(path).split('/');
+    let first = segments.next()?;
+    if first == "playlist" && segments.next().is_none() {
+        let mut lists = url.query_pairs().filter(|(key, _)| key == "list");
+        let (_, id) = lists.next()?;
+        return (lists.next().is_none() && is_youtube_opaque_id(&id))
+            .then(|| YoutubeSubscriptionSourceIdentity::Playlist(id.into_owned()));
+    }
+
+    let route = if let Some(handle) = decode_youtube_channel_segment(first)?.strip_prefix('@') {
+        if handle.is_empty()
+            || !handle
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '·'))
+        {
+            return None;
+        }
+        YoutubeChannelRoute::Handle(handle.to_ascii_lowercase())
+    } else {
+        let id = segments.next()?;
+        match first {
+            "channel" if is_youtube_opaque_id(id) => YoutubeChannelRoute::Id(id.to_owned()),
+            "c" | "user" if !id.is_empty() => {
+                let id = decode_youtube_channel_segment(id)?.into_owned();
+                if id.is_empty()
+                    || id
+                        .chars()
+                        .any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | '?' | '#'))
+                {
+                    return None;
+                }
+                if first == "c" {
+                    YoutubeChannelRoute::Custom(id)
+                } else {
+                    YoutubeChannelRoute::User(id)
+                }
+            }
+            _ => return None,
+        }
+    };
+    let section = segments.next();
+    if segments.next().is_some()
+        || !matches!(
+            section,
+            None | Some("videos" | "shorts" | "streams" | "playlists" | "featured")
+        )
+    {
+        return None;
+    }
+    let query = url
+        .query_pairs()
+        .filter(|(key, _)| {
+            !matches!(key.as_ref(), "si" | "feature" | "app") && !key.starts_with("utm_")
+        })
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    Some(YoutubeSubscriptionSourceIdentity::Channel {
+        route,
+        section: section.map(str::to_owned),
+        query,
+    })
+}
+
+fn is_youtube_opaque_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+pub(crate) fn copied_youtube_refresh_url(raw: &str) -> Option<String> {
+    if raw.len() > 2_048 {
+        return None;
+    }
+    let mut url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(url.host_str()?, "youtube.com" | "www.youtube.com" | "m.youtube.com")
+        || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+    {
+        return None;
+    }
+    if url.path() == "/watch" {
+        let mut lists = url.query_pairs().filter(|(key, _)| key == "list");
+        let (_, id) = lists.next()?;
+        return (lists.next().is_none() && is_youtube_opaque_id(&id))
+            .then(|| format!("https://www.youtube.com/playlist?list={id}"));
+    }
+    if let YoutubeSubscriptionSourceIdentity::Playlist(id) = youtube_subscription_source_identity(raw)? {
+        return Some(format!("https://www.youtube.com/playlist?list={id}"));
+    }
+    url.set_scheme("https").ok()?;
+    url.set_host(Some("www.youtube.com")).ok()?;
+    url.set_fragment(None);
+    Some(url.into())
+}
+
+fn decode_youtube_channel_segment(segment: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if !segment.contains('%') {
+        return Some(segment.into());
+    }
+    let mut parts = segment.split('%');
+    let mut decoded = Vec::with_capacity(segment.len());
+    decoded.extend_from_slice(parts.next()?.as_bytes());
+    for escaped in parts {
+        let escaped = escaped.as_bytes();
+        let mut byte = [0];
+        hex::decode_to_slice(escaped.get(..2)?, &mut byte).ok()?;
+        decoded.push(byte[0]);
+        decoded.extend_from_slice(&escaped[2..]);
+    }
+    String::from_utf8(decoded).ok().map(Into::into)
+}
+
+pub(crate) fn sanitize_folder_map(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
@@ -6065,7 +6302,7 @@ fn sanitize_folder_map(input: &str) -> String {
     trimmed
 }
 
-fn default_folder_map(title: &str, source_url: &str) -> String {
+pub(crate) fn default_folder_map(title: &str, source_url: &str) -> String {
     let by_title = sanitize_folder_map(title);
     if !by_title.is_empty() {
         return by_title;
@@ -6085,7 +6322,7 @@ fn default_folder_map(title: &str, source_url: &str) -> String {
     DEFAULT_SUBSCRIPTION_MAP.to_string()
 }
 
-fn normalize_output_dir(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_output_dir(value: Option<String>) -> Option<String> {
     let raw = value.unwrap_or_default();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -6158,21 +6395,21 @@ fn now_ms() -> i64 {
 }
 
 #[derive(Debug, Clone)]
-struct NormalizedSubscriptionInput {
-    id: Option<String>,
-    title: String,
-    source_url: String,
-    folder_map: String,
-    output_dir_override: Option<String>,
-    library_id: Option<String>,
-    use_browser_cookies: bool,
-    browser_cookie_source: Option<String>,
-    auth_session_input: Option<String>,
-    clear_auth_session: bool,
-    active: bool,
-    preset_id: Option<String>,
-    group_ids: Vec<String>,
-    refresh_interval_minutes: i64,
+pub(crate) struct NormalizedSubscriptionInput {
+    pub(crate) id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) source_url: String,
+    pub(crate) folder_map: String,
+    pub(crate) output_dir_override: Option<String>,
+    pub(crate) library_id: Option<String>,
+    pub(crate) use_browser_cookies: bool,
+    pub(crate) browser_cookie_source: Option<String>,
+    pub(crate) auth_session_input: Option<String>,
+    pub(crate) clear_auth_session: bool,
+    pub(crate) active: bool,
+    pub(crate) preset_id: Option<String>,
+    pub(crate) group_ids: Vec<String>,
+    pub(crate) refresh_interval_minutes: i64,
 }
 
 trait OptionalRowExt<T> {
@@ -6193,6 +6430,78 @@ impl<T> OptionalRowExt<T> for rusqlite::Result<T> {
 mod tests {
     use super::*;
     use crate::paths::AppPaths;
+
+    fn pending_video_memory_db() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory pending jobs");
+        conn.execute_batch(
+            "CREATE TABLE job(id TEXT PRIMARY KEY,type TEXT,status TEXT,params_json TEXT,
+             target_title TEXT,created_at_ms INTEGER,batch_id TEXT,started_at_ms INTEGER);
+             CREATE INDEX idx_job_subscription_activity ON job(
+               CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.subscription_id') END,
+               status,batch_id,started_at_ms DESC) WHERE type='download_direct_url';
+             CREATE INDEX idx_job_status_created ON job(status,created_at_ms DESC);",
+        ).expect("pending query schema");
+        conn
+    }
+
+    fn seed_pending_video(conn: &rusqlite::Connection, id: &str, created: i64, json: &str) {
+        conn.execute(
+            "INSERT INTO job(id,type,status,params_json,target_title,created_at_ms)
+             VALUES(?1,'download_direct_url','queued',?2,?3,?4)",
+            params![id, json, format!("  {id}  "), created],
+        ).expect("pending job");
+    }
+
+    #[test]
+    fn pending_subscription_videos_preserves_newest_first_limit_and_titles() {
+        let conn = pending_video_memory_db();
+        for (id, time) in [("old", 1), ("new", 3), ("middle", 2)] {
+            seed_pending_video(&conn, id, time, &format!(
+                r#"{{"subscription_id":"s","url":" https://example.test/{id} "}}"#,
+            ));
+        }
+        let rows = pending_subscription_video_rows(&conn, "s", 2).expect("bounded rows");
+        let pending = parse_pending_subscription_video_rows(rows, "s");
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].url, "https://example.test/new");
+        assert_eq!(pending[0].title.as_deref(), Some("new"));
+        assert_eq!(pending[1].url, "https://example.test/middle");
+    }
+
+    #[test]
+    fn pending_subscription_videos_nested_like_matches_do_not_consume_limit() {
+        let conn = pending_video_memory_db();
+        for index in 0..3 {
+            seed_pending_video(&conn, &format!("incidental-{index}"), 20 + index,
+                r#"{"subscription_id":"other","nested":{"subscription_id":"s"},"url":"https://example.test/wrong"}"#);
+        }
+        seed_pending_video(&conn, "wanted", 1,
+            r#"{"subscription_id":"s","url":"https://example.test/wanted"}"#);
+        let rows = pending_subscription_video_rows(&conn, "s", 1).expect("canonical membership first");
+        let pending = parse_pending_subscription_video_rows(rows, "s");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].url, "https://example.test/wanted");
+    }
+
+    #[test]
+    fn pending_subscription_videos_rejects_malformed_blank_and_wrong_types() {
+        let conn = pending_video_memory_db();
+        for (id, json) in [
+            ("malformed", r#"{"subscription_id":"s",broken}"#),
+            ("blank", r#"{"subscription_id":"s","url":"  "}"#),
+            ("no-url", r#"{"subscription_id":"s"}"#),
+            ("numeric-url", r#"{"subscription_id":"s","url":3}"#),
+            ("numeric-id", r#"{"subscription_id":3,"url":"https://example.test/wrong"}"#),
+        ] {
+            seed_pending_video(&conn, id, 10, json);
+        }
+        seed_pending_video(&conn, "valid", 1,
+            r#"{"subscription_id":"s","url":"https://example.test/valid"}"#);
+        let rows = pending_subscription_video_rows(&conn, "s", 500).expect("malformed JSON guarded");
+        let pending = parse_pending_subscription_video_rows(rows, "s");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].url, "https://example.test/valid");
+    }
 
     struct ArchiveSnapshotHookReset;
 
@@ -6263,6 +6572,246 @@ mod tests {
         apply_archive_merge_projection(paths, &intent_id, subscription_id, &intended)
             .expect("committed projection");
         (intent_id, carrier)
+    }
+
+    #[test]
+    fn duplicate_subscribe_preserves_existing_settings_while_explicit_edits_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        crate::db::ensure_schema(&paths).unwrap();
+        let group = upsert_youtube_subscription_group(&paths, YoutubeSubscriptionGroupUpsert { id: None, name: "Operator collection".into() }).unwrap();
+        let library_id: String = {
+            let conn = crate::db::write_context(&paths).unwrap();
+            conn.execute("INSERT INTO video_library(id,name,root_path,active,kind,created_at_ms,updated_at_ms) VALUES('operator-library','Operator library',?1,1,'custom',1,1)", [dir.path().join("library").to_string_lossy().as_ref()]).unwrap();
+            "operator-library".into()
+        };
+        let mut original = YoutubeSubscriptionUpsert {
+            id: None, title: "Operator alias".into(), source_url: "https://www.youtube.com/@example/videos".into(),
+            folder_map: Some("operator_folder".into()), output_dir_override: Some(dir.path().join("archive").to_string_lossy().into_owned()),
+            library_id: Some(library_id), use_browser_cookies: true, browser_cookie_source: Some("firefox".into()),
+            auth_session_input: None, clear_auth_session: false, active: false, preset_id: Some("operator-preset".into()),
+            group_ids: vec![group.id.clone()], refresh_interval_minutes: Some(480),
+        };
+        let first = upsert_youtube_subscription(&paths, original.clone()).unwrap();
+        let mut duplicate = original.clone();
+        duplicate.title = duplicate.source_url.clone();
+        duplicate.folder_map = None;
+        duplicate.output_dir_override = None;
+        duplicate.library_id = None;
+        duplicate.use_browser_cookies = false;
+        duplicate.browser_cookie_source = None;
+        duplicate.active = true;
+        duplicate.preset_id = None;
+        duplicate.group_ids.clear();
+        duplicate.refresh_interval_minutes = Some(60);
+        let reused = subscribe_youtube_subscription(&paths, duplicate.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&first).unwrap(), serde_json::to_value(&reused).unwrap());
+        let conn = crate::db::open_readonly(&paths).unwrap();
+        let stored: (String, String, Option<String>, Option<String>, i64, i64) = conn.query_row("SELECT title,folder_map,library_id,preset_id,use_browser_cookies,refresh_interval_minutes FROM youtube_subscription WHERE id=?1", [&first.id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))).unwrap();
+        assert_eq!(stored, (original.title.clone(), "operator_folder".into(), original.library_id.clone(), original.preset_id.clone(), 1, 480));
+        assert_eq!(conn.query_row("SELECT group_id FROM youtube_subscription_group_member WHERE subscription_id=?1", [&first.id], |row| row.get::<_, String>(0)).unwrap(), group.id);
+        drop(conn);
+        original.id = Some(first.id.clone());
+        original.title = "Explicit edit".into();
+        assert_eq!(upsert_youtube_subscription(&paths, original).unwrap().title, "Explicit edit");
+        assert_eq!(upsert_youtube_subscription(&paths, duplicate).unwrap().title, first.source_url, "legacy upsert/import keeps its existing update semantics");
+    }
+
+    fn wp0344_subscription_input(source_url: &str) -> YoutubeSubscriptionUpsert {
+        YoutubeSubscriptionUpsert {
+            id: None,
+            title: "Imported source".into(),
+            source_url: source_url.into(),
+            folder_map: None,
+            output_dir_override: None,
+            library_id: None,
+            use_browser_cookies: false,
+            browser_cookie_source: None,
+            auth_session_input: None,
+            clear_auth_session: false,
+            active: true,
+            preset_id: None,
+            group_ids: Vec::new(),
+            refresh_interval_minutes: None,
+        }
+    }
+
+    #[test]
+    fn wp0344_same_source_aliases_skip_while_distinct_youtube_scopes_create() {
+        use YoutubeSubscriptionSubscribeDisposition::{AlreadyKnown, Created};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        crate::db::ensure_schema(&paths).unwrap();
+        let examples = [
+            (
+                "https://www.youtube.com/@Original/videos",
+                "https://m.youtube.com/@original/videos/?si=share&utm_source=chrome#top",
+            ),
+            (
+                "https://www.youtube.com/@Original/shorts",
+                "https://youtube.com/@ORIGINAL/shorts?feature=shared",
+            ),
+            (
+                "https://www.youtube.com/@Original",
+                "http://youtube.com/@original/?app=desktop",
+            ),
+            (
+                "https://www.youtube.com/@café/videos",
+                "https://youtube.com/%40CAF%c3%a9/videos?si=share",
+            ),
+            (
+                "https://www.youtube.com/channel/UCOriginal/videos",
+                "https://youtube.com/channel/UCOriginal/videos/?si=share",
+            ),
+            (
+                "https://www.youtube.com/c/Original/videos",
+                "https://youtube.com/c/Original/videos?si=share",
+            ),
+            (
+                "https://www.youtube.com/user/Original/videos",
+                "https://youtube.com/user/Original/videos?si=share",
+            ),
+            (
+                "https://www.youtube.com/playlist?list=PLCase_A-1",
+                "https://m.youtube.com/playlist?si=share&list=PLCase_A-1",
+            ),
+            (
+                "https://www.youtube.com/playlist?list=PLCase_a-1",
+                "https://youtube.com/playlist?list=PLCase_a-1#top",
+            ),
+        ];
+        for (source_url, alias) in examples {
+            let first = subscribe_youtube_subscription_with_outcome(
+                &paths,
+                wp0344_subscription_input(source_url),
+            )
+            .unwrap();
+            assert_eq!(first.disposition, Created, "{source_url}");
+            assert_eq!(
+                find_known_youtube_subscription_source(&paths, alias)
+                    .unwrap()
+                    .unwrap()
+                    .id,
+                first.subscription.id,
+                "{alias}"
+            );
+            let repeat = subscribe_youtube_subscription_with_outcome(
+                &paths,
+                wp0344_subscription_input(alias),
+            )
+            .unwrap();
+            assert_eq!(repeat.disposition, AlreadyKnown, "{alias}");
+            assert_eq!(repeat.subscription.id, first.subscription.id);
+        }
+
+        for distinct in [
+            "https://youtube.com/channel/UCoriginal/videos",
+            "https://youtube.com/c/original/videos",
+            "https://youtube.com/@original/videos?sort=oldest",
+            "https://youtube.com/@original/videos/unrelated",
+            "https://youtube.com/playlist?list=PLCase_A-1&list=PLCase_a-1",
+            "https://youtube.com/watch?v=video&list=PLCase_A-1",
+        ] {
+            assert!(find_known_youtube_subscription_source(&paths, distinct)
+                .unwrap()
+                .is_none(), "{distinct}");
+        }
+        assert_eq!(list_youtube_subscriptions(&paths).unwrap().len(), examples.len());
+    }
+
+    #[test]
+    fn wp0344_known_source_preserves_old_rows_lifecycle_settings_and_jobs() {
+        use YoutubeSubscriptionSubscribeDisposition::AlreadyKnown;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("profile"));
+        crate::db::ensure_schema(&paths).unwrap();
+        let group = upsert_youtube_subscription_group(
+            &paths,
+            YoutubeSubscriptionGroupUpsert { id: None, name: "Preserved".into() },
+        )
+        .unwrap();
+        let mut first = wp0344_subscription_input("https://www.youtube.com/@old/videos");
+        first.title = "Original title".into();
+        first.group_ids = vec![group.id];
+        first.folder_map = Some("original_folder".into());
+        first.refresh_interval_minutes = Some(90);
+        let first = upsert_youtube_subscription(&paths, first).unwrap();
+        let jobs = queue_youtube_subscription(&paths, &first.id).unwrap();
+        assert_eq!(jobs.len(), 1);
+        let deleted = set_youtube_subscription_manual_status(
+            &paths,
+            &first.id,
+            YOUTUBE_SUBSCRIPTION_STATUS_DELETED,
+            YOUTUBE_SUBSCRIPTION_STATUS_ACTOR_OPERATOR,
+        )
+        .unwrap();
+        assert_eq!(deleted.canceled_refresh_jobs, 1);
+        assert!(!deleted.subscription.active);
+        let mut paused = wp0344_subscription_input("https://www.youtube.com/@old/videos?si=older");
+        paused.active = false;
+        let paused = upsert_youtube_subscription(&paths, paused).unwrap();
+        assert_ne!(first.id, paused.id);
+        let before = serde_json::to_value(list_youtube_subscriptions(&paths).unwrap()).unwrap();
+
+        for (input, expected_id) in [
+            (first.source_url.as_str(), first.id.as_str()),
+            (paused.source_url.as_str(), paused.id.as_str()),
+            ("https://m.youtube.com/@OLD/videos/?feature=share", first.id.as_str()),
+        ] {
+            let outcome = subscribe_youtube_subscription_with_outcome(
+                &paths,
+                wp0344_subscription_input(input),
+            )
+            .unwrap();
+            assert_eq!(outcome.disposition, AlreadyKnown);
+            assert_eq!(outcome.subscription.id, expected_id);
+            assert!(!outcome.subscription.active);
+        }
+
+        assert_eq!(serde_json::to_value(list_youtube_subscriptions(&paths).unwrap()).unwrap(), before);
+        let conn = crate::db::open_readonly(&paths).unwrap();
+        let stored_job: (String, String) = conn.query_row(
+            "SELECT id, status FROM job WHERE json_extract(params_json, '$.subscription_id') = ?1",
+            [&first.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(stored_job, (jobs[0].id.clone(), "canceled".into()));
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM job", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn wp0344_concurrent_alias_adds_create_exactly_one_subscription() {
+        use YoutubeSubscriptionSubscribeDisposition::{AlreadyKnown, Created};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        crate::db::ensure_schema(&paths).unwrap();
+        let first_url = "https://www.youtube.com/@Concurrent/shorts";
+        let second_url = "https://m.youtube.com/@concurrent/shorts?si=share";
+        for url in [first_url, second_url] {
+            assert!(find_known_youtube_subscription_source(&paths, url)
+                .unwrap()
+                .is_none());
+        }
+        let start = std::sync::Barrier::new(2);
+        let add = |url| {
+            start.wait();
+            subscribe_youtube_subscription_with_outcome(&paths, wp0344_subscription_input(url))
+                .unwrap()
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| add(first_url));
+            let second = scope.spawn(|| add(second_url));
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        assert!(matches!(
+            (first.disposition, second.disposition),
+            (Created, AlreadyKnown) | (AlreadyKnown, Created)
+        ));
+        assert_eq!(first.subscription.id, second.subscription.id);
+        assert_eq!(list_youtube_subscriptions(&paths).unwrap().len(), 1);
     }
 
     #[test]

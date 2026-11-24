@@ -36,6 +36,14 @@ pub fn transcribe_whisper_wav_16k_mono_with_stats(
     lang: Option<&str>,
 ) -> Result<WhisperTranscriptResult> {
     let model_path = resolve_whisper_model_path(paths, model_id)?;
+    transcribe_verified_whisper_wav_16k_mono(&model_path, wav_path, lang)
+}
+
+pub(crate) fn transcribe_verified_whisper_wav_16k_mono(
+    model_path: &Path,
+    wav_path: &Path,
+    lang: Option<&str>,
+) -> Result<WhisperTranscriptResult> {
     let audio = load_wav_16k_mono_f32(wav_path)?;
 
     let threads = std::thread::available_parallelism()
@@ -103,6 +111,15 @@ pub fn translate_whisper_wav_16k_mono_to_en_with_stats(
     initial_prompt: Option<&str>,
 ) -> Result<WhisperTranscriptResult> {
     let model_path = resolve_whisper_model_path(paths, model_id)?;
+    translate_verified_whisper_wav_16k_mono_to_en(&model_path, wav_path, lang, initial_prompt)
+}
+
+pub(crate) fn translate_verified_whisper_wav_16k_mono_to_en(
+    model_path: &Path,
+    wav_path: &Path,
+    lang: Option<&str>,
+    initial_prompt: Option<&str>,
+) -> Result<WhisperTranscriptResult> {
     let audio = load_wav_16k_mono_f32(wav_path)?;
 
     let threads = std::thread::available_parallelism()

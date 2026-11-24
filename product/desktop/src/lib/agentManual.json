@@ -3,20 +3,298 @@
   "title": "VoxVulgi user and agent manual",
   "commands": [
     {
+      "name": "youtube.auth.status",
+      "read_only": true,
+      "effect": "read_only",
+      "description": "Headless-only explicit isolated-root saved auth projection and credential revision for CAS; no values or file locators. Refuses production root.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "youtube.auth.status"
+          }
+        }
+      }
+    },
+    {
+      "name": "youtube.auth.import_session",
+      "read_only": false,
+      "effect": "credential_mutation_isolated_headless",
+      "description": "Import and test the one operator-granted file in a fresh explicit disposable headless root. Before launch set VOXVULGI_AGENT_AUTH_IMPORT_FILE absolute path and VOXVULGI_AGENT_AUTH_IMPORT_SHA256. Same-open-file input <=256KiB must match grant. Refuses existing credentials and production root even with correct CAS. Read youtube.auth.status, send its generation/fingerprint and exact confirmation, then poll operation.get. Uses original Options normalizer/CAS and saved-session metadata preflight against built-in test URL; no guest retry/browser launch. No credential values or locators in request/receipts; a failed preflight preserves isolated imported session for diagnosis. Production Firefox remains untouched.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command",
+          "operation_id",
+          "confirmation",
+          "expected_credential_generation",
+          "expected_credential_fingerprint"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "youtube.auth.import_session"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "confirmation": {
+            "type": "string",
+            "enum": [
+              "YOUTUBE_AUTH_IMPORT:ISOLATED"
+            ]
+          },
+          "expected_credential_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_credential_fingerprint": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    {
+      "name": "tools.youtube_provider_status",
+      "read_only": true,
+      "effect": "read_only",
+      "description": "Read this app process's passive YouTube PO provider install, runtime and verification status. Runtime healthy includes managed child health and its installed identity; a standalone HTTP ping cannot establish readiness. Opens no browser, accesses no cookies, and does not start/install/ensure the provider or request fresh full-tree verification. Existing cached file-identity reads and the bounded localhost health check may run. Use install.readiness_error and verification fields to diagnose a held provider without changing it.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "tools.youtube_provider_status"
+          }
+        }
+      }
+    },
+    {
+      "name": "tools.chrome_connector_export",
+      "description": "Export the exact embedded credential-free Chrome extension into a newly allocated child folder under an existing absolute parent_directory (at most4096 UTF-8 bytes). Uses the same producer as Options. Existing files are never replaced. No browser, file chooser or folder window opens; no cookies are accessed. Re-read every exported file and compare against this build before declaring success. Safe Mode refuses export.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "parent_directory": "existing absolute writable folder; at most4096 UTF-8 bytes"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "parent_directory"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "tools.chrome_connector_export"
+          },
+          "parent_directory": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscriptions.inspect",
+      "description": "Read the original subscription detail result: downloaded and operator-deleted canonical library rows with hydrated display titles, plus queued pending videos. Limit applies independently to each projection; these are bounded slices, not full backend counts. No refresh, download, migration or filesystem mutation occurs. Engine failures propagate instead of becoming empty UI lists.",
+      "read_only": true,
+      "effect": "read_only",
+      "input": {
+        "subscription_id": "exact canonical subscription ID",
+        "limit": "1-500 rows per projection; default500"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command",
+          "subscription_id"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "subscriptions.inspect"
+          },
+          "subscription_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "library.relocate",
+      "input": {
+        "item_id": "exact canonical item ID",
+        "expected_path": "exact currently stored library path",
+        "new_path": "existing verified copy",
+        "sha256": "copied-file SHA256",
+        "confirmation": "LIBRARY.RELOCATE:<item_id>"
+      },
+      "description": "Update one exact canonical library item to an already copied existing file. Requires exact prior stored path, target SHA256 and LIBRARY.RELOCATE:<item_id> confirmation. Hashing occurs outside writer admission; stale paths and mismatched bytes are refused. Safe Mode blocks mutation. Uses existing canonical relocation/cache invalidation and attributed durable operation receipts. Copies, overwrites and deletes no files; independently re-read the canonical library and destination before removing the source.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "item_id",
+          "expected_path",
+          "new_path",
+          "sha256",
+          "confirmation"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "command": {
+            "const": "library.relocate"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "expected_path": {
+            "type": "string"
+          },
+          "new_path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "confirmation": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "tools.phase2_transfer_delay.arm",
       "description": "Arm one diagnostic delay of the ORIGINAL Tauri transfer-read response after an authentic running transfer read. Exclusive headless installer proof only; normal/live, workflow and Safe Mode refused. Exact nonce/job/attempt/command required. Hold1..8000ms, arm TTL20s; no SQL write, fabricated values or frontend changes. Observe claimed state through status while the real frontend IPC is pending; independent snapshots remain available. Terminal/identity changes invalidate; canceled future records canceled. Actor and operation receipt identify this diagnostic mutation.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input_schema": {
         "type": "object",
-        "required": ["bridge_token", "actor_id", "operation_id", "command", "proof_nonce", "job_id", "attempt_no", "command_id", "hold_ms"],
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "proof_nonce",
+          "job_id",
+          "attempt_no",
+          "command_id",
+          "hold_ms"
+        ],
         "properties": {
-          "bridge_token": {"type": "string"}, "actor_id": {"type": "string", "minLength": 1, "maxLength": 80},
-          "operation_id": {"type": "string", "minLength": 1, "maxLength": 120}, "command": {"const": "tools.phase2_transfer_delay.arm"},
-          "proof_nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "job_id": {"type": "string"},
-          "attempt_no": {"type": "integer", "minimum": 1}, "command_id": {"type": "string"},
-          "hold_ms": {"type": "integer", "minimum": 1, "maximum": 8000}
-        }, "additionalProperties": false
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "command": {
+            "const": "tools.phase2_transfer_delay.arm"
+          },
+          "proof_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "hold_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8000
+          }
+        },
+        "additionalProperties": false
       }
     },
     {
@@ -25,8 +303,30 @@
       "read_only": true,
       "effect": "read",
       "input_schema": {
-        "type": "object", "required": ["bridge_token", "actor_id", "command", "proof_nonce"],
-        "properties": {"actor_id": {"type": "string", "minLength": 1, "maxLength": 80}, "bridge_token": {"type": "string"}, "command": {"const": "tools.phase2_transfer_delay.status"}, "proof_nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"}},
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command",
+          "proof_nonce"
+        ],
+        "properties": {
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "bridge_token": {
+            "type": "string"
+          },
+          "command": {
+            "const": "tools.phase2_transfer_delay.status"
+          },
+          "proof_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
         "additionalProperties": false
       }
     },
@@ -173,7 +473,7 @@
     },
     {
       "name": "database.runtime_status",
-      "description": "Read bounded in-memory database admission state and terminal operation receipts, plus read-only WAL file sizes. Opens no SQLite connection and takes no database admission slot. checkpoint_maintenance reports the shared background PASSIVE owner, cycle age, partial progress, backlog and explicit new-write backpressure; diagnostics reads do not checkpoint. Diagnostics trace exposes the same state and its explicit Run passive WAL checkpoint action shares that owner. connection_use includes SQL and caller work; connection_close appears immediately before connection drop; terminal receipts contain its completed duration. A zero value on an active operation is the initial marker or a submillisecond completed close.",
+      "description": "Read bounded in-memory database admission state and terminal operation receipts, plus read-only WAL file sizes. Opens no SQLite connection and takes no database admission slot. checkpoint_maintenance reports the shared background PASSIVE owner, cycle age, partial progress, backlog and explicit new-write backpressure; diagnostics reads do not checkpoint. Diagnostics trace exposes the same state and its explicit Run passive WAL checkpoint action shares that owner. connection_use includes SQL and caller work; connection_close appears immediately before connection drop; terminal receipts contain its completed duration. A zero value on an active operation is the initial marker or a submillisecond completed close. Optional native_diagnostics is captured for spans of at least one second after admission; absence means not captured, not zero I/O. Same-thread CPU is quantized and native callback durations are inclusive aggregates, not proof of a particular disk, filesystem filter or external process causing a wait. Nested or cross-thread spans retain explicit attribution limits.",
       "read_only": true,
       "effect": "read_only",
       "input": {},
@@ -572,7 +872,7 @@
     },
     {
       "name": "jobs.retry",
-      "description": "Retry exact jobs with current preset safety settings. Downloads reopen the same row (same id, attempt_no+1); other job types insert and link a replacement job.",
+      "description": "Retry exact jobs with current pacing and safety settings. An eligible terminal direct video download reopens the same job ID at the next attempt. Queued or running jobs return their current row. Other job types can return a linked replacement. Read each result and inspect the returned job before starting work.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -674,7 +974,7 @@
     },
     {
       "name": "downloads.restart_current",
-      "description": "Cancel an owned active download, wait for the old execution to drain, then reopen the same job id at the next attempt_no using current pacing. Repeating an already-restarted original is idempotent and returns the same id.",
+      "description": "Apply current pacing to exact direct video downloads. Queued jobs keep the same attempt. For an owned running download, cancel and wait for its worker to finish before reopening the same job ID at the next attempt. Eligible failed or stopped downloads reopen at the next attempt. Completed downloads are refused.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1428,7 +1728,7 @@
       "effect": "reversible_state_change",
       "input": {
         "expected_pid": "exact ledger PID",
-        "width": "640..2560 controller units",
+        "width": "480..2560 controller units",
         "height": "480..1920 controller units"
       },
       "input_schema": {
@@ -1464,7 +1764,7 @@
           },
           "width": {
             "type": "integer",
-            "minimum": 640,
+            "minimum": 480,
             "maximum": 2560
           },
           "height": {
@@ -1503,6 +1803,203 @@
           }
         }
       }
+    },
+    {
+      "name": "library.query",
+      "description": "Search the complete canonical media store before returning a bounded page. Matches displayed/provider titles, uploader, identity, tags, source references, paths and codecs.",
+      "read_only": true,
+      "effect": "read_only",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "const": "library.query"
+          },
+          "options": {
+            "type": "object",
+            "description": "Canonical snake_case predicates: file_status, query, media_type, source, single_video_only, sort_by, direction, favorite_item_ids, source_subscription_id, availability, date_from_ms and date_until_ms. Availability is the last non-invalidated recorded check; unknown has no recorded check. The upper date bound is exclusive."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "library.selection",
+      "description": "Capture every matching canonical item ID from one read snapshot with the same predicates as library.query, independently of rendered rows.",
+      "read_only": true,
+      "effect": "read_only",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "const": "library.selection"
+          },
+          "options": {
+            "type": "object",
+            "description": "Canonical snake_case predicates: file_status, query, media_type, source, single_video_only, sort_by, direction, favorite_item_ids, source_subscription_id, availability, date_from_ms and date_until_ms. Availability is the last non-invalidated recorded check; unknown has no recorded check. The upper date bound is exclusive."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jobs.search",
+      "description": "Search every stored job and linked metadata with source/status filters before paging and a complete matching count.",
+      "read_only": true,
+      "effect": "read_only",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "const": "jobs.search"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "track": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "subscription_id": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "active",
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled",
+              "terminal",
+              "failed_or_canceled"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscriptions.images.list",
+      "description": "Read recurring image sources, schedules and exact current job state without starting work.",
+      "read_only": true,
+      "effect": "read_only",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "const": "subscriptions.images.list"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscriptions.index",
+      "description": "Read the exact current-attempt source index receipt. Index coverage, date ordering, limited safety checks, held entries and queued transfers are separate outcomes.",
+      "read_only": true,
+      "effect": "read_only",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "command",
+          "job_id"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "const": "subscriptions.index"
+          },
+          "job_id": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      }
     }
   ],
   "endpoints": [
@@ -1534,7 +2031,7 @@
     {
       "method": "POST",
       "path": "/agent/snapshot",
-      "description": "{subfolder?,label?,scroll_top?}; saved PNG path, up to 30 seconds. Open the image to inspect."
+      "description": "{subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds. Omit mode for unchanged legacy capture/full-content fallback. Explicit mode=viewport uses a private asynchronous Windows WebView screenshot of the current viewport; rejects scroll_top/scrollTop, never resends or falls back to DOM rasterization, and returns an error on busy/unsupported/timeout. Scroll via audited UI actions before viewport capture. No focus, visibility or geometry changes; no remote-debug port required. Open the image to inspect; hidden/minimized capture and responsiveness require artifact-bound verification."
     },
     {
       "method": "POST",
@@ -1544,12 +2041,12 @@
     {
       "method": "POST",
       "path": "/agent/ui_audit",
-      "description": "{bridge_token,limit?,include_offscreen?}; semantic inventory, bounds, current audit IDs and allowed actions."
+      "description": "{bridge_token,limit?,include_offscreen?}; semantic inventory, bounds, current audit IDs and allowed actions. Declared collection scroll surfaces expose scroll.top/height/client_height and logical total_count versus rendered_count. Mounted collection rows expose collection_position with position, total, item_key and collection_label; compare these with canonical records to verify distant rows."
     },
     {
       "method": "POST",
       "path": "/agent/ui_action",
-      "description": "{bridge_token,audit_id,action,actor_id,expected_product_action_id,...}; only audited safe actions. Re-audit after changes."
+      "description": "{bridge_token,audit_id,action,actor_id,expected_product_action_id,...}; only audited safe actions. For scroll_surface use the current audit_id of a declared collection, stable actor_id and finite scroll_top; position is clamped to its actual scroll range. This does not activate row actions. Re-audit after scrolling or other changes."
     },
     {
       "method": "POST",
@@ -1594,16 +2091,24 @@
   ],
   "topics": [
     {
+      "title": "Chrome YouTube session connector",
+      "body": "Options â†’ Video Archiver â†’ YouTube sign-in â†’ choose Chrome. Export Chrome connector folder creates a new folder containing the exact extension embedded in this build without replacing existing files or opening a browser. Agents can use tools.chrome_connector_export with an existing absolute parent_directory, bridge token, actor_id and unique operation_id; poll operation.get, then independently compare exported bytes. That route opens no windows and accesses no cookies. In the signed-in Chrome profile open chrome://extensions, enable Developer mode, Load unpacked, and choose that folder. Open VoxVulgi YouTube connector from Extensions and select Export YouTube session. Then Choose Chrome session export selects its JSON as an unsaved draft; the primary Save and test Chrome session action explicitly replaces the saved credential source using the existing credential revision check and runs the common preflight. Browser selection is a setup draft, not a saved session. Test saved session names and checks only the currently saved source; a saved Firefox result never verifies a staged Chrome import. Saved imported sessions have no recorded browser provenance. Successful YouTube preflight is required for Ready. Chrome stays open; Firefox's direct connection is unchanged. The connector reads only unpartitioned YouTube cookies after a click, performs no upload, cookie writes, background activity, or automatic credential replacement. Keep the downloaded session file private and remove its copy after import; repeat export/import after session expiry. A managed Chrome policy may forbid unpacked extensions; use an approved YouTube-only export instead. Live credential/file-picker controls remain intentionally not agent-operable. The separate youtube.auth.import_session command accepts no credential payload or locator: only a fresh disposable headless process with an explicit prelaunch file+SHA grant may import that one file through original CAS/preflight; production credentials and existing configured sessions are refused. No localhost secret receiver is exposed. Export/selection alone never proves live Chrome authentication."
+    },
+    {
       "title": "Using VoxVulgi",
       "body": "Video Archiver submits single URLs, playlists and subscriptions. Jobs shows attempts, errors and retry lineage. Media Library browses managed media. Localization edits translation and dubbing work. Options configures storage, providers, pacing and diagnostics. Newly managed video outputs are MKV with available selected subtitles embedded. Existing media is preserved."
     },
     {
+      "title": "Queue video links",
+      "body": "Open Video Archiver and choose Singles. Paste up to 1,500 links in Video URLs, one per line. Pasting fills the box. Select Download videos to check the links and queue eligible videos. A YouTube watch link with a playlist ID targets one video. Add the playlist itself under Subscriptions. Batch results lists each link in input order with its submission outcome and refreshes the current status of visible jobs. Use Next and Previous to browse all links. Open Review links for repair actions. If the queue is paused or YouTube work is held, choose Download only this video or Download only this batch to keep other starts paused. Continue all puts this selection first and resumes the rest of the queue. Cancel leaves a new submission unqueued. In Singles, open Technical queue state to use Start this video or Start this batch for existing queued work. Queued means the app accepted the job. A hold can delay its start. For agent submissions, downloads.enqueue takes up to 25 URLs per request. Use downloads.start_selected with mode only and exact queued job IDs to start just that selection."
+    },
+    {
       "title": "Quiet startup and discovery",
-      "body": "Read agent_bridge.json under the active app-data root. Confirm its PID is alive before trusting its port, then probe localhost /agent/health with a timeout of at most 3 seconds. Keep bridge_token secret. For disposable tests use --agent-headless with VOXVULGI_AGENT_HEADLESS_BASE_DIR set to an isolated absolute folder; it mounts the hidden WebView and starts no runner unless queue.resume is explicitly requested. To run the installed app quietly against real production data, first verify no existing app instance, then launch --agent-background. This retains normal startup, subscriptions and downloads while keeping the window minimized without activation (restore it from the taskbar); GET /agent/state reports agent_background=true and agent_headless=false. Background and headless flags cannot be combined. Do not use isolated results as proof of production recovery."
+      "body": "Read agent_bridge.json under the active app-data root. Confirm its PID is alive before trusting its port, then probe localhost /agent/health with a timeout of at most 3 seconds. Keep bridge_token secret. For disposable tests, use --agent-headless with VOXVULGI_AGENT_HEADLESS_BASE_DIR set to an isolated absolute folder. This mounts a hidden WebView. An explicit selected start or queue.resume can start the runner. To run the installed app quietly against real production data, first verify no existing app instance, then launch --agent-background. This retains normal startup, subscriptions and downloads while keeping the window minimized without activation. Restore it from the taskbar. GET /agent/state reports agent_background=true and agent_headless=false. Background and headless flags cannot be combined. Verify production recovery against the production app."
     },
     {
       "title": "Navigation and visual inspection",
-      "body": "Use /agent/navigate, /agent/ui_audit, /agent/ui_action, /agent/snapshot and /agent/dump. Navigation and DOM interaction do not raise the native window or simulate OS input. For Options manual navigate with section_id=options-manual. Read each audited control’s safe_actions, product_action_id, effect and input choices. Audit IDs expire on rerender. Capture and open snapshots after interaction to inspect readability, clipping and layout. A successful action receipt proves dispatch only; re-read the resulting UI and backend state."
+      "body": "Use /agent/navigate, /agent/ui_audit, /agent/ui_action, /agent/snapshot and /agent/dump. Navigation and DOM interaction do not raise the native window or simulate OS input. For Options manual navigate with section_id=options-manual. Read each audited controlâ€™s safe_actions, product_action_id, effect and input choices. Audit IDs expire on rerender. Capture and open snapshots after interaction to inspect readability, clipping and layout. A successful action receipt proves dispatch only; re-read the resulting UI and backend state."
     },
     {
       "title": "Interaction and availability",
@@ -1611,7 +2116,7 @@
     },
     {
       "title": "Parallel agents and recovery",
-      "body": "Each mutation needs a stable actor_id and unique operation_id (1-80 letters, digits, dot, colon, dash or underscore). Reuse that operation ID only for identical input. Mutations serialize; at most four are admitted. Poll operation.get with the same actor and operation ID. Receipts survive restarts. Interrupted receipts require inspecting job attempts before issuing a new operation. Exact job commands affect only the supplied IDs, not a filtered UI subset. For downloads, restart_current reopens the same job id (attempt_no increments); repeating restart_current on the same id is idempotent. Non-download job types still return a separate replacement id; verify it independently until its actual output is complete."
+      "body": "Each mutation needs a stable actor_id and unique operation_id (1-80 letters, digits, dot, colon, dash or underscore). Reuse that operation ID only for identical input. Mutations run one at a time, with at most four admitted. Poll operation.get with the same actor and operation ID. Receipts survive restarts. If a receipt is interrupted, inspect each exact job and its attempts before issuing a new operation. downloads.restart_current keeps the direct download's job ID. A queued attempt keeps its attempt number. Reopening an eligible failed, stopped, or running attempt increases it. For jobs.retry, reconcile the returned ID and attempt for each original. Other job types can return a linked replacement."
     },
     {
       "title": "Download pacing and stuck jobs",
@@ -1623,19 +2128,31 @@
     },
     {
       "title": "Backend request example",
-      "body": "POST /agent/command with {\"bridge_token\":\"<from-sidecar>\",\"actor_id\":\"codex.downloads\",\"command\":\"jobs.inspect\",\"job_ids\":[\"<original-id>\"]}. To restart use command downloads.restart_current, a new operation_id, the same exact job_ids and confirmation DOWNLOADS.RESTART_CURRENT:<sorted IDs>. Poll operation.get; the receipt's job.id equals the original id for downloads (attempt_no incremented) or a separate replacement id for other job types; inspect job attempts. Read input_schema in /agent/capabilities for machine-readable fields."
+      "body": "POST /agent/command with {\"bridge_token\":\"<from-sidecar>\",\"actor_id\":\"codex.downloads\",\"command\":\"jobs.inspect\",\"job_ids\":[\"<original-id>\"]}. To restart an eligible direct video download, use downloads.restart_current with a new operation_id, the exact job_ids, and confirmation DOWNLOADS.RESTART_CURRENT:<sorted IDs>. Poll operation.get. Compare the returned job ID and attempt number with the original using jobs.inspect. Read input_schema in /agent/capabilities for machine-readable fields."
     },
     {
       "title": "Download activity in Jobs and archivers",
-      "body": "Jobs and each archiver show a shared activity list. Running work comes first; Details opens bounded live downloader output. Percentage, bytes, speed and remaining time describe the current transfer only when the provider reports them. Saving and subtitle processing follow transfer completion. Unknown progress stays indeterminate. Jobs offers source and activity filters, per-attempt Stop and Retry, and Pause new starts. Queue settings, grouped history and maintenance are available on demand. Use jobs.activity for the same canonical paged backend data; params and credentials are omitted. A title may be unavailable before provider metadata arrives. Image Archive supports one-time web-page and Pinterest crawls; recurring image subscriptions are not implemented."
+      "body": "In Jobs, open Downloading & waiting for current work, Needs attention for failed attempts, or History for past attempts. In compact archiver activity, open Views to find the same filters. Select a source to narrow the list. Details shows live downloader messages. Expand Technical details to read the raw reason for a failure. Percentage, bytes, speed, and remaining time appear when the downloader reports them. Saving and subtitle processing follow transfer completion. A title can appear once the source returns metadata. Pause new starts keeps current work running and blocks new starts. Use Stop for an exact active job and Retry for an eligible failure. Agents can read the same paged activity with jobs.activity."
     },
     {
-      "title": "Archive quality, captions and subscription recovery",
-      "body": "All managed video downloads request best available video and original audio, without a resolution ceiling or forced source codec. Legacy queued and retried jobs use this policy too. Files finalize as MKV using stream copy. Available original-language and English captions are embedded, preferring authored captions; automatic captions or source-provided English translations are labeled accordingly. Missing source captions are shown explicitly. Jobs activity shows selected/verified resolution and subtitle results. A lone YouTube 360p fallback fails with an actionable quality error instead of becoming a successful archive. Downloader warnings and archive_quality.json receipts are retained with each job. The exact dot subscription folder template means the already-resolved subscription folder. For recovery, collect subscriptions.failed_downloads with fixed time bounds, continue after_id until empty, retry exact IDs using jobs.retry, then reconcile: downloads reopen the same id (check attempt_no via jobs.inspect), other job types return a separate replacement id. Then explicitly queue.resume. Do not replace existing media or stop unrelated processes. Headless mode starts no worker until explicit queue.resume."
+      "title": "Automatic retries and failed media",
+      "body": "VoxVulgi can retry a temporary transfer failure when it verifies that the exact original video or image is still available. This applies to individual items in Singles, batches, and subscriptions across Video, Image, Instagram, and TikTok Archiver. Each item gets up to two automatic retries. Download activity shows the reason for the last failure. A scheduled retry shows when it becomes eligible. A video retry that has started shows Automatic retry in progress with its attempt number. A queued retry still follows the queue pause, sign-in, cooldown, and storage checks. Needs attention shows failures, including when the retry limit is reached or VoxVulgi could not verify the original media. Invalid links, unavailable media, and excluded or operator-deleted items stay out of automatic retry. An image crawl that saves some images and fails others shows Completed with image failures and the saved and failed counts."
+    },
+    {
+      "title": "Archive quality and captions",
+      "body": "Managed video downloads request the best available video and original audio, with no resolution ceiling or forced source codec. Older queued jobs and retries use the same policy. VoxVulgi saves MKV files using stream copy and embeds available original-language and English captions. It prefers authored captions and labels automatic captions or source-provided translations. Jobs shows the verified resolution and subtitle result, including missing captions. A lone YouTube 360p fallback produces a quality failure. Each job keeps downloader warnings and an archive_quality.json receipt. The exact dot subscription folder template uses the already-resolved subscription folder."
+    },
+    {
+      "title": "Retry selected failed downloads",
+      "body": "Open Jobs and choose Needs attention. Read the failure reason before selecting Retry. A retry can return a job to the queue. Check Downloading & waiting to see whether it started or is held. For recurring failures, agents can page subscriptions.failed_downloads with fixed time bounds and after_id until the page is empty. Submit only the selected IDs to jobs.retry in groups of up to 25. Poll operation.get and verify each returned job and attempt with jobs.inspect. An eligible direct download reopens under its original ID. Other job types can link a replacement. To start only recovered foreground downloads while the queue is paused, use downloads.start_selected with mode only and the exact queued IDs. Use queue.resume only when resuming all queued work is intended. A headless runner can also start through an explicit selected start."
     },
     {
       "title": "Controlled retry after a cooldown",
-      "body": "Options → Video Archiver → YouTube protection → Try one video after cooldown, or youtube.controlled_probe. The app keeps one active canary and waits at least five minutes after the last outcome. It retains quality, subtitles and request spacing. Successful canaries recover the queue through normal policy; repeated server failures keep it held. This is an explicit request, not a guarantee that YouTube has lifted its limit."
+      "body": "In Options, open Video Archiver and find When YouTube blocks downloads. Select Retry now to request one controlled test download. The app allows one test at a time and waits at least five minutes after the previous result. Quality, subtitles, and request spacing still apply. A successful test lets the queue recover under normal policy. Repeated server failures keep it held. Agents can request the same test with youtube.controlled_probe."
+    },
+    {
+      "title": "YouTube download helper unavailable",
+      "body": "If Jobs says YouTube downloads are waiting for the local download helper, the app is waiting for its own helper to respond. The raw reason is youtube_po_provider_unavailable. This hold gives no information about whether a particular video is available. In Options, open Video Archiver, find When YouTube blocks downloads, and expand Cooldown evidence and history. Pinned downloader runtime and PO-token provider show downloader and helper readiness. A verification in progress can temporarily hold starts. For agent inspection, tools.youtube_provider_status reads the current process's provider health, verification state, and readiness error. Check those fields together when the helper is still starting or verifying."
     },
     {
       "title": "YouTube translated subtitles and sign-in",
@@ -1644,6 +2161,42 @@
     {
       "title": "Localization through the agent bridge",
       "body": "Use media.import_local with an exact local media_path, then poll its operation receipt and canonical import job. Inspect the resulting item with localization.inspect. Use the exact current item voice-plan backend select and Save plan semantic actions to choose the original managed backend; re-audit after each action and independently re-read localization.inspect voice_plan. tools.voice_readiness freshly reads original Kokoro/OpenVoice pack status without setup. localization.run starts or continues the existing staged Demucs voice-preserving dub/export pipeline for that item; it may pause for speaker references. Use localization.references.generate and inspect the generated candidates, then apply one exact item_id/speaker_key with localization.references.apply before continuing the run. Mutations require the bridge token, stable actor_id and unique operation_id, and are refused in Safe Mode. Admission acknowledges queued canonical work, not completed inference. held, queue_error and runner_start_error are explicit; global queue pause and unrelated queued jobs remain unchanged. Resume work only through a separately authorized queue action. Read canonical jobs and inspect actual captions, translated tracks, speaker references, mixed audio, MKV/subtitles and export ZIP before claiming success."
+    },
+    {
+      "title": "Database-first startup readiness",
+      "body": "Before normal pages mount, bootstrap status reports verifying_runtime, then initializing_database. Full required-runtime validation runs on an owned worker so the window can remain responsive and Close can cancel startup. The agent bridge is deliberately absent until runtime verification and database schema/default-library initialization succeed; absence during those phases is not a stale-port diagnosis. A startup failure reports a typed error and publishes no AppState or application pages. No database reader, bridge or runtime background component starts before the existing database-ready gate."
+    },
+    {
+      "title": "Subscription check request coalescing",
+      "body": "Saving a subscription persists it and does not start downloads. Check now is an explicit single manual request; matching pending work may be reused without a new job or cohort. Requests after a running check retain a follow-up. At most three manual admissions precede an eligible old background cohort; held background candidates are inspected in bounded advancing windows and all existing pacing/auth gates still apply. A successful refresh commits canonical counts and checked timestamp atomically before job success. Older frozen equivalent requests may then be canceled with explicit coalesced_by_success and winner job ID; this means the request was satisfied by that successful check, not that the original independently executed or produced a child batch. Inspect original and winner with jobs.inspect/jobs.logs; do not retry merely because an original has that canceled disposition. Unknown/secret-bearing/different preset or cap contexts and later intent revisions remain pending. This does not claim all historical backlog is instantly cleared or any pending media has downloaded."
+    },
+    {
+      "title": "Durable interface preferences and legacy migration",
+      "body": "Interface preferences are a native atomic document under the active app-data config root. Normal startup hydrates it asynchronously before mounting App; all subsequent durable preference reads and debugger preference dumps use the in-memory projection, never legacy localStorage. On first normal upgrade only, a sequential hidden migration-only process reads the exact existing WebView profile before any parent main WebView exists. It starts no database, bridge, runtime verification or jobs, preserves legacy browser storage, and refuses incomplete/unstable/oversized exports. Migration may take time; cancellation or failure must retain old values and must not create an empty successful document. Isolated headless roots initialize an explicit isolated_new empty native store instead of importing production browser values. Options save/reset/rollback success waits for native atomic-write/readback receipts; optimistic UI state is not persistence proof. Native Tauri methods desktop_ui_preferences_snapshot and desktop_ui_preferences_set(key,value,expected?) are implementation routes, not agent tool-catalog commands. expected:{value:null} means the key must be absent, while expected:{value:\"\"} means present and empty; reset uses value CAS; rollback uses exact prior values from owned reset receipts and a contiguous module-owned revision chain. Its reverse restores advance that chain; any intervening foreign revision (even same-value or unrelated writes) refuses remaining rollback to preserve concurrent winners. A durable receipt with notification_delivered:false is still persisted; the calling window merges its returned snapshot without resending. Cross-window snapshots are revision ordered. The transient voice-setup sessionStorage flag remains separate. Read-only window.__voxVulgiUiPreferencesSnapshot() exposes hydration state/revision/pending count and the memory map for attributed diagnostics; missing/incomplete hydration never authorizes default writes."
+    },
+    {
+      "title": "Download lanes and indexing",
+      "body": "Use Singles for one-time links. Use Subscriptions for YouTube channels and playlists or Instagram and TikTok profiles. For a new YouTube source, Subscribe & index requests the first check. To save for later, expand Name, folder and other options and select Save without checking. Already subscribed identifies an existing source and keeps its settings and jobs. A channel's /shorts and /videos links are separate sources. In Name (optional), use a name such as Channel name - shorts to identify the scope. To rename an existing source, open its details, select Edit, expand Subscription settings, enter the name, and select Save changes. Use Check now to request a check. The index shows found, dated, queued, and held entries. A limited check reports partial results, and entries without reliable dates can remain held. Image Archive can crawl web pages and Pinterest once in Singles or on a schedule in Subscriptions. Image subscriptions show their page limit and check interval."
+    },
+    {
+      "title": "Playlist cleanup",
+      "body": "In Video Archiver, open a saved playlist's details and choose Media. Use Discovered, not downloaded to select indexed videos you want to skip. Select all matches includes the entire current search. Choose Exclude from downloads to block those exact videos across VoxVulgi. This preserves the original playlist and existing files. If a selected video is already running, the result reports it as refused. Excluded downloads shows blocked videos and restore history. Restore and redownload authorizes a replacement for the selected videos. Each block stays in place until its replacement imports successfully. To remove an existing file, use Downloaded and Delete selected files. Deleted offers explicit restoration, and Removal log shows file removals."
+    },
+    {
+      "title": "Media Library search and item details",
+      "body": "Open Media Library and choose All, Videos, Images, Audio, or Favorites. Search, date, subscription, source, lifecycle, and last known availability filter the canonical catalog. Previous results remain visible while a new search loads; actions wait for the current results. Saved views store the search, filters, sort and layout. Select items opens bulk tools. Select loaded and Select all matches have different scopes. Choose an item's title to inspect its source, file, and recent jobs. Preview file requests access only after activation; use Open file if the built-in player cannot read the format. Open in Localization Studio is offered for available video and audio."
+    },
+    {
+      "title": "Subscription rows and status display",
+      "body": "Video Archiver subscriptions show thumbnail rows. Open folder and the info icon stay at the right edge. The info icon expands that subscription's overview, media, activity, settings and recovery actions in place; press it again or Close details to collapse. Thumbnail placeholders mean no usable saved preview is available. Browsing does not generate thumbnails or fetch remote previews. Every module keeps the central glass screen between the left and right module buttons. Video Archiver Subscriptions supplies live status; other modules currently leave the screen blank. Status counts explicitly identify a matching subset when search, group or status filters apply. Its attention and retry controls filter the saved list; the fixed right-side Details button expands the breakdown downward and Show all clears the attention filter. Drag empty dark header or frame areas to move the window; buttons, inputs and glass content do not initiate dragging. Semantic actions use subscriptions.select.<id>, subscriptions.folder.<id>, subscriptions.details.*, and subscriptions.status.*."
+    },
+    {
+      "title": "Complete media search and selection",
+      "body": "Search queries the complete canonical scope. Full lists use a continuous scroll range; only nearby rows and previews are mounted, with bounded metadata pages behind the scenes. Match counts describe the full query, not the mounted rows. Select all matches retains stable IDs across the whole query. Metadata and thumbnails load on demand. Model operation uses library.query, library.selection and jobs.search; the bridge can scroll declared collection surfaces to inspect first, middle and last records without native input. Re-audit after scrolling because row controls are mounted only near the viewport."
+    },
+    {
+      "title": "File deletion and download destinations",
+      "body": "File deletion keeps canonical metadata, identities, playlist/subscription memberships and no-redownload tombstones. In Video Archiver, open a subscription's Media tab. Downloaded supports selection across all matches. Deleted offers Restore and redownload for exact selected videos. Removal log shows completed file removals and successful restores, including files shared with that source. Permanent deletion reclaims file space immediately; Recycle Bin space remains occupied until emptied. Large selections execute in bounded batches with per-item outcomes. Queued transfers and retries refuse deleted media. Host Downloads is independent of executable/worktree location. If configured storage is unavailable before transfer, fallback records both requested and actual directories and reason in that job attempt; membership follows the saved item. File/folder lookup and opening run outside the UI with bounded admission. An OS request exceeding its deadline reports an unknown outcome rather than claiming it opened."
     }
   ]
 }

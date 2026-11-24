@@ -1,0 +1,149 @@
+[
+  {
+    "at_utc": "2026-10-20T22:01:26.7626336Z",
+    "relative_ms": 119.0461,
+    "qpc": "29012007690388",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 0,
+    "tid": -1,
+    "cpu": 1,
+    "fields": {
+      "ImageBase": "18446735301052203008",
+      "ImageSize": 21299200,
+      "ImageChecksum": 13113301,
+      "TimeDateStamp": -39195276,
+      "DefaultBase": "0",
+      "BuildTime": null,
+      "FileName": "C:\\WINDOWS\\system32\\ntoskrnl.exe"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:01:26.7626409Z",
+    "relative_ms": 119.0534,
+    "qpc": "29012007690461",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 0,
+    "tid": -1,
+    "cpu": 1,
+    "fields": {
+      "ImageBase": "18446735299203956736",
+      "ImageSize": 630784,
+      "ImageChecksum": 638747,
+      "TimeDateStamp": 1420653244,
+      "DefaultBase": "0",
+      "BuildTime": null,
+      "FileName": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:01:26.7626613Z",
+    "relative_ms": 119.0738,
+    "qpc": "29012007690665",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 0,
+    "tid": -1,
+    "cpu": 1,
+    "fields": {
+      "ImageBase": "18446735299307307008",
+      "ImageSize": 159744,
+      "ImageChecksum": 211183,
+      "TimeDateStamp": -717462915,
+      "DefaultBase": "0",
+      "BuildTime": null,
+      "FileName": "C:\\WINDOWS\\system32\\DRIVERS\\WinSetupMon.sys"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:01:26.7626630Z",
+    "relative_ms": 119.0755,
+    "qpc": "29012007690682",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 0,
+    "tid": -1,
+    "cpu": 1,
+    "fields": {
+      "ImageBase": "18446735299308748800",
+      "ImageSize": 3657728,
+      "ImageChecksum": 3685041,
+      "TimeDateStamp": 1218398404,
+      "DefaultBase": "0",
+      "BuildTime": null,
+      "FileName": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:02:59.0354466Z",
+    "relative_ms": 92391.8591,
+    "qpc": "29012930418518",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 431688,
+    "tid": -1,
+    "cpu": 18,
+    "fields": {
+      "ImageBase": "140701283057664",
+      "ImageSize": 64196608,
+      "ImageChecksum": 0,
+      "TimeDateStamp": 0,
+      "DefaultBase": "140701283057664",
+      "BuildTime": null,
+      "FileName": "C:\\Users\\Ilja Smets\\AppData\\Local\\VoxVulgi\\desktop.exe"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:02:59.1297754Z",
+    "relative_ms": 92486.1879,
+    "qpc": "29012931361806",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 431688,
+    "tid": -1,
+    "cpu": 18,
+    "fields": {
+      "ImageBase": "140727453089792",
+      "ImageSize": 4202496,
+      "ImageChecksum": 4240117,
+      "TimeDateStamp": 0,
+      "DefaultBase": "140727453089792",
+      "BuildTime": null,
+      "FileName": "C:\\Windows\\System32\\KernelBase.dll"
+    }
+  },
+  {
+    "at_utc": "2026-10-20T22:02:59.1300205Z",
+    "relative_ms": 92486.433,
+    "qpc": "29012931364257",
+    "event_name": "Image/DCStart",
+    "id": 65535,
+    "version": 3,
+    "opcode": 3,
+    "pid": 431688,
+    "tid": -1,
+    "cpu": 6,
+    "fields": {
+      "ImageBase": "140727494508544",
+      "ImageSize": 2519040,
+      "ImageChecksum": 2533631,
+      "TimeDateStamp": 0,
+      "DefaultBase": "140727494508544",
+      "BuildTime": null,
+      "FileName": "C:\\Windows\\System32\\ntdll.dll"
+    }
+  }
+]

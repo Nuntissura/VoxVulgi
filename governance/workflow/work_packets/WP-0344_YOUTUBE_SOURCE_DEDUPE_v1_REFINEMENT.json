@@ -1,0 +1,18 @@
+{
+  "file_id": "WP-0344-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-11",
+  "wp": "WP-0344",
+  "operator_request": "Skip already-known channels and playlists when adding Chrome sources to VoxVulgi, like the Singles flow, and keep existing sources and jobs through update and restart.",
+  "spec_anchors": ["VV-0344-POLICY-001", "VV-0344-POLICY-002"],
+  "research": [
+    "subscriptions.rs and LibraryPage.tsx: exact-URL matches are returned as rows, so Subscribe & index cannot distinguish them from a new source and can queue them again",
+    "https://support.google.com/youtube/answer/11585688: YouTube handles are case-insensitive",
+    "https://support.google.com/youtube/answer/6180214: ID, handle, custom and legacy channel URLs are distinct forms",
+    "Existing Singles admission and subscription child publication already share the canonical media identity and saved/active/deleted checks"
+  ],
+  "approach": "Classify positive same-source matches by exact playlist ID or the same documented channel route and identity. Use one engine lookup for early duplicate reporting and final serialized admission. Queue indexing only for a newly saved source.",
+  "rejected": ["Merge by title or inferred alias", "Rewrite or reactivate historical subscription rows", "Queue an existing source from the add form"],
+  "red_team": ["Tracking query changes cannot create a second subscription", "Unknown handle-to-ID equivalence cannot merge different sources", "Concurrent adds cannot both create a row", "Archived and operator-deleted subscriptions remain unchanged", "Verify live imports independently before removing any tab"],
+  "validation": "Prove same-source, distinct-source, paused and deleted cases through focused engine and UI checks and verify child dedupe remains canonical."
+}

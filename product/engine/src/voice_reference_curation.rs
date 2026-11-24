@@ -248,7 +248,7 @@ fn report_dir(paths: &AppPaths, item_id: &str) -> PathBuf {
         .join("voice_reference_curation")
 }
 
-fn report_paths(paths: &AppPaths, item_id: &str, speaker_key: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn report_paths(paths: &AppPaths, item_id: &str, speaker_key: &str) -> (PathBuf, PathBuf) {
     let stem = format!("voice_reference_curation_v1_{}", sanitize_key(speaker_key));
     let dir = report_dir(paths, item_id);
     (
@@ -257,7 +257,7 @@ fn report_paths(paths: &AppPaths, item_id: &str, speaker_key: &str) -> (PathBuf,
     )
 }
 
-fn sanitize_key(raw: &str) -> String {
+pub(crate) fn sanitize_key(raw: &str) -> String {
     let mut out = String::new();
     let mut prev_underscore = false;
     for ch in raw.trim().chars() {
@@ -284,7 +284,7 @@ fn sanitize_key(raw: &str) -> String {
     }
 }
 
-fn analyze_reference_audio(
+pub(crate) fn analyze_reference_audio(
     paths: &AppPaths,
     input_path: &Path,
     temp_dir: &Path,
@@ -303,7 +303,7 @@ fn analyze_reference_audio(
     jobs::analyze_audio_for_qc(paths, input_path, temp_dir, slug)
 }
 
-fn score_reference(
+pub(crate) fn score_reference(
     entry: AnalyzedReference,
     median_pitch_hz: Option<f32>,
 ) -> VoiceReferenceCurationEntry {
@@ -381,7 +381,7 @@ fn score_reference(
     }
 }
 
-fn recommended_compact_paths(entries: &[VoiceReferenceCurationEntry]) -> Vec<String> {
+pub(crate) fn recommended_compact_paths(entries: &[VoiceReferenceCurationEntry]) -> Vec<String> {
     let mut selected = Vec::new();
     let mut total_duration = 0i64;
     for entry in entries.iter().filter(|entry| entry.fail_count == 0) {
@@ -413,7 +413,7 @@ fn recommended_compact_paths(entries: &[VoiceReferenceCurationEntry]) -> Vec<Str
     selected
 }
 
-fn build_summary(entries: &[VoiceReferenceCurationEntry]) -> Vec<String> {
+pub(crate) fn build_summary(entries: &[VoiceReferenceCurationEntry]) -> Vec<String> {
     if entries.is_empty() {
         return vec!["No references were available to curate.".to_string()];
     }
@@ -443,7 +443,7 @@ fn build_summary(entries: &[VoiceReferenceCurationEntry]) -> Vec<String> {
     out
 }
 
-fn render_markdown(report: &VoiceReferenceCurationReport) -> String {
+pub(crate) fn render_markdown(report: &VoiceReferenceCurationReport) -> String {
     let mut out = String::new();
     out.push_str("# Voice Reference Curation Report\n\n");
     out.push_str(&format!(
@@ -588,7 +588,7 @@ fn pitch_consistency(pitch_hz: Option<f32>, median_pitch_hz: Option<f32>) -> f32
     }
 }
 
-fn median_pitch(values: &[f32]) -> Option<f32> {
+pub(crate) fn median_pitch(values: &[f32]) -> Option<f32> {
     if values.is_empty() {
         return None;
     }
@@ -601,7 +601,7 @@ fn clamp01(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }
 
-fn file_label(path: &Path) -> String {
+pub(crate) fn file_label(path: &Path) -> String {
     if let Some(value) = path.file_name().and_then(|value| value.to_str()) {
         value.to_string()
     } else {
@@ -609,7 +609,7 @@ fn file_label(path: &Path) -> String {
     }
 }
 
-fn normalize_mode(raw: &str) -> Result<&'static str> {
+pub(crate) fn normalize_mode(raw: &str) -> Result<&'static str> {
     match raw.trim() {
         "" | "ranked" => Ok("ranked"),
         "compact" => Ok("compact"),
@@ -646,13 +646,13 @@ impl<'a> ScoreTermInput<'a> {
 }
 
 #[derive(Debug, Clone)]
-struct AnalyzedReference {
-    path: String,
-    label: String,
-    stats: VoiceAudioStats,
-    warnings: Vec<String>,
-    warn_count: usize,
-    fail_count: usize,
+pub(crate) struct AnalyzedReference {
+    pub(crate) path: String,
+    pub(crate) label: String,
+    pub(crate) stats: VoiceAudioStats,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) warn_count: usize,
+    pub(crate) fail_count: usize,
 }
 
 #[cfg(test)]

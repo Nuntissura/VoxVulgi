@@ -22,6 +22,51 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
 
+#[path = "download_destination.rs"]
+mod download_destination;
+pub use download_destination::DownloadDestination;
+#[path = "image_recurring.rs"]
+mod image_recurring;
+pub use image_recurring::enqueue_image_subscription_refresh;
+
+#[path = "refresh_requests.rs"]
+mod refresh_requests;
+#[path = "job_shutdown_diagnostics.rs"]
+mod job_shutdown_diagnostics;
+#[path = "jobs_search.rs"]
+mod canonical_search;
+pub use canonical_search::{search_jobs_page, search_jobs_page_with_status, search_jobs_page_with_filters, search_job_groups_page, search_job_group_members, JobGroupMember, JobSearchPage, JobGroupPage};
+pub(crate) use canonical_search::{job_group_key, BlankJobGroups};
+#[path = "playlist_index.rs"]
+pub(crate) mod playlist_index;
+#[path = "provider_index.rs"]
+mod provider_index;
+pub(crate) mod surreal_tiktok;
+pub use surreal_tiktok::TiktokAuthStatus;
+pub(crate) use surreal_tiktok::{trial_tiktok_download, trial_tiktok_refresh};
+pub(crate) mod surreal_instagram;
+#[path = "jobs_dub_render.rs"]
+pub(crate) mod dub_render;
+#[path = "jobs_dub_media.rs"]
+pub(crate) mod dub_media;
+pub(crate) use surreal_instagram::{
+    trial_instagram_download, trial_instagram_refresh_capabilities, trial_instagram_single_sources,
+};
+#[cfg(test)]
+#[path = "direct_http_progress_tests.rs"]
+mod direct_http_progress_tests;
+#[path = "subscription_publication.rs"]
+mod subscription_publication;
+pub use playlist_index::{latest_subscription_index_status, subscription_index_status, HeldIndexItem, SubscriptionIndexReceipt};
+pub(crate) use playlist_index::TrialIndexProgress;
+
+#[cfg(test)]
+#[path = "jobs_search_tests.rs"]
+mod jobs_search_tests;
+#[cfg(test)]
+#[path = "subscription_scheduler_tests.rs"]
+mod subscription_scheduler_tests;
+
 static JOB_RUNNER_SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static JOB_RUNNER_SAFE_MODE: AtomicBool = AtomicBool::new(false);
 static SELECTED_DOWNLOAD_PUBLICATION: Mutex<()> = Mutex::new(());
@@ -37,13 +82,15 @@ struct CurrentJobExecutionContext {
     job_id: String,
     last_checked: Instant,
     canceled: bool,
+    /// WP-0353: SurrealDB worker attempts poll their own job store instead of the SQLite row.
+    probe: Option<Box<dyn Fn() -> bool>>,
 }
 
 thread_local! {
     static CURRENT_JOB_EXECUTION: std::cell::RefCell<Option<CurrentJobExecutionContext>> = const { std::cell::RefCell::new(None) };
 }
 
-struct CurrentJobExecutionGuard;
+pub(crate) struct CurrentJobExecutionGuard;
 
 impl CurrentJobExecutionGuard {
     fn enter(paths: AppPaths, job_id: String) -> Self {
@@ -53,6 +100,22 @@ impl CurrentJobExecutionGuard {
                 job_id,
                 last_checked: Instant::now() - Duration::from_secs(1),
                 canceled: false,
+                probe: None,
+            });
+        });
+        Self
+    }
+
+    /// WP-0353: the SurrealDB worker's attempt scope. External commands started on this thread
+    /// through `external_command_cancel_requested` stop when `probe` reports the attempt canceled.
+    pub(crate) fn enter_with_cancel_probe(paths: AppPaths, job_id: String, probe: Box<dyn Fn() -> bool>) -> Self {
+        CURRENT_JOB_EXECUTION.with(|slot| {
+            *slot.borrow_mut() = Some(CurrentJobExecutionContext {
+                paths,
+                job_id,
+                last_checked: Instant::now() - Duration::from_secs(1),
+                canceled: false,
+                probe: Some(probe),
             });
         });
         Self
@@ -84,7 +147,10 @@ pub(crate) fn external_command_cancel_requested() -> bool {
             return false;
         };
         if context.last_checked.elapsed() >= Duration::from_millis(250) {
-            context.canceled = is_canceled(&context.paths, &context.job_id).unwrap_or(false);
+            context.canceled = match &context.probe {
+                Some(probe) => probe(),
+                None => is_canceled(&context.paths, &context.job_id).unwrap_or(false),
+            };
             context.last_checked = Instant::now();
         }
         context.canceled
@@ -120,7 +186,12 @@ const META_KEY_JOBS_QUEUE_PAUSED: &str = "jobs_queue_paused";
 // downloads or localization. Transient — cleared at startup so a restart resumes the
 // re-queued recurring work (see `requeue_orphaned_running_jobs` + `start_runner`).
 const META_KEY_JOBS_RECURRING_PAUSED: &str = "jobs_recurring_paused";
-const META_KEY_JOBS_MAX_CONCURRENCY: &str = "jobs_max_concurrency";
+pub(crate) const META_KEY_JOBS_MAX_CONCURRENCY: &str = "jobs_max_concurrency";
+/// WP-0321 S6: bounded archived-attempt history kept in `job_attempt` per surviving `job` row
+/// once it is superseded by a later attempt for the same video (`job.target_key`). Older
+/// superseded rows beyond this count are still deduped and deleted during the v58 migration, but
+/// do not get a `job_attempt` record. Shared with `jobs.rs`'s reopen/archive path.
+pub const JOB_ATTEMPT_HISTORY_LIMIT: u32 = 5;
 
 // WP-0258 (2d): batch retry is a write-path op that was observed blocking the UI ~197 s while
 // it re-enqueued thousands of failed children (each `retry_job` opens its own short write conn).
@@ -164,7 +235,7 @@ const UNCLASSIFIED_JOB_TRACK: &str = "unclassified";
 // WP-0320: job-history retention purge. Localization job types are excluded by construction (an
 // explicit allow-list of purgeable types, not a deny-list) because `ON DELETE RESTRICT` foreign
 // keys reference them; when a job type is not obviously safe to purge, it stays off this list.
-const PURGEABLE_TERMINAL_JOB_TYPES: [JobType; 5] = [
+pub(crate) const PURGEABLE_TERMINAL_JOB_TYPES: [JobType; 5] = [
     JobType::DownloadDirectUrl,
     JobType::YoutubeSubscriptionRefreshV1,
     JobType::InstagramSubscriptionRefreshV1,
@@ -183,28 +254,28 @@ const SUBSCRIPTIONS_EXPORT_FIRST_DELAY_SECS: u64 = 60 * 60;
 const SUBSCRIPTIONS_EXPORT_INTERVAL_SECS: u64 = 24 * 60 * 60;
 /// True while a runner-scheduled subscription export is still running on its own thread.
 static SUBSCRIPTIONS_EXPORT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-const META_KEY_TERMINAL_JOB_RETENTION_DAYS: &str = "terminal_job_retention_days";
+pub(crate) const META_KEY_TERMINAL_JOB_RETENTION_DAYS: &str = "terminal_job_retention_days";
 // Off by default: automatic history deletion is opt-in through Options (WP-0320); the manual
 // backup-first purge remains available for an immediate, previewed cleanup.
-const DEFAULT_TERMINAL_JOB_RETENTION_DAYS: u32 = 0;
-const MAX_TERMINAL_JOB_RETENTION_DAYS: u32 = 3_650;
+pub(crate) const DEFAULT_TERMINAL_JOB_RETENTION_DAYS: u32 = 0;
+pub(crate) const MAX_TERMINAL_JOB_RETENTION_DAYS: u32 = 3_650;
 
 // WP-0257 (#3/#4): operator-tunable anti-bot pacing. Bursting channel/subscription
 // enumerations is what trips YouTube anti-bot in the first place; these knobs space the
 // recurring lane out and trickle "Update all" instead of firing every subscription at once.
-const META_KEY_RECURRING_MIN_INTERVAL_SECS: &str = "antibot_recurring_min_interval_secs";
-const META_KEY_RECURRING_JITTER_SECS: &str = "antibot_recurring_jitter_secs";
-const META_KEY_UPDATE_ALL_BATCH: &str = "antibot_update_all_batch_size";
+pub(crate) const META_KEY_RECURRING_MIN_INTERVAL_SECS: &str = "antibot_recurring_min_interval_secs";
+pub(crate) const META_KEY_RECURRING_JITTER_SECS: &str = "antibot_recurring_jitter_secs";
+pub(crate) const META_KEY_UPDATE_ALL_BATCH: &str = "antibot_update_all_batch_size";
 static ANTIBOT_PACING_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 // Subtitle artifact publication is a two-resource operation: select the next database version,
 // publish three filesystem artifacts, then insert the track row. The database writer permit must
 // never span filesystem I/O, so a process-local publication lock preserves version selection
 // across parallel localization workers while each DB admission remains short and non-nested.
 static SUBTITLE_TRACK_PUBLICATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-const DEFAULT_RECURRING_MIN_INTERVAL_SECS: u64 = 60;
-const MAX_RECURRING_MIN_INTERVAL_SECS: u64 = 3600;
-const DEFAULT_RECURRING_JITTER_SECS: u64 = 60;
-const MAX_RECURRING_JITTER_SECS: u64 = 3600;
+pub(crate) const DEFAULT_RECURRING_MIN_INTERVAL_SECS: u64 = 60;
+pub(crate) const MAX_RECURRING_MIN_INTERVAL_SECS: u64 = 3600;
+pub(crate) const DEFAULT_RECURRING_JITTER_SECS: u64 = 60;
+pub(crate) const MAX_RECURRING_JITTER_SECS: u64 = 3600;
 // WP-0263: Instagram/Meta anti-bot is materially stricter than YouTube. Instagram
 // subscription ENUMERATION (profile feed expansion) gets its own, far more conservative
 // recurring inter-dispatch cooldown so a profile refresh never bursts. Default 900s (15 min)
@@ -213,9 +284,9 @@ const META_KEY_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: &str =
     "antibot_instagram_recurring_min_interval_secs";
 const DEFAULT_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: u64 = 900;
 const MAX_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: u64 = 86_400;
-const DEFAULT_UPDATE_ALL_BATCH: usize = 25;
-const MAX_UPDATE_ALL_BATCH: usize = 5000;
-const YT_DLP_EXPAND_TIMEOUT_SECS: u64 = 900;
+pub(crate) const DEFAULT_UPDATE_ALL_BATCH: usize = 25;
+pub(crate) const MAX_UPDATE_ALL_BATCH: usize = 5000;
+pub(crate) const YT_DLP_EXPAND_TIMEOUT_SECS: u64 = 900;
 const YT_DLP_DOWNLOAD_TIMEOUT_SECS: u64 = 7200;
 const YT_DLP_RETRIES: u32 = 3;
 const YT_DLP_FRAGMENT_RETRIES: u32 = 3;
@@ -230,7 +301,7 @@ const YT_DLP_RATE_LIMIT_RETRIES: u32 = 2;
 const YT_DLP_RATE_LIMIT_MIN_DELAY_SECS: u64 = 20;
 const YT_DLP_RATE_LIMIT_MAX_DELAY_SECS: u64 = 60;
 const EXTERNAL_CMD_POLL_INTERVAL_MS: u64 = 200;
-const EXPERIMENTAL_VOICE_BACKEND_TIMEOUT_SECS: u64 = 7200;
+pub(crate) const EXPERIMENTAL_VOICE_BACKEND_TIMEOUT_SECS: u64 = 7200;
 // Spleeter loads only up to 600s of audio (separate_to_file duration default)
 // and, with multiprocess disabled, runs single-process TF inference. 30 min is
 // a generous ceiling that still guarantees the job cannot hang indefinitely.
@@ -239,10 +310,10 @@ const SPLEETER_SEPARATE_TIMEOUT_SECS: u64 = 1800;
 // TTS, demucs). These spawn heavy Python processes that on first run may also
 // pull model weights; 1h is generous for our clip lengths while still
 // guaranteeing the job cannot hang forever and stays cancellable.
-const PYTHON_MODEL_JOB_TIMEOUT_SECS: u64 = 3600;
+pub(crate) const PYTHON_MODEL_JOB_TIMEOUT_SECS: u64 = 3600;
 // ffmpeg filter/transcode passes (e.g. vocal cleanup). Short single-pass work;
 // 30 min is purely a deadlock/stall ceiling.
-const FFMPEG_FILTER_TIMEOUT_SECS: u64 = 1800;
+pub(crate) const FFMPEG_FILTER_TIMEOUT_SECS: u64 = 1800;
 // Stuck-job watchdog. A job is "stalled" when it stays Running with no change
 // to its progress value. WARN only logs (observability); FAIL auto-fails the
 // job as a last-resort backstop. FAIL must stay ABOVE the longest single
@@ -586,7 +657,7 @@ pub enum JobTrack {
 }
 
 impl JobTrack {
-    const ALL: [JobTrack; 9] = [
+    pub(crate) const ALL: [JobTrack; 9] = [
         JobTrack::YoutubeSingle,
         JobTrack::YoutubeRecurring,
         JobTrack::InstagramSingle,
@@ -612,7 +683,7 @@ impl JobTrack {
         }
     }
 
-    fn from_str(value: &str) -> Option<Self> {
+    pub(crate) fn from_str(value: &str) -> Option<Self> {
         match value.trim() {
             "youtube_single" => Some(JobTrack::YoutubeSingle),
             "youtube_recurring" => Some(JobTrack::YoutubeRecurring),
@@ -644,7 +715,7 @@ impl JobTrack {
         }
     }
 
-    fn meta_key(self) -> &'static str {
+    pub(crate) fn meta_key(self) -> &'static str {
         match self {
             JobTrack::YoutubeSingle => META_KEY_TRACK_LIMIT_YOUTUBE_SINGLE,
             JobTrack::YoutubeRecurring => META_KEY_TRACK_LIMIT_YOUTUBE_RECURRING,
@@ -1008,16 +1079,16 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct ImportLocalParams {
-    path: String,
+pub(crate) struct ImportLocalParams {
+    pub(crate) path: String,
     #[serde(default)]
-    add_to_localization_workspace: bool,
+    pub(crate) add_to_localization_workspace: bool,
     #[serde(default = "default_true")]
-    apply_batch_on_import: bool,
+    pub(crate) apply_batch_on_import: bool,
     #[serde(default)]
-    reuse_existing_item: bool,
+    pub(crate) reuse_existing_item: bool,
     #[serde(default)]
-    duplicate_of_item_id: Option<String>,
+    pub(crate) duplicate_of_item_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1031,43 +1102,99 @@ struct InstallPhase2PacksV1Params {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct AsrLocalParams {
-    item_id: String,
-    lang: Option<String>,
-    model_id: String,
+pub(crate) struct AsrLocalParams {
+    pub(crate) item_id: String,
+    pub(crate) lang: Option<String>,
+    pub(crate) model_id: String,
     #[serde(default)]
     batch_on_import: bool,
     #[serde(default)]
     pipeline: Option<LocalizationPipelineOptions>,
 }
 
+impl AsrLocalParams {
+    pub(crate) fn standalone(item_id: String, lang: Option<String>, model_id: String) -> Self {
+        Self {
+            item_id,
+            lang: lang.map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && value != "auto"),
+            model_id,
+            batch_on_import: false,
+            pipeline: None,
+        }
+    }
+
+    pub(crate) fn is_standalone(&self) -> bool {
+        !self.batch_on_import && self.pipeline.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct TranslateLocalParams {
-    item_id: String,
-    source_track_id: String,
-    model_id: String,
+pub(crate) struct TranslateLocalParams {
+    pub(crate) item_id: String,
+    pub(crate) source_track_id: String,
+    pub(crate) model_id: String,
     #[serde(default)]
-    glossary_entries: Option<Vec<translate::GlossaryEntry>>,
+    pub(crate) glossary_entries: Option<Vec<translate::GlossaryEntry>>,
     #[serde(default)]
-    translation_style: Option<translate::TranslationStyleSettings>,
+    pub(crate) translation_style: Option<translate::TranslationStyleSettings>,
     #[serde(default)]
     batch_on_import: bool,
     #[serde(default)]
     pipeline: Option<LocalizationPipelineOptions>,
 }
 
+impl TranslateLocalParams {
+    pub(crate) fn standalone(
+        item_id: String,
+        source_track_id: String,
+        model_id: String,
+        glossary_entries: Vec<translate::GlossaryEntry>,
+        translation_style: translate::TranslationStyleSettings,
+    ) -> Self {
+        Self {
+            item_id,
+            source_track_id,
+            model_id,
+            glossary_entries: Some(glossary_entries),
+            translation_style: Some(translation_style),
+            batch_on_import: false,
+            pipeline: None,
+        }
+    }
+
+    pub(crate) fn is_standalone(&self) -> bool {
+        !self.batch_on_import && self.pipeline.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct DiarizeLocalV1Params {
-    item_id: String,
-    source_track_id: String,
+pub(crate) struct DiarizeLocalV1Params {
+    pub(crate) item_id: String,
+    pub(crate) source_track_id: String,
     #[serde(default)]
-    backend: Option<String>,
+    pub(crate) backend: Option<String>,
     #[serde(default)]
-    speaker_count: DiarizationSpeakerCountRequest,
+    pub(crate) speaker_count: DiarizationSpeakerCountRequest,
     #[serde(default)]
     batch_on_import: bool,
     #[serde(default)]
     pipeline: Option<LocalizationPipelineOptions>,
+}
+
+impl DiarizeLocalV1Params {
+    pub(crate) fn standalone(
+        item_id: String, source_track_id: String, speaker_count: DiarizationSpeakerCountRequest,
+    ) -> Self {
+        Self {
+            item_id, source_track_id, backend: Some("baseline".into()), speaker_count,
+            batch_on_import: false, pipeline: None,
+        }
+    }
+
+    pub(crate) fn is_standalone(&self) -> bool {
+        !self.batch_on_import && self.pipeline.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1225,35 +1352,35 @@ impl DiarizationSpeakerCountRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct NormalizedDiarizationSpeakerCount {
-    mode: String,
-    exact_speakers: Option<u32>,
-    min_speakers: Option<u32>,
-    max_speakers: Option<u32>,
+pub(crate) struct NormalizedDiarizationSpeakerCount {
+    pub(crate) mode: String,
+    pub(crate) exact_speakers: Option<u32>,
+    pub(crate) min_speakers: Option<u32>,
+    pub(crate) max_speakers: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct LocalizationPipelineOptions {
+pub struct LocalizationPipelineOptions {
     #[serde(default)]
-    auto_pipeline: bool,
+    pub auto_pipeline: bool,
     #[serde(default)]
-    output_mode: Option<String>,
+    pub output_mode: Option<String>,
     #[serde(default)]
-    source_track_id: Option<String>,
+    pub source_track_id: Option<String>,
     #[serde(default)]
-    separation_backend: Option<String>,
+    pub separation_backend: Option<String>,
     #[serde(default)]
-    queue_export_pack: bool,
+    pub queue_export_pack: bool,
     #[serde(default)]
-    queue_qc: bool,
+    pub queue_qc: bool,
     #[serde(default)]
-    variant_label: Option<String>,
+    pub variant_label: Option<String>,
     #[serde(default)]
-    tts_backend_id: Option<String>,
+    pub tts_backend_id: Option<String>,
     #[serde(default)]
-    speaker_overrides: Vec<SpeakerRenderOverride>,
+    pub speaker_overrides: Vec<SpeakerRenderOverride>,
     #[serde(default, alias = "speakerCount")]
-    speaker_count: DiarizationSpeakerCountRequest,
+    pub speaker_count: DiarizationSpeakerCountRequest,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1394,21 +1521,21 @@ pub struct VoiceAbPreviewQueueSummary {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct DiarizeLocalV1Output {
-    schema_version: Option<u32>,
+pub(crate) struct DiarizeLocalV1Output {
+    pub(crate) schema_version: Option<u32>,
     #[serde(default)]
-    algorithm: Option<String>,
+    pub(crate) algorithm: Option<String>,
     #[serde(default)]
-    speaker_count: Option<serde_json::Value>,
+    pub(crate) speaker_count: Option<serde_json::Value>,
     #[serde(default)]
-    observed_speakers: Vec<String>,
-    segments: Vec<DiarizeLocalV1Segment>,
+    pub(crate) observed_speakers: Vec<String>,
+    pub(crate) segments: Vec<DiarizeLocalV1Segment>,
     #[serde(default)]
     exclusive_segments: Vec<DiarizeLocalV1Segment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct DiarizeLocalV1Segment {
+pub(crate) struct DiarizeLocalV1Segment {
     start_ms: i64,
     end_ms: i64,
     speaker: String,
@@ -1596,7 +1723,7 @@ fn summarize_voice_clone_report(report: &VoiceCloneReport) -> VoiceCloneOutcomeS
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct TtsManifestMeta {
+pub(crate) struct TtsManifestMeta {
     #[serde(default)]
     backend: Option<String>,
     #[serde(default)]
@@ -1749,6 +1876,10 @@ struct DownloadDirectUrlParams {
     browser_cookie_source: Option<String>,
     #[serde(default)]
     subscription_id: Option<String>,
+    #[serde(default)]
+    subscription_order: Option<u64>,
+    #[serde(default)]
+    subscription_batch_created_at_ms: Option<i64>,
     /// Enqueue-time source snapshot retained when the subscription lookup is unavailable later.
     #[serde(default)]
     source_display_name: Option<String>,
@@ -1799,6 +1930,11 @@ struct YoutubeSubscriptionRefreshV1Params {
     preset_id: Option<String>,
 }
 
+pub(crate) fn youtube_refresh_subscription_id(params_json: &str) -> Option<String> {
+    serde_json::from_str::<YoutubeSubscriptionRefreshV1Params>(params_json)
+        .ok().map(|params| params.subscription_id)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DownloadImageBatchParams {
     start_urls: Vec<String>,
@@ -1812,11 +1948,13 @@ struct DownloadImageBatchParams {
     output_dir: Option<String>,
     #[serde(default, skip_serializing)]
     auth_cookie: Option<String>,
+    #[serde(default)]
+    source_subscription_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-struct DownloadTarget {
-    url: String,
+pub(crate) struct DownloadTarget {
+    pub(crate) url: String,
     provider: &'static str,
     canonical_source_url: Option<String>,
 }
@@ -1843,7 +1981,7 @@ pub struct JobTrackRuntimeSettings {
 }
 
 impl JobTrackRuntimeSettings {
-    fn for_track(&self, track: JobTrack) -> usize {
+    pub(crate) fn for_track(&self, track: JobTrack) -> usize {
         match track {
             JobTrack::YoutubeSingle => self.youtube_single,
             JobTrack::YoutubeRecurring => self.youtube_recurring,
@@ -1857,7 +1995,7 @@ impl JobTrackRuntimeSettings {
         }
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         for (name, value) in [
             ("youtube_single", self.youtube_single),
             ("youtube_recurring", self.youtube_recurring),
@@ -1954,7 +2092,7 @@ fn canonical_import_path(path: &str) -> Result<String> {
         .to_string())
 }
 
-fn import_path_match_key(path: &str) -> String {
+pub(crate) fn import_path_match_key(path: &str) -> String {
     path.trim()
         .replace('/', "\\")
         .trim_end_matches('\\')
@@ -2328,26 +2466,9 @@ pub fn enqueue_asr_local(
     item_id: String,
     lang: Option<String>,
 ) -> Result<JobRow> {
-    let lang = match lang {
-        Some(v) => {
-            let v = v.trim().to_string();
-            if v.is_empty() || v == "auto" {
-                None
-            } else {
-                Some(v)
-            }
-        }
-        None => None,
-    };
-
-    let model_id = paths.effective_asr_model_id();
-    let params_json = serde_json::to_string(&AsrLocalParams {
-        item_id: item_id.clone(),
-        lang,
-        model_id,
-        batch_on_import: false,
-        pipeline: None,
-    })?;
+    let params_json = serde_json::to_string(&AsrLocalParams::standalone(
+        item_id.clone(), lang, paths.effective_asr_model_id(),
+    ))?;
 
     enqueue_with_type_and_item_id(paths, JobType::AsrLocal, params_json, Some(item_id))
 }
@@ -2360,15 +2481,9 @@ pub fn enqueue_translate_local(
     let model_id = paths.effective_asr_model_id();
     let glossary_entries = translate::glossary_bundle(paths, Some(&item_id))?.effective_entries;
     let translation_style = translate::translation_style_load(paths, &item_id)?.unwrap_or_default();
-    let params_json = serde_json::to_string(&TranslateLocalParams {
-        item_id: item_id.clone(),
-        source_track_id,
-        model_id,
-        glossary_entries: Some(glossary_entries),
-        translation_style: Some(translation_style),
-        batch_on_import: false,
-        pipeline: None,
-    })?;
+    let params_json = serde_json::to_string(&TranslateLocalParams::standalone(
+        item_id.clone(), source_track_id, model_id, glossary_entries, translation_style,
+    ))?;
 
     enqueue_with_type_and_item_id(paths, JobType::TranslateLocal, params_json, Some(item_id))
 }
@@ -2836,7 +2951,7 @@ fn subtitle_document_segment_stats(
     }
 }
 
-fn empty_transcript_reason(raw_segment_count: usize, usable_segment_count: usize) -> &'static str {
+pub(crate) fn empty_transcript_reason(raw_segment_count: usize, usable_segment_count: usize) -> &'static str {
     if raw_segment_count == 0 {
         "no_speech_detected"
     } else if usable_segment_count == 0 {
@@ -2846,7 +2961,7 @@ fn empty_transcript_reason(raw_segment_count: usize, usable_segment_count: usize
     }
 }
 
-fn empty_transcript_error_message(
+pub(crate) fn empty_transcript_error_message(
     stage_label: &str,
     raw_segment_count: usize,
     usable_segment_count: usize,
@@ -2976,7 +3091,7 @@ fn decide_localization_next_stage(
     Ok(LocalizationNextStageDecision::Translate)
 }
 
-fn localization_output_mode(raw: Option<&str>) -> Result<String> {
+pub(crate) fn localization_output_mode(raw: Option<&str>) -> Result<String> {
     let value = raw
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -2995,7 +3110,7 @@ fn clamp_diarization_speaker_count(raw: Option<u32>) -> Option<u32> {
         .map(|value| value.min(DIARIZATION_SPEAKER_COUNT_MAX))
 }
 
-fn normalize_diarization_speaker_count(
+pub(crate) fn normalize_diarization_speaker_count(
     request: &DiarizationSpeakerCountRequest,
 ) -> Result<NormalizedDiarizationSpeakerCount> {
     let mode = request
@@ -3040,6 +3155,25 @@ fn normalize_diarization_speaker_count(
             "unsupported diarization speaker count mode: {other}"
         ))),
     }
+}
+
+pub(crate) fn assign_diarization_speakers(
+    source: &subtitles::SubtitleDocument, assignment_segments: &[DiarizeLocalV1Segment],
+) -> subtitles::SubtitleDocument {
+    let mut labeled = source.clone();
+    for seg in &mut labeled.segments {
+        let mut best_speaker = None;
+        let mut best_overlap = 0;
+        for diarized in assignment_segments {
+            let overlap = seg.end_ms.min(diarized.end_ms) - seg.start_ms.max(diarized.start_ms);
+            if overlap > best_overlap {
+                best_overlap = overlap;
+                best_speaker = Some(diarized.speaker.as_str());
+            }
+        }
+        seg.speaker = best_speaker.map(str::to_owned);
+    }
+    labeled
 }
 
 fn diarization_speaker_count_filename_suffix(
@@ -3934,6 +4068,12 @@ pub fn enqueue_youtube_subscription_refresh_v1(
     auth_cookie: Option<String>,
     preset_id: Option<String>,
 ) -> Result<JobRow> {
+    enqueue_youtube_subscription_refresh_with_intent(paths,subscription_id,output_dir,batch_id,auth_cookie,preset_id,false)
+}
+
+pub(crate) fn enqueue_youtube_subscription_refresh_with_intent(
+    paths: &AppPaths, subscription_id: String, output_dir: Option<String>, batch_id: Option<String>, auth_cookie: Option<String>, preset_id: Option<String>, manual: bool,
+) -> Result<JobRow> {
     let trimmed = subscription_id.trim();
     if trimmed.is_empty() {
         return Err(EngineError::InstallFailed(
@@ -3959,21 +4099,16 @@ pub fn enqueue_youtube_subscription_refresh_v1(
         )?;
         ensure_youtube_auth_not_blocked(paths, auth_key.as_deref())?;
     }
-    let params_json = serde_json::to_string(&YoutubeSubscriptionRefreshV1Params {
+    let refresh_params = YoutubeSubscriptionRefreshV1Params {
         subscription_id: trimmed.to_string(),
         source_display_name: subscription.as_ref().map(|sub| sub.title.clone()),
         source_page_url: subscription.as_ref().map(|sub| sub.source_url.clone()),
         max_items: None,
         output_dir,
         preset_id,
-    })?;
-    let job = enqueue_with_type_item_and_batch_id(
-        paths,
-        JobType::YoutubeSubscriptionRefreshV1,
-        params_json,
-        None,
-        batch_id.or_else(|| Some(Uuid::new_v4().to_string())),
-    )?;
+    };
+    let params_json=serde_json::to_string(&refresh_params)?;
+    let job=refresh_requests::enqueue(paths,&refresh_params,params_json,batch_id.or_else(||Some(Uuid::new_v4().to_string())),manual,auth_cookie.is_some())?;
 
     if let Some(cookie) = auth_cookie.as_deref() {
         if let Err(err) = write_job_cookie_secret(paths, &job.id, cookie) {
@@ -3990,6 +4125,22 @@ pub fn youtube_auth_preflight(
     paths: &AppPaths,
     url: Option<String>,
 ) -> Result<YoutubeAuthPreflightResult> {
+    youtube_auth_preflight_with_store(paths, url, None)
+}
+
+pub fn surreal_youtube_auth_preflight(
+    paths: &AppPaths,
+    url: Option<String>,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<YoutubeAuthPreflightResult> {
+    youtube_auth_preflight_with_store(paths, url, Some(store))
+}
+
+fn youtube_auth_preflight_with_store(
+    paths: &AppPaths,
+    url: Option<String>,
+    store: Option<&crate::surreal_trial::SurrealTrial>,
+) -> Result<YoutubeAuthPreflightResult> {
     let url = normalize_direct_url(url.as_deref().unwrap_or(DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL))?;
     if !is_youtube_url(&url) {
         return Err(EngineError::InstallFailed(
@@ -3998,7 +4149,9 @@ pub fn youtube_auth_preflight(
     }
 
     let auth_cookie = resolve_global_youtube_auth_cookie(paths);
-    let browser_source = if auth_cookie.is_none() {
+    // An isolated SurrealDB copy never reads a live browser. An installed profile tests the
+    // browser saved in Options when no imported cookie is saved, as the SQLite desktop does.
+    let browser_source = if auth_cookie.is_none() && (store.is_none() || surreal_installed_profile(paths)) {
         resolve_global_youtube_browser_source(paths)
     } else {
         None
@@ -4035,7 +4188,7 @@ pub fn youtube_auth_preflight(
             )
         };
     let js_runtime_available =
-        match append_yt_dlp_runtime_args(paths, &mut args, &url, auth_cookie_present) {
+        match append_yt_dlp_runtime_args_with(paths, &mut args, &url, auth_cookie_present, store) {
             Ok(value) => value,
             Err(error) => {
                 if let Some(cookie_file) = cookie_file.as_ref() {
@@ -4046,7 +4199,7 @@ pub fn youtube_auth_preflight(
         };
     // Deliberately do not use run_yt_dlp_with_browser_cookie_retry here. A public URL could
     // succeed on its guest retry and falsely declare the selected browser session connected.
-    let output_res = run_yt_dlp(paths, &args, None, 90, None);
+    let output_res = run_yt_dlp_output_mode(paths, &args, None, 90, None, false, None, store);
     if let Some(cookie_file) = cookie_file {
         let _ = std::fs::remove_file(cookie_file);
     }
@@ -4106,7 +4259,7 @@ pub fn youtube_auth_preflight(
 // probes Instagram's web_profile_info API with the resolved global cookie. A default stable
 // public profile is used when the operator does not pass a URL. This is a single metadata-only
 // request (no media download), so it is cheap and Meta-safe.
-const DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL: &str = "https://www.instagram.com/instagram/";
+pub(crate) const DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL: &str = "https://www.instagram.com/instagram/";
 
 pub fn instagram_auth_preflight(
     paths: &AppPaths,
@@ -4313,10 +4466,390 @@ fn register_youtube_auth_suspicion(paths: &AppPaths, auth_key: &str, target: &st
     armed
 }
 
-fn youtube_auth_material_key_from_cookie(cookie: &str) -> String {
+pub(crate) fn youtube_auth_material_key_from_cookie(cookie: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(cookie.as_bytes());
     format!("cookie:{}", hex::encode(hasher.finalize()))
+}
+
+pub(crate) fn surreal_youtube_auth_fingerprint(paths: &AppPaths) -> Result<String> {
+    let auth = surreal_youtube_saved_auth(paths)?;
+    if let Some(cookie) = auth.cookie.as_deref().filter(|_| !auth.browser_required) {
+        return Ok(youtube_auth_material_key_from_cookie(cookie));
+    }
+    Ok(match auth.browser_source.as_deref() {
+        Some(source) => format!("browser:{source}"),
+        None => youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_owned(),
+    })
+}
+
+pub(crate) fn surreal_youtube_saved_session(paths: &AppPaths) -> Result<Option<String>> {
+    let auth = surreal_youtube_saved_auth(paths)?;
+    Ok(if auth.browser_required { None } else { auth.cookie })
+}
+
+/// True when the SurrealDB profile is the installed application data rather than an isolated
+/// copy. An installed profile may use the operator's live browser and saved folders, as the
+/// SQLite desktop does; an isolated copy never does.
+pub(crate) fn surreal_installed_profile(paths: &AppPaths) -> bool {
+    paths.runtime_mode() != crate::paths::RuntimeMode::Isolated
+}
+
+#[derive(Default)]
+pub(crate) struct SurrealYoutubeSavedAuth {
+    pub cookie: Option<String>,
+    pub browser_required: bool,
+    /// Installed profiles only: jobs may read browser cookies because no imported cookie is
+    /// saved. Always false for an isolated copy and while the saved session needs reconnecting.
+    pub browser_fallback: bool,
+    /// Installed profiles only: the browser saved in Options. With `browser_fallback` it is
+    /// used for every YouTube download, like the SQLite desktop.
+    pub browser_source: Option<String>,
+}
+
+impl SurrealYoutubeSavedAuth {
+    /// Browser cookie source for one download, with the SQLite precedence: an imported cookie
+    /// wins, then the browser saved in Options, then the browser the job itself names.
+    pub(crate) fn browser_for(
+        &self, requested: bool, requested_source: Option<&str>,
+    ) -> Result<Option<String>> {
+        if !self.browser_fallback || self.cookie.is_some() {
+            return Ok(None);
+        }
+        if let Some(source) = &self.browser_source {
+            return Ok(Some(source.clone()));
+        }
+        browser_cookie_source_for_request(requested, requested_source)
+    }
+}
+
+pub(crate) fn surreal_youtube_saved_auth(paths: &AppPaths) -> Result<SurrealYoutubeSavedAuth> {
+    let installed = surreal_installed_profile(paths);
+    let config_path = paths.youtube_auth_config_path();
+    // As in the SQLite build, the profile and `config` folders may be junctions or links and are
+    // followed; the saved config file itself must be a regular, non-redirected file.
+    for path in [&paths.base_dir, &paths.config_dir(), &config_path] {
+        let file = path == &config_path;
+        let metadata = match if file { std::fs::symlink_metadata(path) } else { std::fs::metadata(path) } {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(SurrealYoutubeSavedAuth { browser_fallback: installed, ..Default::default() });
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let expected_kind = if file {
+            metadata.is_file() && !surreal_cookie_path_redirected(&metadata)
+        } else {
+            metadata.is_dir()
+        };
+        if !expected_kind {
+            return Err(EngineError::InstallFailed("Copied YouTube session config is not a regular local file".into()));
+        }
+    }
+    let auth = config::load_youtube_auth_config(paths)?;
+    if auth.reconnect_required_at_ms.is_some() {
+        return Ok(SurrealYoutubeSavedAuth { cookie: None, browser_required: true, ..Default::default() });
+    }
+    // The Options import stores inline Netscape material. Never resolve saved strings as file paths.
+    let records = auth.netscape_cookie_json.as_deref().and_then(cookie_records_from_structured_input);
+    let cookie = records.and_then(|records| format_netscape_cookie_records(&filter_youtube_cookie_records(records)));
+    if installed {
+        // SQLite precedence: the imported cookie supersedes a browser saved next to it. Without
+        // a cookie, downloads fall back to the saved browser or the browser each job names.
+        let browser_source = if cookie.is_some() {
+            None
+        } else {
+            normalize_browser_cookie_source(auth.browser_cookie_source.as_deref()).ok().flatten()
+        };
+        return Ok(SurrealYoutubeSavedAuth {
+            browser_required: cookie.is_none() && browser_source.is_some(),
+            browser_fallback: cookie.is_none(),
+            browser_source,
+            cookie,
+        });
+    }
+    Ok(SurrealYoutubeSavedAuth {
+        browser_required: auth.browser_cookie_source.is_some(),
+        cookie,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn surreal_cookie_path_redirected(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+pub(crate) struct SurrealYoutubeJobCookies(PathBuf);
+
+pub(crate) fn surreal_subscription_cookie(paths: &AppPaths, provider: &str, id: &str) -> Result<Option<String>> {
+    let invalid = || EngineError::InstallFailed("Invalid isolated subscription session location".into());
+    if !matches!(provider, "youtube" | "instagram") || id.is_empty()
+        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || !paths.base_dir.is_absolute() || paths.db_dir().join("app.sqlite").exists()
+    {
+        return Err(invalid());
+    }
+    let mut directory = paths.base_dir.canonicalize()?;
+    for component in ["secrets", "subscriptions", provider] {
+        directory.push(component);
+        match std::fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() && !surreal_cookie_path_redirected(&metadata) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            _ => return Err(invalid()),
+        }
+    }
+    let reader = SurrealYoutubeJobCookies(directory);
+    let path = reader.0.join(format!("{id}.cookie.txt"));
+    let raw = reader.read_bound(&path)?;
+    let Some(cookie) = normalize_auth_cookie_inline(raw)? else { return Ok(None); };
+    if provider == "youtube" {
+        if let Some(records) = cookie_records_from_structured_input(&cookie) {
+            return Ok(format_netscape_cookie_records(&filter_youtube_cookie_records(records)));
+        }
+        return Ok(Some(cookie));
+    }
+    Ok(netscape_cookie_text_to_header(&cookie).or(Some(cookie)))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CopiedRefreshCredential {
+    pub parent_attempt: i64,
+    pub digest: String,
+}
+
+impl CopiedRefreshCredential {
+    fn filename(&self, parent_id: &str) -> Option<String> {
+        (SurrealYoutubeJobCookies::canonical_id(parent_id)
+            && self.parent_attempt > 0
+            && self.digest.len() == 64
+            && self.digest.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
+            .then(|| format!("{parent_id}.{}.{}.refresh-cookie.txt", self.parent_attempt, self.digest))
+    }
+}
+
+impl SurrealYoutubeJobCookies {
+    pub(crate) fn open(paths: &AppPaths) -> Result<Option<Self>> {
+        if !paths.base_dir.is_absolute() || paths.db_dir().join("app.sqlite").exists() {
+            return Err(EngineError::InstallFailed("Expected an isolated SurrealDB profile for copied job sign-ins".into()));
+        }
+        // As in the SQLite build, the profile and its `secrets` folder may be junctions or links:
+        // they are followed, and the resolved folder is used. `secrets/jobs` itself must be a
+        // regular folder inside the resolved `secrets`, and every cookie file read through it
+        // must still be a regular, unlinked file (`read_exact_saved_cookie_file`).
+        let directory = paths.job_secrets_dir();
+        let metadata = match std::fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if surreal_cookie_path_redirected(&metadata) || !metadata.is_dir() {
+            return Err(EngineError::InstallFailed("Copied YouTube job sign-in directory is not a regular local directory".into()));
+        }
+        let canonical = directory.canonicalize()?;
+        if canonical != paths.secrets_dir().canonicalize()?.join("jobs") {
+            return Err(EngineError::InstallFailed("Copied YouTube job sign-in directory escaped its profile".into()));
+        }
+        Ok(Some(Self(canonical)))
+    }
+
+    pub(crate) fn job_ids(&self) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for entry in self.0.read_dir()? {
+            let entry = entry?;
+            let filename = entry.file_name();
+            if let Some(id) = filename.to_str().and_then(|name| name.strip_suffix(".cookie.txt")) {
+                if Self::canonical_id(id) && entry.file_type()?.is_file() {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(crate) fn refresh_credentials(&self) -> Result<Vec<(String, CopiedRefreshCredential)>> {
+        let mut credentials = Vec::new();
+        for entry in self.0.read_dir()? {
+            let entry = entry?;
+            let filename = entry.file_name();
+            let Some(name) = filename.to_str() else { continue; };
+            let Some(stem) = name.strip_suffix(".refresh-cookie.txt") else { continue; };
+            let mut parts = stem.split('.');
+            let (Some(parent_id), Some(attempt), Some(digest), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next()) else { continue; };
+            let Ok(parent_attempt) = attempt.parse() else { continue; };
+            let credential = CopiedRefreshCredential { parent_attempt, digest: digest.to_owned() };
+            if credential.filename(parent_id).as_deref() == Some(name) && entry.file_type()?.is_file() {
+                credentials.push((parent_id.to_owned(), credential));
+            }
+        }
+        Ok(credentials)
+    }
+
+    pub(crate) fn read_refresh(
+        &self, parent_id: &str, credential: &CopiedRefreshCredential,
+    ) -> Result<Option<String>> {
+        let Some(filename) = credential.filename(parent_id) else { return Ok(None); };
+        Ok(self.read_bound(&self.0.join(filename))?
+            .filter(|cookie| hex::encode(Sha256::digest(cookie.as_bytes())) == credential.digest))
+    }
+
+    pub(crate) fn retain_refresh(
+        paths: &AppPaths, parent_id: &str, parent_attempt: i64, cookie: &str,
+    ) -> Result<CopiedRefreshCredential> {
+        if cookie.is_empty() || cookie.len() as u64 > Self::MAX_BYTES {
+            return Err(EngineError::InstallFailed("Copied refresh sign-in is outside the local size limit".into()));
+        }
+        let credential = CopiedRefreshCredential {
+            parent_attempt, digest: hex::encode(Sha256::digest(cookie.as_bytes())),
+        };
+        let filename = credential.filename(parent_id)
+            .ok_or_else(|| EngineError::InstallFailed("Invalid copied refresh sign-in identity".into()))?;
+        let directory = match Self::open(paths)? {
+            Some(directory) => directory,
+            None => {
+                // `secrets` may be a junction or link, as in SQLite; `secrets/jobs` must not be.
+                for (path, followed) in [(paths.secrets_dir(), true), (paths.job_secrets_dir(), false)] {
+                    match std::fs::create_dir(&path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                    let metadata = if followed { std::fs::metadata(&path)? } else { std::fs::symlink_metadata(&path)? };
+                    if !metadata.is_dir() || (!followed && surreal_cookie_path_redirected(&metadata)) {
+                        return Err(EngineError::InstallFailed("Invalid copied refresh sign-in directory".into()));
+                    }
+                }
+                Self::open(paths)?.ok_or_else(|| EngineError::InstallFailed("Missing copied refresh sign-in directory".into()))?
+            }
+        };
+        if directory.read_refresh(parent_id, &credential)?.is_some() {
+            return Ok(credential);
+        }
+        let target = directory.0.join(filename);
+        let temporary = directory.0.join(format!(".{}.refresh-cookie.tmp", Uuid::new_v4()));
+        let result = (|| -> Result<()> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+            #[cfg(windows)]
+            if !surreal_job_cookie_handle_matches(&file, &temporary) {
+                return Err(EngineError::InstallFailed("Copied refresh sign-in file escaped its profile".into()));
+            }
+            #[cfg(unix)]
+            if temporary.canonicalize()? != temporary {
+                return Err(EngineError::InstallFailed("Copied refresh sign-in file escaped its profile".into()));
+            }
+            file.write_all(cookie.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temporary, &target)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        if directory.read_refresh(parent_id, &credential)?.is_none() {
+            result?;
+            return Err(EngineError::InstallFailed("Copied refresh sign-in could not be verified after saving".into()));
+        }
+        Ok(credential)
+    }
+
+    fn canonical_id(id: &str) -> bool {
+        Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+    }
+
+    pub(crate) fn read(&self, id: &str) -> Result<Option<String>> {
+        if !Self::canonical_id(id) {
+            return Ok(None);
+        }
+        let path = self.0.join(format!("{id}.cookie.txt"));
+        let Some(raw) = self.read_bound(&path)? else { return Ok(None); };
+        let raw = raw.trim();
+        if let Some(records) = cookie_records_from_structured_input(raw) {
+            return Ok(format_netscape_cookie_records(&filter_youtube_cookie_records(records))
+                .map(|cookie| cookie.trim().to_owned()));
+        }
+        Ok((!raw.chars().any(char::is_control) && !parse_cookie_header_pairs(raw).is_empty())
+            .then(|| raw.to_owned()))
+    }
+
+    fn read_bound(&self, path: &Path) -> Result<Option<String>> {
+        read_exact_saved_cookie_file(path)
+    }
+
+    const MAX_BYTES: u64 = SAVED_COOKIE_FILE_LIMIT;
+}
+
+const SAVED_COOKIE_FILE_LIMIT: u64 = 1024 * 1024;
+
+pub(crate) fn read_exact_saved_cookie_file(path: &Path) -> Result<Option<String>> {
+    let before = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !before.is_file() || surreal_cookie_path_redirected(&before) || before.len() > SAVED_COOKIE_FILE_LIMIT {
+        return Ok(None);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).share_mode(FILE_SHARE_READ);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let opened = file.metadata()?;
+    if !opened.is_file() || surreal_cookie_path_redirected(&opened) || opened.len() > SAVED_COOKIE_FILE_LIMIT {
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    if !surreal_job_cookie_handle_matches(&file, path) {
+        return Ok(None);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened.nlink() != 1 || before.dev() != opened.dev() || before.ino() != opened.ino()
+            || path.canonicalize()? != path
+        {
+            return Ok(None);
+        }
+    }
+    let mut raw = String::new();
+    file.take(SAVED_COOKIE_FILE_LIMIT + 1).read_to_string(&mut raw)?;
+    Ok((raw.len() as u64 <= SAVED_COOKIE_FILE_LIMIT).then_some(raw))
+}
+
+#[cfg(windows)]
+fn surreal_job_cookie_handle_matches(file: &std::fs::File, expected: &Path) -> bool {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let handle = file.as_raw_handle() as _;
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+    if unsafe { GetFileInformationByHandle(handle, info.as_mut_ptr()) } == 0
+        || unsafe { info.assume_init() }.nNumberOfLinks != 1
+    {
+        return false;
+    }
+    let mut name = vec![0_u16; 32768];
+    let length = unsafe { GetFinalPathNameByHandleW(handle, name.as_mut_ptr(), name.len() as u32, 0) } as usize;
+    length > 0 && length < name.len() && Path::new(&std::ffi::OsString::from_wide(&name[..length])) == expected
 }
 
 fn youtube_auth_material_key(
@@ -4537,6 +5070,69 @@ fn is_youtube_saved_cookie_rejection(url: &str, message: &str) -> bool {
             || lower.contains("cookies-from-browser"))
 }
 
+#[derive(Clone, Copy)]
+struct SubscriptionOrder {
+    first_ordinal: u64,
+    batch_created_at_ms: i64,
+}
+
+#[derive(Deserialize)]
+pub struct PlaylistRestoreSelection {
+    pub(crate) media_id: String,
+    pub(crate) event_id: i64,
+}
+
+#[derive(Serialize)]
+pub struct PlaylistRestoreResult {
+    pub(crate) media_id: String,
+    pub(crate) outcome: &'static str,
+    pub(crate) message: String,
+}
+
+#[derive(Serialize)]
+pub struct PlaylistRestoreReceipt {
+    pub(crate) results: Vec<PlaylistRestoreResult>,
+}
+
+pub fn enqueue_playlist_restores(
+    paths: &AppPaths,
+    subscription_id: &str,
+    selections: Vec<PlaylistRestoreSelection>,
+) -> Result<PlaylistRestoreReceipt> {
+    if selections.is_empty() || selections.len() > 500 {
+        return Err(EngineError::InstallFailed("Select between 1 and 500 exclusions to restore.".into()));
+    }
+    let sub = subscriptions::get_youtube_subscription_by_id(paths, subscription_id)?
+        .ok_or_else(|| EngineError::InstallFailed("Subscription no longer exists.".into()))?;
+    let output_dir = subscriptions::youtube_subscription_output_dir(paths, &sub)?;
+    let cookie = read_auth_cookie_secret_path(&paths.youtube_subscription_cookie_secret_path(&sub.id));
+    let browser_source = effective_youtube_browser_source(
+        paths, cookie.is_some(), sub.use_browser_cookies, sub.browser_cookie_source.as_deref(),
+    )?;
+    let batch = Uuid::new_v4().to_string();
+    let mut results = Vec::with_capacity(selections.len());
+    for selection in selections {
+        let result = (|| {
+            let url = crate::playlist_exclusions::restore_source(
+                paths, subscription_id, &selection.media_id, selection.event_id,
+            )?;
+            enqueue_download_direct_url_batch_with_restore(
+                paths, vec![url], Some(DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP.into()), cookie.clone(),
+                Some(output_dir.to_string_lossy().into_owned()), Some(browser_source.is_some()),
+                browser_source.clone(), sub.preset_id.clone(), Some(batch.clone()),
+                Some(sub.id.clone()), vec![], vec![], None, Some(selection.event_id),
+            )
+        })();
+        let (outcome, message) = match result {
+            Ok(jobs) if jobs.len() == 1 => ("queued", "Replacement queued. Exclusion remains until import succeeds.".into()),
+            Ok(_) => ("failed", "No replacement was queued. The exclusion remains active.".into()),
+            Err(error) => ("failed", error.to_string()),
+        };
+        results.push(PlaylistRestoreResult { media_id: selection.media_id, outcome, message });
+    }
+    Ok(PlaylistRestoreReceipt { results })
+}
+
 fn enqueue_download_direct_url_batch_raw_with_subscription(
     paths: &AppPaths,
     urls: Vec<String>,
@@ -4550,6 +5146,49 @@ fn enqueue_download_direct_url_batch_raw_with_subscription(
     subscription_id: Option<String>,
     approved_missing_item_ids: Vec<String>,
     approved_operator_deleted_item_ids: Vec<String>,
+) -> Result<Vec<JobRow>> {
+    enqueue_download_direct_url_batch_ordered_with_subscription(paths, urls, provider_hint, auth_cookie,
+        output_dir, use_browser_cookies, browser_cookie_source, preset_id, batch_id, subscription_id,
+        approved_missing_item_ids, approved_operator_deleted_item_ids, None)
+}
+
+fn enqueue_download_direct_url_batch_ordered_with_subscription(
+    paths: &AppPaths,
+    urls: Vec<String>,
+    provider_hint: Option<String>,
+    auth_cookie: Option<String>,
+    output_dir: Option<String>,
+    use_browser_cookies: Option<bool>,
+    browser_cookie_source: Option<String>,
+    preset_id: Option<String>,
+    batch_id: Option<String>,
+    subscription_id: Option<String>,
+    approved_missing_item_ids: Vec<String>,
+    approved_operator_deleted_item_ids: Vec<String>,
+    ordering: Option<SubscriptionOrder>,
+) -> Result<Vec<JobRow>> {
+    enqueue_download_direct_url_batch_with_restore(
+        paths, urls, provider_hint, auth_cookie, output_dir, use_browser_cookies,
+        browser_cookie_source, preset_id, batch_id, subscription_id, approved_missing_item_ids,
+        approved_operator_deleted_item_ids, ordering, None,
+    )
+}
+
+fn enqueue_download_direct_url_batch_with_restore(
+    paths: &AppPaths,
+    urls: Vec<String>,
+    provider_hint: Option<String>,
+    auth_cookie: Option<String>,
+    output_dir: Option<String>,
+    use_browser_cookies: Option<bool>,
+    browser_cookie_source: Option<String>,
+    preset_id: Option<String>,
+    batch_id: Option<String>,
+    subscription_id: Option<String>,
+    approved_missing_item_ids: Vec<String>,
+    approved_operator_deleted_item_ids: Vec<String>,
+    ordering: Option<SubscriptionOrder>,
+    playlist_restore_event: Option<i64>,
 ) -> Result<Vec<JobRow>> {
     let auth_cookie = normalize_auth_cookie(auth_cookie)?;
     let output_dir = normalize_output_dir(output_dir);
@@ -4592,7 +5231,7 @@ fn enqueue_download_direct_url_batch_raw_with_subscription(
         )?;
         ensure_youtube_auth_not_blocked(paths, auth_key.as_deref())?;
     }
-    enqueue_download_targets_batch_with_subscription(
+    enqueue_download_targets_batch_with_restore(
         paths,
         targets,
         auth_cookie,
@@ -4605,6 +5244,8 @@ fn enqueue_download_direct_url_batch_raw_with_subscription(
         approved_missing_item_ids.into_iter().collect(),
         approved_operator_deleted_item_ids.into_iter().collect(),
         None,
+        ordering,
+        playlist_restore_event,
     )
 }
 
@@ -4621,6 +5262,49 @@ fn enqueue_download_targets_batch_with_subscription(
     approved_missing_item_ids: HashSet<String>,
     approved_operator_deleted_item_ids: HashSet<String>,
     source_snapshot_override: Option<(String, String)>,
+) -> Result<Vec<JobRow>> {
+    enqueue_download_targets_batch_ordered(paths, targets, auth_cookie, output_dir, use_browser_cookies,
+        browser_cookie_source, preset, batch_id, subscription_id, approved_missing_item_ids,
+        approved_operator_deleted_item_ids, source_snapshot_override, None)
+}
+
+fn enqueue_download_targets_batch_ordered(
+    paths: &AppPaths,
+    targets: Vec<DownloadTarget>,
+    auth_cookie: Option<String>,
+    output_dir: Option<String>,
+    use_browser_cookies: bool,
+    browser_cookie_source: Option<String>,
+    preset: &config::DownloadPreset,
+    batch_id: Option<String>,
+    subscription_id: Option<String>,
+    approved_missing_item_ids: HashSet<String>,
+    approved_operator_deleted_item_ids: HashSet<String>,
+    source_snapshot_override: Option<(String, String)>,
+    ordering: Option<SubscriptionOrder>,
+) -> Result<Vec<JobRow>> {
+    enqueue_download_targets_batch_with_restore(
+        paths, targets, auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
+        preset, batch_id, subscription_id, approved_missing_item_ids, approved_operator_deleted_item_ids,
+        source_snapshot_override, ordering, None,
+    )
+}
+
+fn enqueue_download_targets_batch_with_restore(
+    paths: &AppPaths,
+    targets: Vec<DownloadTarget>,
+    auth_cookie: Option<String>,
+    output_dir: Option<String>,
+    use_browser_cookies: bool,
+    browser_cookie_source: Option<String>,
+    preset: &config::DownloadPreset,
+    batch_id: Option<String>,
+    subscription_id: Option<String>,
+    approved_missing_item_ids: HashSet<String>,
+    approved_operator_deleted_item_ids: HashSet<String>,
+    source_snapshot_override: Option<(String, String)>,
+    ordering: Option<SubscriptionOrder>,
+    playlist_restore_event: Option<i64>,
 ) -> Result<Vec<JobRow>> {
     let batch_id = batch_id.or_else(|| Some(Uuid::new_v4().to_string()));
     let provider_transfer_settings = config::load_provider_transfer_settings(paths)?;
@@ -4651,19 +5335,9 @@ fn enqueue_download_targets_batch_with_subscription(
                 .unwrap_or_else(|| target.url.clone())
         })
         .collect::<Vec<_>>();
-    let preflight_rows = library::preflight_download_urls(paths, &identity_urls)?;
-    let mut jobs: Vec<JobRow> = Vec::with_capacity(targets.len());
-    // WP-0321 S6: parallel to `jobs`, true when that row is a reopened terminal row rather than a
-    // freshly inserted one, so a mid-batch rollback cancels instead of deletes it (a reopened row
-    // is still the durable one-per-video identity; deleting it would orphan history/associations).
-    let mut reopened_flags: Vec<bool> = Vec::with_capacity(targets.len());
-    for (target, preflight) in targets.into_iter().zip(preflight_rows) {
-        // Classify before the URL is moved into serialized job params.
-        let identity_url = target
-            .canonical_source_url
-            .as_deref()
-            .unwrap_or(&target.url);
-        let track = JobTrack::for_direct_download(identity_url, subscription_id.as_deref());
+    let preflight_rows = library::preflight_download_urls_for_claims_cancellable(paths, &identity_urls, None,
+        || subscription_id.is_some() && job_runner_shutdown_requested())?;
+    let make_params = |target: &DownloadTarget, track: JobTrack, target_index: usize| -> Result<String> {
         let mut effective_preset = preset.clone();
         if let Some(policy) = provider_transfer_settings.policy_for_track(track.as_str()) {
             effective_preset.yt_dlp_concurrent_fragments = policy.concurrent_fragments;
@@ -4676,7 +5350,98 @@ fn enqueue_download_targets_batch_with_subscription(
         } else {
             effective_preset.path_template.clone()
         };
+        Ok(serde_json::to_string(&DownloadDirectUrlParams {
+            url: target.url.clone(),
+            provider_url_resolved_at_ms: target.canonical_source_url.as_ref().map(|_| now_ms()),
+            canonical_source_url: target.canonical_source_url.clone(),
+            provider: target.provider.to_string(),
+            auth_cookie: None,
+            output_subdir: None,
+            output_dir: output_dir.clone(),
+            use_browser_cookies,
+            browser_cookie_source: browser_cookie_source.clone(),
+            subscription_id: subscription_id.clone(),
+            subscription_order: ordering.map(|order| order.first_ordinal + target_index as u64),
+            subscription_batch_created_at_ms: ordering.map(|order| order.batch_created_at_ms),
+            source_display_name: source_snapshot.as_ref().map(|(title, _)| title.clone()),
+            source_page_url: source_snapshot.as_ref().map(|(_, url)| url.clone()),
+            preset_id: Some(effective_preset.id.clone()),
+            output_path_template: Some(output_path_template),
+            filename_template: Some(effective_preset.filename_template.clone()),
+            format_preference: effective_preset.format_preference.clone(),
+            quality_preference: effective_preset.quality_preference.clone(),
+            yt_dlp_retries: effective_preset.yt_dlp_retries,
+            yt_dlp_fragment_retries: effective_preset.yt_dlp_fragment_retries,
+            yt_dlp_concurrent_fragments: effective_preset.yt_dlp_concurrent_fragments,
+            yt_dlp_limit_rate: effective_preset.yt_dlp_limit_rate.clone(),
+            yt_dlp_throttled_rate: effective_preset.yt_dlp_throttled_rate.clone(),
+            yt_dlp_file_access_retries: effective_preset.yt_dlp_file_access_retries,
+            yt_dlp_sleep_interval: effective_preset.yt_dlp_sleep_interval,
+            yt_dlp_sleep_requests: effective_preset.yt_dlp_sleep_requests,
+            subtitle_mode: effective_preset.subtitle_mode.clone(),
+        })?)
+    };
+    let mut jobs: Vec<JobRow> = Vec::with_capacity(targets.len());
+    // WP-0321 S6: parallel to `jobs`, true when that row is a reopened terminal row rather than a
+    // freshly inserted one, so a mid-batch rollback cancels instead of deletes it (a reopened row
+    // is still the durable one-per-video identity; deleting it would orphan history/associations).
+    let mut reopened_flags: Vec<bool> = Vec::with_capacity(targets.len());
+    let batch_fresh_singles = auth_cookie.is_none()
+        && subscription_id.is_none()
+        && ordering.is_none()
+        && playlist_restore_event.is_none();
+    let mut pending: VecDeque<_> = targets.into_iter().zip(preflight_rows).enumerate().collect();
+    while !pending.is_empty() {
+        if batch_fresh_singles {
+            let chunk = pending
+                .iter()
+                .take(FRESH_SINGLES_PUBLICATION_CHUNK)
+                .map_while(|(index, (target, (preflight, evidence)))| {
+                    let evidence = evidence.as_ref().filter(|_| preflight.status == "ready")?;
+                    let url = target.canonical_source_url.as_deref().unwrap_or(&target.url);
+                    if JobTrack::for_direct_download(url, None) != JobTrack::YoutubeSingle {
+                        return None;
+                    }
+                    let media = library::canonical_media_source(url)
+                        .filter(|source| source.service == "youtube")?;
+                    let target_key = job_target_migration::download_target_key(
+                        &target.url, target.canonical_source_url.as_deref(),
+                    )?;
+                    Some(make_params(target, JobTrack::YoutubeSingle, *index).map(|params_json| {
+                        FreshYoutubeSingle { url, media, target_key, params_json, evidence }
+                    }))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if !chunk.is_empty() {
+                let published = enqueue_fresh_youtube_singles_prefix(paths, &batch_id, chunk)?;
+                if !published.is_empty() {
+                    pending.drain(..published.len());
+                    reopened_flags.extend(published.iter().map(|_| false));
+                    jobs.extend(published);
+                    continue;
+                }
+            }
+        }
+        let Some((target_index, (target, (preflight, claim_evidence)))) = pending.pop_front() else {
+            break;
+        };
+        if subscription_id.is_some() && job_runner_shutdown_requested() { return Err(EngineError::JobInterruptedByShutdown); }
+        if ordering.is_some() && target_index%16==0 {
+            if let Some(parent)=batch_id.as_deref() {
+                if is_canceled(paths,parent)? { return Err(yt_dlp_cancellation_error(false)); }
+            }
+        }
+        let identity_url = target
+            .canonical_source_url
+            .as_deref()
+            .unwrap_or(&target.url);
+        let track = JobTrack::for_direct_download(identity_url, subscription_id.as_deref());
+        let youtube_identity = library::canonical_media_source(identity_url)
+            .filter(|source| source.service == "youtube");
         if preflight.status == "duplicate_input" || preflight.status == "invalid" {
+            continue;
+        }
+        if preflight.status == "playlist_excluded" && playlist_restore_event.is_none() {
             continue;
         }
         let allow_missing = subscription_id.is_some()
@@ -4705,7 +5470,7 @@ fn enqueue_download_targets_batch_with_subscription(
             Some((id, _terminal_status)) => (id, true),
             None => (Uuid::new_v4().to_string(), false),
         };
-        match library::claim_download_source(
+        match library::claim_download_source_with_evidence(
             paths,
             identity_url,
             &job_id,
@@ -4717,6 +5482,7 @@ fn enqueue_download_targets_batch_with_subscription(
                 "single"
             },
             subscription_id.as_deref(),
+            claim_evidence.as_ref(),
         )? {
             library::DownloadSourceClaim::Claimed => {}
             library::DownloadSourceClaim::Active(_)
@@ -4724,41 +5490,35 @@ fn enqueue_download_targets_batch_with_subscription(
             | library::DownloadSourceClaim::Missing(_)
             | library::DownloadSourceClaim::OperatorDeleted(_) => continue,
         }
-        let params_json = serde_json::to_string(&DownloadDirectUrlParams {
-            url: target.url,
-            provider_url_resolved_at_ms: target.canonical_source_url.as_ref().map(|_| now_ms()),
-            canonical_source_url: target.canonical_source_url,
-            provider: target.provider.to_string(),
-            auth_cookie: None,
-            output_subdir: None,
-            output_dir: output_dir.clone(),
-            use_browser_cookies,
-            browser_cookie_source: browser_cookie_source.clone(),
-            subscription_id: subscription_id.clone(),
-            source_display_name: source_snapshot.as_ref().map(|(title, _)| title.clone()),
-            source_page_url: source_snapshot.as_ref().map(|(_, url)| url.clone()),
-            preset_id: Some(effective_preset.id.clone()),
-            output_path_template: Some(output_path_template),
-            filename_template: Some(effective_preset.filename_template.clone()),
-            format_preference: effective_preset.format_preference.clone(),
-            quality_preference: effective_preset.quality_preference.clone(),
-            yt_dlp_retries: effective_preset.yt_dlp_retries,
-            yt_dlp_fragment_retries: effective_preset.yt_dlp_fragment_retries,
-            yt_dlp_concurrent_fragments: effective_preset.yt_dlp_concurrent_fragments,
-            yt_dlp_limit_rate: effective_preset.yt_dlp_limit_rate.clone(),
-            yt_dlp_throttled_rate: effective_preset.yt_dlp_throttled_rate.clone(),
-            yt_dlp_file_access_retries: effective_preset.yt_dlp_file_access_retries,
-            yt_dlp_sleep_interval: effective_preset.yt_dlp_sleep_interval,
-            yt_dlp_sleep_requests: effective_preset.yt_dlp_sleep_requests,
-            subtitle_mode: effective_preset.subtitle_mode.clone(),
-        })?;
+        let params_json = make_params(&target, track, target_index)?;
         // WP-0269: classify from canonical source URL + subscription context. A manual YouTube
         // playlist/channel is foreground `youtube_single`; only subscription-originated work is
         // background `youtube_recurring`. This avoids a URL-shape heuristic moving an operator's
         // explicit batch behind the subscription fleet.
+        let _restore_publication = if playlist_restore_event.is_some() {
+            let guard = SELECTED_DOWNLOAD_PUBLICATION.lock().unwrap_or_else(|error| error.into_inner());
+            let execution_key = download_execution_key(paths, &job_id);
+            if ACTIVE_DOWNLOAD_EXECUTIONS.get_or_init(Default::default).lock()
+                .unwrap_or_else(|error| error.into_inner()).contains(&execution_key)
+            {
+                library::release_download_source_claim(paths, &job_id, None, None)?;
+                return Err(EngineError::InstallFailed("The previous download is still stopping. Try Restore and redownload again when it has finished.".into()));
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let job = if reopen_existing {
             let mut conn = db::write_context(paths)?;
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let (Some(_),Some(parent)) = (ordering,batch_id.as_deref()) {
+                if let Err(error) = subscription_publication::require_running_parent(&tx,parent) {
+                    drop(tx);
+                    drop(conn);
+                    let _ = library::release_download_source_claim(paths,&job_id,None,None);
+                    return Err(error);
+                }
+            }
             // WP-0321 S6: capture the row's pre-reopen (batch_id, subscription_id) so we can
             // refresh the OLD batch's subscription rollup after the move below, in case it
             // belongs to a different (or no) subscription than the new batch.
@@ -4795,6 +5555,12 @@ fn enqueue_download_targets_batch_with_subscription(
                 let _ = library::release_download_source_claim(paths, &job_id, None, None);
                 continue;
             }
+            if !playlist_download_publication_allowed(&tx, youtube_identity.as_ref().map(|source| source.media_id.as_str()), &job_id, playlist_restore_event)? {
+                drop(tx);
+                drop(conn);
+                library::release_download_source_claim(paths, &job_id, None, None)?;
+                continue;
+            }
             if let Err(err) = tx.commit() {
                 drop(conn);
                 let _ = library::release_download_source_claim(paths, &job_id, None, None);
@@ -4828,15 +5594,24 @@ fn enqueue_download_targets_batch_with_subscription(
                 }
             }
         } else {
-            let conn = match db::write_context(paths) {
+            let mut conn = match db::write_context(paths) {
                 Ok(conn) => conn,
                 Err(err) => {
                     let _ = library::release_download_source_claim(paths, &job_id, None, None);
                     return Err(err);
                 }
             };
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let (Some(_),Some(parent)) = (ordering,batch_id.as_deref()) {
+                if let Err(error) = subscription_publication::require_running_parent(&tx,parent) {
+                    drop(tx);
+                    drop(conn);
+                    let _ = library::release_download_source_claim(paths,&job_id,None,None);
+                    return Err(error);
+                }
+            }
             match enqueue_with_type_item_batch_track_id_and_target_key_conn(
-                &conn,
+                &tx,
                 paths,
                 JobType::DownloadDirectUrl,
                 params_json,
@@ -4846,14 +5621,27 @@ fn enqueue_download_targets_batch_with_subscription(
                 job_id.clone(),
                 target_key.clone(),
             ) {
-                Ok(job) => job,
+                Ok(job) => {
+                    if !playlist_download_publication_allowed(&tx, youtube_identity.as_ref().map(|source| source.media_id.as_str()), &job_id, playlist_restore_event)? {
+                        drop(tx);
+                        drop(conn);
+                        library::release_download_source_claim(paths, &job_id, None, None)?;
+                        continue;
+                    }
+                    tx.commit()?;
+                    job
+                },
                 Err(err) if is_target_key_unique_violation(&err) => {
                     // Another thread inserted a row for the same video between our target_key
                     // read and this insert. Treat it exactly like a pre-read Active hit.
+                    drop(tx);
+                    drop(conn);
                     let _ = library::release_download_source_claim(paths, &job_id, None, None);
                     continue;
                 }
                 Err(err) => {
+                    drop(tx);
+                    drop(conn);
                     let _ = library::release_download_source_claim(paths, &job_id, None, None);
                     return Err(err);
                 }
@@ -4890,6 +5678,11 @@ fn enqueue_download_targets_batch_with_subscription(
         }
         reopened_flags.push(reopen_existing);
         jobs.push(job);
+        if ordering.is_some() && jobs.len()%16==0 {
+            if let Some(parent)=batch_id.as_deref() {
+                crate::job_activity::observe(paths,parent,"queueing",&format!("Preparing newest-first queue: {} jobs published in the current group",jobs.len()),None,None);
+            }
+        }
     }
 
     if !direct_url_title_by_url.is_empty() {
@@ -4904,6 +5697,76 @@ fn enqueue_download_targets_batch_with_subscription(
     }
 
     Ok(jobs)
+}
+
+const FRESH_SINGLES_PUBLICATION_CHUNK: usize = 32;
+
+struct FreshYoutubeSingle<'a> {
+    url: &'a str,
+    media: library::CanonicalMediaSource,
+    target_key: String,
+    params_json: String,
+    evidence: &'a library::DownloadClaimMissEvidence,
+}
+
+fn enqueue_fresh_youtube_singles_prefix(
+    paths: &AppPaths,
+    batch_id: &Option<String>,
+    chunk: Vec<FreshYoutubeSingle<'_>>,
+) -> Result<Vec<JobRow>> {
+    let database = db::AppDatabase::for_paths(paths)?;
+    let mut conn = db::write_context(paths)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version = db::library_source_candidate_version(&tx)?;
+    let mut published = Vec::with_capacity(chunk.len());
+
+    for single in chunk {
+        // Leave the first contested entry for the ordinary path before publishing later entries.
+        if existing_job_for_target_key_conn(&tx, &single.target_key)?.is_some()
+            || crate::playlist_exclusions::is_blocked_conn(
+                &tx, &single.media.service, &single.media.media_id, None,
+            )?
+        {
+            break;
+        }
+        let id = Uuid::new_v4().to_string();
+        if !single.evidence.claim_unlinked_single_conn(
+            &tx, database.database_path(), version, &single.media, single.url, &id,
+        )? {
+            break;
+        }
+        published.push(enqueue_with_type_item_batch_track_id_and_target_key_conn(
+            &tx,
+            paths,
+            JobType::DownloadDirectUrl,
+            single.params_json,
+            None,
+            batch_id.clone(),
+            JobTrack::YoutubeSingle,
+            id,
+            Some(single.target_key),
+        )?);
+    }
+
+    if published.is_empty() || db::library_source_candidate_version(&tx)? != version {
+        return Ok(Vec::new());
+    }
+    tx.commit()?;
+    Ok(published)
+}
+
+fn playlist_download_publication_allowed(
+    conn: &rusqlite::Connection,
+    media_id: Option<&str>,
+    job_id: &str,
+    restore_event: Option<i64>,
+) -> Result<bool> {
+    let Some(media_id) = media_id else { return Ok(restore_event.is_none()); };
+    if let Some(event_id) = restore_event {
+        let attempt_no = conn.query_row("SELECT attempt_no FROM job WHERE id=?1", [job_id], |row| row.get(0))?;
+        return crate::playlist_exclusions::authorize_restore_conn(conn, "youtube", media_id, event_id, job_id, attempt_no);
+    }
+    Ok(!crate::playlist_exclusions::is_blocked_conn(conn, "youtube", media_id, None)?)
 }
 
 fn collect_direct_url_labels_for_single_jobs(
@@ -5047,7 +5910,7 @@ pub fn enqueue_instagram_subscription_refresh_v1(
         source_display_name,
         source_page_url,
         output_dir,
-        max_items: max_items.clamp(1, 500),
+        max_items,
         include_posts,
         include_reels,
         include_stories,
@@ -5204,7 +6067,7 @@ pub fn enqueue_tiktok_subscription_refresh_v1(
         source_display_name,
         source_page_url,
         output_dir,
-        max_items: max_items.clamp(1, MAX_DOWNLOAD_BATCH_URLS),
+        max_items,
         browser_cookie_source,
     })?;
     enqueue_with_type_item_and_batch_id(
@@ -5234,72 +6097,13 @@ fn enqueue_tiktok_subscription_entries(
     batch_id: &str,
 ) -> Result<Vec<JobRow>> {
     let mut title_by_url = HashMap::new();
-    let mut targets = Vec::new();
-    let provider_settings = config::load_provider_transfer_settings(paths)?;
-    for (index, (url, enumerated_title)) in entries
-        .into_iter()
-        .filter(|(url, _)| is_tiktok_url(url) && url.contains("/video/"))
-        .enumerate()
-    {
-        if index > 0 && provider_settings.tiktok_recurring.sleep_requests_secs > 0 {
-            thread::sleep(Duration::from_secs(
-                provider_settings
-                    .tiktok_recurring
-                    .sleep_requests_secs
-                    .into(),
-            ));
-        }
-        match resolve_tiktok_embed_video_target(&url, None) {
-            Ok(resolved) => {
-                if let Some(title) = enumerated_title
-                    .filter(|value| !value.trim().is_empty())
-                    .or(resolved.title.clone())
-                {
-                    title_by_url.insert(url.clone(), title);
-                }
-                provider_metadata::upsert_provider_metadata(
-                    paths,
-                    resolved.metadata_observation(
-                        Some(batch_id),
-                        Some(&params.subscription_id),
-                        "tiktok_profile_embed",
-                    ),
-                )?;
-                targets.push(resolved.target);
-            }
-            Err(_) => {
-                if let Some(title) = enumerated_title.filter(|value| !value.trim().is_empty()) {
-                    title_by_url.insert(url.clone(), title);
-                }
-                targets.push(DownloadTarget {
-                    provider: DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP,
-                    url,
-                    canonical_source_url: None,
-                });
-            }
-        }
-    }
-    if targets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let preset = resolve_download_preset(paths, None)?;
-    let mut queued = enqueue_download_targets_batch_with_subscription(
-        paths,
-        targets,
-        None,
-        Some(params.output_dir.clone()),
-        params.browser_cookie_source.is_some(),
-        params.browser_cookie_source.clone(),
-        &preset,
-        Some(batch_id.to_string()),
-        Some(params.subscription_id.clone()),
-        HashSet::new(),
-        HashSet::new(),
-        Some((
-            params.source_display_name.clone(),
-            params.source_page_url.clone(),
-        )),
-    )?;
+    let targets = entries.into_iter().filter(|(url,_)| is_tiktok_url(url) && url.contains("/video/")).map(|(url,title)| {
+        if let Some(title) = title { title_by_url.insert(url.clone(),title); }
+        DownloadTarget { provider: DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP, url, canonical_source_url: None }
+    }).collect();
+    let mut queued = provider_index::enqueue_targets(paths, targets, &params.output_dir,
+        params.browser_cookie_source.clone(), batch_id, &params.subscription_id,
+        &params.source_display_name, &params.source_page_url)?;
     stamp_job_target_titles_by_url(paths, &queued, &title_by_url);
     for job in &mut queued {
         if let Some(url) = direct_download_identity_url_from_params_json(&job.params_json) {
@@ -5354,6 +6158,7 @@ pub fn enqueue_download_image_batch(
         output_subdir,
         output_dir,
         auth_cookie: None,
+        source_subscription_id: None,
     })?;
     let job = enqueue_with_type_item_and_batch_id(
         paths,
@@ -5383,32 +6188,50 @@ pub fn failed_subscription_downloads(paths: &AppPaths, since: i64, until: i64, a
     Ok(serde_json::json!({"next_after_id":rows.last().map(|r|r["id"].clone()),"jobs":rows,"limit":limit,"scope":"canonical_failed_subscription_downloads","since_ms":since,"until_ms":until}))
 }
 
+// Each disjoint status contributes at most offset + limit ordered candidates.
+// A row outside its status prefix cannot occur in the global requested prefix.
+fn operator_activity_candidate_page_sql(tracks: &str, statuses: &str, branches: &[&str]) -> String {
+    let candidates = branches.iter().map(|status| format!(
+        "SELECT * FROM (SELECT rowid AS selected_rowid,status,created_at_ms,id FROM job WHERE {tracks} AND {statuses} AND status='{status}' ORDER BY created_at_ms DESC,id DESC LIMIT (?1+?2))"
+    )).collect::<Vec<_>>().join(" UNION ALL ");
+    format!("SELECT selected_rowid AS rowid FROM ({candidates}) ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END,created_at_ms DESC,id DESC LIMIT ?1 OFFSET ?2")
+}
+
 /// Canonical paged operator activity. No history scans on the default active view.
 pub fn operator_activity_page(paths: &AppPaths, source: &str, view: &str, offset: usize, limit: usize) -> Result<serde_json::Value> {
     let tracks = match source {
         "all" => "1=1",
         "youtube" => "track IN ('youtube_single','youtube_recurring')",
+        "video_singles" => "track IN ('youtube_single','other_video')",
+        "video_subscriptions" => "track='youtube_recurring'",
         "instagram" => "track IN ('instagram_single','instagram_recurring','instagram')",
+        "instagram_singles" => "(track='instagram_single' OR (track='instagram' AND CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.subscription_id'),json_extract(params_json,'$.instagram_subscription_id')) IS NULL ELSE 1 END))",
+        "instagram_subscriptions" => "(track='instagram_recurring' OR (track='instagram' AND CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.subscription_id'),json_extract(params_json,'$.instagram_subscription_id')) IS NOT NULL ELSE 0 END))",
         "tiktok" => "track IN ('tiktok_single','tiktok_recurring')",
+        "tiktok_singles" => "track='tiktok_single'",
+        "tiktok_subscriptions" => "track='tiktok_recurring'",
         "other" => "track='other_video'",
         "images" => "track='image_archive'",
+        "image_singles" => "track='image_archive' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.source_subscription_id') IS NULL ELSE 1 END",
+        "image_subscriptions" => "track='image_archive' AND CASE WHEN json_valid(params_json) THEN json_extract(params_json,'$.source_subscription_id') IS NOT NULL ELSE 0 END",
         "localization" => "track='localization'",
         _ => return Err(EngineError::InstallFailed("Unknown activity source".into())),
     };
-    let statuses = match view {
-        "now" => "status IN ('running','queued')",
-        "attention" => "status='failed' AND retry_replacement_job_id IS NULL",
-        "history" => "status IN ('succeeded','failed','canceled')",
+    let (statuses, branches): (&str, &[&str]) = match view {
+        "now" => ("status IN ('running','queued')", &["running", "queued"]),
+        "attention" => ("status='failed' AND retry_replacement_job_id IS NULL", &["failed"]),
+        "history" => ("status IN ('succeeded','failed','canceled')", &["succeeded", "failed", "canceled"]),
         _ => return Err(EngineError::InstallFailed("Unknown activity view".into())),
     };
-    let offset = offset.min(1_000_000);
+    let offset = offset.min(i64::MAX as usize);
     let limit = limit.clamp(1, 50);
     let conn = db::open_readonly(paths)?;
     let tx = conn.unchecked_transaction()?;
     let total: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM job WHERE {tracks} AND {statuses}"), [], |r| r.get(0))?;
+    let candidate_page = operator_activity_candidate_page_sql(tracks, statuses, branches);
     // Select the bounded page before loading large params_json payloads. Sorting full rows
     // reads overflow pages for jobs that never appear in the result and occupies read slots.
-    let mut stmt = tx.prepare(&format!("SELECT j.id,j.item_id,j.batch_id,j.type,j.status,j.progress,j.error,j.created_at_ms,j.started_at_ms,j.finished_at_ms,j.logs_path,j.params_json,j.target_title,j.retry_of_job_id,j.retry_replacement_job_id,j.track,j.attempt_no FROM (SELECT rowid FROM job WHERE {tracks} AND {statuses} ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END,created_at_ms DESC,id DESC LIMIT ?1 OFFSET ?2) AS page JOIN job AS j ON j.rowid=page.rowid ORDER BY CASE j.status WHEN 'running' THEN 0 ELSE 1 END,j.created_at_ms DESC,j.id DESC"))?;
+    let mut stmt = tx.prepare(&format!("SELECT j.id,j.item_id,j.batch_id,j.type,j.status,j.progress,j.error,j.created_at_ms,j.started_at_ms,j.finished_at_ms,j.logs_path,j.params_json,j.target_title,j.retry_of_job_id,j.retry_replacement_job_id,j.track,j.attempt_no FROM ({candidate_page}) AS page JOIN job AS j ON j.rowid=page.rowid ORDER BY CASE j.status WHEN 'running' THEN 0 ELSE 1 END,j.created_at_ms DESC,j.id DESC"))?;
     let mut rows = stmt.query_map(params![limit as i64, offset as i64], job_row_from_query_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     hydrate_job_target_titles(&tx, &mut rows)?;
     for row in &mut rows {
@@ -5851,7 +6674,7 @@ pub fn jobs_track_activity_page(
         )));
     }
     let limit = limit.clamp(1, 500);
-    let offset = offset.min(1_000_000);
+    let offset = offset.min(i64::MAX as usize);
     let conn = db::open_readonly(paths)?;
     let (queued, running) = conn.query_row(
         r#"
@@ -5948,177 +6771,7 @@ pub fn search_jobs_for_track(
     limit: usize,
     requested_track: Option<&str>,
 ) -> Result<Vec<JobRow>> {
-    const RECENT_SEARCH_CANDIDATE_LIMIT: usize = 10_000;
-    let query = query.trim();
-    let track_filter = match requested_track
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        None | Some("all") => "all",
-        Some("unclassified") => "unclassified",
-        Some(value) if JobTrack::from_str(value).is_some() => value,
-        Some(value) => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported canonical job track: {value}"
-            )))
-        }
-    };
-    if query.is_empty() {
-        let mut rows = jobs_overview_snapshot(paths, Some("history"), Some(track_filter))?.jobs;
-        rows.truncate(limit.clamp(1, 500));
-        return Ok(rows);
-    }
-
-    let limit = limit.clamp(1, 500);
-    let like = format!("%{query}%");
-
-    // WP-0226: read-only connection bypasses job-runner write queue.
-    let conn = db::open_readonly(paths)?;
-
-    // WP-0258 v2: resolve identifiers and freshly queued single-video receipts without scanning
-    // historical params JSON. The URL expression and deterministic YouTube receipt label are
-    // indexed by schema v22. This is the path used when an operator pastes the same URL or video
-    // ID they just queued.
-    let youtube_video_id = subscriptions::youtube_video_id_from_url(query).or_else(|| {
-        (query.len() == 11
-            && query
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
-        .then(|| query.to_string())
-    });
-    let exact_target_title = youtube_video_id.map(|id| format!("YouTube video {id}"));
-    let mut exact_stmt = conn.prepare(
-        r#"
-SELECT
-  j.id,
-  j.item_id,
-  j.batch_id,
-  j.type,
-  j.status,
-  j.progress,
-  j.error,
-  j.created_at_ms,
-  j.started_at_ms,
-  j.finished_at_ms,
-  j.logs_path,
-  j.params_json,
-  j.target_title,
-  j.retry_of_job_id,
-  j.retry_replacement_job_id,
-  j.track,
-  j.attempt_no
-FROM job j
-WHERE
-  (
-    j.id = ?1
-    OR j.batch_id = ?1
-    OR j.target_title = ?2
-    OR CASE WHEN json_valid(j.params_json) THEN json_extract(j.params_json, '$.url') END = ?1
-  )
-  AND (
-    ?4 = 'all'
-    OR j.track = ?4
-    OR (?4 = 'unclassified' AND (j.track IS NULL OR j.track='' OR j.track NOT IN ('youtube_single','youtube_recurring','instagram','other_video','image_archive','localization')))
-  )
-ORDER BY j.created_at_ms DESC
-LIMIT ?3
-"#,
-    )?;
-    let mut exact_rows = exact_stmt
-        .query_map(
-            params![
-                query,
-                exact_target_title.as_deref(),
-                limit as i64,
-                track_filter
-            ],
-            job_row_from_query_row,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !exact_rows.is_empty() {
-        hydrate_job_target_titles(&conn, &mut exact_rows)?;
-        return Ok(exact_rows);
-    }
-
-    // Arbitrary title/error/substring search is intentionally restricted to a materialized recent
-    // candidate window. The former query scanned every params row and ran a correlated library
-    // lookup for each candidate, which could stall Jobs on a large database. Exact job IDs, batch
-    // IDs, source URLs, and new YouTube receipt labels remain global through the indexed path above.
-    let mut stmt = conn.prepare(
-        r#"
-WITH recent AS MATERIALIZED (
-SELECT
-  j.id,
-  j.item_id,
-  j.batch_id,
-  j.type,
-  j.status,
-  j.progress,
-  j.error,
-  j.created_at_ms,
-  j.started_at_ms,
-  j.finished_at_ms,
-  j.logs_path,
-  j.params_json,
-  j.target_title,
-  j.retry_of_job_id,
-  j.retry_replacement_job_id,
-  j.track,
-  j.attempt_no
-FROM job j
-WHERE
-  ?4 = 'all'
-  OR j.track = ?4
-  OR (?4 = 'unclassified' AND (j.track IS NULL OR j.track='' OR j.track NOT IN ('youtube_single','youtube_recurring','instagram','other_video','image_archive','localization')))
-ORDER BY j.created_at_ms DESC
-LIMIT ?2
-)
-SELECT
-  id,
-  item_id,
-  batch_id,
-  type,
-  status,
-  progress,
-  error,
-  created_at_ms,
-  started_at_ms,
-  finished_at_ms,
-  logs_path,
-  params_json,
-  target_title,
-  retry_of_job_id,
-  retry_replacement_job_id,
-  track,
-  attempt_no
-FROM recent
-WHERE
-  id LIKE ?1
-  OR COALESCE(batch_id, '') LIKE ?1
-  OR type LIKE ?1
-  OR status LIKE ?1
-  OR COALESCE(error, '') LIKE ?1
-  OR params_json LIKE ?1
-  OR COALESCE(target_title, '') LIKE ?1
-ORDER BY created_at_ms DESC
-LIMIT ?3
-"#,
-    )?;
-
-    let mut rows = stmt
-        .query_map(
-            params![
-                like,
-                RECENT_SEARCH_CANDIDATE_LIMIT as i64,
-                limit as i64,
-                track_filter
-            ],
-            job_row_from_query_row,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    hydrate_job_target_titles(&conn, &mut rows)?;
-
-    Ok(rows)
+    Ok(search_jobs_page(paths, query, limit, 0, requested_track, None)?.jobs)
 }
 
 pub fn get_job(paths: &AppPaths, job_id: &str) -> Result<Option<JobRow>> {
@@ -6164,7 +6817,7 @@ WHERE id=?1
     Ok(job)
 }
 
-fn direct_download_url_from_params_json(params_json: &str) -> Option<String> {
+pub(crate) fn direct_download_url_from_params_json(params_json: &str) -> Option<String> {
     let parsed: serde_json::Value = serde_json::from_str(params_json).ok()?;
     if let Some(url) = parsed
         .get("url")
@@ -6837,7 +7490,9 @@ pub fn youtube_queue_identity_reconcile(
     Ok(summary)
 }
 
-fn hydrate_job_target_titles(conn: &rusqlite::Connection, rows: &mut [JobRow]) -> Result<()> {
+pub(crate) type JobTitleCandidate = (Option<String>, Option<String>, Option<String>);
+
+pub(crate) fn job_title_identities(rows: &[JobRow]) -> Vec<(String, String, String)> {
     let mut identities = Vec::new();
     let mut seen = HashSet::new();
     for row in rows.iter() {
@@ -6853,12 +7508,16 @@ fn hydrate_job_target_titles(conn: &rusqlite::Connection, rows: &mut [JobRow]) -
             }
         }
     }
+    identities
+}
+
+fn hydrate_job_target_titles(conn: &rusqlite::Connection, rows: &mut [JobRow]) -> Result<()> {
+    let identities = job_title_identities(rows);
     if identities.is_empty() {
         return Ok(());
     }
 
-    type Candidate = (Option<String>, Option<String>, Option<String>);
-    let mut by_identity: HashMap<(String, String), Candidate> = HashMap::new();
+    let mut by_identity = HashMap::new();
     // UI pages are bounded, but chunk the CTE so this remains below conservative SQLite host
     // parameter limits if a caller asks for a larger diagnostic page.
     for chunk in identities.chunks(300) {
@@ -6917,7 +7576,15 @@ LEFT JOIN library_item direct_library ON direct_library.id=(
         }
     }
 
-    for row in rows.iter_mut() {
+    apply_job_target_titles(rows, &by_identity);
+    Ok(())
+}
+
+pub(crate) fn apply_job_target_titles(
+    rows: &mut [JobRow],
+    by_identity: &HashMap<(String, String), JobTitleCandidate>,
+) {
+    for row in rows {
         if row.job_type != JobType::DownloadDirectUrl.as_str() {
             continue;
         }
@@ -7004,8 +7671,6 @@ LEFT JOIN library_item direct_library ON direct_library.id=(
             }
         }
     }
-
-    Ok(())
 }
 
 // WP-0257 pacing follow-up: the "updating now" set must reflect the subscriptions the runner is
@@ -7081,7 +7746,7 @@ SELECT
   attempt_no
 FROM job
 WHERE item_id=?1
-ORDER BY created_at_ms DESC
+ORDER BY created_at_ms DESC, id DESC
 LIMIT ?2 OFFSET ?3
 "#,
     )?;
@@ -7233,8 +7898,9 @@ fn selected_priority_prevents_claim_conn(conn: &rusqlite::Connection, job_id: &s
         JobTrack::OtherVideo => "other_video",
         _ => return Ok(false),
     };
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM job_selected_download s JOIN job j
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM job_selected_download s CROSS JOIN job j
         ON j.id=s.job_id AND j.attempt_no=s.attempt_no WHERE j.status='queued'
+        AND COALESCE(j.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
         AND ((?1='youtube' AND j.track='youtube_single') OR (?1='other_video' AND j.track='other_video')))",
         [lane], |r| r.get(0))?)
 }
@@ -7374,7 +8040,8 @@ fn is_recurring_paused_conn(conn: &rusqlite::Connection) -> Result<bool> {
 }
 
 pub fn cancel_job(paths: &AppPaths, job_id: &str) -> Result<()> {
-    let conn = db::write_context(paths)?;
+    let mut writer = db::write_context(paths)?;
+    let conn = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let job_context: Option<(String, Option<String>)> = conn
         .query_row(
@@ -7421,7 +8088,9 @@ WHERE batch_id=?3 AND id<>?4 AND status IN (?5, ?6)
         }
     }
 
-    drop(conn);
+    subscription_publication::cancel_unpublished_children(&conn,job_id)?;
+    conn.commit()?;
+    drop(writer);
     remove_job_cookie_secret(paths, job_id);
     let _ = library::release_download_source_claim(paths, job_id, None, None);
     let _ = subscriptions::refresh_subscription_activity_rollup_for_job(paths, job_id);
@@ -7537,15 +8206,15 @@ struct TerminalJobCleanupRecord {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CleanupOutputDirClass {
+pub(crate) enum CleanupOutputDirClass {
     Managed,
     External,
 }
 
 #[derive(Debug, Clone)]
-struct CleanupOutputDirTargetInternal {
-    path: PathBuf,
-    class_name: CleanupOutputDirClass,
+pub(crate) struct CleanupOutputDirTargetInternal {
+    pub(crate) path: PathBuf,
+    pub(crate) class_name: CleanupOutputDirClass,
     source_job_ids: HashSet<String>,
 }
 
@@ -8364,6 +9033,14 @@ fn retry_job_internal(paths: &AppPaths, job_id: &str) -> Result<(JobRow, bool)> 
         let reopen_params_json = current_download_pacing_params(paths, &params_json)?;
         let mut reopen_conn = db::write_context(paths)?;
         let tx = reopen_conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let source = library::canonical_media_source(direct.canonical_source_url.as_deref().unwrap_or(&direct.url));
+        let youtube_id = source.as_ref().filter(|source| source.service == "youtube").map(|source| source.media_id.as_str());
+        if !playlist_download_publication_allowed(&tx, youtube_id, job_id, None)? {
+            drop(tx);
+            drop(reopen_conn);
+            library::release_download_source_claim(paths, job_id, None, None)?;
+            return Err(EngineError::InstallFailed("Playlist exclusion is active. Use Restore and redownload.".into()));
+        }
         let changed = reopen_terminal_download_conn(
             &tx,
             job_id,
@@ -8772,6 +9449,13 @@ fn youtube_auth_key_from_download_params_json(
     )
 }
 
+pub(crate) fn authorize_desktop_download_retry(paths: &AppPaths, params: &str) -> Result<String> {
+    if let Some(key) = youtube_auth_key_from_download_params_json(paths, params)? {
+        ensure_youtube_auth_not_blocked(paths, Some(&key))?;
+    }
+    current_download_pacing_params(paths, params)
+}
+
 /// The auth circuit is shared across every YouTube direct download, independent of whether the
 /// source was a foreground paste, playlist/channel expansion, or a saved subscription. A
 /// rejected browser/cookie session is not a recurring-only condition.
@@ -9042,7 +9726,7 @@ ORDER BY created_at_ms ASC
     Ok(rows)
 }
 
-fn job_canonical_key(job: &JobRow) -> String {
+pub(crate) fn job_canonical_key(job: &JobRow) -> String {
     // WP-0321 S6: `download_direct_url` now has a durable per-video identity key. Prefer it over
     // the older ad hoc `youtube:<id>` / `url:<url>` grouping key so canonical-key lookups line up
     // with the same partial-unique-index identity the row itself is claimed under.
@@ -9201,8 +9885,15 @@ fn job_status_label(job: &JobRow, is_current_attempt: bool) -> String {
 
 fn build_attempt_rows(
     conn: &rusqlite::Connection,
-    mut rows: Vec<JobRow>,
+    rows: Vec<JobRow>,
 ) -> Result<Vec<JobAttemptInspectionRow>> {
+    build_job_attempt_rows(rows, |item_id| library_item_context_conn(conn, item_id))
+}
+
+pub(crate) fn build_job_attempt_rows<E>(
+    mut rows: Vec<JobRow>,
+    mut item_context: impl FnMut(Option<&str>) -> std::result::Result<Option<(String, String, String)>, E>,
+) -> std::result::Result<Vec<JobAttemptInspectionRow>, E> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -9240,7 +9931,7 @@ fn build_attempt_rows(
                     .get(&canonical_key)
                     .copied()
                     .unwrap_or(1);
-        let item_ctx = library_item_context_conn(conn, row.item_id.as_deref())?;
+        let item_ctx = item_context(row.item_id.as_deref())?;
         let (item_title, item_source_uri, item_media_path) = item_ctx
             .clone()
             .unwrap_or_else(|| ("".to_string(), "".to_string(), "".to_string()));
@@ -9307,7 +9998,7 @@ fn build_attempt_rows(
     Ok(out)
 }
 
-fn build_batch_health(
+pub(crate) fn build_batch_health(
     batch_id: &str,
     attempts: &[JobAttemptInspectionRow],
 ) -> JobBatchHealthSummary {
@@ -9638,7 +10329,7 @@ pub fn export_unresolved_jobs_for_batch(
     })
 }
 
-fn csv_escape(value: &str) -> String {
+pub(crate) fn csv_escape(value: &str) -> String {
     let needs_quotes =
         value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r');
     if !needs_quotes {
@@ -9698,8 +10389,14 @@ pub fn delete_terminal_jobs_matching_search(
             "search query is required before deleting matching failed/canceled jobs".to_string(),
         ));
     }
-    let rows = search_jobs(paths, query, limit)?;
-    let removable = rows
+    let page = search_jobs_page_with_status(paths, query, limit, 0, None, None, Some("failed_or_canceled"))?;
+    if page.filtered_total > page.jobs.len() {
+        return Err(EngineError::InstallFailed(format!(
+            "search matches {} failed/canceled jobs, exceeding this action's {}-item limit; review pages and delete explicit selected IDs",
+            page.filtered_total, page.limit
+        )));
+    }
+    let removable = page.jobs
         .into_iter()
         .filter(|job| matches!(job.status, JobStatus::Failed | JobStatus::Canceled))
         .map(|job| job.id)
@@ -9743,7 +10440,7 @@ impl JobRunnerHandle {
     pub fn stop_and_join(&self, timeout: Duration) -> Result<JobRunnerShutdownReport> {
         self.stop();
         let deadline = Instant::now() + timeout;
-        let wait_until_finished = |joins: &Arc<Mutex<Vec<thread::JoinHandle<()>>>>| -> Result<()> {
+        let wait_until_finished = |joins: &Arc<Mutex<Vec<thread::JoinHandle<()>>>>, registry: &str| -> Result<()> {
             loop {
                 let all_finished = joins
                     .lock()
@@ -9754,17 +10451,19 @@ impl JobRunnerHandle {
                     return Ok(());
                 }
                 if Instant::now() >= deadline {
-                    return Err(EngineError::InstallFailed(
-                        "job runner shutdown timed out before every owned worker joined"
-                            .to_string(),
-                    ));
+                    let unfinished = job_shutdown_diagnostics::unfinished_threads(
+                        &joins.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+                    return Err(EngineError::InstallFailed(format!(
+                        "job runner shutdown timed out before every owned worker joined; {}",
+                        serde_json::json!({"waiting_registry":registry,"unfinished_threads":unfinished,"workers":job_shutdown_diagnostics::snapshot()})
+                    )));
                 }
                 thread::sleep(Duration::from_millis(20));
             }
         };
         // The scheduler must join first so it cannot publish another worker after the worker
         // set has been observed. Every claimed job worker is owned by the second registry.
-        wait_until_finished(&self.runner_joins)?;
+        wait_until_finished(&self.runner_joins, "scheduler_and_prune")?;
         let runner_handles = std::mem::take(
             &mut *self
                 .runner_joins
@@ -9777,7 +10476,7 @@ impl JobRunnerHandle {
                 scheduler_panics += 1;
             }
         }
-        wait_until_finished(&self.worker_joins)?;
+        wait_until_finished(&self.worker_joins, "job_workers")?;
         let worker_handles = std::mem::take(
             &mut *self
                 .worker_joins
@@ -9877,7 +10576,7 @@ fn write_phase2_install_state(paths: &AppPaths, guard: Option<&InstallProofDispa
 }
 
 
-fn run_phase2_logged_install(sink: cmd::PipOutputSink, installer: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(crate) fn run_phase2_logged_install(sink: cmd::PipOutputSink, installer: impl FnOnce() -> Result<()>) -> Result<()> {
     let scope = cmd::ScopedPipOutputSink::enter(sink)?;
     let result = installer();
     // Original installer errors retain precedence, including cancellation/timeouts.
@@ -9899,7 +10598,7 @@ fn fail_phase2_install_journal(paths: &AppPaths, guard: Option<&InstallProofDisp
     write_phase2_install_state(paths, guard, path, latest, state)
 }
 
-fn phase2_pip_output_sink(paths: AppPaths, guard: Option<InstallProofDispatchGuard>, log_path: PathBuf) -> cmd::PipOutputSink {
+pub(crate) fn phase2_pip_output_sink(paths: AppPaths, guard: Option<InstallProofDispatchGuard>, log_path: PathBuf) -> cmd::PipOutputSink {
     Arc::new(move |channel, bytes| {
         let check_target = || -> std::io::Result<()> {
             if let Some(guard) = &guard {
@@ -9931,7 +10630,7 @@ fn phase2_pip_output_sink(paths: AppPaths, guard: Option<InstallProofDispatchGua
 }
 
 /// Optional HF evidence stays separate from mandatory pip logs and never decides install success.
-fn phase2_hf_archive_sink(paths:AppPaths,guard:Option<InstallProofDispatchGuard>,log_path:PathBuf)->crate::phase2_transfer_live::HfArchiveSink {
+pub(crate) fn phase2_hf_archive_sink(paths:AppPaths,guard:Option<InstallProofDispatchGuard>,log_path:PathBuf)->crate::phase2_transfer_live::HfArchiveSink {
     Arc::new(move|record| {
         let stem=format!("hf_attempt_{}_{}",record.attempt_no,record.command_id);
         let parent=log_path.parent().ok_or_else(||std::io::Error::other("HF archive parent missing"))?;
@@ -9968,40 +10667,72 @@ fn start_runner_inner(paths: AppPaths, dispatch_guard: Option<InstallProofDispat
     requeue_orphaned_running_jobs(&conn)?;
     drop(conn);
     // WP-0269 intentionally avoids a startup-wide rewrite of a potentially very large queue.
-    // Stamp only a small active slice now; the scheduler continues bounded backfill while its
-    // legacy fallback keeps the untouched remainder dispatchable.
-    let _ = backfill_active_job_tracks_batch(&paths, LEGACY_TRACK_BACKFILL_BATCH);
+    // Backfill runs on its maintenance owner; legacy fallback keeps untouched rows dispatchable.
     // WP-0254: a restart resumes recurring work, so clear any recurring-lane "Stop" left
     // set in the previous session — the re-queued recurring downloads should flow again.
     let _ = set_recurring_paused(&paths, false);
+
+    // WP-0321 S4: one-time (idempotent) migration of legacy per-mode YouTube pacing/tuning
+    // settings into the simplified per-lane policy, before the first dispatch.
+    match youtube_protection::migrate_legacy_youtube_pacing(&paths) {
+        Ok(Some(receipt)) => {
+            append_engine_diagnostics_trace_row_best_effort(
+                &paths,
+                "youtube_legacy_pacing_migrated",
+                "info",
+                serde_json::json!({ "receipt": receipt }),
+            );
+        }
+        Ok(None) => {}
+        Err(error) => {
+            append_engine_diagnostics_trace_row_best_effort(
+                &paths,
+                "youtube_legacy_pacing_migration_failed",
+                "warn",
+                serde_json::json!({ "error": error.to_string() }),
+            );
+        }
+    }
+
 
     let stop = Arc::new(AtomicBool::new(false));
     let runtime_state = job_track_runtime_state(&paths);
     update_youtube_gate_runtime(&runtime_state, "ready", None, None);
 
     let prune_paths = paths.clone();
-    let prune_join = thread::spawn(move || {
+    let prune_join = thread::Builder::new().name("vv-job-log-prune".into()).spawn(move || {
         let _ = prune_job_logs(&prune_paths);
-    });
+    }).expect("spawn job log prune thread");
 
-    let stop_thread = stop.clone();
-    let runtime_state_thread = runtime_state.clone();
     let worker_joins = Arc::new(Mutex::new(Vec::new()));
-    let runner_worker_joins = Arc::clone(&worker_joins);
-    let runner_join = thread::spawn(move || {
-        runner_loop(
-            paths,
-            stop_thread,
-            runtime_state_thread,
-            runner_worker_joins,
-            dispatch_guard,
-        )
-    });
+    let youtube_starts = Arc::new(Mutex::new(YoutubeWorkerStartGate::default()));
+    let mut runner_joins = vec![prune_join];
+    for service in RunnerService::ALL {
+        let paths = paths.clone();
+        let stop_thread = stop.clone();
+        let runtime_state_thread = runtime_state.clone();
+        let runner_worker_joins = worker_joins.clone();
+        let dispatch_guard = dispatch_guard.clone();
+        let youtube_starts = youtube_starts.clone();
+        match spawn_runner_service(service, move || runner_loop(
+            paths, stop_thread, runtime_state_thread, runner_worker_joins,
+            dispatch_guard, service, youtube_starts,
+        )) {
+            Ok(join) => runner_joins.push(join),
+            Err(error) => {
+                stop.store(true, Ordering::SeqCst);
+                request_job_runner_shutdown();
+                for join in runner_joins { let _ = join.join(); }
+                for join in std::mem::take(&mut *worker_joins.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) { let _ = join.join(); }
+                return Err(error.into());
+            }
+        }
+    }
 
     Ok(JobRunnerHandle {
         stop,
         runtime_state,
-        runner_joins: Arc::new(Mutex::new(vec![prune_join, runner_join])),
+        runner_joins: Arc::new(Mutex::new(runner_joins)),
         worker_joins,
     })
 }
@@ -10074,7 +10805,8 @@ fn requeue_orphaned_running_jobs(conn: &rusqlite::Connection) -> Result<usize> {
 
     let resumed = conn.execute(
         "UPDATE job \
-         SET status=?1, started_at_ms=NULL, finished_at_ms=NULL, error=NULL \
+         SET status=?1, started_at_ms=NULL, finished_at_ms=NULL, \
+             error=CASE WHEN error LIKE '[media-retry:%' THEN error ELSE NULL END \
          WHERE status=?2",
         params![JobStatus::Queued.as_str(), JobStatus::Running.as_str()],
     )?;
@@ -10393,14 +11125,20 @@ fn cancel_reopened_job_after_enqueue_failure(paths: &AppPaths, job_id: &str, rea
 /// WP-0321 S6: read the current owner (id, status) of a `download_direct_url` target key, if any.
 fn existing_job_for_target_key(paths: &AppPaths, target_key: &str) -> Result<Option<(String, String)>> {
     let conn = db::open_readonly(paths)?;
-    let row: Option<(String, String)> = conn
+    existing_job_for_target_key_conn(&conn, target_key)
+}
+
+fn existing_job_for_target_key_conn(
+    conn: &rusqlite::Connection,
+    target_key: &str,
+) -> Result<Option<(String, String)>> {
+    Ok(conn
         .query_row(
             "SELECT id, status FROM job WHERE target_key=?1",
             params![target_key],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?;
-    Ok(row)
+        .optional()?)
 }
 
 /// WP-0321 S6: true when `err` is the partial unique index on `job.target_key` rejecting a
@@ -10456,6 +11194,7 @@ UPDATE job
 SET status='queued',
     progress=0.0,
     error=NULL,
+    media_retry_not_before_ms=NULL,
     started_at_ms=NULL,
     finished_at_ms=NULL,
     created_at_ms=?2,
@@ -11336,8 +12075,13 @@ impl YoutubeStartGate {
     }
 
     fn record_start(&mut self, paths: &AppPaths, job_id: &str, track: JobTrack) -> u64 {
+        let interval = youtube_lane_start_interval_secs(paths, track, job_id);
+        self.record_interval(interval, track)
+    }
+
+    fn record_interval(&mut self, interval: u64, track: JobTrack) -> u64 {
         self.last_start = Some(std::time::Instant::now());
-        self.next_after_secs = youtube_lane_start_interval_secs(paths, track, job_id);
+        self.next_after_secs = interval;
         self.next_eligible_at_ms = Some(
             now_ms().saturating_add(
                 self.next_after_secs
@@ -11453,12 +12197,100 @@ impl LegacyTrackFallbackCursors {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunnerService {
+    Maintenance,
+    YoutubeRefresh,
+    Track(JobTrack),
+}
+
+impl RunnerService {
+    const ALL: [Self; 11] = [
+        Self::Maintenance, Self::YoutubeRefresh,
+        Self::Track(JobTrack::YoutubeSingle), Self::Track(JobTrack::YoutubeRecurring),
+        Self::Track(JobTrack::InstagramSingle), Self::Track(JobTrack::InstagramRecurring),
+        Self::Track(JobTrack::TiktokSingle), Self::Track(JobTrack::TiktokRecurring),
+        Self::Track(JobTrack::OtherVideo), Self::Track(JobTrack::ImageArchive),
+        Self::Track(JobTrack::Localization),
+    ];
+}
+
+fn spawn_runner_service(
+    service: RunnerService,
+    run: impl FnOnce() + Send + 'static,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new().name(format!("vv-scheduler-{service:?}")).spawn(run)
+}
+
+#[derive(Debug)]
+struct YoutubeWorkerStartGate {
+    pacing: YoutubeStartGate,
+    pending: [usize; 2],
+}
+
+impl Default for YoutubeWorkerStartGate {
+    fn default() -> Self {
+        Self { pacing: YoutubeStartGate::new(), pending: [0, 0] }
+    }
+}
+
+struct YoutubeStartWaiter {
+    gate: Arc<Mutex<YoutubeWorkerStartGate>>,
+    track: JobTrack,
+}
+
+impl YoutubeStartWaiter {
+    fn new(gate: Arc<Mutex<YoutubeWorkerStartGate>>, track: JobTrack) -> Self {
+        gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pending[Self::index(track)] += 1;
+        Self { gate, track }
+    }
+
+    fn index(track: JobTrack) -> usize { usize::from(track == JobTrack::YoutubeRecurring) }
+
+    fn try_start(&self, interval: u64) -> bool {
+        let mut gate = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let preferred = gate.pacing.candidate_order()[0];
+        if !gate.pacing.ready()
+            || (self.track != preferred && gate.pending[Self::index(preferred)] > 0) {
+            return false;
+        }
+        gate.pacing.record_interval(interval, self.track);
+        true
+    }
+
+    fn wait(&self, paths: &AppPaths, job_id: &str) -> bool {
+        // Config and cancellation reads never run under the pacing lock or writer admission.
+        let interval = youtube_lane_start_interval_secs(paths, self.track, job_id);
+        let runtime = job_track_runtime_state(paths);
+        loop {
+            if job_runner_shutdown_requested() || external_command_cancel_requested() {
+                return false;
+            }
+            if self.try_start(interval) {
+                let next = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pacing.next_eligible_at_ms;
+                update_youtube_gate_runtime(&runtime, "waiting", next, Some("paced_after_youtube_start"));
+                return true;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for YoutubeStartWaiter {
+    fn drop(&mut self) {
+        let mut gate = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        gate.pending[Self::index(self.track)] = gate.pending[Self::index(self.track)].saturating_sub(1);
+    }
+}
+
 fn runner_loop(
     paths: AppPaths,
     stop: Arc<AtomicBool>,
     runtime_state: Arc<Mutex<JobTrackRunnerRuntimeState>>,
     worker_joins: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
     dispatch_guard: Option<InstallProofDispatchGuard>,
+    service: RunnerService,
+    youtube_starts: Arc<Mutex<YoutubeWorkerStartGate>>,
 ) {
     let mut stall_seen: std::collections::HashMap<String, JobProgressMark> =
         std::collections::HashMap::new();
@@ -11475,7 +12307,6 @@ fn runner_loop(
     let mut lineage_backfill_complete = false;
     let mut last_recurring_dispatch: Option<std::time::Instant> = None;
     let mut next_recurring_dispatch_after_secs = 0_u64;
-    let mut youtube_start_gate = YoutubeStartGate::new();
     let mut legacy_track_cursors = LegacyTrackFallbackCursors::default();
     let mut youtube_gate_trace_gate = YoutubeGateTraceGate::default();
     // Never purge at startup: the first automatic retention run happens no earlier than one
@@ -11486,30 +12317,14 @@ fn runner_loop(
     // automatic export is due after one hour, not a full 24h interval.
     let mut last_subscriptions_export = std::time::Instant::now();
     let mut subscriptions_export_first_run_done = false;
-
-    // WP-0321 S4: one-time (idempotent) migration of legacy per-mode YouTube pacing/tuning
-    // settings into the simplified per-lane policy, before the first dispatch.
-    match youtube_protection::migrate_legacy_youtube_pacing(&paths) {
-        Ok(Some(receipt)) => {
-            append_engine_diagnostics_trace_row_best_effort(
-                &paths,
-                "youtube_legacy_pacing_migrated",
-                "info",
-                serde_json::json!({ "receipt": receipt }),
-            );
-        }
-        Ok(None) => {}
-        Err(error) => {
-            append_engine_diagnostics_trace_row_best_effort(
-                &paths,
-                "youtube_legacy_pacing_migration_failed",
-                "warn",
-                serde_json::json!({ "error": error.to_string() }),
-            );
-        }
-    }
+    let mut last_subscription_schedule = std::time::Instant::now();
 
     while !stop.load(Ordering::SeqCst) {
+        if service == RunnerService::Maintenance {
+        if last_subscription_schedule.elapsed() >= Duration::from_secs(60) {
+            last_subscription_schedule = std::time::Instant::now();
+            image_recurring::tick(&paths);
+        }
         reap_finished_worker_handles(&paths, &worker_joins);
         if last_watchdog.elapsed() >= Duration::from_secs(JOB_WATCHDOG_SCAN_INTERVAL_SECS) {
             last_watchdog = std::time::Instant::now();
@@ -11614,7 +12429,7 @@ fn runner_loop(
                         TERMINAL_HISTORY_RETENTION_IN_FLIGHT
                             .store(false, std::sync::atomic::Ordering::SeqCst);
                     })
-                    .map(|_| ())
+                    .map(|join| worker_joins.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(join))
                     .unwrap_or_else(|_| {
                         TERMINAL_HISTORY_RETENTION_IN_FLIGHT
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -11667,7 +12482,7 @@ fn runner_loop(
                         SUBSCRIPTIONS_EXPORT_IN_FLIGHT
                             .store(false, std::sync::atomic::Ordering::SeqCst);
                     })
-                    .map(|_| ())
+                    .map(|join| worker_joins.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(join))
                     .unwrap_or_else(|_| {
                         SUBSCRIPTIONS_EXPORT_IN_FLIGHT
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -11675,62 +12490,20 @@ fn runner_loop(
             }
         }
 
-        let selected_pending = db::open_readonly(&paths)
-            .and_then(|conn| has_selected_downloads_conn(&conn)).unwrap_or(false);
-        if JOB_RUNNER_SAFE_MODE.load(Ordering::SeqCst)
-            || (is_queue_paused(&paths).unwrap_or(true) && !selected_pending) {
-            observe_youtube_gate(
-                &paths,
-                &runtime_state,
-                &mut youtube_gate_trace_gate,
-                "held",
-                None,
-                Some("queue_paused"),
-            );
+        thread::sleep(Duration::from_millis(300));
+        continue;
+        }
+        if JOB_RUNNER_SAFE_MODE.load(Ordering::SeqCst) {
             thread::sleep(Duration::from_millis(250));
             continue;
         }
 
-        let recurring_paused = is_recurring_paused(&paths).unwrap_or(false);
+        let recurring_paused = matches!(service, RunnerService::YoutubeRefresh | RunnerService::Track(JobTrack::YoutubeRecurring))
+            && is_recurring_paused(&paths).unwrap_or(false);
         let mut dispatched_any = false;
 
-        if youtube_auth_circuit_open(&paths) {
-            observe_youtube_gate(
-                &paths,
-                &runtime_state,
-                &mut youtube_gate_trace_gate,
-                "held",
-                None,
-                Some("youtube_auth_circuit_open"),
-            );
-        } else if youtube_start_gate.ready() {
-            observe_youtube_gate(
-                &paths,
-                &runtime_state,
-                &mut youtube_gate_trace_gate,
-                "ready",
-                None,
-                None,
-            );
-        } else {
-            observe_youtube_gate(
-                &paths,
-                &runtime_state,
-                &mut youtube_gate_trace_gate,
-                "waiting",
-                youtube_start_gate.next_eligible_at_ms,
-                Some("paced_after_youtube_start"),
-            );
-        }
-
-        // Both YouTube tracks have their own running budgets, but all direct YouTube starts
-        // share this gate. A held auth session never consumes capacity or blocks non-YouTube
-        // tracks. The one-start loop intentionally provides alternating fairness when both
-        // queues are eligible rather than launching a burst in a single scheduler tick.
-        if youtube_start_gate.ready() {
-            'youtube_tracks: for track in if selected_pending {
-                [JobTrack::YoutubeSingle, JobTrack::YoutubeRecurring]
-            } else { youtube_start_gate.candidate_order() } {
+        if let RunnerService::Track(track @ (JobTrack::YoutubeSingle | JobTrack::YoutubeRecurring)) = service {
+            'youtube_tracks: for track in [track] {
                 if track == JobTrack::YoutubeRecurring && recurring_paused {
                     continue;
                 }
@@ -11831,7 +12604,7 @@ fn runner_loop(
                         );
                         continue;
                     }
-                    let spawned = claim_and_spawn_for_track(
+                    let spawned = claim_and_spawn_for_track_with_pacing(
                         &paths,
                         job_id.clone(),
                         type_str,
@@ -11839,6 +12612,7 @@ fn runner_loop(
                         track,
                         &worker_joins,
                         &dispatch_guard,
+                        Some(youtube_starts.clone()),
                     );
                     if !spawned
                         && adaptive_scheduler_policy
@@ -11849,15 +12623,6 @@ fn runner_loop(
                             youtube_protection::release_cooldown_canary_for_job(&paths, &job_id);
                     }
                     if spawned {
-                        youtube_start_gate.record_start(&paths, &job_id, track);
-                        observe_youtube_gate(
-                            &paths,
-                            &runtime_state,
-                            &mut youtube_gate_trace_gate,
-                            "waiting",
-                            youtube_start_gate.next_eligible_at_ms,
-                            Some("paced_after_youtube_start"),
-                        );
                         dispatched_any = true;
                         break 'youtube_tracks;
                     }
@@ -11868,7 +12633,7 @@ fn runner_loop(
         // Channel/playlist enumeration remains separately paced. It retains its historical
         // cooldown and one-at-a-time behavior without making subscription downloads serialize
         // behind the same long refresh interval.
-        if !recurring_paused && !youtube_auth_circuit_open(&paths) {
+        if service == RunnerService::YoutubeRefresh && !recurring_paused && !youtube_auth_circuit_open(&paths) {
             let running_refresh = running_count_for_track_and_type(
                 &paths,
                 JobTrack::YoutubeRecurring,
@@ -11884,12 +12649,17 @@ fn runner_loop(
                     &paths,
                     JobTrack::YoutubeRecurring,
                     JobType::YoutubeSubscriptionRefreshV1.as_str(),
-                    1,
+                    25,
                     &mut legacy_track_cursors,
                 ) {
+                    let observed_candidates=!jobs.is_empty();
+                    let mut refresh_admitted=false;
                     for (job_id, type_str, params_json) in jobs {
-                        let provider_status = tools::youtube_po_provider_runtime_status(&paths);
-                        if !provider_status.healthy {
+                        // Lookup failures retain the original provider gate, then the worker's
+                        // normal terminal/error handling; they must not silently strand this row.
+                        let provider_required = subscription_refresh_requires_po_provider(&paths, &params_json)
+                            .unwrap_or(true);
+                        if provider_required && !tools::youtube_po_provider_runtime_status(&paths).healthy {
                             let _ = tools::request_youtube_po_provider_start(&paths);
                             observe_youtube_gate(
                                 &paths,
@@ -11969,6 +12739,7 @@ fn runner_loop(
                             );
                         }
                         if spawned {
+                            refresh_admitted=true;
                             last_recurring_dispatch = Some(std::time::Instant::now());
                             next_recurring_dispatch_after_secs = interval;
                             append_engine_diagnostics_trace_row_best_effort(
@@ -11984,30 +12755,25 @@ fn runner_loop(
                             break;
                         }
                     }
+                    if !refresh_admitted && observed_candidates {let _=refresh_requests::advance_held_background_window(&paths);}
                 }
             }
         }
 
         // Non-YouTube services never share a budget with either YouTube track or each other.
-        for track in [
-            JobTrack::InstagramSingle,
-            JobTrack::InstagramRecurring,
-            JobTrack::TiktokSingle,
-            JobTrack::TiktokRecurring,
-            JobTrack::OtherVideo,
-            JobTrack::ImageArchive,
-            JobTrack::Localization,
-        ] {
+        if let RunnerService::Track(track) = service {
+        if !matches!(track, JobTrack::YoutubeSingle | JobTrack::YoutubeRecurring) {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
             let limit = get_track_limit(&paths, track).unwrap_or_else(|_| track.default_limit());
             let running = match running_count_for_track(&paths, track) {
                 Ok(value) => value,
-                Err(_) => continue,
+                Err(_) => { thread::sleep(Duration::from_millis(300)); continue; },
             };
             let available = limit.saturating_sub(running);
             if available == 0 {
+                thread::sleep(Duration::from_millis(300));
                 continue;
             }
             let Ok(jobs) = fetch_queued_jobs_for_track_with_cursors(
@@ -12016,6 +12782,7 @@ fn runner_loop(
                 available,
                 &mut legacy_track_cursors,
             ) else {
+                thread::sleep(Duration::from_millis(300));
                 continue;
             };
             for (job_id, type_str, params_json) in jobs {
@@ -12036,6 +12803,8 @@ fn runner_loop(
             }
         }
 
+        }
+
         thread::sleep(Duration::from_millis(if dispatched_any {
             100
         } else {
@@ -12043,7 +12812,6 @@ fn runner_loop(
         }));
     }
 
-    update_youtube_gate_runtime(&runtime_state, "ready", None, None);
 }
 
 // Select sparse attempt-bound grants and the ordered IDs before retrieving payloads.
@@ -12051,9 +12819,45 @@ const PAUSED_SELECTED_QUEUE_SQL: &str = "SELECT j.id,j.type,j.params_json FROM (
     SELECT j.rowid,s.ordinal,j.created_at_ms,j.id FROM job_selected_download s CROSS JOIN job j
       ON j.id=s.job_id AND j.attempt_no=s.attempt_no
     WHERE j.status='queued' AND j.track=?1 AND (?2 IS NULL OR j.type=?2)
+      AND COALESCE(j.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
     ORDER BY s.ordinal,j.created_at_ms,j.id LIMIT ?3
   ) AS selected CROSS JOIN job j ON j.rowid=selected.rowid
   ORDER BY selected.ordinal,selected.created_at_ms,selected.id";
+
+const BACKGROUND_REFRESH_QUEUE_SQL: &str = "SELECT j.id,j.type,j.params_json FROM (SELECT * FROM (\
+             SELECT j.rowid AS selected_rowid,j.id,j.created_at_ms, \
+                    MIN(j.created_at_ms) OVER (\
+                      PARTITION BY COALESCE(NULLIF(j.batch_id, ''), j.id)\
+                    ) AS cohort_created_at_ms, \
+                    CASE WHEN INSTR(LOWER(COALESCE(s.source_url, '')), '/playlist') > 0 \
+                           OR INSTR(LOWER(COALESCE(s.source_url, '')), 'list=') > 0 \
+                         THEN 1 ELSE 0 END AS source_priority \
+             FROM job j \
+             LEFT JOIN youtube_subscription s \
+               ON s.id = CASE WHEN json_valid(j.params_json) THEN json_extract(j.params_json, '$.subscription_id') END \
+             WHERE j.status=?1 AND j.track=?2 AND j.type=?3 \
+               AND COALESCE(s.source_status, 'normal') <> 'deleted'\
+             ) queued_refreshes \
+             WHERE NOT EXISTS(SELECT 1 FROM meta mi WHERE mi.key='youtube_refresh_v1:intent:'||queued_refreshes.id AND CASE WHEN json_valid(mi.value) THEN json_extract(mi.value,'$.manual') ELSE 1 END=1) \
+             ORDER BY cohort_created_at_ms ASC, source_priority ASC, created_at_ms ASC, id ASC \
+             LIMIT ?4 OFFSET ?5\
+             ) AS selected CROSS JOIN job j ON j.rowid=selected.selected_rowid \
+             ORDER BY selected.cohort_created_at_ms ASC,selected.source_priority ASC,selected.created_at_ms ASC,selected.id ASC";
+
+const ORDERED_SUBSCRIPTION_DOWNLOAD_SQL: &str = "SELECT j.id,j.type,j.params_json,selected.cohort,selected.ordinal,selected.created_at_ms FROM (
+    SELECT candidate.rowid AS selected_rowid,
+      COALESCE(CASE WHEN json_valid(candidate.params_json) THEN CAST(json_extract(candidate.params_json,'$.subscription_batch_created_at_ms') AS INTEGER) END,candidate.created_at_ms) AS cohort,
+      COALESCE(CASE WHEN json_valid(candidate.params_json) THEN CAST(json_extract(candidate.params_json,'$.subscription_order') AS INTEGER) END,0) AS ordinal,
+      candidate.created_at_ms,candidate.id
+    FROM job candidate INDEXED BY idx_job_subscription_publication_order
+    WHERE candidate.track IN ('youtube_recurring','instagram_recurring','tiktok_recurring') AND candidate.track=?2 AND candidate.status='queued' AND candidate.type='download_direct_url'
+      AND COALESCE(candidate.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+      AND (COALESCE(candidate.error,'') NOT LIKE '[destination-wait:%' OR CAST(substr(candidate.error,19,instr(candidate.error,']')-19) AS INTEGER)<=CAST(strftime('%s','now') AS INTEGER)*1000)
+      AND NOT EXISTS (SELECT 1 FROM job parent WHERE parent.id=candidate.batch_id
+        AND parent.type IN ('youtube_subscription_refresh_v1','instagram_subscription_refresh_v1','tiktok_subscription_refresh_v1') AND parent.status<>'succeeded')
+    ORDER BY cohort,ordinal,candidate.created_at_ms,candidate.id LIMIT ?1
+  ) selected CROSS JOIN job j ON j.rowid=selected.selected_rowid
+  ORDER BY selected.cohort,selected.ordinal,selected.created_at_ms,selected.id";
 
 fn fetch_queued_jobs_for_track_inner(
     paths: &AppPaths,
@@ -12078,6 +12882,8 @@ fn fetch_queued_jobs_for_track_inner(
         let mut stmt = conn.prepare("SELECT j.id,j.type,j.params_json FROM job j
           LEFT JOIN job_selected_download s ON s.job_id=j.id AND s.attempt_no=j.attempt_no
           WHERE j.status='queued' AND j.track=?1 AND (?2 IS NULL OR j.type=?2)
+            AND COALESCE(j.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+            AND (COALESCE(j.error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(j.error, 19, instr(j.error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000)
             AND (?3=0 OR s.job_id IS NOT NULL)
           ORDER BY CASE WHEN s.job_id IS NULL THEN 1 ELSE 0 END,s.ordinal,j.created_at_ms,j.id LIMIT ?4")?;
         let rows = stmt.query_map(params![wanted_track.as_str(), wanted_type, paused as i64, limit as i64],
@@ -12096,30 +12902,16 @@ fn fetch_queued_jobs_for_track_inner(
         // feed claim makes a later playlist candidate `active`/`present`; a failed feed does not
         // suppress playlist recovery because canonical preflight remains the final gate.
         let mut stmt = conn.prepare(
-            "SELECT id, type, params_json FROM (\
-             SELECT j.id, j.type, j.params_json, j.created_at_ms, \
-                    MIN(j.created_at_ms) OVER (\
-                      PARTITION BY COALESCE(NULLIF(j.batch_id, ''), j.id)\
-                    ) AS cohort_created_at_ms, \
-                    CASE WHEN INSTR(LOWER(COALESCE(s.source_url, '')), '/playlist') > 0 \
-                           OR INSTR(LOWER(COALESCE(s.source_url, '')), 'list=') > 0 \
-                         THEN 1 ELSE 0 END AS source_priority \
-             FROM job j \
-             LEFT JOIN youtube_subscription s \
-               ON s.id = json_extract(j.params_json, '$.subscription_id') \
-             WHERE j.status=?1 AND j.track=?2 AND j.type=?3 \
-               AND COALESCE(s.source_status, 'normal') <> 'deleted'\
-             ) queued_refreshes \
-             ORDER BY cohort_created_at_ms ASC, source_priority ASC, created_at_ms ASC, id ASC \
-             LIMIT ?4",
+            BACKGROUND_REFRESH_QUEUE_SQL,
         )?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map(
                 params![
                     JobStatus::Queued.as_str(),
                     wanted_track.as_str(),
                     JobType::YoutubeSubscriptionRefreshV1.as_str(),
-                    limit as i64
+                    limit as i64,
+                    refresh_requests::background_offset(paths)? as i64
                 ],
                 |row| {
                     Ok((
@@ -12131,10 +12923,33 @@ fn fetch_queued_jobs_for_track_inner(
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
+    } else if matches!(wanted_track, JobTrack::InstagramRecurring | JobTrack::TiktokRecurring) && wanted_type.is_none() {
+        // These services share one worker budget for refreshes and transfers. Merge
+        // bounded indexed candidates so an active parent cannot hide later work.
+        let mut stmt = conn.prepare(ORDERED_SUBSCRIPTION_DOWNLOAD_SQL)?;
+        let mut candidates = stmt.query_map(params![limit as i64,wanted_track.as_str()], |row| {
+            Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,i64>(4)?,row.get::<_,i64>(5)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut refreshes = conn.prepare("SELECT id,type,params_json,created_at_ms,0,created_at_ms FROM job WHERE track=?1 AND status='queued' AND type<>'download_direct_url'
+            AND (COALESCE(error,'') NOT LIKE '[destination-wait:%' OR CAST(substr(error,19,instr(error,']')-19) AS INTEGER)<=CAST(strftime('%s','now') AS INTEGER)*1000)
+            ORDER BY created_at_ms,id LIMIT ?2")?;
+        candidates.extend(refreshes.query_map(params![wanted_track.as_str(),limit as i64],|row| {
+            Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,i64>(3)?,row.get::<_,i64>(4)?,row.get::<_,i64>(5)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?);
+        candidates.sort_by(|left,right| (left.3,left.4,left.5,&left.0).cmp(&(right.3,right.4,right.5,&right.0)));
+        candidates.into_iter().take(limit).map(|row|(row.0,row.1,row.2)).collect()
+    } else if matches!(wanted_track, JobTrack::YoutubeRecurring | JobTrack::InstagramRecurring | JobTrack::TiktokRecurring)
+        && wanted_type == Some(JobType::DownloadDirectUrl.as_str()) {
+        let mut stmt = conn.prepare(ORDERED_SUBSCRIPTION_DOWNLOAD_SQL)?;
+        let rows = stmt.query_map(params![limit as i64, wanted_track.as_str()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
     } else if let Some(job_type) = wanted_type {
         let mut stmt = conn.prepare(
             "SELECT id, type, params_json FROM job \
-             WHERE status=?1 AND track=?2 AND type=?3 ORDER BY created_at_ms ASC LIMIT ?4",
+             WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+               AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND track=?2 AND type=?3 ORDER BY created_at_ms ASC LIMIT ?4",
         )?;
         let rows = stmt
             .query_map(
@@ -12157,7 +12972,8 @@ fn fetch_queued_jobs_for_track_inner(
     } else {
         let mut stmt = conn.prepare(
             "SELECT id, type, params_json FROM job \
-             WHERE status=?1 AND track=?2 ORDER BY created_at_ms ASC LIMIT ?3",
+             WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+               AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND track=?2 ORDER BY created_at_ms ASC LIMIT ?3",
         )?;
         let rows = stmt
             .query_map(
@@ -12178,7 +12994,8 @@ fn fetch_queued_jobs_for_track_inner(
         rows
     };
     result.extend(primary);
-    if result.len() >= limit {
+    let refresh_selection=wanted_track==JobTrack::YoutubeRecurring && wanted_type==Some(JobType::YoutubeSubscriptionRefreshV1.as_str());
+    if !refresh_selection && result.len() >= limit {
         return Ok(result);
     }
 
@@ -12190,7 +13007,8 @@ fn fetch_queued_jobs_for_track_inner(
         (Some(job_type), Some(cursor)) => {
             let mut stmt = conn.prepare(
                 "SELECT id, type, params_json, lane, created_at_ms FROM job \
-                 WHERE status=?1 AND (track IS NULL OR track='') AND type=?2 \
+                 WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+                   AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND (track IS NULL OR track='') AND type=?2 \
                    AND (created_at_ms>?3 OR (created_at_ms=?3 AND id>?4)) \
                  ORDER BY created_at_ms ASC, id ASC LIMIT ?5",
             )?;
@@ -12219,7 +13037,8 @@ fn fetch_queued_jobs_for_track_inner(
         (Some(job_type), None) => {
             let mut stmt = conn.prepare(
                 "SELECT id, type, params_json, lane, created_at_ms FROM job \
-                 WHERE status=?1 AND (track IS NULL OR track='') AND type=?2 \
+                 WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+                   AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND (track IS NULL OR track='') AND type=?2 \
                  ORDER BY created_at_ms ASC, id ASC LIMIT ?3",
             )?;
             let rows = stmt
@@ -12245,7 +13064,8 @@ fn fetch_queued_jobs_for_track_inner(
         (None, Some(cursor)) => {
             let mut stmt = conn.prepare(
                 "SELECT id, type, params_json, lane, created_at_ms FROM job \
-                 WHERE status=?1 AND (track IS NULL OR track='') \
+                 WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+                   AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND (track IS NULL OR track='') \
                    AND (created_at_ms>?2 OR (created_at_ms=?2 AND id>?3)) \
                  ORDER BY created_at_ms ASC, id ASC LIMIT ?4",
             )?;
@@ -12273,7 +13093,8 @@ fn fetch_queued_jobs_for_track_inner(
         (None, None) => {
             let mut stmt = conn.prepare(
                 "SELECT id, type, params_json, lane, created_at_ms FROM job \
-                 WHERE status=?1 AND (track IS NULL OR track='') \
+                 WHERE status=?1 AND COALESCE(media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
+                   AND (COALESCE(error, '') NOT LIKE '[destination-wait:%' OR CAST(substr(error, 19, instr(error, ']') - 19) AS INTEGER) <= CAST(strftime('%s','now') AS INTEGER)*1000) AND (track IS NULL OR track='') \
                  ORDER BY created_at_ms ASC, id ASC LIMIT ?2",
             )?;
             let rows = stmt
@@ -12315,13 +13136,20 @@ fn fetch_queued_jobs_for_track_inner(
         // pinning a cursor beyond newly queued legacy rows.
         legacy_cursors.reset(wanted_track, wanted_type);
     }
+    let mut legacy_added=0;
     for (id, job_type, params_json, lane, _) in legacy_rows {
         if legacy_job_track(&job_type, &params_json, lane.as_deref()) == wanted_track {
+            if refresh_selection && refresh_requests::is_manual(&conn,&id)? {continue;}
+            legacy_added+=1;
             result.push((id, job_type, params_json));
-            if result.len() >= limit {
+            if if refresh_selection {legacy_added>=limit} else {result.len()>=limit} {
                 break;
             }
         }
+    }
+    if refresh_selection {
+        refresh_requests::order_background(&conn,&mut result)?;
+        refresh_requests::prioritize(&conn,&mut result)?;
     }
     Ok(result)
 }
@@ -12442,11 +13270,13 @@ enum DispatchClaimOutcome {
     Claimed {
         job_type: String,
         params_json: String,
+        attempt_no: u32,
     },
     SkippedPresent,
     SkippedActive,
     SkippedOperatorDeleted,
     DeferredStorage,
+    DeferredRetry,
     DeferredChanged,
     NotQueued,
 }
@@ -12455,15 +13285,23 @@ fn youtube_identity_state_conn(
     conn: &rusqlite::Connection,
     media_id: &str,
 ) -> Result<Option<QueueIdentityDbState>> {
+    canonical_identity_state_conn(conn, "youtube", media_id)
+}
+
+fn canonical_identity_state_conn(
+    conn: &rusqlite::Connection,
+    service: &str,
+    media_id: &str,
+) -> Result<Option<QueueIdentityDbState>> {
     conn.query_row(
         r#"
 SELECT i.active_job_id, i.library_item_id, li.media_path,
        li.file_status, li.file_redownload_authorized_job_id
 FROM media_source_identity i
 LEFT JOIN library_item li ON li.id=i.library_item_id
-WHERE i.service='youtube' AND i.media_id=?1
+WHERE i.service=?1 AND i.media_id=?2
 "#,
-        [media_id],
+        params![service, media_id],
         |row| {
             Ok(QueueIdentityDbState {
                 active_job_id: row.get(0)?,
@@ -12494,246 +13332,135 @@ fn claim_job_for_track(
     job_id: &str,
     track: JobTrack,
 ) -> Result<DispatchClaimOutcome> {
+    claim_job_for_track_controlled(paths, job_id, track, |_| Ok(()), |path| library::observe_media_path_fresh(paths, path))
+}
+
+fn subscription_parent_index_unfinished_conn(conn: &rusqlite::Connection, job_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM job child JOIN job parent ON parent.id=child.batch_id WHERE child.id=?1 AND parent.type IN ('youtube_subscription_refresh_v1','instagram_subscription_refresh_v1','tiktok_subscription_refresh_v1') AND parent.status<>'succeeded')",
+        [job_id], |row| row.get(0),
+    )?)
+}
+
+fn claim_job_for_track_controlled(
+    paths: &AppPaths,
+    job_id: &str,
+    track: JobTrack,
+    mut before_writer: impl FnMut(usize) -> Result<()>,
+    mut probe: impl FnMut(&str) -> library::MediaPathObservation,
+) -> Result<DispatchClaimOutcome> {
     // Prefetch and potentially probe storage without occupying the serialized writer lane.
     // The canonical claim is re-read and committed below under one short IMMEDIATE transaction.
-    let conn = db::open_readonly(paths)?;
-    let prefetched: Option<(String, String, String)> = conn
-        .query_row(
-            "SELECT status, type, params_json FROM job WHERE id=?1",
-            [job_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((status, prefetched_type, prefetched_params)) = prefetched else {
-        return Ok(DispatchClaimOutcome::NotQueued);
-    };
-    if status != JobStatus::Queued.as_str() {
-        return Ok(DispatchClaimOutcome::NotQueued);
-    }
-
-    let youtube_source = if prefetched_type == JobType::DownloadDirectUrl.as_str() {
-        direct_download_url_from_params_json(&prefetched_params)
-            .and_then(|url| library::canonical_media_source(&url).map(|source| (url, source)))
-            .filter(|(_, source)| source.service == "youtube")
-    } else {
-        None
-    };
-    let prefetched_identity = match youtube_source.as_ref() {
-        Some((_, source)) => youtube_identity_state_conn(&conn, &source.media_id)?,
-        None => None,
-    };
-    let path_observation = prefetched_identity.as_ref().and_then(|state| {
-        let operator_deleted = state
-            .file_status
-            .as_deref()
-            .is_some_and(|value| matches!(value, "operator_deleted" | "delete_pending"));
-        if operator_deleted && state.file_redownload_authorized_job_id.as_deref() != Some(job_id) {
-            None
-        } else {
-            state
-                .media_path
-                .as_ref()
-                .map(|path| library::observe_media_path_fresh(paths, path))
-        }
-    });
-
-    drop(conn);
-    let _publication = SELECTED_DOWNLOAD_PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
-    let mut conn = db::write_context(paths)?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if JOB_RUNNER_SAFE_MODE.load(Ordering::SeqCst)
-        || (is_queue_paused_conn(&tx)? && !selected_download_allowed_conn(&tx, job_id)?)
-        || selected_priority_prevents_claim_conn(&tx, job_id, track)? {
-        return Ok(DispatchClaimOutcome::DeferredChanged);
-    }
-    let current: Option<(String, String, String)> = tx
-        .query_row(
-            "SELECT status, type, params_json FROM job WHERE id=?1",
-            [job_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((current_status, current_type, current_params)) = current else {
-        return Ok(DispatchClaimOutcome::NotQueued);
-    };
-    if current_status != JobStatus::Queued.as_str() {
-        return Ok(DispatchClaimOutcome::NotQueued);
-    }
-    if current_type != prefetched_type || current_params != prefetched_params {
-        return Ok(DispatchClaimOutcome::DeferredChanged);
-    }
-
-    let Some((source_url, source)) = youtube_source else {
-        let updated = tx.execute(
-            "UPDATE job SET status=?1, started_at_ms=?2, \
-             track=COALESCE(NULLIF(TRIM(track), ''), ?3) \
-             WHERE id=?4 AND status=?5",
-            params![
-                JobStatus::Running.as_str(),
-                now_ms(),
-                track.as_str(),
-                job_id,
-                JobStatus::Queued.as_str()
-            ],
-        )?;
-        tx.commit()?;
-        return Ok(if updated == 1 {
-            DispatchClaimOutcome::Claimed {
-                job_type: current_type,
-                params_json: current_params,
-            }
-        } else {
-            DispatchClaimOutcome::NotQueued
-        });
-    };
-
-    let parsed = serde_json::from_str::<DownloadDirectUrlParams>(&current_params).ok();
-    library::record_queued_download_source_context_conn(
-        &tx,
-        &source_url,
-        if parsed
-            .as_ref()
-            .and_then(|params| params.subscription_id.as_ref())
-            .is_some()
-        {
-            "subscription"
-        } else {
-            "single"
-        },
-        parsed
-            .as_ref()
-            .and_then(|params| params.subscription_id.as_deref()),
-        job_id,
-        parsed
-            .as_ref()
-            .and_then(|params| params.source_page_url.as_deref()),
-        parsed
-            .as_ref()
-            .and_then(|params| params.source_display_name.as_deref()),
-        "execution_gate_wp0283",
-    )?;
-    let mut current_identity =
-        youtube_identity_state_conn(&tx, &source.media_id)?.ok_or_else(|| {
-            EngineError::InstallFailed(
-                "canonical YouTube identity disappeared during dispatch".to_string(),
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    for attempt in 0..4 {
+        let conn = db::open_readonly(paths)?;
+        let read_tx = conn.unchecked_transaction()?;
+        let prefetched: Option<(String, String, String, Option<String>, Option<i64>)> = read_tx
+            .query_row(
+                "SELECT status, type, params_json, error, media_retry_not_before_ms FROM job WHERE id=?1",
+                [job_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
-        })?;
-    let prefetched_library_tuple = prefetched_identity.as_ref().map(|state| {
-        (
-            state.library_item_id.as_deref(),
-            state.media_path.as_deref(),
-            state.file_status.as_deref(),
-            state.file_redownload_authorized_job_id.as_deref(),
-        )
-    });
-    let current_library_tuple = Some((
-        current_identity.library_item_id.as_deref(),
-        current_identity.media_path.as_deref(),
-        current_identity.file_status.as_deref(),
-        current_identity
-            .file_redownload_authorized_job_id
-            .as_deref(),
-    ));
-    if prefetched_identity.is_some() && prefetched_library_tuple != current_library_tuple {
-        return Ok(DispatchClaimOutcome::DeferredChanged);
-    }
+            .optional()?;
+        let Some((status, prefetched_type, prefetched_params, wait_error, retry_not_before)) = prefetched else {
+            return Ok(DispatchClaimOutcome::NotQueued);
+        };
+        if status != JobStatus::Queued.as_str() {
+            return Ok(DispatchClaimOutcome::NotQueued);
+        }
 
-    let operator_deleted = current_identity
-        .file_status
-        .as_deref()
-        .is_some_and(|value| matches!(value, "operator_deleted" | "delete_pending"));
-    if operator_deleted
-        && current_identity
-            .file_redownload_authorized_job_id
-            .as_deref()
-            != Some(job_id)
-    {
-        cancel_queued_dispatch_conn(
-            &tx,
-            job_id,
-            "[operator-delete-wp0284] canonical video was deleted by the operator; only an exact selected-item redownload is allowed",
-        )?;
-        tx.execute(
-            "UPDATE media_source_identity SET active_job_id=CASE WHEN active_job_id=?1 THEN NULL ELSE active_job_id END, \
-             repair_state='operator_deleted', updated_at_ms=?2 \
-             WHERE service='youtube' AND media_id=?3",
-            params![job_id, now_ms(), source.media_id],
-        )?;
-        tx.commit()?;
+        if destination_wait_pending(wait_error.as_deref(), now_ms()) {
+            return Ok(DispatchClaimOutcome::DeferredStorage);
+        }
+        if retry_not_before.is_some_and(|deadline| deadline > now_ms()) {
+            return Ok(DispatchClaimOutcome::DeferredRetry);
+        }
+        if prefetched_type == JobType::DownloadDirectUrl.as_str()
+            && subscription_parent_index_unfinished_conn(&read_tx, job_id)? {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
+        }
+
+        let canonical_source = if prefetched_type == JobType::DownloadDirectUrl.as_str() {
+            direct_download_url_from_params_json(&prefetched_params)
+                .and_then(|url| library::canonical_media_source(&url).map(|source| (url, source)))
+        } else {
+            None
+        };
+        let prepared_source = canonical_source.as_ref().map(|(url, _)| library::prepare_source_identity_in_read_conn(paths, &read_tx, url)).transpose()?;
+        let mut prefetched_identity = match canonical_source.as_ref() {
+            Some((_, source)) => canonical_identity_state_conn(&read_tx, &source.service, &source.media_id)?,
+            None => None,
+        };
+        if let Some(projection) = prepared_source.as_ref().and_then(|value| value.projection()) {
+            prefetched_identity = Some(QueueIdentityDbState {
+                active_job_id: prefetched_identity.as_ref().and_then(|state| state.active_job_id.clone()),
+                library_item_id: projection.library_item_id.clone(),
+                media_path: projection.media_path.clone(),
+                file_status: projection.file_status.clone(),
+                file_redownload_authorized_job_id: projection.file_redownload_authorized_job_id.clone(),
+            });
+        }
+        read_tx.commit()?;
         drop(conn);
-        remove_job_cookie_secret(paths, job_id);
-        return Ok(DispatchClaimOutcome::SkippedOperatorDeleted);
-    }
-    if prefetched_identity.is_none()
-        && (current_identity.library_item_id.is_some() || current_identity.media_path.is_some())
-    {
-        return Ok(DispatchClaimOutcome::DeferredChanged);
-    }
-
-    if let Some(active_job_id) = current_identity.active_job_id.clone() {
-        if active_job_id != job_id {
-            let active_status: Option<String> = tx
-                .query_row(
-                    "SELECT status FROM job WHERE id=?1",
-                    [&active_job_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if active_status
+        let path_observation = prefetched_identity.as_ref().and_then(|state| {
+            let operator_deleted = state
+                .file_status
                 .as_deref()
-                .is_some_and(|value| matches!(value, "queued" | "running"))
-            {
-                cancel_queued_dispatch_conn(
-                    &tx,
-                    job_id,
-                    &format!(
-                        "[execution-gate-wp0283] canonical YouTube identity is owned by job {active_job_id}"
-                    ),
-                )?;
-                tx.commit()?;
-                drop(conn);
-                remove_job_cookie_secret(paths, job_id);
-                return Ok(DispatchClaimOutcome::SkippedActive);
+                .is_some_and(|value| matches!(value, "operator_deleted" | "delete_pending"));
+            if operator_deleted && state.file_redownload_authorized_job_id.as_deref() != Some(job_id) {
+                None
+            } else {
+                state
+                    .media_path
+                    .as_ref()
+                    .map(|path| probe(path))
             }
-            tx.execute(
-                "UPDATE media_source_identity SET active_job_id=NULL, updated_at_ms=?1 WHERE service='youtube' AND media_id=?2 AND active_job_id=?3",
-                params![now_ms(), source.media_id, active_job_id],
-            )?;
-            current_identity.active_job_id = None;
-        }
-    }
+        });
 
-    match path_observation {
-        Some(library::MediaPathObservation::Present) => {
-            cancel_queued_dispatch_conn(
-                &tx,
-                job_id,
-                "[execution-gate-wp0283] canonical YouTube media is already present",
-            )?;
-            tx.execute(
-                "UPDATE media_source_identity SET active_job_id=NULL, repair_state='ready', updated_at_ms=?1 WHERE service='youtube' AND media_id=?2 AND (active_job_id IS NULL OR active_job_id=?3)",
-                params![now_ms(), source.media_id, job_id],
-            )?;
-            tx.commit()?;
-            drop(conn);
-            remove_job_cookie_secret(paths, job_id);
-            Ok(DispatchClaimOutcome::SkippedPresent)
+        before_writer(attempt)?;
+        let _publication = SELECTED_DOWNLOAD_PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
+        // Optimization context failure must reach the worker's ordinary typed error handling,
+        // rather than silently stranding a queued request. It never enables coalescence.
+        let mut refresh_context_error=None;
+        let refresh_guard=if prefetched_type==JobType::YoutubeSubscriptionRefreshV1.as_str() {match config::guard_youtube_auth_revision(paths) {Ok(guard)=>Some(guard),Err(error)=>{refresh_context_error=Some(error.to_string());None}}} else {None};
+        let refresh_prepared=if let Some(guard)=&refresh_guard {match refresh_requests::prepare_claim(paths,job_id,&prefetched_params,guard) {Ok(prepared)=>Some(prepared),Err(error)=>{refresh_context_error=Some(error.to_string());None}}} else {None};
+        let mut conn = db::write_context(paths)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if JOB_RUNNER_SAFE_MODE.load(Ordering::SeqCst)
+            || (is_queue_paused_conn(&tx)? && !selected_download_allowed_conn(&tx, job_id)?)
+            || selected_priority_prevents_claim_conn(&tx, job_id, track)? {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
         }
-        Some(library::MediaPathObservation::Unreachable) => {
-            tx.commit()?;
-            Ok(DispatchClaimOutcome::DeferredStorage)
+        let current: Option<(String, String, String, Option<String>, u32, Option<i64>)> = tx
+            .query_row(
+                "SELECT status, type, params_json, error, attempt_no, media_retry_not_before_ms FROM job WHERE id=?1",
+                [job_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .optional()?;
+        let Some((current_status, current_type, current_params, current_wait, attempt_no, retry_not_before)) = current else {
+            return Ok(DispatchClaimOutcome::NotQueued);
+        };
+        if current_status != JobStatus::Queued.as_str() {
+            return Ok(DispatchClaimOutcome::NotQueued);
         }
-        Some(library::MediaPathObservation::Slow) => {
-            tx.commit()?;
-            Ok(DispatchClaimOutcome::DeferredStorage)
+        if destination_wait_pending(current_wait.as_deref(), now_ms()) {
+            return Ok(DispatchClaimOutcome::DeferredStorage);
         }
-        Some(library::MediaPathObservation::Missing) | None => {
-            let claimed = tx.execute(
-                "UPDATE media_source_identity SET active_job_id=?1, repair_state=CASE WHEN library_item_id IS NULL THEN 'downloading' ELSE 'redownloading' END, updated_at_ms=?2 WHERE service='youtube' AND media_id=?3 AND (active_job_id IS NULL OR active_job_id=?1)",
-                params![job_id, now_ms(), source.media_id],
-            )?;
-            if claimed != 1 {
-                return Ok(DispatchClaimOutcome::DeferredChanged);
+        if retry_not_before.is_some_and(|deadline| deadline > now_ms()) {
+            return Ok(DispatchClaimOutcome::DeferredRetry);
+        }
+        if current_type != prefetched_type || current_params != prefetched_params {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
+        }
+        if current_type == JobType::DownloadDirectUrl.as_str()
+            && subscription_parent_index_unfinished_conn(&tx, job_id)? {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
+        }
+
+        let Some((source_url, source)) = canonical_source else {
+            if current_type == JobType::YoutubeSubscriptionRefreshV1.as_str() {
+                refresh_requests::require_single_refresh(&tx, job_id)?;
             }
             let updated = tx.execute(
                 "UPDATE job SET status=?1, started_at_ms=?2, \
@@ -12747,16 +13474,210 @@ fn claim_job_for_track(
                     JobStatus::Queued.as_str()
                 ],
             )?;
-            if updated != 1 {
-                return Ok(DispatchClaimOutcome::NotQueued);
-            }
+            if updated==1 { if let (Some(prepared),Some(guard))=(&refresh_prepared,&refresh_guard) {refresh_requests::freeze_claim(&tx,job_id,prepared,guard)?;} else if let Some(error)=&refresh_context_error {refresh_requests::record_claim_error(&tx,job_id,error)?;} }
             tx.commit()?;
-            Ok(DispatchClaimOutcome::Claimed {
-                job_type: current_type,
-                params_json: current_params,
-            })
+            if updated==1 && prefetched_type==JobType::YoutubeSubscriptionRefreshV1.as_str() {refresh_requests::reset_scan(paths);}
+            return Ok(if updated == 1 {
+                DispatchClaimOutcome::Claimed {
+                    job_type: current_type,
+                    params_json: current_params,
+                    attempt_no,
+                }
+            } else {
+                DispatchClaimOutcome::NotQueued
+            });
+        };
+
+        if source.service == "youtube" {
+            if crate::playlist_exclusions::is_blocked_conn(
+                &tx, &source.service, &source.media_id, Some((job_id, i64::from(attempt_no))),
+            )? {
+                cancel_queued_dispatch_conn(&tx, job_id, "[playlist-cleanup] video excluded; use Restore and redownload")?;
+                tx.execute(
+                    "UPDATE media_source_identity SET active_job_id=NULL WHERE service=?1 AND media_id=?2 AND active_job_id=?3",
+                    params![source.service, source.media_id, job_id],
+                )?;
+                tx.commit()?;
+                drop(conn);
+                remove_job_cookie_secret(paths, job_id);
+                return Ok(DispatchClaimOutcome::SkippedOperatorDeleted);
+            }
         }
+        let prepared_source = prepared_source.ok_or_else(|| EngineError::InstallFailed("canonical dispatch source preparation disappeared".into()))?;
+        if !library::apply_prepared_source_identity_conn(&tx, &database, &source_url, prepared_source)? { continue; }
+        let parsed = serde_json::from_str::<DownloadDirectUrlParams>(&current_params).ok();
+        library::record_queued_download_source_context_without_library_backfill_conn(
+            &tx,
+            &source_url,
+            if parsed
+                .as_ref()
+                .and_then(|params| params.subscription_id.as_ref())
+                .is_some()
+            {
+                "subscription"
+            } else {
+                "single"
+            },
+            parsed
+                .as_ref()
+                .and_then(|params| params.subscription_id.as_deref()),
+            job_id,
+            parsed
+                .as_ref()
+                .and_then(|params| params.source_page_url.as_deref()),
+            parsed
+                .as_ref()
+                .and_then(|params| params.source_display_name.as_deref()),
+            "execution_gate_wp0283",
+        )?;
+        let mut current_identity =
+            canonical_identity_state_conn(&tx, &source.service, &source.media_id)?.ok_or_else(|| {
+                EngineError::InstallFailed(
+                    "canonical media identity disappeared during dispatch".to_string(),
+                )
+            })?;
+        let prefetched_library_tuple = prefetched_identity.as_ref().map(|state| {
+            (
+                state.library_item_id.as_deref(),
+                state.media_path.as_deref(),
+                state.file_status.as_deref(),
+                state.file_redownload_authorized_job_id.as_deref(),
+            )
+        });
+        let current_library_tuple = Some((
+            current_identity.library_item_id.as_deref(),
+            current_identity.media_path.as_deref(),
+            current_identity.file_status.as_deref(),
+            current_identity
+                .file_redownload_authorized_job_id
+                .as_deref(),
+        ));
+        if prefetched_identity.is_some() && prefetched_library_tuple != current_library_tuple {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
+        }
+
+        let operator_deleted = current_identity
+            .file_status
+            .as_deref()
+            .is_some_and(|value| matches!(value, "operator_deleted" | "delete_pending"));
+        if operator_deleted
+            && current_identity
+                .file_redownload_authorized_job_id
+                .as_deref()
+                != Some(job_id)
+        {
+            cancel_queued_dispatch_conn(
+                &tx,
+                job_id,
+                "[operator-delete-wp0284] canonical video was deleted by the operator; only an exact selected-item redownload is allowed",
+            )?;
+            tx.execute(
+                "UPDATE media_source_identity SET active_job_id=CASE WHEN active_job_id=?1 THEN NULL ELSE active_job_id END, \
+                 repair_state='operator_deleted', updated_at_ms=?2 \
+                 WHERE service=?3 AND media_id=?4",
+                params![job_id, now_ms(), source.service, source.media_id],
+            )?;
+            tx.commit()?;
+            drop(conn);
+            remove_job_cookie_secret(paths, job_id);
+            return Ok(DispatchClaimOutcome::SkippedOperatorDeleted);
+        }
+        if prefetched_identity.is_none()
+            && (current_identity.library_item_id.is_some() || current_identity.media_path.is_some())
+        {
+            return Ok(DispatchClaimOutcome::DeferredChanged);
+        }
+
+        if let Some(active_job_id) = current_identity.active_job_id.clone() {
+            if active_job_id != job_id {
+                let active_status: Option<String> = tx
+                    .query_row(
+                        "SELECT status FROM job WHERE id=?1",
+                        [&active_job_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if active_status
+                    .as_deref()
+                    .is_some_and(|value| matches!(value, "queued" | "running"))
+                {
+                    cancel_queued_dispatch_conn(
+                        &tx,
+                        job_id,
+                        &format!(
+                            "[execution-gate-wp0283] canonical media identity is owned by job {active_job_id}"
+                        ),
+                    )?;
+                    tx.commit()?;
+                    drop(conn);
+                    remove_job_cookie_secret(paths, job_id);
+                    return Ok(DispatchClaimOutcome::SkippedActive);
+                }
+                tx.execute(
+                    "UPDATE media_source_identity SET active_job_id=NULL, updated_at_ms=?1 WHERE service=?2 AND media_id=?3 AND active_job_id=?4",
+                    params![now_ms(), source.service, source.media_id, active_job_id],
+                )?;
+                current_identity.active_job_id = None;
+            }
+        }
+
+        return match path_observation {
+            Some(library::MediaPathObservation::Present) => {
+                cancel_queued_dispatch_conn(
+                    &tx,
+                    job_id,
+                    "[execution-gate-wp0283] canonical media is already present",
+                )?;
+                tx.execute(
+                    "UPDATE media_source_identity SET active_job_id=NULL, repair_state='ready', updated_at_ms=?1 WHERE service=?2 AND media_id=?3 AND (active_job_id IS NULL OR active_job_id=?4)",
+                    params![now_ms(), source.service, source.media_id, job_id],
+                )?;
+                tx.commit()?;
+                drop(conn);
+                remove_job_cookie_secret(paths, job_id);
+                Ok(DispatchClaimOutcome::SkippedPresent)
+            }
+            Some(library::MediaPathObservation::Unreachable) => {
+                tx.commit()?;
+                Ok(DispatchClaimOutcome::DeferredStorage)
+            }
+            Some(library::MediaPathObservation::Slow) => {
+                tx.commit()?;
+                Ok(DispatchClaimOutcome::DeferredStorage)
+            }
+            Some(library::MediaPathObservation::Missing) | None => {
+                let claimed = tx.execute(
+                    "UPDATE media_source_identity SET active_job_id=?1, repair_state=CASE WHEN library_item_id IS NULL THEN 'downloading' ELSE 'redownloading' END, updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND (active_job_id IS NULL OR active_job_id=?1)",
+                    params![job_id, now_ms(), source.service, source.media_id],
+                )?;
+                if claimed != 1 {
+                    return Ok(DispatchClaimOutcome::DeferredChanged);
+                }
+                let updated = tx.execute(
+                    "UPDATE job SET status=?1, started_at_ms=?2, \
+                     track=COALESCE(NULLIF(TRIM(track), ''), ?3) \
+                     WHERE id=?4 AND status=?5",
+                    params![
+                        JobStatus::Running.as_str(),
+                        now_ms(),
+                        track.as_str(),
+                        job_id,
+                        JobStatus::Queued.as_str()
+                    ],
+                )?;
+                if updated != 1 {
+                    return Ok(DispatchClaimOutcome::NotQueued);
+                }
+                tx.commit()?;
+                Ok(DispatchClaimOutcome::Claimed {
+                    job_type: current_type,
+                    params_json: current_params,
+                    attempt_no,
+                })
+            }
+        };
     }
+    Ok(DispatchClaimOutcome::DeferredChanged)
 }
 
 fn claim_and_spawn_for_track(
@@ -12767,6 +13688,19 @@ fn claim_and_spawn_for_track(
     track: JobTrack,
     worker_joins: &Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
     dispatch_guard: &Option<InstallProofDispatchGuard>,
+) -> bool {
+    claim_and_spawn_for_track_with_pacing(paths, job_id, type_str, params_json, track, worker_joins, dispatch_guard, None)
+}
+
+fn claim_and_spawn_for_track_with_pacing(
+    paths: &AppPaths,
+    job_id: String,
+    type_str: String,
+    params_json: String,
+    track: JobTrack,
+    worker_joins: &Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    dispatch_guard: &Option<InstallProofDispatchGuard>,
+    youtube_starts: Option<Arc<Mutex<YoutubeWorkerStartGate>>>,
 ) -> bool {
     if let Some(guard) = dispatch_guard {
         if let Err(error) = (guard.check)(paths, &type_str) {
@@ -12782,9 +13716,11 @@ fn claim_and_spawn_for_track(
     if let DispatchClaimOutcome::Claimed {
         job_type,
         params_json: durable_params_json,
+        attempt_no,
     } = outcome
     {
-        let envelope = JobCausalEnvelope::for_job_start(paths);
+        let mut envelope = JobCausalEnvelope::for_job_start(paths);
+        envelope.claimed_attempt_no = Some(attempt_no);
         job_causal_envelopes()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -12805,20 +13741,6 @@ fn claim_and_spawn_for_track(
         // live telemetry from a previous attempt before the new worker starts writing, and record
         // which attempt this run is for diagnostics.
         crate::job_activity::reset(paths, &job_id);
-        let attempt_no: u32 = db::open_readonly(paths)
-            .ok()
-            .and_then(|conn| {
-                conn.query_row(
-                    "SELECT attempt_no FROM job WHERE id=?1",
-                    [&job_id],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-            })
-            .map(|value| value.max(1) as u32)
-            .unwrap_or(1);
         append_engine_diagnostics_trace_row_best_effort(
             paths,
             "attempt_started",
@@ -12834,10 +13756,21 @@ fn claim_and_spawn_for_track(
         // unwinding drops the captured guard and cannot strand this job in the envelope map.
         let envelope_guard = JobCausalEnvelopeGuard::new(job_id.clone());
         let worker_guard = dispatch_guard.clone();
-        let worker = thread::spawn(move || {
+        let worker = thread::Builder::new().name("vv-job-worker".into()).spawn(move || {
+            let _shutdown_diagnostic = job_shutdown_diagnostics::WorkerGuard::enter(&paths_worker, &job_id, &job_type, attempt_no);
             let _envelope_guard = envelope_guard;
             let _execution_context =
                 CurrentJobExecutionGuard::enter(paths_worker.clone(), job_id.clone());
+            if let Some(gate) = youtube_starts {
+                let waiter = YoutubeStartWaiter::new(gate, track);
+                if !waiter.wait(&paths_worker, &job_id) {
+                    if job_runner_shutdown_requested() {
+                        preserve_shutdown_interrupted_download(&paths_worker, &job_id, &EngineError::JobInterruptedByShutdown);
+                    }
+                    clear_terminal_download_cookie(&paths_worker, &job_id);
+                    return;
+                }
+            }
             // Revalidate outside writer admission and before execution filesystem work.
             // This worker closure owns the lease through actual terminal persistence.
             let mut proof_permit: Option<Box<dyn Send + Sync>> = None;
@@ -12866,9 +13799,34 @@ fn claim_and_spawn_for_track(
                 );
                 // WP-0325: a NAS/drive destination that did not answer in time is transient
                 // too; it reuses the same bounded requeue instead of failing the download.
-                let destination_unreachable = job_type == "download_direct_url"
-                    && is_destination_unreachable_error(&err_text);
-                if app_busy_eligible && (is_app_busy_error(&err_text) || destination_unreachable)
+                if let EngineError::RetryableVerifiedMedia(reason) = &e {
+                    match requeue_verified_media_failure(&paths_worker, &job_id, attempt_no, reason) {
+                        Ok(MediaRetryDisposition::Requeued | MediaRetryDisposition::Stale)
+                        | Err(EngineError::JobInterruptedByShutdown) => {}
+                        Ok(MediaRetryDisposition::Exhausted) => {
+                            let _ = set_failed_for_attempt(&paths_worker, &job_id, Some(attempt_no),
+                                &format!("[media-retry-stopped:exhausted] {reason}"));
+                        }
+                        Ok(MediaRetryDisposition::Ineligible) => {
+                            let _ = set_failed_for_attempt(&paths_worker, &job_id, Some(attempt_no), reason);
+                        }
+                        Err(error) => {
+                            append_engine_diagnostics_trace_row_best_effort(&paths_worker,
+                                "media_auto_retry_persist_error", "warn",
+                                serde_json::json!({"job_id": job_id, "error": error.to_string()}));
+                            let _ = set_failed_for_attempt(&paths_worker, &job_id, Some(attempt_no), reason);
+                        }
+                    }
+                } else if job_type == "download_direct_url" && is_destination_unreachable_error(&err_text) {
+                    if let Err(error) = requeue_job_for_destination_wait(&paths_worker, &job_id, &err_text) {
+                        append_engine_diagnostics_trace_row_best_effort(&paths_worker,
+                            "job_destination_wait_persist_error", "warn",
+                            serde_json::json!({"job_id": job_id, "error": error.to_string()}));
+                        if !matches!(error, EngineError::JobInterruptedByShutdown) {
+                            let _ = set_failed(&paths_worker, &job_id, &err_text);
+                        }
+                    }
+                } else if app_busy_eligible && is_app_busy_error(&err_text)
                 {
                     match requeue_job_for_app_busy_or_exhausted(&paths_worker, &job_id) {
                         Ok(true) => {
@@ -12876,15 +13834,10 @@ fn claim_and_spawn_for_track(
                             // `queued`, so no failure bookkeeping runs here.
                         }
                         Ok(false) => {
-                            let prefix = if destination_unreachable {
-                                "download folder unreachable"
-                            } else {
-                                "app busy"
-                            };
                             let _ = set_failed(
                                 &paths_worker,
                                 &job_id,
-                                &format!("{prefix}: {err_text}"),
+                                &format!("app busy: {err_text}"),
                             );
                         }
                         Err(_) => {
@@ -12895,8 +13848,11 @@ fn claim_and_spawn_for_track(
                     let _ = set_failed(&paths_worker, &job_id, &err_text);
                 }
             }
+            if matches!(job_type.as_str(), "download_direct_url" | "download_image_batch") {
+                clear_terminal_download_cookie(&paths_worker, &job_id);
+            }
             drop(proof_permit);
-        });
+        }).expect("spawn owned job worker");
         worker_joins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -12908,6 +13864,7 @@ fn claim_and_spawn_for_track(
             DispatchClaimOutcome::SkippedActive => "skipped_active",
             DispatchClaimOutcome::SkippedOperatorDeleted => "skipped_operator_deleted",
             DispatchClaimOutcome::DeferredStorage => "deferred_storage",
+            DispatchClaimOutcome::DeferredRetry => "deferred_retry",
             DispatchClaimOutcome::DeferredChanged => "deferred_changed",
             DispatchClaimOutcome::NotQueued => "not_queued",
             DispatchClaimOutcome::Claimed { .. } => unreachable!(),
@@ -12932,6 +13889,7 @@ fn claim_and_spawn_for_track(
 struct JobCausalEnvelope {
     incident_id: Option<String>,
     span_id: String,
+    claimed_attempt_no: Option<u32>,
 }
 
 impl JobCausalEnvelope {
@@ -12964,6 +13922,7 @@ impl JobCausalEnvelope {
         Self {
             incident_id,
             span_id: format!("job-span-{}", Uuid::new_v4().simple()),
+            claimed_attempt_no: None,
         }
     }
 
@@ -13052,27 +14011,29 @@ fn instagram_asset_source_url(
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct InstagramProfileEnumeration {
+pub(crate) struct InstagramProfileEnumeration {
     provider_version: String,
-    profile: InstagramEnumeratedProfile,
-    items: Vec<InstagramEnumeratedItem>,
+    pub(crate) profile: InstagramEnumeratedProfile,
+    pub(crate) items: Vec<InstagramEnumeratedItem>,
     #[serde(default)]
     capability_errors: HashMap<String, String>,
+    #[serde(default)]
+    source_complete: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct InstagramEnumeratedProfile {
+pub(crate) struct InstagramEnumeratedProfile {
     id: String,
-    username: String,
+    pub(crate) username: String,
     full_name: Option<String>,
     source_url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct InstagramEnumeratedItem {
+pub(crate) struct InstagramEnumeratedItem {
     media_id: String,
     kind: String,
-    source_url: String,
+    pub(crate) source_url: String,
     title: Option<String>,
     description: Option<String>,
     creator_id: String,
@@ -13113,6 +14074,13 @@ fn classify_provider_failure(
 ) -> ProviderFailureDisposition {
     let text = error.to_ascii_lowercase();
     let contains_any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+    let instagram_login_required = service == "instagram"
+        && contains_any(&["loginrequiredexception", "login required", "login_required"]);
+    if !instagram_login_required
+        && (error.contains("Source incomplete") || error.contains("Publication dates unresolved"))
+    {
+        return ProviderFailureDisposition { class: "index_incomplete", hold_reason: Some("Source indexing is incomplete or publication dates are unresolved; inspect indexing details before retrying"), retry_delay_ms: None };
+    }
     if service == "instagram" {
         if contains_any(&["challenge", "checkpoint", "consent_required"]) {
             return ProviderFailureDisposition {
@@ -13123,9 +14091,7 @@ fn classify_provider_failure(
                 retry_delay_ms: None,
             };
         }
-        if contains_any(&[
-            "login required",
-            "login_required",
+        if instagram_login_required || contains_any(&[
             "session expired",
             "cookie",
             "http 401",
@@ -13166,6 +14132,9 @@ fn classify_provider_failure(
         }
         if contains_any(&[
             "login required",
+            "is requiring login",
+            "log in for access",
+            "log into an account that has access",
             "session expired",
             "cookie",
             "sign in",
@@ -13287,6 +14256,15 @@ fn classify_provider_failure(
     }
 }
 
+pub(crate) fn trial_provider_failure(
+    service: &str,
+    error: &str,
+    failures: i64,
+) -> (&'static str, Option<i64>, Option<&'static str>) {
+    let disposition = classify_provider_failure(service, error, failures);
+    (disposition.class, disposition.retry_delay_ms, disposition.hold_reason)
+}
+
 fn provider_failure_message_hash(error: &str) -> String {
     hex::encode(Sha256::digest(error.trim().as_bytes()))
 }
@@ -13337,11 +14315,11 @@ fn run_instagram_profile_enumerator(
 
     let mut command = cmd::command(python);
     command
-        .arg(paths.instagram_profile_enumerator_script())
+        .arg(tools::stage_instagram_profile_enumerator(paths)?)
         .arg("--profile")
         .arg(&username)
         .arg("--max-items")
-        .arg(params.max_items.max(1).to_string());
+        .arg(params.max_items.to_string());
     if params.include_posts {
         command.arg("--include-posts");
     }
@@ -13416,8 +14394,8 @@ fn run_instagram_profile_enumerator(
 }
 
 #[derive(Debug, Clone)]
-struct TiktokEmbedVideoTarget {
-    target: DownloadTarget,
+pub(crate) struct TiktokEmbedVideoTarget {
+    pub(crate) target: DownloadTarget,
     media_id: String,
     title: Option<String>,
     uploader_id: Option<String>,
@@ -13464,7 +14442,7 @@ fn tiktok_video_id_from_url(source_url: &str) -> Option<String> {
         .then(|| id.to_string())
 }
 
-fn resolve_tiktok_embed_video_target(
+pub(crate) fn resolve_tiktok_embed_video_target(
     source_url: &str,
     auth_cookie: Option<&str>,
 ) -> Result<TiktokEmbedVideoTarget> {
@@ -13620,7 +14598,7 @@ fn resolve_instagram_single_post_targets(
 
     let mut command = cmd::command(python);
     command
-        .arg(paths.instagram_profile_enumerator_script())
+        .arg(tools::stage_instagram_profile_enumerator(paths)?)
         .arg("--post-shortcode")
         .arg(&shortcode)
         .arg("--post-kind")
@@ -13701,7 +14679,28 @@ fn execute_instagram_subscription_refresh(
     params: &InstagramSubscriptionRefreshV1Params,
     job_id: &str,
 ) -> Result<InstagramRefreshOutcome> {
-    let enumeration = run_instagram_profile_enumerator(paths, params, job_id)?;
+    let mut receipt = SubscriptionIndexReceipt::begin(paths, job_id, &params.subscription_id,
+        (params.max_items > 0).then_some(params.max_items), false)?;
+    let result = execute_instagram_subscription_index(paths, params, job_id, &mut receipt);
+    if let Err(error) = &result { receipt.fail(paths,error); }
+    result
+}
+
+fn execute_instagram_subscription_index(paths: &AppPaths, params: &InstagramSubscriptionRefreshV1Params,
+    job_id: &str, receipt: &mut SubscriptionIndexReceipt) -> Result<InstagramRefreshOutcome> {
+    receipt.source_title = Some(params.source_display_name.clone());
+    let mut enumeration = run_instagram_profile_enumerator(paths, params, job_id)?;
+    if !enumeration.capability_errors.is_empty() {
+        receipt.discovered = enumeration.items.len();
+        let detail = enumeration.capability_errors.iter().map(|(kind,error)|format!("{kind}: {error}")).collect::<Vec<_>>().join("; ");
+        receipt.partial_reason = Some(format!("Source incomplete: Instagram capability enumeration failed: {detail}"));
+        return Err(EngineError::InstallFailed(receipt.partial_reason.clone().unwrap()));
+    }
+    let eligible = provider_index::require_ordered_source(paths, receipt,
+        enumeration.source_complete && enumeration.capability_errors.is_empty() && params.max_items == 0,
+        enumeration.items.iter().map(|item| (item.source_url.clone(),item.title.clone(),item.published_at_ms)).collect())?
+        .into_iter().map(|entry|entry.0).collect::<HashSet<_>>();
+    enumeration.items.sort_by(|left,right| right.published_at_ms.cmp(&left.published_at_ms).then_with(||left.media_id.cmp(&right.media_id)));
     let mut title_by_url = HashMap::new();
     let mut media_id_by_url = HashMap::new();
     let mut metadata = Vec::new();
@@ -13726,6 +14725,10 @@ fn execute_instagram_subscription_refresh(
                 item.title.as_deref(),
                 item.published_at_ms,
             )?;
+            if !eligible.contains(&item.source_url) {
+                let conn = db::write_context(paths)?;
+                conn.execute("UPDATE provider_subscription_item SET state='held',updated_at_ms=?1 WHERE service='instagram' AND subscription_id=?2 AND media_id=?3 AND state NOT IN ('queued','materialized','operator_deleted')",params![now_ms(),params.subscription_id,source.media_id])?;
+            }
             media_id_by_url.insert(download_url.clone(), source.media_id.clone());
             if let Some(title) = item.title.as_ref() {
                 let asset_title = if item.assets.len() > 1 {
@@ -13754,6 +14757,7 @@ fn execute_instagram_subscription_refresh(
                 source_subscription_id: Some(params.subscription_id.clone()),
                 observed_at_ms: now_ms(),
             });
+            if !eligible.contains(&item.source_url) { continue; }
             targets.push(DownloadTarget {
                 provider: DOWNLOAD_PROVIDER_DIRECT_HTTP,
                 url: download_url,
@@ -13762,24 +14766,11 @@ fn execute_instagram_subscription_refresh(
         }
     }
     provider_metadata::upsert_provider_metadata_batch(paths, metadata)?;
-    let preset = resolve_download_preset(paths, None)?;
-    let mut queued = enqueue_download_targets_batch_with_subscription(
-        paths,
-        targets,
-        None,
-        Some(params.output_dir.clone()),
-        params.browser_cookie_source.is_some(),
-        params.browser_cookie_source.clone(),
-        &preset,
-        Some(job_id.to_string()),
-        Some(params.subscription_id.clone()),
-        HashSet::new(),
-        HashSet::new(),
-        Some((
-            params.source_display_name.clone(),
-            params.source_page_url.clone(),
-        )),
-    )?;
+    let mut queued = provider_index::enqueue_targets(paths, targets, &params.output_dir,
+        params.browser_cookie_source.clone(), job_id, &params.subscription_id,
+        &params.source_display_name, &params.source_page_url)?;
+    receipt.queued = queued.len();
+    receipt.publish(paths, "complete", &format!("Complete source indexed; {} downloads queued newest first; {} held for missing dates", queued.len(), receipt.held_items.len()))?;
     stamp_job_target_titles_by_url(paths, &queued, &title_by_url);
     for job in &mut queued {
         if let Some(url) = direct_download_identity_url_from_params_json(&job.params_json) {
@@ -14050,6 +15041,94 @@ fn publish_versioned_subtitle_track(
     )
 }
 
+pub(crate) fn write_localization_export_archive(
+    item: &library::LibraryItem,
+    files: &[(PathBuf, String)],
+    jobs_json: Vec<serde_json::Value>,
+    archive: &Path,
+    canceled: &impl Fn() -> bool,
+) -> Result<()> {
+    #[derive(Debug, Clone, Serialize)]
+    struct ExportEntry {
+        zip_path: String,
+        src_path: String,
+        bytes: u64,
+    }
+
+    #[derive(Debug, Clone, Serialize)]
+    struct ExportProvenance {
+        schema_version: u32,
+        generated_at_ms: i64,
+        engine_version: String,
+        item_id: String,
+        item_title: String,
+        source_type: String,
+        source_uri: String,
+        media_path: String,
+        included: Vec<ExportEntry>,
+        jobs: Vec<serde_json::Value>,
+    }
+
+    let file = std::fs::File::create(archive)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::FileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    let mut included = Vec::new();
+    let mut buffer = vec![0; 64 * 1024];
+    for (src, zip_path) in files {
+        crate::surreal_desktop_asr::check_canceled(canceled)?;
+        if !src.exists() {
+            continue;
+        }
+        let bytes = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+        let zip_path = zip_path.replace('\\', "/");
+        zip.start_file(&zip_path, options).map_err(|e| {
+            EngineError::InstallFailed(format!("zip start file failed ({zip_path}): {e}"))
+        })?;
+        let mut f = std::fs::File::open(src)?;
+        loop {
+            crate::surreal_desktop_asr::check_canceled(canceled)?;
+            let read = std::io::Read::read(&mut f, &mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            zip.write_all(&buffer[..read])?;
+        }
+        included.push(ExportEntry {
+            zip_path,
+            src_path: src.to_string_lossy().to_string(),
+            bytes,
+        });
+    }
+
+    let provenance = ExportProvenance {
+        schema_version: 1,
+        generated_at_ms: now_ms(),
+        engine_version: crate::diagnostics::engine_version().to_string(),
+        item_id: item.id.clone(),
+        item_title: item.title.clone(),
+        source_type: item.source_type.clone(),
+        source_uri: item.source_uri.clone(),
+        media_path: item.media_path.clone(),
+        included,
+        jobs: jobs_json,
+    };
+    let prov_json = serde_json::to_string_pretty(&provenance)?;
+    zip.start_file("provenance/manifest.json", options)
+        .map_err(|e| {
+            EngineError::InstallFailed(format!(
+                "zip start file failed (provenance/manifest.json): {e}"
+            ))
+        })?;
+    zip.write_all(prov_json.as_bytes())?;
+    zip.write_all(b"\n")?;
+
+    zip.finish()
+        .map_err(|e| EngineError::InstallFailed(format!("zip finish failed: {e}")))?;
+    Ok(())
+}
+
 fn export_job_provenance_projection(
     paths: &AppPaths,
     item_id: &str,
@@ -14098,6 +15177,22 @@ fn execute_job(
     envelope: &JobCausalEnvelope,
     install_proof_guard: Option<&InstallProofDispatchGuard>,
 ) -> Result<()> {
+    execute_job_with_shutdown(paths, job_id, type_str, params_json, envelope, install_proof_guard, job_runner_shutdown_requested)
+}
+
+fn execute_job_with_shutdown(
+    paths: &AppPaths,
+    job_id: &str,
+    type_str: &str,
+    params_json: &str,
+    envelope: &JobCausalEnvelope,
+    install_proof_guard: Option<&InstallProofDispatchGuard>,
+    shutdown_requested: impl Fn() -> bool,
+) -> Result<()> {
+    if type_str == JobType::YoutubeSubscriptionRefreshV1.as_str() && shutdown_requested() {
+        preserve_shutdown_interrupted_download(paths, job_id, &EngineError::JobInterruptedByShutdown);
+        return Ok(());
+    }
     let _download_execution = if type_str == "download_direct_url" {
         let key = download_execution_key(paths, job_id);
         ACTIVE_DOWNLOAD_EXECUTIONS.get_or_init(Default::default).lock()
@@ -14105,6 +15200,18 @@ fn execute_job(
             .insert(key.clone());
         Some(DownloadExecutionGuard(key))
     } else { None };
+    if type_str == JobType::DownloadDirectUrl.as_str() {
+        if let Some(attempt) = envelope.claimed_attempt_no {
+            let conn = db::open_readonly(paths)?;
+            let still_current: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM job WHERE id=?1 AND status='running' AND attempt_no=?2)",
+                params![job_id, attempt], |row| row.get(0),
+            )?;
+            if !still_current {
+                return Ok(());
+            }
+        }
+    }
     let verification_demand_consumer = format!("job-start:{job_id}");
     let verification_demand_generation = now_ms().max(0) as u64;
     let _ = crate::tools::set_youtube_po_provider_verification_foreground_demand(
@@ -14395,9 +15502,8 @@ fn execute_job(
             } else {
                 normalize_auth_cookie(read_job_cookie_secret(paths, job_id).or(p.auth_cookie))?
             };
-            remove_job_cookie_secret(paths, job_id);
             let mut output_dir = normalize_output_dir(p.output_dir);
-            let output_subdir = normalize_output_subdir(p.output_subdir);
+            let mut output_subdir = normalize_output_subdir(p.output_subdir);
             let browser_cookie_source = if is_youtube_url(&canonical_source_url) {
                 effective_youtube_browser_source(
                     paths,
@@ -14426,6 +15532,10 @@ fn execute_job(
                 .provider_url_resolved_at_ms
                 .map(|resolved_at| now_ms().saturating_sub(resolved_at) >= 5 * 60_000)
                 .unwrap_or(true);
+            let mut exact_http_target = canonical_source_url == url
+                || (!provider_url_is_stale
+                    && p.provider_url_resolved_at_ms.is_some_and(|resolved_at| resolved_at <= now_ms())
+                    && (is_instagram_url(&canonical_source_url) || is_tiktok_url(&canonical_source_url)));
             if provider == DOWNLOAD_PROVIDER_DIRECT_HTTP
                 && canonical_source_url != url
                 && provider_url_is_stale
@@ -14456,6 +15566,7 @@ fn execute_job(
                 if let Some(target) = refreshed {
                     url = normalize_direct_url(&target.url)?;
                     provider = target.provider;
+                    exact_http_target = true;
                     log_line(
                         paths,
                         job_id,
@@ -14536,10 +15647,19 @@ fn execute_job(
             } else {
                 None
             };
-            if output_dir.is_none() && output_subdir.is_none() {
-                output_dir = Some(default_direct_job_output_dir(
-                    paths, provider, &url, job_id,
-                )?);
+            if output_dir.is_none() {
+                output_dir = Some(match output_subdir.take() {
+                    Some(subdir) => paths.effective_download_dir()?.join(subdir).to_string_lossy().into_owned(),
+                    None => default_direct_job_output_dir(paths, provider, &url, job_id)?,
+                });
+                // Freeze the chosen library and job folder before any destination I/O.
+                // A storage wait resumes this row at the same destination even if settings change.
+                let mut durable: serde_json::Value = serde_json::from_str(&current_params)?;
+                durable["output_dir"] = serde_json::json!(output_dir);
+                durable["output_subdir"] = serde_json::Value::Null;
+                let conn = db::write_context(paths)?;
+                conn.execute("UPDATE job SET params_json=?1 WHERE id=?2 AND status='running'",
+                    params![serde_json::to_string(&durable)?, job_id])?;
             }
 
             if is_canceled(paths, job_id)? {
@@ -14598,6 +15718,7 @@ fn execute_job(
             let downloaded_path = match download_url_to_library(
                 paths,
                 &url,
+                exact_http_target,
                 job_id,
                 provider,
                 auth_cookie.as_deref(),
@@ -14740,6 +15861,7 @@ fn execute_job(
                 now_ms(),
                 library::DownloadedFileLineageInput {
                     source_job_id: job_id.to_string(),
+                    source_job_attempt_no: envelope.claimed_attempt_no,
                     source_batch_id: None,
                     source_subscription_id: subscription_id.clone(),
                     classification,
@@ -14818,11 +15940,11 @@ fn execute_job(
         JobType::TiktokSubscriptionRefreshV1 => {
             set_progress(paths, job_id, 0.05)?;
             let params: TiktokSubscriptionRefreshV1Params = serde_json::from_str(params_json)?;
+            let mut receipt = SubscriptionIndexReceipt::begin(paths,job_id,&params.subscription_id,(params.max_items > 0).then_some(params.max_items),false)?;
             let refresh_result: Result<(usize, usize, Option<String>, String)> = (|| {
                 if is_canceled(paths, job_id)? {
                     return Err(EngineError::InstallFailed("job canceled".to_string()));
                 }
-                std::fs::create_dir_all(&params.output_dir)?;
                 log_line(
                     paths,
                     job_id,
@@ -14834,10 +15956,10 @@ fn execute_job(
                         "max_items": params.max_items,
                     }),
                 )?;
-                let expansion = expand_yt_dlp_entries_structured_with_sleep(
+                let expansion = expand_yt_dlp_entries_scoped_with_sleep(
                     paths,
                     &params.source_page_url,
-                    params.max_items,
+                    (params.max_items > 0).then_some(params.max_items),
                     None,
                     params.browser_cookie_source.is_some(),
                     params.browser_cookie_source.as_deref(),
@@ -14888,8 +16010,17 @@ fn execute_job(
                 }
                 provider_metadata::upsert_provider_metadata_batch(paths, canonical_metadata)?;
                 let enumerated = media_id_by_url.len();
-                let queued =
-                    enqueue_tiktok_subscription_entries(paths, &params, expansion.entries, job_id)?;
+                if let Some(error) = &expansion.coverage_error { receipt.partial_reason = Some(format!("Source incomplete: {error}")); }
+                let ordered = provider_index::require_ordered_source(paths, &mut receipt, expansion.source_complete,
+                    expansion.items.iter().filter(|item|is_tiktok_url(&item.source_url) && item.source_url.contains("/video/"))
+                        .map(|item|(item.source_url.clone(),item.title.clone(),item.published_at_ms)).collect())?;
+                for held in &receipt.held_items {
+                    let conn = db::write_context(paths)?;
+                    conn.execute("UPDATE provider_subscription_item SET state='held',updated_at_ms=?1 WHERE service='tiktok' AND subscription_id=?2 AND media_id=?3 AND state NOT IN ('queued','materialized','operator_deleted')",params![now_ms(),params.subscription_id,held.media_id])?;
+                }
+                let queued = enqueue_tiktok_subscription_entries(paths, &params, ordered, job_id)?;
+                receipt.queued = queued.len();
+                receipt.publish(paths,"complete",&format!("Complete source indexed; {} downloads queued newest first; {} held for missing dates",queued.len(),receipt.held_items.len()))?;
                 for child in &queued {
                     if let Some(url) =
                         direct_download_identity_url_from_params_json(&child.params_json)
@@ -14944,6 +16075,7 @@ fn execute_job(
                     )?;
                 }
                 Err(error) => {
+                    receipt.fail(paths,&error);
                     let _ = record_tiktok_refresh_failure(
                         paths,
                         &params.subscription_id,
@@ -14954,16 +16086,21 @@ fn execute_job(
             }
         }
         JobType::YoutubeSubscriptionRefreshV1 => {
+            if shutdown_requested() { preserve_shutdown_interrupted_download(paths, job_id, &EngineError::JobInterruptedByShutdown); return Ok(()); }
+            refresh_requests::validate_worker_claim(paths,job_id)?;
             set_progress(paths, job_id, 0.05)?;
             let p: YoutubeSubscriptionRefreshV1Params = serde_json::from_str(params_json)?;
             let auth_cookie = resolve_youtube_auth_cookie_for_job(paths, job_id, None)?;
 
             if is_canceled(paths, job_id)? {
+                if shutdown_requested() { preserve_shutdown_interrupted_download(paths, job_id, &EngineError::JobInterruptedByShutdown); return Ok(()); }
                 log_line(paths, job_id, "info", "job_canceled", serde_json::json!({}))?;
                 remove_job_cookie_secret(paths, job_id);
                 return Ok(());
             }
 
+            let mut index_receipt = SubscriptionIndexReceipt::begin(paths,job_id,&p.subscription_id,p.max_items,false)?;
+            let mut completed_counts: Option<playlist_index::IndexOutcome> = None;
             let refresh_result: Result<()> = (|| {
                 let sub = subscriptions::get_youtube_subscription_by_id(paths, &p.subscription_id)?
                     .ok_or_else(|| {
@@ -14979,17 +16116,8 @@ fn execute_job(
                     )));
                 }
 
-                // WP-0255: raise the default enumeration depth 200 -> 1000 so the persisted
-                // upstream total reflects the true playlist/channel length for the operator's
-                // real playlists (most are well under 1000; hard cap stays MAX_DOWNLOAD_BATCH_URLS).
-                // --flat-playlist enumeration is one cheap request; the recurring lane (limit 1) +
-                // WP-0257 pacing + yt-dlp archive keep the resulting download fan-out safe.
-                let max_items = p
-                    .max_items
-                    .unwrap_or(1000)
-                    .clamp(1, MAX_DOWNLOAD_BATCH_URLS);
+                let max_items = p.max_items.map(|limit|limit.max(1));
                 let output_dir = subscriptions::youtube_subscription_output_dir(paths, &sub)?;
-                std::fs::create_dir_all(&output_dir)?;
                 let subscription_browser_cookie_source = effective_youtube_browser_source(
                     paths,
                     auth_cookie.is_some(),
@@ -15010,7 +16138,9 @@ fn execute_job(
                     let auth_fingerprint = youtube_auth_key.clone().unwrap_or_else(|| {
                         youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string()
                     });
-                    let _provider = tools::ensure_youtube_po_provider(paths)?;
+                    if !is_youtube_flat_metadata_url(&sub.source_url) {
+                        let _provider = tools::ensure_youtube_po_provider(paths)?;
+                    }
                     let runtime_epoch = youtube_protection::runtime_epoch_for_paths(paths);
                     let baseline = youtube_protection_baseline(paths, JobTrack::YoutubeRecurring)?;
                     // WP-0321 S4: one shared policy-state row for download AND enumeration.
@@ -15117,13 +16247,16 @@ fn execute_job(
                     }),
                 );
 
-                let execution_max_items = youtube_policy_context
+                let canary_only = youtube_policy_context
                     .as_ref()
-                    .filter(|(_, _, _, effective, adaptive)| *adaptive && effective.canary_only)
-                    .map(|_| 1)
-                    .unwrap_or(max_items);
+                    .is_some_and(|(_, _, _, effective, adaptive)| *adaptive && effective.canary_only);
+                let execution_max_items = playlist_index::effective_limit(max_items,canary_only);
+                index_receipt.canary_only=canary_only;
+                index_receipt.effective_limit=execution_max_items;
+                if canary_only { index_receipt.partial_reason=Some("Safety probe only; full source indexing is still required before downloads".into()); }
+                index_receipt.publish(paths,"indexing","Scanning available source videos before downloads start")?;
                 let provider_command_started = std::time::Instant::now();
-                let entries = match expand_yt_dlp_entries_with_sleep(
+                let expansion = match expand_yt_dlp_entries_scoped_with_sleep(
                     paths,
                     &sub.source_url,
                     execution_max_items,
@@ -15138,6 +16271,7 @@ fn execute_job(
                 ) {
                     Ok(value) => value,
                     Err(err) => {
+                        if matches!(&err, EngineError::JobInterruptedByShutdown) { return Err(err); }
                         if let Some((
                             auth_fingerprint,
                             runtime_epoch,
@@ -15211,8 +16345,8 @@ fn execute_job(
                         runtime_epoch,
                         baseline,
                         effective,
-                        outcome: youtube_protection::DownloaderOutcomeClass::Success,
-                        error_text: None,
+                        outcome: if expansion.coverage_error.is_some() { youtube_protection::DownloaderOutcomeClass::ContentUnavailableOrPrivate } else { youtube_protection::DownloaderOutcomeClass::Success },
+                        error_text: expansion.coverage_error.as_deref(),
                         incident_id: incident_id.as_deref(),
                         lease_owner_job_id: Some(job_id),
                         duration_ms: Some(
@@ -15232,203 +16366,46 @@ fn execute_job(
                     return Ok(());
                 }
 
-                // WP-0255: total entries seen upstream at this refresh (the "Y" in "X of Y").
-                let upstream_total = entries.len() as i64;
-                let mut title_by_url: std::collections::HashMap<String, String> =
-                    std::collections::HashMap::new();
-                let mut new_urls: Vec<String> = Vec::new();
-                let mut skipped_archived = 0_usize;
-                let entry_urls = entries
-                    .iter()
-                    .map(|(candidate, _)| candidate.clone())
-                    .collect::<Vec<_>>();
-                let preflight_rows = library::preflight_download_urls(paths, &entry_urls)?;
-                for ((candidate, title), preflight) in entries.into_iter().zip(preflight_rows) {
-                    let Some(video_id) =
-                        subscriptions::youtube_video_id_from_url(candidate.as_str())
-                    else {
-                        continue;
-                    };
-                    match preflight.status.as_str() {
-                        "present" => {
-                            let _ = library::record_source_association(
-                                paths,
-                                &candidate,
-                                "subscription",
-                                Some(&sub.id),
-                                Some(job_id),
-                            );
-                            if !archived.contains(video_id.as_str()) {
-                                let _ =
-                                    append_youtube_archive_on_success(paths, &sub.id, &candidate);
-                            }
-                            skipped_archived += 1;
-                            continue;
-                        }
-                        "active" => {
-                            let _ = library::record_source_association(
-                                paths,
-                                &candidate,
-                                "subscription",
-                                Some(&sub.id),
-                                Some(job_id),
-                            );
-                            skipped_archived += 1;
-                            continue;
-                        }
-                        "duplicate_input" => {
-                            skipped_archived += 1;
-                            continue;
-                        }
-                        "storage_unreachable" => {
-                            // Never turn an unreachable NAS into a second copy. Leave it pending
-                            // for the next refresh and expose the state through preflight/repair.
-                            skipped_archived += 1;
-                            continue;
-                        }
-                        "missing" | "ready" => {
-                            // An archive hit is not enough: a missing physical file must be repaired.
-                        }
-                        _ => continue,
-                    }
-                    if let Some(title) = title {
-                        title_by_url.insert(candidate.clone(), title);
-                    }
-                    new_urls.push(candidate);
-                }
-
-                if new_urls.is_empty() {
-                    set_progress(paths, job_id, 1.0)?;
-                    // WP-0255: persist progress even when nothing new (so the UI shows the
-                    // true total + that 0 new were found this check).
-                    let _ = subscriptions::record_subscription_refresh_counts(
-                        paths,
-                        &sub.id,
-                        upstream_total,
-                        0,
-                        0,
-                    );
-                    // WP-0261: external-monitor visibility for the "nothing new" outcome.
-                    // batch_id == the refresh job id: that is the value the fanned-out child
-                    // download jobs carry as their batch_id and that youtube_subscriptions_activity
-                    // joins on, so it directly correlates this trace with the activity endpoint.
-                    append_engine_diagnostics_trace_row_best_effort(
-                        paths,
-                        "subscription_refresh_enumerated",
-                        "info",
-                        serde_json::json!({
-                            "subscription_id": sub.id,
-                            "upstream_total": upstream_total,
-                            "new_found": 0,
-                            "queued": 0,
-                            "batch_id": job_id,
-                        }),
-                    );
-                    log_line(
-                        paths,
-                        job_id,
-                        "info",
-                        "youtube_subscription_refresh_done",
-                        serde_json::json!({
-                            "queued": 0,
-                            "skipped_archived": skipped_archived,
-                            "upstream_total": upstream_total,
-                        }),
-                    )?;
-                    append_engine_diagnostics_trace_row_best_effort(
-                        paths,
-                        "subscription_refresh_done",
-                        "info",
-                        serde_json::json!({
-                            "subscription_id": sub.id,
-                            "queued": 0,
-                            "skipped_archived": skipped_archived,
-                        }),
-                    );
-                    return Ok(());
-                }
-                let new_found = new_urls.len() as i64;
-
-                let queued = enqueue_download_direct_url_batch_raw_with_subscription(
-                    paths,
-                    new_urls,
-                    Some(DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP.to_string()),
-                    auth_cookie.clone(),
-                    Some(output_dir.to_string_lossy().to_string()),
-                    Some(subscription_use_browser_cookies),
-                    subscription_browser_cookie_source.clone(),
-                    p.preset_id.clone().or_else(|| sub.preset_id.clone()),
-                    Some(job_id.to_string()),
-                    Some(sub.id.clone()),
-                    Vec::new(),
-                    Vec::new(),
-                )?;
-                // WP-0256: show the real video title in Jobs for these recurring child
-                // downloads immediately (free from the enumeration above).
-                stamp_job_target_titles_by_url(paths, &queued, &title_by_url);
-                // WP-0255: persist the per-subscription progress the UI shows as "X of Y · N new".
-                let _ = subscriptions::record_subscription_refresh_counts(
-                    paths,
-                    &sub.id,
-                    upstream_total,
-                    new_found,
-                    queued.len() as i64,
-                );
-                // WP-0261: external-monitor visibility for the enumeration + queue result.
-                // batch_id == the refresh job id: that is the value the fanned-out child download
-                // jobs carry as their batch_id and that youtube_subscriptions_activity joins on, so
-                // it directly correlates this trace with the activity endpoint.
-                append_engine_diagnostics_trace_row_best_effort(
-                    paths,
-                    "subscription_refresh_enumerated",
-                    "info",
-                    serde_json::json!({
-                        "subscription_id": sub.id,
-                        "upstream_total": upstream_total,
-                        "new_found": new_found,
-                        "queued": queued.len(),
-                        "batch_id": job_id,
-                    }),
-                );
-                set_progress(paths, job_id, 1.0)?;
-
-                log_line(
-                    paths,
-                    job_id,
-                    "info",
-                    "youtube_subscription_refresh_done",
-                    serde_json::json!({
-                        "queued": queued.len(),
-                        "skipped_archived": skipped_archived,
-                        "upstream_total": upstream_total,
-                        "new_found": new_found,
-                        "archive_path": archive_path.to_string_lossy().to_string(),
-                    }),
-                )?;
-                append_engine_diagnostics_trace_row_best_effort(
-                    paths,
-                    "subscription_refresh_done",
-                    "info",
-                    serde_json::json!({
-                        "subscription_id": sub.id,
-                        "queued": queued.len(),
-                        "skipped_archived": skipped_archived,
-                    }),
-                );
+                let outcome=playlist_index::prepare_and_enqueue(playlist_index::IndexContext {
+                    paths,job_id,sub:&sub,params:&p,auth_cookie:auth_cookie.as_deref(),
+                    auth_key:youtube_auth_key.as_deref(),use_browser_cookies:subscription_use_browser_cookies,
+                    browser_source:subscription_browser_cookie_source.as_deref(),output_dir:&output_dir,archived:&archived,
+                    sleep_requests_secs:youtube_policy_context.as_ref().map(|(_,_,_,effective,_)|effective.sleep_requests_secs).unwrap_or(2),
+                },expansion,&mut index_receipt)?;
+                let details=serde_json::json!({"subscription_id":sub.id,"upstream_total":if outcome.complete {Some(outcome.upstream)} else {None},
+                    "indexed":outcome.upstream,"new_found":outcome.new_found,"queued":outcome.queued,
+                    "source_complete":index_receipt.source_complete,"ordering_complete":index_receipt.ordering_complete,
+                    "held":index_receipt.held,"batch_id":job_id,"archive_path":archive_path.to_string_lossy()});
+                append_engine_diagnostics_trace_row_best_effort(paths,"subscription_refresh_enumerated","info",details.clone());
+                log_line(paths,job_id,"info","youtube_subscription_refresh_done",details.clone())?;
+                append_engine_diagnostics_trace_row_best_effort(paths,"subscription_refresh_done","info",details);
+                completed_counts=Some(outcome);
+                set_progress(paths,job_id,1.0)?;
                 Ok(())
             })();
 
             match refresh_result {
                 Ok(()) => {
+                    if job_runner_shutdown_requested() { preserve_shutdown_interrupted_download(paths, job_id, &EngineError::JobInterruptedByShutdown); return Ok(()); }
+                    if is_canceled(paths,job_id)? { return Ok(()); }
+                    let outcome=completed_counts.ok_or_else(||EngineError::InstallFailed("refresh returned without an explicit index outcome".into()))?;
+                    if outcome.complete {
+                        refresh_requests::commit_metadata(paths,job_id,outcome.upstream,outcome.new_found,outcome.queued)?;
+                    } else {
+                        refresh_requests::commit_partial_metadata(paths,job_id,outcome.new_found,outcome.queued)?;
+                    }
+                    if outcome.canary_followup {
+                        let followup=enqueue_youtube_subscription_refresh_v1(paths,p.subscription_id.clone(),p.output_dir.clone(),None,auth_cookie.clone(),p.preset_id.clone())?;
+                        index_receipt.followup_job_id=Some(followup.id);
+                        index_receipt.publish(paths,"complete","Safety check finished; full source indexing is queued under current YouTube pacing")?;
+                    }
                     remove_job_cookie_secret(paths, job_id);
-                    let _ = subscriptions::record_subscription_refresh_success(
-                        paths,
-                        &p.subscription_id,
-                    );
                     // WP-0257: a success proves the cookie works — drop accumulated suspicions.
-                    clear_youtube_auth_suspect(paths);
+                    if index_receipt.source_complete { clear_youtube_auth_suspect(paths); }
                 }
                 Err(err) => {
+                    index_receipt.fail(paths,&err);
+                    return handle_subscription_refresh_error(paths, job_id, err, |err| {
                     remove_job_cookie_secret(paths, job_id);
                     let err_text = err.to_string();
                     // WP-0322 B1: a database-contention error is not the subscription's fault —
@@ -15470,15 +16447,22 @@ fn execute_job(
                             Some(&message),
                         );
                     }
-                    return Err(err);
+                    Err(err)
+                    });
                 }
             }
         }
         JobType::DownloadImageBatch => {
             set_progress(paths, job_id, 0.05)?;
             let p: DownloadImageBatchParams = serde_json::from_str(params_json)?;
+            let image_subscription_id = p.source_subscription_id.clone();
+            if let Some(subscription_id) = image_subscription_id.as_deref() {
+                if !crate::image_subscriptions::record_image_subscription_started(paths, subscription_id, job_id)? {
+                    cancel_job(paths, job_id)?;
+                    return Ok(());
+                }
+            }
             let auth_cookie = read_job_cookie_secret(paths, job_id).or(p.auth_cookie);
-            remove_job_cookie_secret(paths, job_id);
 
             if is_canceled(paths, job_id)? {
                 log_line(paths, job_id, "info", "job_canceled", serde_json::json!({}))?;
@@ -15492,9 +16476,9 @@ fn execute_job(
                 .clone()
                 .unwrap_or_else(|| auto_job_subdir.clone());
             let output_root = if let Some(custom_dir) = output_dir_override.as_deref() {
-                resolve_downloads_dir_with_override(paths, Some(custom_dir), None)?
+                resolve_downloads_dir_for_job(paths, job_id, Some(custom_dir), None)?
             } else {
-                let images_root = resolve_downloads_dir(paths, Some(DEFAULT_IMAGES_OUTPUT_SUBDIR))?;
+                let images_root = resolve_downloads_dir_for_job(paths, job_id, None, Some(DEFAULT_IMAGES_OUTPUT_SUBDIR))?;
                 images_root.join(&effective_subdir)
             };
 
@@ -15539,14 +16523,31 @@ fn execute_job(
                 auth_cookie,
             };
 
-            let summary = image_batch::run_image_batch_download(
+            let batch_id = get_job(paths, job_id)?.and_then(|job| job.batch_id);
+            let mut acquisition = crate::image_library::ImageLibraryAcquisition::new(
+                paths.clone(), job_id.to_string(), batch_id, image_subscription_id,
+            );
+            let summary = image_batch::run_image_batch_download_tracked(
                 &request,
                 &output_root,
                 &manifest_path,
-                || is_canceled(paths, job_id),
+                || {
+                    if shutdown_requested() {
+                        return Err(EngineError::JobInterruptedByShutdown);
+                    }
+                    is_canceled(paths, job_id)
+                },
                 |progress| set_progress(paths, job_id, progress),
                 |level, event, data| log_line(paths, job_id, level, event, data),
-            )?;
+                &mut acquisition,
+            );
+            let summary = match summary {
+                Err(EngineError::JobInterruptedByShutdown) => {
+                    preserve_shutdown_interrupted_download(paths, job_id, &EngineError::JobInterruptedByShutdown);
+                    return Ok(());
+                }
+                result => result?,
+            };
 
             if is_canceled(paths, job_id)? {
                 log_line(paths, job_id, "info", "job_canceled", serde_json::json!({}))?;
@@ -15571,11 +16572,27 @@ fn execute_job(
                     "duplicates": summary.duplicate_images,
                     "skipped_profile_images": summary.skipped_profile_images,
                     "failed_images": summary.failed_images,
+                    "failure_reasons": &summary.failure_reasons,
+                    "page_failure_reasons": &summary.page_failure_reasons,
+                    "suppressed_images": summary.suppressed_images,
                     "manifest_path": summary.manifest_path,
                     "output_dir": summary.output_dir,
                     "summary_path": summary_path,
                 }),
             )?;
+            if summary.pages_crawled == 0 && !summary.page_failure_reasons.is_empty() {
+                return Err(EngineError::InstallFailed(
+                    summary.page_failure_reasons.keys().cloned().collect::<Vec<_>>().join(". "),
+                ));
+            }
+            if summary.failed_images > 0 {
+                let reasons = summary.failure_reasons.iter()
+                    .map(|(reason, count)| format!("{reason} ({count})"))
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                let note = format!("[media-image-partial:{}:{}] {reasons}", summary.failed_images, summary.images_downloaded);
+                return set_succeeded_with_note(paths, job_id, Some(&note), shutdown_requested);
+            }
         }
         JobType::AsrLocal => {
             set_progress(paths, job_id, 0.05)?;
@@ -16475,165 +17492,7 @@ if __name__ == "__main__":
 
                 let script_path = artifacts_dir.join("diarize_local_v1.py");
 
-                let script = r#"
-import argparse
-import json
-import math
-
-import numpy as np
-import soundfile as sf
-from resemblyzer import VoiceEncoder
-
-try:
-    from sklearn.cluster import AgglomerativeClustering
-    from sklearn.metrics import silhouette_score
-except Exception as e:
-    raise RuntimeError("scikit-learn is required for clustering; install diarization pack") from e
-
-
-def normalize_count_bounds(n, mode, exact_speakers, min_speakers, max_speakers):
-    mode = (mode or "auto").strip().lower()
-    if mode == "exact" and exact_speakers > 0:
-        exact = max(1, min(int(exact_speakers), n))
-        return mode, exact, exact
-    if mode == "range":
-        lower = int(min_speakers) if min_speakers > 0 else 2
-        upper = int(max_speakers) if max_speakers > 0 else 4
-        lower = max(1, min(lower, n))
-        upper = max(1, min(upper, n))
-        if lower > upper:
-            lower, upper = upper, lower
-        return mode, lower, upper
-    return "auto", min(2, n), min(4, n)
-
-
-def choose_k(X, mode="auto", exact_speakers=0, min_speakers=0, max_speakers=0):
-    n = X.shape[0]
-    if n < 2:
-        return 1, np.zeros((n,), dtype=np.int64)
-
-    _, k_min, k_max = normalize_count_bounds(n, mode, exact_speakers, min_speakers, max_speakers)
-    if k_min == k_max:
-        if k_min <= 1:
-            return 1, np.zeros((n,), dtype=np.int64)
-        return k_min, AgglomerativeClustering(n_clusters=k_min).fit_predict(X).astype(np.int64)
-
-    best_k = 1
-    best_score = -1.0
-    best_labels = np.zeros((n,), dtype=np.int64)
-
-    for k in range(max(2, k_min), k_max + 1):
-        labels = AgglomerativeClustering(n_clusters=k).fit_predict(X)
-        uniq = np.unique(labels)
-        if uniq.shape[0] < 2:
-            continue
-        try:
-            score = float(silhouette_score(X, labels))
-        except Exception:
-            score = -1.0
-        if score > best_score:
-            best_score = score
-            best_k = k
-            best_labels = labels.astype(np.int64)
-
-    if best_k == 1:
-        return 1, np.zeros((n,), dtype=np.int64)
-    return best_k, best_labels
-
-
-def slices_to_segments(slices, labels, sr):
-    segments = []
-    if not slices:
-        return segments
-
-    cur_label = int(labels[0])
-    cur_start = int(slices[0].start)
-    cur_end = int(slices[0].stop)
-
-    def emit(start_samp, end_samp, label):
-        start_ms = int(round((start_samp / sr) * 1000.0))
-        end_ms = int(round((end_samp / sr) * 1000.0))
-        if end_ms < start_ms:
-            end_ms = start_ms
-        segments.append({
-            "start_ms": start_ms,
-            "end_ms": end_ms,
-            "speaker": f"S{label + 1}",
-        })
-
-    for i in range(1, len(slices)):
-        sl = slices[i]
-        label = int(labels[i])
-        start = int(sl.start)
-        end = int(sl.stop)
-        if label == cur_label and start <= cur_end:
-            cur_end = max(cur_end, end)
-        else:
-            emit(cur_start, cur_end, cur_label)
-            cur_label = label
-            cur_start = start
-            cur_end = end
-
-    emit(cur_start, cur_end, cur_label)
-    return segments
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--input", required=True)
-    ap.add_argument("--output", required=True)
-    ap.add_argument("--speaker-count-mode", default="auto")
-    ap.add_argument("--exact-speakers", type=int, default=0)
-    ap.add_argument("--min-speakers", type=int, default=0)
-    ap.add_argument("--max-speakers", type=int, default=0)
-    args = ap.parse_args()
-
-    wav, sr = sf.read(args.input)
-    if wav.ndim > 1:
-        wav = wav[:, 0]
-    wav = wav.astype(np.float32, copy=False)
-
-    if int(sr) != 16000:
-        raise RuntimeError(f"expected 16kHz wav; got sr={sr}")
-
-    encoder = VoiceEncoder()
-    _, partial_embeds, partial_slices = encoder.embed_utterance(wav, return_partials=True)
-
-    X = np.array(partial_embeds, dtype=np.float32)
-    if X.shape[0] == 0:
-        labels = np.zeros((0,), dtype=np.int64)
-    else:
-        _, labels = choose_k(
-            X,
-            mode=args.speaker_count_mode,
-            exact_speakers=args.exact_speakers,
-            min_speakers=args.min_speakers,
-            max_speakers=args.max_speakers,
-        )
-    segments = slices_to_segments(list(partial_slices), labels, int(sr))
-    observed_speakers = sorted({segment["speaker"] for segment in segments})
-
-    out = {
-        "schema_version": 1,
-        "algorithm": "resemblyzer_partials_cluster_v1",
-        "speaker_count": {
-            "mode": (args.speaker_count_mode or "auto").strip().lower(),
-            "exact_speakers": int(args.exact_speakers) if args.exact_speakers > 0 else None,
-            "min_speakers": int(args.min_speakers) if args.min_speakers > 0 else None,
-            "max_speakers": int(args.max_speakers) if args.max_speakers > 0 else None,
-        },
-        "observed_speakers": observed_speakers,
-        "segments": segments,
-    }
-
-    with open(args.output, "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=True, indent=2)
-        f.write("\n")
-
-
-if __name__ == "__main__":
-    main()
-"#;
+                let script = include_str!("../resources/diarize_local_v1.py");
                 std::fs::write(&script_path, script)?;
 
                 log_line(
@@ -16727,20 +17586,7 @@ if __name__ == "__main__":
                 "exclusive_segments"
             };
 
-            let mut labeled = source_doc.clone();
-            for seg in &mut labeled.segments {
-                let mut best_speaker: Option<&str> = None;
-                let mut best_overlap = 0_i64;
-                for d in assignment_segments {
-                    let overlap = std::cmp::min(seg.end_ms, d.end_ms)
-                        - std::cmp::max(seg.start_ms, d.start_ms);
-                    if overlap > best_overlap {
-                        best_overlap = overlap;
-                        best_speaker = Some(d.speaker.as_str());
-                    }
-                }
-                seg.speaker = best_speaker.map(|s| s.to_string());
-            }
+            let labeled = assign_diarization_speakers(&source_doc, assignment_segments);
             set_progress(paths, job_id, 0.90)?;
 
             let published = publish_versioned_subtitle_track(
@@ -17423,6 +18269,7 @@ if __name__ == "__main__":
 import argparse
 import json
 import os
+import re
 from typing import Any, Iterable, Optional, Tuple
 
 import numpy as np
@@ -17517,13 +18364,32 @@ def chunks_from_output(output: Any) -> Iterable[Tuple[np.ndarray, Optional[int]]
 DEFAULT_KOKORO_VOICE = "af_heart"
 
 
+def pinned_voice(pipeline: Any, voices_dir: str, selected_voice: str) -> Any:
+    # Voices load from the pinned snapshot directory, never through the hub's refs/main.
+    import torch
+
+    voice_packs = []
+    for name in selected_voice.split(","):
+        name = name.strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", name):
+            raise RuntimeError(f"Invalid local Kokoro voice name: {name}")
+        voice_path = os.path.join(voices_dir, f"{name}.pt")
+        if not os.path.isfile(voice_path):
+            raise RuntimeError(f"Kokoro voice is unavailable in the pinned snapshot: {name}")
+        voice_packs.append(pipeline.load_single_voice(voice_path))
+    return voice_packs[0] if len(voice_packs) == 1 else torch.mean(torch.stack(voice_packs), dim=0)
+
+
 def synthesize(
     pipeline: Any,
     text: str,
     out_path: str,
     voice_id: str,
+    voices_dir: str = "",
 ) -> None:
     selected_voice = (voice_id or "").strip() or DEFAULT_KOKORO_VOICE
+    if voices_dir:
+        selected_voice = pinned_voice(pipeline, voices_dir, selected_voice)
     tries = [{"voice": selected_voice}]
 
     out_dir = os.path.dirname(out_path)
@@ -17560,18 +18426,31 @@ def synthesize(
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--request", required=True)
+    # The product-pinned Kokoro snapshot files (config, weights, voices directory).
+    parser.add_argument("--kokoro-config", default="")
+    parser.add_argument("--kokoro-model", default="")
+    parser.add_argument("--kokoro-voices", default="")
     args = parser.parse_args()
 
     with open(args.request, "r", encoding="utf-8") as f:
         items = json.load(f)
 
-    try:
+    if args.kokoro_config and args.kokoro_model:
+        import torch
+        from kokoro import KModel
+
+        repo_id = "hexgrad/Kokoro-82M"
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = KModel(repo_id=repo_id, config=args.kokoro_config, model=args.kokoro_model).to(device).eval()
+        pipeline = KPipeline(lang_code="a", repo_id=repo_id, model=model)
+    else:
         try:
-            pipeline = KPipeline(lang_code="a")
+            try:
+                pipeline = KPipeline(lang_code="a")
+            except TypeError:
+                pipeline = KPipeline("a")
         except TypeError:
-            pipeline = KPipeline("a")
-    except TypeError:
-        pipeline = KPipeline()
+            pipeline = KPipeline()
 
     for item in items:
         text = (item.get("text") or "").strip()
@@ -17579,7 +18458,7 @@ def main():
         voice_id = (item.get("voice_id") or "").strip()
         if not text or not out_path:
             continue
-        synthesize(pipeline, text, out_path, voice_id)
+        synthesize(pipeline, text, out_path, voice_id, args.kokoro_voices)
 
 
 if __name__ == "__main__":
@@ -17587,6 +18466,7 @@ if __name__ == "__main__":
 "##;
             std::fs::write(&script_path, script)?;
 
+            let kokoro_args = kokoro_pinned_snapshot_args(paths)?;
             log_line(
                 paths,
                 job_id,
@@ -17598,6 +18478,7 @@ if __name__ == "__main__":
             let mut py_cmd = cmd::command(&venv_python);
             py_cmd.arg(&script_path);
             py_cmd.arg("--request").arg(&request_path);
+            py_cmd.args(&kokoro_args);
             py_cmd.env("PYTHONNOUSERSITE", "1");
             py_cmd.env(
                 "XDG_CACHE_HOME",
@@ -17846,72 +18727,9 @@ if __name__ == "__main__":
             std::fs::create_dir_all(&segments_dir)?;
             std::fs::create_dir_all(&base_segments_dir)?;
 
-            #[derive(Serialize)]
-            struct TtsRequestSegment {
-                index: u32,
-                #[serde(default)]
-                speaker: Option<String>,
-                #[serde(default)]
-                voice_id: Option<String>,
-                #[serde(default)]
-                tts_voice_profile_path: Option<String>,
-                #[serde(default)]
-                tts_voice_profile_paths: Vec<String>,
-                #[serde(default)]
-                render_mode: Option<String>,
-                start_ms: i64,
-                end_ms: i64,
-                text: String,
-                base_out_path: String,
-                out_path: String,
-            }
-
-            let mut request: Vec<TtsRequestSegment> = Vec::new();
-            for seg in &doc.segments {
-                let text = seg.text.trim();
-                if text.is_empty() {
-                    continue;
-                }
-                let speaker = seg
-                    .speaker
-                    .as_ref()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let render_settings = speaker
-                    .as_ref()
-                    .and_then(|k| speaker_settings_by_key.get(k))
-                    .cloned()
-                    .unwrap_or_default();
-                let voice_id = render_settings.voice_id.clone();
-                let render_mode = render_settings.render_mode.clone();
-                let use_voice_preserving = render_mode.as_deref() != Some("standard_tts");
-                let tts_voice_profile_path = if use_voice_preserving {
-                    render_settings.primary_profile_path.clone()
-                } else {
-                    None
-                };
-                let tts_voice_profile_paths = if use_voice_preserving {
-                    render_settings.profile_paths.clone()
-                } else {
-                    Vec::new()
-                };
-                let text = prepare_tts_text(text, &render_settings);
-                let base_out_path = base_segments_dir.join(format!("seg_{:04}.wav", seg.index));
-                let out_path = segments_dir.join(format!("seg_{:04}.wav", seg.index));
-                request.push(TtsRequestSegment {
-                    index: seg.index,
-                    speaker,
-                    voice_id,
-                    tts_voice_profile_path,
-                    tts_voice_profile_paths,
-                    render_mode,
-                    start_ms: seg.start_ms,
-                    end_ms: seg.end_ms,
-                    text,
-                    base_out_path: base_out_path.to_string_lossy().to_string(),
-                    out_path: out_path.to_string_lossy().to_string(),
-                });
-            }
+            let request = dub_render::build_voice_render_request(
+                &doc, &speaker_settings_by_key, &segments_dir, &base_segments_dir,
+            );
 
             let request_path = artifacts_dir.join(match variant_label.as_deref() {
                 Some(label) => format!("tts_voice_preserving_request_{label}.json"),
@@ -17952,416 +18770,7 @@ if __name__ == "__main__":
             })?;
 
                 let script_path = artifacts_dir.join("tts_voice_preserving_v1.py");
-                let script = r###"
-import argparse
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import time
-from typing import Any, Iterable, Optional, Tuple
-
-import numpy as np
-import soundfile as sf
-
-try:
-    import torch
-except Exception as e:
-    raise RuntimeError("torch is required for voice-preserving dubbing") from e
-
-try:
-    from kokoro import KPipeline
-except Exception as e:
-    raise RuntimeError("kokoro package is required for voice-preserving dubbing") from e
-
-try:
-    from openvoice.api import ToneColorConverter
-except Exception as e:
-    raise RuntimeError("openvoice package is required for voice-preserving dubbing") from e
-
-
-def file_exists(path: str) -> bool:
-    try:
-        return os.path.isfile(path) and os.path.getsize(path) > 0
-    except Exception:
-        return False
-
-
-def safe_slug(value: str) -> str:
-    value = (value or "").strip()
-    if not value:
-        return "speaker"
-    return re.sub(r"[^a-zA-Z0-9_-]+", "_", value)[:64] or "speaker"
-
-
-def run_ffmpeg_convert(ffmpeg_cmd: str, in_path: str, out_path: str) -> str:
-    if not ffmpeg_cmd:
-        return in_path
-    out_dir = os.path.dirname(out_path)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    cmd = [
-        ffmpeg_cmd,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        in_path,
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        out_path,
-    ]
-    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-    return out_path if file_exists(out_path) else in_path
-
-
-def chunks_from_output(output: Any) -> Iterable[Tuple[np.ndarray, Optional[int]]]:
-    def first_non_none(*values: Any) -> Any:
-        for value in values:
-            if value is not None:
-                return value
-        return None
-
-    def as_audio_array(value: Any) -> Optional[np.ndarray]:
-        if value is None:
-            return None
-        if isinstance(value, np.ndarray):
-            return value.astype(np.float32)
-        if hasattr(value, "detach"):
-            try:
-                return value.detach().cpu().numpy().astype(np.float32)
-            except Exception:
-                pass
-        try:
-            arr = np.asarray(value, dtype=np.float32)
-        except Exception:
-            return None
-        if arr.size == 0:
-            return None
-        return arr
-
-    if output is None:
-        return []
-
-    if isinstance(output, tuple) and len(output) > 0:
-        chunks = [output]
-    elif isinstance(output, list):
-        chunks = output
-    else:
-        try:
-            chunks = list(output)
-        except TypeError:
-            chunks = [output]
-
-    for chunk in chunks:
-        if chunk is None:
-            continue
-        if isinstance(chunk, dict):
-            audio = as_audio_array(first_non_none(chunk.get("audio"), chunk.get("waveform")))
-            sr = chunk.get("sample_rate") or chunk.get("sample_rate_hz") or chunk.get("sr")
-            if audio is not None:
-                yield audio, int(sr) if sr is not None else None
-            continue
-
-        audio = as_audio_array(
-            first_non_none(getattr(chunk, "audio", None), getattr(chunk, "waveform", None))
-        )
-        sr = getattr(chunk, "sample_rate", None) or getattr(chunk, "sample_rate_hz", None) or getattr(chunk, "sr", None)
-        nested = getattr(chunk, "output", None)
-        if audio is None and nested is not None:
-            audio = as_audio_array(
-                first_non_none(getattr(nested, "audio", None), getattr(nested, "waveform", None))
-            )
-            if sr is None:
-                sr = getattr(nested, "sample_rate", None) or getattr(nested, "sample_rate_hz", None) or getattr(nested, "sr", None)
-        if audio is not None:
-            yield audio, int(sr) if sr is not None else None
-            continue
-
-        if isinstance(chunk, tuple) or isinstance(chunk, list):
-            if len(chunk) == 2 and isinstance(chunk[1], (int, float, np.integer)):
-                audio = as_audio_array(chunk[0])
-                if audio is not None:
-                    yield audio, int(chunk[1])
-                continue
-            if len(chunk) >= 3:
-                audio = as_audio_array(chunk[1])
-                sr = chunk[2]
-                if isinstance(sr, (int, float, np.integer)) and audio is not None:
-                    yield audio, int(sr)
-                continue
-
-        if isinstance(chunk, np.ndarray):
-            yield chunk.astype(np.float32), None
-
-
-DEFAULT_KOKORO_VOICE = "af_heart"
-
-
-def kokoro_synthesize(pipeline: Any, text: str, out_path: str, voice_id: str = "") -> None:
-    out_dir = os.path.dirname(out_path)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-
-    selected_voice = (voice_id or "").strip() or DEFAULT_KOKORO_VOICE
-    tries = [{"voice": selected_voice}]
-
-    last_error: Optional[BaseException] = None
-    for call_kwargs in tries:
-        try:
-            output = pipeline(text, **call_kwargs)
-            pieces = []
-            sample_rate = None
-            for arr, sr in chunks_from_output(output):
-                if arr.size == 0:
-                    continue
-                pieces.append(arr)
-                if sample_rate is None and sr is not None:
-                    sample_rate = sr
-            if not pieces:
-                raise RuntimeError("kokoro produced no chunks")
-            audio = np.concatenate(pieces, axis=0).astype(np.float32)
-            sf.write(out_path, audio, sample_rate if sample_rate is not None else 24000)
-            return
-        except Exception as e:
-            last_error = e
-
-    raise RuntimeError(f"kokoro synthesis failed for '{text[:40]}': {last_error}")
-
-
-def load_converter(models_dir: str, device: str) -> Any:
-    config_path = os.path.join(models_dir, "converter", "config.json")
-    ckpt_path = os.path.join(models_dir, "converter", "checkpoint.pth")
-    if not os.path.isfile(config_path):
-        raise RuntimeError(f"OpenVoice config not found: {config_path}")
-    if not os.path.isfile(ckpt_path):
-        raise RuntimeError(f"OpenVoice checkpoint not found: {ckpt_path}")
-
-    try:
-        converter = ToneColorConverter(config_path, device=device, enable_watermark=False)
-    except TypeError as e:
-        raise RuntimeError("ToneColorConverter must support enable_watermark=False") from e
-
-    for attr in ("watermark_model", "watermark_detector"):
-        if hasattr(converter, attr):
-            try:
-                setattr(converter, attr, None)
-            except Exception:
-                pass
-
-    if not hasattr(converter, "load_ckpt"):
-        raise RuntimeError("ToneColorConverter missing load_ckpt()")
-    converter.load_ckpt(ckpt_path)
-    return converter
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--request", required=True)
-    ap.add_argument("--models-dir", required=True)
-    ap.add_argument("--ffmpeg", default="")
-    ap.add_argument("--report", required=True)
-    args = ap.parse_args()
-
-    with open(args.request, "r", encoding="utf-8") as f:
-        items = json.load(f)
-
-    try:
-        try:
-            pipeline = KPipeline(lang_code="a")
-        except TypeError:
-            pipeline = KPipeline("a")
-    except TypeError:
-        pipeline = KPipeline()
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    converter = load_converter(args.models_dir, device=device)
-
-    report_dir = os.path.dirname(os.path.abspath(args.report))
-    tmp_root = os.path.join(report_dir, "voice_preserving_tmp")
-    os.makedirs(tmp_root, exist_ok=True)
-
-    speaker_profile: dict[str, list[str]] = {}
-    for item in items:
-        speaker = (item.get("speaker") or "").strip()
-        profiles = item.get("tts_voice_profile_paths") or []
-        if not isinstance(profiles, list):
-            profiles = []
-        normalized_profiles = []
-        for profile in profiles:
-            profile = str(profile or "").strip()
-            if not profile:
-                continue
-            if not os.path.exists(profile):
-                continue
-            if profile in normalized_profiles:
-                continue
-            normalized_profiles.append(profile)
-        if not normalized_profiles:
-            profile = (item.get("tts_voice_profile_path") or "").strip()
-            if profile and os.path.exists(profile):
-                normalized_profiles.append(profile)
-        if not speaker or not normalized_profiles:
-            continue
-        speaker_profile.setdefault(speaker, normalized_profiles)
-
-    speaker_se: dict[str, Any] = {}
-    for speaker, profiles in speaker_profile.items():
-        try:
-            ref_wavs = []
-            for index, profile in enumerate(profiles):
-                ref_wavs.append(
-                    run_ffmpeg_convert(
-                        args.ffmpeg,
-                        profile,
-                        os.path.join(tmp_root, f"ref_{safe_slug(speaker)}_{index:02d}.wav"),
-                    )
-                )
-            speaker_se[speaker] = converter.extract_se(ref_wavs)
-        except Exception as e:
-            print(
-                f"WARN speaker_embedding_failed speaker={speaker!r} profiles={profiles!r} err={e}",
-                file=sys.stderr,
-            )
-
-    segments = []
-    convert_ok = 0
-    base_ok = 0
-    clone_requested = 0
-    clone_fallback = 0
-    standard_tts_segments = 0
-
-    for item in items:
-        idx = item.get("index")
-        speaker = (item.get("speaker") or "").strip()
-        text = (item.get("text") or "").strip()
-        out_path = (item.get("out_path") or "").strip()
-        base_out_path = (item.get("base_out_path") or "").strip()
-        voice_id = (item.get("voice_id") or "").strip()
-        render_mode = (item.get("render_mode") or "").strip()
-        if not text or not out_path or not base_out_path:
-            continue
-
-        voice_clone_intent = "standard_tts" if render_mode == "standard_tts" else "clone"
-        if voice_clone_intent == "clone":
-            clone_requested += 1
-        else:
-            standard_tts_segments += 1
-
-        seg_rec = {
-            "index": idx,
-            "speaker": speaker or None,
-            "text_len": len(text),
-            "base_out_path": base_out_path,
-            "out_path": out_path,
-            "voice_clone_intent": voice_clone_intent,
-            "voice_clone_outcome": None,
-            "used_voice_preserving": False,
-            "error": None,
-        }
-
-        try:
-            kokoro_synthesize(pipeline, text, base_out_path, voice_id=voice_id)
-            base_ok += 1
-
-            tgt_se = speaker_se.get(speaker)
-            if voice_clone_intent == "clone" and tgt_se is not None:
-                try:
-                    src_se = converter.extract_se([base_out_path])
-                    converter.convert(
-                        audio_src_path=base_out_path,
-                        src_se=src_se,
-                        tgt_se=tgt_se,
-                        output_path=out_path,
-                        message="",
-                    )
-                    if file_exists(out_path):
-                        convert_ok += 1
-                        seg_rec["used_voice_preserving"] = True
-                        seg_rec["voice_clone_outcome"] = "converted"
-                    else:
-                        raise RuntimeError("convert produced no output")
-                except Exception as e:
-                    seg_rec["error"] = f"convert_failed: {e}"
-
-            if not file_exists(out_path):
-                os.makedirs(os.path.dirname(out_path), exist_ok=True)
-                shutil.copyfile(base_out_path, out_path)
-                if voice_clone_intent == "clone":
-                    clone_fallback += 1
-                    seg_rec["voice_clone_outcome"] = "fallback_tts"
-                else:
-                    seg_rec["voice_clone_outcome"] = "standard_tts"
-        except Exception as e:
-            seg_rec["error"] = seg_rec["error"] or f"segment_failed: {e}"
-            if (
-                out_path
-                and not file_exists(out_path)
-                and base_out_path
-                and file_exists(base_out_path)
-            ):
-                os.makedirs(os.path.dirname(out_path), exist_ok=True)
-                shutil.copyfile(base_out_path, out_path)
-                if voice_clone_intent == "clone":
-                    clone_fallback += 1
-                    seg_rec["voice_clone_outcome"] = "fallback_tts"
-                else:
-                    seg_rec["voice_clone_outcome"] = "standard_tts"
-
-        if seg_rec["voice_clone_outcome"] is None:
-            if seg_rec["used_voice_preserving"]:
-                seg_rec["voice_clone_outcome"] = "converted"
-            elif seg_rec["out_exists"] if "out_exists" in seg_rec else file_exists(out_path):
-                seg_rec["voice_clone_outcome"] = (
-                    "standard_tts" if voice_clone_intent == "standard_tts" else "fallback_tts"
-                )
-            else:
-                seg_rec["voice_clone_outcome"] = "failed"
-
-        seg_rec["base_exists"] = file_exists(base_out_path)
-        seg_rec["out_exists"] = file_exists(out_path)
-        segments.append(seg_rec)
-
-    if clone_requested == 0:
-        voice_clone_outcome = "standard_tts_only" if standard_tts_segments > 0 else None
-    elif convert_ok >= clone_requested and clone_fallback == 0:
-        voice_clone_outcome = "clone_preserved"
-    elif convert_ok > 0:
-        voice_clone_outcome = "partial_fallback"
-    else:
-        voice_clone_outcome = "fallback_only"
-
-    report = {
-        "schema_version": 1,
-        "created_at_ms": int(time.time() * 1000),
-        "device": device,
-        "segments_total": len(segments),
-        "segments_base_ok": base_ok,
-        "segments_converted_ok": convert_ok,
-        "voice_clone_outcome": voice_clone_outcome,
-        "voice_clone_requested_segments": clone_requested,
-        "voice_clone_converted_segments": convert_ok,
-        "voice_clone_fallback_segments": clone_fallback,
-        "voice_clone_standard_tts_segments": standard_tts_segments,
-        "speakers_with_profiles": sorted(list(speaker_profile.keys())),
-        "speakers_with_embeddings": sorted(list(speaker_se.keys())),
-        "segments": segments,
-    }
-
-    with open(args.report, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-
-
-if __name__ == "__main__":
-    main()
-"###;
+                let script = dub_render::OPENVOICE_SCRIPT;
                 std::fs::write(&script_path, script)?;
 
                 log_line(
@@ -18492,118 +18901,10 @@ if __name__ == "__main__":
                 )));
             }
 
-            #[derive(Serialize)]
-            struct TtsManifestSegment {
-                index: u32,
-                start_ms: i64,
-                end_ms: i64,
-                speaker: Option<String>,
-                #[serde(default)]
-                tts_voice_profile_path: Option<String>,
-                #[serde(default)]
-                tts_voice_profile_paths: Vec<String>,
-                #[serde(default)]
-                render_mode: Option<String>,
-                text: String,
-                audio_path: Option<String>,
-                audio_exists: bool,
-                #[serde(default)]
-                voice_clone_intent: Option<VoiceCloneIntent>,
-                #[serde(default)]
-                voice_clone_outcome: Option<VoiceCloneSegmentOutcome>,
-                #[serde(default)]
-                voice_clone_error: Option<String>,
-            }
-
-            #[derive(Serialize)]
-            struct TtsManifest {
-                schema_version: u32,
-                backend: String,
-                item_id: String,
-                track_id: String,
-                #[serde(skip_serializing_if = "Option::is_none")]
-                voice_clone_outcome: Option<VoiceCloneRunOutcome>,
-                #[serde(default)]
-                voice_clone_requested_segments: usize,
-                #[serde(default)]
-                voice_clone_converted_segments: usize,
-                #[serde(default)]
-                voice_clone_fallback_segments: usize,
-                #[serde(default)]
-                voice_clone_standard_tts_segments: usize,
-                segments: Vec<TtsManifestSegment>,
-            }
-
-            let report_segments_by_index = report
-                .segments
-                .iter()
-                .map(|segment| (segment.index, segment))
-                .collect::<HashMap<_, _>>();
-            let mut manifest_segments: Vec<TtsManifestSegment> = Vec::new();
-            for seg in &doc.segments {
-                let audio_path = segments_dir.join(format!("seg_{:04}.wav", seg.index));
-                let exists = audio_path.exists();
-                let speaker = seg
-                    .speaker
-                    .as_ref()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                let render_settings = speaker
-                    .as_ref()
-                    .and_then(|k| speaker_settings_by_key.get(k))
-                    .cloned()
-                    .unwrap_or_default();
-                let render_mode = render_settings.render_mode.clone();
-                let use_voice_preserving = render_mode.as_deref() != Some("standard_tts");
-                let tts_voice_profile_path = if use_voice_preserving {
-                    render_settings.primary_profile_path.clone()
-                } else {
-                    None
-                };
-                let tts_voice_profile_paths = if use_voice_preserving {
-                    render_settings.profile_paths.clone()
-                } else {
-                    Vec::new()
-                };
-                let report_segment = report_segments_by_index.get(&seg.index);
-                manifest_segments.push(TtsManifestSegment {
-                    index: seg.index,
-                    start_ms: seg.start_ms,
-                    end_ms: seg.end_ms,
-                    speaker,
-                    tts_voice_profile_path,
-                    tts_voice_profile_paths,
-                    render_mode: render_mode.clone(),
-                    text: prepare_tts_text(&seg.text, &render_settings),
-                    audio_path: if exists {
-                        Some(audio_path.to_string_lossy().to_string())
-                    } else {
-                        None
-                    },
-                    audio_exists: exists,
-                    voice_clone_intent: report_segment
-                        .and_then(|value| value.voice_clone_intent.clone())
-                        .or_else(|| {
-                            Some(voice_clone_intent_for_render_mode(render_mode.as_deref()))
-                        }),
-                    voice_clone_outcome: report_segment
-                        .and_then(|value| value.voice_clone_outcome.clone()),
-                    voice_clone_error: report_segment.and_then(|value| value.error.clone()),
-                });
-            }
-
-            let manifest = TtsManifest {
-                schema_version: 1,
-                backend: dub_backend_id.clone(),
-                item_id: item.id.clone(),
-                track_id: source_track.id.clone(),
-                voice_clone_outcome: clone_summary.outcome,
-                voice_clone_requested_segments: clone_summary.clone_requested_segments,
-                voice_clone_converted_segments: clone_summary.clone_converted_segments,
-                voice_clone_fallback_segments: clone_summary.clone_fallback_segments,
-                voice_clone_standard_tts_segments: clone_summary.standard_tts_segments,
-                segments: manifest_segments,
-            };
+            let manifest = dub_render::build_voice_manifest(
+                &doc, &speaker_settings_by_key, &segments_dir, &report,
+                &dub_backend_id, &item.id, &source_track.id,
+            );
 
             let manifest_path = out_dir.join("manifest.json");
             std::fs::write(
@@ -18912,7 +19213,6 @@ if __name__ == "__main__":
                     let input_idx = i + 1;
                     let delay_ms = seg.start_ms.max(0);
                     let window_ms = (seg.end_ms - seg.start_ms).max(0);
-                    let window_s = (window_ms as f64) / 1000.0;
 
                     let mut applied_factor: Option<f32> = None;
                     let mut note: Option<String> = None;
@@ -18951,23 +19251,8 @@ if __name__ == "__main__":
                         applied_factors_by_index.insert(seg.index, factor);
                     }
 
-                    filter.push_str(&format!(
-                        "[{input_idx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-                    ));
-                    if let Some(factor) = applied_factor {
-                        if factor > 1.001 {
-                            filter.push(',');
-                            filter.push_str(&atempo_chain_for_factor(factor));
-                        }
-                        if timing_fit_enabled {
-                            filter.push(',');
-                            filter.push_str(&format!("atrim=end={window_s:.3}"));
-                        }
-                    } else if timing_fit_enabled {
-                        filter.push(',');
-                        filter.push_str(&format!("atrim=end={window_s:.3}"));
-                    }
-                    filter.push_str(&format!(",adelay={delay_ms}|{delay_ms}[s{i}];"));
+                    dub_media::append_timed_speech_filter(&mut filter, input_idx, i, delay_ms,
+                        window_ms, timing_fit_enabled, applied_factor);
                 }
 
                 // Speech bus
@@ -18979,22 +19264,7 @@ if __name__ == "__main__":
                     inputs.len()
                 ));
 
-                // Ducking + mix
-                if ducking_strength > 0.001 {
-                    let threshold = (0.15 - ducking_strength * 0.10).clamp(0.02, 0.25);
-                    let ratio = (1.0 + ducking_strength * 9.0).clamp(1.0, 20.0);
-                    filter.push_str(&format!(
-                        "[bg0][tts0]sidechaincompress=threshold={threshold:.4}:ratio={ratio:.3}:attack=20:release=250[bgd];"
-                    ));
-                    filter.push_str("[bgd][tts0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix0];");
-                } else {
-                    filter.push_str("[bg0][tts0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix0];");
-                }
-
-                // Loudness normalize + limiter
-                filter.push_str(&format!(
-                    "[mix0]loudnorm=I={loudness_target_lufs:.1}:TP=-1.5:LRA=11:linear=true,alimiter=limit=0.98[out]"
-                ));
+                dub_media::append_ducked_mix_filter(&mut filter, ducking_strength, loudness_target_lufs);
 
                 set_progress(paths, job_id, 0.25)?;
                 log_line(
@@ -19168,24 +19438,8 @@ if __name__ == "__main__":
                 for (i, (seg, _audio_path)) in inputs.iter().enumerate() {
                     let delay_ms = seg.start_ms.max(0);
                     let window_ms = (seg.end_ms - seg.start_ms).max(0);
-                    let window_s = (window_ms as f64) / 1000.0;
-                    filter.push_str(&format!(
-                        "[{i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
-                    ));
-                    if let Some(factor) = applied_factors_by_index.get(&seg.index).copied() {
-                        if factor > 1.001 {
-                            filter.push(',');
-                            filter.push_str(&atempo_chain_for_factor(factor));
-                        }
-                        if timing_fit_enabled {
-                            filter.push(',');
-                            filter.push_str(&format!("atrim=end={window_s:.3}"));
-                        }
-                    } else if timing_fit_enabled {
-                        filter.push(',');
-                        filter.push_str(&format!("atrim=end={window_s:.3}"));
-                    }
-                    filter.push_str(&format!(",adelay={delay_ms}|{delay_ms}[s{i}];"));
+                    dub_media::append_timed_speech_filter(&mut filter, i, i, delay_ms,
+                        window_ms, timing_fit_enabled, applied_factors_by_index.get(&seg.index).copied());
                 }
                 for i in 0..inputs.len() {
                     filter.push_str(&format!("[s{i}]"));
@@ -19589,51 +19843,9 @@ if __name__ == "__main__":
             }
 
             let mut ff = cmd::command(paths.ffmpeg_cmd());
-            ff.args(["-nostdin", "-y"]);
-            ff.arg("-i").arg(&media_path);
-            ff.arg("-i").arg(&dub_audio_path);
-            for (srt_path, _, _) in &subtitle_inputs {
-                ff.arg("-i").arg(srt_path);
-            }
-            ff.args(["-map", "0:v:0?"]);
-            // Put dubbed audio first so it's the default track in most players.
-            ff.args(["-map", "1:a:0"]);
-            if keep_original_audio {
-                ff.args(["-map", "0:a:0?"]);
-            }
-            for index in 0..subtitle_inputs.len() {
-                ff.args(["-map", &format!("{}:0", index + 2)]);
-            }
-            ff.args(["-c:v", "copy"]);
-            ff.args(["-c:a", "aac", "-b:a", "192k"]);
-            if !subtitle_inputs.is_empty() {
-                ff.args(["-c:s", "srt"]);
-            }
-            // WP-0289 MT-11: `-shortest` is deliberately NOT used. It ends the output when the
-            // shortest INPUT ends, so a subtitle or dub stream that stops before the last frame
-            // truncates the video (observed: a 7.15 s clip cut to 6.25 s by a 6.32 s subtitle
-            // stream). Trailing video after the final dubbed segment must be preserved.
-
-            // Language + human-readable track names. MKV stores `title` per track, so players
-            // show "English (AI dub - cloned voice)" instead of "Track 1".
-            ff.args(["-metadata:s:a:0", &format!("language={dubbed_lang}")]);
-            ff.args(["-metadata:s:a:0", "title=English (AI dub - cloned voice)"]);
-            ff.args(["-disposition:a:0", "default"]);
-            if keep_original_audio {
-                ff.args(["-metadata:s:a:1", &format!("language={original_lang}")]);
-                ff.args(["-metadata:s:a:1", "title=Original audio"]);
-                ff.args(["-disposition:a:1", "0"]);
-            }
-            for (index, (_, lang, title)) in subtitle_inputs.iter().enumerate() {
-                ff.args([format!("-metadata:s:s:{index}"), format!("language={lang}")]);
-                ff.args([format!("-metadata:s:s:{index}"), format!("title={title}")]);
-                ff.args([
-                    format!("-disposition:s:{index}"),
-                    if index == 0 { "default" } else { "0" }.to_string(),
-                ]);
-            }
-
-            ff.arg(&muxing_path);
+            dub_media::configure_dub_mkv(&mut ff, &media_path, &dub_audio_path,
+                &subtitle_inputs, keep_original_audio, &dubbed_lang, &original_lang,
+                "English (AI dub - cloned voice)", &muxing_path, false);
 
             let JobCommandOutput::Completed(output) = run_job_command_output(
                 paths,
@@ -19843,34 +20055,7 @@ if __name__ == "__main__":
             // We run a dedicated script file (not `-c`/stdin) so multiprocessing can correctly
             // re-spawn the main module on Windows.
             let sep_script_path = sep_dir.join("spleeter_separate.py");
-            let sep_script = r#"
-import argparse
-
-from spleeter.separator import Separator
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--input", required=True)
-    ap.add_argument("--output", required=True)
-    args = ap.parse_args()
-
-    # multiprocess=False is REQUIRED on Windows. With the default (True),
-    # Spleeter builds a multiprocessing.Pool() sized to os.cpu_count(); under
-    # the Windows "spawn" start method every worker re-imports this module and
-    # therefore re-imports TensorFlow, then the pool deadlocks against the main
-    # process during separation/write. The observed symptom was ~30 idle python
-    # workers + a blocked ffmpeg decode pipe and a job stuck at progress 0.25
-    # for hours. For our short, single-file clips the write pool gives no
-    # benefit, so we run fully in-process.
-    separator = Separator("spleeter:2stems", multiprocess=False)
-    separator.separate_to_file(args.input, args.output)
-    print("spleeter_separate_ok")
-
-
-if __name__ == "__main__":
-    main()
-"#;
+            let sep_script = include_str!("../resources/tooling/voxvulgi_spleeter_separate.py");
             std::fs::write(&sep_script_path, sep_script)?;
 
             let mut cmd = cmd::command(&venv_python);
@@ -20521,246 +20706,24 @@ if __name__ == "__main__":
                 return Ok(());
             }
 
-            fn wav_duration_ms_best_effort(path: &Path) -> Option<i64> {
-                let reader = hound::WavReader::open(path).ok()?;
-                let spec = reader.spec();
-                if spec.sample_rate == 0 {
-                    return None;
-                }
-                let frames = reader.duration() as f64;
-                let seconds = frames / (spec.sample_rate as f64);
-                Some((seconds * 1000.0).round() as i64)
-            }
-
-            let mut tts_backend: Option<String> = None;
-            let mut tts_manifest_file_path: Option<String> = None;
-            let mut tts_duration_by_index: HashMap<u32, i64> = HashMap::new();
-            let mut manifest_segments: Vec<TtsPreviewManifestSegment> = Vec::new();
-
             let preferred_backend_id =
                 resolve_pipeline_tts_backend_preference(paths, &item.id, None);
-            if let Some(candidate) = select_tts_manifest_candidate(
-                paths,
-                &item.id,
-                Some(&p.track_id),
-                variant_label.as_deref(),
+            let candidate = select_tts_manifest_candidate(
+                paths, &item.id, Some(&p.track_id), variant_label.as_deref(),
                 preferred_backend_id.as_deref(),
-            )? {
-                tts_backend = candidate.meta.backend.clone();
-                tts_manifest_file_path =
-                    Some(candidate.manifest_path.to_string_lossy().to_string());
-                manifest_segments = candidate.meta.segments.clone();
-
-                for seg in candidate.meta.segments {
-                    if !seg.audio_exists {
-                        continue;
-                    }
-                    let audio_path = seg
-                        .audio_path
-                        .as_deref()
-                        .map(|v| v.trim())
-                        .filter(|v| !v.is_empty())
-                        .map(PathBuf::from);
-                    let Some(audio_path) = audio_path else {
-                        continue;
-                    };
-                    if !audio_path.exists() {
-                        continue;
-                    }
-
-                    if let Some(ms) = wav_duration_ms_best_effort(&audio_path) {
-                        tts_duration_by_index.insert(seg.index, ms);
-                    } else if let Ok(probe) = ffmpeg::probe(paths, &audio_path) {
-                        if let Some(ms) = probe.duration_ms {
-                            tts_duration_by_index.insert(seg.index, ms);
-                        }
-                    }
-                }
-            }
-
-            let thresholds = QcThresholds {
-                cps_warn: 17.0,
-                cps_fail: 23.0,
-                line_chars_warn: 42,
-                line_chars_fail: 55,
-                overlap_warn_ms: 40,
-            };
-
-            let mut issues: Vec<QcIssueRecord> = Vec::new();
-            let mut prev_end_ms: Option<i64> = None;
-
-            for seg in &doc.segments {
-                let window_ms = (seg.end_ms - seg.start_ms).max(0);
-                let seconds = (window_ms as f64) / 1000.0;
-                let text = seg.text.trim();
-                let char_count = text.chars().filter(|c| !c.is_whitespace()).count();
-
-                if text.is_empty() {
-                    issues.push(QcIssueRecord {
-                        kind: "empty_text".to_string(),
-                        severity: "warn".to_string(),
-                        segment_index: seg.index,
-                        start_ms: seg.start_ms,
-                        end_ms: seg.end_ms,
-                        message: "Segment text is empty.".to_string(),
-                        value: None,
-                        speaker_key: seg.speaker.clone(),
-                        artifact_path: None,
-                    });
-                }
-
-                for line in seg.text.replace('\r', "").split('\n') {
-                    let len = line.chars().count();
-                    if len >= thresholds.line_chars_fail {
-                        issues.push(QcIssueRecord {
-                            kind: "line_length".to_string(),
-                            severity: "fail".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!(
-                                "Line exceeds {} chars (got {}).",
-                                thresholds.line_chars_fail, len
-                            ),
-                            value: Some(len as f64),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    } else if len >= thresholds.line_chars_warn {
-                        issues.push(QcIssueRecord {
-                            kind: "line_length".to_string(),
-                            severity: "warn".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!(
-                                "Line exceeds {} chars (got {}).",
-                                thresholds.line_chars_warn, len
-                            ),
-                            value: Some(len as f64),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    }
-                }
-
-                if seconds > 0.05 && char_count > 0 {
-                    let cps = (char_count as f64) / seconds;
-                    if cps >= thresholds.cps_fail as f64 {
-                        issues.push(QcIssueRecord {
-                            kind: "cps".to_string(),
-                            severity: "fail".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!("High reading speed: {:.1} CPS.", cps),
-                            value: Some(cps),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    } else if cps >= thresholds.cps_warn as f64 {
-                        issues.push(QcIssueRecord {
-                            kind: "cps".to_string(),
-                            severity: "warn".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!("Reading speed: {:.1} CPS.", cps),
-                            value: Some(cps),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    }
-                }
-
-                if let Some(prev_end) = prev_end_ms {
-                    if seg.start_ms < prev_end - thresholds.overlap_warn_ms {
-                        issues.push(QcIssueRecord {
-                            kind: "overlap".to_string(),
-                            severity: "warn".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!(
-                                "Segment overlaps previous by {} ms.",
-                                (prev_end - seg.start_ms).max(0)
-                            ),
-                            value: Some(((prev_end - seg.start_ms).max(0)) as f64),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    }
-                }
-                prev_end_ms = Some(seg.end_ms);
-
-                if let Some(tts_ms) = tts_duration_by_index.get(&seg.index).copied() {
-                    if window_ms > 0 && tts_ms > window_ms + 120 {
-                        issues.push(QcIssueRecord {
-                            kind: "tts_timing".to_string(),
-                            severity: "fail".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!(
-                                "Dub audio longer than window (tts={}ms window={}ms).",
-                                tts_ms, window_ms
-                            ),
-                            value: Some(((tts_ms - window_ms) as f64).max(0.0)),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    } else if window_ms > 0 && tts_ms < (window_ms / 2).saturating_sub(200) {
-                        issues.push(QcIssueRecord {
-                            kind: "tts_timing".to_string(),
-                            severity: "warn".to_string(),
-                            segment_index: seg.index,
-                            start_ms: seg.start_ms,
-                            end_ms: seg.end_ms,
-                            message: format!(
-                                "Dub audio much shorter than window (tts={}ms window={}ms).",
-                                tts_ms, window_ms
-                            ),
-                            value: Some(((window_ms - tts_ms) as f64).max(0.0)),
-                            speaker_key: seg.speaker.clone(),
-                            artifact_path: None,
-                        });
-                    }
-                }
-            }
-
-            set_progress(paths, job_id, 0.65)?;
+            )?;
+            let speaker_settings = speakers::list_item_speaker_settings(paths, &item.id)?;
             let qc_temp_dir = out_dir.join(format!("tmp_{job_id}"));
-            std::fs::create_dir_all(&qc_temp_dir)?;
-            let (voice_report, voice_issues) =
-                collect_voice_qc(paths, &item.id, &manifest_segments, &qc_temp_dir)?;
-            issues.extend(voice_issues);
+            let report = build_localization_qc_report(paths, LocalizationQcInput {
+                item_id: &item.id,
+                track_id: &track.id,
+                document: &doc,
+                variant_label: variant_label.as_deref(),
+                manifest: candidate.as_ref().map(|candidate| (candidate.manifest_path.as_path(), &candidate.meta)),
+                speaker_settings: &speaker_settings,
+                temp_dir: &qc_temp_dir,
+            }, || set_progress(paths, job_id, 0.65))?;
             let _ = std::fs::remove_dir_all(&qc_temp_dir);
-
-            let mut by_kind: std::collections::BTreeMap<String, usize> =
-                std::collections::BTreeMap::new();
-            for issue in &issues {
-                *by_kind.entry(issue.kind.clone()).or_insert(0) += 1;
-            }
-
-            let report = QcReportV1 {
-                schema_version: 1,
-                generated_at_ms: now_ms(),
-                item_id: item.id.clone(),
-                track_id: track.id.clone(),
-                lang: doc.lang.clone(),
-                variant_label: variant_label.clone(),
-                thresholds,
-                tts_backend,
-                tts_manifest_path: tts_manifest_file_path,
-                issues: issues.clone(),
-                voice: voice_report,
-                summary: QcSummary {
-                    total_segments: doc.segments.len(),
-                    issues_total: issues.len(),
-                    issues_by_kind: by_kind,
-                },
-            };
-
             let json = serde_json::to_string_pretty(&report)?;
             std::fs::write(&out_path, format!("{json}\n"))?;
 
@@ -20809,27 +20772,6 @@ if __name__ == "__main__":
 
             if tmp_path.exists() {
                 let _ = std::fs::remove_file(&tmp_path);
-            }
-
-            #[derive(Debug, Clone, Serialize)]
-            struct ExportEntry {
-                zip_path: String,
-                src_path: String,
-                bytes: u64,
-            }
-
-            #[derive(Debug, Clone, Serialize)]
-            struct ExportProvenance {
-                schema_version: u32,
-                generated_at_ms: i64,
-                engine_version: String,
-                item_id: String,
-                item_title: String,
-                source_type: String,
-                source_uri: String,
-                media_path: String,
-                included: Vec<ExportEntry>,
-                jobs: Vec<serde_json::Value>,
             }
 
             let mut files: Vec<(PathBuf, String)> = Vec::new();
@@ -20977,54 +20919,7 @@ if __name__ == "__main__":
             // helper owns and releases that context before ZIP filesystem I/O starts.
             let jobs_json = export_job_provenance_projection(paths, &item.id)?;
 
-            let file = std::fs::File::create(&tmp_path)?;
-            let mut zip = zip::ZipWriter::new(file);
-            let options = zip::write::FileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-
-            let mut included: Vec<ExportEntry> = Vec::new();
-            for (src, zip_path) in &files {
-                if !src.exists() {
-                    continue;
-                }
-                let bytes = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
-                let zip_path = zip_path.replace('\\', "/");
-                zip.start_file(&zip_path, options).map_err(|e| {
-                    EngineError::InstallFailed(format!("zip start file failed ({zip_path}): {e}"))
-                })?;
-                let mut f = std::fs::File::open(src)?;
-                std::io::copy(&mut f, &mut zip)?;
-                included.push(ExportEntry {
-                    zip_path,
-                    src_path: src.to_string_lossy().to_string(),
-                    bytes,
-                });
-            }
-
-            let provenance = ExportProvenance {
-                schema_version: 1,
-                generated_at_ms: now_ms(),
-                engine_version: crate::diagnostics::engine_version().to_string(),
-                item_id: item.id.clone(),
-                item_title: item.title.clone(),
-                source_type: item.source_type.clone(),
-                source_uri: item.source_uri.clone(),
-                media_path: item.media_path.clone(),
-                included: included.clone(),
-                jobs: jobs_json,
-            };
-            let prov_json = serde_json::to_string_pretty(&provenance)?;
-            zip.start_file("provenance/manifest.json", options)
-                .map_err(|e| {
-                    EngineError::InstallFailed(format!(
-                        "zip start file failed (provenance/manifest.json): {e}"
-                    ))
-                })?;
-            zip.write_all(prov_json.as_bytes())?;
-            zip.write_all(b"\n")?;
-
-            zip.finish()
-                .map_err(|e| EngineError::InstallFailed(format!("zip finish failed: {e}")))?;
+            write_localization_export_archive(&item, &files, jobs_json, &tmp_path, &|| false)?;
 
             if out_path.exists() {
                 let _ = std::fs::remove_file(&out_path);
@@ -21416,6 +21311,11 @@ if __name__ == "__main__":
     }
 
     set_succeeded(paths, job_id)?;
+    if type_str==JobType::YoutubeSubscriptionRefreshV1.as_str() {
+        if let Err(error)=refresh_requests::coalesce_success(paths,job_id) {
+            append_engine_diagnostics_trace_row_best_effort(paths,"refresh_coalescence_deferred","warn",serde_json::json!({"job_id":job_id,"error":error.to_string(),"winner_success_preserved":true}));
+        }
+    }
     let success_log = log_line(
         paths,
         job_id,
@@ -21509,17 +21409,28 @@ fn set_succeeded(paths: &AppPaths, job_id: &str) -> Result<()> {
 }
 
 fn set_succeeded_with_shutdown(paths: &AppPaths, job_id: &str, shutdown_requested: impl Fn() -> bool) -> Result<()> {
-    let conn = job_terminal_write_context_with_shutdown(paths, job_id, shutdown_requested)?;
-    conn.execute(
-        "UPDATE job SET status=?1, progress=1.0, finished_at_ms=?2, error=NULL WHERE id=?3 AND status=?4",
+    set_succeeded_with_note(paths, job_id, None, shutdown_requested)
+}
+
+fn set_succeeded_with_note(paths: &AppPaths, job_id: &str, note: Option<&str>, shutdown_requested: impl Fn() -> bool) -> Result<()> {
+    let mut conn = job_terminal_write_context_with_shutdown(paths, job_id, shutdown_requested)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE job SET status=?1, progress=1.0, finished_at_ms=?2, error=?3 WHERE id=?4 AND status=?5",
         params![
             JobStatus::Succeeded.as_str(),
             now_ms(),
+            note,
             job_id,
             JobStatus::Running.as_str()
         ],
     )?;
-    conn.execute("DELETE FROM job_selected_download WHERE job_id=?1", [job_id])?;
+    tx.execute("DELETE FROM job_selected_download WHERE job_id=?1", [job_id])?;
+    if changed == 1 {
+        let reason = note.and_then(|text| text.split_once(']').map(|(_, reason)| reason.trim()));
+        image_recurring::record_terminal_conn(&tx, job_id, reason)?;
+    }
+    tx.commit()?;
     drop(conn);
     let _ = subscriptions::refresh_subscription_activity_rollup_for_job(paths, job_id);
     Ok(())
@@ -21541,7 +21452,63 @@ pub(crate) fn is_app_busy_error(message: &str) -> bool {
 /// probe (`root_rebind::DESTINATION_NOT_RESPONDING`); transient storage unavailability, not a
 /// real job failure.
 pub(crate) fn is_destination_unreachable_error(message: &str) -> bool {
-    message.contains(root_rebind::DESTINATION_NOT_RESPONDING)
+    message.strip_prefix("model/tool install failed: ")
+        .and_then(|reason| reason.strip_prefix(root_rebind::DESTINATION_NOT_RESPONDING))
+        .is_some_and(|reason| reason.starts_with(':'))
+}
+
+fn resolve_download_target_alias(paths: &AppPaths, input: &Path) -> Result<PathBuf> {
+    match root_rebind::resolve_active_alias_path(paths, input, true) {
+        Err(error) if error.to_string().contains("verified root alias target is currently unavailable") => {
+            let aliases = root_rebind::load_root_aliases(paths)?;
+            let mapped = root_rebind::resolve_alias_path(&aliases.aliases, &input.to_string_lossy())?
+                .map(PathBuf::from).unwrap_or_else(|| input.to_path_buf());
+            if matches!(crate::paths::probe_path_bounded(&mapped, Duration::from_secs(3)),
+                crate::paths::BoundedPathKind::Missing | crate::paths::BoundedPathKind::Unreachable) {
+                Err(EngineError::InstallFailed(format!("{}: {}", root_rebind::DESTINATION_NOT_RESPONDING, mapped.display())))
+            } else { Err(error) }
+        }
+        result => result,
+    }
+}
+
+pub(crate) fn destination_wait_pending(error: Option<&str>, now: i64) -> bool {
+    error.and_then(|error| error.strip_prefix("[destination-wait:"))
+        .and_then(|error| error.split_once(']'))
+        .and_then(|(timestamp, _)| timestamp.parse::<i64>().ok())
+        .is_some_and(|timestamp| timestamp > now)
+}
+
+fn clear_terminal_download_cookie(paths: &AppPaths, job_id: &str) {
+    let terminal = db::open_readonly(paths).ok().and_then(|conn| {
+        conn.query_row("SELECT status FROM job WHERE id=?1", [job_id],
+            |row| row.get::<_, String>(0)).ok()
+    }).is_some_and(|status| matches!(status.as_str(), "succeeded" | "failed" | "canceled"));
+    if terminal { remove_job_cookie_secret(paths, job_id); }
+}
+
+/// Keep the original job, parameters and destination; storage downtime has no attempt cap.
+fn requeue_job_for_destination_wait(paths: &AppPaths, job_id: &str, reason: &str) -> Result<()> {
+    loop {
+        // The context is dropped before backoff; retain the worker until the same row is
+        // durably queued, canceled by the operator, or handed to startup recovery at shutdown.
+        let result = (|| -> Result<()> {
+            let conn = job_terminal_write_context_with_shutdown(paths, job_id, job_runner_shutdown_requested)?;
+            conn.execute(
+                "UPDATE job SET status='queued', started_at_ms=NULL, finished_at_ms=NULL, error=?1 \
+                 WHERE id=?2 AND status='running'",
+                params![format!("[destination-wait:{}] {reason}", now_ms().saturating_add(15_000)), job_id],
+            )?;
+            Ok(())
+        })();
+        match result {
+            Err(error) if is_app_busy_error(&error.to_string()) => {
+                if job_runner_shutdown_requested() { return Err(EngineError::JobInterruptedByShutdown); }
+                thread::sleep(Duration::from_millis(250));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// WP-0322 B1: bounded number of silent app-busy requeues before the job is recorded as a real
@@ -21593,17 +21560,21 @@ fn requeue_job_for_app_busy_with_shutdown(paths: &AppPaths, job_id: &str, shutdo
     let next = attempts.saturating_add(1);
     if next > APP_BUSY_MAX_ATTEMPTS {
         let _ = conn.execute(
-            "UPDATE job SET app_busy_attempts=?1 WHERE id=?2",
+            "UPDATE job SET app_busy_attempts=?1 WHERE id=?2 AND status='running'",
             params![next, job_id],
         );
         return Ok(false);
     }
-    conn.execute(
-        "UPDATE job SET status=?1, started_at_ms=NULL, finished_at_ms=NULL, error=NULL, \
-         app_busy_attempts=?2 WHERE id=?3",
+    let changed = conn.execute(
+        "UPDATE job SET status=?1, started_at_ms=NULL, finished_at_ms=NULL, \
+         error=CASE WHEN error LIKE '[media-retry:%' THEN error ELSE NULL END, \
+         app_busy_attempts=?2 WHERE id=?3 AND status='running'",
         params![JobStatus::Queued.as_str(), next, job_id],
     )?;
     drop(conn);
+    if changed == 0 {
+        return Ok(false);
+    }
     append_engine_diagnostics_trace_row_best_effort(
         paths,
         "job_app_busy_requeued",
@@ -21618,22 +21589,140 @@ fn requeue_job_for_app_busy_with_shutdown(paths: &AppPaths, job_id: &str, shutdo
     Ok(true)
 }
 
+const MEDIA_RETRY_DELAYS_MS: [i64; 2] = [30_000, 120_000];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MediaRetryDisposition {
+    Requeued,
+    Exhausted,
+    Ineligible,
+    Stale,
+}
+
+fn requeue_verified_media_failure(
+    paths: &AppPaths,
+    job_id: &str,
+    attempt_no: u32,
+    reason: &str,
+) -> Result<MediaRetryDisposition> {
+    let mut conn = job_terminal_write_context(paths, job_id)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let outcome = requeue_verified_media_failure_conn(&tx, job_id, attempt_no, reason, now_ms())?;
+    tx.commit()?;
+    drop(conn);
+    if outcome == MediaRetryDisposition::Requeued {
+        append_engine_diagnostics_trace_row_best_effort(
+            paths,
+            "media_auto_retry_scheduled",
+            "info",
+            serde_json::json!({"job_id": job_id, "failed_attempt_no": attempt_no}),
+        );
+        let _ = subscriptions::refresh_subscription_activity_rollup_for_job(paths, job_id);
+    }
+    Ok(outcome)
+}
+
+fn requeue_verified_media_failure_conn(
+    tx: &rusqlite::Transaction<'_>,
+    job_id: &str,
+    attempt_no: u32,
+    reason: &str,
+    now: i64,
+) -> Result<MediaRetryDisposition> {
+    let original: Option<(String, usize)> = tx
+        .query_row(
+            "SELECT params_json,media_retry_count FROM job WHERE id=?1 AND attempt_no=?2
+             AND status='running' AND type='download_direct_url'",
+            params![job_id, attempt_no],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((original_params, count)) = original else {
+        return Ok(MediaRetryDisposition::Stale);
+    };
+    let params: DownloadDirectUrlParams = serde_json::from_str(&original_params)?;
+    let original_url = params.canonical_source_url.as_deref().unwrap_or(&params.url);
+    let Some(source) = library::canonical_media_source(original_url) else {
+        return Ok(MediaRetryDisposition::Ineligible);
+    };
+    if crate::playlist_exclusions::is_blocked_conn(tx, &source.service, &source.media_id, None)?
+        || canonical_identity_state_conn(tx, &source.service, &source.media_id)?
+            .is_some_and(|identity| {
+                matches!(identity.file_status.as_deref(), Some("operator_deleted" | "delete_pending" | "available"))
+                    || identity.active_job_id.as_deref().is_some_and(|id| id != job_id)
+            })
+    {
+        return Ok(MediaRetryDisposition::Ineligible);
+    }
+    let Some(delay) = MEDIA_RETRY_DELAYS_MS.get(count) else {
+        return Ok(MediaRetryDisposition::Exhausted);
+    };
+    let Some(next_attempt) = attempt_no.checked_add(1) else {
+        return Ok(MediaRetryDisposition::Ineligible);
+    };
+    let next_count = count + 1;
+    let not_before = now.saturating_add(*delay);
+    let marker = format!("[media-retry:{not_before}:{next_count}:{}] {reason}", MEDIA_RETRY_DELAYS_MS.len());
+    tx.execute(
+        "INSERT INTO job_attempt(job_id,attempt_no,legacy_job_id,batch_id,track,status,error,
+                                created_at_ms,started_at_ms,finished_at_ms,logs_path)
+         SELECT id,attempt_no,NULL,batch_id,track,'failed',?3,created_at_ms,started_at_ms,?4,logs_path
+         FROM job WHERE id=?1 AND attempt_no=?2 AND status='running'",
+        params![job_id, attempt_no, reason, now],
+    )?;
+    tx.execute(
+        "DELETE FROM job_attempt WHERE job_id=?1 AND attempt_no NOT IN (
+             SELECT attempt_no FROM job_attempt WHERE job_id=?1 ORDER BY attempt_no DESC LIMIT ?2
+         )",
+        params![job_id, db::JOB_ATTEMPT_HISTORY_LIMIT as i64],
+    )?;
+    let changed = tx.execute(
+        "UPDATE job SET status='queued', progress=0, started_at_ms=NULL, finished_at_ms=NULL,
+         error=?3, attempt_no=?4, media_retry_count=?5, media_retry_not_before_ms=?6,
+         retry_of_job_id=NULL, retry_replacement_job_id=NULL
+         WHERE id=?1 AND attempt_no=?2 AND status='running'",
+        params![job_id, attempt_no, marker, next_attempt, next_count, not_before],
+    )?;
+    if changed != 1 {
+        return Err(EngineError::InstallFailed("automatic retry lost the running attempt".into()));
+    }
+    tx.execute(
+        "DELETE FROM job_selected_download WHERE job_id=?1 AND attempt_no=?2",
+        params![job_id, attempt_no],
+    )?;
+    Ok(MediaRetryDisposition::Requeued)
+}
+
 fn set_failed(paths: &AppPaths, job_id: &str, error: &str) -> Result<()> {
-    let conn = job_terminal_write_context(paths, job_id)?;
-    let changed = conn.execute(
-        "UPDATE job SET status=?1, finished_at_ms=?2, error=?3 WHERE id=?4 AND status=?5",
+    set_failed_for_attempt(paths, job_id, None, error)
+}
+
+fn set_failed_for_attempt(
+    paths: &AppPaths,
+    job_id: &str,
+    attempt_no: Option<u32>,
+    error: &str,
+) -> Result<()> {
+    let mut conn = job_terminal_write_context(paths, job_id)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE job SET status=?1, finished_at_ms=?2, error=?3 WHERE id=?4 AND status=?5
+         AND (?6 IS NULL OR attempt_no=?6)",
         params![
             JobStatus::Failed.as_str(),
             now_ms(),
             error,
             job_id,
-            JobStatus::Running.as_str()
+            JobStatus::Running.as_str(),
+            attempt_no,
         ],
     )?;
     let mut failed_url_to_release: Option<Option<String>> = None;
     if changed > 0 {
-        conn.execute("DELETE FROM job_selected_download WHERE job_id=?1", [job_id])?;
-        let context: Option<(String, String)> = conn
+        tx.execute("DELETE FROM job_selected_download WHERE job_id=?1", [job_id])?;
+        image_recurring::record_terminal_conn(&tx, job_id, Some(error))?;
+        subscription_publication::cancel_unpublished_children(&tx,job_id)?;
+        let context: Option<(String, String)> = tx
             .query_row(
                 "SELECT type, params_json FROM job WHERE id=?1",
                 [job_id],
@@ -21646,6 +21735,7 @@ fn set_failed(paths: &AppPaths, job_id: &str, error: &str) -> Result<()> {
             }
         }
     }
+    tx.commit()?;
     drop(conn);
     if let Some(failed_url) = failed_url_to_release {
         let _ = library::release_download_source_claim(
@@ -21657,6 +21747,16 @@ fn set_failed(paths: &AppPaths, job_id: &str, error: &str) -> Result<()> {
     }
     let _ = subscriptions::refresh_subscription_activity_rollup_for_job(paths, job_id);
     Ok(())
+}
+
+fn handle_subscription_refresh_error(
+    paths: &AppPaths,
+    job_id: &str,
+    error: EngineError,
+    bookkeeping: impl FnOnce(EngineError) -> Result<()>,
+) -> Result<()> {
+    if preserve_shutdown_interrupted_download(paths, job_id, &error) { return Ok(()); }
+    bookkeeping(error)
 }
 
 fn preserve_shutdown_interrupted_download(paths: &AppPaths, job_id: &str, error: &EngineError) -> bool {
@@ -21692,7 +21792,7 @@ fn direct_download_cancellation_error(shutdown_requested: bool) -> EngineError {
     }
 }
 
-fn direct_download_fallback_error(url: &str, direct_error: EngineError, fallback_error: EngineError) -> EngineError {
+pub(crate) fn direct_download_fallback_error(url: &str, direct_error: EngineError, fallback_error: EngineError) -> EngineError {
     if matches!(fallback_error, EngineError::JobInterruptedByShutdown) {
         return fallback_error;
     }
@@ -21723,13 +21823,16 @@ fn get_max_concurrency_conn(conn: &rusqlite::Connection) -> Result<usize> {
         |row| row.get(0),
     );
     match value {
-        Ok(v) => match v.trim().parse::<usize>() {
-            Ok(parsed) => Ok(parsed.clamp(1, MAX_MAX_CONCURRENT_JOBS)),
-            Err(_) => Ok(DEFAULT_MAX_CONCURRENT_JOBS),
-        },
+        Ok(v) => Ok(configured_global_job_limit(Some(&v))),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(DEFAULT_MAX_CONCURRENT_JOBS),
         Err(err) => Err(EngineError::Database(err)),
     }
+}
+
+pub(crate) fn configured_global_job_limit(value: Option<&str>) -> usize {
+    value.and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|limit| limit.clamp(1, MAX_MAX_CONCURRENT_JOBS))
+        .unwrap_or(DEFAULT_MAX_CONCURRENT_JOBS)
 }
 
 fn track_limit_conn(conn: &rusqlite::Connection, track: JobTrack) -> usize {
@@ -21738,14 +21841,13 @@ fn track_limit_conn(conn: &rusqlite::Connection, track: JobTrack) -> usize {
         [track.meta_key()],
         |row| row.get(0),
     );
-    match value {
-        Ok(v) => v
-            .trim()
-            .parse::<usize>()
-            .map(|parsed| parsed.clamp(1, MAX_MAX_CONCURRENT_JOBS))
-            .unwrap_or_else(|_| track.default_limit()),
-        _ => track.default_limit(),
-    }
+    configured_job_track_limit(track, value.ok().as_deref())
+}
+
+pub(crate) fn configured_job_track_limit(track: JobTrack, value: Option<&str>) -> usize {
+    value.and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|value| value.clamp(1, MAX_MAX_CONCURRENT_JOBS))
+        .unwrap_or_else(|| track.default_limit())
 }
 
 fn get_track_limit(paths: &AppPaths, track: JobTrack) -> Result<usize> {
@@ -21768,7 +21870,7 @@ pub fn get_job_track_runtime_settings(paths: &AppPaths) -> Result<JobTrackRuntim
     })
 }
 
-fn add_job_track_status_total(totals: &mut JobTrackStatusTotals, status: &str, count: u64) {
+pub(crate) fn add_job_track_status_total(totals: &mut JobTrackStatusTotals, status: &str, count: u64) {
     totals.total = totals.total.saturating_add(count);
     match status {
         "queued" => totals.queued = totals.queued.saturating_add(count),
@@ -22513,7 +22615,7 @@ fn recurring_dispatch_interval_secs(paths: &AppPaths, salt: &str) -> u64 {
 
 /// WP-0321 S4: spaces the next YouTube start by a random value in `base..=base+jitter` of the
 /// lane that just started (replaces the old aggregate-mode start interval).
-fn youtube_lane_start_interval_secs(paths: &AppPaths, track: JobTrack, salt: &str) -> u64 {
+pub(crate) fn youtube_lane_start_interval_secs(paths: &AppPaths, track: JobTrack, salt: &str) -> u64 {
     let lane = config::load_provider_transfer_settings(paths)
         .ok()
         .and_then(|settings| settings.policy_for_track(track.as_str()).cloned());
@@ -22602,20 +22704,7 @@ fn effective_youtube_scheduler_policy(
         return Ok(None);
     }
 
-    let auth_cookie = resolve_youtube_auth_cookie_for_job(paths, job_id, params.auth_cookie)?;
-    let browser_source = effective_youtube_browser_source(
-        paths,
-        auth_cookie.is_some(),
-        params.use_browser_cookies,
-        params.browser_cookie_source.as_deref(),
-    )?;
-    let auth_fingerprint = youtube_auth_material_key(
-        paths,
-        auth_cookie.as_deref(),
-        browser_source.is_some() && auth_cookie.is_none(),
-        browser_source.as_deref(),
-    )?
-    .unwrap_or_else(|| youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string());
+    let auth_fingerprint = youtube_scheduler_auth_fingerprint(paths, job_id, &params)?;
     let runtime_epoch = youtube_protection::runtime_epoch_for_paths(paths);
     let execution_track =
         JobTrack::for_direct_download(&url, params.subscription_id.as_deref());
@@ -22653,6 +22742,39 @@ fn effective_youtube_scheduler_policy(
         auth_fingerprint,
         runtime_epoch,
     }))
+}
+
+fn youtube_scheduler_auth_fingerprint(
+    paths: &AppPaths,
+    job_id: &str,
+    params: &DownloadDirectUrlParams,
+) -> Result<String> {
+    let cookie = resolve_youtube_auth_cookie_for_job(paths, job_id, params.auth_cookie.clone())?;
+    let browser = effective_youtube_browser_source(
+        paths,
+        cookie.is_some(),
+        params.use_browser_cookies,
+        params.browser_cookie_source.as_deref(),
+    )?;
+    Ok(youtube_auth_material_key(
+        paths,
+        cookie.as_deref(),
+        browser.is_some() && cookie.is_none(),
+        browser.as_deref(),
+    )?
+    .unwrap_or_else(|| youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string()))
+}
+
+pub(crate) fn youtube_selected_auth_fingerprint(
+    paths: &AppPaths,
+    job_id: &str,
+    params_json: &str,
+) -> Result<Option<String>> {
+    let params: DownloadDirectUrlParams = serde_json::from_str(params_json)?;
+    let url = normalize_direct_url(&params.url)?;
+    is_youtube_url(&url)
+        .then(|| youtube_scheduler_auth_fingerprint(paths, job_id, &params))
+        .transpose()
 }
 
 fn effective_youtube_enumeration_scheduler_policy(
@@ -22875,7 +22997,7 @@ fn is_queue_paused_conn(conn: &rusqlite::Connection) -> Result<bool> {
     }
 }
 
-fn cleanup_output_targets_for_ui(
+pub(crate) fn cleanup_output_targets_for_ui(
     targets: &[CleanupOutputDirTargetInternal],
 ) -> Vec<JobCleanupOutputTarget> {
     targets
@@ -22891,7 +23013,7 @@ fn cleanup_output_targets_for_ui(
         .collect()
 }
 
-fn remove_job_log_files_detailed(
+pub(crate) fn remove_job_log_files_detailed(
     base_path: &Path,
     failures: &mut Vec<JobCleanupFailure>,
     failed_job_ids: &mut HashSet<String>,
@@ -22921,7 +23043,7 @@ fn remove_job_log_files_detailed(
     removed
 }
 
-fn clear_dir_entries(dir: &Path) -> Result<usize> {
+pub(crate) fn clear_dir_entries(dir: &Path) -> Result<usize> {
     if !dir.exists() {
         return Ok(0);
     }
@@ -22945,7 +23067,7 @@ fn clear_dir_entries(dir: &Path) -> Result<usize> {
     Ok(removed)
 }
 
-fn clear_dir_entries_detailed(
+pub(crate) fn clear_dir_entries_detailed(
     dir: &Path,
     scope: &str,
     failures: &mut Vec<JobCleanupFailure>,
@@ -23016,7 +23138,7 @@ fn remove_output_dir_targets(
     removed
 }
 
-fn remove_path_recursively(
+pub(crate) fn remove_path_recursively(
     path: &Path,
     scope: &str,
     failures: &mut Vec<JobCleanupFailure>,
@@ -23049,7 +23171,7 @@ fn remove_path_recursively(
     Ok(())
 }
 
-fn count_job_log_files(base_path: &Path) -> usize {
+pub(crate) fn count_job_log_files(base_path: &Path) -> usize {
     let mut count = 0_usize;
     if base_path.exists() {
         count += 1;
@@ -23062,7 +23184,7 @@ fn count_job_log_files(base_path: &Path) -> usize {
     count
 }
 
-fn count_dir_entries(dir: &Path) -> Result<usize> {
+pub(crate) fn count_dir_entries(dir: &Path) -> Result<usize> {
     if !dir.exists() {
         return Ok(0);
     }
@@ -23076,7 +23198,7 @@ fn count_dir_entries(dir: &Path) -> Result<usize> {
     Ok(count)
 }
 
-fn collect_output_dir_targets(
+pub(crate) fn collect_output_dir_targets(
     download_root: &Path,
     job_id: &str,
     job_type: &str,
@@ -23182,7 +23304,7 @@ fn delete_terminal_jobs_by_ids(paths: &AppPaths, job_ids: &[String]) -> Result<u
     Ok(removed)
 }
 
-fn log_line(
+pub(crate) fn log_line(
     paths: &AppPaths,
     job_id: &str,
     level: &str,
@@ -23500,6 +23622,14 @@ fn normalize_direct_urls(inputs: Vec<String>) -> Result<Vec<String>> {
 }
 
 pub(crate) fn normalize_auth_cookie(value: Option<String>) -> Result<Option<String>> {
+    normalize_auth_cookie_input(value, true)
+}
+
+pub(crate) fn normalize_auth_cookie_inline(value: Option<String>) -> Result<Option<String>> {
+    normalize_auth_cookie_input(value, false)
+}
+
+fn normalize_auth_cookie_input(value: Option<String>, allow_file: bool) -> Result<Option<String>> {
     let raw = value.unwrap_or_default();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -23519,7 +23649,7 @@ pub(crate) fn normalize_auth_cookie(value: Option<String>) -> Result<Option<Stri
     }
 
     let path = Path::new(trimmed);
-    if path.exists() && path.is_file() {
+    if allow_file && path.is_file() {
         let contents = std::fs::read_to_string(path)?;
         let normalized = normalize_auth_cookie(Some(contents))?;
         let normalized = normalized
@@ -23529,7 +23659,8 @@ pub(crate) fn normalize_auth_cookie(value: Option<String>) -> Result<Option<Stri
 
     if looks_like_cookie_file_path(trimmed) {
         return Err(EngineError::InstallFailed(
-            "cookie file path does not exist".to_string(),
+            if allow_file { "cookie file path does not exist" }
+            else { "session contents must be pasted or loaded from the isolated profile" }.to_string(),
         ));
     }
 
@@ -23543,6 +23674,48 @@ pub(crate) fn normalize_auth_cookie(value: Option<String>) -> Result<Option<Stri
 }
 
 pub fn normalize_youtube_auth_cookie_for_storage(value: Option<String>) -> Result<Option<String>> {
+    normalize_youtube_auth_cookie_input(value, true)
+}
+
+pub fn normalize_copied_youtube_auth_cookie(paths: &AppPaths, value: Option<String>) -> Result<Option<String>> {
+    let Some(input) = value else { return Ok(None); };
+    let trimmed = input.trim();
+    if !looks_like_cookie_file_path(trimmed) {
+        return normalize_youtube_auth_cookie_input(Some(input), false);
+    }
+    let file = crate::surreal_desktop_localization::localization_profile_file(paths, trimmed)
+        .map_err(|_| EngineError::InstallFailed("Choose a session file inside the isolated profile".into()))?;
+    let contents = read_exact_saved_cookie_file(&file)?
+        .ok_or_else(|| EngineError::InstallFailed("Choose a regular unlinked session file under 1 MiB".into()))?;
+    normalize_youtube_auth_cookie_input(Some(contents), false)?
+        .map(Some).ok_or_else(|| EngineError::InstallFailed("Cookie file was empty".into()))
+}
+
+#[cfg(test)]
+#[test]
+fn copied_youtube_session_reads_only_a_bounded_unlinked_file_from_its_profile() {
+    let isolated = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let profile = isolated.path().canonicalize().unwrap();
+    let paths = AppPaths::new(profile.clone());
+    let session = profile.join("session.txt");
+    let external = outside.path().join("session.txt");
+    std::fs::write(&session, "SID=isolated_fixture").unwrap();
+    std::fs::write(&external, "SID=external_fixture").unwrap();
+    let input = |path: &Path| Some(path.to_string_lossy().into_owned());
+    let copied = normalize_copied_youtube_auth_cookie(&paths, input(&session)).unwrap().unwrap();
+    assert!(copied.contains("isolated_fixture"));
+    assert!(normalize_copied_youtube_auth_cookie(&paths, input(&external)).is_err());
+    let linked = profile.join("linked.txt");
+    std::fs::hard_link(&external, &linked).unwrap();
+    assert!(normalize_copied_youtube_auth_cookie(&paths, input(&linked)).is_err());
+    std::fs::write(&session, external.to_string_lossy().as_bytes()).unwrap();
+    assert!(normalize_copied_youtube_auth_cookie(&paths, input(&session)).is_err());
+    std::fs::File::create(&session).unwrap().set_len(SAVED_COOKIE_FILE_LIMIT + 1).unwrap();
+    assert!(normalize_copied_youtube_auth_cookie(&paths, input(&session)).is_err());
+}
+
+fn normalize_youtube_auth_cookie_input(value: Option<String>, allow_file: bool) -> Result<Option<String>> {
     let raw = value.unwrap_or_default();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -23550,7 +23723,7 @@ pub fn normalize_youtube_auth_cookie_for_storage(value: Option<String>) -> Resul
     }
 
     let path = Path::new(trimmed);
-    if path.exists() && path.is_file() {
+    if allow_file && path.is_file() {
         let contents = std::fs::read_to_string(path)?;
         let normalized = normalize_youtube_auth_cookie_for_storage(Some(contents))?;
         let normalized = normalized
@@ -23941,7 +24114,7 @@ fn normalize_output_subdir(value: Option<String>) -> Option<String> {
     }
 }
 
-fn normalize_output_dir(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_output_dir(value: Option<String>) -> Option<String> {
     let raw = value.unwrap_or_default();
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -24439,7 +24612,7 @@ fn strip_range_query_params(raw_url: &str) -> String {
     parsed.to_string()
 }
 
-fn normalize_direct_url(value: &str) -> Result<String> {
+pub(crate) fn normalize_direct_url(value: &str) -> Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(EngineError::InstallFailed("empty URL provided".to_string()));
@@ -24528,7 +24701,7 @@ fn is_youtube_url(url: &str) -> bool {
         || host.ends_with(".youtube.com")
 }
 
-fn is_instagram_url(url: &str) -> bool {
+pub(crate) fn is_instagram_url(url: &str) -> bool {
     let host = match host_from_url(url) {
         Some(v) => v,
         None => return false,
@@ -24554,7 +24727,7 @@ fn is_instagram_media_asset_url(url: &str) -> bool {
     parsed.path().to_ascii_lowercase().contains("instagram")
 }
 
-fn instagram_username_from_url(url: &str) -> Option<String> {
+pub(crate) fn instagram_username_from_url(url: &str) -> Option<String> {
     if !is_instagram_url(url) {
         return None;
     }
@@ -24721,7 +24894,7 @@ pub fn normalize_browser_cookie_source(value: Option<&str>) -> Result<Option<Str
     }
 }
 
-fn browser_cookie_source_for_request(
+pub(crate) fn browser_cookie_source_for_request(
     use_browser_cookies: bool,
     source: Option<&str>,
 ) -> Result<Option<String>> {
@@ -24749,11 +24922,67 @@ fn yt_dlp_youtube_player_clients(
     }
 }
 
+// A flat browse request does not fetch player formats, GVS streams or subtitles.
+// Unknown URL shapes retain the original provider gate.
+fn is_youtube_flat_metadata_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else { return false; };
+    if !matches!(url.scheme(), "http" | "https")
+        || !matches!(url.host_str(), Some("youtube.com" | "www.youtube.com" | "m.youtube.com"))
+        || !url.username().is_empty() || url.password().is_some()
+        || url.port().is_some() || url.fragment().is_some()
+        || url.path().contains('%') || url.path().contains("//")
+    { return false; }
+    let path = url.path().trim_end_matches('/');
+    if path == "/playlist" {
+        let query: Vec<_> = url.query_pairs().collect();
+        return query.len() == 1 && query[0].0 == "list" && !query[0].1.trim().is_empty();
+    }
+    if url.query().is_some() { return false; }
+    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    let root_len = if parts.first().is_some_and(|value| value.starts_with('@') && value.len() > 1) {
+        1
+    } else if parts.len() >= 2 && matches!(parts[0], "channel" | "c" | "user") && !parts[1].is_empty() {
+        2
+    } else { return false; };
+    parts.len() == root_len || (parts.len() == root_len + 1
+        && matches!(parts[root_len], "videos" | "shorts" | "streams"))
+}
+
+fn subscription_refresh_requires_po_provider(paths: &AppPaths, params_json: &str) -> Result<bool> {
+    let params: YoutubeSubscriptionRefreshV1Params = serde_json::from_str(params_json)?;
+    let sub = subscriptions::get_youtube_subscription_by_id(paths, &params.subscription_id)?
+        .ok_or_else(|| EngineError::InstallFailed(format!("subscription not found: {}", params.subscription_id)))?;
+    Ok(!is_youtube_flat_metadata_url(&sub.source_url))
+}
+
+fn append_flat_playlist_runtime_args(
+    args: &mut Vec<String>,
+    url: &str,
+    append_player_runtime: impl FnOnce(&mut Vec<String>) -> Result<bool>,
+) -> Result<bool> {
+    if is_youtube_flat_metadata_url(url) {
+        args.push("--no-plugin-dirs".to_string());
+        Ok(false)
+    } else {
+        append_player_runtime(args)
+    }
+}
+
 fn append_yt_dlp_runtime_args(
     paths: &AppPaths,
     args: &mut Vec<String>,
     url: &str,
     auth_cookie_present: bool,
+) -> Result<bool> {
+    append_yt_dlp_runtime_args_with(paths, args, url, auth_cookie_present, None)
+}
+
+fn append_yt_dlp_runtime_args_with(
+    paths: &AppPaths,
+    args: &mut Vec<String>,
+    url: &str,
+    auth_cookie_present: bool,
+    trial_youtube: Option<&crate::surreal_trial::SurrealTrial>,
 ) -> Result<bool> {
     if is_tiktok_url(url) {
         let settings = config::load_provider_transfer_settings(paths)?;
@@ -24776,7 +25005,10 @@ fn append_yt_dlp_runtime_args(
     if !is_youtube_url(url) {
         return Ok(false);
     }
-    let provider = tools::ensure_youtube_po_provider(paths)?;
+    let provider = match trial_youtube {
+        Some(store) => tools::ensure_trial_youtube_po_provider(paths, store)?,
+        None => tools::ensure_youtube_po_provider(paths)?,
+    };
     let provider_port = provider.port.ok_or_else(|| {
         EngineError::InstallFailed(
             "localhost PO provider did not report its bound port".to_string(),
@@ -24977,7 +25209,7 @@ fn build_youtube_auth_preflight_args(url: &str, cookie_file: &str) -> Vec<String
     ]
 }
 
-fn build_youtube_browser_auth_preflight_args(url: &str, browser_source: &str) -> Vec<String> {
+pub(crate) fn build_youtube_browser_auth_preflight_args(url: &str, browser_source: &str) -> Vec<String> {
     vec![
         "--socket-timeout".to_string(),
         "30".to_string(),
@@ -25067,6 +25299,9 @@ fn augment_yt_dlp_error(
     auth_cookie_present: bool,
     js_runtime_available: bool,
 ) -> EngineError {
+    if matches!(err, EngineError::RetryableVerifiedMedia(_)) {
+        return err;
+    }
     let base = err.to_string();
     if let Some(hint) = yt_dlp_failure_hint(
         url,
@@ -25082,7 +25317,7 @@ fn augment_yt_dlp_error(
 }
 
 #[derive(Debug)]
-enum CommandRunError {
+pub(crate) enum CommandRunError {
     Spawn(std::io::Error),
     Wait(std::io::Error),
     Canceled,
@@ -25178,6 +25413,7 @@ fn read_command_pipe_with_progress<R: Read>(
             continue;
         };
         let text = String::from_utf8_lossy(&line);
+        playlist_index::observe_index_line(&paths, id, &line);
         crate::job_activity::provider_line(&paths, id, &text);
         if text.starts_with("VV_MEDIA_PRE:") {
             // Publish authoritative metadata before transfer, including failed/partial attempts.
@@ -25218,7 +25454,7 @@ fn run_command_output_with_control(
     job_id: Option<&str>,
     timeout_secs: u64,
 ) -> std::result::Result<std::process::Output, CommandRunError> {
-    run_command_output_with_control_inner(paths, cmd, job_id, timeout_secs, false)
+    run_command_output_with_control_inner(paths, cmd, job_id, timeout_secs, false, None)
 }
 
 fn is_tiktok_url(url: &str) -> bool {
@@ -25235,21 +25471,40 @@ fn run_yt_dlp_output_with_control(
     job_id: Option<&str>,
     timeout_secs: u64,
 ) -> std::result::Result<std::process::Output, CommandRunError> {
-    run_command_output_with_control_inner(paths, cmd, job_id, timeout_secs, true)
+    run_command_output_with_control_inner(paths, cmd, job_id, timeout_secs, true, None)
 }
 
-fn run_command_output_with_control_inner(
+fn run_trial_provider_command(
+    paths: &AppPaths,
+    cmd: &mut std::process::Command,
+    timeout_secs: u64,
+    canceled: &dyn Fn() -> bool,
+) -> std::result::Result<std::process::Output, CommandRunError> {
+    let cache = paths.cache_dir();
+    let temp = cache.join("provider_tmp");
+    std::fs::create_dir_all(&temp).map_err(CommandRunError::Spawn)?;
+    cmd.env("DENO_DIR", cache.join("deno"))
+        .env("TMPDIR", &temp)
+        .env("TEMP", &temp)
+        .env("TMP", &temp);
+    run_command_output_with_control_inner(paths, cmd, None, timeout_secs, true, Some(canceled))
+}
+
+pub(crate) fn run_command_output_with_control_inner(
     paths: &AppPaths,
     cmd: &mut std::process::Command,
     job_id: Option<&str>,
     timeout_secs: u64,
     bind_yt_dlp_lifecycle: bool,
+    trial_canceled: Option<&dyn Fn() -> bool>,
 ) -> std::result::Result<std::process::Output, CommandRunError> {
     use std::io::ErrorKind;
     use std::process::Stdio;
     use std::time::Instant;
 
-    if bind_yt_dlp_lifecycle && job_runner_shutdown_requested() {
+    if (bind_yt_dlp_lifecycle && job_runner_shutdown_requested())
+        || trial_canceled.is_some_and(|canceled| canceled())
+    {
         return Err(CommandRunError::Canceled);
     }
     cmd.stdout(Stdio::piped());
@@ -25269,31 +25524,43 @@ fn run_command_output_with_control_inner(
         CommandRunError::Wait(std::io::Error::new(ErrorKind::Other, "stderr pipe missing"))
     })?;
 
+    let diagnostic = job_shutdown_diagnostics::Child::enter(paths, job_id, child.id());
+    let stdout_diagnostic = diagnostic.clone();
+    let stderr_diagnostic = diagnostic.clone();
     let stdout_paths = paths.clone();
     let stderr_paths = paths.clone();
     let stdout_job_id = job_id.map(str::to_string);
     let stderr_job_id = stdout_job_id.clone();
-    let stdout_handle =
-        thread::spawn(move || read_command_pipe_with_progress(stdout, stdout_paths, stdout_job_id));
-    let stderr_handle =
-        thread::spawn(move || read_command_pipe_with_progress(stderr, stderr_paths, stderr_job_id));
+    let stdout_handle = thread::Builder::new().name("vv-job-stdout".into()).spawn(move || {
+        stdout_diagnostic.reader_started(true);
+        let output = read_command_pipe_with_progress(stdout, stdout_paths, stdout_job_id);
+        stdout_diagnostic.reader_done(true, output.len());
+        output
+    }).expect("spawn owned stdout reader");
+    let stderr_handle = thread::Builder::new().name("vv-job-stderr".into()).spawn(move || {
+        stderr_diagnostic.reader_started(false);
+        let output = read_command_pipe_with_progress(stderr, stderr_paths, stderr_job_id);
+        stderr_diagnostic.reader_done(false, output.len());
+        output
+    }).expect("spawn owned stderr reader");
 
     let started = Instant::now();
     let mut abort_reason: Option<CommandRunError> = None;
 
     loop {
-        if abort_reason.is_none() {
-            if let Some(id) = job_id {
-                if is_canceled(paths, id).unwrap_or(false) {
-                    kill_child_process_tree(&mut child);
-                    abort_reason = Some(CommandRunError::Canceled);
-                }
-            }
+        if abort_reason.is_none() && trial_canceled.map_or_else(
+            || job_id.is_some_and(|id| is_canceled(paths, id).unwrap_or(false)),
+            |canceled| canceled(),
+        ) {
+            diagnostic.phase("terminate_or_reap");
+            kill_child_process_tree(&mut child);
+            abort_reason = Some(CommandRunError::Canceled);
         }
         if abort_reason.is_none()
             && timeout_secs > 0
             && started.elapsed() >= Duration::from_secs(timeout_secs)
         {
+            diagnostic.phase("terminate_or_reap");
             kill_child_process_tree(&mut child);
             abort_reason = Some(CommandRunError::TimedOut(timeout_secs));
         }
@@ -25301,8 +25568,11 @@ fn run_command_output_with_control_inner(
         match child.try_wait() {
             Ok(Some(status)) => {
                 let shutdown_at_exit = job_runner_shutdown_requested();
+                diagnostic.phase("stdout_join");
                 let stdout = stdout_handle.join().unwrap_or_default();
+                diagnostic.phase("stderr_join");
                 let stderr = stderr_handle.join().unwrap_or_default();
+                diagnostic.phase("pipes_drained");
                 if let Some(reason) = abort_reason {
                     return Err(reason);
                 }
@@ -25323,9 +25593,13 @@ fn run_command_output_with_control_inner(
                 thread::sleep(Duration::from_millis(EXTERNAL_CMD_POLL_INTERVAL_MS));
             }
             Err(err) => {
+                diagnostic.phase("terminate_or_reap");
                 kill_child_process_tree(&mut child);
+                diagnostic.phase("stdout_join");
                 let _ = stdout_handle.join();
+                diagnostic.phase("stderr_join");
                 let _ = stderr_handle.join();
+                diagnostic.phase("pipes_drained");
                 return Err(CommandRunError::Wait(err));
             }
         }
@@ -25347,6 +25621,7 @@ fn yt_dlp_cancellation_error(shutdown_requested: bool) -> EngineError {
 fn verify_protected_youtube_runtime(
     paths: &AppPaths,
     provider_required: bool,
+    trial_youtube: Option<&crate::surreal_trial::SurrealTrial>,
 ) -> Result<crate::download_engines::ResolvedDownloadEngine> {
     let engine = crate::download_engines::resolve_selected_engine(paths).map_err(|error| {
         EngineError::InstallFailed(format!(
@@ -25354,14 +25629,18 @@ fn verify_protected_youtube_runtime(
         ))
     })?;
     if provider_required {
-        let provider = crate::tools::youtube_po_provider_execution_status(paths);
-        if !provider.installed {
-            return Err(EngineError::InstallFailed(
-                provider.readiness_error.unwrap_or_else(|| {
-                    "the exact pinned YouTube PO provider failed integrity validation; protected work is held"
-                        .to_string()
-                }),
-            ));
+        if let Some(store) = trial_youtube {
+            tools::verify_trial_youtube_po_provider(paths, store)?;
+        } else {
+            let provider = crate::tools::youtube_po_provider_execution_status(paths);
+            if !provider.installed {
+                return Err(EngineError::InstallFailed(
+                    provider.readiness_error.unwrap_or_else(|| {
+                        "the exact pinned YouTube PO provider failed integrity validation; protected work is held"
+                            .to_string()
+                    }),
+                ));
+            }
         }
     }
     Ok(engine)
@@ -25836,12 +26115,54 @@ fn record_youtube_launch_command_receipt(
     );
 }
 
-fn run_yt_dlp(
+pub(crate) fn run_yt_dlp(
     paths: &AppPaths,
     args: &[String],
     job_id: Option<&str>,
     timeout_secs: u64,
     expected_path_root: Option<&Path>,
+) -> Result<std::process::Output> {
+    run_yt_dlp_output_mode(paths,args,job_id,timeout_secs,expected_path_root,false,None,None)
+}
+
+pub(crate) fn run_trial_yt_dlp(
+    paths: &AppPaths,
+    args: &[String],
+    job_id: Option<&str>,
+    timeout_secs: u64,
+    expected_path_root: Option<&Path>,
+    canceled: &dyn Fn() -> bool,
+) -> Result<std::process::Output> {
+    run_yt_dlp_output_mode(paths, args, job_id, timeout_secs, expected_path_root, false, Some(canceled), None)
+}
+
+fn run_yt_dlp_metadata_batch(paths: &AppPaths, args: &[String], job_id: Option<&str>, timeout_secs: u64) -> Result<std::process::Output> {
+    run_yt_dlp_metadata_batch_with(paths, args, job_id, timeout_secs, None, None)
+}
+
+fn run_yt_dlp_metadata_batch_with(
+    paths: &AppPaths,
+    args: &[String],
+    job_id: Option<&str>,
+    timeout_secs: u64,
+    trial_canceled: Option<&dyn Fn() -> bool>,
+    trial_youtube: Option<&crate::surreal_trial::SurrealTrial>,
+) -> Result<std::process::Output> {
+    if !args.iter().any(|arg| arg=="--skip-download") || args.iter().any(|arg| arg=="--no-simulate") {
+        return Err(EngineError::InstallFailed("metadata batch must prohibit media transfer".into()));
+    }
+    run_yt_dlp_output_mode(paths,args,job_id,timeout_secs,None,true,trial_canceled,trial_youtube)
+}
+
+fn run_yt_dlp_output_mode(
+    paths: &AppPaths,
+    args: &[String],
+    job_id: Option<&str>,
+    timeout_secs: u64,
+    expected_path_root: Option<&Path>,
+    retain_metadata_failure_output: bool,
+    trial_canceled: Option<&dyn Fn() -> bool>,
+    trial_youtube: Option<&crate::surreal_trial::SurrealTrial>,
 ) -> Result<std::process::Output> {
     reject_forbidden_ytdlp_output_flags(args)?;
     // This check is deliberately before runtime bootstrap, receipts, or process creation.
@@ -25850,8 +26171,17 @@ fn run_yt_dlp(
     // yt-dlp otherwise reads portable, user, and system configuration files before launch.
     // Those files can define another -o/-P or an alias that expands to one, bypassing validation
     // of the engine-owned argv. The managed execution boundary is intentionally config-isolated.
-    let mut launch_args = Vec::with_capacity(args.len() + 1);
+    let mut launch_args = Vec::with_capacity(args.len() + 2);
     launch_args.push("--ignore-config".to_string());
+    if trial_canceled.is_some() {
+        launch_args.push("--no-cache-dir".to_string());
+    }
+    let authenticated_trial_tiktok = trial_canceled.is_some()
+        && args.iter().any(|arg| arg == "--cookies")
+        && args.iter().any(|arg| is_tiktok_url(arg));
+    if authenticated_trial_tiktok {
+        launch_args.push("--no-plugin-dirs".to_string());
+    }
     launch_args.extend(args.iter().cloned());
     let mut failures: Vec<String> = Vec::new();
     let mut candidates: Vec<(crate::download_engines::ResolvedDownloadEngine, Vec<String>)> =
@@ -25860,12 +26190,19 @@ fn run_yt_dlp(
         || args.iter().any(|arg| arg.contains("youtubepot-bgutilhttp"));
     let provider_required = args.iter().any(|arg| arg.contains("youtubepot-bgutilhttp"));
     let selected_result = if protected_youtube {
-        verify_protected_youtube_runtime(paths, provider_required)
+        verify_protected_youtube_runtime(paths, provider_required, trial_youtube)
     } else {
         crate::download_engines::resolve_selected_engine(paths)
     };
     match selected_result {
         Ok(engine) => {
+            if authenticated_trial_tiktok
+                && engine.kind == crate::download_engines::DownloadEngineKind::CustomExecutable
+            {
+                return Err(EngineError::InstallFailed(
+                    "TikTok trial session requires packaged or managed yt-dlp".into(),
+                ));
+            }
             candidates.push((engine, Vec::new()));
         }
         Err(err) => {
@@ -25903,7 +26240,11 @@ fn run_yt_dlp(
             None,
         );
         let launch_started = std::time::Instant::now();
-        match run_yt_dlp_output_with_control(paths, &mut cmd, job_id, timeout_secs) {
+        let output = match trial_canceled {
+            Some(canceled) => run_trial_provider_command(paths, &mut cmd, timeout_secs, canceled),
+            None => run_yt_dlp_output_with_control(paths, &mut cmd, job_id, timeout_secs),
+        };
+        match output {
             Ok(output) => {
                 if output.status.success() {
                     emit_downloader_causal_event(
@@ -25928,16 +26269,30 @@ fn run_yt_dlp(
                     Some(launch_started.elapsed().as_millis().min(i64::MAX as u128) as i64),
                 );
 
+                if retain_metadata_failure_output {
+                    return Ok(output);
+                }
+
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 let failure = format!(
                     "{program_label} failed (code={:?}): {}",
                     output.status.code(),
                     if stderr.is_empty() {
-                        "unknown error".to_string()
+                        "unknown error"
                     } else {
-                        stderr
+                        stderr.as_str()
                     }
                 );
+                if expected_path_root.is_some() && job_id.is_some() && program_label != "custom_download_engine" {
+                    let mut urls = args.iter().filter(|arg| {
+                        arg.starts_with("https://") || arg.starts_with("http://")
+                    });
+                    if let (Some(url), None) = (urls.next(), urls.next()) {
+                        if crate::media_retry_evidence::ytdlp_failure_verified(url, &output.stdout, &stderr) {
+                            return Err(EngineError::RetryableVerifiedMedia(failure));
+                        }
+                    }
+                }
                 if yt_dlp_failure_should_stop(&failure) {
                     return Err(EngineError::InstallFailed(failure));
                 }
@@ -26093,6 +26448,10 @@ fn expand_yt_dlp_entries(
 struct FlatPlaylistExpansion {
     entries: Vec<(String, Option<String>)>,
     items: Vec<FlatPlaylistItem>,
+    source_title: Option<String>,
+    source_complete: bool,
+    unreadable_entries: usize,
+    coverage_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -26142,21 +26501,22 @@ fn expand_yt_dlp_entries_structured_with_sleep(
     job_id: Option<&str>,
     source_subscription_id: Option<&str>,
 ) -> Result<FlatPlaylistExpansion> {
-    let limit = limit.max(1);
-    let mut args = vec![
-        "--socket-timeout".to_string(),
-        "30".to_string(),
-        "--encoding".to_string(),
-        "utf-8".to_string(),
-        "--flat-playlist".to_string(),
-        "--skip-download".to_string(),
-        "--ignore-errors".to_string(),
-        "--no-warnings".to_string(),
-        "--print-json".to_string(),
-        "--playlist-end".to_string(),
-        limit.to_string(),
-        url.to_string(),
-    ];
+    expand_yt_dlp_entries_scoped_with_sleep(paths, url, Some(limit.max(1)), auth_cookie,
+        use_browser_cookies, browser_cookie_source, sleep_requests_override, job_id, source_subscription_id)
+}
+
+fn expand_yt_dlp_entries_scoped_with_sleep(
+    paths: &AppPaths,
+    url: &str,
+    limit: Option<usize>,
+    auth_cookie: Option<&str>,
+    use_browser_cookies: bool,
+    browser_cookie_source: Option<&str>,
+    sleep_requests_override: Option<u32>,
+    job_id: Option<&str>,
+    source_subscription_id: Option<&str>,
+) -> Result<FlatPlaylistExpansion> {
+    let mut args = playlist_index::flat_metadata_args(url, limit);
 
     // WP-0257 (#3), WP-0321 S4: pace API page requests during enumeration to reduce anti-bot
     // exposure. This is the dominant anti-bot surface (a channel/playlist enumeration issues many
@@ -26193,7 +26553,9 @@ fn expand_yt_dlp_entries_structured_with_sleep(
         using_browser_cookies = true;
     }
     let js_runtime_available =
-        match append_yt_dlp_runtime_args(paths, &mut args, url, auth_cookie_present) {
+        match append_flat_playlist_runtime_args(&mut args, url, |args| {
+            append_yt_dlp_runtime_args(paths, args, url, auth_cookie_present)
+        }) {
             Ok(value) => value,
             Err(error) => {
                 if let Some(path) = cookie_file_path.as_ref() {
@@ -26223,6 +26585,9 @@ fn expand_yt_dlp_entries_structured_with_sleep(
             js_runtime_available,
         )
     })?;
+    let coverage_error = if source_subscription_id.is_some() && is_youtube_url(url) {
+        playlist_index::check_source_index_output(&output.stdout,&output.stderr)?
+    } else { None };
     let entries =
         parse_ytdlp_flat_json_entries(paths, &output.stdout, job_id, source_subscription_id)?;
 
@@ -26232,7 +26597,136 @@ fn expand_yt_dlp_entries_structured_with_sleep(
     }
     let items = parse_flat_playlist_items(&output.stdout);
 
-    Ok(FlatPlaylistExpansion { entries, items })
+    let unreadable_entries = playlist_index::unreadable_index_entries(&output.stdout);
+    let source_title = playlist_index::observed_source_title(url, &output.stdout);
+    let source_complete = limit.is_none() && unreadable_entries == 0
+        && !String::from_utf8_lossy(&output.stderr).lines().any(|line| line.trim_start().starts_with("ERROR:"));
+    Ok(FlatPlaylistExpansion { entries, items, source_title, source_complete, unreadable_entries, coverage_error })
+}
+
+pub(crate) fn trial_youtube_refresh(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+    url: &str,
+    desktop_cookie: Option<Option<&str>>,
+    canceled: &dyn Fn() -> bool,
+    progress: &dyn Fn(playlist_index::TrialIndexProgress),
+) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
+    if !is_youtube_flat_metadata_url(url) {
+        return Err(EngineError::InstallFailed("Invalid YouTube channel or playlist URL".into()));
+    }
+    let standalone_cookie = desktop_cookie.is_none().then(|| resolve_global_youtube_auth_cookie(paths)).flatten();
+    let cookie = desktop_cookie.unwrap_or(standalone_cookie.as_deref());
+    trial_youtube_refresh_with_settings(paths, store, url, None, cookie, canceled, progress)
+}
+
+pub(crate) fn trial_legacy_youtube_refresh(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+    plan: &crate::surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
+    cookie: Option<&str>,
+    canceled: &dyn Fn() -> bool,
+    progress: &dyn Fn(playlist_index::TrialIndexProgress),
+) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
+    if subscriptions::copied_youtube_refresh_url(&plan.url).as_deref() != Some(plan.url.as_str()) {
+        return Err(EngineError::InstallFailed("The copied YouTube refresh source is invalid".into()));
+    }
+    if plan.requires_session && cookie.is_none() {
+        return Err(EngineError::InstallFailed("This copied refresh requires an isolated YouTube session".into()));
+    }
+    trial_youtube_refresh_with_settings(paths, store, &plan.url, plan.max_items, cookie, canceled, progress)
+}
+
+fn trial_youtube_refresh_with_settings(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+    url: &str,
+    max_items: Option<usize>,
+    cookie: Option<&str>,
+    canceled: &dyn Fn() -> bool,
+    progress: &dyn Fn(playlist_index::TrialIndexProgress),
+) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
+    let settings = config::load_provider_transfer_settings(paths)?;
+    let sleep_requests = settings.policy_for_track("youtube_recurring")
+        .map(|policy| policy.sleep_requests_secs).unwrap_or(2);
+    let mut args = playlist_index::flat_metadata_args(url, max_items);
+    if sleep_requests > 0 {
+        args.extend(["--sleep-requests".into(), sleep_requests.to_string()]);
+    }
+    append_flat_playlist_runtime_args(&mut args, url, |args| {
+        append_yt_dlp_runtime_args_with(paths, args, url, cookie.is_some(), Some(store))
+    })?;
+    let cookie_file = cookie.map(|cookie| write_auth_cookie_as_netscape_temp_file(paths, url, cookie))
+        .transpose()?;
+    if let Some(path) = &cookie_file {
+        args.extend(["--cookies".into(), path.to_string_lossy().into_owned()]);
+    }
+    let result = (|| {
+        let output = run_trial_yt_dlp(paths, &args, None, YT_DLP_EXPAND_TIMEOUT_SECS, None, canceled)?;
+        if let Some(error) = playlist_index::check_source_index_output(&output.stdout, &output.stderr)? {
+            return Err(EngineError::InstallFailed(format!("YouTube source index is incomplete: {error}")));
+        }
+        playlist_index::resolve_trial_youtube_dates(
+            paths, store, parse_flat_playlist_items(&output.stdout), cookie_file.as_deref(), sleep_requests, canceled,
+            playlist_index::observed_source_title(url, &output.stdout), progress,
+        )
+    })();
+    if let Some(path) = cookie_file {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+
+pub(crate) fn copied_youtube_refresh_preset(
+    paths: &AppPaths,
+    plan: &crate::surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
+) -> Result<config::DownloadPreset> {
+    let preset = resolve_download_preset(paths, plan.preset_id.as_deref())?;
+    if plan.preset_id.as_ref().is_some_and(|id| *id != preset.id) {
+        return Err(EngineError::InstallFailed("The saved YouTube refresh preset is unavailable on the copy".into()));
+    }
+    Ok(preset)
+}
+
+pub(crate) fn copied_youtube_refresh_child_params(
+    plan: &crate::surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
+    preset: &config::DownloadPreset,
+    url: &str,
+    ordinal: u64,
+    cohort_ms: i64,
+) -> Result<String> {
+    let browser = &plan.source_snapshot["use_browser_cookies"];
+    Ok(serde_json::to_string(&DownloadDirectUrlParams {
+        url: url.to_owned(),
+        canonical_source_url: Some(url.to_owned()),
+        provider_url_resolved_at_ms: None,
+        provider: DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP.to_owned(),
+        auth_cookie: None,
+        output_subdir: None,
+        output_dir: plan.output_dir.clone(),
+        use_browser_cookies: browser.as_bool() == Some(true)
+            || browser.as_i64().is_some_and(|value| value != 0),
+        browser_cookie_source: plan.source_snapshot["browser_cookie_source"].as_str().map(str::to_owned),
+        subscription_id: Some(plan.source_id.clone()),
+        subscription_order: Some(ordinal),
+        subscription_batch_created_at_ms: Some(cohort_ms),
+        source_display_name: Some(plan.title.clone()),
+        source_page_url: plan.source_snapshot["source_url"].as_str().map(str::to_owned),
+        preset_id: Some(preset.id.clone()),
+        output_path_template: Some(preset.path_template.clone()),
+        filename_template: Some(preset.filename_template.clone()),
+        format_preference: preset.format_preference.clone(),
+        quality_preference: preset.quality_preference.clone(),
+        yt_dlp_retries: preset.yt_dlp_retries,
+        yt_dlp_fragment_retries: preset.yt_dlp_fragment_retries,
+        yt_dlp_concurrent_fragments: preset.yt_dlp_concurrent_fragments,
+        yt_dlp_limit_rate: preset.yt_dlp_limit_rate.clone(),
+        yt_dlp_throttled_rate: preset.yt_dlp_throttled_rate.clone(),
+        yt_dlp_file_access_retries: preset.yt_dlp_file_access_retries,
+        yt_dlp_sleep_interval: preset.yt_dlp_sleep_interval,
+        yt_dlp_sleep_requests: preset.yt_dlp_sleep_requests,
+        subtitle_mode: preset.subtitle_mode.clone(),
+    })?)
 }
 
 fn parse_flat_playlist_items(stdout: &[u8]) -> Vec<FlatPlaylistItem> {
@@ -26453,7 +26947,7 @@ fn parse_ytdlp_flat_json_entries(
             "yt-dlp returned {malformed_count} malformed UTF-8 JSON metadata item(s) and no valid entries"
         )));
     }
-    provider_metadata::upsert_provider_metadata_batch(paths, metadata_observations)?;
+    provider_metadata::upsert_provider_metadata_enumeration(paths, metadata_observations)?;
     Ok(entries)
 }
 
@@ -26553,33 +27047,59 @@ fn ingest_ytdlp_download_metadata(
 // WP-0256: stamp the enumerated video title onto each freshly-queued child download job so
 // Jobs shows the real title immediately (not only after a successful download). Best-effort:
 // only fills an empty target_title, matched by the job's download URL.
+const JOB_TARGET_TITLE_CHUNK_SIZE: usize = 32;
+
+fn prepare_job_target_titles<'a>(
+    jobs: impl Iterator<Item = (&'a str, &'a str)>,
+    title_by_url: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String)> {
+    jobs.filter_map(|(id, raw)| {
+        let params = serde_json::from_str::<DownloadDirectUrlParams>(raw).ok()?;
+        let title = title_by_url.get(params.canonical_source_url.as_deref().unwrap_or(&params.url))?;
+        Some((id.to_owned(), title.clone()))
+    }).collect()
+}
+
+fn stamp_job_target_title_chunk(
+    conn: &mut rusqlite::Connection,
+    titles: &[(String, String)],
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    {
+        let mut statement = tx.prepare(
+            "UPDATE job SET target_title=?1 WHERE id=?2 AND (target_title IS NULL OR TRIM(target_title)='')",
+        )?;
+        for (id, title) in titles {
+            if statement.execute(params![title, id]).is_err() && tx.is_autocommit() {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+        }
+    }
+    tx.commit()
+}
+
+fn stamp_job_target_title_chunks(
+    titles: &[(String, String)],
+    mut apply: impl FnMut(&[(String, String)]) -> bool,
+) {
+    for chunk in titles.chunks(JOB_TARGET_TITLE_CHUNK_SIZE) {
+        if !apply(chunk) { break; }
+    }
+}
+
 fn stamp_job_target_titles_by_url(
     paths: &AppPaths,
     jobs: &[JobRow],
     title_by_url: &std::collections::HashMap<String, String>,
 ) {
-    if title_by_url.is_empty() {
-        return;
-    }
-    let Ok(conn) = db::write_context(paths) else {
-        return;
-    };
-    for job in jobs {
-        let Ok(params) = serde_json::from_str::<DownloadDirectUrlParams>(&job.params_json) else {
-            continue;
-        };
-        if let Some(title) = title_by_url.get(
-            params
-                .canonical_source_url
-                .as_deref()
-                .unwrap_or(&params.url),
-        ) {
-            let _ = conn.execute(
-                "UPDATE job SET target_title=?1 WHERE id=?2 AND (target_title IS NULL OR TRIM(target_title)='')",
-                params![title, job.id],
-            );
-        }
-    }
+    if title_by_url.is_empty() { return; }
+    let titles = prepare_job_target_titles(
+        jobs.iter().map(|job| (job.id.as_str(), job.params_json.as_str())), title_by_url,
+    );
+    stamp_job_target_title_chunks(&titles, |chunk| {
+        let Ok(mut conn) = db::write_context(paths) else { return false; };
+        stamp_job_target_title_chunk(&mut conn, chunk).is_ok()
+    });
 }
 
 fn expand_instagram_profile_media_targets(
@@ -26849,6 +27369,7 @@ fn download_instagram_json(
 fn download_url_to_library(
     paths: &AppPaths,
     url: &str,
+    exact_http_target: bool,
     job_id: &str,
     provider: &str,
     auth_cookie: Option<&str>,
@@ -26878,8 +27399,7 @@ fn download_url_to_library(
             job_id,
             provider,
             auth_cookie,
-            output_dir,
-            output_subdir,
+            YtDlpDestination::Sqlite { output_dir, output_subdir },
             use_browser_cookies,
             browser_cookie_source,
             output_path_template,
@@ -26902,6 +27422,7 @@ fn download_url_to_library(
     match download_direct_http_url_to_library(
         paths,
         url,
+        exact_http_target,
         job_id,
         auth_cookie,
         output_dir,
@@ -26923,7 +27444,7 @@ fn download_url_to_library(
     ) {
         Ok(path) => Ok(path),
         Err(direct_err) => {
-            if matches!(direct_err, EngineError::JobInterruptedByShutdown) {
+            if matches!(direct_err, EngineError::JobInterruptedByShutdown | EngineError::RetryableVerifiedMedia(_)) {
                 return Err(direct_err);
             }
             if is_canceled(paths, job_id).unwrap_or(false) {
@@ -26936,8 +27457,7 @@ fn download_url_to_library(
                     job_id,
                     provider,
                     auth_cookie,
-                    output_dir,
-                    output_subdir,
+                    YtDlpDestination::Sqlite { output_dir, output_subdir },
                     use_browser_cookies,
                     browser_cookie_source,
                     output_path_template,
@@ -26956,6 +27476,7 @@ fn download_url_to_library(
                     subtitle_mode,
                 ) {
                 Ok(path) => Ok(path),
+                Err(yt_err @ EngineError::RetryableVerifiedMedia(_)) if exact_http_target => Err(yt_err),
                 Err(yt_err) => Err(direct_download_fallback_error(url, direct_err, yt_err)),
             }
         }
@@ -26971,63 +27492,33 @@ fn resolve_downloads_dir_with_override(
     output_dir: Option<&str>,
     output_subdir: Option<&str>,
 ) -> Result<PathBuf> {
-    let resolved = if let Some(raw_output_dir) = output_dir {
-        let trimmed = raw_output_dir.trim();
-        if trimmed.is_empty() {
-            return Err(EngineError::InstallFailed(
-                "output folder path is empty".to_string(),
-            ));
-        }
-        let mut custom_dir = PathBuf::from(trimmed);
-        if !custom_dir.is_absolute() {
-            custom_dir = std::env::current_dir()?.join(custom_dir);
-        }
-        root_rebind::resolve_active_alias_path(paths, &custom_dir, true)?
-    } else {
-        // WP-0253 Item 2d: if the configured download root (e.g. a NAS share) is
-        // unreachable, fall back to a stable local folder so downloads don't fail when the
-        // connection drops. The bounded reachability probe avoids hanging on the SMB
-        // timeout. Fallback items live locally (one library, origin-stamped); moving them
-        // back to the NAS is an operator-confirmed action, never silent (data preservation).
-        let (base_dir, used_fallback) = paths.effective_download_dir_with_fallback()?;
-        let base_dir = root_rebind::resolve_active_alias_path(paths, &base_dir, true)?;
-        if !used_fallback {
-            if !base_dir.exists() {
-                return Err(EngineError::InstallFailed(format!(
-                    "download folder not found: {}. Choose an existing folder or create a new one from Library.",
-                    base_dir.to_string_lossy()
-                )));
-            }
-            if !base_dir.is_dir() {
-                return Err(EngineError::InstallFailed(format!(
-                    "download path is not a folder: {}",
-                    base_dir.to_string_lossy()
-                )));
-            }
-        }
-        ensure_default_download_subdirs(&base_dir)?;
-        if let Some(subdir) = output_subdir {
-            let subdir = subdir.trim();
-            if subdir.is_empty() {
-                base_dir
-            } else {
-                base_dir.join(subdir)
-            }
-        } else {
-            base_dir
-        }
-    };
+    download_destination::resolve(paths, None, output_dir, output_subdir)
+}
 
-    if !resolved.exists() {
-        std::fs::create_dir_all(&resolved)?;
+fn resolve_downloads_dir_for_job(
+    paths: &AppPaths,
+    job_id: &str,
+    output_dir: Option<&str>,
+    output_subdir: Option<&str>,
+) -> Result<PathBuf> {
+    download_destination::resolve(paths, Some(job_id), output_dir, output_subdir)
+}
+
+fn ensure_download_destination(dir: &Path) -> Result<()> {
+    match crate::paths::probe_path_bounded(dir, Duration::from_secs(3)) {
+        crate::paths::BoundedPathKind::Directory => return Ok(()),
+        crate::paths::BoundedPathKind::File => return Err(EngineError::InstallFailed(format!(
+            "download output path is not a folder: {}", dir.display()
+        ))),
+        crate::paths::BoundedPathKind::Unreachable => return Err(EngineError::InstallFailed(format!(
+            "{}: {}", root_rebind::DESTINATION_NOT_RESPONDING, dir.display()
+        ))),
+        crate::paths::BoundedPathKind::Missing => {}
     }
-    if !resolved.is_dir() {
-        return Err(EngineError::InstallFailed(format!(
-            "download output path is not a folder: {}",
-            resolved.to_string_lossy()
-        )));
-    }
-    Ok(resolved)
+    crate::paths::ensure_directory_bounded(dir, Duration::from_secs(3)).map_err(|error| {
+        EngineError::InstallFailed(format!("{}: {} ({error})",
+            root_rebind::DESTINATION_NOT_RESPONDING, dir.display()))
+    })
 }
 
 fn ensure_default_download_subdirs(base_dir: &Path) -> Result<()> {
@@ -27312,6 +27803,7 @@ fn recover_managed_publication(
     paths: &AppPaths,
     provider: &str,
     url: &str,
+    trial: Option<(Option<&Path>, &dyn Fn() -> bool)>,
 ) -> Result<Option<PathBuf>> {
     let Some(receipt) = load_managed_publication_receipt(paths, provider, url)? else {
         return Ok(None);
@@ -27326,6 +27818,36 @@ fn recover_managed_publication(
         )));
     }
     let stored = PathBuf::from(&receipt.path);
+    if let Some((None, canceled)) = trial {
+        // Installed SurrealDB worker: the receipt may predate the migration and name any saved
+        // library folder, so resolve it exactly as the SQLite path does. Existing bytes are
+        // only validated here, never deleted.
+        let resolved = root_rebind::resolve_active_alias_path(paths, &stored, false)?;
+        if !resolved.is_file() {
+            return Ok(None);
+        }
+        validate_managed_mkv_output_with_cancel(paths, &resolved, &receipt.expectations, canceled, false)?;
+        return Ok(Some(resolved));
+    }
+    if let Some((Some(root), canceled)) = trial {
+        if !stored.starts_with(root) {
+            return Err(EngineError::InstallFailed(
+                "Trial publication receipt points outside its isolated output directory".into(),
+            ));
+        }
+        let resolved = match stored.canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if !resolved.starts_with(root) {
+            return Err(EngineError::InstallFailed(
+                "Trial publication receipt points outside its isolated output directory".into(),
+            ));
+        }
+        validate_managed_mkv_output_with_cancel(paths, &resolved, &receipt.expectations, canceled, false)?;
+        return Ok(Some(resolved));
+    }
     let resolved = root_rebind::resolve_active_alias_path(paths, &stored, false)?;
     if !resolved.is_file() {
         // The durable receipt is recovery evidence, not a tombstone. If the operator later
@@ -27358,7 +27880,7 @@ fn mark_managed_publication_imported(
     write_managed_publication_receipt(paths, &receipt)
 }
 
-fn resolve_download_preset(
+pub(crate) fn resolve_download_preset(
     paths: &AppPaths,
     requested_preset_id: Option<&str>,
 ) -> Result<config::DownloadPreset> {
@@ -27393,31 +27915,10 @@ fn default_direct_job_output_dir(
         DEFAULT_VIDEO_OUTPUT_SUBDIR
     };
     let base_dir = if category == DEFAULT_VIDEO_OUTPUT_SUBDIR {
-        root_rebind::resolve_active_alias_path(
-            paths,
-            &video_libraries::selected_video_library_root(paths)?,
-            true,
-        )?
+        video_libraries::selected_video_library_root(paths)?
     } else {
         paths.effective_download_dir()?
     };
-    if !base_dir.exists() {
-        return Err(EngineError::InstallFailed(format!(
-            "download folder not found: {}. Choose an existing folder or create a new one from Library.",
-            base_dir.to_string_lossy()
-        )));
-    }
-    if !base_dir.is_dir() {
-        return Err(EngineError::InstallFailed(format!(
-            "download path is not a folder: {}",
-            base_dir.to_string_lossy()
-        )));
-    }
-    if category == DEFAULT_VIDEO_OUTPUT_SUBDIR {
-        std::fs::create_dir_all(&base_dir)?;
-    } else {
-        ensure_default_download_subdirs(&base_dir)?;
-    }
     let out = if category == DEFAULT_VIDEO_OUTPUT_SUBDIR {
         base_dir.join(default_job_folder_name(job_id))
     } else {
@@ -27431,6 +27932,7 @@ fn default_direct_job_output_dir(
 fn download_direct_http_url_to_library(
     paths: &AppPaths,
     url: &str,
+    exact_http_target: bool,
     job_id: &str,
     auth_cookie: Option<&str>,
     output_dir: Option<&str>,
@@ -27453,17 +27955,20 @@ fn download_direct_http_url_to_library(
     let mut last_err = match download_direct_media_asset(
         paths,
         url,
+        exact_http_target,
         job_id,
         auth_cookie,
         output_dir,
         output_subdir,
     ) {
         Ok(path) => return Ok(path),
-        Err(err @ EngineError::JobInterruptedByShutdown) => return Err(err),
+        Err(err @ (EngineError::JobInterruptedByShutdown | EngineError::RetryableVerifiedMedia(_))) => return Err(err),
         Err(err) => Some(err.to_string()),
     };
 
-    let media_candidates = discover_embedded_media_urls(paths, job_id, url, auth_cookie)?;
+    let media_candidates = discover_embedded_media_urls(
+        paths, job_id, url, auth_cookie, &DirectMediaControl::Job, |_| true,
+    )?;
     if media_candidates.is_empty() {
         return Err(EngineError::InstallFailed(format!(
             "no downloadable media URLs found in page {} ({})",
@@ -27480,6 +27985,7 @@ fn download_direct_http_url_to_library(
         match download_direct_media_asset(
             paths,
             &candidate,
+            false,
             job_id,
             auth_cookie,
             output_dir,
@@ -27497,8 +28003,7 @@ fn download_direct_http_url_to_library(
                 job_id,
                 DOWNLOAD_PROVIDER_DIRECT_HTTP,
                 auth_cookie,
-                output_dir,
-                output_subdir,
+                YtDlpDestination::Sqlite { output_dir, output_subdir },
                 use_browser_cookies_for_url(&candidate, false),
                 None,
                 output_path_template,
@@ -27531,11 +28036,18 @@ fn download_direct_http_url_to_library(
 }
 
 fn build_http_agent(timeout_secs: u64) -> ureq::Agent {
+    build_media_http_agent(timeout_secs, false)
+}
+
+fn build_media_http_agent(timeout_secs: u64, exact_only: bool) -> ureq::Agent {
     let mut config = ureq::Agent::config_builder();
     config = config
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(timeout_secs.max(1))))
         .user_agent(DEFAULT_HTTP_USER_AGENT);
+    if exact_only {
+        config = config.proxy(None).max_redirects(0);
+    }
     config.build().into()
 }
 
@@ -27554,25 +28066,218 @@ fn call_get_with_cookie(
     request.call()
 }
 
+fn verify_partial_http_media(
+    paths: &AppPaths,
+    temp_path: &Path,
+    content_type: &str,
+    prefix: &[u8],
+    should_cancel: impl Fn() -> bool,
+) -> bool {
+    if is_non_media_response(content_type, prefix) || looks_like_stream_manifest(content_type, prefix) {
+        return false;
+    }
+    let demuxer = detected_image_extension(content_type, prefix)
+        .and_then(image_demuxer)
+        .or_else(|| (!content_type.starts_with("image/"))
+            .then(|| crate::media_retry_evidence::partial_video_demuxer(prefix))
+            .flatten());
+    let Some(demuxer) = demuxer else { return false; };
+    let mut probe = cmd::command(paths.ffprobe_cmd());
+    probe.args([
+        "-v", "error", "-protocol_whitelist", "file", "-f", demuxer,
+        "-probesize", "65536", "-analyzeduration", "2000000",
+        "-show_entries", "stream=codec_type,codec_name,width,height:stream_disposition=attached_pic",
+        "-of", "json",
+    ]).arg(temp_path);
+    cmd::run_owned_output(&mut probe, Duration::from_secs(5), should_cancel)
+        .is_ok_and(|output| output.status.success() && crate::media_retry_evidence::probed_video(&output.stdout))
+}
+
+fn image_demuxer(extension: &str) -> Option<&'static str> {
+    match extension {
+        "jpg" => Some("jpeg_pipe"),
+        "png" => Some("png_pipe"),
+        "gif" => Some("gif"),
+        "webp" => Some("webp_pipe"),
+        "avif" => Some("mov"),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TrialAssetKind {
+    Video,
+    Image,
+}
+
+enum DirectMediaControl<'a> {
+    Job,
+    Trial(&'a dyn Fn() -> bool, TrialAssetKind),
+}
+
+impl DirectMediaControl<'_> {
+    fn trial(&self) -> bool {
+        matches!(self, Self::Trial(..))
+    }
+
+    fn accepts_media_kind(&self, is_image: bool) -> bool {
+        match self {
+            Self::Job => true,
+            Self::Trial(_, kind) => is_image == matches!(kind, TrialAssetKind::Image),
+        }
+    }
+
+    fn canceled(&self, paths: &AppPaths, job_id: &str) -> Result<bool> {
+        match self {
+            Self::Job => is_canceled(paths, job_id),
+            Self::Trial(cancel, _) => Ok(cancel()),
+        }
+    }
+
+    fn interrupted(&self) -> bool {
+        match self {
+            Self::Job => job_runner_shutdown_requested(),
+            Self::Trial(cancel, _) => cancel(),
+        }
+    }
+
+    fn probe_canceled(&self) -> bool {
+        match self {
+            Self::Job => external_command_cancel_requested(),
+            Self::Trial(cancel, _) => cancel(),
+        }
+    }
+}
+
 fn download_direct_media_asset(
     paths: &AppPaths,
     url: &str,
+    exact_http_target: bool,
     job_id: &str,
     auth_cookie: Option<&str>,
     output_dir: Option<&str>,
     output_subdir: Option<&str>,
 ) -> Result<PathBuf> {
-    if is_canceled(paths, job_id)? {
-        return Err(direct_download_cancellation_error(JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)));
+    transfer_direct_media_asset(
+        paths,
+        url,
+        exact_http_target,
+        job_id,
+        auth_cookie,
+        || resolve_downloads_dir_for_job(paths, job_id, output_dir, output_subdir),
+        DirectMediaControl::Job,
+    )
+}
+
+pub(crate) fn transfer_trial_video(
+    paths: &AppPaths,
+    url: &str,
+    job_id: &str,
+    output_dir: &Path,
+    cancel: impl Fn() -> bool,
+) -> Result<PathBuf> {
+    transfer_trial_provider_asset(paths, url, job_id, output_dir, &cancel, TrialAssetKind::Video)
+}
+
+pub(crate) fn transfer_trial_direct_video(
+    paths: &AppPaths,
+    url: &str,
+    job_id: &str,
+    output_dir: &Path,
+    cancel: impl Fn() -> bool,
+    allowed: impl Fn(&str) -> bool,
+) -> Result<PathBuf> {
+    let direct_error = match transfer_trial_video(paths, url, job_id, output_dir, &cancel) {
+        Ok(path) => return Ok(path),
+        Err(error @ (EngineError::JobInterruptedByShutdown | EngineError::RetryableVerifiedMedia(_))) => return Err(error),
+        Err(error) => error,
+    };
+    let control = DirectMediaControl::Trial(&cancel, TrialAssetKind::Video);
+    let mut last_error = direct_error;
+    for candidate in discover_embedded_media_urls(paths, job_id, url, None, &control, allowed)? {
+        if candidate == url { continue; }
+        match transfer_trial_video(paths, &candidate, job_id, output_dir, &cancel) {
+            Ok(path) => return Ok(path),
+            Err(error @ (EngineError::JobInterruptedByShutdown | EngineError::RetryableVerifiedMedia(_))) => return Err(error),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+pub(crate) fn transfer_trial_provider_asset(
+    paths: &AppPaths,
+    url: &str,
+    job_id: &str,
+    output_dir: &Path,
+    cancel: &dyn Fn() -> bool,
+    kind: TrialAssetKind,
+) -> Result<PathBuf> {
+    let parsed = Url::parse(url)
+        .map_err(|_| EngineError::InstallFailed("invalid direct media URL".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || job_id.is_empty()
+        || !job_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(EngineError::InstallFailed("invalid direct media target or job ID".into()));
+    }
+    transfer_direct_media_asset(
+        paths,
+        url,
+        true,
+        job_id,
+        None,
+        || Ok(output_dir.to_path_buf()),
+        DirectMediaControl::Trial(cancel, kind),
+    )
+}
+
+fn validate_trial_image(
+    paths: &AppPaths,
+    path: &Path,
+    extension: &str,
+    control: &DirectMediaControl<'_>,
+) -> Result<()> {
+    let demuxer = image_demuxer(extension)
+        .ok_or_else(|| EngineError::InstallFailed("unsupported image format".into()))?;
+    let mut command = cmd::command(paths.ffmpeg_cmd());
+    command.args(["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer, "-i"])
+        .arg(path).args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]);
+    let output = cmd::run_owned_output(&mut command, Duration::from_secs(20), || control.probe_canceled())
+        .map_err(|error| if control.interrupted() {
+            EngineError::JobInterruptedByShutdown
+        } else {
+            error.into()
+        })?;
+    if !output.status.success() {
+        return Err(EngineError::InstallFailed("downloaded image did not decode".into()));
+    }
+    Ok(())
+}
+
+fn transfer_direct_media_asset(
+    paths: &AppPaths,
+    url: &str,
+    exact_http_target: bool,
+    job_id: &str,
+    auth_cookie: Option<&str>,
+    destination: impl FnOnce() -> Result<PathBuf>,
+    control: DirectMediaControl<'_>,
+) -> Result<PathBuf> {
+    if control.canceled(paths, job_id)? {
+        return Err(direct_download_cancellation_error(control.interrupted()));
     }
 
     let request_url = strip_range_query_params(url);
-    let downloads_dir = resolve_downloads_dir_with_override(paths, output_dir, output_subdir)?;
+    let downloads_dir = destination()?;
     std::fs::create_dir_all(&downloads_dir)?;
 
-    let agent = build_http_agent(60);
+    let agent = build_media_http_agent(60, control.trial());
     let mut response = call_get_with_cookie(&agent, &request_url, auth_cookie).map_err(|err| {
-        if JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
+        if control.interrupted() {
             return EngineError::JobInterruptedByShutdown;
         }
         EngineError::InstallFailed(format!(
@@ -27582,13 +28287,18 @@ fn download_direct_media_asset(
     })?;
 
     let status = response.status().as_u16();
-    if status >= 400 {
+    if status >= 400 || (control.trial() && status != 200) {
         return Err(EngineError::InstallFailed(format!(
             "http {status} for {}",
             redact_url_for_log(url)
         )));
     }
+    let exact_response = exact_http_target && (200..300).contains(&status) &&
+        crate::media_retry_evidence::exact_response_uri(
+            &request_url, &ureq::ResponseExt::get_uri(&response).to_string(),
+        );
 
+    let total_bytes = header_string(&response, "content-length").parse::<u64>().ok().filter(|bytes| *bytes > 0);
     let content_type = header_string(&response, "content-type");
     let attempt_id = Uuid::new_v4();
     let temp_name = format!(
@@ -27603,24 +28313,43 @@ fn download_direct_media_asset(
     let mut buf = [0_u8; 64 * 1024];
     let mut sniff_prefix = Vec::with_capacity(DIRECT_DOWNLOAD_SNIFF_BYTES);
     let mut bytes_written: u64 = 0;
+    let transfer_started = Instant::now();
+    let mut last_activity = None::<Instant>;
+    if !control.trial() {
+        crate::job_activity::observe(paths,job_id,"downloading","Receiving media bytes",Some(&serde_json::json!({"downloaded_bytes":0,"total_bytes":total_bytes})),None);
+    }
 
     loop {
-        if is_canceled(paths, job_id)? {
+        if control.canceled(paths, job_id)? {
+            drop(output);
             let _ = std::fs::remove_file(&temp_path);
-            return Err(direct_download_cancellation_error(JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)));
+            return Err(direct_download_cancellation_error(control.interrupted()));
         }
 
-        let read = body_reader.read(&mut buf).map_err(|err| {
-            let _ = std::fs::remove_file(&temp_path);
-            if JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
-                return EngineError::JobInterruptedByShutdown;
+        let read = match body_reader.read(&mut buf) {
+            Ok(read) => read,
+            Err(error) => {
+                drop(output);
+                let verified = exact_response
+                    && !control.interrupted()
+                    && control.accepts_media_kind(detected_image_extension(&content_type, &sniff_prefix).is_some())
+                    && crate::media_retry_evidence::transient_body_error(&error)
+                    && verify_partial_http_media(paths, &temp_path, &content_type, &sniff_prefix,
+                        || control.canceled(paths, job_id).unwrap_or(true));
+                let _ = std::fs::remove_file(&temp_path);
+                if control.interrupted() {
+                    return Err(EngineError::JobInterruptedByShutdown);
+                }
+                let message = format!("failed reading response body for {}: {error}", redact_url_for_log(url));
+                return Err(if verified {
+                    EngineError::RetryableVerifiedMedia(message)
+                } else {
+                    EngineError::InstallFailed(message)
+                });
             }
-            EngineError::InstallFailed(format!(
-                "failed reading response body for {}: {err}",
-                redact_url_for_log(url)
-            ))
-        })?;
-        if JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
+        };
+        if control.interrupted() {
+            drop(output);
             let _ = std::fs::remove_file(&temp_path);
             return Err(EngineError::JobInterruptedByShutdown);
         }
@@ -27641,6 +28370,23 @@ fn download_direct_media_asset(
             ))
         })?;
         bytes_written = bytes_written.saturating_add(read as u64);
+        let now = Instant::now();
+        if !control.trial()
+            && last_activity.is_none_or(|last| now.duration_since(last) >= Duration::from_millis(200))
+        {
+            let elapsed = transfer_started.elapsed().as_secs_f64();
+            let speed = (elapsed > 0.0).then(|| bytes_written as f64 / elapsed);
+            let remaining = total_bytes.filter(|total| *total >= bytes_written).map(|total| total - bytes_written);
+            let eta = remaining.zip(speed).filter(|(_,speed)| *speed > 0.0).map(|(remaining,speed)| remaining as f64 / speed);
+            crate::job_activity::observe(paths,job_id,"downloading","Receiving media bytes",Some(&serde_json::json!({
+                "downloaded_bytes":bytes_written,"total_bytes":total_bytes,"speed":speed,"eta":eta
+            })),None);
+            last_activity = Some(now);
+        }
+
+    }
+    if !control.trial() {
+        crate::job_activity::observe(paths,job_id,"processing","Transfer finished; validating and preparing saved media",None,None);
     }
     output.flush()?;
     drop(output);
@@ -27663,13 +28409,34 @@ fn download_direct_media_asset(
         )));
     }
 
-    if let Some(extension) = detected_image_extension(&content_type, &sniff_prefix) {
+    let image_extension = detected_image_extension(&content_type, &sniff_prefix);
+    if !control.accepts_media_kind(image_extension.is_some()) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(EngineError::InstallFailed(if image_extension.is_some() {
+            "direct video URL returned an image".into()
+        } else {
+            "direct image URL did not return a recognized image".into()
+        }));
+    }
+    if let Some(extension) = image_extension {
+        if control.trial() {
+            if let Err(error) = validate_trial_image(paths, &temp_path, extension, &control) {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        }
         let final_path = downloads_dir.join(suggested_image_download_filename(
             &request_url,
             job_id,
             extension,
         ));
+        let output_guard = ManagedOutputGuard::acquire_for_profile(&final_path, control.trial())?;
         if final_path.exists() {
+            if control.trial() {
+                let result = validate_trial_image(paths, &final_path, extension, &control);
+                let _ = std::fs::remove_file(&temp_path);
+                return result.map(|_| final_path);
+            }
             let existing = std::fs::read(&final_path)?;
             if detected_image_extension("", &existing).is_some() {
                 let _ = std::fs::remove_file(&temp_path);
@@ -27681,28 +28448,29 @@ fn download_direct_media_asset(
                 temp_path.to_string_lossy()
             )));
         }
-        let output_guard = ManagedOutputGuard::acquire(&final_path)?;
         output_guard.publish(&temp_path)?;
-        let _ = log_line(
-            paths,
-            job_id,
-            "info",
-            "direct_http_image_validated",
-            serde_json::json!({
-                "path": &final_path,
-                "content_type": content_type,
-                "bytes": bytes_written,
-            }),
-        );
+        if !control.trial() {
+            let _ = log_line(
+                paths,
+                job_id,
+                "info",
+                "direct_http_image_validated",
+                serde_json::json!({
+                    "path": &final_path,
+                    "content_type": content_type,
+                    "bytes": bytes_written,
+                }),
+            );
+        }
         return Ok(final_path);
     }
 
     let filename = suggested_download_filename(&request_url, job_id);
     let final_path = downloads_dir.join(filename);
-    let output_guard = ManagedOutputGuard::acquire(&final_path)?;
+    let output_guard = ManagedOutputGuard::acquire_for_profile(&final_path, control.trial())?;
 
-    let source_probe = ffmpeg::probe(paths, &temp_path).map_err(|err| {
-        let err = direct_download_child_error(err, JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst));
+    let source_probe = ffmpeg::probe_with_cancel(paths, &temp_path, || control.probe_canceled()).map_err(|err| {
+        let err = direct_download_child_error(err, control.interrupted());
         if matches!(err, EngineError::JobInterruptedByShutdown) {
             return err;
         }
@@ -27721,8 +28489,14 @@ fn download_direct_media_asset(
     }
 
     if final_path.exists() {
-        let validation = validate_managed_mkv_output(paths, &final_path, &expectations_from_probe(&source_probe))
-            .map_err(|err| direct_download_child_error(err, JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)));
+        let validation = validate_managed_mkv_output_with_cancel(
+            paths,
+            &final_path,
+            &expectations_from_probe(&source_probe),
+            || control.probe_canceled(),
+            !control.trial(),
+        )
+        .map_err(|err| direct_download_child_error(err, control.interrupted()));
         if let Err(err @ EngineError::JobInterruptedByShutdown) = validation {
             return Err(err);
         }
@@ -27764,16 +28538,15 @@ fn download_direct_media_asset(
             "copy",
         ])
         .arg(&muxing_path);
-    let output = match run_job_command_output(
-        paths,
-        &mut ff,
-        job_id,
-        "ffmpeg",
-        "direct-download MKV remux",
-    )? {
-        JobCommandOutput::Completed(output) => output,
-        JobCommandOutput::Canceled => {
-            return Err(direct_download_cancellation_error(JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)));
+    let output = if control.trial() {
+        ffmpeg::run_output_with_cancel(&mut ff, "ffmpeg", || control.probe_canceled())
+            .map_err(|err| direct_download_child_error(err, control.interrupted()))?
+    } else {
+        match run_job_command_output(paths, &mut ff, job_id, "ffmpeg", "direct-download MKV remux")? {
+            JobCommandOutput::Completed(output) => output,
+            JobCommandOutput::Canceled => {
+                return Err(direct_download_cancellation_error(control.interrupted()));
+            }
         }
     };
     if !output.status.success() {
@@ -27784,10 +28557,15 @@ fn download_direct_media_asset(
             temp_path.to_string_lossy()
         )));
     }
-    let probe =
-        validate_managed_mkv_output(paths, &muxing_path, &expectations_from_probe(&source_probe))
-            .map_err(|err| direct_download_child_error(err, JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)))?;
-    if JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
+    let probe = validate_managed_mkv_output_with_cancel(
+        paths,
+        &muxing_path,
+        &expectations_from_probe(&source_probe),
+        || control.probe_canceled(),
+        true,
+    )
+    .map_err(|err| direct_download_child_error(err, control.interrupted()))?;
+    if control.interrupted() {
         return Err(EngineError::JobInterruptedByShutdown);
     }
     std::fs::remove_file(&temp_path)?;
@@ -27795,20 +28573,22 @@ fn download_direct_media_asset(
     // Publication is the irreversible success boundary. A diagnostic sink failure after the
     // atomic move must not report the download as failed and cause a retry/collision against the
     // already-valid artifact.
-    let _ = log_line(
-        paths,
-        job_id,
-        "info",
-        "direct_http_mkv_remux_validated",
-        serde_json::json!({
-            "path": &final_path,
-            "container": probe.container,
-            "video_stream_count": probe.video_stream_count,
-            "audio_stream_count": probe.audio_stream_count,
-            "subtitle_stream_count": probe.subtitle_streams.len(),
-            "subtitle_tracks": probe.subtitle_streams,
-        }),
-    );
+    if !control.trial() {
+        let _ = log_line(
+            paths,
+            job_id,
+            "info",
+            "direct_http_mkv_remux_validated",
+            serde_json::json!({
+                "path": &final_path,
+                "container": probe.container,
+                "video_stream_count": probe.video_stream_count,
+                "audio_stream_count": probe.audio_stream_count,
+                "subtitle_stream_count": probe.subtitle_streams.len(),
+                "subtitle_tracks": probe.subtitle_streams,
+            }),
+        );
+    }
 
     Ok(final_path)
 }
@@ -27823,9 +28603,10 @@ struct ManagedOutputLockReceipt {
 }
 
 #[derive(Debug)]
-struct ManagedOutputGuard {
+pub(crate) struct ManagedOutputGuard {
     destination: PathBuf,
-    lock_path: PathBuf,
+    lock_path: Option<PathBuf>,
+    _file_lease: Option<std::fs::File>,
 }
 
 fn process_id_is_alive(pid: u32) -> bool {
@@ -27915,8 +28696,33 @@ impl ManagedOutputGuard {
         destination.with_file_name(format!(".{file_name}.voxvulgi.lock"))
     }
 
-    fn acquire(destination: &Path) -> Result<Self> {
+    pub(crate) fn acquire(destination: &Path) -> Result<Self> {
         Self::acquire_at(destination, now_ms(), MANAGED_OUTPUT_LOCK_STALE_AFTER)
+    }
+
+    fn acquire_for_profile(destination: &Path, trial: bool) -> Result<Self> {
+        if !trial {
+            return Self::acquire(destination);
+        }
+        let lock_path = Self::lock_path(destination).with_extension("trial_lock");
+        if std::fs::symlink_metadata(&lock_path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return Err(EngineError::InstallFailed("Trial output lock is redirected".into()));
+        }
+        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path)?;
+        file.try_lock().map_err(|error| {
+            EngineError::InstallFailed(format!("Could not lock trial output for publication: {error}"))
+        })?;
+        // The operating system releases the handle even if the worker process crashes. On Windows
+        // the guard deletes the file when it drops, after the publication it guards, so no lock
+        // file is left beside the published media. Windows frees the name at once, so a later
+        // holder may lock a fresh file while this handle is still closing; the publication itself
+        // never replaces an existing file. Elsewhere the file stays so concurrent processes always
+        // lock the same file.
+        #[cfg(windows)]
+        let lock_path = Some(lock_path);
+        #[cfg(not(windows))]
+        let lock_path = None;
+        Ok(Self { destination: destination.to_path_buf(), lock_path, _file_lease: Some(file) })
     }
 
     fn acquire_at(destination: &Path, now_ms_value: i64, stale_after: Duration) -> Result<Self> {
@@ -28003,11 +28809,12 @@ impl ManagedOutputGuard {
         }
         Ok(Self {
             destination: destination.to_path_buf(),
-            lock_path,
+            lock_path: Some(lock_path),
+            _file_lease: None,
         })
     }
 
-    fn publish(&self, staging: &Path) -> Result<()> {
+    pub(crate) fn publish(&self, staging: &Path) -> Result<()> {
         atomic_publish_no_replace(staging, &self.destination).map_err(|error| {
             EngineError::InstallFailed(format!(
                 "managed output publication failed; existing destinations are never replaced ({}): {error}",
@@ -28019,12 +28826,14 @@ impl ManagedOutputGuard {
 
 impl Drop for ManagedOutputGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.lock_path);
+        if let Some(path) = &self.lock_path {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
 #[derive(Debug)]
-struct AttemptDirectoryGuard {
+pub(crate) struct AttemptDirectoryGuard {
     path: PathBuf,
     retained_failure: Option<AttemptRetentionContext>,
     cleanup_on_drop: bool,
@@ -28052,7 +28861,7 @@ struct AttemptRetentionReceipt {
 }
 
 impl AttemptDirectoryGuard {
-    fn acquire(parent: &Path, marker: &str) -> Result<Self> {
+    pub(crate) fn acquire(parent: &Path, marker: &str) -> Result<Self> {
         let path = parent.join(format!(".vv-attempt-{marker}"));
         std::fs::create_dir(&path)?;
         Ok(Self {
@@ -28112,11 +28921,11 @@ impl AttemptDirectoryGuard {
         })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    fn cleanup_after_success(&mut self) {
+    pub(crate) fn cleanup_after_success(&mut self) {
         self.cleanup_on_drop = true;
         let _ = std::fs::remove_dir_all(&self.path);
     }
@@ -28221,9 +29030,11 @@ fn discover_embedded_media_urls(
     job_id: &str,
     start_url: &str,
     auth_cookie: Option<&str>,
+    control: &DirectMediaControl<'_>,
+    allowed: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>> {
     let start_url = normalize_direct_url(start_url)?;
-    let agent = build_http_agent(25);
+    let agent = build_media_http_agent(25, control.trial());
 
     let mut queue: VecDeque<String> = VecDeque::new();
     queue.push_back(start_url.clone());
@@ -28236,13 +29047,13 @@ fn discover_embedded_media_urls(
     let mut found_set: HashSet<String> = HashSet::new();
 
     while let Some(page_url) = queue.pop_front() {
-        if is_canceled(paths, job_id)? {
-            return Err(direct_download_cancellation_error(JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst)));
+        if control.canceled(paths, job_id)? {
+            return Err(direct_download_cancellation_error(control.interrupted()));
         }
         if visited.len() >= EMBED_CRAWL_MAX_PAGES || found.len() >= EMBED_CRAWL_MAX_CANDIDATES {
             break;
         }
-        if !visited.insert(page_url.clone()) {
+        if !allowed(&page_url) || !visited.insert(page_url.clone()) {
             continue;
         }
 
@@ -28261,7 +29072,7 @@ fn discover_embedded_media_urls(
             Err(_) => continue,
         };
 
-        if response.status().as_u16() >= 400 {
+        if response.status().as_u16() >= 400 || (control.trial() && response.status().as_u16() != 200) {
             continue;
         }
 
@@ -28301,7 +29112,7 @@ fn discover_embedded_media_urls(
         };
         let (media_urls, frame_urls) = extract_embedded_urls(&document, &html, &base_url);
 
-        for media_url in media_urls {
+        for media_url in media_urls.into_iter().filter(|url| allowed(url)) {
             push_unique_url(
                 &mut found,
                 &mut found_set,
@@ -28310,7 +29121,7 @@ fn discover_embedded_media_urls(
             );
         }
 
-        for frame_url in frame_urls {
+        for frame_url in frame_urls.into_iter().filter(|url| allowed(url)) {
             if found.len() >= EMBED_CRAWL_MAX_CANDIDATES {
                 break;
             }
@@ -28614,14 +29425,327 @@ fn header_string(response: &ureq::http::Response<ureq::Body>, key: &str) -> Stri
         .to_ascii_lowercase()
 }
 
-fn download_yt_dlp_url_to_library(
+pub(crate) enum YtDlpDestination<'a> {
+    Sqlite {
+        output_dir: Option<&'a str>,
+        output_subdir: Option<&'a str>,
+    },
+    Trial {
+        output_dir: &'a Path,
+        canceled: &'a dyn Fn() -> bool,
+        youtube: Option<&'a crate::surreal_trial::SurrealTrial>,
+        cookie_file: Option<&'a Path>,
+        /// False for an installed SurrealDB worker writing to the operator's saved destination:
+        /// that folder is shared with existing library media, so publication recovery follows
+        /// root aliases and output locks are removed after use, as in the SQLite path.
+        isolated: bool,
+    },
+}
+
+enum TrialYtDlpProvider<'a> {
+    Youtube {
+        store: &'a crate::surreal_trial::SurrealTrial,
+        saved: Option<(&'a DownloadDirectUrlParams, &'a str)>,
+        session: Option<&'a str>,
+        /// Installed profiles only: browser whose cookies yt-dlp reads when no session is saved.
+        browser: Option<&'a str>,
+        isolated: bool,
+    },
+    Tiktok(Option<&'a Path>),
+}
+
+/// WP-0353: saved destination for an installed SurrealDB download. Same request, alias,
+/// reachability and Host Downloads fallback rules as SQLite downloads.
+pub(crate) fn surreal_installed_destination(
+    paths: &AppPaths,
+    job_id: &str,
+    output_dir: &Path,
+    attempt: i64,
+) -> Result<PathBuf> {
+    let attempt = u32::try_from(attempt)
+        .map_err(|_| EngineError::InstallFailed("download attempt is out of range".into()))?;
+    let selected = download_destination::resolve_native(
+        paths, Some(&output_dir.to_string_lossy()), None, attempt,
+    )?;
+    if let Some(reason) = &selected.fallback_reason {
+        eprintln!(
+            "Job {job_id}: configured destination unavailable ({reason}). Saving to Host Downloads at {}.",
+            selected.actual_dir
+        );
+    }
+    Ok(PathBuf::from(selected.actual_dir))
+}
+
+pub(crate) fn trial_youtube_download(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+    url: &str,
+    id: &str,
+    output: &Path,
+    canceled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    let session = resolve_global_youtube_auth_cookie(paths);
+    trial_ytdlp_video_download(paths, url, id, output,
+        TrialYtDlpProvider::Youtube { store, saved: None, session: session.as_deref(), browser: None, isolated: true }, canceled)
+}
+
+pub(crate) fn surreal_desktop_youtube_download(
+    paths: &AppPaths, store: &crate::surreal_trial::SurrealTrial, url: &str, id: &str,
+    output: &Path, params: &serde_json::Value, track: &str,
+    has_copied_destination: bool, session: Option<&str>, isolated: bool, canceled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    let is_replacement = params["operator_deleted_replacement_item_id"].is_string();
+    let copied_recurring = track == "youtube_recurring" && has_copied_destination;
+    let requires_session = params["auth_required"] == true || params["use_browser_cookies"] == true;
+    // An installed profile authenticates like the SQLite desktop: the session the claim bound
+    // (the imported cookie) when there is one, otherwise the browser saved in Options or the
+    // browser this job names. An isolated copy never reads a live browser.
+    let installed = surreal_installed_profile(paths);
+    let browser = if installed && session.is_none() {
+        surreal_youtube_saved_auth(paths)?.browser_for(
+            params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str(),
+        )?
+    } else {
+        None
+    };
+    if requires_session && session.is_none() && browser.is_none() {
+        if installed {
+            return Err(EngineError::InstallFailed(
+                "This download needs a YouTube sign-in. Open Options > YouTube sign-in, connect and test, then retry.".into(),
+            ));
+        }
+        if copied_recurring {
+            return Err(EngineError::InstallFailed("An isolated saved YouTube session is required for this copied job".into()));
+        }
+    }
+    let params = surreal_desktop_youtube_params(
+        params.clone(), id, is_replacement || has_copied_destination, copied_recurring, installed,
+    )?;
+    let saved = params.preset_id.is_some().then_some((&params, track));
+    trial_ytdlp_video_download(
+        paths, url, id, output,
+        TrialYtDlpProvider::Youtube { store, saved, session, browser: browser.as_deref(), isolated }, canceled,
+    )
+}
+
+/// `installed` is true only for a profile that is not an isolated copy; it admits the browser
+/// cookie settings a migrated SQLite job carries, for single and recurring downloads alike.
+pub(crate) fn validate_surreal_desktop_youtube_params(
+    params: &str, id: &str, has_copied_destination: bool, copied_recurring: bool, installed: bool,
+) -> Result<()> {
+    surreal_desktop_youtube_params(
+        serde_json::from_str(params)?, id, has_copied_destination, copied_recurring, installed,
+    ).map(|_| ())
+}
+
+fn surreal_desktop_youtube_params(
+    params: serde_json::Value, id: &str, has_verified_output_route: bool, copied_recurring: bool,
+    installed: bool,
+) -> Result<DownloadDirectUrlParams> {
+    let params: DownloadDirectUrlParams = serde_json::from_value(params)?;
+    let browser_refused = !installed && !copied_recurring
+        && (params.use_browser_cookies || params.browser_cookie_source.is_some());
+    if browser_refused || params.auth_cookie.is_some()
+        || (params.output_dir.is_some() && !has_verified_output_route) || params.output_subdir.is_some()
+    {
+        return Err(EngineError::InstallFailed("Copied download requires an external destination or credential".into()));
+    }
+    if (copied_recurring || installed) && params.use_browser_cookies {
+        browser_cookie_source_for_request(true, params.browser_cookie_source.as_deref())?;
+    }
+    build_yt_dlp_output_template(id, params.output_path_template.as_deref(), params.filename_template.as_deref())?;
+    Ok(params)
+}
+
+/// WP-0353 installed profiles: the folder, preset and browser settings the SQLite desktop
+/// resolves for a new Video Archiver download (`enqueue_download_direct_url_batch_with_restore`
+/// and its `make_params`), frozen into each new YouTube job like a SQLite job row.
+pub(crate) struct SurrealInstalledSingleSettings {
+    output_dir: Option<String>,
+    use_browser_cookies: bool,
+    browser_cookie_source: Option<String>,
+    preset: config::DownloadPreset,
+    default_preset: bool,
+    transfer: config::ProviderTransferSettings,
+}
+
+impl SurrealInstalledSingleSettings {
+    pub(crate) fn resolve(
+        paths: &AppPaths, output_dir: Option<String>, use_browser_cookies: Option<bool>,
+        browser_cookie_source: Option<String>, preset_id: Option<String>,
+    ) -> Result<Self> {
+        let output_dir = normalize_output_dir(output_dir)
+            .map(|folder| surreal_installed_download_folder(paths, &folder)).transpose()?;
+        let use_browser_cookies = use_browser_cookies.unwrap_or(false);
+        let browser_cookie_source =
+            browser_cookie_source_for_request(use_browser_cookies, browser_cookie_source.as_deref())?;
+        let preset = resolve_download_preset(paths, preset_id.as_deref())?;
+        let default_preset = resolve_download_preset(paths, None)?.id == preset.id;
+        Ok(Self {
+            output_dir, use_browser_cookies, browser_cookie_source, preset, default_preset,
+            transfer: config::load_provider_transfer_settings(paths)?,
+        })
+    }
+
+    pub(crate) fn output_dir(&self) -> Option<&str> {
+        self.output_dir.as_deref()
+    }
+
+    /// The first setting only the YouTube worker honours. Other links run on workers without
+    /// saved folders, presets or browser sign-in, so they refuse it rather than ignore it.
+    pub(crate) fn youtube_only_setting(&self) -> Option<&'static str> {
+        if self.output_dir.is_some() {
+            Some("The saved download folder applies only to YouTube videos in this build. Clear the folder to download other links into the video library.")
+        } else if self.use_browser_cookies {
+            Some("Browser sign-in applies only to YouTube videos in this build.")
+        } else if !self.default_preset {
+            Some("Download presets apply only to YouTube videos in this build. Choose the default preset to download other links.")
+        } else {
+            None
+        }
+    }
+
+    /// Parameters of one new YouTube single download: the SQLite job parameters for the same
+    /// request, keyed by the canonical watch URL the SurrealDB queue identifies the video by.
+    pub(crate) fn youtube_params(&self, canonical_url: &str, job_id: &str) -> Result<String> {
+        let mut preset = self.preset.clone();
+        if let Some(policy) = self.transfer.policy_for_track(JobTrack::YoutubeSingle.as_str()) {
+            preset.yt_dlp_concurrent_fragments = policy.concurrent_fragments;
+            preset.yt_dlp_limit_rate = policy.limit_rate.clone();
+            preset.yt_dlp_sleep_interval = policy.sleep_interval_secs;
+            preset.yt_dlp_sleep_requests = policy.sleep_requests_secs;
+        }
+        let params = serde_json::to_string(&DownloadDirectUrlParams {
+            url: canonical_url.to_owned(),
+            canonical_source_url: Some(canonical_url.to_owned()),
+            provider_url_resolved_at_ms: None,
+            provider: DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP.to_owned(),
+            auth_cookie: None,
+            output_subdir: None,
+            output_dir: self.output_dir.clone(),
+            use_browser_cookies: self.use_browser_cookies,
+            browser_cookie_source: self.browser_cookie_source.clone(),
+            subscription_id: None,
+            subscription_order: None,
+            subscription_batch_created_at_ms: None,
+            source_display_name: None,
+            source_page_url: None,
+            preset_id: Some(preset.id),
+            output_path_template: Some(preset.path_template),
+            filename_template: Some(preset.filename_template),
+            format_preference: preset.format_preference,
+            quality_preference: preset.quality_preference,
+            yt_dlp_retries: preset.yt_dlp_retries,
+            yt_dlp_fragment_retries: preset.yt_dlp_fragment_retries,
+            yt_dlp_concurrent_fragments: preset.yt_dlp_concurrent_fragments,
+            yt_dlp_limit_rate: preset.yt_dlp_limit_rate,
+            yt_dlp_throttled_rate: preset.yt_dlp_throttled_rate,
+            yt_dlp_file_access_retries: preset.yt_dlp_file_access_retries,
+            yt_dlp_sleep_interval: preset.yt_dlp_sleep_interval,
+            yt_dlp_sleep_requests: preset.yt_dlp_sleep_requests,
+            subtitle_mode: preset.subtitle_mode,
+        })?;
+        // The worker validates the same way before it runs; refuse here instead of queueing it.
+        validate_surreal_desktop_youtube_params(&params, job_id, self.output_dir.is_some(), false, true)?;
+        Ok(params)
+    }
+}
+
+/// A requested download folder as the SQLite desktop resolves it: absolute folders as given,
+/// relative folders below Host Downloads.
+pub(crate) fn surreal_installed_download_folder(paths: &AppPaths, folder: &str) -> Result<String> {
+    if folder.contains('\0') {
+        return Err(EngineError::InstallFailed("output folder path is invalid".into()));
+    }
+    let requested = Path::new(folder);
+    if requested.is_absolute() {
+        return Ok(folder.to_owned());
+    }
+    if requested.components().any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::Prefix(_))) {
+        return Err(EngineError::InstallFailed("relative output folder must stay within Host Downloads".into()));
+    }
+    Ok(paths.host_download_dir().join(requested).to_string_lossy().into_owned())
+}
+
+fn trial_ytdlp_video_download(
+    paths: &AppPaths,
+    url: &str,
+    id: &str,
+    output: &Path,
+    provider: TrialYtDlpProvider<'_>,
+    canceled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
+    let (provider, youtube, cookie_file, saved, session, browser, isolated) = match provider {
+        TrialYtDlpProvider::Youtube { store, saved, session, browser, isolated } => {
+            ("youtube", Some(store), None, saved, session, browser, isolated)
+        }
+        TrialYtDlpProvider::Tiktok(cookie_file) => ("tiktok", None, cookie_file, None, None, None, true),
+    };
+    let requested = Url::parse(url)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https") && url.username().is_empty()
+                && url.password().is_none() && url.port().is_none()
+        })
+        .ok_or_else(|| EngineError::InstallFailed(format!("Invalid {provider} single video URL")))?;
+    let source = library::canonical_media_source(url)
+        .filter(|source| source.service == provider && match provider {
+            "youtube" => {
+                source.media_id.len() == 11 && source.media_id.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+                }) && (requested.host_str() == Some("youtu.be") || requested.path() == "/watch"
+                    || requested.path().starts_with("/shorts/") || requested.path().starts_with("/live/"))
+            }
+            "tiktok" => source.media_id.strip_prefix("video:").is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+            }),
+            _ => false,
+        })
+        .ok_or_else(|| EngineError::InstallFailed(format!("Invalid {provider} single video URL")))?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        return Err(EngineError::InstallFailed("Invalid trial provider job ID".into()));
+    }
+    if let Some((params, track)) = saved {
+        let settings = config::load_provider_transfer_settings(paths)?;
+        let jitter = settings.policy_for_track(track).map_or(0, |policy| policy.sleep_jitter_secs);
+        return download_yt_dlp_url_to_library(
+            paths, &source.canonical_url, id, provider, session,
+            YtDlpDestination::Trial { output_dir: output, canceled, youtube, cookie_file, isolated },
+            browser.is_some(), browser, params.output_path_template.as_deref(), params.filename_template.as_deref(),
+            params.format_preference.as_deref(), params.quality_preference.as_deref(),
+            params.yt_dlp_retries, params.yt_dlp_fragment_retries, params.yt_dlp_concurrent_fragments,
+            params.yt_dlp_limit_rate.as_deref(), params.yt_dlp_throttled_rate.as_deref(),
+            params.yt_dlp_file_access_retries, params.yt_dlp_sleep_interval,
+            params.yt_dlp_sleep_interval.saturating_add(jitter), params.yt_dlp_sleep_requests,
+            params.subtitle_mode.as_deref(),
+        );
+    }
+    let preset = resolve_download_preset(paths, None)?;
+    let lane = config::load_provider_transfer_settings(paths)?;
+    let lane = lane.policy_for_track(if provider == "youtube" { "youtube_single" } else { "tiktok_single" });
+    let sleep_interval = lane.map(|lane| lane.sleep_interval_secs).unwrap_or(preset.yt_dlp_sleep_interval);
+    download_yt_dlp_url_to_library(
+        paths, &source.canonical_url, id, provider, session,
+        YtDlpDestination::Trial { output_dir: output, canceled, youtube, cookie_file, isolated },
+        browser.is_some(), browser, Some(&preset.path_template), Some(&preset.filename_template),
+        None, None, preset.yt_dlp_retries, preset.yt_dlp_fragment_retries,
+        lane.map(|lane| lane.concurrent_fragments).unwrap_or(preset.yt_dlp_concurrent_fragments),
+        lane.and_then(|lane| lane.limit_rate.as_deref()).or(preset.yt_dlp_limit_rate.as_deref()),
+        preset.yt_dlp_throttled_rate.as_deref(), preset.yt_dlp_file_access_retries,
+        sleep_interval,
+        sleep_interval.saturating_add(lane.map_or(0, |lane| lane.sleep_jitter_secs)),
+        lane.map(|lane| lane.sleep_requests_secs).unwrap_or(preset.yt_dlp_sleep_requests),
+        None,
+    )
+}
+
+pub(crate) fn download_yt_dlp_url_to_library(
     paths: &AppPaths,
     url: &str,
     job_id: &str,
     publication_provider: &str,
     auth_cookie: Option<&str>,
-    output_dir: Option<&str>,
-    output_subdir: Option<&str>,
+    destination: YtDlpDestination<'_>,
     use_browser_cookies: bool,
     browser_cookie_source: Option<&str>,
     output_path_template: Option<&str>,
@@ -28654,23 +29778,39 @@ fn download_yt_dlp_url_to_library(
         .unwrap_or_else(|| YT_DLP_ARCHIVE_THROTTLED_RATE.to_string());
     let yt_dlp_limit_rate = normalize_non_empty(yt_dlp_limit_rate);
 
-    let downloads_dir = resolve_downloads_dir_with_override(paths, output_dir, output_subdir)?;
+    let (downloads_dir, trial_canceled, trial_youtube, trial_cookie_file, trial_isolated) = match destination {
+        YtDlpDestination::Sqlite { output_dir, output_subdir } => {
+            (resolve_downloads_dir_for_job(paths, job_id, output_dir, output_subdir)?, None, None, None, false)
+        }
+        YtDlpDestination::Trial { output_dir, canceled, youtube, cookie_file, isolated } => {
+            if canceled() {
+                return Err(yt_dlp_cancellation_error(job_runner_shutdown_requested()));
+            }
+            (output_dir.to_path_buf(), Some(canceled), youtube, cookie_file, isolated)
+        }
+    };
     let (publication_identity, publication_source_fingerprint) =
         managed_publication_identity(publication_provider, url);
     let publication_receipt_path = managed_publication_receipt_path(paths, &publication_identity)?;
     // Serialize downloads of the same canonical provider target. The durable receipt below
     // bridges validated publication and transactional library import, so a crash/retry reuses
     // the already-published artifact instead of creating another attempt-named final file.
-    let _publication_guard = ManagedOutputGuard::acquire(&publication_receipt_path)?;
-    if let Some(recovered) = recover_managed_publication(paths, publication_provider, url)? {
+    let _publication_guard = ManagedOutputGuard::acquire_for_profile(&publication_receipt_path, trial_canceled.is_some())?;
+    if let Some(recovered) = recover_managed_publication(
+        paths, publication_provider, url,
+        trial_canceled.map(|canceled| (trial_isolated.then_some(downloads_dir.as_path()), canceled)),
+    )? {
         return Ok(recovered);
     }
     // A fresh, unpredictable marker makes every invocation's yt-dlp outputs uniquely owned.
     // Cleanup later requires this exact marker, so a same-stem sidecar left by any prior job or
     // retry can never be mistaken for current-attempt scratch output.
     let attempt_marker = Uuid::new_v4().simple().to_string();
-    let mut attempt_guard =
-        AttemptDirectoryGuard::acquire_for_yt_dlp(&downloads_dir, &attempt_marker, paths, job_id)?;
+    let mut attempt_guard = if trial_canceled.is_some() {
+        AttemptDirectoryGuard::acquire(&downloads_dir, &attempt_marker)?
+    } else {
+        AttemptDirectoryGuard::acquire_for_yt_dlp(&downloads_dir, &attempt_marker, paths, job_id)?
+    };
     let attempt_output_dir = attempt_guard.path().to_path_buf();
     let template = build_yt_dlp_output_template_for_attempt(
         job_id,
@@ -28740,7 +29880,11 @@ fn download_yt_dlp_url_to_library(
 
     let mut using_cookie_file = false;
     let mut cookie_file_path: Option<PathBuf> = None;
-    if let Some(cookie) = auth_cookie {
+    if let Some(cookie_file) = trial_cookie_file {
+        args.push("--cookies".to_string());
+        args.push(cookie_file.to_string_lossy().to_string());
+        using_cookie_file = true;
+    } else if let Some(cookie) = auth_cookie {
         let trimmed = cookie.trim();
         if !trimmed.is_empty() {
             let cookie_file = write_auth_cookie_as_netscape_file(paths, job_id, url, trimmed)?;
@@ -28762,7 +29906,7 @@ fn download_yt_dlp_url_to_library(
         using_browser_cookies = true;
     }
     let js_runtime_available =
-        match append_yt_dlp_runtime_args(paths, &mut args, url, auth_cookie_present) {
+        match append_yt_dlp_runtime_args_with(paths, &mut args, url, auth_cookie_present, trial_youtube) {
             Ok(value) => value,
             Err(error) => {
                 if let Some(path) = cookie_file_path.as_ref() {
@@ -28775,32 +29919,24 @@ fn download_yt_dlp_url_to_library(
     // command, preserving the same non-bypassable policy.
     enforce_managed_video_yt_dlp_options(&mut args);
 
-    let output_res = run_yt_dlp_with_browser_cookie_retry(
-        paths,
-        &args,
-        Some(job_id),
-        YT_DLP_DOWNLOAD_TIMEOUT_SECS,
-        using_browser_cookies,
-        Some(&attempt_output_dir),
-    );
-    let output_res = run_yt_dlp_with_dependency_refresh_retry(
-        paths,
-        &args,
-        Some(job_id),
-        YT_DLP_DOWNLOAD_TIMEOUT_SECS,
-        url,
-        output_res,
-    );
-    let output_res = run_yt_dlp_with_rate_limit_retry(
-        paths,
-        &args,
-        Some(job_id),
-        YT_DLP_DOWNLOAD_TIMEOUT_SECS,
-        using_browser_cookies,
-        Some(&attempt_output_dir),
-        url,
-        output_res,
-    );
+    let output_res = if let Some(canceled) = trial_canceled {
+        run_yt_dlp_output_mode(
+            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS, Some(&attempt_output_dir),
+            false, Some(canceled), trial_youtube,
+        )
+    } else {
+        let output_res = run_yt_dlp_with_browser_cookie_retry(
+            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS,
+            using_browser_cookies, Some(&attempt_output_dir),
+        );
+        let output_res = run_yt_dlp_with_dependency_refresh_retry(
+            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS, url, output_res,
+        );
+        run_yt_dlp_with_rate_limit_retry(
+            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS,
+            using_browser_cookies, Some(&attempt_output_dir), url, output_res,
+        )
+    };
     if let Some(path) = cookie_file_path {
         let _ = std::fs::remove_file(path);
     }
@@ -28813,7 +29949,9 @@ fn download_yt_dlp_url_to_library(
             js_runtime_available,
         )
     })?;
-    ingest_ytdlp_download_metadata(paths, &output.stdout, job_id, url)?;
+    if trial_canceled.is_none() {
+        ingest_ytdlp_download_metadata(paths, &output.stdout, job_id, url)?;
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let media_expectations =
         yt_dlp_managed_media_expectations(&stdout, subtitle_mode).map_err(|error| {
@@ -28850,7 +29988,10 @@ fn download_yt_dlp_url_to_library(
         )));
     }
 
-    let probe = validate_managed_mkv_output(paths, &downloaded, &media_expectations.validation)
+    let probe = validate_managed_mkv_output_with_cancel(
+        paths, &downloaded, &media_expectations.validation,
+        || trial_canceled.map_or_else(external_command_cancel_requested, |canceled| canceled()), true,
+    )
         .map_err(|error| {
             let _ = log_line(
                 paths,
@@ -28884,6 +30025,9 @@ fn download_yt_dlp_url_to_library(
     let stable_relative_output =
         stable_yt_dlp_relative_output(relative_output, job_id, &attempt_marker)?;
     let published = downloads_dir.join(stable_relative_output);
+    if trial_canceled.is_some_and(|canceled| canceled()) {
+        return Err(yt_dlp_cancellation_error(job_runner_shutdown_requested()));
+    }
     if let Some(parent) = published.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -28901,7 +30045,9 @@ fn download_yt_dlp_url_to_library(
         updated_at_ms: publication_now,
     };
     write_managed_publication_receipt(paths, &publication_receipt)?;
-    let output_guard = ManagedOutputGuard::acquire(&published)?;
+    let output_guard = ManagedOutputGuard::acquire_for_profile(
+        &published, trial_canceled.is_some() && trial_isolated,
+    )?;
     output_guard.publish(&downloaded)?;
     publication_receipt.state = "published".to_string();
     publication_receipt.updated_at_ms = now_ms();
@@ -28964,7 +30110,7 @@ pub(crate) fn remove_auth_cookie_secret_path(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-fn write_job_cookie_secret(paths: &AppPaths, job_id: &str, cookie_header: &str) -> Result<()> {
+pub(crate) fn write_job_cookie_secret(paths: &AppPaths, job_id: &str, cookie_header: &str) -> Result<()> {
     paths.ensure_dirs()?;
     write_auth_cookie_secret_path(&paths.job_cookie_secret_path(job_id), cookie_header)
 }
@@ -28973,7 +30119,7 @@ fn read_job_cookie_secret(paths: &AppPaths, job_id: &str) -> Option<String> {
     read_auth_cookie_secret_path(&paths.job_cookie_secret_path(job_id))
 }
 
-fn remove_job_cookie_secret(paths: &AppPaths, job_id: &str) {
+pub(crate) fn remove_job_cookie_secret(paths: &AppPaths, job_id: &str) {
     remove_auth_cookie_secret_path(&paths.job_cookie_secret_path(job_id));
 }
 
@@ -29373,13 +30519,14 @@ where
     }
 }
 
-fn reconcile_instagram_auth_hold_unlocked(
+fn reconcile_instagram_auth_hold(
     paths: &AppPaths,
     persisted: InstagramAuthDiskConfig,
+    clear: impl FnOnce(&AppPaths) -> Result<()>,
 ) -> InstagramAuthHoldReconcileOutcome {
     reconcile_instagram_auth_hold_unlocked_with(
         persisted,
-        || clear_instagram_auth_block(paths),
+        || clear(paths),
         |disk| save_instagram_auth_disk_unlocked(paths, disk),
     )
 }
@@ -29430,21 +30577,18 @@ pub(crate) fn effective_instagram_browser_source(
 /// Public wrapper for the desktop `config_instagram_auth_set` command. Clearing an Instagram
 /// auth block on save mirrors the YouTube `config_youtube_auth_set` behavior.
 pub fn instagram_auth_revision(paths: &AppPaths) -> Result<InstagramAuthRevision> {
-    let _guard = instagram_auth_writer_lock().lock().map_err(|_| {
-        EngineError::InstallFailed("instagram auth writer lock is poisoned".to_string())
-    })?;
-    let _interprocess_guard = acquire_instagram_auth_interprocess_lock(
-        paths,
-        INSTAGRAM_AUTH_INTERPROCESS_LOCK_TIMEOUT_MS,
-    )?;
-    let disk = load_instagram_auth_disk_unlocked(paths)?;
-    Ok(instagram_auth_revision_from_reconcile_outcome(
-        reconcile_instagram_auth_hold_unlocked(paths, disk),
-    ))
+    Ok(instagram_auth_snapshot(paths)?.0)
 }
 
 fn instagram_auth_snapshot(
     paths: &AppPaths,
+) -> Result<(InstagramAuthRevision, Option<String>, Option<String>)> {
+    instagram_auth_snapshot_with(paths, clear_instagram_auth_block)
+}
+
+pub(crate) fn instagram_auth_snapshot_with(
+    paths: &AppPaths,
+    clear: impl FnOnce(&AppPaths) -> Result<()>,
 ) -> Result<(InstagramAuthRevision, Option<String>, Option<String>)> {
     let _guard = instagram_auth_writer_lock().lock().map_err(|_| {
         EngineError::InstallFailed("instagram auth writer lock is poisoned".to_string())
@@ -29454,7 +30598,7 @@ fn instagram_auth_snapshot(
         INSTAGRAM_AUTH_INTERPROCESS_LOCK_TIMEOUT_MS,
     )?;
     let disk = load_instagram_auth_disk_unlocked(paths)?;
-    let outcome = reconcile_instagram_auth_hold_unlocked(paths, disk);
+    let outcome = reconcile_instagram_auth_hold(paths, disk, clear);
     let cookie = outcome.disk.cookie.clone();
     let browser = outcome.disk.browser_cookie_source.clone();
     Ok((
@@ -29483,6 +30627,20 @@ pub fn replace_global_instagram_auth_cookie(
     browser_cookie_source: Option<String>,
     expected_generation: Option<u64>,
     expected_fingerprint: Option<&str>,
+) -> Result<InstagramAuthMutationReceipt> {
+    replace_global_instagram_auth_cookie_with(
+        paths, cookie, browser_cookie_source, expected_generation, expected_fingerprint,
+        clear_instagram_auth_block,
+    )
+}
+
+pub(crate) fn replace_global_instagram_auth_cookie_with(
+    paths: &AppPaths,
+    cookie: Option<String>,
+    browser_cookie_source: Option<String>,
+    expected_generation: Option<u64>,
+    expected_fingerprint: Option<&str>,
+    clear: impl FnOnce(&AppPaths) -> Result<()>,
 ) -> Result<InstagramAuthMutationReceipt> {
     paths.ensure_dirs()?;
     let _guard = instagram_auth_writer_lock().lock().map_err(|_| {
@@ -29522,7 +30680,7 @@ pub fn replace_global_instagram_auth_cookie(
         cleanup_warning: Some(generic_cleanup_warning.clone()),
     };
     save_instagram_auth_disk_unlocked(paths, &next)?;
-    let outcome = reconcile_instagram_auth_hold_unlocked(paths, next);
+    let outcome = reconcile_instagram_auth_hold(paths, next, clear);
     let rev = instagram_auth_revision_from_reconcile_outcome(outcome);
     Ok(InstagramAuthMutationReceipt {
         configured: rev.configured,
@@ -29566,16 +30724,77 @@ fn instagram_auth_block_path(paths: &AppPaths) -> PathBuf {
 /// Clear any armed Instagram auth block. Called when the operator saves fresh Instagram
 /// cookies in Options (a re-auth should let the fleet retry immediately). Best-effort.
 pub fn clear_instagram_auth_block(paths: &AppPaths) -> Result<()> {
-    let path = instagram_auth_block_path(paths);
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
+    clear_instagram_auth_block_file(paths)?;
     let conn = db::write_context(paths)?;
     conn.execute(
         "UPDATE instagram_subscription SET hold_reason=NULL,next_allowed_refresh_at_ms=NULL,updated_at_ms=?1 WHERE last_failure_class IN ('authentication','challenge_checkpoint')",
         [now_ms()],
     )?;
     Ok(())
+}
+
+fn clear_instagram_auth_block_file(paths: &AppPaths) -> Result<()> {
+    let path = instagram_auth_block_path(paths);
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+impl crate::surreal_trial::SurrealTrial {
+    pub(crate) fn clear_desktop_instagram_auth_block(&self, paths: &AppPaths) -> Result<()> {
+        let _guard = self.lock_trial_work().map_err(EngineError::InstallFailed)?;
+        self.query(
+            "UPDATE instagram_subscription SET hold_reason=NULL, next_allowed_refresh_at_ms=NULL, updated_at_ms=$now
+             WHERE last_failure_class IN ['authentication','challenge_checkpoint'] RETURN NONE;",
+            serde_json::json!({"now":now_ms()}),
+        ).map_err(EngineError::InstallFailed)?;
+        clear_instagram_auth_block_file(paths)
+    }
+
+    pub fn desktop_instagram_auth_revision(&self, paths: &AppPaths) -> Result<InstagramAuthRevision> {
+        Ok(instagram_auth_snapshot_with(paths, |paths| self.clear_desktop_instagram_auth_block(paths))?.0)
+    }
+
+    pub fn desktop_replace_instagram_auth(
+        &self,
+        paths: &AppPaths,
+        cookie: Option<String>,
+        expected_generation: Option<u64>,
+        expected_fingerprint: Option<&str>,
+    ) -> Result<InstagramAuthMutationReceipt> {
+        replace_global_instagram_auth_cookie_with(
+            paths, cookie, None, expected_generation, expected_fingerprint,
+            |paths| self.clear_desktop_instagram_auth_block(paths),
+        )
+    }
+
+    pub fn desktop_instagram_auth_preflight(
+        &self, paths: &AppPaths, url: Option<String>,
+    ) -> Result<InstagramAuthPreflightResult> {
+        let url = normalize_direct_url(url.as_deref().unwrap_or(DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL))?;
+        let (revision, cookie, _) = instagram_auth_snapshot_with(
+            paths, |paths| self.clear_desktop_instagram_auth_block(paths),
+        )?;
+        let (ok, message) = if cookie.is_none() {
+            (false, "No saved Instagram session was found. Import an isolated session in Options first.".into())
+        } else {
+            match surreal_instagram::verify_saved_session(paths, &url) {
+                Ok(()) => (true, "Instagram accepted the saved session.".into()),
+                Err(error) => (false, redact_auth_credential_locators(&error.to_string())),
+            }
+        };
+        if self.desktop_instagram_auth_revision(paths)? != revision {
+            return Err(EngineError::InstallFailed(
+                "Instagram credential preflight became stale because the saved credentials changed".into(),
+            ));
+        }
+        Ok(InstagramAuthPreflightResult {
+            ok, url, title: None, message, checked_at_ms: now_ms(),
+            credential_generation: revision.credential_generation,
+            credential_fingerprint: revision.credential_fingerprint,
+        })
+    }
 }
 
 fn delete_job_by_id(paths: &AppPaths, job_id: &str) -> Result<()> {
@@ -29720,6 +30939,7 @@ fn retag_audio_language_in_place(
     paths: &AppPaths,
     output_path: &Path,
     plan: &[AudioLanguageRetag],
+    should_cancel: impl Fn() -> bool,
 ) -> Result<()> {
     let parent = output_path.parent().ok_or_else(|| {
         EngineError::InstallFailed(format!(
@@ -29755,7 +30975,7 @@ fn retag_audio_language_in_place(
         }
     }
     ff.arg(&temp_path);
-    let output = ffmpeg::run_output(&mut ff, "ffmpeg")?;
+    let output = ffmpeg::run_output_with_cancel(&mut ff, "ffmpeg", should_cancel)?;
     if !output.status.success() {
         let _ = std::fs::remove_file(&temp_path);
         return Err(EngineError::ExternalToolFailed {
@@ -29777,6 +30997,22 @@ fn validate_managed_mkv_output(
     output_path: &Path,
     expectations: &ManagedMkvExpectations,
 ) -> Result<ffmpeg::MediaProbe> {
+    validate_managed_mkv_output_with_cancel(
+        paths,
+        output_path,
+        expectations,
+        external_command_cancel_requested,
+        true,
+    )
+}
+
+fn validate_managed_mkv_output_with_cancel(
+    paths: &AppPaths,
+    output_path: &Path,
+    expectations: &ManagedMkvExpectations,
+    should_cancel: impl Fn() -> bool,
+    allow_audio_retag: bool,
+) -> Result<ffmpeg::MediaProbe> {
     let extension_is_mkv = output_path
         .extension()
         .and_then(|value| value.to_str())
@@ -29794,7 +31030,7 @@ fn validate_managed_mkv_output(
             output_path.to_string_lossy()
         )));
     }
-    let mut probe = ffmpeg::probe(paths, output_path)?;
+    let mut probe = ffmpeg::probe_with_cancel(paths, output_path, &should_cancel)?;
     if probe.container.as_deref() != Some("matroska") {
         return Err(EngineError::InstallFailed(format!(
             "managed .mkv output has non-Matroska container {:?}: {}",
@@ -29838,9 +31074,9 @@ fn validate_managed_mkv_output(
         // failed to write; only surface the original diagnostic if the retag doesn't actually
         // resolve it.
         match plan_audio_language_retag(&expectations.audio_tracks, &observed_audio(&probe)) {
-            Some(plan) => {
-                retag_audio_language_in_place(paths, output_path, &plan)?;
-                probe = ffmpeg::probe(paths, output_path)?;
+            Some(plan) if allow_audio_retag => {
+                retag_audio_language_in_place(paths, output_path, &plan, &should_cancel)?;
+                probe = ffmpeg::probe_with_cancel(paths, output_path, &should_cancel)?;
                 validate_stream_expectations(
                     "audio",
                     &expectations.audio_tracks,
@@ -29849,7 +31085,7 @@ fn validate_managed_mkv_output(
                 )
                 .map_err(|_| audio_error)?;
             }
-            None => return Err(audio_error),
+            _ => return Err(audio_error),
         }
     }
     if probe.subtitle_streams.len() < expectations.subtitle_tracks.len() {
@@ -30743,21 +31979,33 @@ pub fn active_localization_preview_path(
         )));
     }
     tx.commit()?;
+    drop(conn);
+    verify_localization_preview_artifact_for_consumer(
+        paths, item_id, variant_label, &generation_id, &artifact_path,
+        u64::try_from(artifact_bytes).unwrap_or(u64::MAX), &artifact_sha256,
+    )?;
+    Ok(Some(artifact_path))
+}
+
+pub(crate) fn verify_localization_preview_artifact_for_consumer(
+    paths: &AppPaths,
+    item_id: &str,
+    variant_label: Option<&str>,
+    generation_id: &str,
+    artifact_path: &Path,
+    artifact_bytes: u64,
+    artifact_sha256: &str,
+) -> Result<()> {
     let expected_dir = dub_variant_dir(
         &paths.derived_item_dir(item_id),
         normalize_variant_label(variant_label).as_deref(),
     );
-    if localization_preview_artifact_path(&expected_dir, &generation_id)? != artifact_path {
+    if localization_preview_artifact_path(&expected_dir, generation_id)?.as_path() != artifact_path {
         return Err(EngineError::InstallFailed(
             "trusted localization active path escaped its derived directory".to_string(),
         ));
     }
-    verify_active_localization_artifact(
-        &artifact_path,
-        u64::try_from(artifact_bytes).unwrap_or(u64::MAX),
-        &artifact_sha256,
-    )?;
-    Ok(Some(artifact_path))
+    verify_active_localization_artifact(artifact_path, artifact_bytes, artifact_sha256)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31122,6 +32370,23 @@ pub fn export_managed_video_as_mkv(
     source_path: &Path,
     destination_path: &Path,
 ) -> Result<ffmpeg::MediaProbe> {
+    export_managed_video_as_mkv_with_scope(paths, source_path, destination_path, false)
+}
+
+pub(crate) fn export_isolated_managed_video_as_mkv(
+    paths: &AppPaths,
+    source_path: &Path,
+    destination_path: &Path,
+) -> Result<ffmpeg::MediaProbe> {
+    export_managed_video_as_mkv_with_scope(paths, source_path, destination_path, true)
+}
+
+fn export_managed_video_as_mkv_with_scope(
+    paths: &AppPaths,
+    source_path: &Path,
+    destination_path: &Path,
+    isolated_input: bool,
+) -> Result<ffmpeg::MediaProbe> {
     if destination_path
         .extension()
         .and_then(|value| value.to_str())
@@ -31132,7 +32397,11 @@ pub fn export_managed_video_as_mkv(
             destination_path.to_string_lossy()
         )));
     }
-    let source_probe = ffmpeg::probe(paths, source_path)?;
+    let source_probe = if isolated_input {
+        ffmpeg::probe_isolated_import(paths, source_path)?
+    } else {
+        ffmpeg::probe(paths, source_path)?
+    };
     if source_probe.video_stream_count == 0 {
         return Err(EngineError::InstallFailed(format!(
             "managed video export source has no video stream: {}",
@@ -31160,8 +32429,11 @@ pub fn export_managed_video_as_mkv(
         .join(format!("{file_name}.exporting.mkv"));
 
     let mut ff = cmd::command(paths.ffmpeg_cmd());
-    ff.args(["-nostdin", "-y"])
-        .arg("-i")
+    ff.args(["-nostdin", "-y"]);
+    if isolated_input {
+        ff.args(ffmpeg::ISOLATED_IMPORT_INPUT_OPTIONS);
+    }
+    ff.arg("-i")
         .arg(source_path)
         .args([
             "-map",
@@ -31562,7 +32834,7 @@ fn atempo_chain_for_factor(factor: f32) -> String {
         .join(",")
 }
 
-fn normalize_lang_tag(raw: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_lang_tag(raw: Option<&str>) -> Option<String> {
     let v = raw?.trim().to_lowercase();
     if v.is_empty() {
         return None;
@@ -31584,7 +32856,7 @@ fn normalize_lang_tag(raw: Option<&str>) -> Option<String> {
     Some(named.to_string())
 }
 
-fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
     let raw = raw?.trim();
     if raw.is_empty() {
         return None;
@@ -31615,7 +32887,7 @@ fn normalize_variant_label(raw: Option<&str>) -> Option<String> {
     }
 }
 
-fn normalize_separation_backend(raw: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_separation_backend(raw: Option<&str>) -> Option<String> {
     match raw.map(|value| value.trim().to_ascii_lowercase()) {
         Some(value) if value == "demucs" || value == "demucs_two_stems_v1" => {
             Some("demucs".to_string())
@@ -31628,7 +32900,7 @@ fn normalize_separation_backend(raw: Option<&str>) -> Option<String> {
     }
 }
 
-fn tts_variant_dir(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
+pub(crate) fn tts_variant_dir(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
     let mut dir = item_dir.join("tts_preview").join(backend_dir);
     if let Some(label) = normalize_variant_label(variant_label) {
         dir = dir.join("variants").join(label);
@@ -31663,7 +32935,7 @@ struct LoadedTtsManifestCandidate {
     meta: TtsManifestMeta,
 }
 
-fn canonical_tts_backend_id(raw: &str) -> String {
+pub(crate) fn canonical_tts_backend_id(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "openvoice_v2" | "voice_preserving_local_v1" | "dub_voice_preserving_v1" => {
             "openvoice_v2".to_string()
@@ -31675,7 +32947,7 @@ fn canonical_tts_backend_id(raw: &str) -> String {
     }
 }
 
-fn tts_backend_dir_name(raw: &str) -> String {
+pub(crate) fn tts_backend_dir_name(raw: &str) -> String {
     match canonical_tts_backend_id(raw).as_str() {
         "openvoice_v2" => "dub_voice_preserving_v1".to_string(),
         "tts_neural_local_v1" => "tts_neural_local_v1".to_string(),
@@ -31688,7 +32960,43 @@ fn tts_backend_ids_match(left: &str, right: &str) -> bool {
     canonical_tts_backend_id(left) == canonical_tts_backend_id(right)
 }
 
-fn tts_backend_priority(backend_id: &str) -> i32 {
+/// Neural TTS script arguments naming the product-pinned Kokoro snapshot files (config, weights
+/// and the voices directory) for the pinned revision, so the script never resolves the Hugging
+/// Face `refs/main` file. Managed runtimes ship that ref with a trailing newline, which
+/// huggingface_hub keeps, so an offline revision lookup through it finds nothing.
+pub(crate) fn kokoro_pinned_snapshot_args(paths: &AppPaths) -> Result<Vec<std::ffi::OsString>> {
+    let pin = &crate::pinned_dependency_manifest::manifest().tts_neural_local_v1.kokoro_model;
+    let snapshot = paths
+        .huggingface_cache_dir()
+        .join("hub")
+        .join(format!("models--{}", pin.repo_id.replace('/', "--")))
+        .join("snapshots")
+        .join(&pin.revision);
+    let pinned = |matches: &dyn Fn(&str) -> bool| -> Result<PathBuf> {
+        let file = pin.files.iter().find(|file| matches(&file.filename)).ok_or_else(|| {
+            EngineError::InstallFailed("the Kokoro pin does not name a required snapshot file".to_string())
+        })?;
+        let path = snapshot.join(&file.filename);
+        if !path.is_file() {
+            return Err(EngineError::InstallFailed(format!(
+                "Neural TTS local pack is missing the pinned Kokoro file {}. Open Diagnostics -> Tools -> Install Neural TTS local pack.",
+                path.display()
+            )));
+        }
+        Ok(path)
+    };
+    let config = pinned(&|name| name == "config.json")?;
+    let model = pinned(&|name| name.ends_with(".pth"))?;
+    let voice = pinned(&|name| name.starts_with("voices/"))?;
+    let voices = voice.parent().map(Path::to_path_buf).unwrap_or_else(|| snapshot.join("voices"));
+    Ok(vec![
+        "--kokoro-config".into(), config.into_os_string(),
+        "--kokoro-model".into(), model.into_os_string(),
+        "--kokoro-voices".into(), voices.into_os_string(),
+    ])
+}
+
+pub(crate) fn tts_backend_priority(backend_id: &str) -> i32 {
     match canonical_tts_backend_id(backend_id).as_str() {
         "openvoice_v2" => 300,
         "tts_neural_local_v1" => 200,
@@ -32313,7 +33621,7 @@ fn execute_experimental_voice_backend_render_v1(
     Ok(())
 }
 
-fn normalize_localization_batch_item_ids(item_ids: Vec<String>) -> Result<Vec<String>> {
+pub(crate) fn normalize_localization_batch_item_ids(item_ids: Vec<String>) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for item_id in item_ids {
@@ -32332,18 +33640,18 @@ fn normalize_localization_batch_item_ids(item_ids: Vec<String>) -> Result<Vec<St
 }
 
 #[derive(Debug, Clone)]
-struct ExperimentalBatchBackendTarget {
-    backend_id: String,
-    variant_label: Option<String>,
+pub(crate) struct ExperimentalBatchBackendTarget {
+    pub(crate) backend_id: String,
+    pub(crate) variant_label: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-struct ExperimentalBatchBackendTargets {
-    backends: Vec<ExperimentalBatchBackendTarget>,
-    warnings: Vec<String>,
+pub(crate) struct ExperimentalBatchBackendTargets {
+    pub(crate) backends: Vec<ExperimentalBatchBackendTarget>,
+    pub(crate) warnings: Vec<String>,
 }
 
-fn normalize_experimental_backend_batch_backend_ids(
+pub(crate) fn normalize_experimental_backend_batch_backend_ids(
     backend_ids: Vec<String>,
 ) -> Result<Vec<String>> {
     const MAX_EXPERIMENTAL_BATCH_BACKENDS: usize = 8;
@@ -32365,7 +33673,7 @@ fn normalize_experimental_backend_batch_backend_ids(
     Ok(out)
 }
 
-fn resolve_experimental_backend_batch_targets(
+pub(crate) fn resolve_experimental_backend_batch_targets(
     paths: &AppPaths,
     backend_ids: &[String],
     variant_label: Option<&str>,
@@ -32680,7 +33988,7 @@ fn auto_match_cast_pack_roles(
     Ok(mappings)
 }
 
-fn normalize_match_token(value: &str) -> String {
+pub(crate) fn normalize_match_token(value: &str) -> String {
     let mut out = String::new();
     for ch in value.trim().chars() {
         if ch.is_ascii_alphanumeric() {
@@ -32691,15 +33999,15 @@ fn normalize_match_token(value: &str) -> String {
 }
 
 #[derive(Debug, Clone, Default)]
-struct SpeakerRenderSettings {
-    voice_id: Option<String>,
-    primary_profile_path: Option<String>,
-    profile_paths: Vec<String>,
-    style_preset: Option<String>,
-    prosody_preset: Option<String>,
-    pronunciation_overrides: Option<String>,
-    render_mode: Option<String>,
-    subtitle_prosody_mode: Option<String>,
+pub(crate) struct SpeakerRenderSettings {
+    pub(crate) voice_id: Option<String>,
+    pub(crate) primary_profile_path: Option<String>,
+    pub(crate) profile_paths: Vec<String>,
+    pub(crate) style_preset: Option<String>,
+    pub(crate) prosody_preset: Option<String>,
+    pub(crate) pronunciation_overrides: Option<String>,
+    pub(crate) render_mode: Option<String>,
+    pub(crate) subtitle_prosody_mode: Option<String>,
 }
 
 fn speaker_render_settings_by_key(
@@ -32725,7 +34033,7 @@ fn speaker_render_settings_by_key(
     Ok(map)
 }
 
-fn apply_speaker_overrides(
+pub(crate) fn apply_speaker_overrides(
     settings_by_key: &mut HashMap<String, SpeakerRenderSettings>,
     overrides: &[SpeakerRenderOverride],
 ) {
@@ -32835,7 +34143,7 @@ fn apply_pronunciation_overrides(text: &str, overrides: Option<&str>) -> String 
     out
 }
 
-fn prepare_tts_text(text: &str, settings: &SpeakerRenderSettings) -> String {
+pub(crate) fn prepare_tts_text(text: &str, settings: &SpeakerRenderSettings) -> String {
     let mut out = apply_pronunciation_overrides(text, settings.pronunciation_overrides.as_deref());
     if subtitle_prosody_enabled(settings) {
         let lines: Vec<&str> = out
@@ -33028,6 +34336,263 @@ fn median_pitch_hz(values: &[f32]) -> Option<f32> {
     Some(ordered[ordered.len() / 2])
 }
 
+pub(crate) struct LocalizationQcInput<'a> {
+    pub(crate) item_id: &'a str,
+    pub(crate) track_id: &'a str,
+    pub(crate) document: &'a subtitles::SubtitleDocument,
+    pub(crate) variant_label: Option<&'a str>,
+    pub(crate) manifest: Option<(&'a Path, &'a TtsManifestMeta)>,
+    pub(crate) speaker_settings: &'a [speakers::ItemSpeakerSetting],
+    pub(crate) temp_dir: &'a Path,
+}
+
+pub(crate) fn load_isolated_qc_manifest(paths: &AppPaths, path: &Path) -> Result<TtsManifestMeta> {
+    let mut manifest: TtsManifestMeta = serde_json::from_slice(&std::fs::read(path)?)?;
+    for segment in &mut manifest.segments {
+        if let Some(audio_path) = &mut segment.audio_path {
+            *audio_path = dub_render::owned_file(paths, Path::new(audio_path))?.to_string_lossy().into_owned();
+        }
+    }
+    Ok(manifest)
+}
+
+pub(crate) fn build_localization_qc_report(
+    paths: &AppPaths,
+    input: LocalizationQcInput<'_>,
+    mark_progress: impl FnOnce() -> Result<()>,
+) -> Result<QcReportV1> {
+    let doc = input.document;
+    fn wav_duration_ms_best_effort(path: &Path) -> Option<i64> {
+        let reader = hound::WavReader::open(path).ok()?;
+        let spec = reader.spec();
+        if spec.sample_rate == 0 {
+            return None;
+        }
+        let frames = reader.duration() as f64;
+        let seconds = frames / (spec.sample_rate as f64);
+        Some((seconds * 1000.0).round() as i64)
+    }
+
+    let mut tts_backend: Option<String> = None;
+    let mut tts_manifest_file_path: Option<String> = None;
+    let mut tts_duration_by_index: HashMap<u32, i64> = HashMap::new();
+    let mut manifest_segments: Vec<TtsPreviewManifestSegment> = Vec::new();
+
+    if let Some((path, manifest)) = input.manifest {
+        tts_backend = manifest.backend.clone();
+        tts_manifest_file_path = Some(path.to_string_lossy().into_owned());
+        manifest_segments = manifest.segments.clone();
+
+        for seg in &manifest.segments {
+            if !seg.audio_exists {
+                continue;
+            }
+            let audio_path = seg
+                .audio_path
+                .as_deref()
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            let Some(audio_path) = audio_path else {
+                continue;
+            };
+            if !audio_path.exists() {
+                continue;
+            }
+
+            if let Some(ms) = wav_duration_ms_best_effort(&audio_path) {
+                tts_duration_by_index.insert(seg.index, ms);
+            } else if let Ok(probe) = ffmpeg::probe(paths, &audio_path) {
+                if let Some(ms) = probe.duration_ms {
+                    tts_duration_by_index.insert(seg.index, ms);
+                }
+            }
+        }
+    }
+
+    let thresholds = QcThresholds {
+        cps_warn: 17.0,
+        cps_fail: 23.0,
+        line_chars_warn: 42,
+        line_chars_fail: 55,
+        overlap_warn_ms: 40,
+    };
+
+    let mut issues: Vec<QcIssueRecord> = Vec::new();
+    let mut prev_end_ms: Option<i64> = None;
+
+    for seg in &doc.segments {
+        let window_ms = (seg.end_ms - seg.start_ms).max(0);
+        let seconds = (window_ms as f64) / 1000.0;
+        let text = seg.text.trim();
+        let char_count = text.chars().filter(|c| !c.is_whitespace()).count();
+
+        if text.is_empty() {
+            issues.push(QcIssueRecord {
+                kind: "empty_text".to_string(),
+                severity: "warn".to_string(),
+                segment_index: seg.index,
+                start_ms: seg.start_ms,
+                end_ms: seg.end_ms,
+                message: "Segment text is empty.".to_string(),
+                value: None,
+                speaker_key: seg.speaker.clone(),
+                artifact_path: None,
+            });
+        }
+
+        for line in seg.text.replace('\r', "").split('\n') {
+            let len = line.chars().count();
+            if len >= thresholds.line_chars_fail {
+                issues.push(QcIssueRecord {
+                    kind: "line_length".to_string(),
+                    severity: "fail".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!(
+                        "Line exceeds {} chars (got {}).",
+                        thresholds.line_chars_fail, len
+                    ),
+                    value: Some(len as f64),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            } else if len >= thresholds.line_chars_warn {
+                issues.push(QcIssueRecord {
+                    kind: "line_length".to_string(),
+                    severity: "warn".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!(
+                        "Line exceeds {} chars (got {}).",
+                        thresholds.line_chars_warn, len
+                    ),
+                    value: Some(len as f64),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            }
+        }
+
+        if seconds > 0.05 && char_count > 0 {
+            let cps = (char_count as f64) / seconds;
+            if cps >= thresholds.cps_fail as f64 {
+                issues.push(QcIssueRecord {
+                    kind: "cps".to_string(),
+                    severity: "fail".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!("High reading speed: {:.1} CPS.", cps),
+                    value: Some(cps),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            } else if cps >= thresholds.cps_warn as f64 {
+                issues.push(QcIssueRecord {
+                    kind: "cps".to_string(),
+                    severity: "warn".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!("Reading speed: {:.1} CPS.", cps),
+                    value: Some(cps),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            }
+        }
+
+        if let Some(prev_end) = prev_end_ms {
+            if seg.start_ms < prev_end - thresholds.overlap_warn_ms {
+                issues.push(QcIssueRecord {
+                    kind: "overlap".to_string(),
+                    severity: "warn".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!(
+                        "Segment overlaps previous by {} ms.",
+                        (prev_end - seg.start_ms).max(0)
+                    ),
+                    value: Some(((prev_end - seg.start_ms).max(0)) as f64),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            }
+        }
+        prev_end_ms = Some(seg.end_ms);
+
+        if let Some(tts_ms) = tts_duration_by_index.get(&seg.index).copied() {
+            if window_ms > 0 && tts_ms > window_ms + 120 {
+                issues.push(QcIssueRecord {
+                    kind: "tts_timing".to_string(),
+                    severity: "fail".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!(
+                        "Dub audio longer than window (tts={}ms window={}ms).",
+                        tts_ms, window_ms
+                    ),
+                    value: Some(((tts_ms - window_ms) as f64).max(0.0)),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            } else if window_ms > 0 && tts_ms < (window_ms / 2).saturating_sub(200) {
+                issues.push(QcIssueRecord {
+                    kind: "tts_timing".to_string(),
+                    severity: "warn".to_string(),
+                    segment_index: seg.index,
+                    start_ms: seg.start_ms,
+                    end_ms: seg.end_ms,
+                    message: format!(
+                        "Dub audio much shorter than window (tts={}ms window={}ms).",
+                        tts_ms, window_ms
+                    ),
+                    value: Some(((window_ms - tts_ms) as f64).max(0.0)),
+                    speaker_key: seg.speaker.clone(),
+                    artifact_path: None,
+                });
+            }
+        }
+    }
+
+    mark_progress()?;
+    std::fs::create_dir_all(input.temp_dir)?;
+    let (voice_report, voice_issues) =
+        collect_voice_qc_with_settings(paths, input.speaker_settings, &manifest_segments, input.temp_dir)?;
+    issues.extend(voice_issues);
+
+    let mut by_kind: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    for issue in &issues {
+        *by_kind.entry(issue.kind.clone()).or_insert(0) += 1;
+    }
+
+    let issues_total = issues.len();
+    Ok(QcReportV1 {
+        schema_version: 1,
+        generated_at_ms: now_ms(),
+        item_id: input.item_id.to_owned(),
+        track_id: input.track_id.to_owned(),
+        lang: doc.lang.clone(),
+        variant_label: input.variant_label.map(str::to_owned),
+        thresholds,
+        tts_backend,
+        tts_manifest_path: tts_manifest_file_path,
+        issues,
+        voice: voice_report,
+        summary: QcSummary {
+            total_segments: doc.segments.len(),
+            issues_total,
+            issues_by_kind: by_kind,
+        },
+    })
+}
+
 pub(crate) fn collect_voice_qc(
     paths: &AppPaths,
     item_id: &str,
@@ -33035,11 +34600,20 @@ pub(crate) fn collect_voice_qc(
     temp_dir: &Path,
 ) -> Result<(VoiceQcReportSection, Vec<QcIssueRecord>)> {
     let speaker_settings = speakers::list_item_speaker_settings(paths, item_id)?;
+    collect_voice_qc_with_settings(paths, &speaker_settings, manifest_segments, temp_dir)
+}
+
+pub(crate) fn collect_voice_qc_with_settings(
+    paths: &AppPaths,
+    speaker_settings: &[speakers::ItemSpeakerSetting],
+    manifest_segments: &[TtsPreviewManifestSegment],
+    temp_dir: &Path,
+) -> Result<(VoiceQcReportSection, Vec<QcIssueRecord>)> {
     let mut report = VoiceQcReportSection::default();
     let mut issues: Vec<QcIssueRecord> = Vec::new();
     let mut reference_pitch_by_speaker: HashMap<String, Vec<f32>> = HashMap::new();
 
-    for setting in &speaker_settings {
+    for setting in speaker_settings {
         for (index, path) in setting.tts_voice_profile_paths.iter().enumerate() {
             let path = PathBuf::from(path);
             if !path.exists() {
@@ -33343,6 +34917,73 @@ mod tests {
     use std::net::TcpListener;
     use std::path::Path;
     use std::sync::Barrier;
+
+    fn wp0340_claim_priority_fixture() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE job(id TEXT PRIMARY KEY,type TEXT,status TEXT,track TEXT,attempt_no INTEGER,params_json TEXT,created_at_ms INTEGER);
+            CREATE INDEX idx_job_status_created ON job(status,created_at_ms);
+            CREATE TABLE job_selected_download(job_id TEXT PRIMARY KEY,attempt_no INTEGER,ordinal INTEGER);
+            INSERT INTO job VALUES('probe','youtube_subscription_refresh_v1','queued','youtube_recurring',1,'{}',0);
+            INSERT INTO job VALUES('youtube','download_direct_url','queued','youtube_single',1,'{}',1);
+            INSERT INTO job VALUES('other','download_direct_url','queued','other_video',1,'{}',2);
+            ALTER TABLE job ADD COLUMN media_retry_not_before_ms INTEGER;").unwrap();
+        conn
+    }
+
+    #[test]
+    fn wp0340_claim_priority_preserves_lane_status_attempt_and_selected_bypass() {
+        let conn = wp0340_claim_priority_fixture();
+        for track in [JobTrack::YoutubeSingle, JobTrack::YoutubeRecurring, JobTrack::OtherVideo, JobTrack::Localization] {
+            assert!(!selected_priority_prevents_claim_conn(&conn, "probe", track).unwrap());
+        }
+        conn.execute("INSERT INTO job_selected_download VALUES('youtube',1,0)", []).unwrap();
+        for track in [JobTrack::YoutubeSingle, JobTrack::YoutubeRecurring] {
+            assert!(selected_priority_prevents_claim_conn(&conn, "probe", track).unwrap());
+        }
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::OtherVideo).unwrap());
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::Localization).unwrap());
+        assert!(!selected_priority_prevents_claim_conn(&conn, "youtube", JobTrack::YoutubeSingle).unwrap());
+        for status in ["running", "succeeded", "failed", "canceled"] {
+            conn.execute("UPDATE job SET status=?1 WHERE id='youtube'", [status]).unwrap();
+            assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::YoutubeRecurring).unwrap(), "terminal/nonqueued status {status}");
+        }
+        conn.execute("UPDATE job SET status='queued',attempt_no=2 WHERE id='youtube'", []).unwrap();
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::YoutubeRecurring).unwrap(), "stale selected attempt");
+        conn.execute("UPDATE job_selected_download SET attempt_no=2 WHERE job_id='youtube'", []).unwrap();
+        assert!(selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::YoutubeRecurring).unwrap());
+        conn.execute("UPDATE job SET track='youtube_recurring' WHERE id='youtube'", []).unwrap();
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::YoutubeRecurring).unwrap(), "selected lane must remain foreground");
+        conn.execute("INSERT INTO job_selected_download VALUES('other',1,1)", []).unwrap();
+        assert!(selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::OtherVideo).unwrap());
+        assert!(!selected_priority_prevents_claim_conn(&conn, "other", JobTrack::OtherVideo).unwrap());
+        conn.execute("DELETE FROM job WHERE id='other'", []).unwrap();
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::OtherVideo).unwrap(), "dangling selection cannot block");
+    }
+
+    #[test]
+    fn wp0340_claim_priority_plan_starts_with_selection_and_bounds_empty_backlog_work() {
+        let conn = wp0340_claim_priority_fixture();
+        conn.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000)
+            INSERT INTO job(id,type,status,track,attempt_no,params_json,created_at_ms)
+            SELECT printf('backlog-%d',x),'download_direct_url','queued','youtube_single',1,json_object('padding',hex(zeroblob(1024))),x FROM n;").unwrap();
+        assert!(!selected_priority_prevents_claim_conn(&conn, "probe", JobTrack::YoutubeRecurring).unwrap());
+        // Inspect the exact production SQL rather than a separately maintained query copy.
+        let source = include_str!("jobs.rs").replace("\r\n", "\n");
+        let body = source.split("fn selected_priority_prevents_claim_conn(").nth(1).unwrap()
+            .split("/// Authorize exact attempts").next().unwrap();
+        let sql = body.split("conn.query_row(\"").nth(1).unwrap().split("\",\n").next().unwrap();
+        let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap()
+            .query_map(["youtube"], |r| r.get::<_,String>(3)).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let outer = plan.iter().position(|s|s.contains("SCAN s")).expect("selection must drive claim-priority lookup");
+        let inner = plan.iter().position(|s|s.contains("SEARCH j") && s.contains("sqlite_autoindex_job_1")).expect("selected job uses primary key");
+        assert!(outer < inner, "selection-first plan: {plan:?}");
+        assert!(!plan.iter().any(|s|s.contains("idx_job_status_created")), "must not scan queued backlog: {plan:?}");
+        let mut stmt = conn.prepare(sql).unwrap();
+        assert!(!stmt.query_row(["youtube"], |r|r.get::<_,bool>(0)).unwrap());
+        assert!(stmt.get_status(rusqlite::StatementStatus::VmStep) <= 64, "empty selection work must not scale with queued rows");
+    }
+
 
 
     #[cfg(windows)]
@@ -33946,7 +35587,7 @@ INSERT INTO library_item (
             )
             .expect("canonical metadata");
         assert_eq!(stored.0, "한국어\t제목\n日本語 😀");
-        assert_eq!(stored.1.as_deref(), Some("2026.07.04"));
+        assert_eq!(stored.1.as_deref(), Some(crate::pinned_dependency_manifest::manifest().yt_dlp_windows.version.as_str()));
         assert_eq!(stored.2.as_deref(), Some("subscription-ko"));
         let rejection_log = std::fs::read_to_string(paths.job_logs_dir().join("job-json.jsonl"))
             .expect("rejection log");
@@ -33958,6 +35599,31 @@ INSERT INTO library_item (
             2
         );
         assert!(rejection_log.contains("structured metadata item has no usable URL"));
+    }
+
+    #[test]
+    fn wp0340_flat_provider_metadata_chunk_failure_returns_error_without_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute_batch("CREATE TRIGGER owned_flat_metadata_abort BEFORE INSERT ON media_provider_metadata_observation WHEN NEW.media_id='flat-17' BEGIN SELECT RAISE(ABORT,'owned flat metadata abort'); END;").unwrap();
+        }
+        let mut stdout = Vec::new();
+        for index in 0..40 {
+            let id = format!("flat-{index:02}");
+            stdout.extend(serde_json::to_vec(&serde_json::json!({"id":id,"webpage_url":format!("https://www.youtube.com/watch?v={id}"),"title":"Known title","extractor_key":"Youtube"})).unwrap());
+            stdout.push(b'\n');
+        }
+        let error = parse_ytdlp_flat_json_entries(&paths, &stdout, Some("owned-flat-job"), None).unwrap_err();
+        assert!(matches!(&error, EngineError::Database(_)));
+        assert!(error.to_string().contains("owned flat metadata abort"));
+        let conn = db::open_readonly(&paths).unwrap();
+        for table in ["media_provider_metadata", "media_provider_metadata_observation"] {
+            let count: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 16, "{table}: only the first committed chunk remains");
+        }
     }
 
     #[test]
@@ -34011,7 +35677,7 @@ INSERT INTO library_item (
             .expect("canonical single metadata");
         assert_eq!(stored.0, "한국어\t제목\n日本語 😀 العربية");
         assert_eq!(stored.1, "single_download");
-        assert_eq!(stored.2, "2026.07.04");
+        assert_eq!(stored.2, crate::pinned_dependency_manifest::manifest().yt_dlp_windows.version);
     }
 
     #[test]
@@ -35719,6 +37385,132 @@ INSERT INTO library_item (
         );
     }
 
+    const ACTIVITY_PAGE_BEFORE_TOPK_SQL: &str = "SELECT rowid FROM job WHERE {tracks} AND {statuses} ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END,created_at_ms DESC,id DESC LIMIT ?1 OFFSET ?2";
+    const BACKGROUND_REFRESH_BEFORE_NARROW_SQL: &str = "SELECT id, type, params_json FROM (\
+             SELECT j.id, j.type, j.params_json, j.created_at_ms, \
+                    MIN(j.created_at_ms) OVER (\
+                      PARTITION BY COALESCE(NULLIF(j.batch_id, ''), j.id)\
+                    ) AS cohort_created_at_ms, \
+                    CASE WHEN INSTR(LOWER(COALESCE(s.source_url, '')), '/playlist') > 0 \
+                           OR INSTR(LOWER(COALESCE(s.source_url, '')), 'list=') > 0 \
+                         THEN 1 ELSE 0 END AS source_priority \
+             FROM job j \
+             LEFT JOIN youtube_subscription s \
+               ON s.id = CASE WHEN json_valid(j.params_json) THEN json_extract(j.params_json, '$.subscription_id') END \
+             WHERE j.status=?1 AND j.track=?2 AND j.type=?3 \
+               AND COALESCE(s.source_status, 'normal') <> 'deleted'\
+             ) queued_refreshes \
+             WHERE NOT EXISTS(SELECT 1 FROM meta mi WHERE mi.key='youtube_refresh_v1:intent:'||queued_refreshes.id AND CASE WHEN json_valid(mi.value) THEN json_extract(mi.value,'$.manual') ELSE 1 END=1) \
+             ORDER BY cohort_created_at_ms ASC, source_priority ASC, created_at_ms ASC, id ASC \
+             LIMIT ?4 OFFSET ?5";
+
+    #[test]
+    fn wp0340_activity_topk_matches_canonical_pages_for_all_sources_and_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        db::ensure_schema(&paths).unwrap();
+        let conn = db::open(&paths).unwrap();
+        let sources = [
+            ("all", "1=1"),
+            ("youtube", "track IN ('youtube_single','youtube_recurring')"),
+            ("instagram", "track IN ('instagram_single','instagram_recurring','instagram')"),
+            ("tiktok", "track IN ('tiktok_single','tiktok_recurring')"),
+            ("other", "track='other_video'"),
+            ("images", "track='image_archive'"),
+            ("localization", "track='localization'"),
+        ];
+        let tracks = [Some("youtube_single"),Some("youtube_recurring"),Some("instagram_single"),Some("instagram_recurring"),Some("instagram"),Some("tiktok_single"),Some("tiktok_recurring"),Some("other_video"),Some("image_archive"),Some("localization"),None,Some(""),Some("legacy_unknown")];
+        for (ti, track) in tracks.iter().enumerate() {
+            for (si, status) in ["running","queued","failed","succeeded","canceled"].iter().enumerate() {
+                for index in 0..4 {
+                    conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,track,target_title,retry_replacement_job_id) VALUES(?1,'download_direct_url',?2,0,?3,?4,'',?5,'Known title',?6)",
+                        params![format!("activity-{ti:02}-{si}-{index}"),status,format!("{{\"padding\":\"{ti}-{si}-{index}\"}}"),index/2,track,if index==0 {Some("")} else if index==1 {Some("replacement")} else {None}]).unwrap();
+                }
+            }
+        }
+        // Newer rows from another track must not hide the older matching source prefix.
+        for index in 0..128 {
+            conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,track,target_title) VALUES(?1,'download_direct_url','queued',0,'{}',?2,'','image_archive','Known title')",params![format!("newer-other-{index:03}"),1000+index]).unwrap();
+        }
+        // Canonical schema forbids NULL status; NULL/empty tracks above remain visible in all.
+        assert!(conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path) VALUES('null-status','download_direct_url',NULL,0,'{}',0,'')",[]).is_err());
+        for (source, tracks) in sources {
+            for (view, statuses) in [("now","status IN ('running','queued')"),("attention","status='failed' AND retry_replacement_job_id IS NULL"),("history","status IN ('succeeded','failed','canceled')")] {
+                for (offset, requested) in [(0,0),(0,2),(1,3),(5,20),(50,50),(1000,100),(usize::MAX,1)] {
+                    let offset = offset.min(1_000_000);
+                    let limit = requested.clamp(1,50);
+                    let old = ACTIVITY_PAGE_BEFORE_TOPK_SQL.replace("{tracks}",tracks).replace("{statuses}",statuses);
+                    let expected = conn.prepare(&format!("SELECT j.id,j.params_json FROM ({old}) page JOIN job j ON j.rowid=page.rowid ORDER BY CASE j.status WHEN 'running' THEN 0 ELSE 1 END,j.created_at_ms DESC,j.id DESC")).unwrap().query_map(params![limit as i64,offset as i64],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+                    let total: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM job WHERE {tracks} AND {statuses}"),[],|r|r.get(0)).unwrap();
+                    let actual = operator_activity_page(&paths,source,view,offset,requested).unwrap();
+                    let rows: Vec<_> = actual["jobs"].as_array().unwrap().iter().map(|r|(r["job"]["id"].as_str().unwrap().to_owned(),r["job"]["params_json"].as_str().unwrap().to_owned())).collect();
+                    assert_eq!(rows,expected,"{source}/{view}/{offset}/{limit}");
+                    assert_eq!(actual["total"],total);
+                    assert_eq!(actual["offset"],offset);
+                    assert_eq!(actual["limit"],limit);
+                    assert_eq!(actual["has_more"],offset+limit < total as usize);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wp0340_activity_topk_bounds_candidate_vm_work_for_large_status_sets() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE job(id TEXT PRIMARY KEY,status TEXT,created_at_ms INTEGER,track TEXT,retry_replacement_job_id TEXT); CREATE INDEX idx_job_activity_candidates ON job(status,created_at_ms,id,track,retry_replacement_job_id);").unwrap();
+        for index in 0..4096 {
+            conn.execute("INSERT INTO job VALUES(?1,?2,?3,'youtube_recurring',NULL)",params![format!("candidate-{index:04}"),if index%2==0 {"queued"} else {"running"},index/3]).unwrap();
+        }
+        let tracks="track IN ('youtube_single','youtube_recurring')";
+        let statuses="status IN ('running','queued')";
+        let old=ACTIVITY_PAGE_BEFORE_TOPK_SQL.replace("{tracks}",tracks).replace("{statuses}",statuses);
+        let new=operator_activity_candidate_page_sql(tracks,statuses,&["running","queued"]);
+        let run=|sql: &str| {
+            let mut stmt=conn.prepare(sql).unwrap();
+            let rows=stmt.query_map(params![2_i64,0_i64],|r|r.get::<_,i64>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+            (rows,stmt.get_status(rusqlite::StatementStatus::VmStep))
+        };
+        let (expected,old_steps)=run(&old);
+        let (actual,new_steps)=run(&new);
+        assert_eq!(actual,expected);
+        assert!(old_steps>10_000,"old scan should exercise the regression: {old_steps}");
+        assert!(new_steps<1_000,"two candidates per status must stay bounded: {new_steps}");
+    }
+
+    #[test]
+    fn wp0340_refresh_scheduler_narrow_payload_preserves_cohorts_and_manual_filter() {
+        let conn=rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE job(id TEXT PRIMARY KEY,type TEXT,params_json TEXT,created_at_ms INTEGER,batch_id TEXT,status TEXT,track TEXT); CREATE TABLE youtube_subscription(id TEXT PRIMARY KEY,source_url TEXT,source_status TEXT); CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);").unwrap();
+        for (id,url,status) in [("feed","https://youtube.com/@x/videos","normal"),("shorts","https://youtube.com/@x/shorts","normal"),("playlist","https://youtube.com/playlist?list=x","normal"),("deleted","https://youtube.com/@gone","deleted")] {
+            conn.execute("INSERT INTO youtube_subscription VALUES(?1,?2,?3)",params![id,url,status]).unwrap();
+        }
+        for (id,sub,batch,created,manual) in [
+            ("a-playlist","playlist",Some("cohort-a"),1,None),
+            ("b-feed","feed",Some("cohort-a"),2,None),
+            ("c-shorts","shorts",Some("cohort-a"),2,None),
+            ("d-playlist","playlist",Some("cohort-b"),3,None),
+            ("e-feed","feed",Some("cohort-b"),4,Some("{\"manual\":true}")),
+            ("f-null","feed",None,5,None),
+            ("g-empty","feed",Some(""),5,Some("{\"manual\":false}")),
+            ("h-deleted","deleted",Some("cohort-a"),0,None),
+            ("i-bad-intent","feed",None,6,Some("malformed")),
+            ("j-missing","missing",None,7,None),
+        ] {
+            conn.execute("INSERT INTO job VALUES(?1,'youtube_subscription_refresh_v1',?2,?3,?4,'queued','youtube_recurring')",params![id,format!("{{\"subscription_id\":\"{sub}\",\"padding\":\"{}\"}}","x".repeat(4096)),created,batch]).unwrap();
+            if let Some(value)=manual {conn.execute("INSERT INTO meta VALUES(?1,?2)",params![format!("youtube_refresh_v1:intent:{id}"),value]).unwrap();}
+        }
+        conn.execute("INSERT INTO job VALUES('k-invalid','youtube_subscription_refresh_v1','invalid-json',8,NULL,'queued','youtube_recurring')",[]).unwrap();
+        for limit in [1_i64,2,4,20] {
+            for offset in [0_i64,1,3,8,1000] {
+                let run=|sql: &str| conn.prepare(sql).unwrap().query_map(params!["queued","youtube_recurring","youtube_subscription_refresh_v1",limit,offset],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+                assert_eq!(run(BACKGROUND_REFRESH_QUEUE_SQL),run(BACKGROUND_REFRESH_BEFORE_NARROW_SQL),"limit={limit}, offset={offset}");
+            }
+        }
+        let ordered=conn.prepare(BACKGROUND_REFRESH_QUEUE_SQL).unwrap().query_map(params!["queued","youtube_recurring","youtube_subscription_refresh_v1",20_i64,0_i64],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(ordered,["b-feed","c-shorts","a-playlist","d-playlist","f-null","g-empty","j-missing","k-invalid"]);
+    }
+
+
     #[test]
     fn operator_activity_pages_are_canonical_and_running_first() {
         let dir = tempfile::tempdir().unwrap();
@@ -37284,7 +39076,7 @@ EOF
     }
 
     #[test]
-    fn jobs_search_uses_global_exact_receipts_and_bounded_text_fallback() {
+    fn jobs_search_uses_global_exact_receipts_and_complete_text_scope() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().to_path_buf());
         db::ensure_schema(&paths).expect("schema");
@@ -37332,12 +39124,9 @@ EOF
         assert_eq!(by_video_id.len(), 1);
         assert_eq!(by_video_id[0].id, "ancient-exact");
 
-        assert!(
-            search_jobs(&paths, "ancient-marker", 10)
-                .expect("bounded old text search")
-                .is_empty(),
-            "arbitrary substring search must not scan beyond the recent candidate window",
-        );
+        let ancient = search_jobs(&paths, "ancient-marker", 10).expect("complete old text search");
+        assert_eq!(ancient.len(), 1);
+        assert_eq!(ancient[0].id, "ancient-exact");
         let malformed = search_jobs(&paths, "not-json", 10).expect("malformed JSON fallback");
         assert_eq!(malformed.len(), 1);
         assert_eq!(malformed[0].id, "malformed-json");
@@ -37539,7 +39328,7 @@ EOF
         let job = enqueue(&paths, JobType::DownloadDirectUrl, "{}".into()).expect("enqueue");
         let conn = db::open(&paths).expect("fixture connection");
         conn.execute("UPDATE job SET status='canceled' WHERE id=?1", [&job.id]).expect("user cancel");
-        let error = download_direct_media_asset(&paths, "http://127.0.0.1:1/never-requested.mkv", &job.id, None, None, None)
+        let error = download_direct_media_asset(&paths, "http://127.0.0.1:1/never-requested.mkv", true, &job.id, None, None, None)
             .expect_err("canceled before network");
         assert!(matches!(&error, EngineError::InstallFailed(message) if message == "job canceled"));
         assert!(!preserve_shutdown_interrupted_download(&paths, &job.id, &error));
@@ -37574,7 +39363,7 @@ EOF
             stream.read(&mut request).expect("request headers");
             stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").expect("response");
         });
-        let error = download_direct_media_asset(&paths, &format!("http://{address}/failure.mkv"), &job.id, None,
+        let error = download_direct_media_asset(&paths, &format!("http://{address}/failure.mkv"), true, &job.id, None,
             Some(dir.path().to_str().expect("path")), None).expect_err("real HTTP error");
         server.join().expect("owned server joined");
         assert!(matches!(&error, EngineError::InstallFailed(message) if message.contains("http 500")));
@@ -37934,6 +39723,182 @@ EOF
                 .max_concurrency,
             9
         );
+    }
+
+    #[test]
+    fn surreal_copied_youtube_refresh_uses_only_exact_local_job_sidecars() {
+        let scratch = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
+        let job = Uuid::new_v4().to_string();
+        let sibling = Uuid::new_v4().to_string();
+        assert!(SurrealYoutubeJobCookies::open(&paths).unwrap().is_none());
+        std::fs::create_dir_all(paths.job_secrets_dir()).unwrap();
+        let cookie_file = paths.job_cookie_secret_path(&job);
+        write_auth_cookie_secret_path(&cookie_file, "SID=synthetic-first").unwrap();
+        let directory = SurrealYoutubeJobCookies::open(&paths).unwrap().unwrap();
+        assert_eq!(directory.job_ids().unwrap(), vec![job.clone()]);
+        assert!(directory.read(&sibling).unwrap().is_none());
+        assert!(directory.read("../outside").unwrap().is_none());
+        let selected = directory.read(&job).unwrap().unwrap();
+        assert_eq!(selected, "SID=synthetic-first");
+        assert_ne!(youtube_auth_material_key_from_cookie(&selected), youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
+
+        let path_like = scratch.path().join("synthetic-external-cookie.txt");
+        std::fs::write(&path_like, "SID=synthetic-external").unwrap();
+        std::fs::write(paths.job_cookie_secret_path(&sibling), path_like.to_str().unwrap()).unwrap();
+        assert!(directory.read(&sibling).unwrap().is_none());
+        std::fs::remove_file(paths.job_cookie_secret_path(&sibling)).unwrap();
+        std::fs::hard_link(&path_like, paths.job_cookie_secret_path(&sibling)).unwrap();
+        assert!(directory.read(&sibling).unwrap().is_none());
+        assert_eq!(directory.read(&job).unwrap().as_deref(), Some("SID=synthetic-first"));
+    }
+
+    #[test]
+    fn surreal_copied_youtube_refresh_retains_exact_child_sign_in_by_parent_attempt() {
+        let scratch = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
+        let earlier = Uuid::new_v4().to_string();
+        let later = Uuid::new_v4().to_string();
+        let first_cookie = "SID=synthetic-first";
+        let next_cookie = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsynthetic-later\n";
+        let first = SurrealYoutubeJobCookies::retain_refresh(&paths, &earlier, 1, first_cookie).unwrap();
+        let second = SurrealYoutubeJobCookies::retain_refresh(&paths, &later, 2, next_cookie).unwrap();
+        assert_eq!(first, SurrealYoutubeJobCookies::retain_refresh(&paths, &earlier, 1, first_cookie).unwrap());
+        let directory = SurrealYoutubeJobCookies::open(&paths).unwrap().unwrap();
+        assert_eq!(directory.refresh_credentials().unwrap().len(), 2);
+        assert_eq!(directory.read_refresh(&later, &second).unwrap().as_deref(), Some(next_cookie));
+        assert!(directory.read_refresh(&earlier, &second).unwrap().is_none());
+        let wrong_attempt = CopiedRefreshCredential { parent_attempt: 3, ..second.clone() };
+        assert!(directory.read_refresh(&later, &wrong_attempt).unwrap().is_none());
+        std::fs::write(directory.0.join(first.filename(&earlier).unwrap()), "SID=synthetic-replacement").unwrap();
+        assert!(directory.read_refresh(&earlier, &first).unwrap().is_none());
+        assert_eq!(directory.read_refresh(&later, &second).unwrap().as_deref(), Some(next_cookie));
+    }
+
+    #[test]
+    fn surreal_copied_youtube_refresh_preserves_isolated_global_precedence() {
+        let scratch = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let cookie = r#"[{"domain":".youtube.com","name":"SID","value":"synthetic-global"}]"#;
+        let mut config = crate::config::YoutubeAuthConfig {
+            netscape_cookie_json: Some(cookie.into()),
+            browser_cookie_source: Some("chrome".into()),
+            last_verified_at_ms: None,
+            reconnect_required_at_ms: None,
+        };
+        crate::config::save_youtube_auth_config(&paths, &config).unwrap();
+        let auth = surreal_youtube_saved_auth(&paths).unwrap();
+        assert!(auth.browser_required);
+        assert!(auth.cookie.as_deref().is_some_and(|cookie| cookie.contains("synthetic-global")));
+        assert!(surreal_youtube_saved_session(&paths).unwrap().is_none());
+
+        config.netscape_cookie_json = None;
+        crate::config::save_youtube_auth_config(&paths, &config).unwrap();
+        let auth = surreal_youtube_saved_auth(&paths).unwrap();
+        assert!(auth.browser_required && auth.cookie.is_none());
+
+        config.browser_cookie_source = None;
+        config.reconnect_required_at_ms = Some(1);
+        crate::config::save_youtube_auth_config(&paths, &config).unwrap();
+        let auth = surreal_youtube_saved_auth(&paths).unwrap();
+        assert!(auth.browser_required && auth.cookie.is_none());
+    }
+
+    #[test]
+    fn surreal_installed_youtube_sign_in_follows_sqlite_precedence() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let installed = AppPaths::managed_for_test(
+            root.join("profile"), root.join("runtime").join("generations").join("test-runtime"),
+        );
+        let copy = AppPaths::new(root.join("copy"));
+        assert!(surreal_installed_profile(&installed) && !surreal_installed_profile(&copy));
+
+        // Nothing saved: an installed job reads the browser it names; a copy never reads one.
+        let auth = surreal_youtube_saved_auth(&installed).unwrap();
+        assert!(auth.browser_fallback && !auth.browser_required && auth.cookie.is_none());
+        assert_eq!(auth.browser_for(true, Some("Chrome")).unwrap().as_deref(), Some("chrome"));
+        assert_eq!(auth.browser_for(true, None).unwrap().as_deref(), Some(DEFAULT_BROWSER_COOKIE_SOURCE));
+        assert!(auth.browser_for(false, Some("chrome")).unwrap().is_none());
+        assert!(auth.browser_for(true, Some("netscape")).is_err());
+        let auth = surreal_youtube_saved_auth(&copy).unwrap();
+        assert!(!auth.browser_fallback && auth.browser_for(true, Some("chrome")).unwrap().is_none());
+
+        for paths in [&installed, &copy] {
+            std::fs::create_dir_all(paths.config_dir()).unwrap();
+        }
+        let cookie = r#"[{"domain":".youtube.com","name":"SID","value":"synthetic-global"}]"#;
+        let mut config = crate::config::YoutubeAuthConfig {
+            netscape_cookie_json: Some(cookie.into()),
+            browser_cookie_source: Some("chrome".into()),
+            last_verified_at_ms: None,
+            reconnect_required_at_ms: None,
+        };
+        // Imported cookie next to a saved browser: the cookie wins when installed.
+        crate::config::save_youtube_auth_config(&installed, &config).unwrap();
+        let auth = surreal_youtube_saved_auth(&installed).unwrap();
+        assert!(!auth.browser_required && !auth.browser_fallback && auth.browser_source.is_none());
+        assert!(surreal_youtube_saved_session(&installed).unwrap().is_some_and(|cookie| cookie.contains("synthetic-global")));
+        assert!(auth.browser_for(true, Some("firefox")).unwrap().is_none());
+        assert!(surreal_youtube_auth_fingerprint(&installed).unwrap().starts_with("cookie:"));
+
+        // No cookie, browser saved in Options: every download uses that browser.
+        config.netscape_cookie_json = None;
+        crate::config::save_youtube_auth_config(&installed, &config).unwrap();
+        let auth = surreal_youtube_saved_auth(&installed).unwrap();
+        assert!(auth.browser_fallback && auth.browser_required && auth.cookie.is_none());
+        assert_eq!(auth.browser_for(true, Some("firefox")).unwrap().as_deref(), Some("chrome"));
+        assert_eq!(auth.browser_for(false, None).unwrap().as_deref(), Some("chrome"));
+        assert_eq!(surreal_youtube_auth_fingerprint(&installed).unwrap(), "browser:chrome");
+
+        // A sign-in that needs reconnecting holds session work in both kinds of profile.
+        config.netscape_cookie_json = Some(cookie.into());
+        config.browser_cookie_source = None;
+        config.reconnect_required_at_ms = Some(1);
+        for paths in [&installed, &copy] {
+            crate::config::save_youtube_auth_config(paths, &config).unwrap();
+            let auth = surreal_youtube_saved_auth(paths).unwrap();
+            assert!(auth.browser_required && auth.cookie.is_none() && !auth.browser_fallback);
+            assert!(auth.browser_for(true, Some("firefox")).unwrap().is_none());
+        }
+        assert_eq!(surreal_youtube_auth_fingerprint(&copy).unwrap(), youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
+    }
+
+    #[test]
+    fn surreal_desktop_youtube_params_admit_browser_settings_only_when_installed() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let job = |settings: serde_json::Value| {
+            let mut params = serde_json::json!({
+                "url": "https://www.youtube.com/watch?v=abc123DEF45", "provider": "youtube_yt_dlp_v1",
+                "preset_id": "default", "filename_template": "{title}_{id}", "output_path_template": "{channel}",
+            });
+            params.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+            params
+        };
+        let browser = job(serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "firefox"}));
+        // (has a verified output route, recurring ticket, installed profile)
+        assert!(surreal_desktop_youtube_params(browser.clone(), id, false, false, false).is_err());
+        assert!(surreal_desktop_youtube_params(browser.clone(), id, true, true, false).is_ok());
+        let admitted = surreal_desktop_youtube_params(browser, id, false, false, true).unwrap();
+        assert!(admitted.use_browser_cookies);
+        let named_only = job(serde_json::json!({"browser_cookie_source": "firefox"}));
+        assert!(surreal_desktop_youtube_params(named_only.clone(), id, false, false, false).is_err());
+        assert!(surreal_desktop_youtube_params(named_only, id, false, false, true).is_ok());
+        let unknown = job(serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "netscape"}));
+        assert!(surreal_desktop_youtube_params(unknown, id, false, false, true).is_err());
+        // Unchanged in both kinds of profile: inline cookies, subfolders and unverified folders.
+        for installed in [false, true] {
+            for settings in [
+                serde_json::json!({"auth_cookie": "SID=synthetic"}),
+                serde_json::json!({"output_subdir": "nested"}),
+                serde_json::json!({"output_dir": "saved_folder"}),
+            ] {
+                assert!(surreal_desktop_youtube_params(job(settings), id, false, false, installed).is_err());
+            }
+            let saved = job(serde_json::json!({"output_dir": "saved_folder"}));
+            assert!(surreal_desktop_youtube_params(saved, id, true, false, installed).is_ok());
+        }
     }
 
     #[test]
@@ -40227,6 +42192,81 @@ EOF
     }
 
     #[test]
+    fn s6_fresh_singles_roll_back_claims_and_jobs_when_publication_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        db::ensure_schema(&paths).expect("schema");
+        let urls = ["GroupTest01", "GroupTest02"]
+            .map(|id| format!("https://www.youtube.com/watch?v={id}"));
+        db::write_context(&paths).unwrap().execute_batch(
+            "CREATE TRIGGER fail_second_publication BEFORE INSERT ON job
+             WHEN NEW.target_key='download_direct_url:youtube:GroupTest02'
+             BEGIN SELECT RAISE(ABORT, 'test publication failure'); END;",
+        ).unwrap();
+        let submit = || enqueue_download_direct_url_batch(
+            &paths, urls.to_vec(), None, None, Some(false), None, None,
+        );
+        let error = submit().expect_err("second insert fails");
+        assert!(error.to_string().contains("test publication failure"));
+        {
+            let conn = db::open_readonly(&paths).unwrap();
+            for sql in [
+                "SELECT COUNT(*) FROM job",
+                "SELECT COUNT(*) FROM media_source_identity WHERE active_job_id IS NOT NULL",
+                "SELECT COUNT(*) FROM media_source_association",
+            ] {
+                let count: i64 = conn.query_row(sql, [], |row| row.get(0)).unwrap();
+                assert_eq!(count, 0, "{sql}");
+            }
+        }
+        db::write_context(&paths).unwrap().execute_batch("DROP TRIGGER fail_second_publication").unwrap();
+        let jobs = submit().expect("batch can be submitted after the failure");
+        assert_eq!(jobs.len(), urls.len());
+        for (job, expected_url) in jobs.iter().zip(urls) {
+            let params: DownloadDirectUrlParams = serde_json::from_str(&job.params_json).unwrap();
+            assert_eq!(params.url, expected_url);
+            assert_eq!(job.status, JobStatus::Queued);
+        }
+    }
+
+    #[test]
+    fn s6_fresh_singles_leave_a_late_library_link_for_normal_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        db::ensure_schema(&paths).unwrap();
+        let url = "https://www.youtube.com/watch?v=GroupTest01";
+        let media = library::canonical_media_source(url).unwrap();
+        db::write_context(&paths).unwrap().execute(
+            "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path)
+             VALUES ('existing',1,'local','unrelated','Existing item','existing.mkv')", [],
+        ).unwrap();
+        let mut preflight = library::preflight_download_urls_for_claims_cancellable(
+            &paths, &[url.to_owned()], None, || false,
+        ).unwrap();
+        let (row, evidence) = preflight.pop().unwrap();
+        assert_eq!(row.status, "ready");
+        let evidence = evidence.unwrap();
+        db::write_context(&paths).unwrap().execute(
+            "UPDATE media_source_identity SET library_item_id='existing' WHERE service=?1 AND media_id=?2",
+            params![media.service, media.media_id],
+        ).unwrap();
+        let published = enqueue_fresh_youtube_singles_prefix(&paths, &None, vec![FreshYoutubeSingle {
+            url,
+            media,
+            target_key: job_target_migration::download_target_key(url, None).unwrap(),
+            params_json: "{}".into(),
+            evidence: &evidence,
+        }]).unwrap();
+        assert!(published.is_empty());
+        let conn = db::open_readonly(&paths).unwrap();
+        let identity: (String, Option<String>) = conn.query_row(
+            "SELECT library_item_id,active_job_id FROM media_source_identity WHERE media_id='GroupTest01'",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(identity, ("existing".into(), None));
+    }
+
+    #[test]
     fn s6_concurrent_enqueue_same_target_yields_one_row() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().to_path_buf());
@@ -40918,6 +42958,15 @@ EOF
         assert_eq!(auth.class, "authentication");
         assert!(auth.hold_reason.is_some());
         assert!(auth.retry_delay_ms.is_none());
+
+        let reels_auth = classify_provider_failure(
+            "instagram", "Source incomplete: reels: LoginRequiredException: Reels require authentication", 1,
+        );
+        assert_eq!(reels_auth.class, "authentication");
+        let incomplete = classify_provider_failure(
+            "instagram", "Source incomplete: reels: Instagram returned a repeated cursor", 1,
+        );
+        assert_eq!(incomplete.class, "index_incomplete");
 
         let rate = classify_provider_failure("instagram", "429 Please wait", 1);
         assert_eq!(rate.class, "rate_limit");
@@ -42015,6 +44064,7 @@ EOF
         let first = download_direct_media_asset(
             &paths,
             &first_url,
+            true,
             &job.id,
             None,
             Some(&output_dir_text),
@@ -42047,6 +44097,7 @@ EOF
         let completed = download_direct_media_asset(
             &paths,
             &retry_url,
+            true,
             &job.id,
             None,
             Some(&output_dir_text),
@@ -42489,7 +44540,7 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         write_managed_publication_receipt(&paths, &receipt).expect("publishing receipt");
 
         assert_eq!(
-            recover_managed_publication(&paths, provider, url)
+            recover_managed_publication(&paths, provider, url, None)
                 .expect("recover crash window")
                 .as_deref(),
             Some(published.as_path())
@@ -42504,7 +44555,7 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
             "imported"
         );
         assert!(
-            recover_managed_publication(&paths, provider, "https://example.invalid/other")
+            recover_managed_publication(&paths, provider, "https://example.invalid/other", None)
                 .unwrap()
                 .is_none(),
             "another source identity must never reuse this publication"
@@ -43912,6 +45963,169 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         assert_eq!(membership_count, 4);
     }
 
+
+    fn remaining_dispatch_fixture(url: &str) -> (tempfile::TempDir, AppPaths, rusqlite::Connection) {
+        let dir = tempfile::tempdir().unwrap(); let paths = AppPaths::new(dir.path().join("app")); db::ensure_schema(&paths).unwrap(); let conn = db::open(&paths).unwrap();
+        let params = serde_json::json!({"url":url,"provider":"youtube"}).to_string();
+        conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,track) VALUES('dispatch','download_direct_url','queued',0,?1,1,'','youtube_single')", [params]).unwrap();
+        (dir, paths, conn)
+    }
+    fn remaining_dispatch_item(conn: &rusqlite::Connection, id: &str, url: &str, created: i64) {
+        conn.execute("INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES(?1,?2,'url_direct',?3,?1,?4)", params![id,created,url,format!("{id}.mkv")]).unwrap();
+    }
+    fn remaining_dispatch_identity(conn: &rusqlite::Connection, url: &str, item: Option<&str>, active: Option<&str>) {
+        let source = library::canonical_media_source(url).unwrap();
+        conn.execute("INSERT INTO media_source_identity(service,media_id,canonical_url,library_item_id,active_job_id,repair_state,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,?5,'ready',1,?6) ON CONFLICT(service,media_id) DO UPDATE SET library_item_id=excluded.library_item_id,active_job_id=excluded.active_job_id,updated_at_ms=excluded.updated_at_ms", params![source.service,source.media_id,source.canonical_url,item,active,now_ms()]).unwrap();
+    }
+
+    #[test]
+    fn wp0342_playlist_exclusion_blocks_preflight_retry_and_dispatch() {
+        let url = "https://youtu.be/DispatchOwn";
+        let (dir, paths, conn) = remaining_dispatch_fixture(url);
+        let target_key = job_target_migration::download_target_key(url, None).unwrap();
+        conn.execute("UPDATE job SET target_key=?1 WHERE id='dispatch'", [target_key]).unwrap();
+        conn.execute(
+            "INSERT INTO playlist_exclusion(service,media_id,source_url,removed_from_subscription_id,removed_from_title,removed_at_ms)
+             VALUES('youtube','DispatchOwn',?1,'one','Playlist One',1)",
+            [url],
+        ).unwrap();
+        let preflight = library::preflight_download_urls(&paths, &[url.into()]).unwrap();
+        assert_eq!(preflight[0].status, "playlist_excluded");
+        let outcome = claim_job_for_track_controlled(
+            &paths, "dispatch", JobTrack::YoutubeSingle, |_| Ok(()),
+            |_| panic!("an excluded unsaved video has no file to probe"),
+        ).unwrap();
+        assert_eq!(outcome, DispatchClaimOutcome::SkippedOperatorDeleted);
+        assert!(retry_job_internal(&paths, "dispatch").is_err());
+        assert_eq!(get_job(&paths, "dispatch").unwrap().unwrap().status, JobStatus::Canceled);
+
+        conn.execute("UPDATE job SET status='queued',attempt_no=2 WHERE id='dispatch'", []).unwrap();
+        assert!(playlist_download_publication_allowed(&conn, Some("DispatchOwn"), "dispatch", Some(1)).unwrap());
+        let authorized = claim_job_for_track_controlled(
+            &paths, "dispatch", JobTrack::YoutubeSingle, |_| Ok(()),
+            |_| panic!("an unsaved video has no file to probe"),
+        ).unwrap();
+        assert!(matches!(authorized, DispatchClaimOutcome::Claimed { attempt_no: 2, .. }));
+        assert!(crate::playlist_exclusions::is_blocked_conn(&conn, "youtube", "DispatchOwn", None).unwrap());
+
+        let replacement = dir.path().join("replacement.mkv");
+        std::fs::write(&replacement, b"disposable test media").unwrap();
+        let import = |attempt| library::import_downloaded_file_with_lineage(
+            &paths, &replacement, url, DOWNLOAD_RIGHTS_NOTE_UNSPECIFIED,
+            DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP, now_ms(),
+            library::DownloadedFileLineageInput {
+                source_job_id: "dispatch".into(),
+                source_job_attempt_no: Some(attempt),
+                source_batch_id: None,
+                source_subscription_id: None,
+                classification: library::classify_direct_download_execution(url, None).unwrap(),
+            },
+        );
+        assert!(import(1).is_err());
+        assert!(crate::playlist_exclusions::is_blocked_conn(&conn, "youtube", "DispatchOwn", None).unwrap());
+        let item = import(2).unwrap();
+        assert_eq!(library::get_item_by_id(&paths, &item.id).unwrap().file_status, "available");
+        assert!(!crate::playlist_exclusions::is_blocked_conn(&conn, "youtube", "DispatchOwn", None).unwrap());
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_legacy_hit_probes_effective_projection_without_leases() {
+        let url = "https://youtu.be/DispatchHit"; let (_dir, paths, conn) = remaining_dispatch_fixture(url); remaining_dispatch_item(&conn, "kept", url, 1);
+        let runtime = db::AppDatabase::for_paths(&paths).unwrap(); let mut attempts = 0; let mut probes = 0;
+        let result = claim_job_for_track_controlled(&paths, "dispatch", JobTrack::YoutubeSingle, |_| { attempts += 1; Ok(()) }, |path| {
+            probes += 1; assert_eq!(path, "kept.mkv"); assert_eq!(runtime.snapshot().active_readers, 0); assert!(!runtime.snapshot().writer_active);
+            let mut writer = db::write_context(&paths).unwrap(); writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap().commit().unwrap(); library::MediaPathObservation::Present
+        }).unwrap();
+        assert_eq!(result, DispatchClaimOutcome::SkippedPresent); assert_eq!((attempts,probes),(1,1));
+        assert_eq!(conn.query_row("SELECT status FROM job WHERE id='dispatch'", [], |r|r.get::<_,String>(0)).unwrap(), "canceled");
+        assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity", [], |r|r.get::<_,String>(0)).unwrap(), "kept");
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_miss_commits_job_identity_and_context_atomically() {
+        let url = "https://youtu.be/DispatchMis"; let (_dir, paths, conn) = remaining_dispatch_fixture(url); let before: String = conn.query_row("SELECT params_json FROM job", [], |r|r.get(0)).unwrap();
+        let result = claim_job_for_track_controlled(&paths, "dispatch", JobTrack::YoutubeSingle, |_|Ok(()), |_|panic!("miss cannot probe")).unwrap();
+        assert!(matches!(result, DispatchClaimOutcome::Claimed { ref params_json, .. } if params_json==&before));
+        assert_eq!(conn.query_row("SELECT status FROM job", [], |r|r.get::<_,String>(0)).unwrap(), "running");
+        assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity", [], |r|r.get::<_,String>(0)).unwrap(), "dispatch");
+        assert_eq!(conn.query_row("SELECT source_job_id FROM media_source_association", [], |r|r.get::<_,String>(0)).unwrap(), "dispatch");
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_generation_schema_and_link_races_reprepare_outside_writer() {
+        for change in ["generation","schema","link"] {
+            let url = "https://youtu.be/DispatchRac"; let (_dir, paths, conn) = remaining_dispatch_fixture(url); remaining_dispatch_item(&conn,"older",url,1); remaining_dispatch_item(&conn,"protected","https://example.com/other",2); let mut attempts=0;
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|attempt| {
+                attempts+=1; if attempt==0 {match change {
+                    "generation"=>remaining_dispatch_item(&conn,"newer",url,3),
+                    "schema"=>{conn.execute("CREATE INDEX owned_dispatch_schema ON library_item(title)",[])?;},
+                    _=>remaining_dispatch_identity(&conn,url,Some("protected"),None),
+                }} Ok(())
+            },|_|library::MediaPathObservation::Missing).unwrap();
+            assert!(matches!(result,DispatchClaimOutcome::Claimed{..}));assert_eq!(attempts,2,"{change}");let expected=match change {"generation"=>"newer","link"=>"protected",_=>"older"};
+            assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity",[],|r|r.get::<_,String>(0)).unwrap(),expected);
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_path_change_reprobes_but_changed_job_params_defers() {
+        for change in ["path","params"] {
+            let url="https://youtu.be/DispatchMut";let(_dir,paths,conn)=remaining_dispatch_fixture(url);remaining_dispatch_item(&conn,"kept",url,1);let mut attempts=0;let mut probes=0;
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|attempt| {
+                attempts+=1;if attempt==0 {if change=="path" {conn.execute("UPDATE library_item SET media_path='new.mkv'",[])?;}else{conn.execute("UPDATE job SET params_json='{\"url\":\"https://youtu.be/ChangedURL1\"}' WHERE id='dispatch'",[])?;}}Ok(())
+            },|path| {probes+=1;if path=="new.mkv" {library::MediaPathObservation::Present}else{library::MediaPathObservation::Missing}}).unwrap();
+            if change=="path" {assert_eq!(result,DispatchClaimOutcome::SkippedPresent);assert_eq!((attempts,probes),(2,2));}
+            else {assert_eq!(result,DispatchClaimOutcome::DeferredChanged);assert_eq!(attempts,1);assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(conn.query_row("SELECT status FROM job",[],|r|r.get::<_,String>(0)).unwrap(),"queued");}
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_stale_errors_retry_and_unchanged_errors_publish_nothing() {
+        for changed in [false,true] {
+            let url="https://youtu.be/DispatchBad";let(_dir,paths,conn)=remaining_dispatch_fixture(url);remaining_dispatch_item(&conn,"bad",url,1);remaining_dispatch_item(&conn,"protected","https://example.com/other",2);conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();let mut attempts=0;
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|attempt| {attempts+=1;if changed&&attempt==0 {remaining_dispatch_identity(&conn,url,Some("protected"),None);}Ok(())},|_|library::MediaPathObservation::Missing);
+            if changed {assert!(matches!(result.unwrap(),DispatchClaimOutcome::Claimed{..}));assert_eq!(attempts,2);}
+            else {assert!(matches!(result,Err(EngineError::Database(_))));assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(conn.query_row("SELECT status FROM job",[],|r|r.get::<_,String>(0)).unwrap(),"queued");}
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_four_invalidations_and_sql_failure_leave_job_queued() {
+        for failure in ["invalidations","sql","shutdown"] {
+            let url="https://youtu.be/DispatchEnd";let(_dir,paths,conn)=remaining_dispatch_fixture(url);let mut attempts=0;
+            if failure=="sql" {conn.execute_batch("CREATE TRIGGER owned_dispatch_abort BEFORE INSERT ON media_source_association BEGIN SELECT RAISE(ABORT,'owned dispatch abort'); END;").unwrap();}
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|attempt| {attempts+=1;if failure=="invalidations" {remaining_dispatch_item(&conn,&format!("unrelated{attempt}"),"https://example.com/other",attempt as i64);}if failure=="shutdown" {return Err(EngineError::JobInterruptedByShutdown);}Ok(())},|_|panic!("miss cannot probe"));
+            match failure {"invalidations"=>{assert_eq!(result.unwrap(),DispatchClaimOutcome::DeferredChanged);assert_eq!(attempts,4);},"shutdown"=>assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown))),_=>assert!(matches!(result,Err(EngineError::Database(_))))}
+            assert_eq!(conn.query_row("SELECT status FROM job WHERE id='dispatch'",[],|r|r.get::<_,String>(0)).unwrap(),"queued");
+            for table in ["media_source_identity","media_source_alias","media_source_association"] {assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);}
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_competing_claim_and_late_tombstone_preserve_authority() {
+        for change in ["active","deleted","authorized"] {
+            let url="https://youtu.be/DispatchOwn";let(_dir,paths,conn)=remaining_dispatch_fixture(url);remaining_dispatch_item(&conn,"kept",url,1);let mut attempts=0;
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|attempt| {
+                attempts+=1;if attempt==0 {if change=="active" {
+                    conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path) VALUES('other','download_direct_url','queued',0,'{}',1,'')",[])?;remaining_dispatch_identity(&conn,url,Some("kept"),Some("other"));
+                }else{conn.execute("UPDATE library_item SET file_status='operator_deleted',file_redownload_authorized_job_id=?1",[if change=="authorized" {"dispatch"}else{"original"}])?;}}Ok(())
+            },|_|library::MediaPathObservation::Missing).unwrap();
+            assert_eq!(attempts,2);
+            match change {"active"=>{assert_eq!(result,DispatchClaimOutcome::SkippedActive);assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity",[],|r|r.get::<_,String>(0)).unwrap(),"other");},"deleted"=>{assert_eq!(result,DispatchClaimOutcome::SkippedOperatorDeleted);assert_eq!(conn.query_row("SELECT file_redownload_authorized_job_id FROM library_item",[],|r|r.get::<_,String>(0)).unwrap(),"original");},_=>assert!(matches!(result,DispatchClaimOutcome::Claimed{..}))}
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_dispatch_storage_states_keep_exact_existing_outcomes() {
+        for observation in [library::MediaPathObservation::Missing,library::MediaPathObservation::Slow,library::MediaPathObservation::Unreachable] {
+            let url="https://youtu.be/DispatchNas";let(_dir,paths,conn)=remaining_dispatch_fixture(url);remaining_dispatch_item(&conn,"kept",url,1);
+            let result=claim_job_for_track_controlled(&paths,"dispatch",JobTrack::YoutubeSingle,|_|Ok(()),|_|observation).unwrap();
+            if matches!(observation,library::MediaPathObservation::Missing) {assert!(matches!(result,DispatchClaimOutcome::Claimed{..}));}
+            else {assert_eq!(result,DispatchClaimOutcome::DeferredStorage);assert_eq!(conn.query_row("SELECT status FROM job",[],|r|r.get::<_,String>(0)).unwrap(),"queued");}
+            assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity",[],|r|r.get::<_,String>(0)).unwrap(),"kept");
+        }
+    }
+
     #[test]
     fn execution_identity_gate_suppresses_present_and_duplicate_jobs_and_claims_missing() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -44070,6 +46284,9 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
             [],
         )
         .expect("subscription");
+        for id in ["refresh-one", "refresh-two"] {
+            conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,track) VALUES(?1,'tiktok_subscription_refresh_v1','running',0,'{}',1,'','tiktok_recurring')", [id]).unwrap();
+        }
         drop(conn);
         let params = TiktokSubscriptionRefreshV1Params {
             subscription_id: "tt-sub".to_string(),
@@ -44262,6 +46479,222 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
             params![id, now_ms()],
         )
         .expect("insert job");
+    }
+
+    #[test]
+    fn wp0343_direct_media_retry_preserves_each_lane_and_skips_sleeping_jobs_before_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("media-retry"));
+        db::ensure_schema(&paths).unwrap();
+        let mut conn = db::open(&paths).unwrap();
+        let lanes = [
+            (JobTrack::YoutubeSingle, "https://youtu.be/AutoRetry01", None),
+            (JobTrack::YoutubeRecurring, "https://youtu.be/AutoRetry02", Some("youtube-sub")),
+            (JobTrack::OtherVideo, "https://example.com/media/clip.mp4", None),
+            (JobTrack::InstagramSingle, "https://www.instagram.com/p/RetryOne/", None),
+            (JobTrack::InstagramRecurring, "https://www.instagram.com/p/RetryTwo/", Some("instagram-sub")),
+            (JobTrack::TiktokSingle, "https://www.tiktok.com/@demo/video/7123456789000000001", None),
+            (JobTrack::TiktokRecurring, "https://www.tiktok.com/@demo/video/7123456789000000002", Some("tiktok-sub")),
+        ];
+        let now = now_ms();
+        for (track, url, subscription_id) in lanes {
+            let id = track.as_str();
+            let ready = format!("{id}-ready");
+            let original = serde_json::json!({"url": url, "subscription_id": subscription_id,
+                "output_dir": "original-destination"}).to_string();
+            conn.execute(
+                "INSERT INTO job(id,type,status,progress,params_json,created_at_ms,started_at_ms,logs_path,track,batch_id)
+                 VALUES(?1,'download_direct_url','running',0.6,?2,10,20,'first.log',?3,'original-batch'),
+                       (?4,'download_direct_url','queued',0,?2,11,NULL,'ready.log',?3,'original-batch')",
+                params![id, original, track.as_str(), ready],
+            ).unwrap();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            assert_eq!(
+                requeue_verified_media_failure_conn(&tx, id, 1, "verified transfer interrupted", now).unwrap(),
+                MediaRetryDisposition::Requeued
+            );
+            tx.commit().unwrap();
+            let row = conn.query_row(
+                "SELECT status,attempt_no,media_retry_count,media_retry_not_before_ms,track,
+                        batch_id,params_json,created_at_ms,error FROM job WHERE id=?1", [id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?, row.get::<_, usize>(2)?,
+                    row.get::<_, i64>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?, row.get::<_, i64>(7)?, row.get::<_, String>(8)?)),
+            ).unwrap();
+            assert_eq!(row, ("queued".into(), 2, 1, now + 30_000, id.into(), "original-batch".into(),
+                original, 10, format!("[media-retry:{}:1:2] verified transfer interrupted", now + 30_000)));
+            let history: (String, String, i64, i64) = conn.query_row(
+                "SELECT status,error,started_at_ms,finished_at_ms FROM job_attempt WHERE job_id=?1 AND attempt_no=1",
+                [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            ).unwrap();
+            assert_eq!(history, ("failed".into(), "verified transfer interrupted".into(), 20, now));
+            assert_eq!(
+                fetch_queued_jobs_for_track(&paths, track, 1).unwrap()[0].0,
+                ready, "the sleeping job may not consume a dispatch slot for {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn wp0343_direct_media_retry_checks_final_claim_pause_cancellation_and_exhaustion() {
+        let (_dir, paths) = selected_queue_fixture();
+        let mut conn = db::open(&paths).unwrap();
+        let id = "selected";
+        conn.execute("UPDATE job SET status='running' WHERE id=?1", [id]).unwrap();
+        conn.execute("INSERT INTO job_selected_download(job_id,attempt_no,ordinal) VALUES(?1,1,0)", [id]).unwrap();
+        conn.execute("INSERT INTO meta(key,value) VALUES('jobs_queue_paused','1') ON CONFLICT(key) DO UPDATE SET value='1'", []).unwrap();
+        let now = now_ms();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 1, "timeout", now).unwrap(), MediaRetryDisposition::Requeued);
+        tx.commit().unwrap();
+        assert!(is_queue_paused_conn(&conn).unwrap());
+        assert!(!selected_download_allowed_conn(&conn, id).unwrap());
+        assert!(fetch_queued_jobs_for_track(&paths, JobTrack::YoutubeSingle, 10).unwrap().is_empty());
+        assert_eq!(claim_job_for_track(&paths, id, JobTrack::YoutubeSingle).unwrap(), DispatchClaimOutcome::DeferredRetry);
+        conn.execute("UPDATE job SET media_retry_not_before_ms=1 WHERE id=?1", [id]).unwrap();
+        assert_eq!(claim_job_for_track(&paths, id, JobTrack::YoutubeSingle).unwrap(), DispatchClaimOutcome::DeferredChanged);
+        conn.execute("UPDATE meta SET value='0' WHERE key='jobs_queue_paused'", []).unwrap();
+        let mut checkpoint = false;
+        assert_eq!(claim_job_for_track_controlled(&paths, id, JobTrack::YoutubeSingle, |_| {
+            checkpoint = true;
+            let other = db::write_context(&paths)?;
+            other.execute("UPDATE job SET media_retry_not_before_ms=?1 WHERE id=?2", params![now + 60_000, id])?;
+            Ok(())
+        }, |_| panic!("the source has no local output")).unwrap(), DispatchClaimOutcome::DeferredRetry);
+        assert!(checkpoint);
+        conn.execute("UPDATE job SET media_retry_not_before_ms=1 WHERE id=?1", [id]).unwrap();
+        assert!(matches!(claim_job_for_track(&paths, id, JobTrack::YoutubeSingle).unwrap(),
+            DispatchClaimOutcome::Claimed { attempt_no: 2, .. }));
+        assert!(get_job(&paths, id).unwrap().unwrap().error.unwrap().starts_with("[media-retry:"));
+        assert_eq!(requeue_orphaned_running_jobs(&conn).unwrap(), 1);
+        let interrupted = get_job(&paths, id).unwrap().unwrap();
+        assert_eq!(interrupted.status, JobStatus::Queued);
+        assert_eq!(interrupted.attempt_no, 2);
+        assert!(interrupted.error.unwrap().starts_with("[media-retry:"));
+        assert!(matches!(claim_job_for_track(&paths, id, JobTrack::YoutubeSingle).unwrap(),
+            DispatchClaimOutcome::Claimed { attempt_no: 2, .. }));
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 1, "stale attempt", now).unwrap(), MediaRetryDisposition::Stale);
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 2, "second timeout", now).unwrap(), MediaRetryDisposition::Requeued);
+        tx.commit().unwrap();
+        conn.execute("UPDATE job SET status='running' WHERE id=?1", [id]).unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 3, "third timeout", now).unwrap(), MediaRetryDisposition::Exhausted);
+        tx.commit().unwrap();
+        set_failed_for_attempt(&paths, id, Some(3), "[media-retry-stopped:exhausted] third timeout").unwrap();
+        let attempts: i64 = conn.query_row("SELECT count(*) FROM job_attempt WHERE job_id=?1", [id], |row| row.get(0)).unwrap();
+        assert_eq!(attempts, 2);
+        let job = get_job(&paths, id).unwrap().unwrap();
+        assert_eq!(job.status, JobStatus::Failed);
+        assert_eq!(job.error.as_deref(), Some("[media-retry-stopped:exhausted] third timeout"));
+        conn.execute("UPDATE job SET status='canceled' WHERE id=?1", [id]).unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 3, "canceled", now).unwrap(), MediaRetryDisposition::Stale);
+        tx.commit().unwrap();
+        assert_eq!(get_job(&paths, id).unwrap().unwrap().status, JobStatus::Canceled);
+    }
+
+    #[test]
+    fn wp0343_direct_media_retry_refuses_exclusions_saved_and_operator_deleted_media() {
+        let (_dir, paths) = selected_queue_fixture();
+        let mut conn = db::open(&paths).unwrap();
+        let id = "selected";
+        let url = "https://youtu.be/AutoRetry01";
+        let params_json = serde_json::json!({"url": "https://cdn.example.com/clip.mp4",
+            "canonical_source_url": url}).to_string();
+        conn.execute("UPDATE job SET status='running',params_json=?1 WHERE id=?2", params![params_json, id]).unwrap();
+        conn.execute(
+            "INSERT INTO playlist_exclusion(service,media_id,source_url,removed_from_subscription_id,
+                                             removed_from_title,removed_at_ms,restore_job_id,restore_attempt_no)
+             VALUES('youtube','AutoRetry01',?1,'playlist','Source playlist',1,?2,1)",
+            params![url, id],
+        ).unwrap();
+        assert!(!crate::playlist_exclusions::is_blocked_conn(&conn, "youtube", "AutoRetry01", Some((id, 1))).unwrap());
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        assert_eq!(requeue_verified_media_failure_conn(&tx, id, 1, "timeout", now_ms()).unwrap(), MediaRetryDisposition::Ineligible);
+        tx.commit().unwrap();
+        conn.execute("DELETE FROM playlist_exclusion", []).unwrap();
+        conn.execute(
+            "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,file_status)
+             VALUES('existing',1,'local',?1,'Existing','existing.mkv','available')", [url],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO media_source_identity(service,media_id,canonical_url,library_item_id,created_at_ms,updated_at_ms)
+             VALUES('youtube','AutoRetry01',?1,'existing',1,1)", [url],
+        ).unwrap();
+        for status in ["available", "operator_deleted", "delete_pending"] {
+            conn.execute("UPDATE library_item SET file_status=?1 WHERE id='existing'", [status]).unwrap();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            assert_eq!(requeue_verified_media_failure_conn(&tx, id, 1, "timeout", now_ms()).unwrap(), MediaRetryDisposition::Ineligible);
+            tx.commit().unwrap();
+        }
+        let attempts: i64 = conn.query_row("SELECT count(*) FROM job_attempt WHERE job_id=?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(attempts, 0);
+        assert_eq!(get_job(&paths, id).unwrap().unwrap().attempt_no, 1);
+    }
+
+    #[test]
+    fn wp0343_direct_media_retry_does_not_treat_provider_output_as_destination_failure() {
+        let provider_error = format!("model/tool install failed: managed_yt_dlp failed: {}: provider message",
+            root_rebind::DESTINATION_NOT_RESPONDING);
+        assert!(!is_destination_unreachable_error(&provider_error));
+    }
+
+    #[test]
+    fn destination_wait_retains_original_job_and_resumes_without_attempt_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        seed_app_busy_job_row(&paths, "storage-wait");
+        write_job_cookie_secret(&paths, "storage-wait", "sessionid=fixture").unwrap();
+        let original = r#"{"output_dir":"unavailable-library/original-folder"}"#;
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("UPDATE job SET progress=0.7, params_json=?1, app_busy_attempts=99, track='youtube_single' WHERE id='storage-wait'", [original]).unwrap();
+        }
+        for _ in 0..7 {
+            requeue_job_for_destination_wait(&paths, "storage-wait", "download folder is not responding").unwrap();
+            clear_terminal_download_cookie(&paths, "storage-wait");
+            assert!(read_job_cookie_secret(&paths, "storage-wait").is_some());
+            assert!(fetch_queued_jobs_for_track(&paths, JobTrack::YoutubeSingle, 10).unwrap().is_empty());
+            assert_eq!(claim_job_for_track(&paths, "storage-wait", JobTrack::YoutubeSingle).unwrap(), DispatchClaimOutcome::DeferredStorage);
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("UPDATE job SET status='running' WHERE id='storage-wait'", []).unwrap();
+        }
+        requeue_job_for_destination_wait(&paths, "storage-wait", "download folder is not responding").unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            let (status, progress, params, attempts): (String, f64, String, i64) = conn.query_row(
+                "SELECT status, progress, params_json, app_busy_attempts FROM job WHERE id='storage-wait'", [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap();
+            assert_eq!((status.as_str(), progress, params.as_str(), attempts), ("queued", 0.7, original, 99));
+            conn.execute("UPDATE job SET error='[destination-wait:1] waiting' WHERE id='storage-wait'", []).unwrap();
+        }
+        assert_eq!(fetch_queued_jobs_for_track(&paths, JobTrack::YoutubeSingle, 10).unwrap().len(), 1);
+        assert!(matches!(claim_job_for_track(&paths, "storage-wait", JobTrack::YoutubeSingle).unwrap(), DispatchClaimOutcome::Claimed { .. }));
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("UPDATE job SET status='failed' WHERE id='storage-wait'", []).unwrap();
+        }
+        clear_terminal_download_cookie(&paths, "storage-wait");
+        assert!(read_job_cookie_secret(&paths, "storage-wait").is_none());
+    }
+
+    #[test]
+    fn destination_resolution_preserves_configured_root_without_local_fallback() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().join("state"));
+        paths.ensure_dirs().unwrap();
+        let target = dir.path().join("configured-library");
+        paths.set_download_dir_override(&target).unwrap();
+        assert_eq!(paths.effective_download_dir_with_fallback().unwrap(), (target.clone(), false));
+        assert!(!paths.local_fallback_download_dir().exists());
+        let resolved = resolve_downloads_dir_with_override(&paths, None, Some("videos")).unwrap();
+        assert_eq!(resolved, target.join("videos"));
+        assert!(resolved.is_dir());
+        assert!(!paths.local_fallback_download_dir().exists());
+        let file = dir.path().join("not-a-directory");
+        std::fs::write(&file, b"existing").unwrap();
+        assert!(ensure_download_destination(&file).unwrap_err().to_string().contains("not a folder"));
     }
 
     #[test]
@@ -44626,6 +47059,73 @@ mod install_proof_dispatch_tests {
 }
 
 #[cfg(test)]
+mod lane_dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn lane_dispatch_foreground_starts_while_background_dispatch_is_blocked() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(temp.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        db::write_context(&paths).unwrap().execute(
+            "INSERT INTO job(id,type,status,progress,params_json,created_at_ms,track,logs_path) VALUES('lane-single','import_local','queued',0,'{}',1,'instagram_single','')", [],
+        ).unwrap();
+        let (blocked_tx, blocked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let background = spawn_runner_service(RunnerService::YoutubeRefresh, move || {
+            blocked_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        }).unwrap();
+        blocked_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let guard = InstallProofDispatchGuard {
+            check: Arc::new(|_, _| Ok(())),
+            targets: Arc::new(|_, _| Ok(())),
+            enter: Arc::new(move |_, _| {
+                entered_tx.send(()).unwrap();
+                Err(EngineError::InstallFailed("owned lane test stops before media work".into()))
+            }),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let joins = Arc::new(Mutex::new(Vec::new()));
+        let worker_joins = joins.clone();
+        let runtime = job_track_runtime_state(&paths);
+        let foreground = spawn_runner_service(RunnerService::Track(JobTrack::InstagramSingle), move || {
+            runner_loop(paths, worker_stop, runtime, worker_joins, Some(guard),
+                RunnerService::Track(JobTrack::InstagramSingle),
+                Arc::new(Mutex::new(YoutubeWorkerStartGate::default())));
+        }).unwrap();
+        let dispatched = entered_rx.recv_timeout(Duration::from_secs(5));
+        stop.store(true, Ordering::SeqCst);
+        release_tx.send(()).unwrap();
+        foreground.join().unwrap();
+        background.join().unwrap();
+        for join in std::mem::take(&mut *joins.lock().unwrap()) { join.join().unwrap(); }
+        dispatched.expect("canonical claim and worker entry must proceed before background release");
+    }
+
+    #[test]
+    fn lane_dispatch_shared_youtube_gate_keeps_pacing_and_fairness_without_holding_a_permit() {
+        let gate = Arc::new(Mutex::new(YoutubeWorkerStartGate::default()));
+        let single = YoutubeStartWaiter::new(gate.clone(), JobTrack::YoutubeSingle);
+        let recurring = YoutubeStartWaiter::new(gate.clone(), JobTrack::YoutubeRecurring);
+        assert!(gate.try_lock().is_ok(), "registered waiters must not own the gate lock");
+        assert!(!recurring.try_start(5), "foreground gets the first shared start");
+        assert!(single.try_start(5));
+        assert!(!recurring.try_start(5), "separate dispatchers cannot bypass shared spacing");
+        gate.lock().unwrap().pacing.last_start = Instant::now().checked_sub(Duration::from_secs(5));
+        assert!(!single.try_start(5), "recurring waiter receives its fair next turn");
+        assert!(recurring.try_start(0));
+        assert!(single.try_start(0));
+        drop(single);
+        drop(recurring);
+        assert_eq!(gate.lock().unwrap().pending, [0, 0]);
+    }
+}
+
+#[cfg(test)]
 mod private_phase2_admission_tests {
     use super::*;
     #[test]
@@ -44660,5 +47160,180 @@ mod private_phase2_admission_tests {
         assert!(enqueue_install_phase2_packs_v1_private_exact(&paths,true).is_err());
         let row=get_job(&paths,&imported.id).unwrap().unwrap(); assert_eq!(row.params_json,imported.params_json); assert_eq!(row.status,JobStatus::Queued);
         let conn=db::open_readonly(&paths).unwrap(); assert_eq!(conn.query_row("SELECT COUNT(*) FROM job",[],|row|row.get::<_,i64>(0)).unwrap(),1);
+    }
+
+    #[test]
+    fn wp0340_flat_metadata_url_boundary_preserves_tabs_and_rejects_video_or_ambiguous_urls() {
+        for url in [
+            "https://www.youtube.com/@mayninxtxxn/videos", "https://www.youtube.com/@mayninxtxxn/shorts",
+            "https://www.youtube.com/@CHORI04/videos", "https://www.youtube.com/@CHORI04/shorts",
+            "https://youtube.com/@creator", "https://m.youtube.com/channel/UC123/streams",
+            "https://www.youtube.com/c/creator/videos", "https://www.youtube.com/user/creator/",
+            "https://www.youtube.com/playlist?list=PL123",
+        ] { assert!(is_youtube_flat_metadata_url(url), "{url}"); }
+        for url in [
+            "https://youtu.be/abc", "https://www.youtube.com/watch?v=abc", "https://www.youtube.com/shorts/abc",
+            "https://www.youtube.com/live/abc", "https://www.youtube.com/@creator/live",
+            "https://www.youtube.com/@creator/videos?v=abc", "https://www.youtube.com/@creator/shorts#video",
+            "https://www.youtube.com/playlist?list=PL123&v=abc", "https://www.youtube.com/playlist?list=",
+            "https://www.youtube.com/playlist?list=one&list=two", "https://www.youtube.com/@creator//videos",
+            "https://www.youtube.com/@creator%2Fwatch/videos", "https://user@www.youtube.com/@creator/videos",
+            "https://www.youtube.com:444/@creator/videos", "https://www.youtube.com.evil/@creator/videos",
+            "https://evil.youtube.com/@creator/videos", "file:///youtube.com/@creator/videos", "not-a-url",
+        ] { assert!(!is_youtube_flat_metadata_url(url), "{url}"); }
+    }
+
+    #[test]
+    fn wp0340_flat_metadata_args_keep_auth_pacing_and_do_not_request_player_provider() {
+        let baseline = vec!["--flat-playlist", "--skip-download", "--sleep-requests", "2", "--cookies", "owned-cookie-path"]
+            .into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let mut args = baseline.clone();
+        let js = append_flat_playlist_runtime_args(&mut args, "https://www.youtube.com/@CHORI04/shorts", |_| {
+            panic!("flat metadata must not enter unavailable player-provider gate")
+        }).unwrap();
+        assert!(!js);
+        assert_eq!(&args[..baseline.len()], &baseline);
+        assert_eq!(args.last().unwrap(), "--no-plugin-dirs");
+        for url in ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://www.youtube.com/shorts/abc", "https://www.youtube.com/@creator/videos?v=abc"] {
+            let mut args = baseline.clone();
+            let error = append_flat_playlist_runtime_args(&mut args, url, |_| {
+                Err(EngineError::InstallFailed("provider unavailable".into()))
+            }).unwrap_err();
+            assert!(error.to_string().contains("provider unavailable"));
+            assert_eq!(args, baseline);
+        }
+    }
+
+    #[test]
+    fn wp0340_flat_metadata_scheduler_uses_current_canonical_url_not_job_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(temp.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms) VALUES('flat-proof','Proof','https://www.youtube.com/@CHORI04/shorts','',1,1)", []).unwrap();
+        }
+        let params = serde_json::to_string(&YoutubeSubscriptionRefreshV1Params {
+            subscription_id: "flat-proof".into(), source_display_name: None,
+            source_page_url: Some("https://www.youtube.com/watch?v=spoof".into()),
+            max_items: Some(1), output_dir: None, preset_id: None,
+        }).unwrap();
+        assert!(!subscription_refresh_requires_po_provider(&paths, &params).unwrap());
+        {
+            let conn = db::write_context(&paths).unwrap();
+            conn.execute("UPDATE youtube_subscription SET source_url='https://www.youtube.com/watch?v=canonical' WHERE id='flat-proof'", []).unwrap();
+        }
+        assert!(subscription_refresh_requires_po_provider(&paths, &params).unwrap());
+        assert!(subscription_refresh_requires_po_provider(&paths, "not-json").is_err());
+        let missing = params.replace("flat-proof", "missing-proof");
+        assert!(subscription_refresh_requires_po_provider(&paths, &missing).is_err());
+    }
+
+    #[test]
+    fn wp0340_flat_metadata_lookup_errors_preserve_original_provider_gate() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(temp.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        for params in ["not-json", r#"{"subscription_id":"missing-proof"}"#] {
+            let decision = subscription_refresh_requires_po_provider(&paths, params);
+            assert!(decision.is_err());
+            assert!(decision.unwrap_or(true), "lookup errors require the original provider gate");
+        }
+        // Bind that decision to the real dispatch consumer: an error cannot select `continue`
+        // before the existing provider gate and worker error persistence.
+        let source = include_str!("jobs.rs");
+        let start = source.find("let provider_required = subscription_refresh_requires_po_provider(&paths, &params_json)").unwrap();
+        let dispatch = &source[start..source[start..].find("let adaptive_scheduler_policy =").unwrap() + start];
+        assert!(dispatch.contains(".unwrap_or(true)"));
+        assert!(dispatch.contains("if provider_required && !tools::youtube_po_provider_runtime_status(&paths).healthy"));
+        assert!(!dispatch.contains("Err(_) => continue"));
+    }
+
+    #[test]
+    fn wp0340_refresh_shutdown_preserves_original_metadata_secret_and_retry_budget() {
+        let dir=tempfile::tempdir().unwrap();let paths=AppPaths::new(dir.path().join("app"));db::ensure_schema(&paths).unwrap();
+        let conn=db::open(&paths).unwrap();
+        conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms,last_checked_at_ms,upstream_total,consecutive_failures,next_allowed_refresh_at_ms) VALUES('shutdown-sub','Preserved','https://www.youtube.com/@fixture/videos','preserved',1,1,123,777,4,999)",[]).unwrap();
+        let job=enqueue_with_type_item_batch_track_and_id_conn(&conn,&paths,JobType::YoutubeSubscriptionRefreshV1,"{\"subscription_id\":\"shutdown-sub\"}".into(),None,Some("original-refresh-batch".into()),JobTrack::YoutubeRecurring,"owned-shutdown-refresh".into()).unwrap();
+        conn.execute("UPDATE job SET status='running',started_at_ms=2 WHERE id=?1",[&job.id]).unwrap();drop(conn);
+        write_job_cookie_secret(&paths,&job.id,"SID=owned-fixture-cookie").unwrap();
+        handle_subscription_refresh_error(&paths,&job.id,EngineError::JobInterruptedByShutdown,|_| {
+            remove_job_cookie_secret(&paths,&job.id);
+            panic!("shutdown must bypass real failure bookkeeping");
+        }).unwrap();
+        let envelope=JobCausalEnvelope {incident_id:None,span_id:"owned-shutdown-test".into(),claimed_attempt_no:None};
+        // Invalid params/no prepared claim would fail immediately if the production early guard moved after validation.
+        execute_job_with_shutdown(&paths,&job.id,JobType::YoutubeSubscriptionRefreshV1.as_str(),"{invalid",&envelope,None,||true).unwrap();
+        let real_failure_handled=std::cell::Cell::new(false);
+        assert!(handle_subscription_refresh_error(&paths,&job.id,EngineError::InstallFailed("owned genuine failure".into()),|error| {
+            real_failure_handled.set(true); Err(error)
+        }).is_err());
+        assert!(real_failure_handled.get(),"a genuine pre-shutdown failure must retain normal bookkeeping");
+        let conn=db::open_readonly(&paths).unwrap();
+        let state:(String,String,Option<String>,i64)=conn.query_row("SELECT status,params_json,batch_id,app_busy_attempts FROM job WHERE id=?1",[&job.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(state,("running".into(),job.params_json,job.batch_id,0));
+        let metadata:(i64,i64,i64,i64)=conn.query_row("SELECT last_checked_at_ms,upstream_total,consecutive_failures,next_allowed_refresh_at_ms FROM youtube_subscription WHERE id='shutdown-sub'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(metadata,(123,777,4,999));
+        assert_eq!(read_job_cookie_secret(&paths,&job.id).as_deref(),Some("SID=owned-fixture-cookie"));
+        assert_eq!(conn.query_row("SELECT count(*) FROM job_attempt",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM downloader_outcome",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+}
+
+#[cfg(test)]
+mod wp0340_title_stamp_tests {
+    use super::*;
+
+    fn fixture(count: usize) -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE job(id TEXT PRIMARY KEY,target_title TEXT)").unwrap();
+        for n in 0..count { conn.execute("INSERT INTO job(id) VALUES(?1)", [format!("j{n:03}")]).unwrap(); }
+        conn
+    }
+    fn titles(count: usize) -> Vec<(String,String)> {
+        (0..count).map(|n|(format!("j{n:03}"),format!("title{n}"))).collect()
+    }
+    fn filled(conn: &rusqlite::Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM job WHERE target_title IS NOT NULL",[],|r|r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn wp0340_title_stamp_prepare_exact_typed_precedence_and_skips() {
+        let map=std::collections::HashMap::from([("canonical".to_owned(),"  title  ".to_owned()),("direct".to_owned(),"fallback".to_owned()),("".to_owned(),"".to_owned())]);
+        let rows=[("a",r#"{"url":"direct","canonical_source_url":"canonical"}"#),("b",r#"{"url":"direct"}"#),("c","{bad"),("d",r#"{"url":"missing"}"#),("e",r#"{"url":"direct","canonical_source_url":""}"#),("f",r#"{"url":7}"#)];
+        assert_eq!(prepare_job_target_titles(rows.into_iter(),&map),vec![("a".into(),"  title  ".into()),("b".into(),"fallback".into()),("e".into(),"".into())]);
+        let mut callbacks=0;stamp_job_target_title_chunks(&[], |_|{callbacks+=1;true});assert_eq!(callbacks,0);
+    }
+    #[test]
+    fn wp0340_title_stamp_empty_only_and_concurrent_title_preserved() {
+        let mut conn=fixture(5);
+        conn.execute_batch("UPDATE job SET target_title='' WHERE id='j001'; UPDATE job SET target_title='   ' WHERE id='j002'; UPDATE job SET target_title='existing' WHERE id='j003'").unwrap();
+        let prepared=titles(5);
+        conn.execute("UPDATE job SET target_title='operator edit' WHERE id='j004'",[]).unwrap();
+        stamp_job_target_title_chunk(&mut conn,&prepared).unwrap();
+        let values:Vec<String>=conn.prepare("SELECT target_title FROM job ORDER BY id").unwrap().query_map([],|r|r.get(0)).unwrap().map(|row|row.unwrap()).collect();
+        assert_eq!(values,vec!["title0","title1","title2","existing","operator edit"]);
+    }
+    #[test]
+    fn wp0340_title_stamp_bounded_chunks_commit_before_next_admission() {
+        let mut conn=fixture(65);let mut sizes=Vec::new();
+        stamp_job_target_title_chunks(&titles(65),|chunk|{
+            assert!(conn.is_autocommit());assert_eq!(filled(&conn),sizes.iter().sum::<usize>()as i64);
+            sizes.push(chunk.len());stamp_job_target_title_chunk(&mut conn,chunk).unwrap();assert!(conn.is_autocommit());true
+        });
+        assert_eq!(sizes,vec![32,32,1]);assert_eq!(filled(&conn),65);
+    }
+    #[test]
+    fn wp0340_title_stamp_statement_abort_remains_best_effort() {
+        let mut conn=fixture(3);conn.execute_batch("CREATE TRIGGER refuse_middle BEFORE UPDATE ON job WHEN NEW.id='j001' BEGIN SELECT RAISE(ABORT,'owned title refusal'); END").unwrap();
+        stamp_job_target_title_chunk(&mut conn,&titles(3)).unwrap();assert_eq!(filled(&conn),2);
+        assert_eq!(conn.query_row("SELECT target_title IS NULL FROM job WHERE id='j001'",[],|r|r.get::<_,bool>(0)).unwrap(),true);
+    }
+    #[test]
+    fn wp0340_title_stamp_current_chunk_rollback_retains_prior_chunks() {
+        let mut conn=fixture(70);conn.execute_batch("CREATE TRIGGER rollback_second BEFORE UPDATE ON job WHEN NEW.id='j034' BEGIN SELECT RAISE(ROLLBACK,'owned chunk rollback'); END").unwrap();let mut calls=0;
+        stamp_job_target_title_chunks(&titles(70),|chunk|{calls+=1;stamp_job_target_title_chunk(&mut conn,chunk).is_ok()});
+        assert_eq!(calls,2);assert_eq!(filled(&conn),32);assert!(conn.is_autocommit());
+        assert_eq!(conn.query_row("SELECT count(*) FROM job WHERE id>='j032' AND target_title IS NOT NULL",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 }

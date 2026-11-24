@@ -23,6 +23,12 @@ static PROVIDER_TRANSFER_SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static FEATURE_STORAGE_ROOTS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static LOCALIZATION_PIPELINE_PRESETS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+pub fn subscription_auto_sync_enabled(paths: &AppPaths) -> bool {
+    std::fs::read_to_string(paths.config_dir().join("subscription_auto_sync.txt"))
+        .map(|value| !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+        .unwrap_or(true)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BatchOnImportRules {
     pub auto_asr: bool,
@@ -1528,6 +1534,35 @@ pub fn youtube_auth_revision(paths: &AppPaths) -> Result<YoutubeAuthRevision> {
     })
 }
 
+/// Lock auth before database admission; consumers must use this preloaded revision rather
+/// than recursively calling an auth getter while holding the guard.
+pub(crate) struct YoutubeAuthRevisionGuard {
+    _preset_guard: std::sync::MutexGuard<'static, ()>,
+    _guard: std::sync::MutexGuard<'static, ()>,
+    pub revision: YoutubeAuthRevision,
+    pub presets: DownloadPresetsConfig,
+}
+
+pub(crate) fn guard_youtube_auth_revision(paths: &AppPaths) -> Result<YoutubeAuthRevisionGuard> {
+    let preset_guard = DOWNLOAD_PRESETS_CONFIG_WRITE_LOCK.lock().map_err(|_| {
+        EngineError::InstallFailed("download preset writer lock is poisoned".to_string())
+    })?;
+    let presets = load_download_presets_config_unlocked(paths)?;
+    let guard = youtube_auth_writer_lock().lock().map_err(|_| {
+        EngineError::InstallFailed("youtube auth writer lock is poisoned".to_string())
+    })?;
+    let disk = load_youtube_auth_disk_unlocked(paths)?;
+    Ok(YoutubeAuthRevisionGuard {
+        _preset_guard: preset_guard,
+        _guard: guard,
+        presets,
+        revision: YoutubeAuthRevision {
+            credential_generation: disk.credential_generation,
+            credential_fingerprint: disk.credential_fingerprint,
+        },
+    })
+}
+
 pub fn replace_youtube_auth_config(
     paths: &AppPaths,
     mut next: YoutubeAuthConfig,
@@ -1642,6 +1677,21 @@ pub fn mark_youtube_auth_reconnect_required(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_auto_sync_preserves_saved_disabled_values() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(root.path().to_path_buf());
+        assert!(subscription_auto_sync_enabled(&paths));
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let setting = paths.config_dir().join("subscription_auto_sync.txt");
+        for value in ["0\n", "false", " OFF ", "No"] {
+            std::fs::write(&setting, value).unwrap();
+            assert!(!subscription_auto_sync_enabled(&paths), "{value:?}");
+        }
+        std::fs::write(&setting, "1\n").unwrap();
+        assert!(subscription_auto_sync_enabled(&paths));
+    }
 
     fn manual_auth(value: &str) -> YoutubeAuthConfig {
         YoutubeAuthConfig {

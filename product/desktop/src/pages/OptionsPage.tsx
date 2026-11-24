@@ -1,3 +1,4 @@
+import { createUiPreferenceIntents, createUiPreferenceRollbackChain } from "../lib/uiPreferences";
 import "./OptionsStorage.css";
 import { formatStorageFreeSpace } from "../lib/optionsStorage";
 import { AgentManual } from "../components/AgentManual";
@@ -8,12 +9,13 @@ import {
   MAX_FONT_SCALE_PCT,
   MIN_FONT_SCALE_PCT,
   resetStoredDesktopFontScalePct,
+  restoreStoredDesktopFontScalePct,
   setStoredDesktopFontScalePct,
   getDesktopFontScaleBaseline,
   getStoredDesktopFontScalePct,
 } from "../lib/fontScale";
 import { openPathBestEffort, openParentDirBestEffort } from "../lib/pathOpener";
-import { safeLocalStorageGet, safeLocalStorageSet } from "../lib/persist";
+import { refreshUiPreferences, safeLocalStorageGet, safeLocalStorageSet } from "../lib/persist";
 import {
   DemandSupersededError,
   createDemandGeneration,
@@ -40,6 +42,7 @@ import {
   isOptionsLocalPreferenceKey,
   persistOptionsLocalPreference,
   resetOptionsLocalPreference,
+  restoreOptionsLocalPreference,
   type OptionsLocalPreferenceKey,
 } from "../lib/optionsLocalPersistence";
 import {
@@ -549,13 +552,17 @@ function youtubeBrowserLabel(source: string | null | undefined): string {
   return YOUTUBE_BROWSER_LABELS[source] || source;
 }
 
-function formatAuthCheckedAt(timestampMs: number | null): string {
-  if (!timestampMs) return "";
+function formatOptionsTimestamp(timestampMs: number | null): string {
+  if (timestampMs === null || !Number.isFinite(timestampMs)) return "";
   try {
-    return new Date(timestampMs).toLocaleString();
+    return `${new Date(timestampMs).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, "")} UTC`;
   } catch {
     return "";
   }
+}
+
+function formatAuthCheckedAt(timestampMs: number | null): string {
+  return timestampMs ? formatOptionsTimestamp(timestampMs) : "";
 }
 
 function formatCleanupBytes(bytes: number): string {
@@ -685,6 +692,7 @@ function nextYoutubeProtectionMutationGeneration(): number {
 }
 
 export function OptionsPage() {
+  const [restartError, setRestartError] = useState<string | null>(null);
   const initialModule = safeLocalStorageGet(OPTIONS_ACTIVE_MODULE_STORAGE_KEY);
   const [activeModule, setActiveModule] = useState<OptionsModuleId>(() =>
     isOptionsModuleId(initialModule) ? initialModule : "general",
@@ -716,6 +724,9 @@ export function OptionsPage() {
   const [localPersistenceMessage, setLocalPersistenceMessage] = useState("");
 
   const [authJson, setAuthJson] = useState("");
+  const [authImportBusy, setAuthImportBusy] = useState(false);
+  const [chromeConnectorDir, setChromeConnectorDir] = useState("");
+  const [chromeConnectorMessage, setChromeConnectorMessage] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authPreflightBusy, setAuthPreflightBusy] = useState(false);
   const [authPreflightUrl, setAuthPreflightUrl] = useState(DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL);
@@ -790,6 +801,10 @@ export function OptionsPage() {
   const [jobsTerminalRetentionBusy, setJobsTerminalRetentionBusy] = useState(false);
   const [jobsTerminalRetentionMessage, setJobsTerminalRetentionMessage] = useState("");
   const [providerTransferSettings, setProviderTransferSettings] = useState<ProviderTransferSettings | null>(null);
+  const [tiktokSavedAuth, setTiktokSavedAuth] = useState<{
+    configured: boolean;
+    has_unexpired_session: boolean;
+  } | null>(null);
   const [providerTransferBaseline, setProviderTransferBaseline] = useState<ProviderTransferSettings | null>(null);
   const [providerTransferBusy, setProviderTransferBusy] = useState(false);
   const [providerTransferMessage, setProviderTransferMessage] = useState("");
@@ -884,6 +899,40 @@ export function OptionsPage() {
     };
   }, [activeModule]);
 
+  useEffect(() => {
+    if (activeModule !== "tiktok_archiver") return;
+    let canceled = false;
+    void invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_get")
+      .then((status) => { if (!canceled) setTiktokSavedAuth(status); })
+      .catch(() => { if (!canceled) setTiktokSavedAuth(null); });
+    return () => { canceled = true; };
+  }, [activeModule]);
+
+  async function changeTiktokSavedAuth(action: "import" | "clear") {
+    setProviderTransferBusy(true);
+    setProviderTransferMessage("");
+    try {
+      if (action === "clear") {
+        setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_clear"));
+        return;
+      }
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        title: "Choose TikTok Netscape cookie export",
+        filters: [{ name: "TikTok cookies", extensions: ["txt"] }],
+      });
+      if (typeof selected !== "string") return;
+      setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("tiktok_auth_import_cookie_file", {
+        filePath: selected,
+      }));
+    } catch (error) {
+      setProviderTransferMessage(String(error));
+    } finally {
+      setProviderTransferBusy(false);
+    }
+  }
+
   async function refreshYoutubeProtectionStatuses(
     force = true,
     requestedGeneration: DemandGeneration | null = videoDemandGenerationRef.current,
@@ -954,7 +1003,7 @@ export function OptionsPage() {
     setYoutubeProtectionBusy(true);
     try {
       const result = await invoke<{ next_eligible_probe_at_ms: number }>("youtube_controlled_probe");
-      setYoutubeProtectionMessage(`One-video test eligible at ${new Date(result.next_eligible_probe_at_ms).toLocaleString()}.`);
+      setYoutubeProtectionMessage(`One-video test eligible at ${formatOptionsTimestamp(result.next_eligible_probe_at_ms)}.`);
       await refreshYoutubeProtectionStatuses(true);
     } catch (error) { setYoutubeProtectionMessage(`Error: ${String(error)}`); }
     finally { setYoutubeProtectionBusy(false); }
@@ -1492,12 +1541,22 @@ export function OptionsPage() {
     }
   }
 
-  function persistLocalPreferenceDraft(key: OptionsLocalPreferenceKey, value: string) {
+  const localPreferenceIntentRef = useRef(createUiPreferenceIntents());
+  const fontScaleIntentRef = useRef(0);
+  const resetPreferenceOwnershipRef = useRef(new Map<string, () => boolean>());
+  const resetPreferenceReceiptsRef = useRef(new Map<string, { previousValue: string | null; value: string; revision: number }>());
+  const resetPreferenceChainRef = useRef(createUiPreferenceRollbackChain());
+  useEffect(() => () => { localPreferenceIntentRef.current.invalidate(); fontScaleIntentRef.current++; }, []);
+  function beginLocalPreferenceIntent(key: string) { return localPreferenceIntentRef.current.begin(key); }
+  async function persistLocalPreferenceDraft(key: OptionsLocalPreferenceKey, value: string) {
+    const current = beginLocalPreferenceIntent(key);
     try {
-      const baseline = persistOptionsLocalPreference(key, value);
+      const baseline = await persistOptionsLocalPreference(key, value);
+      if (!current()) return;
       setLocalPreferenceBaselines((current) => ({ ...current, [key]: baseline }));
       setLocalPersistenceMessage((current) => current.includes(key) ? "" : current);
     } catch (error) {
+      if (!current()) return;
       const message = String(error);
       setLocalPreferenceBaselines((current) => ({
         ...current,
@@ -1538,7 +1597,7 @@ export function OptionsPage() {
     if (activeModule !== "media_library") return;
     let canceled = false;
     invoke<MediaCleanupRun | null>("media_cleanup_latest")
-      .then((run) => {
+      .then(async (run) => {
         if (canceled) return;
         setCleanupRun(run);
         setCleanupGroups([]);
@@ -1546,7 +1605,8 @@ export function OptionsPage() {
         setCleanupVariants([]);
         if (run) {
           try {
-            const baseline = persistOptionsLocalPreference("voxvulgi.v1.library.cleanup_run_id", run.id);
+            const baseline = await persistOptionsLocalPreference("voxvulgi.v1.library.cleanup_run_id", run.id);
+            if (canceled) return;
             setLocalPreferenceBaselines((current) => ({
               ...current,
               "voxvulgi.v1.library.cleanup_run_id": baseline,
@@ -1784,17 +1844,52 @@ export function OptionsPage() {
     }
   }
 
+  async function chooseYoutubeCookieFile() {
+    setAuthImportBusy(true);
+    try {
+      const selected = await open({ multiple: false, directory: false, title: "Choose YouTube cookie export", filters: [{ name: "YouTube cookies", extensions: ["json", "txt"] }] });
+      if (typeof selected !== "string") return;
+      setAuthJson(selected);
+      markCapabilityReceiptStale("youtube", "A cookie file is staged. Save and test to replace the saved session.");
+      setAuthMessage(authBrowserSource === "chrome"
+        ? "YouTube export selected for Chrome setup as an unsaved draft. Use Save and test Chrome session to apply and verify it."
+        : "Cookie file selected as an unsaved draft. The saved session is unchanged until Save and test manual cookies.");
+    } catch {
+      setAuthMessage("Could not choose a cookie file. Your saved session is unchanged.");
+    } finally {
+      setAuthImportBusy(false);
+    }
+  }
+
+  async function exportChromeConnector() {
+    setAuthImportBusy(true);
+    setChromeConnectorMessage("");
+    try {
+      const selected = await open({ multiple: false, directory: true, title: "Choose parent folder for Chrome connector" });
+      if (typeof selected !== "string") return;
+      const result = await invoke<{ path: string }>("youtube_chrome_connector_export", { parentDir: selected });
+      setChromeConnectorDir(result.path);
+      setChromeConnectorMessage("Connector folder exported. Load this folder in Chrome using the steps below.");
+    } catch {
+      setChromeConnectorMessage("Could not export the connector folder. Choose a writable folder and retry. Existing files were not replaced.");
+    } finally {
+      setAuthImportBusy(false);
+    }
+  }
+
   async function saveYoutubeAuth() {
     if (!authRevisionHydrated) {
       setAuthMessage("YouTube credential status is unavailable. Reload Options before saving.");
       return;
     }
+    const importedFromChrome = authBrowserSource === "chrome";
+    const importedSourceLabel = importedFromChrome ? "Imported YouTube session (Chrome setup)" : "Saved imported YouTube session";
     const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
     setAuthBusy(true);
     setAuthPreflightBusy(true);
     setAuthMessage("");
     const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "youtube", status: "running", checkedAtMs: Date.now(), target, message: "Testing saved YouTube credentials…" });
+    setCapabilityReceipt({ provider: "youtube", status: "running", checkedAtMs: Date.now(), target, message: `${importedSourceLabel}: saving and testing…` });
     try {
       const saved = await replaceYoutubeAuth({
         netscape_cookie_json: authJson,
@@ -1806,7 +1901,7 @@ export function OptionsPage() {
         url: authPreflightUrl.trim() || null,
       });
       if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      applyYoutubeAuthPreflightResult(result, target);
+      applyYoutubeAuthPreflightResult(result, target, importedSourceLabel);
       if (saved.cleanup_warning) {
         setAuthMessage((current) => `${current} Warning: ${saved.cleanup_warning}`);
       }
@@ -1825,8 +1920,10 @@ export function OptionsPage() {
     }
   }
 
-  function applyYoutubeAuthPreflightResult(result: YoutubeAuthPreflightResult, target: string) {
-    setAuthMessage(result.message || (result.ok ? "YouTube accepted this session." : "YouTube did not accept this session."));
+  function applyYoutubeAuthPreflightResult(result: YoutubeAuthPreflightResult, target: string, sourceLabel?: string) {
+    const detail = result.message || (result.ok ? "YouTube accepted this session." : "YouTube did not accept this session.");
+    const message = sourceLabel ? `${sourceLabel}: ${detail}` : detail;
+    setAuthMessage(message);
     setAuthResultState(result.ok ? "success" : "failure");
     setAuthLastVerifiedAtMs(result.ok ? result.checked_at_ms : null);
     setAuthReconnectRequiredAtMs(result.ok ? null : result.checked_at_ms);
@@ -1835,13 +1932,14 @@ export function OptionsPage() {
       status: result.ok ? "success" : "failure",
       checkedAtMs: result.checked_at_ms,
       target,
-      message:
-        result.message ||
-        (result.ok ? "YouTube accepted this session." : "YouTube did not accept this session."),
+      message,
     });
   }
 
   async function testCurrentYoutubeAuth() {
+    const testedSourceLabel = authConnectedSource
+      ? `Saved ${youtubeBrowserLabel(authConnectedSource)} session`
+      : "Saved imported YouTube session";
     const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
     const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
     setAuthPreflightBusy(true);
@@ -1851,14 +1949,14 @@ export function OptionsPage() {
       status: "running",
       checkedAtMs: Date.now(),
       target,
-      message: "Testing the currently saved YouTube session…",
+      message: `${testedSourceLabel}: testing…`,
     });
     try {
       const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
         url: authPreflightUrl.trim() || null,
       });
       if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      applyYoutubeAuthPreflightResult(result, target);
+      applyYoutubeAuthPreflightResult(result, target, testedSourceLabel);
     } catch (error) {
       if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
       const message = `Could not test the saved YouTube session: ${String(error)}`;
@@ -1878,7 +1976,9 @@ export function OptionsPage() {
     try {
       await invoke("youtube_auth_open_sign_in", { browserSource: authBrowserSource });
       setAuthMessage(
-        `${youtubeBrowserLabel(authBrowserSource)} opened. Sign into YouTube, confirm that a normal video plays, then return here. If verification says the browser is locked, close it fully and retry.`,
+        authBrowserSource === "chrome"
+          ? "Chrome opened. Sign into YouTube, confirm that a normal video plays, then keep Chrome open and use the connector below to export and import its YouTube session."
+          : `${youtubeBrowserLabel(authBrowserSource)} opened. Sign into YouTube, confirm that a normal video plays, then return here. If verification says the browser is locked, close it fully and retry.`,
       );
       setAuthResultState("idle");
     } catch (e) {
@@ -1953,7 +2053,7 @@ export function OptionsPage() {
     }
   }
 
-  const authHasConfiguredSession = Boolean(authConnectedSource || authManualConfigured || authJson.trim());
+  const authHasConfiguredSession = Boolean(authConnectedSource || authManualConfigured);
   const authNeedsReconnect =
     Boolean(authReconnectRequiredAtMs) || (authHasConfiguredSession && authResultState === "failure");
   const authShowsRecovery = authNeedsReconnect || authResultState === "failure";
@@ -1967,7 +2067,7 @@ export function OptionsPage() {
         : "disconnected";
   const configuredAuthLabel = authConnectedSource
     ? youtubeBrowserLabel(authConnectedSource)
-    : authManualConfigured || authJson.trim()
+    : authManualConfigured
       ? "manual YouTube cookies"
       : "";
 
@@ -2296,7 +2396,7 @@ export function OptionsPage() {
     await runLegacyRecovery(
       () =>
         invoke<any>("youtube_subscriptions_import_4kvdp_state", {
-          rootDir: root,
+          rootPath: root,
           sqlitePath: legacyRecoveryInstallPath.trim() || null,
         }),
       (summary) =>
@@ -2308,7 +2408,7 @@ export function OptionsPage() {
     const selected = await chooseFolder("Select exported 4K Video Downloader subscription folder");
     if (!selected) return;
     await runLegacyRecovery(
-      () => invoke<any>("youtube_subscriptions_import_4kvdp_dir", { dir: selected }),
+      () => invoke<any>("youtube_subscriptions_import_4kvdp_dir", { dirPath: selected }),
       (summary) =>
         `Imported ${summary.imported_subscriptions} exported subscription(s), seeded ${summary.archive_seeded_entries} archive entrie(s).`,
     );
@@ -2433,7 +2533,7 @@ export function OptionsPage() {
       setCleanupReconciliation(null);
       setCleanupVariants([]);
       try {
-        const baseline = persistOptionsLocalPreference("voxvulgi.v1.library.cleanup_run_id", run.id);
+        const baseline = await persistOptionsLocalPreference("voxvulgi.v1.library.cleanup_run_id", run.id);
         setLocalPreferenceBaselines((current) => ({
           ...current,
           "voxvulgi.v1.library.cleanup_run_id": baseline,
@@ -2626,17 +2726,20 @@ export function OptionsPage() {
     }
   }
 
-  function updateFontScale(nextValue: number) {
+  async function updateFontScale(nextValue: number) {
+    const intent = ++fontScaleIntentRef.current;
     const normalized = Math.max(
       MIN_FONT_SCALE_PCT,
       Math.min(MAX_FONT_SCALE_PCT, Math.round(nextValue)),
     );
     setFontScalePct(normalized);
     try {
-      setStoredDesktopFontScalePct(normalized);
+      await setStoredDesktopFontScalePct(normalized);
+      if (fontScaleIntentRef.current !== intent) return;
       setFontScaleBaseline({ value: normalized, available: true, error: null });
       setLocalPersistenceMessage("");
     } catch (error) {
+      if (fontScaleIntentRef.current !== intent) return;
       setLocalPersistenceMessage(`Font scale is applied for this session but was not saved: ${String(error)}`);
     }
   }
@@ -2647,7 +2750,7 @@ export function OptionsPage() {
     [activeModule],
   );
   const settingsSearchResults = useMemo(
-    () => searchOptionsSettings(settingsSearch).slice(0, 24),
+    () => searchOptionsSettings(settingsSearch),
     [settingsSearch],
   );
   const projectionInputs = new Map<string, OptionsSettingProjectionInput>();
@@ -2974,6 +3077,11 @@ export function OptionsPage() {
     }));
   }
 
+  useEffect(() => {
+    const match = settingsSearchResults[searchActiveIndex];
+    if (match) document.getElementById(`options-search-result-${match.setting.id}`)?.scrollIntoView({ block: "nearest" });
+  }, [settingsSearchResults, searchActiveIndex]);
+
   function handleSettingsSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (!settingsSearchResults.length) {
       if (event.key === "Escape") setSettingsSearch("");
@@ -3021,7 +3129,13 @@ export function OptionsPage() {
     descriptors: readonly OptionsSettingDescriptor[],
   ): Promise<string> {
     if (adapter === "font_scale") {
-      const value = resetStoredDesktopFontScalePct();
+      const intent = ++fontScaleIntentRef.current;
+      const receipt = await resetStoredDesktopFontScalePct();
+      const value = receipt.value;
+      if (fontScaleIntentRef.current !== intent) throw new Error("Font reset was superseded by a newer draft.");
+      resetPreferenceChainRef.current.record(receipt.revision);
+      resetPreferenceOwnershipRef.current.set("font_scale", () => fontScaleIntentRef.current === intent);
+      resetPreferenceReceiptsRef.current.set("font_scale", { previousValue: receipt.previousValue, value: String(value), revision: receipt.revision });
       setFontScalePct(value);
       setFontScaleBaseline({ value, available: true, error: null });
       return "Desktop font scale restored.";
@@ -3115,7 +3229,12 @@ export function OptionsPage() {
         throw new Error(`Unsupported local preference reset key: ${descriptor.persistence.key}`);
       }
       const value = descriptor.defaultValue == null ? "" : String(descriptor.defaultValue);
-      resetOptionsLocalPreference(descriptor.persistence.key, value);
+      const current = beginLocalPreferenceIntent(descriptor.persistence.key);
+      const receipt = await resetOptionsLocalPreference(descriptor.persistence.key, value);
+      if (!current()) throw new Error("Preference reset was superseded by a newer draft.");
+      resetPreferenceChainRef.current.record(receipt.revision);
+      resetPreferenceOwnershipRef.current.set(descriptor.persistence.key, current);
+      resetPreferenceReceiptsRef.current.set(descriptor.persistence.key, receipt);
       setLocalPreferenceBaselines((current) => ({
         ...current,
         [descriptor.persistence.key]: { value, available: true, error: null },
@@ -3153,13 +3272,16 @@ export function OptionsPage() {
       `Reset these ${resetLabels.length} settings?\n\n${resetLabels.join("\n")}\n\nSubscriptions, library metadata, media, and cleanup history will not be deleted.`,
     )) return;
     setResetBusy(true);
+    resetPreferenceOwnershipRef.current.clear();
+    resetPreferenceReceiptsRef.current.clear();
+    resetPreferenceChainRef.current = createUiPreferenceRollbackChain();
+    const nativeResetChain = resetPreferenceChainRef.current;
     setResetReceipt(null);
     try {
       let previousEffectiveRoot = effectiveRoot;
       let previousDefaultRoot = defaultRoot;
-      let previousFontScale = fontScaleBaseline.value;
+
       let previousFeatureRoots = new Map<FeatureRootKey, string>();
-      let previousLocalValues = {} as Record<OptionsLocalPreferenceKey, string>;
       let previousPreset: DownloadPreset | null = null;
       let previousPacing: AntiBotPacing | null = null;
       let previousTuning: YoutubeProtectionTuning | null = null;
@@ -3180,9 +3302,9 @@ export function OptionsPage() {
         }
         if (activeModule === "general") {
           preflightAdapter = "font_scale";
+          await refreshUiPreferences();
           const freshFont = getDesktopFontScaleBaseline();
           if (!freshFont.available) throw new Error(`font-scale rollback baseline is unavailable: ${freshFont.error}`);
-          previousFontScale = freshFont.value;
           setFontScaleBaseline(freshFont);
         }
         if (activeModule === "video_archiver") {
@@ -3211,15 +3333,13 @@ export function OptionsPage() {
         }
         if (activeModule === "media_library") {
           preflightAdapter = "local_storage";
+          await refreshUiPreferences();
           const freshLocal = loadOptionsLocalPreferenceBaselines();
           for (const descriptor of preview.settingIds.map(optionsSettingById)) {
             if (!isOptionsLocalPreferenceKey(descriptor.persistence.key)) continue;
             const baseline = freshLocal[descriptor.persistence.key];
             if (!baseline.available) throw new Error(`${descriptor.id} rollback baseline is unavailable: ${baseline.error}`);
           }
-          previousLocalValues = Object.fromEntries(
-            Object.entries(freshLocal).map(([key, baseline]) => [key, baseline.value]),
-          ) as Record<OptionsLocalPreferenceKey, string>;
           setLocalPreferenceBaselines(freshLocal);
         }
         if (activeModule === "jobs") {
@@ -3269,8 +3389,16 @@ export function OptionsPage() {
         descriptors: readonly OptionsSettingDescriptor[],
       ): Promise<string> => {
         if (adapter === "font_scale") {
-          setStoredDesktopFontScalePct(previousFontScale);
-          setFontScalePct(previousFontScale);
+          const current = resetPreferenceOwnershipRef.current.get("font_scale");
+          if (!current?.()) throw new Error("Font rollback refused because a newer draft owns this setting.");
+          const receipt = resetPreferenceReceiptsRef.current.get("font_scale");
+          if (!receipt) throw new Error("Font rollback has no owned durable reset receipt.");
+          const restored = await restoreStoredDesktopFontScalePct(receipt.previousValue, nativeResetChain.expectedRevision());
+          nativeResetChain.advanced(restored.revision);
+          const restoredValue = restored.value;
+          if (!current()) throw new Error("Font rollback was superseded by a newer draft.");
+          setFontScalePct(restoredValue);
+          setFontScaleBaseline({ value: restoredValue, available: true, error: null });
           return "Previous font scale restored and read back.";
         }
         if (adapter === "shared_root") {
@@ -3323,8 +3451,13 @@ export function OptionsPage() {
         if (adapter === "local_storage") {
           for (const descriptor of descriptors) {
             if (!isOptionsLocalPreferenceKey(descriptor.persistence.key)) throw new Error(`Unsupported rollback key: ${descriptor.persistence.key}`);
-            const previous = previousLocalValues[descriptor.persistence.key];
-            const baseline = persistOptionsLocalPreference(descriptor.persistence.key, previous);
+            const current = resetPreferenceOwnershipRef.current.get(descriptor.persistence.key);
+            if (!current?.()) throw new Error("Preference rollback refused because a newer draft owns this setting.");
+            const receipt = resetPreferenceReceiptsRef.current.get(descriptor.persistence.key);
+            if (!receipt) throw new Error("Preference rollback has no owned durable reset receipt.");
+            const baseline = await restoreOptionsLocalPreference(descriptor.persistence.key, receipt.previousValue, receipt.value, nativeResetChain.expectedRevision());
+            nativeResetChain.advanced(baseline.revision);
+            if (!current()) throw new Error("Preference rollback was superseded by a newer draft.");
             setLocalPreferenceBaselines((current) => ({ ...current, [descriptor.persistence.key]: baseline }));
           }
           return "Previous local preference restored and read back.";
@@ -3436,7 +3569,7 @@ export function OptionsPage() {
               <div className="k">Last export</div>
               <div className="v">
                 {subscriptionExport?.last_export_at_ms
-                  ? `${new Date(subscriptionExport.last_export_at_ms).toLocaleString()} · ${subscriptionExport.last_export_count ?? 0} subscriptions`
+                  ? `${formatOptionsTimestamp(subscriptionExport.last_export_at_ms)} · ${subscriptionExport.last_export_count ?? 0} subscriptions`
                   : "Never exported yet"}
                 {subscriptionExport?.last_error ? ` · Last error: ${subscriptionExport.last_error}` : ""}
               </div>
@@ -3575,23 +3708,43 @@ export function OptionsPage() {
         {provider === "tiktok" && providerTransferSettings ? (
           <fieldset>
             <legend>TikTok session and provider API</legend>
-            <p>These defaults apply to both lanes. A subscription-specific browser selection overrides the global browser session.</p>
-            <label>
-              Browser session
-              <select
-                data-setting-id="tiktok-archiver.browser-cookie-source"
-                data-testid="options-setting-tiktok-archiver.browser-cookie-source"
-                value={providerTransferSettings.tiktok_browser_cookie_source ?? ""}
-                disabled={providerTransferBusy}
-                onChange={(event) => setProviderTransferSettings((current) => current ? { ...current, tiktok_browser_cookie_source: event.currentTarget.value || null } : current)}
-              >
-                <option value="">Public access only</option>
-                <option value="firefox">Firefox</option>
-                <option value="chrome">Chrome</option>
-                <option value="edge">Edge</option>
-                <option value="opera">Opera</option>
-              </select>
-            </label>
+            {tiktokSavedAuth ? (
+              <>
+                <p>
+                  {tiktokSavedAuth.has_unexpired_session ? "Session file saved for Singles and subscriptions."
+                    : tiktokSavedAuth.configured ? "The saved session file has expired." : "Public access only."}
+                </p>
+                <div>
+                  <button type="button" disabled={providerTransferBusy} onClick={() => void changeTiktokSavedAuth("import")}>
+                    Import TikTok session file
+                  </button>
+                  <button type="button" disabled={providerTransferBusy || !tiktokSavedAuth.configured}
+                    onClick={() => void changeTiktokSavedAuth("clear")}>
+                    Clear saved session
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>These defaults apply to both lanes. A subscription-specific browser selection overrides the global browser session.</p>
+                <label>
+                  Browser session
+                  <select
+                    data-setting-id="tiktok-archiver.browser-cookie-source"
+                    data-testid="options-setting-tiktok-archiver.browser-cookie-source"
+                    value={providerTransferSettings.tiktok_browser_cookie_source ?? ""}
+                    disabled={providerTransferBusy}
+                    onChange={(event) => setProviderTransferSettings((current) => current ? { ...current, tiktok_browser_cookie_source: event.currentTarget.value || null } : current)}
+                  >
+                    <option value="">Public access only</option>
+                    <option value="firefox">Firefox</option>
+                    <option value="chrome">Chrome</option>
+                    <option value="edge">Edge</option>
+                    <option value="opera">Opera</option>
+                  </select>
+                </label>
+              </>
+            )}
             <div className="options-grid">
               <label>
                 API hostname (advanced)
@@ -3655,6 +3808,16 @@ export function OptionsPage() {
         <p>
           Choose a module, then change only the settings owned by that part of VoxVulgi.
         </p>
+        <div>
+          <button
+            type="button"
+            data-testid="options-restart-app"
+            onClick={() => void invoke("window_restart").catch(() => setRestartError("VoxVulgi could not restart."))}
+          >
+            Restart VoxVulgi
+          </button>
+          {restartError && <p role="alert">{restartError}</p>}
+        </div>
         <label className="options-search-field" htmlFor="options-settings-search">
           <span>Find a setting</span>
           <input
@@ -3849,7 +4012,7 @@ export function OptionsPage() {
               data-testid={`options-${capabilityReceipt.provider}-capability-receipt`}
             >
               <strong>{capabilityReceipt.provider === "youtube" ? "YouTube" : "Instagram"} test receipt</strong>
-              <span>{capabilityReceipt.status === "success" ? "Passed" : capabilityReceipt.status === "failure" ? "Failed" : capabilityReceipt.status === "running" ? "Running" : "Stale"} · {new Date(capabilityReceipt.checkedAtMs).toLocaleString()}</span>
+              <span>{capabilityReceipt.status === "success" ? "Passed" : capabilityReceipt.status === "failure" ? "Failed" : capabilityReceipt.status === "running" ? "Running" : "Stale"} · {formatOptionsTimestamp(capabilityReceipt.checkedAtMs)}</span>
               <span className="options-path-value">Target: {capabilityReceipt.target}</span>
               <span>{capabilityReceipt.message}</span>
             </div>
@@ -3960,15 +4123,29 @@ export function OptionsPage() {
                 ? "YouTube rejected this session or VoxVulgi could not read it. Downloads that need this account are held until sign-in passes again."
                 : authHasConfiguredSession
                   ? `${configuredAuthLabel} is selected, but YouTube has not verified it in this version yet.`
-                  : "Complete the three steps below. New users do not need to export or paste cookies."}
+                  : authBrowserSource === "chrome"
+                    ? "Use the Chrome connector and import its YouTube session below."
+                    : "Complete the three steps below. New users do not need to export or paste cookies."}
           </span>
         </div>
+
+        {authBrowserSource === "chrome" ? (
+          <p role="status" data-testid="youtube-chrome-session-state">
+            {authJson.trim()
+              ? `Cookie export selected for Chrome setup as an unsaved draft. Save and test Chrome session to apply it. Saved session: ${configuredAuthLabel || "none"}.`
+              : authConnectedSource
+                ? `Chrome setup has not replaced the saved ${configuredAuthLabel} session. Choose a Chrome export, then Save and test Chrome session.`
+                : authManualConfigured
+                  ? "An imported YouTube session is saved. Its source browser is not recorded. Test the saved session, or choose a fresh Chrome export and save and test it."
+                  : "Chrome is selected for setup. Choose its YouTube session export, then Save and test Chrome session."}
+          </p>
+        ) : null}
 
         <ol className="youtube-auth-steps">
           <li>
             <div>
               <strong>Choose the browser you use for YouTube</strong>
-              <span>VoxVulgi must read the same browser profile where you sign in.</span>
+              <span>{authBrowserSource === "chrome" ? "Export from the same Chrome profile where you sign into YouTube." : "VoxVulgi must read the same browser profile where you sign in."}</span>
             </div>
             <select
               id="options-setting-video-youtube-browser-session"
@@ -3996,8 +4173,8 @@ export function OptionsPage() {
             <div>
               <strong>Sign into YouTube</strong>
               <span>
-                In the browser, sign in and confirm that a normal video plays. Then return here;
-                you can leave the browser open unless verification says it is locked.
+                {authBrowserSource === "chrome" ? "In Chrome, sign in and confirm that a normal video plays. Keep Chrome open and use the connector below." : <>In the browser, sign in and confirm that a normal video plays. Then return here;
+                you can leave the browser open unless verification says it is locked.</>}
               </span>
             </div>
             <button type="button" disabled={authOpenBusy} onClick={openYoutubeSignIn}>
@@ -4007,13 +4184,21 @@ export function OptionsPage() {
           <li>
             <div>
               <strong>Connect VoxVulgi</strong>
-              <span>This checks the selected signed-in browser directly. A guest result cannot pass.</span>
+              <span>{authBrowserSource === "chrome" ? "Choose the connector's exported JSON, then save and test it here. Selecting a file alone does not connect Chrome." : "This checks the selected signed-in browser directly. A guest result cannot pass."}</span>
             </div>
+            {authBrowserSource === "chrome" ? (
+              <div className="row">
+                <button type="button" data-testid="youtube-chrome-choose-export" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy} onClick={chooseYoutubeCookieFile}>Choose Chrome session export…</button>
+                <button type="button" data-testid="youtube-chrome-save-test" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy || !authJson.trim()} onClick={saveYoutubeAuth}>
+                  {authBusy && authPreflightBusy ? "Checking sign-in..." : "Save and test Chrome session"}
+                </button>
+              </div>
+            ) : (
             <button
               type="button"
               data-agent-action-id="youtube.connect-selected-browser"
               data-agent-effect-class="reversible_state_change"
-              disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy}
+              disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy}
               onClick={connectYoutubeBrowser}
             >
               {authBusy && authPreflightBusy
@@ -4022,8 +4207,25 @@ export function OptionsPage() {
                   ? "Try connection again"
                   : "I've signed in — connect and test"}
             </button>
+            )}
           </li>
         </ol>
+
+        {authBrowserSource === "chrome" ? (
+          <div className="youtube-auth-detail" data-testid="youtube-chrome-connector">
+            <h3>Connect Chrome while it stays open</h3>
+            <p>Chrome on Windows can block direct cookie access through database locking or App-Bound Encryption. Use this connector to export only this Chrome profile’s YouTube session, then import it here.</p>
+            <ol>
+              <li><button type="button" disabled={authImportBusy} onClick={exportChromeConnector}>Export Chrome connector folder…</button></li>
+              <li>In Chrome, open <code>chrome://extensions</code>, enable Developer mode, choose <b>Load unpacked</b>, and select the exported folder.</li>
+              <li>Open <b>VoxVulgi YouTube connector</b> from Chrome’s Extensions menu and click <b>Export YouTube session</b>.</li>
+              <li>Use <b>Choose Chrome session export…</b> above, then <b>Save and test Chrome session</b>. This explicitly replaces the saved credential source.</li>
+            </ol>
+            {chromeConnectorDir ? <p>Connector folder: <code>{chromeConnectorDir}</code> <button type="button" onClick={() => { void openPathBestEffort(chromeConnectorDir).catch(() => setChromeConnectorMessage("Could not open the connector folder. Use the displayed path in Chrome.")); }}>Open connector folder</button></p> : null}
+            {chromeConnectorMessage ? <p role="status">{chromeConnectorMessage}</p> : null}
+            <p>The exported JSON contains your YouTube session. Keep it private and remove the downloaded copy after import. If Chrome policy prevents unpacked extensions, import an approved YouTube-only cookie export instead.</p>
+          </div>
+        ) : null}
 
         <div className="row">
           <button
@@ -4033,14 +4235,14 @@ export function OptionsPage() {
             disabled={!authRevisionHydrated || !authHasConfiguredSession || authBusy || authPreflightBusy || authOpenBusy}
             onClick={testCurrentYoutubeAuth}
           >
-            {authPreflightBusy ? "Testing current sign-in…" : "Test current sign-in"}
+            {authPreflightBusy ? "Testing current sign-in…" : authBrowserSource === "chrome" ? `Test saved session (${configuredAuthLabel || "none"})` : "Test current sign-in"}
           </button>
         </div>
 
         {authShowsRecovery ? (
           <div className="youtube-auth-recovery" role="alert">
             <strong>How to fix the sign-in</strong>
-            <ol>
+            {authBrowserSource === "chrome" ? <p>Keep Chrome open. Use the Chrome connector above, choose its YouTube session export below, then save and test. Closing Chrome alone may not resolve App-Bound Encryption.</p> : <ol>
               <li>Click <b>Open YouTube</b> above.</li>
               <li>In {youtubeBrowserLabel(authBrowserSource)}, sign out of YouTube and sign back in.</li>
               <li>Confirm that a normal YouTube video plays.</li>
@@ -4049,7 +4251,7 @@ export function OptionsPage() {
                 {" "}{youtubeBrowserLabel(authBrowserSource)} process.
               </li>
               <li>Return here and click <b>Try connection again</b>.</li>
-            </ol>
+            </ol>}
             <span>If it still fails, use the manual YouTube-only cookie fallback below.</span>
           </div>
         ) : null}
@@ -4069,13 +4271,17 @@ export function OptionsPage() {
           </div>
         ) : null}
 
-        <details style={{ marginTop: 10 }}>
+        <details key={authBrowserSource === "chrome" ? "chrome-import" : "manual-import"} open={authBrowserSource === "chrome" ? true : undefined} style={{ marginTop: 10 }}>
           <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Manual cookie import (advanced fallback)
+            {authBrowserSource === "chrome" ? "Chrome session export draft" : "Manual cookie import (advanced fallback)"}
           </summary>
           <div style={{ color: "#4b5563", marginTop: 8, marginBottom: 8, fontSize: 13 }}>
-            Use this only after the normal sign-in steps fail. Export YouTube-only cookies in
-            Netscape/cookies.txt or Cookie Editor JSON format, then paste the export or its file path.
+            {authBrowserSource === "chrome" ? "The selected export is shown here as a draft. Use Save and test Chrome session above to apply it. You can also paste a YouTube-only JSON/cookies.txt export or its path." : <>Use this only after the normal sign-in steps fail. Export YouTube-only cookies in
+            Netscape/cookies.txt or Cookie Editor JSON format, then paste the export or its file path.</>}
+          </div>
+          <div className="row">
+            <button type="button" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy} onClick={chooseYoutubeCookieFile}>Choose YouTube cookie file…</button>
+            <span>Choosing a file stages a draft; Save and test applies it.</span>
           </div>
           <textarea
             id="options-setting-video-youtube-manual-cookies"
@@ -4090,14 +4296,14 @@ export function OptionsPage() {
             }}
             autoComplete="off"
             spellCheck={false}
-            disabled={!authRevisionHydrated || authBusy}
+            disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy}
           />
           {authManualConfigured && !authJson.trim() ? <p role="status">A manual credential is configured. Its saved value is redacted and is never loaded back into this field.</p> : null}
-          <div className="row">
-            <button type="button" disabled={!authRevisionHydrated || authBusy || !authJson.trim()} onClick={saveYoutubeAuth}>
+          {authBrowserSource !== "chrome" ? <div className="row">
+            <button type="button" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy || !authJson.trim()} onClick={saveYoutubeAuth}>
               Save and test manual cookies
             </button>
-          </div>
+          </div> : null}
         </details>
         <details style={{ marginTop: 12 }}>
           <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
@@ -4380,7 +4586,7 @@ export function OptionsPage() {
               data-testid="options-setting-media-library.legacy-root"
               value={legacyRecoveryRoot}
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_root"].available}
-              onChange={(e) => setLegacyRecoveryRoot(e.currentTarget.value)}
+              onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_root"); setLegacyRecoveryRoot(e.currentTarget.value); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_root", legacyRecoveryRoot)}
               placeholder="The folder where 4K Video Downloader saved your videos"
               title="Pick the folder where 4K Video Downloader saved your videos. It can be on this PC or a network drive."
@@ -4399,7 +4605,7 @@ export function OptionsPage() {
               data-testid="options-setting-media-library.legacy-install-path"
               value={legacyRecoveryInstallPath}
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_install_path"].available}
-              onChange={(e) => setLegacyRecoveryInstallPath(e.currentTarget.value)}
+              onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_install_path"); setLegacyRecoveryInstallPath(e.currentTarget.value); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_install_path", legacyRecoveryInstallPath)}
               placeholder="Only needed if importing subscriptions doesn't find them automatically"
               title="Where 4K Video Downloader is installed. Only needed if importing your subscriptions can't find them automatically."
@@ -4425,7 +4631,7 @@ export function OptionsPage() {
               max={16}
               value={legacyRecoveryMaxDepth}
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_max_depth"].available}
-              onChange={(e) => setLegacyRecoveryMaxDepth(Number(e.currentTarget.value) || 1)}
+              onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_max_depth"); setLegacyRecoveryMaxDepth(Number(e.currentTarget.value) || 1); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_max_depth", String(legacyRecoveryMaxDepth))}
               title="How many folders deep to look inside your 4K Video Downloader folder. The default is fine for most people."
               style={{ width: 96 }}
@@ -4441,7 +4647,7 @@ export function OptionsPage() {
               max={100000}
               value={legacyRecoveryMaxFiles}
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_max_files"].available}
-              onChange={(e) => setLegacyRecoveryMaxFiles(Number(e.currentTarget.value) || 1)}
+              onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_max_files"); setLegacyRecoveryMaxFiles(Number(e.currentTarget.value) || 1); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_max_files", String(legacyRecoveryMaxFiles))}
               title="The most videos to look at in one import. Raise this only if you have a very large collection."
               style={{ width: 128 }}
@@ -4514,7 +4720,7 @@ export function OptionsPage() {
                   data-agent-input-kind="text"
                   value={cleanupRoot}
                   disabled={cleanupBusy || !localPreferenceBaselines["voxvulgi.v1.library.cleanup_root"].available}
-                  onChange={(event) => setCleanupRoot(event.currentTarget.value)}
+                  onChange={(event) => { beginLocalPreferenceIntent("voxvulgi.v1.library.cleanup_root"); setCleanupRoot(event.currentTarget.value); }}
                   onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.cleanup_root", cleanupRoot)}
                   placeholder="Folder to inventory"
                   style={{ width: "100%" }}
@@ -4535,7 +4741,7 @@ export function OptionsPage() {
                   data-agent-input-kind="text"
                   value={cleanupQuarantineRoot}
                   disabled={cleanupBusy || !localPreferenceBaselines["voxvulgi.v1.library.cleanup_quarantine_root"].available}
-                  onChange={(event) => setCleanupQuarantineRoot(event.currentTarget.value)}
+                  onChange={(event) => { beginLocalPreferenceIntent("voxvulgi.v1.library.cleanup_quarantine_root"); setCleanupQuarantineRoot(event.currentTarget.value); }}
                   onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.cleanup_quarantine_root", cleanupQuarantineRoot)}
                   placeholder="Must be outside the inventoried folder"
                   style={{ width: "100%" }}
@@ -4985,7 +5191,7 @@ export function OptionsPage() {
             <strong>
               {youtubeProtectionStatus
                 ? youtubeProtectionStatus.state.mode === "cooldown"
-                  ? `Cooldown · attempt ${youtubeProtectionStatus.state.cooldown_attempt}${youtubeProtectionStatus.state.next_eligible_probe_at_ms ? ` · next test download at ${new Date(youtubeProtectionStatus.state.next_eligible_probe_at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`
+                  ? `Cooldown · attempt ${youtubeProtectionStatus.state.cooldown_attempt}${youtubeProtectionStatus.state.next_eligible_probe_at_ms ? ` · next test download at ${formatOptionsTimestamp(youtubeProtectionStatus.state.next_eligible_probe_at_ms)}` : ""}`
                   : "Normal"
                 : "Unavailable"}
             </strong>
@@ -5044,7 +5250,7 @@ export function OptionsPage() {
             <div className="k">Protection data</div>
             <div className="v">
               {youtubeProtectionDemand
-                ? `${youtubeProtectionDemand.state} · ${youtubeProtectionDemand.verified_at_ms ? `verified ${new Date(youtubeProtectionDemand.verified_at_ms).toLocaleString()} · fresh for ${Math.round(youtubeProtectionDemand.freshness_ms / 1000)}s` : "not yet verified"}${youtubeProtectionDemand.shared ? " · shared request" : ""}`
+                ? `${youtubeProtectionDemand.state} · ${youtubeProtectionDemand.verified_at_ms ? `verified ${formatOptionsTimestamp(youtubeProtectionDemand.verified_at_ms)} · fresh for ${Math.round(youtubeProtectionDemand.freshness_ms / 1000)}s` : "not yet verified"}${youtubeProtectionDemand.shared ? " · shared request" : ""}`
                 : "idle · not yet requested"}
             </div>
           </div>
@@ -5088,7 +5294,7 @@ export function OptionsPage() {
           </div>
           {(youtubeProtectionHistory?.transitions ?? []).slice(0, 5).map((transition) => (
             <div className="kv" key={transition.id}>
-              <div className="k">{new Date(transition.occurred_at_ms).toLocaleString()}</div>
+              <div className="k">{formatOptionsTimestamp(transition.occurred_at_ms)}</div>
               <div className="v">{transition.before_mode} → {transition.after_mode} · {transition.reason} · {transition.evidence_ids.length} evidence row(s)</div>
             </div>
           ))}

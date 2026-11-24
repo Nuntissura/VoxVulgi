@@ -1,0 +1,128 @@
+{
+  "file_id": "WP-0340-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-21",
+  "id": "WP-0340",
+  "version": 1,
+  "title": "Startup stalls and YouTube connection/subscription repair",
+  "status": "IN_PROGRESS",
+  "board": "../TASK_BOARD.md",
+  "refinement": "WP-0340_STARTUP_YOUTUBE_v1_REFINEMENT.json",
+  "scope": [
+    "Eliminate completed-rebind startup writer replay while preserving recovery atomicity",
+    "Profile and fix evidenced startup UI long task",
+    "Make Chrome connect/import/test and saved-versus-draft status truthful and usable without changing Firefox",
+    "Repair canonical subscription add/list/check/detail failures including all four reported tab URLs and general equivalents",
+    "Quiet packaged and installed verification with preserved library and retained206 CoreOnly EXE/NSIS"
+  ],
+  "constraints": [
+    "Irreplaceable library/subscription/playlist data preserved; no direct production SQL writes",
+    "Backup-first; isolated mutable test roots",
+    "No Firefox/Edge opening or Firefox auth-path edits",
+    "No Chrome/other nonowned process disruption",
+    "No increases in frozen database admission limits/timeouts",
+    "No offline installer/payload refresh; retain assigned0.1.206 and build-time changelog identity"
+  ],
+  "acceptance": [
+    "Completed matching rebind startup performs no writer admission or receipt rewrite; incomplete/missing-alias recovery remains guarded and passes regressions",
+    "Exact startup UI cause reproduced or independently profiled; focused fix verified at actual app boundary with responsive navigation and no recurrence of reported long stall",
+    "Chrome draft/apply/test statuses cannot claim the saved Firefox session verifies Chrome; existing Firefox behavior retained and tested; any live authentication dependency explicitly distinguished",
+    "Canonical subscription records, initial checks, list visibility and detail state reconciled for all four URLs; failures and stale async responses cannot silently show empty success; no bulk unrelated downloads resumed",
+    "Independent preservation and adversarial review pass; affected UI images directly opened; canonical CoreOnly build artifacts match expected version/source and pass app proof"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/summary.md",
+  "additional_authorized_contracts": [
+    "WP-0340 refinement startup_verification_selection",
+    "WP-0340 refinement isolated_auth_import_contract",
+    "WP-0340 refinement legacy_identity_selection",
+    "WP-0340 refinement subscription_coherence_selection",
+    "WP-0340 refinement subscription_preflight_batch_selection"
+  ],
+  "database_io_repair": {
+    "id": "WP0340-DBIO-001",
+    "research_sources": [
+      "https://www.sqlite.org/queryplanner.html",
+      "https://www.sqlite.org/optoverview.html",
+      "https://www.sqlite.org/pragma.html#pragma_cache_size",
+      "https://www.sqlite.org/c3ref/c_dbstatus_options.html"
+    ],
+    "runtime_evidence": "candidate_native_wait_diagnostic_all_secrets/independent_actual_native_wait_assessment.json",
+    "selected_query_changes": [
+      "Use existing ordered covering index to select each activity status prefix before the bounded global page sort; preserve canonical COUNT and exact running-first order",
+      "Sort narrow refresh candidate identities and fetch job type/params only after LIMIT; preserve cohorts, manual exclusion, deleted-source exclusion and offset fairness"
+    ],
+    "cache_candidate": "Compare the reusable writer's actual default with 32MiB on identical owned metadata fixtures before selecting a production change",
+    "cache_decision": "Rejected for production: completed fixed-SQLite 64-observation component cases showed default199/202 cache misses versus 32MiB202/206; rollback-trigger scan improvements are not the real workload. Result metadata_writer_cache_compare/wal_continuation01/result.json SHA5d96e264c3a5204d7007123d3bb4f0d8923a865d44664593b8378148464f86c2. No cache policy change applied.",
+    "reuse": "Existing shared AppDatabase, fixed SQLite, connection reuse, indexes and atomic metadata batch",
+    "rejected": [
+      "Admission-limit or timeout increases",
+      "Weaker durability or checkpoint policy",
+      "Unmeasured mmap that bypasses timed xRead callbacks",
+      "New schema/index migration without measured need"
+    ],
+    "risks_and_controls": [
+      "Ordering or paging drift: exact old-query oracles across status/source/ties/legacy tracks/offsets plus canonical totals",
+      "Cache comparison with empty indexes: bounded actual canonical and observation rows, actual indexes, ordered duplicates and rollback equivalence",
+      "I/O merely moves elsewhere: cache hit/miss/spill, native callbacks, CPU and writer-held wall time; final production app observation remains mandatory",
+      "External C-drive latency persists: do not claim an application fix from component timing alone; retain FULL/no-close/auto0/500ms maintenance policy"
+    ],
+    "validation": "Focused shipping-SQLite query/cache/atomicity tests, independent source and result review, current packaged startup and normal installed app proof, exact four subscription cases and isolated Chrome import proof"
+  },
+  "refresh_backlog_repair_contract": {
+    "refinement_key": "refresh_backlog_repair_selection",
+    "status": "AUTHORIZED_IMPLEMENTATION",
+    "acceptance": [
+      "parallel matching queued admission yields one representative without rewriting original params/batch",
+      "manual request during active execution retains exactly one follow-up",
+      "different explicit cookies/preset/max_items/source remain distinct; unknown I/O excludes",
+      "3 manual claims then oldest background; peeks and failed admissions consume no quota",
+      "continuous manual demand cannot starve old playlists; background cohort feed priority retained",
+      "Save alone creates no job; Check now promotes matching old pending job",
+      "counts/last_checked/reset-failure atomic commit precedes winner succeeded",
+      "injected commit failure yields meaningful job failure and no sibling coalescing; children survive",
+      "failed/canceled winner, source/auth changes, running/newer requests mutate zero siblings; canceled Ok branch never publishes success receipt",
+      "set_succeeded returning Ok with zero changed rows cannot satisfy exact winner status/attempt/start receipt check",
+      "coalesced originals retain rows/params/batch/history and explicit winner; no fake network success",
+      "source-bound focused tests then packaged app boundary and independent canonical four-URL proof",
+      "actual retained production data/auth/pacing preservation and visible metadata/coalescence provenance"
+    ],
+    "controls": [
+      "Canceled Ok is not completion; explicit typed completion required",
+      "Winner success helper rowcount0 cannot satisfy receipt",
+      "Preset contents/source/auth changes exclude aliases",
+      "Secret I/O outside reader/writer; auth-lock-beforeDB, pass revision without recursive lock",
+      "One historical indexed snapshot plus positive pending registry; no399 rescans",
+      "Fairness quota consumed only on admitted claim; bounded eligibility search avoids blocked-head starvation",
+      "Preserve originals and annotate coalesced canceled rather than fake success"
+    ]
+  },
+  "download_freeze_repairs": {
+    "updated_at": "2026-10-21",
+    "status": "IMPLEMENTED_FOCUSED_TESTS_AND_BUILD_PASS_BACKEND_AND_VISUAL_CHECKED",
+    "scope": "Six recorded application-level findings only; yt-dlp excluded; preserve preexisting edits.",
+    "items": [
+      "VV-REPAIR-001",
+      "VV-REPAIR-002",
+      "VV-REPAIR-003",
+      "VV-REPAIR-004",
+      "VV-REPAIR-005",
+      "VV-REPAIR-006"
+    ],
+    "record": "../../research/2026-10-20_download_freeze_causes.json#remediation_20261021",
+    "validation": "23 focused tests passed; canonical retained206 CoreOnly build passed; isolated backend and loaded Jobs screenshot checked. Controller failures and proof limits retained in record.",
+    "limits": "No live provider/NAS outage proof; lower-layer storage latency unresolved; build not installed."
+  },
+  "operator_requested_build_20261021": {
+    "status": "BUILT_HEADLESS_AND_VISUAL_CHECKED_NOT_INSTALLED",
+    "version": "0.1.206",
+    "method": "governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.1.206",
+    "build_log": "product/desktop/build_target/logs/build_desktop_target_release_operator_20261021_01.log",
+    "exe": "product/desktop/build_target/Current/release/desktop.exe",
+    "exe_sha256": "7517becb4f2a05a84271ac7c78cd0c19d6238da05dc28567ae04acfeefdac5b9",
+    "installer": "product/desktop/build_target/Current/release/bundle/nsis/VoxVulgi_0.1.206_x64-setup.exe",
+    "installer_sha256": "5374f5a14a23f6b5d97fe504ba953875edfe6e49a800231e20ccecb27425c8ec",
+    "smoke": ".local/desktop_rebuild_20261021_01/result.json",
+    "prior_current_archive": "product/desktop/build_target/old_versions/20261021-030839",
+    "version_changelog_unchanged": true
+  }
+}

@@ -1,0 +1,392 @@
+[
+  {
+    "tid": 450016,
+    "count": 123,
+    "first": "2026-10-20T18:15:36.8558802Z",
+    "last": "2026-10-20T18:16:08.6196946Z",
+    "trigger_qpc": "28876508621751",
+    "frames": [
+      {
+        "rva": 29526205,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 29
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  },
+  {
+    "tid": 450016,
+    "count": 19,
+    "first": "2026-10-20T18:15:37.0799098Z",
+    "last": "2026-10-20T18:16:00.4445036Z",
+    "trigger_qpc": "28876510863035",
+    "frames": [
+      {
+        "rva": 29524354,
+        "name": "std::sys::fs::windows::File::open_native",
+        "start_rva": 29524032,
+        "displacement": 322
+      },
+      {
+        "rva": 29526281,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 105
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  },
+  {
+    "tid": 445160,
+    "count": 6,
+    "first": "2026-10-20T18:15:53.1215049Z",
+    "last": "2026-10-20T18:15:53.1215601Z",
+    "trigger_qpc": "28876671278463",
+    "frames": [
+      {
+        "rva": 29526205,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 29
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  },
+  {
+    "tid": 508804,
+    "count": 9,
+    "first": "2026-10-20T18:15:54.7400965Z",
+    "last": "2026-10-20T18:15:54.7404511Z",
+    "trigger_qpc": "28876687464425",
+    "frames": [
+      {
+        "rva": 29526205,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 29
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  },
+  {
+    "tid": 439404,
+    "count": 29,
+    "first": "2026-10-20T18:16:02.7258407Z",
+    "last": "2026-10-20T18:16:32.8273401Z",
+    "trigger_qpc": "28876767321870",
+    "frames": [
+      {
+        "rva": 29526205,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 29
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  },
+  {
+    "tid": 439404,
+    "count": 9,
+    "first": "2026-10-20T18:16:02.7261249Z",
+    "last": "2026-10-20T18:16:02.7263180Z",
+    "trigger_qpc": "28876767325195",
+    "frames": [
+      {
+        "rva": 29524354,
+        "name": "std::sys::fs::windows::File::open_native",
+        "start_rva": 29524032,
+        "displacement": 322
+      },
+      {
+        "rva": 29526281,
+        "name": "std::sys::fs::windows::unlink",
+        "start_rva": 29526176,
+        "displacement": 105
+      },
+      {
+        "rva": 29517362,
+        "name": "std::sys::fs::remove_file",
+        "start_rva": 29517232,
+        "displacement": 130
+      },
+      {
+        "rva": 18293223,
+        "name": "??_ZN15voxvulgi_engine7library21library_item_from_row17he6eeac92ecfda31fE",
+        "start_rva": 18286480,
+        "displacement": 6743
+      },
+      {
+        "rva": 18255555,
+        "name": "_ZN15voxvulgi_engine7library18prepare_media_item17h5345e5bd9c7f2798E",
+        "start_rva": 18253472,
+        "displacement": 2083
+      },
+      {
+        "rva": 18428563,
+        "name": "_ZN15voxvulgi_engine7library35import_downloaded_file_with_lineage17he501242f8c8174b2E",
+        "start_rva": 18428160,
+        "displacement": 403
+      },
+      {
+        "rva": 15650801,
+        "name": "_ZN15voxvulgi_engine4jobs25execute_job_with_shutdown17h4af96a94451bf403E.llvm.10243188553858939243",
+        "start_rva": 15497104,
+        "displacement": 153697
+      },
+      {
+        "rva": 22537297,
+        "name": "_ZN3std3sys9backtrace28__rust_begin_short_backtrace17hc30f93a5f9cc2846E",
+        "start_rva": 22536752,
+        "displacement": 545
+      },
+      {
+        "rva": 18707921,
+        "name": "??_ZN4core3ops8function5impls79_$LT$impl$u20$core..ops..function..FnMut$LT$A$GT$$u20$for$u20$$RF$mut$u20$F$GT$8call_mut17hf216607b1e4eb701E",
+        "start_rva": 18695200,
+        "displacement": 12721
+      },
+      {
+        "rva": 29552669,
+        "name": "std::sys::thread::windows::impl$0::new::thread_start",
+        "start_rva": 29552608,
+        "displacement": 61
+      }
+    ]
+  }
+]

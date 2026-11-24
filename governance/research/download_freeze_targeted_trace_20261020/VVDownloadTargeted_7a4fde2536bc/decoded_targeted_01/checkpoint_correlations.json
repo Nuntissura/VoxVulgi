@@ -1,0 +1,1019 @@
+{
+  "file_id": "VV-TARGETED-CHECKPOINT-CORRELATION-20261021",
+  "file_kind": "diagnostic_evidence",
+  "status": "POSITIVE_FULL_STACK_AND_FILE_PHYSICAL_CORRELATION_PENDING_SYMBOL_OWNER",
+  "qpc_rate_observed_from_independent_relative_and_qpc_deltas": 9999999.99999546,
+  "source": "Completed targeted decode only, no ETL reread",
+  "loss": 10877167,
+  "limitations": [
+    "No causal owner from temporal proximity",
+    "Request identity requires same pointer within retained lifetime; identifiers may be reused",
+    "File key names require lifetime qualification",
+    "Thread454752 association must be checked against exact symbol and receipt times",
+    "FileIO elapsed comes from QPC deltas scaled by 10MHz, independently checked against this trace relative-ms/QPC deltas; identifiers remain lossless strings"
+  ],
+  "operations": [
+    {
+      "canonical_operation": {
+        "admitted_at_ms": 1792533791715,
+        "batch_identity": null,
+        "enqueued_at_ms": 1792533791715,
+        "execution_ms": 2571,
+        "file_bytes_read": null,
+        "finished_at_ms": 1792533794286,
+        "lane": "database_maintenance",
+        "mode": "maintenance",
+        "native_diagnostics": {
+          "checkpoint_sql_before_wal_metadata_and_health_lock": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 53100
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 2570485800
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 5,
+                "name": "xRead",
+                "total_ns": 142800
+              },
+              {
+                "calls": 5,
+                "name": "xWrite",
+                "total_ns": 135900
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 2571172500
+          },
+          "maintenance_cycle": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 53100
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 2570485800
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 5,
+                "name": "xRead",
+                "total_ns": 142800
+              },
+              {
+                "calls": 5,
+                "name": "xWrite",
+                "total_ns": 135900
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "maintenance_cycle",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 2571355000
+          }
+        },
+        "operation": "wal_checkpoint_background",
+        "operation_id": 5445098,
+        "outcome": "checkpoint_completed",
+        "phase_ms": {
+          "checkpoint_sql": 2571
+        },
+        "priority": "maintenance",
+        "queue_wait_ms": 0,
+        "request_id": null,
+        "retry_count": 0,
+        "row_count": null,
+        "transaction_behavior": null
+      },
+      "correlated_file_flushes": [
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:11.7153313Z",
+              "relative_ms": 105071.7438,
+              "qpc": "29013057217365",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 13,
+              "fields": {
+                "IrpPtr": "18446603921931763960",
+                "FileObject": "18446603922371562672",
+                "FileKey": "18446631412715588112",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:12.0621793Z",
+              "relative_ms": 105418.5918,
+              "qpc": "29013060685845",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 1,
+              "fields": {
+                "IrpPtr": "18446603921931763960",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 346.848
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:12.0621533Z",
+                "relative_ms": 105418.5658,
+                "qpc": "29013060685585",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 2386388,
+                "cpu": 1,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603921132370592",
+                  "ElapsedTimeMSec": 238.6388,
+                  "raw_hex": "0100000000000600D469240000000000A03A6C2F8880FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013058299197",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:11.823513Z",
+                  "relative_ms": 105179.9255,
+                  "qpc": "29013058299182",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 17,
+                  "fields": {
+                    "Irp": "18446603921132370592"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 108.18320000004911,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        },
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:12.0627467Z",
+              "relative_ms": 105419.1592,
+              "qpc": "29013060691519",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 1,
+              "fields": {
+                "IrpPtr": "18446603922826371320",
+                "FileObject": "18446603922371564272",
+                "FileKey": "18446631413543782928",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:14.2862631Z",
+              "relative_ms": 107642.6756,
+              "qpc": "29013082926683",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 9,
+              "fields": {
+                "IrpPtr": "18446603922826371320",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 2223.5164
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:14.2862359Z",
+                "relative_ms": 107642.6484,
+                "qpc": "29013082926411",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 2103738,
+                "cpu": 9,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603922342738336",
+                  "ElapsedTimeMSec": 210.3738,
+                  "raw_hex": "0100000000000600BA19200000000000A0F990778880FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013080822673",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:14.0758618Z",
+                  "relative_ms": 107432.2743,
+                  "qpc": "29013080822670",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 19,
+                  "fields": {
+                    "Irp": "18446603922342738336"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 2013.1154000009137,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        }
+      ]
+    },
+    {
+      "canonical_operation": {
+        "admitted_at_ms": 1792533798937,
+        "batch_identity": null,
+        "enqueued_at_ms": 1792533798937,
+        "execution_ms": 2552,
+        "file_bytes_read": null,
+        "finished_at_ms": 1792533801490,
+        "lane": "database_maintenance",
+        "mode": "maintenance",
+        "native_diagnostics": {
+          "checkpoint_sql_before_wal_metadata_and_health_lock": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 51600
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 660754900
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 7,
+                "name": "xRead",
+                "total_ns": 284500
+              },
+              {
+                "calls": 7,
+                "name": "xWrite",
+                "total_ns": 811840600
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 2552218300
+          },
+          "maintenance_cycle": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 51600
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 660754900
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 7,
+                "name": "xRead",
+                "total_ns": 284500
+              },
+              {
+                "calls": 7,
+                "name": "xWrite",
+                "total_ns": 811840600
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "maintenance_cycle",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 2552660300
+          }
+        },
+        "operation": "wal_checkpoint_background",
+        "operation_id": 5445411,
+        "outcome": "checkpoint_completed",
+        "phase_ms": {
+          "checkpoint_sql": 2552
+        },
+        "priority": "maintenance",
+        "queue_wait_ms": 0,
+        "request_id": null,
+        "retry_count": 0,
+        "row_count": null,
+        "transaction_behavior": null
+      },
+      "correlated_file_flushes": [
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:18.9378275Z",
+              "relative_ms": 112294.24,
+              "qpc": "29013129442327",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 14,
+              "fields": {
+                "IrpPtr": "18446603918897959160",
+                "FileObject": "18446603922371562672",
+                "FileKey": "18446631412715588112",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:19.1617675Z",
+              "relative_ms": 112518.18,
+              "qpc": "29013131681727",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 4,
+              "tid": 28364,
+              "cpu": 8,
+              "fields": {
+                "IrpPtr": "18446603918897959160",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 223.94
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:19.1617606Z",
+                "relative_ms": 112518.1731,
+                "qpc": "29013131681658",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 2050123,
+                "cpu": 8,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603918226954912",
+                  "ElapsedTimeMSec": 205.0123,
+                  "raw_hex": "01000000000006004B481F0000000000A01A3F828780FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013129631535",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:18.9567481Z",
+                  "relative_ms": 112313.1606,
+                  "qpc": "29013129631533",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 30,
+                  "fields": {
+                    "Irp": "18446603918226954912"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 18.920800000008587,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        },
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:21.0530754Z",
+              "relative_ms": 114409.4879,
+              "qpc": "29013150594806",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 8,
+              "fields": {
+                "IrpPtr": "18446603920458471816",
+                "FileObject": "18446603922371564272",
+                "FileKey": "18446631413543782928",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:21.4897776Z",
+              "relative_ms": 114846.1901,
+              "qpc": "29013154961828",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 0,
+              "fields": {
+                "IrpPtr": "18446603920458471816",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 436.7022
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:21.4897663Z",
+                "relative_ms": 114846.1788,
+                "qpc": "29013154961715",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 1101505,
+                "cpu": 0,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603917585383440",
+                  "ElapsedTimeMSec": 110.1505,
+                  "raw_hex": "0100000000000600C1CE1000000000001080015C8780FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013153860210",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:21.3796146Z",
+                  "relative_ms": 114736.0271,
+                  "qpc": "29013153860198",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 16,
+                  "fields": {
+                    "Irp": "18446603917585383440"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 326.5404000001482,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        }
+      ]
+    },
+    {
+      "canonical_operation": {
+        "admitted_at_ms": 1792533805292,
+        "batch_identity": null,
+        "enqueued_at_ms": 1792533805292,
+        "execution_ms": 3455,
+        "file_bytes_read": null,
+        "finished_at_ms": 1792533808747,
+        "lane": "database_maintenance",
+        "mode": "maintenance",
+        "native_diagnostics": {
+          "checkpoint_sql_before_wal_metadata_and_health_lock": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 32300
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 3454080300
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 5,
+                "name": "xRead",
+                "total_ns": 157000
+              },
+              {
+                "calls": 5,
+                "name": "xWrite",
+                "total_ns": 200500
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "checkpoint_sql_before_wal_metadata_and_health_lock",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 3454881500
+          },
+          "maintenance_cycle": {
+            "cpu_error_code": null,
+            "kernel_100ns": 0,
+            "limits": "Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim.",
+            "native_callbacks": [
+              {
+                "calls": 0,
+                "name": "xClose",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xShmUnmap",
+                "total_ns": 0
+              },
+              {
+                "calls": 4,
+                "name": "xShmLock",
+                "total_ns": 32300
+              },
+              {
+                "calls": 2,
+                "name": "xSync",
+                "total_ns": 3454080300
+              },
+              {
+                "calls": 0,
+                "name": "xDelete",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseOk",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xCloseError",
+                "total_ns": 0
+              },
+              {
+                "calls": 0,
+                "name": "xOpen",
+                "total_ns": 0
+              },
+              {
+                "calls": 5,
+                "name": "xRead",
+                "total_ns": 157000
+              },
+              {
+                "calls": 5,
+                "name": "xWrite",
+                "total_ns": 200500
+              }
+            ],
+            "nested_span_observed": false,
+            "same_thread_inclusive": true,
+            "scope": "maintenance_cycle",
+            "status": "OBSERVED",
+            "user_100ns": 0,
+            "wall_ns": 3455207300
+          }
+        },
+        "operation": "wal_checkpoint_background",
+        "operation_id": 5445670,
+        "outcome": "checkpoint_completed",
+        "phase_ms": {
+          "checkpoint_sql": 3454
+        },
+        "priority": "maintenance",
+        "queue_wait_ms": 0,
+        "request_id": null,
+        "retry_count": 0,
+        "row_count": null,
+        "transaction_behavior": null
+      },
+      "correlated_file_flushes": [
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:25.292816Z",
+              "relative_ms": 118649.2285,
+              "qpc": "29013192992212",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 7,
+              "fields": {
+                "IrpPtr": "18446603917379033032",
+                "FileObject": "18446603922371562672",
+                "FileKey": "18446631412715588112",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:25.6044034Z",
+              "relative_ms": 118960.8159,
+              "qpc": "29013196108086",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 29,
+              "fields": {
+                "IrpPtr": "18446603917379033032",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 311.5874
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:25.6043901Z",
+                "relative_ms": 118960.8026,
+                "qpc": "29013196107953",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 2067864,
+                "cpu": 29,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603920307161760",
+                  "ElapsedTimeMSec": 206.7864,
+                  "raw_hex": "0100000000000600988D1F0000000000A08A3CFE8780FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013194040089",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:25.3976026Z",
+                  "relative_ms": 118754.0151,
+                  "qpc": "29013194040078",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 13,
+                  "fields": {
+                    "Irp": "18446603920307161760"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 104.78770000004756,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        },
+        {
+          "file_flush": {
+            "begin": {
+              "at_utc": "2026-10-20T22:03:25.6050884Z",
+              "relative_ms": 118961.5009,
+              "qpc": "29013196114936",
+              "event_name": "FileIO/Flush",
+              "id": 65535,
+              "version": 3,
+              "opcode": 73,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 16,
+              "fields": {
+                "IrpPtr": "18446603918609365464",
+                "FileObject": "18446603922371564272",
+                "FileKey": "18446631413543782928",
+                "FileName": ""
+              }
+            },
+            "end": {
+              "at_utc": "2026-10-20T22:03:28.7474857Z",
+              "relative_ms": 122103.8982,
+              "qpc": "29013227538909",
+              "event_name": "FileIO/OperationEnd",
+              "id": 65535,
+              "version": 3,
+              "opcode": 76,
+              "pid": 431688,
+              "tid": 454752,
+              "cpu": 26,
+              "fields": {
+                "IrpPtr": "18446603918609365464",
+                "ExtraInfo": "0",
+                "NtStatus": 0
+              }
+            },
+            "elapsed_ms": 3142.3973
+          },
+          "later_or_earlier_file_key_name_evidence": [],
+          "physical_flushes_during_file_flush": [
+            {
+              "completion": {
+                "at_utc": "2026-10-20T22:03:28.7474806Z",
+                "relative_ms": 122103.8931,
+                "qpc": "29013227538858",
+                "event_name": "DiskIO/FlushBuffers",
+                "id": 65535,
+                "version": 3,
+                "opcode": 14,
+                "pid": -1,
+                "tid": 2059870,
+                "cpu": 26,
+                "fields": {
+                  "DiskNumber": 1,
+                  "Irp": "18446603921132317344",
+                  "ElapsedTimeMSec": 205.987,
+                  "raw_hex": "01000000000006005E6E1F0000000000A06A6B2F8880FFFF60F00600",
+                  "raw_truncated": false,
+                  "event_data_length": 28,
+                  "pointer_size": 8,
+                  "issuing_tid_raw": 454752,
+                  "raw_layout_status": "version3_documented_layout"
+                }
+              },
+              "response_begin_qpc_derived": "29013225478988",
+              "retained_matching_init": [
+                {
+                  "at_utc": "2026-10-20T22:03:28.5414936Z",
+                  "relative_ms": 121897.9061,
+                  "qpc": "29013225478988",
+                  "event_name": "DiskIO/FlushInit",
+                  "id": 65535,
+                  "version": 3,
+                  "opcode": 15,
+                  "pid": 431688,
+                  "tid": 454752,
+                  "cpu": 14,
+                  "fields": {
+                    "Irp": "18446603921132317344"
+                  }
+                }
+              ],
+              "retained_storport_same_pointer_inside_response": [],
+              "pre_physical_response_gap_ms": 2936.405200001333,
+              "qualification": "Gap is unattributed elapsed time, not proven driver/device service partition; no match is not absence under loss"
+            }
+          ],
+          "storport_same_file_irp_inside_file_lifetime": []
+        }
+      ]
+    }
+  ]
+}

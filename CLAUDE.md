@@ -1,5 +1,9 @@
 # Repo Agent Notes
 
+## Subagents
+
+- [VV-AGENT-TEAM-001] Use subagents for VoxVulgi work and give each subagent a distinct responsibility.
+
 ## Desktop Build Output Policy
 
 - Follow `build_rules.md` for build verification and UI construction rules: built surfaces must be inspected visually and through backend or frontend navigation/interaction without popping up the app window or hijacking the operator keyboard/mouse, and new UI must not introduce more cards.

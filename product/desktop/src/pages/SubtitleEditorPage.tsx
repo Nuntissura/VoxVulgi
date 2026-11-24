@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import { loadCompleteItemJobs } from "../lib/itemJobHistory";
+import { VirtualCollection } from "../components/VirtualCollection";
+import "./CompleteEditorLists.css";
 import { usePageActivity, usePollingLoop } from "../lib/activity";
 import { diagnosticsTrace } from "../lib/diagnosticsTrace";
 import {
@@ -2258,12 +2261,21 @@ export function SubtitleEditorPage({
     }
   }, [itemId]);
 
+  const itemJobRequest = useRef(0);
+  const itemJobOwner = useRef(itemId);
+  itemJobOwner.current = itemId;
+  useEffect(() => () => { itemJobRequest.current += 1; }, []);
   const refreshItemJobs = useCallback(async () => {
+    const request = ++itemJobRequest.current;
     try {
-      const rows = await invoke<JobRow[]>("jobs_list_for_item", { itemId, limit: 1000, offset: 0 });
-      setItemJobs(rows);
-      return rows;
-    } catch {
+      const rows = await loadCompleteItemJobs<JobRow>(
+        (offset, limit) => invoke<JobRow[]>("jobs_list_for_item", { itemId, limit, offset }),
+        () => request === itemJobRequest.current && itemJobOwner.current === itemId,
+      );
+      if (rows) setItemJobs(rows);
+      return rows ?? [];
+    } catch (failure) {
+      if (request === itemJobRequest.current && itemJobOwner.current === itemId) setError(`Job history could not load: ${String(failure)}`);
       return [];
     }
   }, [itemId]);
@@ -10527,15 +10539,15 @@ export function SubtitleEditorPage({
                         {experimentalBatchSummary.queued_jobs_total} job(s) across{" "}
                         {experimentalBatchSummary.backend_ids.length} backend(s).
                       </div>
-                      {experimentalBatchSummary.warnings.slice(0, 2).map((warning, index) => (
+                      <VirtualCollection totalCount={experimentalBatchSummary.warnings.length} getItem={(index) => experimentalBatchSummary.warnings[index]} resetKey={itemId} label="All experimental batch warnings" estimateSize={36} height="min(45vh, 360px)" renderItem={(warning, index) => (
                         <div
                           key={`exp-batch-warning-${index}`}
                           style={{ fontSize: 12, opacity: 0.75 }}
                         >
                           Warning: {warning}
                         </div>
-                      ))}
-                      {experimentalBatchSummary.items.slice(0, 8).map((entry) => (
+                      )} />
+                      <VirtualCollection totalCount={experimentalBatchSummary.items.length} getItem={(index) => experimentalBatchSummary.items[index]} resetKey={itemId} label="All experimental batch results" estimateSize={40} height="min(45vh, 360px)" renderItem={(entry) => (
                         <div
                           key={`exp-batch-item-${entry.item_id}`}
                           style={{ fontSize: 12, opacity: 0.8 }}
@@ -10543,7 +10555,7 @@ export function SubtitleEditorPage({
                           {entry.title}: {entry.queued_jobs.length} job(s)
                           {entry.warnings.length ? `, warning: ${entry.warnings[0]}` : ""}
                         </div>
-                      ))}
+                      )} />
                     </div>
                   ) : null}
                 </div>
@@ -10664,7 +10676,7 @@ export function SubtitleEditorPage({
                     </div>
                   ) : null}
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {voiceBenchmarkReport.candidates.slice(0, 4).map((candidate, index) => (
+                    <VirtualCollection totalCount={voiceBenchmarkReport.candidates.length} getItem={(index) => voiceBenchmarkReport.candidates[index]} resetKey={itemId} label="All voice benchmark candidates" estimateSize={220} height="min(45vh, 360px)" renderItem={(candidate, index) => (
                       <div
                         key={candidate.candidate_id}
                         style={{
@@ -10750,7 +10762,6 @@ export function SubtitleEditorPage({
                         {candidate.score_breakdown.length ? (
                           <div style={{ fontSize: 12, opacity: 0.7 }}>
                             {candidate.score_breakdown
-                              .slice(0, 4)
                               .map(
                                 (term) =>
                                   `${term.label} ${(term.value * 100).toFixed(0)}% x ${(term.weight * 100).toFixed(0)}%`,
@@ -10794,7 +10805,7 @@ export function SubtitleEditorPage({
                           </button>
                         </div>
                       </div>
-                    ))}
+                    )} />
                   </div>
                 </div>
               ) : (
@@ -10815,7 +10826,7 @@ export function SubtitleEditorPage({
                       gap: 8,
                     }}
                   >
-                    {voiceBenchmarkHistory.slice(0, 6).map((entry, index) => {
+                    <VirtualCollection totalCount={voiceBenchmarkHistory.length} getItem={(index) => voiceBenchmarkHistory[index]} resetKey={itemId} label="All voice benchmark snapshots" estimateSize={160} height="min(45vh, 360px)" renderItem={(entry, index) => {
                       const currentTopScore = voiceBenchmarkReport?.candidates[0]?.score ?? null;
                       const delta =
                         currentTopScore !== null && entry.top_candidate_score !== null
@@ -10880,7 +10891,7 @@ export function SubtitleEditorPage({
                           </div>
                         </div>
                       );
-                    })}
+                    }} />
                   </div>
                 ) : (
                   <div style={{ fontSize: 12, opacity: 0.65 }}>
@@ -10907,7 +10918,7 @@ export function SubtitleEditorPage({
                     <div style={{ fontSize: 12, opacity: 0.75 }}>
                       {voiceBenchmarkLeaderboard.source_report_count} report snapshot(s) aggregated.
                     </div>
-                    {voiceBenchmarkLeaderboard.rows.slice(0, 4).map((row, index) => (
+                    <VirtualCollection totalCount={voiceBenchmarkLeaderboard.rows.length} getItem={(index) => voiceBenchmarkLeaderboard.rows[index]} resetKey={itemId} label="All benchmark leaderboard rows" estimateSize={40} height="min(45vh, 360px)" renderItem={(row, index) => (
                       <div
                         key={`benchmark-leaderboard-${row.aggregate_id}`}
                         style={{ fontSize: 12, opacity: 0.82 }}
@@ -10915,7 +10926,7 @@ export function SubtitleEditorPage({
                         #{index + 1} {row.display_name}: wins {row.win_count}, latest{" "}
                         {row.latest_score.toFixed(1)}, avg {row.average_score.toFixed(1)}
                       </div>
-                    ))}
+                    )} />
                   </div>
                 ) : null}
               </div>
@@ -10986,8 +10997,7 @@ export function SubtitleEditorPage({
               <div
                 style={{
                   marginTop: 10,
-                  maxHeight: 180,
-                  overflow: "auto",
+
                   border: "1px solid #e5e7eb",
                   borderRadius: 8,
                   padding: 10,
@@ -10995,7 +11005,7 @@ export function SubtitleEditorPage({
               >
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {libraryItemsLoaded ? (
-                    batchLibraryItems.map((entry) => (
+                    <VirtualCollection totalCount={batchLibraryItems.length} getItem={(index) => batchLibraryItems[index]} getItemKey={(entry) => entry.id} resetKey={itemId} label="All workspace batch items" estimateSize={34} height={180} renderItem={(entry) => (
                       <label
                         key={`batch-${entry.id}`}
                         style={{ display: "flex", alignItems: "center", gap: 8 }}
@@ -11008,7 +11018,7 @@ export function SubtitleEditorPage({
                         <span>{entry.title || fileNameFromPath(entry.media_path) || entry.id}</span>
                         {entry.id === itemId ? <code>current</code> : null}
                       </label>
-                    ))
+                    )} />
                   ) : (
                     <div style={{ fontSize: 12, opacity: 0.72 }}>
                       Current item batch actions are ready. Load items above if you want to select
@@ -11022,7 +11032,7 @@ export function SubtitleEditorPage({
                   <div style={{ fontSize: 12, opacity: 0.75 }}>
                     Batch <code>{batchQueueSummary.batch_id}</code> queued {batchQueueSummary.queued_jobs_total} job(s).
                   </div>
-                  {batchQueueSummary.items.slice(0, 12).map((entry) => (
+                  <VirtualCollection totalCount={batchQueueSummary.items.length} getItem={(index) => batchQueueSummary.items[index]} resetKey={itemId} label="All batch dubbing results" estimateSize={40} height="min(45vh, 360px)" renderItem={(entry) => (
                     <div key={`batch-summary-${entry.item_id}`} style={{ fontSize: 12, opacity: 0.8 }}>
                       {entry.title}: {entry.queued_jobs.length} job(s)
                       {entry.applied_mapping_count
@@ -11030,7 +11040,7 @@ export function SubtitleEditorPage({
                         : ""}
                       {entry.warnings.length ? `, warning: ${entry.warnings[0]}` : ""}
                     </div>
-                  ))}
+                  )} />
                 </div>
               ) : null}
             </div>
@@ -11238,7 +11248,7 @@ export function SubtitleEditorPage({
               <div style={{ marginTop: 12 }}>
                 <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 6 }}>Reference QC</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {qcReport.voice.references.slice(0, 24).map((entry: any, idx: number) => (
+                  <VirtualCollection totalCount={qcReport.voice.references.length} getItem={(index) => qcReport.voice.references[index]} resetKey={itemId} label="All voice reference QC results" estimateSize={56} height="min(45vh, 360px)" renderItem={(entry: any, idx: number) => (
                     <div
                       key={`voice-ref-${entry?.speaker_key ?? "speaker"}-${idx}`}
                       className="row"
@@ -11255,7 +11265,7 @@ export function SubtitleEditorPage({
                         <span style={{ fontSize: 12, color: "#166534" }}>No warnings</span>
                       )}
                     </div>
-                  ))}
+                  )} />
                 </div>
               </div>
             ) : null}
@@ -11264,7 +11274,7 @@ export function SubtitleEditorPage({
               <div style={{ marginTop: 12 }}>
                 <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 6 }}>Dub output QC</div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {qcReport.voice.outputs.slice(0, 24).map((entry: any, idx: number) => (
+                  <VirtualCollection totalCount={qcReport.voice.outputs.length} getItem={(index) => qcReport.voice.outputs[index]} resetKey={itemId} label="All voice output QC results" estimateSize={56} height="min(45vh, 360px)" renderItem={(entry: any, idx: number) => (
                     <div
                       key={`voice-out-${entry?.segment_index ?? idx}-${idx}`}
                       className="row"
@@ -11281,25 +11291,21 @@ export function SubtitleEditorPage({
                         <span style={{ fontSize: 12, color: "#166534" }}>No warnings</span>
                       )}
                     </div>
-                  ))}
+                  )} />
                 </div>
               </div>
             ) : null}
 
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Severity</th>
-                    <th>Kind</th>
-                    <th>Seg</th>
-                    <th>Start</th>
-                    <th>End</th>
-                    <th>Message</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <div role="table" aria-label="All QC issues">
+                  <div role="row" className="loc-qc-result-row loc-qc-result-header">
+                    <div role="columnheader">Severity</div>
+                    <div role="columnheader">Kind</div>
+                    <div role="columnheader">Seg</div>
+                    <div role="columnheader">Start</div>
+                    <div role="columnheader">End</div>
+                    <div role="columnheader">Message</div>
+                    <div role="columnheader">Actions</div>
+                  </div>
                   {(() => {
                     const raw = Array.isArray(qcReport?.issues) ? qcReport.issues : [];
                     const issues = [...raw];
@@ -11313,32 +11319,30 @@ export function SubtitleEditorPage({
 
                     if (!issues.length) {
                       return (
-                        <tr>
-                          <td colSpan={7}>No issues.</td>
-                        </tr>
+                        <p>No issues.</p>
                       );
                     }
 
-                    return issues.slice(0, 300).map((issue: any, idx: number) => {
+                    return <VirtualCollection totalCount={issues.length} getItem={(index) => issues[index]} resetKey={itemId} label="All QC issues" estimateSize={84} renderItem={(issue: any, idx: number) => {
                       const segIndex = Number(issue?.segment_index ?? 0);
                       return (
-                        <tr key={`${issue?.kind ?? "issue"}-${segIndex}-${idx}`}>
-                          <td>{String(issue?.severity ?? "-")}</td>
-                          <td>{String(issue?.kind ?? "-")}</td>
-                          <td>
+                        <div role="row" className="loc-qc-result-row" key={`${issue?.kind ?? "issue"}-${segIndex}-${idx}`}>
+                          <div role="cell">{String(issue?.severity ?? "-")}</div>
+                          <div role="cell">{String(issue?.kind ?? "-")}</div>
+                          <div role="cell">
                             <code>{Number.isFinite(segIndex) ? segIndex + 1 : "-"}</code>
-                          </td>
-                          <td>{formatTc(Number(issue?.start_ms ?? 0))}</td>
-                          <td>{formatTc(Number(issue?.end_ms ?? 0))}</td>
-                          <td style={{ maxWidth: 680 }}>
+                          </div>
+                          <div role="cell">{formatTc(Number(issue?.start_ms ?? 0))}</div>
+                          <div role="cell">{formatTc(Number(issue?.end_ms ?? 0))}</div>
+                          <div role="cell">
                             {String(issue?.message ?? "-")}
                             {issue?.speaker_key ? (
                               <div style={{ fontSize: 12, opacity: 0.7 }}>
                                 Speaker: <code>{String(issue.speaker_key)}</code>
                               </div>
                             ) : null}
-                          </td>
-                          <td>
+                          </div>
+                          <div role="cell">
                             <div className="row" style={{ marginTop: 0 }}>
                               <button
                                 type="button"
@@ -11359,13 +11363,11 @@ export function SubtitleEditorPage({
                                 Reveal
                               </button>
                             </div>
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       );
-                    });
+                    }} />;
                   })()}
-                </tbody>
-              </table>
             </div>
           </>
         ) : (

@@ -1608,3 +1608,12 @@ This changelog tracks proven, operator-designated desktop releases. Build and in
 - Artifacts:
   - `product/desktop/build_target/Current/release/bundle/nsis/VoxVulgi_0.1.204_x64-setup.exe`
 - Notes: Finalize installer maintenance phase log with documented NSIS append seek semantics; no runtime or dependency payload work.
+
+## 0.1.206 - 2026-10-16T11:13:27Z
+- Work Packets: `WP-0338`, `WP-0339`
+- Commit: `257971d61d0b` plus the exact working source manifest `167f59895f29942280d3f7b70f51856b67c4837291db6c985bcf1243dcd65738`
+- Offline Bundle ID: none bundled; separately managed `runtime_480a2d969caf004608098b99`
+- Artifacts:
+  - `product/desktop/build_target/Current/release/desktop.exe` (SHA256 `fb298d9902368a5c4f92c859f87656ac7d098be70fbea1ca72af976ca2cee958`)
+  - `product/desktop/build_target/Current/release/bundle/nsis/VoxVulgi_0.1.206_x64-setup.exe` (SHA256 `dc2698a76ee762533b6aec98ebc101210ca0ced7ac8fcd952fc3276ab4ddd197`)
+- Notes: Operator-directed version206; CoreOnly reader-scope/query repair and additive schema63 indexes; Chrome connector and explicit file-import draft; Firefox unchanged. Clone24 and installed16 concurrent reads passed canonical comparison without reader-admission failures; silent Update preserved11488 protected entries. Independent scoped verdict passed; separate startup writer timeouts and54s frontend stall remain recorded, and actual operator Chrome authentication is UNVERIFIED. Offline installer/ISO excluded; CoreOnly pack warmup is not applicable. Proof: `product/desktop/build_target/tool_artifacts/wp_runs/WP-0338/20261016/independent_final_release_verdict.json`.

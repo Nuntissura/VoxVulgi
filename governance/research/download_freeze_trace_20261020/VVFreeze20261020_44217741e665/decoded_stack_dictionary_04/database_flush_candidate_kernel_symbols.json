@@ -1,0 +1,201 @@
+{
+  "qualification": "Names of candidate dictionary frames only; key-generation binding is unproven and candidates rejected for DB callee attribution",
+  "symbols": [
+    {
+      "displacement": 51,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2862339,
+      "name": "KeExpandKernelStackAndCalloutInternal",
+      "start_rva": 2862288
+    },
+    {
+      "displacement": 436,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2865044,
+      "name": "EtwpTraceStackWalk",
+      "start_rva": 2864608
+    },
+    {
+      "displacement": 324,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2871652,
+      "name": "EtwpStackTraceDispatcher",
+      "start_rva": 2871328
+    },
+    {
+      "displacement": 1069,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 4322141,
+      "name": "EtwpLogContextSwapEvent",
+      "start_rva": 4321072
+    },
+    {
+      "displacement": 182,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 4320918,
+      "name": "EtwTraceContextSwap",
+      "start_rva": 4320736
+    },
+    {
+      "displacement": 1542,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 7039814,
+      "name": "SwapContext",
+      "start_rva": 7038272
+    },
+    {
+      "displacement": 118,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 7038166,
+      "name": "KiSwapContext",
+      "start_rva": 7038048
+    },
+    {
+      "displacement": 584,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2933816,
+      "name": "KiSwapThread",
+      "start_rva": 2933232
+    },
+    {
+      "displacement": 549,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2193925,
+      "name": "KiCommitThreadWait",
+      "start_rva": 2193376
+    },
+    {
+      "displacement": 2118,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2197238,
+      "name": "KeWaitForSingleObject",
+      "start_rva": 2195120
+    },
+    {
+      "displacement": 114,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2228066,
+      "name": "ExpWaitForResource",
+      "start_rva": 2227952
+    },
+    {
+      "displacement": 1545,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2223145,
+      "name": "ExAcquireResourceExclusiveLite",
+      "start_rva": 2221600
+    },
+    {
+      "displacement": 109,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2830881,
+      "name": "IopfCallDriver",
+      "start_rva": 2830772
+    },
+    {
+      "displacement": 103,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 4900535,
+      "name": "IopPerfCallDriver",
+      "start_rva": 4900432
+    },
+    {
+      "displacement": 180,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2826884,
+      "name": "IofCallDriver",
+      "start_rva": 2826704
+    },
+    {
+      "displacement": 328,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 8832232,
+      "name": "IopDeleteFile",
+      "start_rva": 8831904
+    },
+    {
+      "displacement": 248,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 8835320,
+      "name": "ObpRemoveObjectRoutine",
+      "start_rva": 8835072
+    },
+    {
+      "displacement": 264,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2859624,
+      "name": "ObfDereferenceObjectWithTag",
+      "start_rva": 2859360
+    },
+    {
+      "displacement": 945,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 8857713,
+      "name": "ObCloseHandleTableEntry",
+      "start_rva": 8856768
+    },
+    {
+      "displacement": 233,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 8851449,
+      "name": "NtClose",
+      "start_rva": 8851216
+    },
+    {
+      "displacement": 40,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 7085400,
+      "name": "KiSystemServiceCopyEnd",
+      "start_rva": 7085360
+    },
+    {
+      "displacement": 161,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 2189745,
+      "name": "KeWaitForMultipleObjects",
+      "start_rva": 2189584
+    },
+    {
+      "displacement": 837,
+      "module": "C:\\WINDOWS\\system32\\ntoskrnl.exe",
+      "rva": 8853461,
+      "name": "ObWaitForMultipleObjects",
+      "start_rva": 8852624
+    },
+    {
+      "displacement": 151,
+      "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+      "rva": 24407,
+      "name": "NtfsAcquireExclusiveFcb",
+      "start_rva": 24256
+    },
+    {
+      "displacement": 304,
+      "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+      "rva": 2034304,
+      "name": "NtfsCommonClose",
+      "start_rva": 2034000
+    },
+    {
+      "displacement": 810,
+      "module": "C:\\WINDOWS\\System32\\Drivers\\Ntfs.sys",
+      "rva": 2031242,
+      "name": "NtfsFsdClose",
+      "start_rva": 2030432
+    },
+    {
+      "displacement": 365,
+      "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+      "rva": 46173,
+      "name": "FltpLegacyProcessingAfterPreCallbacksCompleted",
+      "start_rva": 45808
+    },
+    {
+      "displacement": 200,
+      "module": "C:\\WINDOWS\\System32\\drivers\\FLTMGR.SYS",
+      "rva": 51032,
+      "name": "FltpDispatch",
+      "start_rva": 50832
+    }
+  ]
+}

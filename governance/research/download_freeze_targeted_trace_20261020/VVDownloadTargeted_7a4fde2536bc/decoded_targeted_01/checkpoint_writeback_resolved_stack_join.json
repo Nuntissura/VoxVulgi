@@ -1,0 +1,799 @@
+[
+  {
+    "operation_id": 5445098,
+    "flush_begin_qpc": "29013057217365",
+    "flush_end_qpc": "29013060685845",
+    "write_init_stacks": [
+      {
+        "init_qpc": "29013057320092",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      }
+    ]
+  },
+  {
+    "operation_id": 5445098,
+    "flush_begin_qpc": "29013060691519",
+    "flush_end_qpc": "29013082926683",
+    "write_init_stacks": [
+      {
+        "init_qpc": "29013060725496",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013061669927",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013062852296",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013064026353",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013065208223",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013066198943",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013067337127",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013068170754",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013069119058",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013069121095",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013070204739",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013071270835",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013071296764",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013071299751",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013072455482",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013073676560",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013073755965",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013074896526",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013076020143",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013076022068",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013076064475",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013077311486",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013079625388",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      }
+    ]
+  },
+  {
+    "operation_id": 5445411,
+    "flush_begin_qpc": "29013129442327",
+    "flush_end_qpc": "29013131681727",
+    "write_init_stacks": []
+  },
+  {
+    "operation_id": 5445411,
+    "flush_begin_qpc": "29013150594806",
+    "flush_end_qpc": "29013154961828",
+    "write_init_stacks": [
+      {
+        "init_qpc": "29013152881298",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013153856614",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      }
+    ]
+  },
+  {
+    "operation_id": 5445670,
+    "flush_begin_qpc": "29013192992212",
+    "flush_end_qpc": "29013196108086",
+    "write_init_stacks": []
+  },
+  {
+    "operation_id": 5445670,
+    "flush_begin_qpc": "29013196114936",
+    "flush_end_qpc": "29013227538909",
+    "write_init_stacks": [
+      {
+        "init_qpc": "29013197148399",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013198220232",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013199271782",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013200382614",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013200410786",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013201470576",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013202553418",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013203647825",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013204778038",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013204782012",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013205838534",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013205860598",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013206956271",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013206965247",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013208090567",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013208173696",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013209247839",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013209272977",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013209279778",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013210335959",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013211427257",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013212533820",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013212543911",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013213642736",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013213646296",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013214785957",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013215695926",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013215699933",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013216918316",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013217981319",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013219051283",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013220120480",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013221132147",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013222268098",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "CcFlushCacheOneRange",
+          "MiIssueSynchronousFlush",
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsFlushUserStream",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      },
+      {
+        "init_qpc": "29013224444884",
+        "exact_resolved_stack_count": 1,
+        "resolved_stack_critical_names": [
+          "NtfsCallStorageDriver",
+          "NtfsCommonWrite",
+          "NtfsMultipleAsync",
+          "NtfsNonCachedIo"
+        ]
+      }
+    ]
+  }
+]

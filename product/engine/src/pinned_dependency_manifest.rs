@@ -247,11 +247,12 @@ mod tests {
             manifest.allow_unpinned_fallback_env,
             "VOXVULGI_ALLOW_UNPINNED_FALLBACK"
         );
-        assert_eq!(manifest.yt_dlp_windows.version, "2026.07.04");
-        assert_eq!(manifest.instagram_profile_provider.version, "4.15.3");
+        assert_eq!(manifest.yt_dlp_windows.version, "2026.10.26");
+        assert_eq!(manifest.instagram_profile_provider.version, "4.16");
+        assert_eq!(manifest.instagram_profile_enumerator.version, "4.16");
         assert_eq!(
             manifest.yt_dlp_windows.sha256_hex,
-            "52FE3C26DCF71FBDC85B528589020BB0B8E383155CFA81B64DD447BBE35E24B8"
+            "F5389D3698ECDE4EF06F4E6B1CE0294FE9AC1396228C8990B8D3416D6D177A7D"
         );
         assert_eq!(manifest.portable_python_windows.version, "3.11.9");
         assert_eq!(

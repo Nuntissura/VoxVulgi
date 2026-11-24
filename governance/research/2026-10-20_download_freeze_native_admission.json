@@ -1,0 +1,507 @@
+{
+  "file_id": "VV-DIAG-20261020-NATIVE-ADMISSION",
+  "file_kind": "diagnostic_evidence",
+  "updated_at_ms": 1792518593331,
+  "pid": 431688,
+  "window_ms": [
+    1792504800000,
+    1792505700000
+  ],
+  "scope": "Existing native trace allowlisted diagnostic rows only; no SQL/app actions",
+  "rows": [
+    {
+      "ts_ms": 1792505010026,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 253,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42560601
+      }
+    },
+    {
+      "ts_ms": 1792505010237,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 418,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42560855
+      }
+    },
+    {
+      "ts_ms": 1792505076510,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 231,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42629275
+      }
+    },
+    {
+      "ts_ms": 1792505076514,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 105,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42629507
+      }
+    },
+    {
+      "ts_ms": 1792505078085,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 159,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42631025
+      }
+    },
+    {
+      "ts_ms": 1792505088441,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 66,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42641324
+      }
+    },
+    {
+      "ts_ms": 1792505090549,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 290,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42643298
+      }
+    },
+    {
+      "ts_ms": 1792505097110,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 95,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42643964
+      }
+    },
+    {
+      "ts_ms": 1792505313239,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505308848,
+            "execution_elapsed_ms": 4391,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539039,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          },
+          {
+            "admitted_at_ms": 1792505308106,
+            "execution_elapsed_ms": 5133,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539010,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 83
+          }
+        ],
+        "elapsed_ms": 5009,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\subscriptions.rs:5344",
+        "operation_id": 3539034,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505313342,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505308848,
+            "execution_elapsed_ms": 4493,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539039,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          },
+          {
+            "admitted_at_ms": 1792505308106,
+            "execution_elapsed_ms": 5235,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539010,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 83
+          }
+        ],
+        "elapsed_ms": 5002,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:2700",
+        "operation_id": 3539036,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505313885,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505308848,
+            "execution_elapsed_ms": 5037,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539039,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          },
+          {
+            "admitted_at_ms": 1792505308106,
+            "execution_elapsed_ms": 5779,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539010,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 83
+          }
+        ],
+        "elapsed_ms": 5004,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:2700",
+        "operation_id": 3539040,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505314815,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505308106,
+            "execution_elapsed_ms": 6589,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539010,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 83
+          }
+        ],
+        "elapsed_ms": 5003,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:2700",
+        "operation_id": 3539042,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505333617,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 491,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42885739
+      }
+    },
+    {
+      "ts_ms": 1792505341110,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 140,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42894069
+      }
+    },
+    {
+      "ts_ms": 1792505343638,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505338888,
+            "execution_elapsed_ms": 4750,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539426,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 502
+          },
+          {
+            "admitted_at_ms": 1792505340282,
+            "execution_elapsed_ms": 3356,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539469,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          }
+        ],
+        "elapsed_ms": 5010,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:1445",
+        "operation_id": 3539429,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505343938,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 295,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 42896746
+      }
+    },
+    {
+      "ts_ms": 1792505359812,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505354966,
+            "execution_elapsed_ms": 4846,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539538,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          },
+          {
+            "admitted_at_ms": 1792505354690,
+            "execution_elapsed_ms": 5122,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539535,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 0
+          }
+        ],
+        "elapsed_ms": 5015,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:1445",
+        "operation_id": 3539536,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505430154,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505425134,
+            "execution_elapsed_ms": 5020,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3539899,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 7
+          },
+          {
+            "admitted_at_ms": 1792505425581,
+            "execution_elapsed_ms": 4573,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3539908,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          }
+        ],
+        "elapsed_ms": 5012,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\jobs.rs:21583",
+        "operation_id": 3539900,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505486643,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505481943,
+            "execution_elapsed_ms": 4700,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3540267,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          },
+          {
+            "admitted_at_ms": 1792505481628,
+            "execution_elapsed_ms": 5015,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+            "operation_id": 3540264,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 8
+          }
+        ],
+        "elapsed_ms": 5008,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:1888",
+        "operation_id": 3540265,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505492027,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 492,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 43044180
+      }
+    },
+    {
+      "ts_ms": 1792505493473,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 304,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "instagram_archive",
+        "repeats": 1,
+        "start_time_ms": 43046182
+      }
+    },
+    {
+      "ts_ms": 1792505507073,
+      "event": "database_admission_failure",
+      "details": {
+        "admitted_candidates": [
+          {
+            "admitted_at_ms": 1792505502552,
+            "execution_elapsed_ms": 4521,
+            "mode": "write",
+            "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\library.rs:1445",
+            "operation_id": 3540379,
+            "phase_ms": {
+              "open": 0
+            },
+            "queue_wait_ms": 1114
+          },
+          {
+            "admitted_at_ms": 1792505501846,
+            "execution_elapsed_ms": 5227,
+            "mode": "maintenance",
+            "operation": "wal_checkpoint_background",
+            "operation_id": 3540380,
+            "phase_ms": {},
+            "queue_wait_ms": 0
+          }
+        ],
+        "elapsed_ms": 5012,
+        "mode": "write",
+        "operation": "<redacted_path> projects\\VoxVulgi\\product\\engine\\src\\provider_metadata.rs:867",
+        "operation_id": 3540382,
+        "outcome": "writer_admission_timeout"
+      }
+    },
+    {
+      "ts_ms": 1792505514826,
+      "event": "subscription_refresh_app_busy",
+      "details": {
+        "error": "database runtime error: writer_admission_timeout; <redacted_path> Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite",
+        "subscription_id": "2233936c-34f1-44d2-8d50-1afa5f4f7b4d"
+      }
+    },
+    {
+      "ts_ms": 1792505515039,
+      "event": "job_database_maintenance_wait",
+      "details": {
+        "busy_attempt_counted": false,
+        "job_id": "058e6ee7-2a12-4af7-bf83-3891118a9aa4",
+        "reason": "database runtime error: maintenance_unavailable; <redacted_path> Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\db\\app.sqlite",
+        "recovery": "wait_for_maintenance_or_shutdown",
+        "worker_retained": true
+      }
+    },
+    {
+      "ts_ms": 1792505515268,
+      "event": "job_database_maintenance_wait_retrying",
+      "details": {
+        "job_id": "058e6ee7-2a12-4af7-bf83-3891118a9aa4",
+        "retry_scope": "terminal_write_admission_only"
+      }
+    },
+    {
+      "ts_ms": 1792505515274,
+      "event": "job_app_busy_requeued",
+      "details": {
+        "attempt": 1,
+        "job_id": "058e6ee7-2a12-4af7-bf83-3891118a9aa4"
+      }
+    },
+    {
+      "ts_ms": 1792505518156,
+      "event": "frontend_long_task",
+      "details": {
+        "duration_ms": 586,
+        "entry_name": "self",
+        "frontend_dropped_total": 0,
+        "page": "video_ingest",
+        "repeats": 1,
+        "start_time_ms": 43070544
+      }
+    }
+  ],
+  "limits": [
+    "No exact job-to-OS-thread binding; frontend and background failures remain distinct"
+  ]
+}

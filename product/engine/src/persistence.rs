@@ -10,7 +10,18 @@ pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
     atomic_write_bytes(path, text.as_bytes())
 }
 
+pub(crate) fn atomic_write_private_text(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    atomic_write_with_options(path, text.as_bytes(), &mut options)
+}
+
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    atomic_write_with_options(path, bytes, &mut OpenOptions::new())
+}
+
+fn atomic_write_with_options(path: &Path, bytes: &[u8], options: &mut OpenOptions) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -23,16 +34,12 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(parent)?;
 
     let tmp_path = temp_sibling_path(path);
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp_path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let mut file = options.create_new(true).write(true).open(&tmp_path)?;
+    let write_result = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
 
-    let replace_result = replace_file(&tmp_path, path);
-    if replace_result.is_err() && tmp_path.exists() {
+    let replace_result = write_result.and_then(|_| replace_file(&tmp_path, path));
+    if replace_result.is_err() {
         let _ = std::fs::remove_file(&tmp_path);
     }
     replace_result?;

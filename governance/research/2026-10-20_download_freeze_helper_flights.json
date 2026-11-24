@@ -1,0 +1,124 @@
+{
+  "file_id": "VV-DIAG-20261020-HELPER-FLIGHTS",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "scope": "Read-only helper diagnosis; only this evidence file created; no fixes, launches, retries, installs or application process disruption",
+  "references": [
+    "2026-10-20_download_freeze_evidence.json",
+    "2026-10-20_download_freeze_native_identity.json",
+    "2026-10-20_download_freeze_causes.json"
+  ],
+  "findings": [
+    {
+      "id": "VV-HELPER-FLIGHT-001",
+      "classification": "CONFIRMED_CANONICAL_FAILURES",
+      "jobs": [
+        {"id": "316df7d4-4186-4c60-96cd-e9a47746ce12", "started_at_ms": 1792505103173, "finished_at_ms": 1792505481617},
+        {"id": "20ebc027-cde5-4a8b-97cd-76b1f616677b", "started_at_ms": 1792505114454, "finished_at_ms": 1792505549931}
+      ],
+      "error": "model/tool install failed: localhost PO provider did not become healthy within 60 seconds",
+      "evidence": "Saved canonical jobs.inspect results in 2026-10-20_download_freeze_evidence.json exact_jobs",
+      "limit": "No exact failed child PID, port or last HTTP error appears in these job records"
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-002",
+      "classification": "CONFIRMED_HEALTHY_REPLACEMENT_IDENTITY",
+      "process_id": 460324,
+      "parent_process_id": 431688,
+      "started_at": "2026-10-20T16:12:35.6605299+02:00",
+      "seconds_after_second_failure": 5.7295299,
+      "executable_relative_to_active_generation": "tools/js_runtime/node/node.exe",
+      "active_generation": "runtime_480a2d969caf004608098b99",
+      "passive_runtime": {"healthy": true, "running": true, "port": 49680, "provider_version": "1.3.1", "startup_ms": 17363},
+      "evidence_commands": [
+        "Get-Process -Id 460324 | Select-Object Id,StartTime,CPU,Path | ConvertTo-Json",
+        "Get-CimInstance Win32_Process -Filter 'ProcessId=460324 OR ProcessId=431688' | Select-Object ProcessId,ParentProcessId,ExecutablePath,CreationDate"
+      ],
+      "limit": "This is a later successful child, not either failed launch; its success does not establish why earlier flights failed"
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-003",
+      "classification": "CONFIRMED_HISTORICAL_OBSERVATION_BOUNDARY",
+      "watcher_relative_to_appdata": "diagnostics/external_watch/watch_20261020-161233",
+      "started_at": "2026-10-20T16:12:34.7214097+02:00",
+      "finished_at": "2026-10-20T16:18:24.7547389+02:00",
+      "sample_count": 61,
+      "version_observation": {"repo": "0.1.206", "live": "0.1.206", "executable_product_version": "0.1.206", "mismatch": false},
+      "first_sample": {"ts_ms": 1792505610164, "elapsed_ms": 54524, "process_tree_ms": 21452, "host_pressure_ms": 19502, "db_probe_ms": 5593, "path_probe_ms": 5},
+      "evidence": "Existing summary.json and first samples.jsonl record opened directly; process descendants include later helper460324 with creation16:12:35",
+      "limits": [
+        "Watcher began after both single failures and cannot identify the failed launch flights",
+        "Sample timestamp is not the start time of every component probe",
+        "Slow observational queries do not identify a specific CPU, disk, NAS or helper cause",
+        "Recorded executable version does not prove current checkout-to-image lineage"
+      ]
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-004",
+      "classification": "CONFIRMED_ACTIVE_GENERATION_INITIALIZATION_PATH",
+      "files_relative_to_active_generation": [
+        "tools/youtube_po_provider/server/build/main.js:11",
+        "tools/youtube_po_provider/server/build/main.js:16",
+        "tools/youtube_po_provider/server/build/main.js:54",
+        "tools/youtube_po_provider/server/build/session_manager.js:119",
+        "tools/youtube_po_provider/server/build/session_manager.js:128"
+      ],
+      "observed": "Express listen, synchronous SessionManager/JSDOM initialization, and /ping returning process.uptime and VERSION; remote token generation is a separate later request path",
+      "limit": "This establishes what readiness requests do, not whether imports, initialization, scheduling, local networking or version validation caused an exact failed flight"
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-005",
+      "classification": "CONFIRMED_NATIVE_LOG_VIEW_WITH_INSUFFICIENT_FLIGHT_ATTRIBUTION",
+      "native_confirmation": "2026-10-20_download_freeze_native_identity.json",
+      "native_stdout_bytes": 3296960,
+      "native_stderr_bytes": 0,
+      "last_startup_marker_port": 49680,
+      "observed": "Append-only startup markers lack flight timestamps and child PIDs; stdout contains token material and was not copied",
+      "limit": "Cannot map earlier markers to failed canonical jobs; empty stderr is not proof of healthy initialization or absence of network failure"
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-006",
+      "classification": "BOUNDED_SYSTEM_EVENT_NEGATIVE_RESULT",
+      "window": {"from": "2026-10-20T16:00:00+02:00", "to": "2026-10-20T16:20:00+02:00"},
+      "query": "Get-WinEvent System levels2,3 within window; filter provider names Tcpip|DNS|disk|stor|Ntfs",
+      "matched_records": 0,
+      "limit": "Absence of matching event records does not rule out transient port, scheduling, storage or network failures. Later TCP exhaustion must not be back-attributed to these flights"
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-007",
+      "classification": "PROXY_CAUSE_NOT_ESTABLISHED",
+      "source": "product/engine/src/tools.rs:5763",
+      "observed": "Ping constructs a ureq agent with2s global timeout and no explicit proxy override in that function",
+      "shell_environment_name_only_probe": {"HTTP_PROXY": false, "HTTPS_PROXY": false, "ALL_PROXY": false, "NO_PROXY": false, "scope": "diagnostic shell process only"},
+      "limits": [
+        "The running desktop process environment was not read; shell environment absence does not establish app environment absence",
+        "Exact installed ureq proxy policy/version was not established by this pass",
+        "No proxy values or credentials were output",
+        "No evidence ties a proxy to either failed local startup flight"
+      ]
+    },
+    {
+      "id": "VV-HELPER-FLIGHT-008",
+      "classification": "BOUNDED_HISTORICAL_WINDOWS_RECORD_SEARCH",
+      "window": {"from": "2026-10-20T16:05:00+02:00", "to": "2026-10-20T16:13:00+02:00"},
+      "application_log": {"levels": [1, 2, 3], "result": "No events were found that match the specified selection criteria"},
+      "sysmon_operational": {"result": "Log does not exist on localhost"},
+      "security_process_audit": {"event_ids": [4688, 4689], "result": "Attempted to perform an unauthorized operation", "query_utc_window": "2026-10-20T14:05:00.000Z through14:13:00.000Z", "command_lines_requested_or_output": false},
+      "wer_directory_metadata": {
+        "programdata_report_archive_matching_directories": 0,
+        "programdata_report_queue_matching_directories": 0,
+        "localappdata_report_archive": "directory absent",
+        "localappdata_report_queue": "directory absent",
+        "filter": "directory name contains node, desktop or voxvulgi and LastWriteTime lies inside interval; nonrecursive metadata only"
+      },
+      "limits": [
+        "No failed launch PID, port, exit code or load cause was recovered",
+        "WER directory modification-time filtering is a bounded prefilter, not proof of complete crash history",
+        "Security process auditing remains unreadable in this shell and may not have been enabled",
+        "No app process, audit policy or event-log setting was changed"
+      ]
+    }
+  ],
+  "conclusion": "Shared lifecycle/preparation costs and later recovery are evidenced; exact upstream reason for the two startup health timeouts remains unresolved. Do not label NAS outage, YouTube outage, proxy, CPU starvation or TCP exhaustion as their proven cause.",
+  "observation_cleanup": "Stopped only this agent's own nonproductive PowerShell trace-tail reader through its owned execution session; no application or unrelated process stopped"
+}

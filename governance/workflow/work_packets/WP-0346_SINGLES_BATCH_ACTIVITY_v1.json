@@ -1,0 +1,11 @@
+{
+  "file_id": "WP-0346-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-11",
+  "id": "WP-0346",
+  "status": "DONE",
+  "version": 1,
+  "title": "Reliable status and per-link Singles batch results",
+  "refinement": "WP-0346_SINGLES_BATCH_ACTIVITY_v1_REFINEMENT.json",
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0346/summary.md"
+}

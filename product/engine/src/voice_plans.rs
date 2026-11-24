@@ -313,7 +313,7 @@ fn map_plan_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemVoicePlan> {
     })
 }
 
-fn normalize_goal(raw: Option<&str>) -> String {
+pub(crate) fn normalize_goal(raw: Option<&str>) -> String {
     match raw.unwrap_or("").trim() {
         "identity" => "identity".to_string(),
         "expressive" => "expressive".to_string(),
@@ -323,7 +323,7 @@ fn normalize_goal(raw: Option<&str>) -> String {
     }
 }
 
-fn normalize_optional_string(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value.and_then(|value| {
         let trimmed = value.trim().to_string();
         if trimmed.is_empty() {
@@ -334,7 +334,7 @@ fn normalize_optional_string(value: Option<String>) -> Option<String> {
     })
 }
 
-fn combine_note_parts(first: Option<&str>, second: Option<&str>) -> Option<String> {
+pub(crate) fn combine_note_parts(first: Option<&str>, second: Option<&str>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     for value in [first, second] {
         let trimmed = value.unwrap_or("").trim();

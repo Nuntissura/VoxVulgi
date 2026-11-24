@@ -1,0 +1,39 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { LibraryItem } from "../components/archiver/libraryTypes";
+
+export type LibraryGroupingItem = Pick<LibraryItem, "id" | "media_path" | "source_uri" | "title" | "source_type" | "canonical_service">;
+export type LibraryCollectionSnapshot = { item_ids: string[]; filtered_total: number; grouping_items: LibraryGroupingItem[] };
+export type LibraryCollectionReader = {
+  snapshot: () => Promise<LibraryCollectionSnapshot>;
+  hydrate: (ids: string[]) => Promise<LibraryItem[]>;
+};
+
+export function libraryCollectionReader(predicates: Record<string, unknown>, includeGrouping = false, explainSearch = false): LibraryCollectionReader {
+  const options = Object.fromEntries(Object.entries(predicates).map(([key, value]) => [key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`), value]));
+  return {
+    snapshot: () => invoke<LibraryCollectionSnapshot>("library_collection_snapshot", { options, includeGrouping }),
+    hydrate: (itemIds) => invoke<LibraryItem[]>("library_query_rows", explainSearch ? { itemIds, searchQuery: options.query ?? null } : { itemIds }),
+  };
+}
+
+export function createLibraryCollection(reader: LibraryCollectionReader, arrange?: (snapshot: LibraryCollectionSnapshot) => string[]) {
+  let snapshot: Promise<{ ids: string[]; total: number }> | undefined;
+  let pending = false;
+  const read = () => snapshot ??= (() => { pending = true; return reader.snapshot(); })().then((result) => {
+    if (result.item_ids.length !== result.filtered_total) throw new Error("Incomplete library result. Reload the collection.");
+    const ids = arrange ? arrange(result) : result.item_ids;
+    if (ids.length !== result.filtered_total) throw new Error("Incomplete library grouping. Reload the collection.");
+    return { ids, total: result.filtered_total };
+  }).catch((error: unknown) => { snapshot = undefined; throw error; }).finally(() => { pending = false; });
+  return {
+    async loadPage(offset: number, limit: number) {
+      const result = await read();
+      const ids = result.ids.slice(offset, offset + Math.min(1000, limit));
+      const items = ids.length ? await reader.hydrate(ids) : [];
+      if (items.length !== ids.length || items.some((item, index) => item.id !== ids[index])) throw new Error("Library changed while loading. Reload the collection.");
+      return { items, total: result.total };
+    },
+    async selectAll() { return (await read()).ids; },
+    invalidate() { if (!pending) snapshot = undefined; },
+  };
+}

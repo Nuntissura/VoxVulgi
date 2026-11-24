@@ -1,0 +1,20 @@
+{
+  "file_id": "WP-0345-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-11",
+  "wp": "WP-0345",
+  "operator_request": "Restore the YouTube helper, retry the available videos in the 92-video fancam cohort, and close their tabs after independent queue or library confirmation.",
+  "research": [
+    "Live 0.1.207 reported Winsock 10048 with 15825 TIME_WAIT sockets on the provider port and 16384 configured ephemeral ports. The same managed child passed authenticated health and integrity after dispatch paused.",
+    "jobs.rs checks runtime status inside queued-candidate loops. tools.rs created a new ureq Agent on every ping and checked health again before attempting automatic start single flight.",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/tcp-ip-port-exhaustion-troubleshooting",
+    "https://docs.rs/ureq/3.2.0/ureq/struct.Agent.html",
+    "https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide"
+  ],
+  "spec_anchors": ["TECHNICAL_DESIGN.md: YouTube cooldown and canonical download attempts", "WP-0313: provider dependency integrity", "WP-0340: passive provider diagnostic command"],
+  "selected": "Reuse a loopback-only HTTP connection pool for each managed provider child, briefly coalesce passive probes, and bound repeated automatic starts. Preserve fresh provider execution admission, process ownership, dependency attestation, and YouTube cooldown.",
+  "rejected": ["Expand the Windows TCP range", "Force provider healthy", "Relax attestation or cooldown", "Restart a process without applicable ownership or authorization"],
+  "red_team": ["Passive positive cannot admit a download or mask a child exit, replacement or invalidated install identity", "Passive negative expires and allows recovery", "Exact retries preserve the job ID and original scope", "Chrome closure follows fresh canonical queued or available proof"],
+  "validation": "Real socket keep-alive and probe-bound regression, failure and replacement cases, packaged hidden app health and scheduler proof, then same-process live verification after an authorized update. Verify actual live retry and tab closure separately.",
+  "proof_remediation": "The first exact NSIS proof failed before the isolated bridge was created: headless UI preferences created the fresh install-proof root before its native ownership claim. Claim or validate an explicitly requested private proof root before opening preferences and the WebView. Keep normal managed runtime resolution asynchronous and existing fresh-root refusal, reattachment and proof isolation rules intact."
+}

@@ -1,0 +1,86 @@
+[
+  {
+    "rva": 132761,
+    "bytes": "488d442478",
+    "mnemonic": "lea",
+    "operands": "rax, [rsp + 0x78]"
+  },
+  {
+    "rva": 132766,
+    "bytes": "4084ed",
+    "mnemonic": "test",
+    "operands": "bpl, bpl"
+  },
+  {
+    "rva": 132769,
+    "bytes": "490f44c7",
+    "mnemonic": "cmove",
+    "operands": "rax, r15"
+  },
+  {
+    "rva": 132773,
+    "bytes": "4883c108",
+    "mnemonic": "add",
+    "operands": "rcx, 8"
+  },
+  {
+    "rva": 132777,
+    "bytes": "4533c9",
+    "mnemonic": "xor",
+    "operands": "r9d, r9d"
+  },
+  {
+    "rva": 132780,
+    "bytes": "4889442420",
+    "mnemonic": "mov",
+    "operands": "qword ptr [rsp + 0x20], rax"
+  },
+  {
+    "rva": 132785,
+    "bytes": "4533c0",
+    "mnemonic": "xor",
+    "operands": "r8d, r8d"
+  },
+  {
+    "rva": 132788,
+    "bytes": "33d2",
+    "mnemonic": "xor",
+    "operands": "edx, edx"
+  },
+  {
+    "rva": 132790,
+    "bytes": "48ff15d3bc0800",
+    "mnemonic": "call",
+    "operands": "qword ptr [rip + 0x8bcd3]"
+  },
+  {
+    "rva": 132797,
+    "bytes": "0f1f440000",
+    "mnemonic": "nop",
+    "operands": "dword ptr [rax + rax]"
+  },
+  {
+    "rva": 132802,
+    "bytes": "3d02010000",
+    "mnemonic": "cmp",
+    "operands": "eax, 0x102"
+  },
+  {
+    "rva": 132807,
+    "bytes": "7432",
+    "mnemonic": "je",
+    "operands": "0x206fb"
+  },
+  {
+    "rva": 132809,
+    "bytes": "85ff",
+    "mnemonic": "test",
+    "operands": "edi, edi"
+  },
+  {
+    "rva": 132811,
+    "bytes": "795e",
+    "mnemonic": "jns",
+    "operands": "0x2072b"
+  }
+]

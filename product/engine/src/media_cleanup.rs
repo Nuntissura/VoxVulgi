@@ -133,13 +133,13 @@ pub struct MediaCleanupVariant {
 }
 
 #[derive(Debug, Clone)]
-struct CleanupFileRow {
-    path: String,
-    size_bytes: i64,
-    modified_ms: i64,
-    file_identity: Option<String>,
-    library_item_id: Option<String>,
-    media_id: Option<String>,
+pub(crate) struct CleanupFileRow {
+    pub(crate) path: String,
+    pub(crate) size_bytes: i64,
+    pub(crate) modified_ms: i64,
+    pub(crate) file_identity: Option<String>,
+    pub(crate) library_item_id: Option<String>,
+    pub(crate) media_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,29 +178,29 @@ struct PreparedReconciliation {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct CleanupRelinkJournal {
-    version: u8,
+pub(crate) struct CleanupRelinkJournal {
+    pub(crate) version: u8,
     #[serde(default)]
-    media_ids: Vec<String>,
+    pub(crate) media_ids: Vec<String>,
     #[serde(default)]
-    source_library_media_path: Option<String>,
+    pub(crate) source_library_media_path: Option<String>,
     #[serde(default)]
-    source_library_paths: Vec<CleanupLibraryPathJournal>,
+    pub(crate) source_library_paths: Vec<CleanupLibraryPathJournal>,
     #[serde(default)]
-    identities: Vec<CleanupIdentityRelinkJournal>,
+    pub(crate) identities: Vec<CleanupIdentityRelinkJournal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct CleanupLibraryPathJournal {
-    library_item_id: String,
-    original_media_path: String,
+pub(crate) struct CleanupLibraryPathJournal {
+    pub(crate) library_item_id: String,
+    pub(crate) original_media_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct CleanupIdentityRelinkJournal {
-    service: String,
-    media_id: String,
-    source_library_item_id: String,
+pub(crate) struct CleanupIdentityRelinkJournal {
+    pub(crate) service: String,
+    pub(crate) media_id: String,
+    pub(crate) source_library_item_id: String,
 }
 
 pub fn create_inventory_run(
@@ -1048,7 +1048,7 @@ fn reconciliation_summary_conn(
     })
 }
 
-fn stable_cleanup_candidate_id(run_id: &str, physical_path: &str, item_id: Option<&str>) -> String {
+pub(crate) fn stable_cleanup_candidate_id(run_id: &str, physical_path: &str, item_id: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(run_id.as_bytes());
     hasher.update(b"\0");
@@ -1058,7 +1058,7 @@ fn stable_cleanup_candidate_id(run_id: &str, physical_path: &str, item_id: Optio
     format!("reconcile-{}", &hex::encode(hasher.finalize())[..24])
 }
 
-fn media_filename_key(path: &str) -> String {
+pub(crate) fn media_filename_key(path: &str) -> String {
     Path::new(path)
         .file_name()
         .and_then(|value| value.to_str())
@@ -1067,7 +1067,7 @@ fn media_filename_key(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn youtube_id_from_media_filename(path: &str) -> Option<String> {
+pub(crate) fn youtube_id_from_media_filename(path: &str) -> Option<String> {
     let stem = Path::new(path).file_stem()?.to_str()?.trim();
     let terminal = stem.strip_suffix(']').unwrap_or(stem);
     if terminal.len() < 11 || !terminal.is_char_boundary(terminal.len() - 11) {
@@ -1093,7 +1093,7 @@ fn youtube_id_from_media_filename(path: &str) -> Option<String> {
     }
 }
 
-fn path_identity_keys(paths: &AppPaths, path: &str) -> Vec<String> {
+pub(crate) fn path_identity_keys(paths: &AppPaths, path: &str) -> Vec<String> {
     let mut keys = vec![normalize_path_key(path)];
     if let Ok(resolved) = root_rebind::resolve_active_alias_path(paths, Path::new(path), false) {
         keys.push(normalize_path_key(&resolved.to_string_lossy()));
@@ -1106,7 +1106,7 @@ fn path_identity_keys(paths: &AppPaths, path: &str) -> Vec<String> {
     keys
 }
 
-fn path_within_roots(paths: &AppPaths, candidate: &str, roots: &[String]) -> bool {
+pub(crate) fn path_within_roots(paths: &AppPaths, candidate: &str, roots: &[String]) -> bool {
     let candidate_keys = path_identity_keys(paths, candidate);
     roots.iter().any(|root| {
         path_identity_keys(paths, root).iter().any(|root_key| {
@@ -1194,7 +1194,7 @@ fn cleanup_database_snapshot(
 }
 
 #[cfg(windows)]
-fn native_file_identity(path: &Path) -> Result<String> {
+pub(crate) fn native_file_identity(path: &Path) -> Result<String> {
     let file = File::open(path)?;
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     let succeeded =
@@ -1209,14 +1209,14 @@ fn native_file_identity(path: &Path) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn native_file_identity(path: &Path) -> Result<String> {
+pub(crate) fn native_file_identity(path: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(path)?;
     Ok(format!("unix:{}:{}", metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(any(windows, unix)))]
-fn native_file_identity(path: &Path) -> Result<String> {
+pub(crate) fn native_file_identity(path: &Path) -> Result<String> {
     let canonical = path.canonicalize()?;
     let metadata = std::fs::metadata(&canonical)?;
     Ok(format!(
@@ -2470,7 +2470,7 @@ fn identities_for_library_items(
     Ok(identities)
 }
 
-fn parse_cleanup_relink_journal(value: &str) -> Result<CleanupRelinkJournal> {
+pub(crate) fn parse_cleanup_relink_journal(value: &str) -> Result<CleanupRelinkJournal> {
     if let Ok(journal) = serde_json::from_str::<CleanupRelinkJournal>(value) {
         return Ok(journal);
     }
@@ -2484,7 +2484,7 @@ fn parse_cleanup_relink_journal(value: &str) -> Result<CleanupRelinkJournal> {
     })
 }
 
-fn move_verified(source: &Path, destination: &Path, size_bytes: i64, sha256: &str) -> Result<()> {
+pub(crate) fn move_verified(source: &Path, destination: &Path, size_bytes: i64, sha256: &str) -> Result<()> {
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -2509,7 +2509,7 @@ fn move_verified(source: &Path, destination: &Path, size_bytes: i64, sha256: &st
     Ok(())
 }
 
-fn verify_path(path: &Path, size_bytes: i64, sha256: &str) -> Result<()> {
+pub(crate) fn verify_path(path: &Path, size_bytes: i64, sha256: &str) -> Result<()> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(EngineError::InstallFailed(format!(
@@ -2687,7 +2687,7 @@ ORDER BY
     Ok(())
 }
 
-fn files_have_identical_bytes(left: &Path, right: &Path) -> Result<bool> {
+pub(crate) fn files_have_identical_bytes(left: &Path, right: &Path) -> Result<bool> {
     let left_metadata = std::fs::metadata(left)?;
     let right_metadata = std::fs::metadata(right)?;
     if left_metadata.len() != right_metadata.len() {
@@ -2838,7 +2838,7 @@ ORDER BY lower(f.path)
     Ok(())
 }
 
-fn stable_variant_id(run_id: &str, service: &str, media_id: &str) -> String {
+pub(crate) fn stable_variant_id(run_id: &str, service: &str, media_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(run_id.as_bytes());
     hasher.update(b"\0");
@@ -2950,7 +2950,7 @@ fn staged_hashes(
     Ok((prefix, suffix, full))
 }
 
-fn staged_hashes_with_snapshot_cache(
+pub(crate) fn staged_hashes_with_snapshot_cache(
     row: &CleanupFileRow,
     include_full: bool,
     cached: Option<&(Option<String>, Option<String>, Option<String>)>,
@@ -3190,7 +3190,7 @@ ORDER BY li.id, i.media_id
     Ok(out)
 }
 
-fn paths_overlap(paths: &AppPaths, root: &Path, quarantine: &Path) -> bool {
+pub(crate) fn paths_overlap(paths: &AppPaths, root: &Path, quarantine: &Path) -> bool {
     let root_keys = path_identity_keys(paths, &root.to_string_lossy());
     let quarantine_keys = path_identity_keys(paths, &quarantine.to_string_lossy());
     root_keys.iter().any(|root_key| {
@@ -3202,7 +3202,7 @@ fn paths_overlap(paths: &AppPaths, root: &Path, quarantine: &Path) -> bool {
     })
 }
 
-fn normalize_path_key(path: &str) -> String {
+pub(crate) fn normalize_path_key(path: &str) -> String {
     let mut value = path.trim().replace('/', "\\");
     if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
         value = format!(r"\\{rest}");
@@ -3225,7 +3225,7 @@ fn paths_equivalent(left: &str, right: &str) -> bool {
     normalize_path_key(&left.to_string_lossy()) == normalize_path_key(&right.to_string_lossy())
 }
 
-fn paths_equivalent_with_aliases(paths: &AppPaths, left: &str, right: &str) -> bool {
+pub(crate) fn paths_equivalent_with_aliases(paths: &AppPaths, left: &str, right: &str) -> bool {
     let left = root_rebind::resolve_active_alias_path(paths, Path::new(left), false)
         .unwrap_or_else(|_| PathBuf::from(left));
     let right = root_rebind::resolve_active_alias_path(paths, Path::new(right), false)
@@ -3233,7 +3233,7 @@ fn paths_equivalent_with_aliases(paths: &AppPaths, left: &str, right: &str) -> b
     paths_equivalent(&left.to_string_lossy(), &right.to_string_lossy())
 }
 
-fn is_media_file(path: &Path) -> bool {
+pub(crate) fn is_media_file(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|value| value.to_str())
@@ -3258,7 +3258,7 @@ fn is_media_file(path: &Path) -> bool {
     )
 }
 
-fn modified_ms(metadata: &std::fs::Metadata) -> i64 {
+pub(crate) fn modified_ms(metadata: &std::fs::Metadata) -> i64 {
     metadata
         .modified()
         .ok()

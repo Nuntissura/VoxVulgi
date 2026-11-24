@@ -1,0 +1,24 @@
+{
+  "file_id": "WP-0343-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-11",
+  "wp": "WP-0343",
+  "operator_request": "Automatically requeue failed single or subscription videos and images across Video, Image, Instagram and TikTok only when the exact source media is available. Show the status and reason in the app.",
+  "spec_anchors": ["VV-0343-POLICY-001", "VV-0343-POLICY-002", "VV-0343-POLICY-003", "VV-0321-POLICY-001"],
+  "research": [
+    {"source": "https://www.rfc-editor.org/rfc/rfc9110.html", "finding": "A successful HTTP request identifies a representation, not a particular intended media item. Authentication errors, redirects, and ambiguous 404s need source-specific interpretation."},
+    {"source": "https://learn.microsoft.com/azure/architecture/patterns/retry", "finding": "Retry recoverable failures with a bounded budget, delay, and observable attempt history."},
+    {"source": "https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/", "finding": "Retain the original operation identity and make the attempt transition idempotent."},
+    {"source": "product/engine/src/jobs.rs and product/engine/src/image_batch.rs", "finding": "Video lanes share the direct-download runner; image crawls can finish with individual failed members. Local preflight establishes identity and file state, not remote availability."}
+  ],
+  "approach": "Reuse canonical video attempts and image acquisition identity. Carry positive provider identity or verified media-response evidence into one bounded decision. Persist and project the retry reason and eligibility; preserve provider gates and operator deletion.",
+  "rejected": ["Requeue all failed rows", "Use HTTP success or a URL suffix as proof of media", "Restart the entire image crawl for an individual failed image", "Infer a scheduled retry from an error label"],
+  "red_team": [
+    "A login or challenge response and a redirect to a different item must not authorize a download retry.",
+    "An unavailable provider or an unknown source must have a truthful actionable state.",
+    "Recheck cancellation, exact attempt, deletion, exclusion and duplicate prevention before dispatch.",
+    "A restart must not reset retry limits or bypass pacing, cooldown or queue pause.",
+    "A failed image must not replay successful members or disappear inside a successful crawl summary."
+  ],
+  "validation": "Use isolated fixtures for each lane, exact same-source versus missing/invalid/unknown evidence, retry exhaustion, reopen history, cancellation, exclusion and status readback. Verify the packaged headless app without modifying live jobs."
+}

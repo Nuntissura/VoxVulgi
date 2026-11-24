@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoxVulgi YouTube connector</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <h1>YouTube session</h1>
+  <p>Sign into YouTube in this Chrome profile first. Chrome can stay open.</p>
+  <button id="export" type="button">Export YouTube session</button>
+  <p id="status" role="status" aria-live="polite">Nothing has been exported.</p>
+  <p>Then choose the JSON file in VoxVulgi → Options → Video Archiver → YouTube sign-in and select <b>Save and test manual cookies</b>.</p>
+  <p>The file contains your YouTube session. Keep it private and remove the exported copy after import. This connector never uploads it or changes browser cookies.</p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

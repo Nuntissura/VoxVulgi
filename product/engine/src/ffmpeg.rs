@@ -12,10 +12,18 @@ pub(crate) fn run_output(
     command: &mut std::process::Command,
     tool: &str,
 ) -> Result<std::process::Output> {
+    run_output_with_cancel(command, tool, crate::jobs::external_command_cancel_requested)
+}
+
+pub(crate) fn run_output_with_cancel(
+    command: &mut std::process::Command,
+    tool: &str,
+    should_cancel: impl Fn() -> bool,
+) -> Result<std::process::Output> {
     cmd::run_owned_output(
         command,
         Duration::from_secs(FFMPEG_COMMAND_TIMEOUT_SECS),
-        crate::jobs::external_command_cancel_requested,
+        should_cancel,
     )
     .map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => EngineError::ExternalToolMissing {
@@ -64,6 +72,32 @@ pub struct MediaProbe {
 }
 
 pub fn probe(paths: &AppPaths, input: &Path) -> Result<MediaProbe> {
+    probe_with_cancel(paths, input, crate::jobs::external_command_cancel_requested)
+}
+
+pub(crate) const ISOLATED_IMPORT_INPUT_OPTIONS: &[&str] = &[
+    "-protocol_whitelist", "file", "-format_whitelist",
+    "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,wav,flac,mp3,aac,ogg,mpegts,mpeg,flv,asf",
+];
+
+pub(crate) fn probe_isolated_import(paths: &AppPaths, input: &Path) -> Result<MediaProbe> {
+    probe_with_input_options(paths, input, ISOLATED_IMPORT_INPUT_OPTIONS, crate::jobs::external_command_cancel_requested)
+}
+
+pub(crate) fn probe_with_cancel(
+    paths: &AppPaths,
+    input: &Path,
+    should_cancel: impl Fn() -> bool,
+) -> Result<MediaProbe> {
+    probe_with_input_options(paths, input, &[], should_cancel)
+}
+
+fn probe_with_input_options(
+    paths: &AppPaths,
+    input: &Path,
+    input_options: &[&str],
+    should_cancel: impl Fn() -> bool,
+) -> Result<MediaProbe> {
     let mut command = cmd::command(paths.ffprobe_cmd());
     command
         .args([
@@ -74,8 +108,9 @@ pub fn probe(paths: &AppPaths, input: &Path) -> Result<MediaProbe> {
             "-show_format",
             "-show_streams",
         ])
+        .args(input_options)
         .arg(input);
-    let output = run_output(&mut command, "ffprobe")?;
+    let output = run_output_with_cancel(&mut command, "ffprobe", should_cancel)?;
 
     if !output.status.success() {
         return Err(EngineError::ExternalToolFailed {
@@ -168,6 +203,25 @@ pub fn generate_thumbnail(
     output_image: &Path,
     timestamp_seconds: f64,
 ) -> Result<()> {
+    generate_thumbnail_with_input_options(paths, input, output_image, timestamp_seconds, &[])
+}
+
+pub(crate) fn generate_isolated_import_thumbnail(
+    paths: &AppPaths,
+    input: &Path,
+    output_image: &Path,
+    timestamp_seconds: f64,
+) -> Result<()> {
+    generate_thumbnail_with_input_options(paths, input, output_image, timestamp_seconds, ISOLATED_IMPORT_INPUT_OPTIONS)
+}
+
+fn generate_thumbnail_with_input_options(
+    paths: &AppPaths,
+    input: &Path,
+    output_image: &Path,
+    timestamp_seconds: f64,
+    input_options: &[&str],
+) -> Result<()> {
     if let Some(parent) = output_image.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -181,6 +235,7 @@ pub fn generate_thumbnail(
     let mut command = cmd::command(paths.ffmpeg_cmd());
     command
         .args(["-nostdin", "-y"])
+        .args(input_options)
         .args(["-ss", &format!("{ts:.3}")])
         .arg("-i")
         .arg(input)
@@ -202,19 +257,43 @@ pub fn generate_thumbnail(
 }
 
 pub fn extract_audio_wav_16k_mono(paths: &AppPaths, input: &Path, output_wav: &Path) -> Result<()> {
+    extract_audio_wav_16k_mono_with_options(
+        &paths.ffmpeg_cmd(), input, output_wav, &[], crate::jobs::external_command_cancel_requested,
+    )
+}
+
+pub(crate) fn extract_isolated_audio_wav_16k_mono(
+    ffmpeg: &Path,
+    input: &Path,
+    output_wav: &Path,
+    should_cancel: impl Fn() -> bool,
+) -> Result<()> {
+    extract_audio_wav_16k_mono_with_options(
+        ffmpeg, input, output_wav, ISOLATED_IMPORT_INPUT_OPTIONS, should_cancel,
+    )
+}
+
+fn extract_audio_wav_16k_mono_with_options(
+    ffmpeg: &Path,
+    input: &Path,
+    output_wav: &Path,
+    input_options: &[&str],
+    should_cancel: impl Fn() -> bool,
+) -> Result<()> {
     if let Some(parent) = output_wav.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    let mut command = cmd::command(paths.ffmpeg_cmd());
+    let mut command = cmd::command(ffmpeg);
     command
         .args(["-nostdin", "-y"])
+        .args(input_options)
         .arg("-i")
         .arg(input)
         .args(["-vn", "-ac", "1", "-ar", "16000"])
         .args(["-c:a", "pcm_s16le"])
         .arg(output_wav);
-    let output = run_output(&mut command, "ffmpeg")?;
+    let output = run_output_with_cancel(&mut command, "ffmpeg", should_cancel)?;
 
     if !output.status.success() {
         return Err(EngineError::ExternalToolFailed {
@@ -234,6 +313,22 @@ pub fn extract_audio_clip_wav_16k_mono(
     start_ms: i64,
     end_ms: i64,
 ) -> Result<()> {
+    extract_audio_clip_with_options(paths, input, output_wav, start_ms, end_ms, &[],
+        crate::jobs::external_command_cancel_requested)
+}
+
+pub(crate) fn extract_isolated_audio_clip(
+    paths: &AppPaths, input: &Path, output_wav: &Path, start_ms: i64, end_ms: i64,
+    canceled: &dyn Fn() -> bool,
+) -> Result<()> {
+    extract_audio_clip_with_options(paths, input, output_wav, start_ms, end_ms,
+        ISOLATED_IMPORT_INPUT_OPTIONS, canceled)
+}
+
+fn extract_audio_clip_with_options(
+    paths: &AppPaths, input: &Path, output_wav: &Path, start_ms: i64, end_ms: i64,
+    input_options: &[&str], canceled: impl Fn() -> bool,
+) -> Result<()> {
     if let Some(parent) = output_wav.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -245,13 +340,14 @@ pub fn extract_audio_clip_wav_16k_mono(
     command
         .args(["-nostdin", "-y"])
         .args(["-ss", &format!("{start_seconds:.3}")])
+        .args(input_options)
         .arg("-i")
         .arg(input)
         .args(["-t", &format!("{duration_seconds:.3}")])
         .args(["-vn", "-ac", "1", "-ar", "16000"])
         .args(["-c:a", "pcm_s16le"])
         .arg(output_wav);
-    let output = run_output(&mut command, "ffmpeg")?;
+    let output = run_output_with_cancel(&mut command, "ffmpeg", canceled)?;
 
     if !output.status.success() {
         return Err(EngineError::ExternalToolFailed {
@@ -269,6 +365,20 @@ pub fn concat_wav_files_16k_mono(
     inputs: &[PathBuf],
     output_wav: &Path,
 ) -> Result<()> {
+    concat_audio_clips_with_options(paths, inputs, output_wav, &[],
+        crate::jobs::external_command_cancel_requested)
+}
+
+pub(crate) fn concat_isolated_audio_clips(
+    paths: &AppPaths, inputs: &[PathBuf], output_wav: &Path, canceled: &dyn Fn() -> bool,
+) -> Result<()> {
+    concat_audio_clips_with_options(paths, inputs, output_wav, ISOLATED_IMPORT_INPUT_OPTIONS, canceled)
+}
+
+fn concat_audio_clips_with_options(
+    paths: &AppPaths, inputs: &[PathBuf], output_wav: &Path, input_options: &[&str],
+    canceled: impl Fn() -> bool,
+) -> Result<()> {
     if inputs.is_empty() {
         return Err(EngineError::InstallFailed(
             "concat requested with no input wav files".to_string(),
@@ -285,7 +395,7 @@ pub fn concat_wav_files_16k_mono(
     let mut command = cmd::command(paths.ffmpeg_cmd());
     command.args(["-nostdin", "-y"]);
     for input in inputs {
-        command.arg("-i").arg(input);
+        command.args(input_options).arg("-i").arg(input);
     }
     let concat_inputs = (0..inputs.len())
         .map(|index| format!("[{index}:a]"))
@@ -297,7 +407,7 @@ pub fn concat_wav_files_16k_mono(
         .args(["-ac", "1", "-ar", "16000"])
         .args(["-c:a", "pcm_s16le"])
         .arg(output_wav);
-    let output = run_output(&mut command, "ffmpeg")?;
+    let output = run_output_with_cancel(&mut command, "ffmpeg", canceled)?;
 
     if !output.status.success() {
         return Err(EngineError::ExternalToolFailed {

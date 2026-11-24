@@ -430,6 +430,7 @@ pub fn add_voice_template_reference(
         ));
     }
 
+    db::require_application_sqlite()?;
     let template_profiles_dir = paths.voice_template_profiles_dir(template_id);
     std::fs::create_dir_all(&template_profiles_dir)?;
 
@@ -899,7 +900,7 @@ WHERE template_id=?1 AND speaker_key=?2
     Ok(())
 }
 
-fn copy_template_references(
+pub(crate) fn copy_template_references(
     profiles_dir: &Path,
     speaker_key: &str,
     profile_paths: &[String],
@@ -917,7 +918,7 @@ fn copy_template_references(
     Ok(references)
 }
 
-fn copy_single_template_reference(
+pub(crate) fn copy_single_template_reference(
     profiles_dir: &Path,
     speaker_key: &str,
     source_path: &str,

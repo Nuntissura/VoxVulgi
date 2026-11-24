@@ -35,20 +35,19 @@ pub fn write_artifacts(
     srt_path: &Path,
     vtt_path: &Path,
 ) -> Result<()> {
+    let [json, srt, vtt] = render_artifacts(doc)?;
     if let Some(parent) = json_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-
-    let json = serde_json::to_string_pretty(doc)?;
-    std::fs::write(json_path, format!("{json}\n"))?;
-
-    let srt = render_srt(doc)?;
+    std::fs::write(json_path, json)?;
     std::fs::write(srt_path, srt)?;
-
-    let vtt = render_vtt(doc)?;
     std::fs::write(vtt_path, vtt)?;
-
     Ok(())
+}
+
+pub(crate) fn render_artifacts(doc: &SubtitleDocument) -> Result<[String; 3]> {
+    let json = serde_json::to_string_pretty(doc)?;
+    Ok([format!("{json}\n"), render_srt(doc)?, render_vtt(doc)?])
 }
 
 pub fn render_srt(doc: &SubtitleDocument) -> Result<String> {

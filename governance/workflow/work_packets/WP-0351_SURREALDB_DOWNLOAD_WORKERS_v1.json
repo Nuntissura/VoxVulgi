@@ -1,0 +1,27 @@
+{
+  "id": "WP-0351",
+  "version": 1,
+  "title": "SurrealDB download workers and automatic retries on a copy",
+  "status": "IN_PROGRESS",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0351_SURREALDB_DOWNLOAD_WORKERS_v1_REFINEMENT.md",
+  "acceptance": [
+    "Audit causes and visible behavior for all download and recurring lanes before porting.",
+    "Execute download workers against canonical SurrealDB queue, library and attempt state in the disposable app.",
+    "Preserve automatic retry admission, durable deadlines, exact attempt history, output integrity and permanent failures.",
+    "Exercise real video and image transfers and account for provider, selection and recurring parity.",
+    "Keep the live app, queue and library outside the run."
+  ],
+  "verified_scope": [
+    "Download status audit",
+    "Native direct HTTP and Image Archiver worker copy proof",
+    "Bounded exact media retries, restart, cancellation and immutable imported priority"
+  ],
+  "remaining_scope": [
+    "YouTube, Instagram and TikTok provider execution and recurring refresh parity",
+    "NAS wait and database backpressure worker parity",
+    "Image partial banner totals across restart"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0351/wp0351_worker_proof_1794443226624564500/summary.md",
+  "build_sha256": "1f8007f54cbdb27bb25ed8d57b4ea33f0ca36a70f78c3be08d48b0329b021c6d"
+}

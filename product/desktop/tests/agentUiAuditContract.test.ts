@@ -167,13 +167,14 @@ test("headless startup supports an absolute isolated app-data root without chang
 
 test("Video Archiver workflow tabs and subscription rows expose semantic selection state", () => {
   const source = readRepoFile("src", "pages", "LibraryPage.tsx");
+  const lanes = readRepoFile("src", "components", "archiver", "ArchiverLaneTabs.tsx");
+  const browser = readRepoFile("src", "components", "archiver", "SubscriptionBrowser.tsx");
   const auditSource = readRepoFile("src", "lib", "agentUiAudit.ts");
-  assert.match(source, /role="tablist"[\s\S]*?aria-label="Video Archiver workflow"/);
-  assert.match(source, /aria-pressed=\{videoArchiverTab === "youtube_single"\}/);
-  assert.match(source, /aria-pressed=\{videoArchiverTab === "youtube_recurring"\}/);
-  assert.match(source, /aria-pressed=\{videoArchiverTab === "website"\}/);
-  assert.match(source, /role="option"[\s\S]*?aria-selected=\{selected\}/);
-  assert.match(auditSource, /role === "option"/);
+  assert.match(source, /<ArchiverLaneTabs[\s\S]*?label="Video Archiver workflow"/);
+  assert.match(lanes, /role="tablist"[\s\S]*?aria-label=\{label\}/);
+  assert.match(lanes, /role="tab" aria-selected=\{lane === "singles"\}/);
+  assert.match(lanes, /role="tab" aria-selected=\{lane === "subscriptions"\}/);
+  assert.match(browser, /aria-expanded=\{expanded\}[\s\S]*?data-agent-action-id=\{`subscriptions\.select\.\$\{row.id\}`\}/);
   assert.match(auditSource, /"tab", "option"/);
 });
 

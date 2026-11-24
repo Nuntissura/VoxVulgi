@@ -6,10 +6,28 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
+
+pub(crate) use crate::media_probe::*;
+pub use crate::media_probe::MediaProbeCausalEnvelope;
+pub(crate) use crate::path_identity::{path_is_under_root, replace_root_prefix};
+
+#[path = "library_query.rs"]
+mod canonical_query;
+pub use canonical_query::{query_collection_snapshot, query_item_ids_snapshot, query_items_by_ids, query_items_page_with_options, LibraryCollectionSnapshot, LibraryGroupingItem, LibraryQueryOptions, LibrarySelectionSnapshot};
+pub use canonical_query::{query_items_by_ids_with_search, HydratedLibraryItem};
+pub(crate) use canonical_query::register_search_functions;
+
+#[cfg(test)]
+#[path = "library_query_tests.rs"]
+mod library_query_tests;
+
+#[cfg(test)]
+#[path = "library_delete_tests.rs"]
+mod library_delete_tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CanonicalMediaSource {
@@ -48,31 +66,7 @@ pub enum DownloadSourceClaim {
     OperatorDeleted(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MediaPathObservation {
-    Present,
-    Missing,
-    Unreachable,
-    Slow,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct MediaProbeCausalEnvelope {
-    pub request_id: Option<String>,
-    pub span_id: Option<String>,
-    pub incident_id: Option<String>,
-}
-
-const MEDIA_PATH_OBSERVATION_TTL: Duration = Duration::from_secs(30);
-const MEDIA_PATH_OBSERVATION_TIMEOUT: Duration = Duration::from_millis(1_500);
 const MEDIA_PATH_RECONCILE_QUEUE_CAPACITY: usize = 128;
-const MEDIA_PATH_PROBE_QUEUE_CAPACITY: usize = 64;
-const MEDIA_PATH_PROBE_WORKERS: usize = 4;
-const MEDIA_PATH_OBSERVATION_CACHE_CAPACITY: usize = 4_096;
-static MEDIA_PATH_OBSERVATIONS: OnceLock<Mutex<HashMap<String, (Instant, MediaPathObservation)>>> =
-    OnceLock::new();
-static MEDIA_PATH_OBSERVATION_GENERATIONS: OnceLock<Mutex<HashMap<String, (u64, Instant)>>> =
-    OnceLock::new();
 static MEDIA_PATH_RECONCILER: OnceLock<
     mpsc::SyncSender<(AppPaths, String, Option<MediaProbeCausalEnvelope>)>,
 > = OnceLock::new();
@@ -82,104 +76,6 @@ static MEDIA_PATH_RECONCILE_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock
 /// The stored DB value remains unchanged so identity/dedupe and rollback stay stable.
 pub fn resolve_media_path(paths: &AppPaths, stored_path: &str) -> Result<PathBuf> {
     root_rebind::resolve_active_alias_path(paths, Path::new(stored_path.trim()), false)
-}
-static MEDIA_PATH_PROBE_POOL: OnceLock<
-    mpsc::SyncSender<(PathBuf, mpsc::SyncSender<MediaPathObservation>)>,
-> = OnceLock::new();
-
-fn media_path_probe_pool(
-) -> &'static mpsc::SyncSender<(PathBuf, mpsc::SyncSender<MediaPathObservation>)> {
-    MEDIA_PATH_PROBE_POOL.get_or_init(|| {
-        let (sender, receiver) = mpsc::sync_channel::<(
-            PathBuf,
-            mpsc::SyncSender<MediaPathObservation>,
-        )>(MEDIA_PATH_PROBE_QUEUE_CAPACITY);
-        let receiver = std::sync::Arc::new(Mutex::new(receiver));
-        for index in 0..MEDIA_PATH_PROBE_WORKERS {
-            let receiver = receiver.clone();
-            std::thread::Builder::new()
-                .name(format!("voxvulgi-media-probe-{index}"))
-                .spawn(move || loop {
-                    let request = receiver.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    let Ok((candidate, reply)) = request else {
-                        break;
-                    };
-                    let observation = match candidate.try_exists() {
-                        Ok(true) if candidate.is_file() => MediaPathObservation::Present,
-                        Ok(_) => MediaPathObservation::Missing,
-                        Err(_) => MediaPathObservation::Unreachable,
-                    };
-                    let _ = reply.try_send(observation);
-                })
-                .expect("media probe worker must start");
-        }
-        sender
-    })
-}
-
-fn media_path_observations() -> &'static Mutex<HashMap<String, (Instant, MediaPathObservation)>> {
-    MEDIA_PATH_OBSERVATIONS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn media_path_observation_generations() -> &'static Mutex<HashMap<String, (u64, Instant)>> {
-    MEDIA_PATH_OBSERVATION_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn media_path_observation_generation(path: &str) -> u64 {
-    let mut generations = media_path_observation_generations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some((generation, touched_at)) = generations.get_mut(path) else {
-        return 0;
-    };
-    *touched_at = Instant::now();
-    *generation
-}
-
-fn bound_media_path_observation_generations(
-    generations: &mut HashMap<String, (u64, Instant)>,
-    incoming_path: &str,
-) {
-    if !generations.contains_key(incoming_path)
-        && generations.len() >= MEDIA_PATH_OBSERVATION_CACHE_CAPACITY
-    {
-        if let Some(oldest) = generations
-            .iter()
-            .min_by_key(|(_, (_, touched_at))| *touched_at)
-            .map(|(path, _)| path.clone())
-        {
-            generations.remove(&oldest);
-        }
-    }
-}
-
-fn cache_media_path_observation(path: &str, observation: MediaPathObservation) {
-    let mut cache = media_path_observations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !cache.contains_key(path) && cache.len() >= MEDIA_PATH_OBSERVATION_CACHE_CAPACITY {
-        if let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, (observed_at, _))| *observed_at)
-            .map(|(key, _)| key.clone())
-        {
-            cache.remove(&oldest);
-            media_path_observation_generations()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove(&oldest);
-        }
-    }
-    cache.insert(path.to_string(), (Instant::now(), observation));
-}
-
-// WP-0320: the fresh probe is never cached (see `observe_media_path_fresh`); NAS probe load is
-// bounded by the persisted observation refresh interval in `commit_media_path_observation_if_current`.
-// Thread-local (not a shared global) so parallel `cargo test` threads cannot inflate each
-// other's dispatch counts; each `#[test]` runs on its own thread.
-#[cfg(test)]
-thread_local! {
-    static MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A disconnected or heavily contended NAS must not pin a Tauri worker indefinitely. Cache a
@@ -334,18 +230,7 @@ fn observe_media_path_fresh_with_causal(
             return observation;
         }
     };
-    #[cfg(test)]
-    MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT.with(|count| count.set(count.get() + 1));
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let observation = match media_path_probe_pool().try_send((candidate, sender)) {
-        Ok(()) => media_path_observation_from_probe_receive(
-            receiver.recv_timeout(MEDIA_PATH_OBSERVATION_TIMEOUT),
-        ),
-        // Fixed-capacity saturation is a distinct latency signal, not evidence that storage is
-        // unreachable. The caller remains bounded and the occupied worker slots stay accounted.
-        Err(mpsc::TrySendError::Full(_)) => MediaPathObservation::Slow,
-        Err(mpsc::TrySendError::Disconnected(_)) => MediaPathObservation::Unreachable,
-    };
+    let observation = probe_media_path_read_only(candidate);
     commit_media_path_observation_if_current(
         paths,
         path,
@@ -364,82 +249,6 @@ fn observe_media_path_fresh_with_causal(
         now.elapsed(),
     );
     observation
-}
-
-fn media_path_observation_from_probe_receive(
-    result: std::result::Result<MediaPathObservation, mpsc::RecvTimeoutError>,
-) -> MediaPathObservation {
-    match result {
-        Ok(observation) => observation,
-        Err(mpsc::RecvTimeoutError::Timeout) => MediaPathObservation::Slow,
-        Err(mpsc::RecvTimeoutError::Disconnected) => MediaPathObservation::Unreachable,
-    }
-}
-
-fn emit_media_path_probe_completed(
-    paths: &AppPaths,
-    causal: Option<&MediaProbeCausalEnvelope>,
-    generation: u64,
-    observation: MediaPathObservation,
-    source: &str,
-    duration: Duration,
-) {
-    let result = match observation {
-        MediaPathObservation::Present => "present",
-        MediaPathObservation::Missing => "missing",
-        MediaPathObservation::Unreachable => "unreachable",
-        MediaPathObservation::Slow => "slow",
-    };
-    crate::diagnostics::emit_trace_event(
-        paths,
-        "media_path_probe_completed",
-        if matches!(
-            observation,
-            MediaPathObservation::Unreachable | MediaPathObservation::Slow
-        ) {
-            "warn"
-        } else {
-            "info"
-        },
-        media_path_probe_details(causal, generation, source, Some(duration), Some(result)),
-    );
-}
-
-fn media_path_probe_details(
-    causal: Option<&MediaProbeCausalEnvelope>,
-    generation: u64,
-    source: &str,
-    duration: Option<Duration>,
-    result: Option<&str>,
-) -> serde_json::Value {
-    serde_json::json!({
-        "request_id": causal.and_then(|value| value.request_id.clone()),
-        "span_id": causal.and_then(|value| value.span_id.clone()),
-        "incident_id": causal.and_then(|value| value.incident_id.clone()),
-        "duration_ms": duration.map(|value| value.as_millis() as u64),
-        "source": source,
-        "generation": generation,
-        "result": result,
-    })
-}
-
-fn invalidate_media_path_observation_memory(path: &str) {
-    media_path_observations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(path);
-    // WP-0320 MT-2: every correctness-boundary invalidation path funnels through here, so the
-    // narrower fresh-probe `present` cache must be cleared alongside the general one or a caller
-    // that invalidated "the" observation for `path` would still read a stale cached `Present`.
-    let mut generations = media_path_observation_generations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    bound_media_path_observation_generations(&mut generations, path);
-    let generation = generations
-        .entry(path.to_string())
-        .or_insert_with(|| (0, Instant::now()));
-    generation.0 = generation.0.saturating_add(1);
-    generation.1 = Instant::now();
 }
 
 fn persist_media_path_observation_invalidation(
@@ -465,13 +274,6 @@ pub(crate) fn persist_media_path_observation_rewrite_invalidation(
     Ok(())
 }
 
-pub(crate) fn invalidate_media_path_observation_rewrite_memory(old_path: &str, new_path: &str) {
-    invalidate_media_path_observation_memory(old_path);
-    if !old_path.eq_ignore_ascii_case(new_path) {
-        invalidate_media_path_observation_memory(new_path);
-    }
-}
-
 fn invalidate_media_path_observation(paths: &AppPaths, path: &str) -> Result<()> {
     let mut conn = db::write_context(paths)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -492,15 +294,6 @@ pub(crate) fn invalidate_media_path_observation_rewrite(
     tx.commit()?;
     invalidate_media_path_observation_rewrite_memory(old_path, new_path);
     Ok(())
-}
-
-fn media_path_observation_from_str(value: &str) -> MediaPathObservation {
-    match value {
-        "present" => MediaPathObservation::Present,
-        "missing" => MediaPathObservation::Missing,
-        "slow" => MediaPathObservation::Slow,
-        _ => MediaPathObservation::Unreachable,
-    }
 }
 
 fn commit_media_path_observation_if_current(
@@ -734,6 +527,21 @@ ON CONFLICT(service, media_id) DO UPDATE SET
     Ok(())
 }
 
+const LEGACY_SOURCE_CANDIDATES_SQL: &str = r#"
+WITH candidates AS MATERIALIZED (
+  SELECT rowid AS source_rowid, source_uri, created_at_ms
+  FROM library_item INDEXED BY idx_library_item_source_uri_created
+  WHERE source_uri=?1 OR source_uri LIKE ?2 ESCAPE '\'
+  ORDER BY created_at_ms DESC, rowid DESC
+  LIMIT 50
+)
+SELECT li.id, c.source_uri
+FROM candidates c
+JOIN library_item li ON li.rowid=c.source_rowid
+ORDER BY c.created_at_ms DESC, c.source_rowid DESC
+"#;
+
+#[cfg(test)]
 fn ensure_source_identity_conn(
     conn: &rusqlite::Connection,
     source: &CanonicalMediaSource,
@@ -753,39 +561,30 @@ fn ensure_source_identity_conn(
         return Ok(());
     }
 
-    // Preservation-first lazy backfill. Candidate SQL stays indexed for exact URLs; the bounded
-    // YouTube LIKE fallback is verified again through the canonical parser before linking.
+    if let Some(item_id) = legacy_source_candidate_read_conn(conn, source, source_url)? {
+        conn.execute("UPDATE media_source_identity SET library_item_id=?1,repair_state='ready',updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL",params![item_id,now,source.service,source.media_id])?;
+    }
+    Ok(())
+}
+
+// Complete raw50 decoding and canonical validation; this helper never writes.
+fn legacy_source_candidate_read_conn(conn: &rusqlite::Connection, source: &CanonicalMediaSource, source_url: &str) -> Result<Option<String>> {
+    // Scan the narrow covering index before fetching at most 50 full rows. Retain the raw
+    // candidate cap, reverse-created-index tie order, and canonical verification before linking.
     let like = format!(
         "%{}%",
         source.media_id.replace('%', "\\%").replace('_', "\\_")
     );
-    let mut stmt = conn.prepare(
-        r#"
-SELECT id, source_uri
-FROM library_item
-WHERE source_uri=?1 OR source_uri LIKE ?2 ESCAPE '\'
-ORDER BY created_at_ms DESC
-LIMIT 50
-"#,
-    )?;
+    let mut stmt = conn.prepare(LEGACY_SOURCE_CANDIDATES_SQL)?;
     let candidates = stmt
         .query_map(params![source_url.trim(), like], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (item_id, candidate_url) in candidates {
-        let Some(candidate) = canonical_media_source(&candidate_url) else {
-            continue;
-        };
-        if candidate.service == source.service && candidate.media_id == source.media_id {
-            conn.execute(
-                "UPDATE media_source_identity SET library_item_id=?1, repair_state='ready', updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL",
-                params![item_id, now, source.service, source.media_id],
-            )?;
-            break;
-        }
+        if canonical_media_source(&candidate_url).is_some_and(|candidate| candidate.service==source.service && candidate.media_id==source.media_id) { return Ok(Some(item_id)); }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn upsert_source_membership_conn(
@@ -886,7 +685,7 @@ WHERE service=?6 AND media_id=?7 AND source_subscription_id=?8
     Ok(())
 }
 
-fn source_membership_kind(source_url: &str, source: &CanonicalMediaSource) -> &'static str {
+pub(crate) fn source_membership_kind(source_url: &str, source: &CanonicalMediaSource) -> &'static str {
     let lower = source_url.trim().to_ascii_lowercase();
     if matches!(source.service.as_str(), "instagram" | "tiktok") {
         "profile_page"
@@ -909,29 +708,6 @@ fn source_membership_kind(source_url: &str, source: &CanonicalMediaSource) -> &'
 /// Preserve the source context of a durable queued attempt inside its caller's transaction.
 /// Current subscription rows remain authoritative; enqueue-time snapshots are used only when a
 /// historical subscription row is unavailable.
-pub(crate) fn record_queued_download_source_context_conn(
-    conn: &rusqlite::Connection,
-    source_url: &str,
-    origin_kind: &str,
-    source_subscription_id: Option<&str>,
-    source_job_id: &str,
-    source_page_url_snapshot: Option<&str>,
-    source_title_snapshot: Option<&str>,
-    evidence_kind: &str,
-) -> Result<CanonicalMediaSource> {
-    record_queued_download_source_context_inner_conn(
-        conn,
-        source_url,
-        origin_kind,
-        source_subscription_id,
-        source_job_id,
-        source_page_url_snapshot,
-        source_title_snapshot,
-        evidence_kind,
-        true,
-    )
-}
-
 /// Bulk queue compaction already performs a separate authoritative path reconciliation. Avoid
 /// the legacy per-job `library_item.source_uri LIKE` backfill here so the full canonical queue
 /// remains O(queue) instead of O(queue × library).
@@ -954,7 +730,6 @@ pub(crate) fn record_queued_download_source_context_without_library_backfill_con
         source_page_url_snapshot,
         source_title_snapshot,
         evidence_kind,
-        false,
     )
 }
 
@@ -967,16 +742,11 @@ fn record_queued_download_source_context_inner_conn(
     source_page_url_snapshot: Option<&str>,
     source_title_snapshot: Option<&str>,
     evidence_kind: &str,
-    allow_library_backfill: bool,
 ) -> Result<CanonicalMediaSource> {
     let source = canonical_media_source(source_url).ok_or_else(|| {
         EngineError::InstallFailed("download URL has no canonical media identity".to_string())
     })?;
-    if allow_library_backfill {
-        ensure_source_identity_conn(conn, &source, source_url)?;
-    } else {
-        ensure_source_identity_row_conn(conn, &source, source_url)?;
-    }
+    ensure_source_identity_row_conn(conn, &source, source_url)?;
     conn.execute(
         "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
@@ -1071,9 +841,25 @@ pub fn record_provider_subscription_discovery(
     })?;
     let mut conn = db::write_context(paths)?;
     let tx = conn.transaction()?;
-    ensure_source_identity_row_conn(&tx, &source, source_url)?;
+    record_provider_subscription_discovery_conn(&tx, &source, source_url, source_subscription_id,
+        source_page_url, source_title, title, published_at_ms)?;
+    tx.commit()?;
+    Ok(source)
+}
+
+pub(crate) fn record_provider_subscription_discovery_conn(
+    conn: &rusqlite::Connection,
+    source: &CanonicalMediaSource,
+    source_url: &str,
+    source_subscription_id: &str,
+    source_page_url: &str,
+    source_title: &str,
+    title: Option<&str>,
+    published_at_ms: Option<i64>,
+) -> Result<()> {
+    ensure_source_identity_row_conn(conn, source, source_url)?;
     let now = now_ms();
-    tx.execute(
+    conn.execute(
         r#"
 INSERT INTO provider_subscription_item (
   service, subscription_id, media_id, source_url, title, published_at_ms,
@@ -1105,7 +891,7 @@ ON CONFLICT(service, subscription_id, media_id) DO UPDATE SET
     } else {
         source_membership_kind(source_page_url, &source)
     };
-    tx.execute(
+    conn.execute(
         r#"
 INSERT INTO media_source_membership (
   service, media_id, source_subscription_id, source_kind, source_url_snapshot,
@@ -1128,8 +914,7 @@ ON CONFLICT(service, media_id, source_subscription_id) DO UPDATE SET
             now
         ],
     )?;
-    tx.commit()?;
-    Ok(source)
+    Ok(())
 }
 
 pub fn mark_provider_subscription_item_queued(
@@ -1198,11 +983,528 @@ pub fn preflight_download_urls_with_causal(
     urls: &[String],
     causal: Option<&MediaProbeCausalEnvelope>,
 ) -> Result<Vec<DownloadPreflightRow>> {
+    preflight_download_urls_cancellable(paths, urls, causal, || false)
+}
+
+pub(crate) fn preflight_download_urls_cancellable(
+    paths: &AppPaths,
+    urls: &[String],
+    causal: Option<&MediaProbeCausalEnvelope>,
+    mut should_stop: impl FnMut() -> bool,
+) -> Result<Vec<DownloadPreflightRow>> {
+    let result = preflight_download_urls_controlled(paths, urls, &mut should_stop, |path| observe_media_path_for_preflight(paths, path, causal));
+    let shutdown_admission = matches!(&result, Err(EngineError::DatabaseRuntime(message))
+        if matches!(message.split(';').next(), Some("runtime_shutting_down" | "cancelled_before_admission" | "maintenance_unavailable")));
+    if shutdown_admission && should_stop() { Err(EngineError::JobInterruptedByShutdown) } else { result }
+}
+
+// Owned only by one in-process preflight batch; never serialized or constructed by callers.
+pub(crate) struct DownloadClaimMissEvidence {
+    database: PathBuf,
+    sqlite_path: String,
+    source: CanonicalMediaSource,
+    source_url: String,
+    version: (i64, i64),
+}
+
+impl DownloadClaimMissEvidence {
+    /// Claim an unlinked source inside the transaction that will publish its new job.
+    pub(crate) fn claim_unlinked_single_conn(
+        &self,
+        conn: &rusqlite::Connection,
+        database: &Path,
+        version: (i64, i64),
+        source: &CanonicalMediaSource,
+        source_url: &str,
+        job_id: &str,
+    ) -> Result<bool> {
+        if self.database != database
+            || conn.path() != Some(self.sqlite_path.as_str())
+            || self.version != version
+            || &self.source != source
+            || self.source_url != source_url.trim()
+        {
+            return Ok(false);
+        }
+        let unlinked_and_unclaimed = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM media_source_identity WHERE service=?1 AND media_id=?2 \
+             AND library_item_id IS NULL AND active_job_id IS NULL)",
+            params![source.service, source.media_id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !unlinked_and_unclaimed {
+            return Ok(false);
+        }
+
+        ensure_source_identity_row_conn(conn, source, source_url)?;
+        record_download_source_association_conn(conn, source, job_id, "single", None)?;
+        let changed = assign_source_claim_conn(conn, source, job_id, false)?;
+        if changed != 1 {
+            return Err(EngineError::InstallFailed(
+                "fresh download claim changed inside queue publication".into(),
+            ));
+        }
+        Ok(true)
+    }
+}
+
+pub(crate) fn preflight_download_urls_for_claims_cancellable(
+    paths: &AppPaths,
+    urls: &[String],
+    causal: Option<&MediaProbeCausalEnvelope>,
+    mut should_stop: impl FnMut() -> bool,
+) -> Result<Vec<(DownloadPreflightRow, Option<DownloadClaimMissEvidence>)>> {
+    let result = preflight_download_urls_with_evidence_controlled(paths, urls, &mut should_stop, |path| observe_media_path_for_preflight(paths, path, causal));
+    let shutdown_admission = matches!(&result, Err(EngineError::DatabaseRuntime(message))
+        if matches!(message.split(';').next(), Some("runtime_shutting_down" | "cancelled_before_admission" | "maintenance_unavailable")));
+    if shutdown_admission && should_stop() { Err(EngineError::JobInterruptedByShutdown) } else { result }
+}
+
+const PREFLIGHT_IDENTITY_CHUNK: usize = 64;
+type PreflightIdentityRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool);
+type PreflightIdentitySnapshot = (Option<String>, PreflightIdentityRow);
+
+// Patterns are compiled before admission. Unsupported IDs retain the single-source oracle.
+fn preflight_legacy_patterns(sources: &[(usize, CanonicalMediaSource, String)]) -> Option<(Vec<usize>, regex::bytes::RegexSet)> {
+    let indices = sources.iter().enumerate().filter_map(|(index, (_, source, _))| {
+        (source.service == "youtube" && !source.media_id.is_empty() && source.media_id.len() <= 256
+            && source.media_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).then_some(index)
+    }).collect::<Vec<_>>();
+    if indices.is_empty() { return None; }
+    let patterns = indices.iter().map(|&index| regex::escape(&sources[index].1.media_id)).collect::<Vec<_>>();
+    regex::bytes::RegexSetBuilder::new(patterns).case_insensitive(true).unicode(false).build().ok().map(|set| (indices, set))
+}
+
+// Outer None means skipped because already linked; Some(None) is a proven miss in this snapshot.
+type PreparedLegacyCandidates = Vec<Option<Option<String>>>;
+
+// One rebuild per canonical source generation, not one disk scan per unseen video.
+// This cache is candidate acceleration only: SQLite still applies the exact raw50
+// predicate and decodes every selected ID/URI before canonical identity validation.
+const LEGACY_LOOKUP_MAX_BYTES: usize = 384 * 1024 * 1024;
+struct LegacyLookupIndex {
+    rowids: Vec<i64>,
+    triples: HashMap<u32, Vec<u32>>,
+    exact: HashMap<u64, Vec<u32>>,
+}
+struct LegacyLookupCache {
+    path: String,
+    version: (i64, i64),
+    index: Option<Arc<LegacyLookupIndex>>,
+}
+fn legacy_lookup_cache() -> &'static Mutex<Option<LegacyLookupCache>> {
+    static CACHE: OnceLock<Mutex<Option<LegacyLookupCache>>> = OnceLock::new();
+    CACHE.get_or_init(||Mutex::new(None))
+}
+fn legacy_lookup_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash=std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hash);hash.finish()
+}
+fn legacy_lookup_triple(bytes: &[u8]) -> u32 {
+    ((bytes[0].to_ascii_lowercase() as u32)<<16)
+        | ((bytes[1].to_ascii_lowercase() as u32)<<8) | bytes[2].to_ascii_lowercase() as u32
+}
+fn legacy_lookup_supported(source: &CanonicalMediaSource) -> bool {
+    source.media_id.len()>=3 && source.media_id.len()<=256
+        && source.media_id.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
+}
+fn build_legacy_lookup_index(conn: &rusqlite::Connection) -> Result<Option<LegacyLookupIndex>> {
+    let mut index=LegacyLookupIndex{rowids:Vec::new(),triples:HashMap::new(),exact:HashMap::new()};
+    let mut allocated=0usize;
+    let mut stmt=conn.prepare("SELECT rowid,source_uri FROM library_item INDEXED BY idx_library_item_source_uri_created ORDER BY created_at_ms DESC,rowid DESC")?;
+    let mut rows=stmt.query([])?;
+    while let Some(row)=rows.next()? {
+        let bytes=match row.get_ref(1)? {
+            rusqlite::types::ValueRef::Null=>continue,
+            rusqlite::types::ValueRef::Text(bytes)=>bytes,
+            _=>return Ok(None), // Preserve the original SQLite oracle for nontext storage.
+        };
+        // Bound temporary trigram scratch as well as retained vectors/hash buckets.
+        if bytes.len()>256*1024 || index.rowids.len()>=u32::MAX as usize {return Ok(None);}
+        let slot=index.rowids.len() as u32;
+        let old=index.rowids.capacity();index.rowids.push(row.get(0)?);
+        allocated=allocated.saturating_add((index.rowids.capacity()-old)*std::mem::size_of::<i64>());
+        let like=bytes.split(|b|*b==0).next().unwrap_or_default();
+        if allocated.saturating_add(like.len().saturating_sub(2)*std::mem::size_of::<u32>())>LEGACY_LOOKUP_MAX_BYTES {return Ok(None);}
+        let mut triples=like.windows(3).map(legacy_lookup_triple).collect::<Vec<_>>();
+        let scratch=triples.capacity()*std::mem::size_of::<u32>();
+        triples.sort_unstable();triples.dedup();
+        for triple in triples {
+            let old=index.triples.capacity();
+            let list=index.triples.entry(triple).or_default();
+            let previous=list.capacity();list.push(slot);
+            allocated=allocated.saturating_add((list.capacity()-previous)*std::mem::size_of::<u32>());
+            // 64 bytes per admitted hash entry conservatively covers bucket/control
+            // storage in addition to the separately counted posting allocations.
+            allocated=allocated.saturating_add((index.triples.capacity()-old)*64);
+            if allocated.saturating_add(scratch)>LEGACY_LOOKUP_MAX_BYTES {return Ok(None);}
+        }
+        let old=index.exact.capacity();
+        let list=index.exact.entry(legacy_lookup_hash(bytes)).or_default();
+        let previous=list.capacity();list.push(slot);
+        allocated=allocated.saturating_add((list.capacity()-previous)*std::mem::size_of::<u32>());
+        allocated=allocated.saturating_add((index.exact.capacity()-old)*64);
+        if allocated>LEGACY_LOOKUP_MAX_BYTES {return Ok(None);}
+    }
+    Ok(Some(index))
+}
+fn indexed_legacy_source_candidate_conn(conn:&rusqlite::Connection,index:&LegacyLookupIndex,
+    source:&CanonicalMediaSource,url:&str)->Result<Option<String>> {
+    // The shortest posting list is a superset of every LIKE match. Include exact
+    // URI hash candidates separately because SQLite LIKE stops at embedded NUL.
+    let shortest=source.media_id.as_bytes().windows(3)
+        .map(|triple|index.triples.get(&legacy_lookup_triple(triple)).map(Vec::as_slice).unwrap_or(&[]))
+        .min_by_key(|list|list.len()).unwrap_or(&[]);
+    let exact=index.exact.get(&legacy_lookup_hash(url.trim().as_bytes())).map(Vec::as_slice).unwrap_or(&[]);
+    let mut left=shortest.iter().peekable();let mut right=exact.iter().peekable();
+    let like=format!("%{}%",source.media_id.replace('%',"\\%").replace('_',"\\_"));
+    let mut stmt=conn.prepare("SELECT id,source_uri FROM library_item WHERE rowid=?1 AND (source_uri=?2 OR source_uri LIKE ?3 ESCAPE '\\')")?;
+    let mut candidates=Vec::new();
+    loop {
+        let position=match (left.peek(),right.peek()) {
+            (Some(a),Some(b)) if a==b=>{right.next();*left.next().unwrap()},
+            (Some(a),Some(b)) if a<b=>*left.next().unwrap(),
+            (Some(_),Some(_))=>*right.next().unwrap(),
+            (Some(_),None)=>*left.next().unwrap(),
+            (None,Some(_))=>*right.next().unwrap(),
+            (None,None)=>break,
+        };
+        let candidate=stmt.query_row(params![index.rowids[position as usize],url.trim(),like],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).optional()?;
+        if let Some(candidate)=candidate {candidates.push(candidate);if candidates.len()==50 {break;}}
+    }
+    for (id,url) in candidates {
+        if canonical_media_source(&url).is_some_and(|candidate|candidate.service==source.service && candidate.media_id==source.media_id) {return Ok(Some(id));}
+    }
+    Ok(None)
+}
+fn read_preflight_legacy_candidates_conn(
+    conn: &rusqlite::Connection,
+    sources: &[(usize, CanonicalMediaSource, String)],
+    patterns: Option<&(Vec<usize>, regex::bytes::RegexSet)>,
+) -> Result<PreparedLegacyCandidates> {
+    // Publish only committed read-only snapshots. Writable/untransactioned callers
+    // retain the oracle so an uncommitted generation can never poison later reads.
+    if !conn.is_autocommit() && conn.is_readonly(rusqlite::MAIN_DB)?
+        && sources.iter().any(|(_,source,_)|legacy_lookup_supported(source)) {
+        let missing=sources.iter().map(|(_,source,_)|conn.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get::<_,Option<String>>(0)).optional().map(|id|id.flatten().is_none())).collect::<rusqlite::Result<Vec<_>>>()?;
+        if missing.iter().all(|missing|!missing) {return Ok(vec![None;sources.len()]);}
+        if !sources.iter().zip(&missing).any(|((_,source,_),missing)|*missing && legacy_lookup_supported(source)) {
+            return read_preflight_legacy_candidates_uncached_conn(conn,sources,patterns);
+        }
+        if let Some(path)=conn.path() {
+            let version=db::library_source_candidate_version(conn)?;
+            // Dedicated candidate-cache single flight; never a writer/control lock.
+            let index={
+                let mut cache=legacy_lookup_cache().lock().unwrap_or_else(|p|p.into_inner());
+                if !cache.as_ref().is_some_and(|value|value.path==path && value.version==version) {
+                    *cache=None;
+                    *cache=Some(LegacyLookupCache{path:path.to_string(),version,index:build_legacy_lookup_index(conn)?.map(Arc::new)});
+                }
+                cache.as_ref().and_then(|value|value.index.clone())
+            };
+            // Only the rebuild is single-flight. Random row reads never hold this
+            // cache lock. Each generation is <=384MiB; up to four admitted readers
+            // of one runtime may retain different generations until they finish.
+            if let Some(index)=index {
+                return sources.iter().zip(missing).map(|((_,source,url),missing)| {
+                    if !missing {return Ok(None);}
+                    Ok(Some(if legacy_lookup_supported(source) {indexed_legacy_source_candidate_conn(conn,&index,source,url)?}
+                        else {legacy_source_candidate_read_conn(conn,source,url)?}))
+                }).collect();
+            }
+        }
+    }
+    read_preflight_legacy_candidates_uncached_conn(conn,sources,patterns)
+}
+fn read_preflight_legacy_candidates_uncached_conn(
+    conn: &rusqlite::Connection,
+    sources: &[(usize, CanonicalMediaSource, String)],
+    patterns: Option<&(Vec<usize>, regex::bytes::RegexSet)>,
+) -> Result<PreparedLegacyCandidates> {
+    let mut prepared = Vec::with_capacity(sources.len());
+    for (_,source,_) in sources {
+        let linked = conn.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get::<_,Option<String>>(0)).optional()?.flatten();
+        prepared.push(if linked.is_some() { None } else { Some(None) });
+    }
+    let Some((indices, patterns)) = patterns else {
+        for (index,(_,source,url)) in sources.iter().enumerate() { if prepared[index].is_some() { prepared[index]=Some(legacy_source_candidate_read_conn(conn,source,url)?); } }
+        return Ok(prepared);
+    };
+    let unresolved = indices.iter().map(|&index|prepared[index].is_some()).collect::<Vec<_>>();
+    let mut hits = vec![0usize;indices.len()];
+    let mut winners = vec![None;indices.len()];
+    let mut unsupported_storage = false;
+    if unresolved.iter().any(|value|*value) {
+        let mut stmt=conn.prepare("SELECT rowid,source_uri FROM library_item INDEXED BY idx_library_item_source_uri_created ORDER BY created_at_ms DESC,rowid DESC")?;
+        let mut rows=stmt.query([])?;
+        while let Some(row)=rows.next()? {
+            let bytes=match row.get_ref(1)? {
+                rusqlite::types::ValueRef::Null=>continue,
+                rusqlite::types::ValueRef::Text(bytes)=>bytes,
+                _=>{unsupported_storage=true;break;}
+            };
+            let like_bytes=bytes.split(|byte|*byte==0).next().unwrap_or_default();
+            let matched=patterns.matches(like_bytes);
+            let mut candidate_id:Option<String>=None;
+            for (slot,&index) in indices.iter().enumerate() {
+                if !unresolved[slot] || hits[slot]==50 {continue;}
+                if !matched.matched(slot) && bytes!=sources[index].2.trim().as_bytes() {continue;}
+                hits[slot]+=1;
+                // Decode every raw ID and URL, including candidates after the first valid winner.
+                if candidate_id.is_none() {candidate_id=Some(conn.query_row("SELECT id FROM library_item WHERE rowid=?1",[row.get::<_,i64>(0)?],|row|row.get(0))?);}
+                let url=std::str::from_utf8(bytes).map_err(|error|rusqlite::Error::FromSqlConversionFailure(1,rusqlite::types::Type::Text,Box::new(error)))?;
+                if winners[slot].is_none() && canonical_media_source(url).is_some_and(|candidate|candidate.service==sources[index].1.service && candidate.media_id==sources[index].1.media_id) {winners[slot]=candidate_id.clone();}
+            }
+            if unresolved.iter().enumerate().all(|(slot,needed)|!needed || hits[slot]==50) {break;}
+        }
+    }
+    if unsupported_storage {
+        for (index,(_,source,url)) in sources.iter().enumerate() {if prepared[index].is_some() {prepared[index]=Some(legacy_source_candidate_read_conn(conn,source,url)?);}}
+        return Ok(prepared);
+    }
+    for (slot,&index) in indices.iter().enumerate() {if unresolved[slot] {prepared[index]=Some(winners[slot].clone());}}
+    for (index,(_,source,url)) in sources.iter().enumerate() {if !indices.contains(&index) && prepared[index].is_some() {prepared[index]=Some(legacy_source_candidate_read_conn(conn,source,url)?);}}
+    Ok(prepared)
+}
+
+// Fixture adapter preserves the single-oracle comparisons without putting a scan under production writer admission.
+#[cfg(test)]
+fn resolve_preflight_legacy_batch_conn(conn:&rusqlite::Connection,sources:&[(usize,CanonicalMediaSource,String)],patterns:Option<&(Vec<usize>,regex::bytes::RegexSet)>)->Result<()> {
+    for (_,source,url) in sources {ensure_source_identity_row_conn(conn,source,url)?;}
+    let prepared=read_preflight_legacy_candidates_conn(conn,sources,patterns)?;
+    for (index,(_,source,_)) in sources.iter().enumerate() {
+        if let Some(Some(id))=&prepared[index] {conn.execute("UPDATE media_source_identity SET library_item_id=?1,repair_state='ready',updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL",params![id,now_ms(),source.service,source.media_id])?;}
+    }
+    Ok(())
+}
+
+struct PreparedPreflightChunk {
+    version:(i64,i64),
+    initial_links:Vec<Option<String>>,
+    // Retain raw-data errors until snapshot freshness has been validated, too.
+    candidates:Result<PreparedLegacyCandidates>,
+}
+fn read_preflight_chunk(paths:&AppPaths,sources:&[(usize,CanonicalMediaSource,String)],patterns:Option<&(Vec<usize>,regex::bytes::RegexSet)>)->Result<PreparedPreflightChunk> {
+    let conn=db::open_readonly(paths)?;
+    let tx=conn.unchecked_transaction()?;
+    let version=db::library_source_candidate_version(&tx)?;
+    let initial_links=sources.iter().map(|(_,source,_)|tx.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get::<_,Option<String>>(0)).optional().map(Option::flatten)).collect::<rusqlite::Result<Vec<_>>>()?;
+    let candidates=read_preflight_legacy_candidates_conn(&tx,sources,patterns);
+    tx.commit()?;
+    Ok(PreparedPreflightChunk{version,initial_links,candidates})
+} // Reader transaction AND runtime lease are released before writer admission.
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct SourceIdentityProjection {
+    pub library_item_id: Option<String>,
+    pub media_path: Option<String>,
+    pub file_status: Option<String>,
+    pub file_redownload_authorized_job_id: Option<String>,
+}
+
+struct PreparedSourceResolution {
+    candidate: Option<Option<String>>,
+    projection: Option<SourceIdentityProjection>,
+}
+
+// One readonly snapshot only; this authority is never serialized or cached across requests.
+pub(crate) struct PreparedSourceIdentity {
+    database: PathBuf,
+    sqlite_path: String,
+    source: CanonicalMediaSource,
+    source_url: String,
+    version: (i64, i64),
+    initial_link: Option<String>,
+    resolved: Result<PreparedSourceResolution>,
+}
+impl PreparedSourceIdentity {
+    pub(crate) fn projection(&self) -> Option<&SourceIdentityProjection> {
+        self.resolved.as_ref().ok().and_then(|value| value.projection.as_ref())
+    }
+}
+
+fn source_identity_projection_conn(
+    conn: &rusqlite::Connection,
+    source: &CanonicalMediaSource,
+    candidate: Option<&str>,
+) -> Result<SourceIdentityProjection> {
+    if let Some(id) = candidate {
+        return conn.query_row(
+            "SELECT id,media_path,file_status,file_redownload_authorized_job_id FROM library_item WHERE id=?1",
+            [id], |row| Ok(SourceIdentityProjection { library_item_id: row.get(0)?, media_path: row.get(1)?, file_status: row.get(2)?, file_redownload_authorized_job_id: row.get(3)? }),
+        ).map_err(EngineError::from);
+    }
+    Ok(conn.query_row(
+        "SELECT i.library_item_id,li.media_path,li.file_status,li.file_redownload_authorized_job_id FROM media_source_identity i LEFT JOIN library_item li ON li.id=i.library_item_id WHERE i.service=?1 AND i.media_id=?2",
+        params![source.service, source.media_id],
+        |row| Ok(SourceIdentityProjection { library_item_id: row.get(0)?, media_path: row.get(1)?, file_status: row.get(2)?, file_redownload_authorized_job_id: row.get(3)? }),
+    ).optional()?.unwrap_or_default())
+}
+
+// Caller owns the readonly transaction, allowing dispatch job parameters and this plan to agree.
+pub(crate) fn prepare_source_identity_in_read_conn(
+    paths: &AppPaths,
+    conn: &rusqlite::Connection,
+    source_url: &str,
+) -> Result<PreparedSourceIdentity> {
+    prepare_source_identity_in_read_conn_inner(paths, conn, source_url, true)
+}
+
+fn prepare_source_identity_in_read_conn_inner(
+    paths: &AppPaths,
+    conn: &rusqlite::Connection,
+    source_url: &str,
+    include_projection: bool,
+) -> Result<PreparedSourceIdentity> {
+    let source = canonical_media_source(source_url).ok_or_else(|| EngineError::InstallFailed("source URL has no canonical media identity".into()))?;
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    let sqlite_path = conn.path().ok_or_else(|| EngineError::InstallFailed("source identity snapshot has no database path".into()))?.to_string();
+    let version = db::library_source_candidate_version(conn)?;
+    let initial_link = conn.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2", params![source.service, source.media_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+    let resolved = (|| {
+        let sources = [(0, source.clone(), source_url.to_string())];
+        let candidate = read_preflight_legacy_candidates_conn(conn, &sources, None)?.remove(0);
+        let projection = if include_projection { Some(source_identity_projection_conn(conn, &source, candidate.as_ref().and_then(|value| value.as_deref()))?) } else { None };
+        Ok(PreparedSourceResolution { candidate, projection })
+    })();
+    Ok(PreparedSourceIdentity { database, sqlite_path, source, source_url: source_url.trim().to_string(), version, initial_link, resolved })
+}
+
+fn prepare_source_identity(paths: &AppPaths, source_url: &str) -> Result<PreparedSourceIdentity> {
+    let conn = db::open_readonly(paths)?;
+    let tx = conn.unchecked_transaction()?;
+    let prepared = prepare_source_identity_in_read_conn_inner(paths, &tx, source_url, false)?;
+    tx.commit()?;
+    Ok(prepared)
+} // Both reader transaction and runtime lease end before writer admission or path probes.
+
+// False means retry outside the writer. No legacy SQL or filesystem work is reachable here.
+pub(crate) fn apply_prepared_source_identity_conn(
+    conn: &rusqlite::Connection,
+    database: &Path,
+    source_url: &str,
+    prepared: PreparedSourceIdentity,
+) -> Result<bool> {
+    if prepared.source_url != source_url.trim()
+        || canonical_media_source(source_url).as_ref() != Some(&prepared.source)
+        || conn.path() != Some(prepared.sqlite_path.as_str())
+        || prepared.database != database
+        || db::library_source_candidate_version(conn)? != prepared.version {
+        return Ok(false);
+    }
+    let current_link = conn.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2", params![prepared.source.service, prepared.source.media_id], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+    if current_link != prepared.initial_link { return Ok(false); }
+    let resolved = prepared.resolved?;
+    if resolved.candidate.is_none() && current_link.is_none() { return Ok(false); }
+    let candidate = if current_link.is_none() { resolved.candidate.as_ref().and_then(|value| value.as_deref()) } else { None };
+    if let Some(projection) = &resolved.projection {
+        if &source_identity_projection_conn(conn, &prepared.source, candidate)? != projection { return Ok(false); }
+    }
+    ensure_source_identity_row_conn(conn, &prepared.source, source_url)?;
+    if db::library_source_candidate_version(conn)? != prepared.version { return Ok(false); }
+    if let Some(projection) = &resolved.projection {
+        if &source_identity_projection_conn(conn, &prepared.source, candidate)? != projection { return Ok(false); }
+    }
+    if let Some(id) = candidate {
+        conn.execute("UPDATE media_source_identity SET library_item_id=?1,repair_state='ready',updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL", params![id, now_ms(), prepared.source.service, prepared.source.media_id])?;
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+fn preflight_identity_chunk(paths:&AppPaths,sources:&[(usize,CanonicalMediaSource,String)],should_stop:&mut impl FnMut()->bool)->Result<HashMap<usize,PreflightIdentitySnapshot>> {
+    preflight_identity_chunk_controlled(paths,sources,should_stop,|_|Ok(()))
+}
+#[cfg(test)]
+fn preflight_identity_chunk_controlled(paths:&AppPaths,sources:&[(usize,CanonicalMediaSource,String)],should_stop:&mut impl FnMut()->bool,before_writer:impl FnMut(usize)->Result<()>)->Result<HashMap<usize,PreflightIdentitySnapshot>> {
+    preflight_identity_chunk_with_evidence_controlled(paths, sources, should_stop, before_writer).map(|(snapshots, _)| snapshots)
+}
+
+fn preflight_identity_chunk_with_evidence_controlled(paths:&AppPaths,sources:&[(usize,CanonicalMediaSource,String)],should_stop:&mut impl FnMut()->bool,mut before_writer:impl FnMut(usize)->Result<()>)->Result<(HashMap<usize,PreflightIdentitySnapshot>,HashMap<usize,DownloadClaimMissEvidence>)> {
+    if sources.is_empty() {return Ok((HashMap::new(),HashMap::new()));}
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    let patterns=preflight_legacy_patterns(sources);
+    for attempt in 0..4 {
+        if should_stop() {return Err(EngineError::JobInterruptedByShutdown);}
+        let prepared=read_preflight_chunk(paths,sources,patterns.as_ref())?;
+        if should_stop() {return Err(EngineError::JobInterruptedByShutdown);}
+        before_writer(attempt)?;
+        if should_stop() {return Err(EngineError::JobInterruptedByShutdown);}
+        let mut conn=db::write_context(paths)?;
+        let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if db::library_source_candidate_version(&tx)?!=prepared.version {continue;}
+        if prepared.candidates.is_err() {
+            let current_links=sources.iter().map(|(_,source,_)|tx.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get::<_,Option<String>>(0)).optional().map(Option::flatten)).collect::<rusqlite::Result<Vec<_>>>()?;
+            if current_links!=prepared.initial_links {continue;}
+        }
+        let candidates=prepared.candidates?;
+        // A row skipped as linked during the read cannot become an invented negative result.
+        let mut unknown=false;
+        for (index,(_,source,_)) in sources.iter().enumerate() {
+            if candidates[index].is_none() {
+                let linked=tx.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get::<_,Option<String>>(0)).optional()?.flatten();
+                if linked.is_none() {unknown=true;break;}
+            }
+        }
+        if unknown {continue;}
+        let mut snapshots=HashMap::new();
+        let mut misses=HashMap::new();
+        for (index,(input,source,url)) in sources.iter().enumerate() {
+            ensure_source_identity_row_conn(&tx,source,url)?;
+            if let Some(Some(id))=&candidates[index] {
+                tx.execute("UPDATE media_source_identity SET library_item_id=?1,repair_state='ready',updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL",params![id,now_ms(),source.service,source.media_id])?;
+            }
+            let active_job_id=clear_stale_source_claim_conn(&tx,source)?;
+            let row:PreflightIdentityRow=tx.query_row("SELECT i.library_item_id,li.title,li.media_path,i.last_failed_url,i.last_error,li.file_status, EXISTS(SELECT 1 FROM playlist_exclusion e WHERE e.service=i.service AND e.media_id=i.media_id AND e.restored_at_ms IS NULL) FROM media_source_identity i LEFT JOIN library_item li ON li.id=i.library_item_id WHERE i.service=?1 AND i.media_id=?2",params![source.service,source.media_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)))?;
+            if matches!(&candidates[index],Some(None)) && row.0.is_none() {
+                if let Some(sqlite_path)=tx.path() {
+                    misses.insert(*input,DownloadClaimMissEvidence{database:database.clone(),sqlite_path:sqlite_path.to_string(),source:source.clone(),source_url:url.trim().to_string(),version:prepared.version});
+                }
+            }
+            snapshots.insert(*input,(active_job_id,row));
+        }
+        // Writes must not have changed the library candidate universe after validation.
+        if db::library_source_candidate_version(&tx)? != prepared.version {misses.clear();}
+        tx.commit()?;
+        return Ok((snapshots,misses));
+    }
+    Err(EngineError::InstallFailed("library_source_candidates_changed: four read snapshots invalidated; no writer scan performed".into()))
+}
+
+fn preflight_download_urls_controlled(
+    paths: &AppPaths,
+    urls: &[String],
+    should_stop: impl FnMut() -> bool,
+    probe: impl FnMut(&str) -> MediaPathObservation,
+) -> Result<Vec<DownloadPreflightRow>> {
+    preflight_download_urls_with_evidence_controlled(paths, urls, should_stop, probe).map(|rows| rows.into_iter().map(|(row, _)| row).collect())
+}
+
+fn preflight_download_urls_with_evidence_controlled(
+    paths: &AppPaths,
+    urls: &[String],
+    mut should_stop: impl FnMut() -> bool,
+    mut probe: impl FnMut(&str) -> MediaPathObservation,
+) -> Result<Vec<(DownloadPreflightRow, Option<DownloadClaimMissEvidence>)>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(urls.len());
+    let mut snapshots = HashMap::new();
+    let mut evidence = HashMap::new();
     for (input_index, url) in urls.iter().enumerate() {
+        if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
+        if input_index % PREFLIGHT_IDENTITY_CHUNK == 0 {
+            let mut chunk_seen = seen.clone();
+            let sources = urls.iter().enumerate().skip(input_index).take(PREFLIGHT_IDENTITY_CHUNK).filter_map(|(index, url)| {
+                let source = canonical_media_source(url)?;
+                chunk_seen.insert(format!("{}\n{}", source.service, source.media_id)).then(|| (index, source, url.clone()))
+            }).collect::<Vec<_>>();
+            if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
+            (snapshots, evidence) = preflight_identity_chunk_with_evidence_controlled(paths, &sources, &mut should_stop, |_|Ok(()))?;
+            if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
+        }
         let Some(source) = canonical_media_source(url) else {
-            out.push(DownloadPreflightRow {
+            out.push((DownloadPreflightRow {
                 input_index,
                 url: url.clone(),
                 status: "invalid".to_string(),
@@ -1220,12 +1522,12 @@ pub fn preflight_download_urls_with_causal(
                 observation_duration_ms: None,
                 observation_age_ms: None,
                 observation_refresh_in_ms: None,
-            });
+            }, None));
             continue;
         };
         let key = format!("{}\n{}", source.service, source.media_id);
         if !seen.insert(key) {
-            out.push(DownloadPreflightRow {
+            out.push((DownloadPreflightRow {
                 input_index,
                 url: url.clone(),
                 status: "duplicate_input".to_string(),
@@ -1243,35 +1545,15 @@ pub fn preflight_download_urls_with_causal(
                 observation_duration_ms: None,
                 observation_age_ms: None,
                 observation_refresh_in_ms: None,
-            });
+            }, None));
             continue;
         }
-        let (active_job_id, row) = {
-            let conn = db::write_context(paths)?;
-            ensure_source_identity_conn(&conn, &source, url)?;
-            let active_job_id = clear_stale_source_claim_conn(&conn, &source)?;
-            let row = conn.query_row(
-                r#"
- SELECT i.library_item_id, li.title, li.media_path, i.last_failed_url, i.last_error, li.file_status
- FROM media_source_identity i
- LEFT JOIN library_item li ON li.id=i.library_item_id
- WHERE i.service=?1 AND i.media_id=?2
- "#,
-                params![source.service, source.media_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                    ))
-                },
-            )?;
-            (active_job_id, row)
-        };
-        let status = if row
+        if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
+        let (active_job_id, row) = snapshots.remove(&input_index).expect("prepared canonical preflight identity");
+        if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
+        let status = if row.6 {
+            "playlist_excluded"
+        } else if row
             .5
             .as_deref()
             .is_some_and(|value| matches!(value, "operator_deleted" | "delete_pending"))
@@ -1283,7 +1565,7 @@ pub fn preflight_download_urls_with_causal(
             // Download preflight controls whether an existing canonical item is suppressed or
             // offered for repair. It is an execution-correctness boundary rather than a rendering
             // poll, so an absent/invalid observation receives one bounded exact probe.
-            match observe_media_path_for_preflight(paths, path, causal) {
+            match probe(path) {
                 MediaPathObservation::Present => "present",
                 MediaPathObservation::Missing => "missing",
                 MediaPathObservation::Unreachable => "storage_unreachable",
@@ -1292,6 +1574,7 @@ pub fn preflight_download_urls_with_causal(
         } else {
             "ready"
         };
+        if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
         let observation = row.2.as_deref().and_then(|path| {
             db::open_readonly(paths).ok().and_then(|conn| {
                 conn.query_row(
@@ -1313,7 +1596,7 @@ pub fn preflight_download_urls_with_causal(
             })
         });
         let observed_now = now_ms();
-        out.push(DownloadPreflightRow {
+        out.push((DownloadPreflightRow {
             input_index,
             url: url.clone(),
             status: status.to_string(),
@@ -1335,8 +1618,9 @@ pub fn preflight_download_urls_with_causal(
                 .as_ref()
                 .map(|v| v.4.saturating_sub(observed_now).max(0)),
             last_error: row.4,
-        });
+        }, evidence.remove(&input_index)));
     }
+    if should_stop() { return Err(EngineError::JobInterruptedByShutdown); }
     Ok(out)
 }
 
@@ -1349,65 +1633,136 @@ pub fn claim_download_source(
     origin_kind: &str,
     source_subscription_id: Option<&str>,
 ) -> Result<DownloadSourceClaim> {
+    claim_download_source_controlled(paths, source_url, job_id, allow_missing, allow_operator_deleted, origin_kind, source_subscription_id, |_| Ok(()), |path| observe_media_path_fresh(paths, path))
+}
+
+fn claim_download_source_controlled(
+    paths: &AppPaths,
+    source_url: &str,
+    job_id: &str,
+    allow_missing: bool,
+    allow_operator_deleted: bool,
+    origin_kind: &str,
+    source_subscription_id: Option<&str>,
+    before_writer: impl FnMut(usize) -> Result<()>,
+    probe: impl FnMut(&str) -> MediaPathObservation,
+) -> Result<DownloadSourceClaim> {
+    claim_download_source_evidence_controlled(paths, source_url, job_id, allow_missing, allow_operator_deleted, origin_kind, source_subscription_id, None, before_writer, probe)
+}
+
+pub(crate) fn claim_download_source_with_evidence(
+    paths: &AppPaths,
+    source_url: &str,
+    job_id: &str,
+    allow_missing: bool,
+    allow_operator_deleted: bool,
+    origin_kind: &str,
+    source_subscription_id: Option<&str>,
+    evidence: Option<&DownloadClaimMissEvidence>,
+) -> Result<DownloadSourceClaim> {
+    claim_download_source_evidence_controlled(paths, source_url, job_id, allow_missing, allow_operator_deleted, origin_kind, source_subscription_id, evidence, |_|Ok(()), |path|observe_media_path_fresh(paths,path))
+}
+
+fn claim_download_source_evidence_controlled(
+    paths: &AppPaths,
+    source_url: &str,
+    job_id: &str,
+    allow_missing: bool,
+    allow_operator_deleted: bool,
+    origin_kind: &str,
+    source_subscription_id: Option<&str>,
+    evidence: Option<&DownloadClaimMissEvidence>,
+    mut before_writer: impl FnMut(usize) -> Result<()>,
+    mut probe: impl FnMut(&str) -> MediaPathObservation,
+) -> Result<DownloadSourceClaim> {
     let source = canonical_media_source(source_url).ok_or_else(|| {
         EngineError::InstallFailed("download URL has no canonical media identity".to_string())
     })?;
-    let item: Option<(String, String, String)> = {
-        let conn = db::write_context(paths)?;
-        ensure_source_identity_conn(&conn, &source, source_url)?;
-        // Preserve every ingress association, even when this request correctly resolves to an
-        // already-present or already-active canonical item and therefore creates no new job.
-        conn.execute(
-            "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![Uuid::new_v4().to_string(), source.service, source.media_id, origin_kind, source_subscription_id, job_id, now_ms()],
-        )?;
-        upsert_source_membership_conn(
-            &conn,
-            &source,
-            source_subscription_id,
-            "voxvulgi_discovery",
-        )?;
-        let item = conn
-            .query_row(
-                r#"
- SELECT li.id, li.media_path, li.file_status
- FROM media_source_identity i
- JOIN library_item li ON li.id=i.library_item_id
- WHERE i.service=?1 AND i.media_id=?2
- "#,
-                params![source.service, source.media_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let operator_deleted_item_id = item.as_ref().and_then(|(item_id, _, file_status)| {
-            matches!(file_status.as_str(), "operator_deleted" | "delete_pending")
-                .then(|| item_id.clone())
-        });
-        if let Some(item_id) = operator_deleted_item_id.as_ref() {
-            if !allow_operator_deleted {
-                return Ok(DownloadSourceClaim::OperatorDeleted(item_id.clone()));
+    // The legacy raw50 oracle runs under a readonly snapshot, never writer admission.
+    // All initial identity/association/authorization writes now commit together or roll back.
+    let sources = vec![(0, source.clone(), source_url.to_string())];
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    let mut usable_evidence = evidence.filter(|value|value.database==database && value.source==source && value.source_url==source_url.trim());
+    let item: Option<(String, String, String)> = 'snapshot: {
+        for attempt in 0..4 {
+            let prepared = if let Some(value)=usable_evidence {
+                PreparedPreflightChunk{version:value.version,initial_links:vec![None],candidates:Ok(vec![Some(None)])}
+            } else {read_preflight_chunk(paths, &sources, None)?};
+            before_writer(attempt)?;
+            let mut conn = db::write_context(paths)?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if usable_evidence.is_some_and(|value|tx.path()!=Some(value.sqlite_path.as_str())) {usable_evidence=None;continue;}
+            if db::library_source_candidate_version(&tx)? != prepared.version { usable_evidence=None;continue; }
+            let current_link = tx.query_row(
+                "SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",
+                params![source.service, source.media_id], |row| row.get::<_, Option<String>>(0),
+            ).optional()?.flatten();
+            if prepared.candidates.is_err() && vec![current_link.clone()] != prepared.initial_links { continue; }
+            let candidates = prepared.candidates?;
+            if candidates[0].is_none() && current_link.is_none() { continue; }
+            ensure_source_identity_row_conn(&tx, &source, source_url)?;
+            if let Some(Some(id)) = &candidates[0] {
+                tx.execute(
+                    "UPDATE media_source_identity SET library_item_id=?1,repair_state='ready',updated_at_ms=?2 WHERE service=?3 AND media_id=?4 AND library_item_id IS NULL",
+                    params![id, now_ms(), source.service, source.media_id],
+                )?;
             }
-        }
-        if let Some(active) = clear_stale_source_claim_conn(&conn, &source)? {
-            // Keep an existing exact redownload authorization intact. Replacing it here would
-            // authorize a job ID that was never enqueued while invalidating the active job.
-            return Ok(DownloadSourceClaim::Active(active));
-        }
-        if let Some(item_id) = operator_deleted_item_id {
-            conn.execute(
-                "UPDATE library_item SET file_redownload_authorized_job_id=?1, \
-                 file_status_changed_at_ms=?2, file_status_change_source='operator_manual_redownload' \
-                 WHERE id=?3 AND file_status IN ('operator_deleted','delete_pending')",
-                params![job_id, now_ms(), item_id],
+            // Preserve every ingress association, even when this request correctly resolves to an
+            // already-present or already-active canonical item and therefore creates no new job.
+            record_download_source_association_conn(&tx, &source, job_id, origin_kind, source_subscription_id)?;
+            upsert_source_membership_conn(
+                &tx,
+                &source,
+                source_subscription_id,
+                "voxvulgi_discovery",
             )?;
+            let item = tx
+                .query_row(
+                    r#"
+     SELECT li.id, li.media_path, li.file_status
+     FROM media_source_identity i
+     JOIN library_item li ON li.id=i.library_item_id
+     WHERE i.service=?1 AND i.media_id=?2
+     "#,
+                    params![source.service, source.media_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let operator_deleted_item_id = item.as_ref().and_then(|(item_id, _, file_status)| {
+                matches!(file_status.as_str(), "operator_deleted" | "delete_pending")
+                    .then(|| item_id.clone())
+            });
+            if let Some(item_id) = operator_deleted_item_id.as_ref() {
+                if !allow_operator_deleted {
+                    let outcome = DownloadSourceClaim::OperatorDeleted(item_id.clone());
+                    tx.commit()?;
+                    return Ok(outcome);
+                }
+            }
+            if let Some(active) = clear_stale_source_claim_conn(&tx, &source)? {
+                // Keep an existing exact redownload authorization intact. Replacing it here would
+                // authorize a job ID that was never enqueued while invalidating the active job.
+                tx.commit()?;
+                return Ok(DownloadSourceClaim::Active(active));
+            }
+            if let Some(item_id) = operator_deleted_item_id {
+                tx.execute(
+                    "UPDATE library_item SET file_redownload_authorized_job_id=?1, \
+                     file_status_changed_at_ms=?2, file_status_change_source='operator_manual_redownload' \
+                     WHERE id=?3 AND file_status IN ('operator_deleted','delete_pending')",
+                    params![job_id, now_ms(), item_id],
+                )?;
+            }
+            tx.commit()?;
+            break 'snapshot item;
         }
-        item
+        return Err(EngineError::InstallFailed("library_source_candidates_changed: four claim read snapshots invalidated; no writer scan performed".into()));
     };
 
     if let Some((item_id, media_path, file_status)) = item.as_ref() {
@@ -1417,7 +1772,7 @@ pub fn claim_download_source(
             // An explicit manual redownload treats the tombstoned path as intentionally absent.
             // A file that reappeared out of band remains protected by the normal present check.
         }
-        match observe_media_path_fresh(paths, &media_path) {
+        match probe(&media_path) {
             MediaPathObservation::Present => {
                 return Ok(DownloadSourceClaim::Present(item_id.clone()))
             }
@@ -1460,16 +1815,7 @@ WHERE i.service=?1 AND i.media_id=?2
     if let Some(active) = clear_stale_source_claim_conn(&conn, &source)? {
         return Ok(DownloadSourceClaim::Active(active));
     }
-    let changed = conn.execute(
-        "UPDATE media_source_identity SET active_job_id=?1, repair_state=?2, updated_at_ms=?3 WHERE service=?4 AND media_id=?5 AND active_job_id IS NULL",
-        params![
-            job_id,
-            if allow_missing { "redownloading" } else { "downloading" },
-            now_ms(),
-            source.service,
-            source.media_id
-        ],
-    )?;
+    let changed = assign_source_claim_conn(&conn, &source, job_id, allow_missing)?;
     if changed == 0 {
         let active: Option<String> = conn.query_row(
             "SELECT active_job_id FROM media_source_identity WHERE service=?1 AND media_id=?2",
@@ -1481,24 +1827,67 @@ WHERE i.service=?1 AND i.media_id=?2
     Ok(DownloadSourceClaim::Claimed)
 }
 
-pub fn record_source_association(
-    paths: &AppPaths,
-    source_url: &str,
+fn record_download_source_association_conn(
+    conn: &rusqlite::Connection,
+    source: &CanonicalMediaSource,
+    job_id: &str,
     origin_kind: &str,
     source_subscription_id: Option<&str>,
-    source_job_id: Option<&str>,
 ) -> Result<()> {
-    let source = canonical_media_source(source_url).ok_or_else(|| {
-        EngineError::InstallFailed("source URL has no canonical media identity".to_string())
-    })?;
-    let conn = db::write_context(paths)?;
-    ensure_source_identity_conn(&conn, &source, source_url)?;
     conn.execute(
         "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![Uuid::new_v4().to_string(), source.service, source.media_id, origin_kind, source_subscription_id, source_job_id, now_ms()],
+        params![Uuid::new_v4().to_string(), source.service, source.media_id, origin_kind, source_subscription_id, job_id, now_ms()],
     )?;
-    upsert_source_membership_conn(&conn, &source, source_subscription_id, "voxvulgi_discovery")?;
     Ok(())
+}
+
+fn assign_source_claim_conn(
+    conn: &rusqlite::Connection,
+    source: &CanonicalMediaSource,
+    job_id: &str,
+    allow_missing: bool,
+) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE media_source_identity SET active_job_id=?1, repair_state=?2, updated_at_ms=?3 WHERE service=?4 AND media_id=?5 AND active_job_id IS NULL",
+        params![
+            job_id,
+            if allow_missing { "redownloading" } else { "downloading" },
+            now_ms(),
+            source.service,
+            source.media_id
+        ],
+    )?)
+}
+
+pub fn record_source_association(
+    paths: &AppPaths, source_url: &str, origin_kind: &str,
+    source_subscription_id: Option<&str>, source_job_id: Option<&str>,
+) -> Result<()> {
+    record_source_association_controlled(paths, source_url, origin_kind, source_subscription_id, source_job_id, |_| Ok(()))
+}
+
+fn record_source_association_controlled(
+    paths: &AppPaths, source_url: &str, origin_kind: &str,
+    source_subscription_id: Option<&str>, source_job_id: Option<&str>,
+    mut before_writer: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    let source = canonical_media_source(source_url).ok_or_else(|| EngineError::InstallFailed("source URL has no canonical media identity".to_string()))?;
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    for attempt in 0..4 {
+        let prepared = prepare_source_identity(paths, source_url)?;
+        before_writer(attempt)?;
+        let mut conn = db::write_context(paths)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !apply_prepared_source_identity_conn(&tx, &database, source_url, prepared)? { continue; }
+        tx.execute(
+            "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![Uuid::new_v4().to_string(), source.service, source.media_id, origin_kind, source_subscription_id, source_job_id, now_ms()],
+        )?;
+        upsert_source_membership_conn(&tx, &source, source_subscription_id, "voxvulgi_discovery")?;
+        tx.commit()?;
+        return Ok(());
+    }
+    Err(EngineError::InstallFailed("library_source_candidates_changed: four association read snapshots invalidated; no writer scan performed".into()))
 }
 
 pub fn release_download_source_claim(
@@ -1539,6 +1928,25 @@ pub fn relocate_canonical_media(
     item_id: &str,
     new_path: &Path,
 ) -> Result<LibraryItem> {
+    relocate_canonical_media_inner(paths, item_id, new_path, None)
+}
+
+/// Exact prior-path guard for attributed agent recovery; filesystem work precedes writer admission.
+pub fn relocate_canonical_media_checked(
+    paths: &AppPaths,
+    item_id: &str,
+    expected_path: &str,
+    new_path: &Path,
+) -> Result<LibraryItem> {
+    relocate_canonical_media_inner(paths, item_id, new_path, Some(expected_path))
+}
+
+fn relocate_canonical_media_inner(
+    paths: &AppPaths,
+    item_id: &str,
+    new_path: &Path,
+    expected_path: Option<&str>,
+) -> Result<LibraryItem> {
     let canonical = new_path.canonicalize()?;
     if !canonical.is_file() {
         return Err(EngineError::InstallFailed(
@@ -1555,9 +1963,12 @@ pub fn relocate_canonical_media(
             |row| row.get::<_, String>(0),
         )
         .optional()?;
+    if expected_path.is_some_and(|expected| previous_path.as_deref() != Some(expected)) {
+        return Err(EngineError::InstallFailed("library path changed; relocation refused".to_string()));
+    }
     let changed = tx.execute(
-        "UPDATE library_item SET media_path=?1 WHERE id=?2",
-        params![canonical_text, item_id.trim()],
+        "UPDATE library_item SET media_path=?1 WHERE id=?2 AND (?3 IS NULL OR media_path=?3)",
+        params![canonical_text, item_id.trim(), expected_path],
     )?;
     if changed == 0 {
         return Err(EngineError::InstallFailed(
@@ -1581,25 +1992,35 @@ pub fn relocate_canonical_media(
 }
 
 pub fn replace_canonical_source_url(
-    paths: &AppPaths,
-    service: &str,
-    media_id: &str,
-    new_url: &str,
+    paths: &AppPaths, service: &str, media_id: &str, new_url: &str,
+) -> Result<()> {
+    replace_canonical_source_url_controlled(paths, service, media_id, new_url, |_| Ok(()))
+}
+
+fn replace_canonical_source_url_controlled(
+    paths: &AppPaths, service: &str, media_id: &str, new_url: &str,
+    mut before_writer: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
     let replacement = canonical_media_source(new_url)
         .ok_or_else(|| EngineError::InstallFailed("replacement URL is invalid".to_string()))?;
     if replacement.service != service || replacement.media_id != media_id {
-        return Err(EngineError::InstallFailed(
-            "replacement URL points to a different source video".to_string(),
-        ));
+        return Err(EngineError::InstallFailed("replacement URL points to a different source video".to_string()));
     }
-    let conn = db::write_context(paths)?;
-    ensure_source_identity_conn(&conn, &replacement, new_url)?;
-    conn.execute(
-        "UPDATE media_source_identity SET canonical_url=?1, last_failed_url=NULL, last_error=NULL, repair_state=CASE WHEN library_item_id IS NULL THEN 'ready' ELSE 'missing' END, updated_at_ms=?2 WHERE service=?3 AND media_id=?4",
-        params![new_url.trim(), now_ms(), service, media_id],
-    )?;
-    Ok(())
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    for attempt in 0..4 {
+        let prepared = prepare_source_identity(paths, new_url)?;
+        before_writer(attempt)?;
+        let mut conn = db::write_context(paths)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !apply_prepared_source_identity_conn(&tx, &database, new_url, prepared)? { continue; }
+        tx.execute(
+            "UPDATE media_source_identity SET canonical_url=?1, last_failed_url=NULL, last_error=NULL, repair_state=CASE WHEN library_item_id IS NULL THEN 'ready' ELSE 'missing' END, updated_at_ms=?2 WHERE service=?3 AND media_id=?4",
+            params![new_url.trim(), now_ms(), service, media_id],
+        )?;
+        tx.commit()?;
+        return Ok(());
+    }
+    Err(EngineError::InstallFailed("library_source_candidates_changed: four replacement read snapshots invalidated; no writer scan performed".into()))
 }
 
 pub fn remove_canonical_library_record(paths: &AppPaths, item_id: &str) -> Result<bool> {
@@ -1627,6 +2048,51 @@ pub struct LibraryFileDeleteResult {
     pub message: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct LibraryRemovalEvent {
+    id: i64,
+    item_id: String,
+    title: String,
+    removed_at_ms: Option<i64>,
+    delete_method: Option<String>,
+    restored_at_ms: Option<i64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct LibraryRemovalPage {
+    items: Vec<LibraryRemovalEvent>,
+    total: i64,
+}
+
+pub fn subscription_removal_history(
+    paths: &AppPaths,
+    subscription_id: &str,
+    query: &str,
+    offset: u32,
+    limit: u32,
+) -> Result<LibraryRemovalPage> {
+    let conn = db::open_readonly(paths)?;
+    let tx = conn.unchecked_transaction()?;
+    let query = query.trim().to_lowercase();
+    const FILTER: &str = " FROM library_removal_history_source s
+        JOIN library_removal_history h ON h.id = s.removal_id
+        WHERE s.subscription_id = ?1 AND (instr(lower(h.title), ?2) > 0
+            OR instr(lower(h.media_path), ?2) > 0 OR instr(lower(h.item_id), ?2) > 0)";
+    let total = tx.query_row(&format!("SELECT COUNT(*){FILTER}"), params![subscription_id, query], |row| row.get(0))?;
+    let items = tx.prepare(&format!("SELECT h.id, h.item_id, h.title, h.removed_at_ms,
+        h.delete_method, h.restored_at_ms{FILTER} ORDER BY s.removal_id DESC LIMIT ?3 OFFSET ?4"))?
+        .query_map(params![subscription_id, query, limit.clamp(1, 500), offset], |row| Ok(LibraryRemovalEvent {
+            id: row.get(0)?,
+            item_id: row.get(1)?,
+            title: row.get(2)?,
+            removed_at_ms: row.get(3)?,
+            delete_method: row.get(4)?,
+            restored_at_ms: row.get(5)?,
+        }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    tx.commit()?;
+    Ok(LibraryRemovalPage { items, total })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryFileDeleteReceipt {
     pub mode: String,
@@ -1646,6 +2112,47 @@ pub struct OperatorDeletedRedownloadTarget {
 }
 
 const MAX_LIBRARY_FILE_ACTION_ITEMS: usize = 500;
+
+pub fn operator_deleted_item_for_source(
+    paths: &AppPaths,
+    source_url: &str,
+    authorized_job_id: Option<&str>,
+) -> Result<Option<String>> {
+    let conn = db::open_readonly(paths)?;
+    operator_deleted_item_for_source_conn(&conn, source_url, authorized_job_id)
+}
+
+pub(crate) fn operator_deleted_item_for_source_conn(
+    conn: &rusqlite::Connection,
+    source_url: &str,
+    authorized_job_id: Option<&str>,
+) -> Result<Option<String>> {
+    let authorized_job_id = authorized_job_id.filter(|value| !value.trim().is_empty());
+    let source = canonical_media_source(source_url);
+    let service = source.as_ref().map(|source| source.service.as_str()).unwrap_or("");
+    let media_id = source.as_ref().map(|source| source.media_id.as_str()).unwrap_or("");
+    let canonical_url = source.as_ref().map(|source| source.canonical_url.as_str()).unwrap_or(source_url.trim());
+    Ok(conn.query_row(
+        r#"
+WITH candidates AS (
+  SELECT library_item_id AS id FROM media_source_identity
+  WHERE service=?1 AND media_id=?2
+  UNION
+  SELECT id FROM library_item WHERE source_uri=?3 OR source_uri=?4
+  UNION
+  SELECT i.library_item_id FROM media_source_alias a
+  JOIN media_source_identity i ON i.service=a.service AND i.media_id=a.media_id
+  WHERE a.source_url=?3
+)
+SELECT li.id FROM candidates c JOIN library_item li ON li.id=c.id
+WHERE li.file_status IN ('operator_deleted','delete_pending')
+  AND (?5 IS NULL OR COALESCE(li.file_redownload_authorized_job_id,'')<>?5)
+ORDER BY li.id LIMIT 1
+"#,
+        params![service, media_id, source_url.trim(), canonical_url, authorized_job_id],
+        |row| row.get(0),
+    ).optional()?)
+}
 
 /// WP-0284 explicit file deletion. Metadata, identity, membership, and history rows are retained.
 /// `delete_pending` is written before the filesystem handoff so an interrupted operation cannot
@@ -1737,11 +2244,7 @@ fn delete_library_item_file(
     let row: Option<(String, String, String)> = match conn
         .query_row(
             "SELECT li.title, li.media_path, li.file_status \
-             FROM library_item li \
-             WHERE li.id=?1 AND EXISTS ( \
-               SELECT 1 FROM media_source_identity i \
-               WHERE i.library_item_id=li.id AND i.service='youtube' \
-             )",
+             FROM library_item li WHERE li.id=?1",
             [item_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -1773,7 +2276,7 @@ fn delete_library_item_file(
             title: Some(title),
             media_path: Some(media_path),
             outcome: "already_deleted".to_string(),
-            message: "video is already marked deleted".to_string(),
+            message: "media file is already marked deleted".to_string(),
         };
     }
 
@@ -1795,31 +2298,33 @@ fn delete_library_item_file(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let running_count: i64 = tx.query_row(
             r#"
-SELECT COUNT(*)
-FROM media_source_identity i
-JOIN job j ON j.id=i.active_job_id
-WHERE i.library_item_id=?1 AND j.status='running'
+SELECT COUNT(*) FROM job j
+WHERE j.status='running' AND (
+  j.item_id=?1
+  OR j.id IN (SELECT active_job_id FROM media_source_identity WHERE library_item_id=?1)
+  OR j.id IN (SELECT job_id FROM provider_subscription_item WHERE library_item_id=?1)
+)
 "#,
             [item_id],
             |row| row.get(0),
         )?;
         if running_count > 0 {
             return Err(EngineError::InstallFailed(
-                "video is currently downloading; cancel it before deleting the file".to_string(),
+                "media file is currently in use by a running job; cancel it before deleting the file".to_string(),
             ));
         }
         tx.execute(
             r#"
 UPDATE job
 SET status='canceled',
-    error='[operator-delete-wp0284] selected canonical video was deleted by the operator',
+    error='[operator-delete-wp0284] selected canonical media was deleted by the operator',
     finished_at_ms=?1
 WHERE status='queued'
-  AND id IN (
+  AND (item_id=?2 OR id IN (
     SELECT active_job_id
     FROM media_source_identity
     WHERE library_item_id=?2 AND active_job_id IS NOT NULL
-  )
+  ) OR id IN (SELECT job_id FROM provider_subscription_item WHERE library_item_id=?2))
 "#,
             params![now_ms(), item_id],
         )?;
@@ -2078,6 +2583,7 @@ pub struct DownloadLineageInput {
 #[derive(Debug, Clone)]
 pub struct DownloadedFileLineageInput {
     pub source_job_id: String,
+    pub source_job_attempt_no: Option<u32>,
     pub source_batch_id: Option<String>,
     pub source_subscription_id: Option<String>,
     pub classification: DownloadLineageClassification,
@@ -2120,7 +2626,7 @@ pub struct LibraryItemTransferSummary {
     pub items_moved: usize,
 }
 
-fn library_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
+pub(crate) fn library_item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
     Ok(LibraryItem {
         id: row.get(0)?,
         created_at_ms: row.get(1)?,
@@ -2164,12 +2670,6 @@ fn library_item_from_lifecycle_lineage_row(
     Ok(item)
 }
 
-fn library_item_from_library_page_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
-    let mut item = library_item_from_lifecycle_lineage_row(row)?;
-    item.canonical_service = row.get(21)?;
-    Ok(item)
-}
-
 fn library_item_from_lifecycle_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryItem> {
     let mut item = library_item_from_row(row)?;
     item.file_status = row.get(13)?;
@@ -2189,11 +2689,16 @@ fn library_item_from_lineage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Li
 }
 
 fn hydrate_library_display_titles(paths: &AppPaths, items: &mut [LibraryItem]) -> Result<()> {
+    let conn = db::open_readonly(paths)?;
+    hydrate_library_display_titles_conn(&conn, items)
+}
+
+fn hydrate_library_display_titles_conn(conn: &rusqlite::Connection, items: &mut [LibraryItem]) -> Result<()> {
     let requested = items
         .iter()
         .map(|item| (item.id.clone(), item.title.clone()))
         .collect::<Vec<_>>();
-    let resolved = provider_metadata::resolve_library_display_titles(paths, &requested)?;
+    let resolved = provider_metadata::resolve_library_display_titles_conn(conn, &requested)?;
     for item in items {
         if let Some(title) = resolved.get(&item.id) {
             item.title = title.value.clone();
@@ -2213,44 +2718,6 @@ fn hydrate_library_display_titles(paths: &AppPaths, items: &mut [LibraryItem]) -
     Ok(())
 }
 
-fn path_key(value: &str) -> String {
-    let mut normalized = value
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase();
-    if let Some(stripped) = normalized.strip_prefix("//?/") {
-        normalized = stripped.to_string();
-    }
-    normalized
-}
-
-fn path_is_under_root(path: &str, root: &str) -> bool {
-    let path = path_key(path);
-    let root = path_key(root);
-    path == root || path.starts_with(&format!("{root}/"))
-}
-
-fn replace_root_prefix(path: &str, source_root: &str, target_root: &str) -> String {
-    let normalized_path = path.replace('\\', "/");
-    let normalized_source = source_root
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_string();
-    let normalized_target = target_root
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_string();
-    let path_key = normalized_path.to_lowercase();
-    let source_key = normalized_source.to_lowercase();
-    if path_key == source_key {
-        return normalized_target;
-    }
-    if let Some(relative) = normalized_path.get(normalized_source.len()..) {
-        return format!("{}{}", normalized_target, relative);
-    }
-    normalized_path
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThumbnailCacheStatus {
     pub cache_dir: String,
@@ -2266,13 +2733,13 @@ pub struct ThumbnailCacheClearSummary {
     pub removed_bytes: u64,
 }
 
-fn thumbnail_cache_path(paths: &AppPaths, item_id: &str) -> PathBuf {
+pub(crate) fn thumbnail_cache_path(paths: &AppPaths, item_id: &str) -> PathBuf {
     paths
         .thumbnail_cache_dir()
         .join(thumbnail_cache_file_name(item_id))
 }
 
-fn thumbnail_timestamp_seconds(duration_ms: Option<i64>) -> f64 {
+pub(crate) fn thumbnail_timestamp_seconds(duration_ms: Option<i64>) -> f64 {
     match duration_ms {
         Some(ms) if ms > 0 => {
             let dur_s = (ms as f64) / 1000.0;
@@ -2331,7 +2798,7 @@ pub fn ensure_thumbnail_path(paths: &AppPaths, item_id: &str) -> Result<Option<P
     ) {
         Ok(()) => {
             set_item_thumbnail_path(paths, item_id, Some(&thumbnail_path))?;
-            prune_thumbnail_cache(paths, THUMB_CACHE_MAX_BYTES, THUMB_CACHE_MAX_AGE_DAYS);
+            request_thumbnail_cache_maintenance(paths);
             Ok(Some(thumbnail_path))
         }
         Err(crate::EngineError::ExternalToolMissing { .. })
@@ -2441,6 +2908,8 @@ pub fn list_items_by_file_status(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
+    drop(stmt);
+    drop(conn);
     hydrate_library_display_titles(paths, &mut items)?;
 
     Ok(items)
@@ -2458,242 +2927,15 @@ pub fn query_items_page(
     sort_by: Option<&str>,
     direction: Option<&str>,
 ) -> Result<LibraryPage> {
-    let normalized_status = match file_status.unwrap_or("available").trim() {
-        "available" => "available",
-        "operator_deleted" | "deleted" => "operator_deleted",
-        "all" => "all",
-        other => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported library file status filter: {other}"
-            )))
-        }
-    };
-    let normalized_media_type = match media_type.unwrap_or("all").trim() {
-        "all" => "all",
-        "video" => "video",
-        "image" => "image",
-        "audio" => "audio",
-        "other" => "other",
-        other => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported library media type filter: {other}"
-            )))
-        }
-    };
-    let normalized_source = match source.unwrap_or("all").trim() {
-        "all" => "all",
-        "youtube" => "youtube",
-        "instagram" => "instagram",
-        "tiktok" => "tiktok",
-        "local" => "local",
-        other => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported library source filter: {other}"
-            )))
-        }
-    };
-    let normalized_sort = match sort_by.unwrap_or("date").trim() {
-        "date" => "date",
-        "title" => "title",
-        other => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported library sort: {other}"
-            )))
-        }
-    };
-    let normalized_direction = match direction.unwrap_or("desc").trim() {
-        "asc" => "ASC",
-        "desc" => "DESC",
-        other => {
-            return Err(EngineError::InstallFailed(format!(
-                "unsupported library sort direction: {other}"
-            )))
-        }
-    };
-    let normalized_query = query.unwrap_or_default().trim().to_lowercase();
-    let bounded_limit = limit.clamp(1, 1_000);
-
-    // The canonical CTE resolves one service per item without joining membership rows, so a video
-    // with many source memberships is still returned exactly once. Structured direct-source
-    // fallback is intentionally limited to non-local imports; local/4KVDP items become YouTube only
-    // after exact identity enrichment.
-    let canonical_cte = r#"
-WITH identity_service AS (
-  SELECT
-    library_item_id,
-    CASE
-      WHEN SUM(CASE WHEN service='youtube' THEN 1 ELSE 0 END) > 0 THEN 'youtube'
-      WHEN SUM(CASE WHEN service='instagram' THEN 1 ELSE 0 END) > 0 THEN 'instagram'
-      WHEN SUM(CASE WHEN service='tiktok' THEN 1 ELSE 0 END) > 0 THEN 'tiktok'
-      ELSE MIN(service)
-    END AS service
-  FROM media_source_identity
-  WHERE library_item_id IS NOT NULL
-  GROUP BY library_item_id
-),
-canonical AS (
-  SELECT
-    li.id,
-    li.created_at_ms,
-    li.source_type,
-    li.source_uri,
-    li.title,
-    li.media_path,
-    li.duration_ms,
-    li.width,
-    li.height,
-    li.container,
-    li.video_codec,
-    li.audio_codec,
-    li.thumbnail_path,
-    lineage.service AS lineage_service,
-    lineage.origin_kind AS lineage_origin_kind,
-    lineage.work_track AS lineage_work_track,
-    li.file_status,
-    li.file_status_changed_at_ms,
-    li.file_status_change_source,
-    li.file_delete_method,
-    li.file_redownload_authorized_job_id,
-    COALESCE(
-      lineage.service,
-      identity_service.service,
-      CASE
-        WHEN lower(li.source_type) NOT IN ('local_file', 'import', '4kvdp_import')
-          AND (
-            instr(lower(li.source_uri), 'youtube.com') > 0
-            OR instr(lower(li.source_uri), 'youtu.be') > 0
-            OR instr(lower(li.source_type), 'youtube') > 0
-          )
-          THEN 'youtube'
-        WHEN lower(li.source_type) NOT IN ('local_file', 'import', '4kvdp_import')
-          AND (
-            instr(lower(li.source_uri), 'instagram.com') > 0
-            OR instr(lower(li.source_type), 'instagram') > 0
-          )
-          THEN 'instagram'
-        WHEN lower(li.source_type) NOT IN ('local_file', 'import', '4kvdp_import')
-          AND (
-            instr(lower(li.source_uri), 'tiktok.com') > 0
-            OR instr(lower(li.source_type), 'tiktok') > 0
-          )
-          THEN 'tiktok'
-        ELSE NULL
-      END
-    ) AS canonical_service,
-    CASE
-      WHEN lower(li.media_path) GLOB '*.jpg'
-        OR lower(li.media_path) GLOB '*.jpeg'
-        OR lower(li.media_path) GLOB '*.png'
-        OR lower(li.media_path) GLOB '*.webp'
-        OR lower(li.media_path) GLOB '*.gif'
-        OR lower(li.media_path) GLOB '*.bmp'
-        THEN 'image'
-      WHEN lower(li.media_path) GLOB '*.mp3'
-        OR lower(li.media_path) GLOB '*.wav'
-        OR lower(li.media_path) GLOB '*.flac'
-        OR lower(li.media_path) GLOB '*.aac'
-        OR lower(li.media_path) GLOB '*.m4a'
-        OR lower(li.media_path) GLOB '*.ogg'
-        THEN 'audio'
-      WHEN li.width IS NOT NULL
-        OR li.height IS NOT NULL
-        OR COALESCE(li.video_codec, '') <> ''
-        OR lower(li.media_path) GLOB '*.mp4'
-        OR lower(li.media_path) GLOB '*.mkv'
-        OR lower(li.media_path) GLOB '*.webm'
-        OR lower(li.media_path) GLOB '*.mov'
-        OR lower(li.media_path) GLOB '*.avi'
-        THEN 'video'
-      WHEN COALESCE(li.audio_codec, '') <> '' THEN 'audio'
-      ELSE 'other'
-    END AS media_kind
-  FROM library_item li
-  LEFT JOIN library_download_lineage lineage ON lineage.item_id=li.id
-  LEFT JOIN identity_service ON identity_service.library_item_id=li.id
-)
-"#;
-    let where_sql = r#"
-WHERE
-  (
-    (?1='all')
-    OR (?1='available' AND file_status='available')
-    OR (?1='operator_deleted' AND file_status IN ('operator_deleted', 'delete_pending'))
-  )
-  AND (
-    ?2=''
-    OR instr(lower(COALESCE(title, '')), ?2) > 0
-    OR instr(lower(COALESCE(media_path, '')), ?2) > 0
-    OR instr(lower(COALESCE(source_uri, '')), ?2) > 0
-    OR instr(lower(COALESCE(video_codec, '')), ?2) > 0
-    OR instr(lower(COALESCE(audio_codec, '')), ?2) > 0
-  )
-  AND (?3='all' OR media_kind=?3)
-  AND (
-    ?4='all'
-    OR (?4='local' AND canonical_service IS NULL)
-    OR canonical_service=?4
-  )
-  AND (?5=0 OR lineage_origin_kind='single')
-"#;
-    let order_expression = if normalized_sort == "title" {
-        format!("title COLLATE NOCASE {normalized_direction}, id {normalized_direction}")
-    } else {
-        format!("created_at_ms {normalized_direction}, id {normalized_direction}")
-    };
-    let count_sql = format!("{canonical_cte} SELECT COUNT(*) FROM canonical {where_sql}");
-    let page_sql = format!(
-        r#"
-{canonical_cte}
-SELECT
-  id, created_at_ms, source_type, source_uri, title, media_path,
-  duration_ms, width, height, container, video_codec, audio_codec, thumbnail_path,
-  lineage_service, lineage_origin_kind, lineage_work_track,
-  file_status, file_status_changed_at_ms, file_status_change_source,
-  file_delete_method, file_redownload_authorized_job_id, canonical_service
-FROM canonical
-{where_sql}
-ORDER BY
-  CASE WHEN ?1='all' AND file_status='available' THEN 0
-       WHEN ?1='all' THEN 1
-       ELSE 0
-  END ASC,
-  {order_expression}
-LIMIT ?6 OFFSET ?7
-"#
-    );
-
-    let conn = db::open_readonly(paths)?;
-    let tx = conn.unchecked_transaction()?;
-    let predicate_params = params![
-        normalized_status,
-        normalized_query,
-        normalized_media_type,
-        normalized_source,
-        if single_video_only { 1_i64 } else { 0_i64 },
-    ];
-    let filtered_total: i64 = tx.query_row(&count_sql, predicate_params, |row| row.get(0))?;
-    let mut stmt = tx.prepare(&page_sql)?;
-    let mut items = stmt
-        .query_map(
-            params![
-                normalized_status,
-                normalized_query,
-                normalized_media_type,
-                normalized_source,
-                if single_video_only { 1_i64 } else { 0_i64 },
-                bounded_limit as i64,
-                offset as i64,
-            ],
-            library_item_from_library_page_row,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-    tx.commit()?;
-    hydrate_library_display_titles(paths, &mut items)?;
-
-    Ok(LibraryPage {
-        filtered_total: usize::try_from(filtered_total).unwrap_or(usize::MAX),
-        items,
+    query_items_page_with_options(paths, limit, offset, &LibraryQueryOptions {
+        file_status: file_status.map(str::to_string),
+        query: query.map(str::to_string),
+        media_type: media_type.map(str::to_string),
+        source: source.map(str::to_string),
+        single_video_only,
+        sort_by: sort_by.map(str::to_string),
+        direction: direction.map(str::to_string),
+        ..Default::default()
     })
 }
 
@@ -2715,6 +2957,23 @@ pub fn list_subscription_items_by_file_status(
     let conn = db::open_readonly(paths)?;
     let mut stmt = conn.prepare(
         r#"
+WITH candidates AS MATERIALIZED (
+  SELECT DISTINCT identity.library_item_id AS item_id
+  FROM media_source_membership membership
+  JOIN media_source_identity identity
+    ON identity.service=membership.service AND identity.media_id=membership.media_id
+  WHERE membership.source_subscription_id=?1 AND identity.library_item_id IS NOT NULL
+), page AS MATERIALIZED (
+  SELECT li.id, li.created_at_ms
+  FROM candidates JOIN library_item li INDEXED BY idx_library_item_lifecycle_page
+    ON li.id=candidates.item_id
+  WHERE (
+    (?2='available' AND li.file_status='available')
+    OR (?2='operator_deleted' AND li.file_status IN ('operator_deleted','delete_pending'))
+  )
+  ORDER BY li.created_at_ms DESC
+  LIMIT ?3
+)
 SELECT
   li.id,
   li.created_at_ms,
@@ -2737,20 +2996,10 @@ SELECT
   li.file_status_change_source,
   li.file_delete_method,
   li.file_redownload_authorized_job_id
-FROM media_source_membership membership
-JOIN media_source_identity identity
-  ON identity.service=membership.service AND identity.media_id=membership.media_id
-JOIN library_item li ON li.id=identity.library_item_id
+FROM page
+JOIN library_item li ON li.id=page.id
 LEFT JOIN library_download_lineage lineage ON lineage.item_id=li.id
-WHERE membership.source_subscription_id=?1
-  AND (
-    (?2='available' AND li.file_status='available')
-    OR
-    (?2='operator_deleted' AND li.file_status IN ('operator_deleted','delete_pending'))
-  )
-GROUP BY li.id
 ORDER BY li.created_at_ms DESC
-LIMIT ?3
 "#,
     )?;
     let mut items = stmt
@@ -2759,6 +3008,8 @@ LIMIT ?3
             library_item_from_lifecycle_lineage_row,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    drop(conn);
     hydrate_library_display_titles(paths, &mut items)?;
     Ok(items)
 }
@@ -3359,92 +3610,33 @@ pub fn list_youtube_single_history(
     direction: Option<&str>,
 ) -> Result<YoutubeSingleHistoryPage> {
     let conn = db::open_readonly(paths)?;
-    let search_pattern = query
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| format!("%{}%", escape_like_pipe(&value.to_ascii_lowercase())));
-    let order_direction = match direction.map(str::trim) {
-        Some(value) if value.eq_ignore_ascii_case("asc") => "ASC",
-        _ => "DESC",
-    };
-    let canonical_total: i64 = conn.query_row(
-        r#"
-SELECT COUNT(*)
-FROM library_download_lineage
-WHERE service='youtube' AND origin_kind='single' AND work_track='youtube_single'
-"#,
-        [],
-        |row| row.get(0),
+    register_search_functions(&conn)?;
+    let tx = conn.unchecked_transaction()?;
+    let canonical_total: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM library_download_lineage WHERE service='youtube' AND origin_kind='single' AND work_track='youtube_single'",
+        [], |row| row.get(0),
     )?;
-    // The lineage predicate is first and is backed by
-    // idx_library_download_lineage_service_origin_item. Plain search is intentionally applied
-    // only to that canonical candidate set; it is not fuzzy and never reclassifies a row.
-    let filtered_total: i64 = conn.query_row(
-        r#"
-SELECT COUNT(*)
-FROM library_download_lineage
-JOIN library_item ON library_item.id = library_download_lineage.item_id
-WHERE library_download_lineage.service='youtube'
-  AND library_download_lineage.origin_kind='single'
-  AND library_download_lineage.work_track='youtube_single'
-  AND (
-    ?1 IS NULL
-    OR lower(library_item.title) LIKE ?1 ESCAPE '|'
-    OR lower(library_item.source_uri) LIKE ?1 ESCAPE '|'
-    OR lower(library_item.media_path) LIKE ?1 ESCAPE '|'
-  )
-"#,
-        params![search_pattern.as_deref()],
-        |row| row.get(0),
+    let page = canonical_query::query_items_page_in_read_snapshot(
+        &tx, limit.min(MAX_YOUTUBE_SINGLE_HISTORY_PAGE), offset,
+        &LibraryQueryOptions {
+            file_status: Some("available".into()),
+            query: query.map(str::to_string),
+            source: Some("youtube".into()),
+            single_video_only: true,
+            lineage_work_track: Some("youtube_single".into()),
+            lineage_created_at_sort: true,
+            direction: Some(if direction.is_some_and(|value| value.trim().eq_ignore_ascii_case("asc")) { "asc" } else { "desc" }.into()),
+            ..Default::default()
+        },
     )?;
-    let page_limit = limit.min(MAX_YOUTUBE_SINGLE_HISTORY_PAGE);
-    let page_sql = format!(
-        r#"
-SELECT
-  library_item.id,
-  library_item.created_at_ms,
-  library_item.source_type,
-  library_item.source_uri,
-  library_item.title,
-  library_item.media_path,
-  library_item.duration_ms,
-  library_item.width,
-  library_item.height,
-  library_item.container,
-  library_item.video_codec,
-  library_item.audio_codec,
-  library_item.thumbnail_path,
-  library_download_lineage.service,
-  library_download_lineage.origin_kind,
-  library_download_lineage.work_track
-FROM library_download_lineage
-JOIN library_item ON library_item.id = library_download_lineage.item_id
-WHERE library_download_lineage.service='youtube'
-  AND library_download_lineage.origin_kind='single'
-  AND library_download_lineage.work_track='youtube_single'
-  AND (
-    ?1 IS NULL
-    OR lower(library_item.title) LIKE ?1 ESCAPE '|'
-    OR lower(library_item.source_uri) LIKE ?1 ESCAPE '|'
-    OR lower(library_item.media_path) LIKE ?1 ESCAPE '|'
-  )
-ORDER BY library_download_lineage.item_created_at_ms {order_direction}, library_item.id {order_direction}
-LIMIT ?2 OFFSET ?3
-"#
-    );
-    let mut stmt = conn.prepare(&page_sql)?;
-    let items = stmt
-        .query_map(
-            params![search_pattern.as_deref(), page_limit as i64, offset as i64],
-            library_item_from_lineage_row,
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let backfill = download_lineage_backfill_state(&tx)?;
+    tx.commit()?;
     Ok(YoutubeSingleHistoryPage {
         canonical_total: canonical_total.max(0) as usize,
-        filtered_total: filtered_total.max(0) as usize,
+        filtered_total: page.filtered_total,
         unclassified_total: None,
-        items,
-        backfill: download_lineage_backfill_state(&conn)?,
+        items: page.items,
+        backfill,
     })
 }
 
@@ -3460,7 +3652,7 @@ pub struct FallbackResyncReport {
     pub manifest_path: Option<String>,
 }
 
-fn sha256_of_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_of_file(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -3983,6 +4175,61 @@ pub fn import_local_file(paths: &AppPaths, input_path: &Path) -> Result<LibraryI
 /// Import a completed direct download and publish every database-side identity/provenance row as
 /// one atomic handoff. A crash or SQLite error cannot leave a visible library item without the
 /// canonical lineage required by single-video history and scheduler-track consumers.
+pub struct PhysicalOutputGuard {
+    key: String,
+}
+
+fn physical_output_key(path: &Path) -> Result<String> {
+    let path = match path.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = path.parent().ok_or_else(|| EngineError::InstallFailed("output has no parent".into()))?.canonicalize()?;
+            parent.join(path.file_name().ok_or_else(|| EngineError::InstallFailed("output has no filename".into()))?)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let key = path.to_string_lossy().to_string();
+    Ok(if cfg!(windows) { key.to_lowercase() } else { key })
+}
+
+fn physical_output_owners() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static OWNERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    OWNERS.get_or_init(Default::default)
+}
+
+impl PhysicalOutputGuard {
+    pub(crate) fn acquire(path: &Path) -> Result<Self> {
+        let key = physical_output_key(path)?;
+        let mut owners = physical_output_owners().lock().map_err(|_| EngineError::InstallFailed("output publication lock poisoned".into()))?;
+        if !owners.insert(key.clone()) {
+            return Err(EngineError::InstallFailed("physical output is being published by another transfer; retry after it settles".into()));
+        }
+        Ok(Self { key })
+    }
+
+    fn verify(&self, path: &Path) -> Result<()> {
+        if self.key != physical_output_key(path)? {
+            return Err(EngineError::InstallFailed("output publication guard does not match path".into()));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for PhysicalOutputGuard {
+    fn drop(&mut self) {
+        if let Ok(mut owners) = physical_output_owners().lock() { owners.remove(&self.key); }
+    }
+}
+
+pub(crate) fn import_downloaded_file_with_lineage_guarded(
+    paths: &AppPaths, downloaded_path: &Path, source_url: &str, rights_note: &str,
+    provider: &str, attested_at_ms: i64, lineage: DownloadedFileLineageInput,
+    guard: &PhysicalOutputGuard,
+) -> Result<LibraryItem> {
+    guard.verify(downloaded_path)?;
+    import_downloaded_file_with_lineage_controlled(paths, downloaded_path, source_url, rights_note, provider, attested_at_ms, lineage, |_| Ok(()))
+}
+
 pub fn import_downloaded_file_with_lineage(
     paths: &AppPaths,
     downloaded_path: &Path,
@@ -3992,78 +4239,164 @@ pub fn import_downloaded_file_with_lineage(
     attested_at_ms: i64,
     lineage: DownloadedFileLineageInput,
 ) -> Result<LibraryItem> {
+    let guard = PhysicalOutputGuard::acquire(downloaded_path)?;
+    import_downloaded_file_with_lineage_guarded(paths, downloaded_path, source_url, rights_note, provider, attested_at_ms, lineage, &guard)
+}
+
+fn import_downloaded_file_with_lineage_controlled(
+    paths: &AppPaths,
+    downloaded_path: &Path,
+    source_url: &str,
+    rights_note: &str,
+    provider: &str,
+    attested_at_ms: i64,
+    lineage: DownloadedFileLineageInput,
+    mut before_writer: impl FnMut(usize) -> Result<()>,
+) -> Result<LibraryItem> {
+    let supplied_path = downloaded_path.to_string_lossy().to_string();
     let downloaded_path = downloaded_path.canonicalize()?;
+    let canonical_path = downloaded_path.to_string_lossy().to_string();
+    let mut physical_paths = vec![canonical_path.clone(), supplied_path];
+    let aliases = crate::root_rebind::load_root_aliases(paths)?;
+    for candidate in physical_paths.clone() {
+        physical_paths.extend(crate::root_rebind::historical_alias_candidates(&aliases.aliases, &candidate)?);
+    }
+    physical_paths.sort_by_key(|value| value.to_ascii_lowercase());
+    physical_paths.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
     let source_url = source_url.trim();
     let rights_note = rights_note.trim();
     let provider = provider.trim();
     let mut item = prepare_media_item(paths, &downloaded_path, "url_direct", source_url, None)?;
 
-    let mut conn = db::write_context(paths)?;
     let canonical_source = canonical_media_source(source_url);
-    if let Some(source) = canonical_source.as_ref() {
-        ensure_source_identity_conn(&conn, source, source_url)?;
-        if let Some((existing_id, existing_created_at)) = conn
-            .query_row(
-                r#"
+    let database = db::AppDatabase::for_paths(paths)?.database_path().to_path_buf();
+    for attempt in 0..4 {
+        let prepared = canonical_source.as_ref().map(|_| prepare_source_identity(paths, source_url)).transpose()?;
+        before_writer(attempt)?;
+        let mut conn = db::write_context(paths)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(prepared) = prepared {
+            if !apply_prepared_source_identity_conn(&tx, &database, source_url, prepared)? { continue; }
+        }
+        if let Some(deleted_id) = operator_deleted_item_for_source_conn(
+            &tx, source_url, Some(&lineage.source_job_id),
+        )? {
+            return Err(EngineError::InstallFailed(format!(
+                "operator_deleted: media {deleted_id} cannot be imported without exact selected redownload authorization"
+            )));
+        }
+        if let Some(source) = canonical_source.as_ref().filter(|source| source.service == "youtube") {
+            let job_id = lineage.source_job_id.as_str();
+            let target_key = crate::job_target_migration::download_target_key(source_url, None);
+            let attempt_no = lineage.source_job_attempt_no.map(i64::from);
+            let authorized = if let Some(attempt) = attempt_no {
+                tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM job WHERE id=?1 AND status='running' AND target_key=?2 AND attempt_no=?3)",
+                    params![job_id, target_key, attempt], |row| row.get::<_, bool>(0),
+                )?.then_some((job_id, attempt))
+            } else {
+                None
+            };
+            if crate::playlist_exclusions::is_blocked_conn(
+                &tx, &source.service, &source.media_id, authorized,
+            )? {
+                return Err(EngineError::InstallFailed("playlist_excluded: video cannot be imported without exact restore authorization".into()));
+            }
+            if let Some((_, attempt)) = authorized {
+                crate::playlist_exclusions::complete_restore_conn(
+                    &tx, &source.service, &source.media_id, job_id, attempt,
+                )?;
+            }
+        }
+        if let Some(source) = canonical_source.as_ref() {
+            if let Some((existing_id, existing_created_at)) = tx
+                .query_row(
+                    r#"
 SELECT li.id, li.created_at_ms
 FROM media_source_identity i
 JOIN library_item li ON li.id=i.library_item_id
 WHERE i.service=?1 AND i.media_id=?2
 "#,
-                params![source.service, source.media_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()?
-        {
-            item.id = existing_id;
-            item.created_at_ms = existing_created_at;
+                    params![source.service, source.media_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?
+            {
+                item.id = existing_id;
+                item.created_at_ms = existing_created_at;
+            }
         }
-    }
-    let tx = conn.transaction()?;
-    let previous_media_path = tx
-        .query_row(
-            "SELECT media_path FROM library_item WHERE id=?1",
-            [&item.id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
-    if previous_media_path.is_some() {
-        tx.execute(
-            r#"
+        // Source identities may differ while two downloads converge on the same physical file.
+        // Resolve its sole owner under the same writer permit that publishes the new association.
+        let mut physical_owner: Option<(String, i64)> = None;
+        for path in &physical_paths {
+            let mut statement = tx.prepare_cached(
+                "SELECT id,created_at_ms,file_status,file_redownload_authorized_job_id FROM library_item WHERE media_path=?1 COLLATE NOCASE",
+            )?;
+            let records = statement.query_map([path], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?)))?;
+            for record in records {
+                let (id, created, status, authorization) = record?;
+                if matches!(status.as_str(), "operator_deleted" | "delete_pending") && authorization.as_deref() != Some(lineage.source_job_id.as_str()) {
+                    return Err(EngineError::InstallFailed(format!("operator_deleted: physical output belongs to suppressed media {id}")));
+                }
+                if physical_owner.as_ref().is_some_and(|owner| owner.0 != id) {
+                    return Err(EngineError::InstallFailed("physical media path has conflicting canonical owners; no import committed".into()));
+                }
+                physical_owner = Some((id, created));
+            }
+        }
+        if let Some((owner_id, owner_created)) = physical_owner {
+            let source_owner_exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM library_item WHERE id=?1)", [&item.id], |row| row.get(0))?;
+            if source_owner_exists && item.id != owner_id {
+                return Err(EngineError::InstallFailed("source identity and physical output have different canonical owners; no import committed".into()));
+            }
+            item.id = owner_id;
+            item.created_at_ms = owner_created;
+        }
+        let previous_media_path = tx
+            .query_row(
+                "SELECT media_path FROM library_item WHERE id=?1",
+                [&item.id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        if previous_media_path.is_some() {
+            tx.execute(
+                r#"
 UPDATE library_item SET
   source_type=?1, source_uri=?2, title=?3, media_path=?4, duration_ms=?5,
   width=?6, height=?7, container=?8, video_codec=?9, audio_codec=?10,
   thumbnail_path=COALESCE(?11, thumbnail_path)
 WHERE id=?12
 "#,
-            params![
-                item.source_type,
-                item.source_uri,
-                item.title,
-                item.media_path,
-                item.duration_ms,
-                item.width,
-                item.height,
-                item.container,
-                item.video_codec,
-                item.audio_codec,
-                item.thumbnail_path,
-                item.id,
-            ],
-        )?;
-    } else {
-        insert_library_item(&tx, &item)?;
-    }
-    let restored_operator_deleted = tx.execute(
-        "UPDATE library_item SET file_status='available', file_status_changed_at_ms=?1, \
-         file_status_change_source='authorized_redownload_completed', file_delete_method=NULL, \
-         file_redownload_authorized_job_id=NULL \
-         WHERE id=?2 AND file_status IN ('operator_deleted','delete_pending') \
-           AND file_redownload_authorized_job_id=?3",
-        params![now_ms(), item.id, lineage.source_job_id],
-    )? == 1;
-    tx.execute(
-        r#"
+                params![
+                    item.source_type,
+                    item.source_uri,
+                    item.title,
+                    item.media_path,
+                    item.duration_ms,
+                    item.width,
+                    item.height,
+                    item.container,
+                    item.video_codec,
+                    item.audio_codec,
+                    item.thumbnail_path,
+                    item.id,
+                ],
+            )?;
+        } else {
+            insert_library_item(&tx, &item)?;
+        }
+        let restored_operator_deleted = tx.execute(
+            "UPDATE library_item SET file_status='available', file_status_changed_at_ms=?1, \
+             file_status_change_source='authorized_redownload_completed', file_delete_method=NULL, \
+             file_redownload_authorized_job_id=NULL \
+             WHERE id=?2 AND file_status IN ('operator_deleted','delete_pending') \
+               AND file_redownload_authorized_job_id=?3",
+            params![now_ms(), item.id, lineage.source_job_id],
+        )? == 1;
+        tx.execute(
+            r#"
 INSERT INTO ingest_provenance (
   item_id,
   provider,
@@ -4079,100 +4412,103 @@ ON CONFLICT(item_id) DO UPDATE SET
   attested_at_ms=excluded.attested_at_ms,
   created_at_ms=excluded.created_at_ms
 "#,
-        params![
-            &item.id,
-            provider,
-            source_url,
-            rights_note,
-            attested_at_ms,
-            now_ms(),
-        ],
-    )?;
+            params![
+                &item.id,
+                provider,
+                source_url,
+                rights_note,
+                attested_at_ms,
+                now_ms(),
+            ],
+        )?;
 
-    record_download_lineage_in_transaction(
-        &tx,
-        DownloadLineageInput {
-            item_id: item.id.clone(),
-            source_job_id: lineage.source_job_id.clone(),
-            source_batch_id: lineage.source_batch_id,
-            source_subscription_id: lineage.source_subscription_id.clone(),
-            classification: lineage.classification.clone(),
-            item_created_at_ms: item.created_at_ms,
-        },
-    )?;
-    if let Some(source) = canonical_source.as_ref() {
-        tx.execute(
-            r#"
+        record_download_lineage_in_transaction(
+            &tx,
+            DownloadLineageInput {
+                item_id: item.id.clone(),
+                source_job_id: lineage.source_job_id.clone(),
+                source_batch_id: lineage.source_batch_id,
+                source_subscription_id: lineage.source_subscription_id.clone(),
+                classification: lineage.classification.clone(),
+                item_created_at_ms: item.created_at_ms,
+            },
+        )?;
+        if let Some(source) = canonical_source.as_ref() {
+            tx.execute(
+                r#"
 UPDATE media_source_identity SET
   library_item_id=?1, active_job_id=NULL, repair_state='ready',
   canonical_url=?2, last_failed_url=NULL, last_error=NULL, updated_at_ms=?3
 WHERE service=?4 AND media_id=?5
 "#,
-            params![
-                item.id,
-                source_url,
-                now_ms(),
-                source.service,
-                source.media_id
-            ],
-        )?;
-        tx.execute(
-            "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                Uuid::new_v4().to_string(),
-                source.service,
-                source.media_id,
-                lineage.classification.origin_kind,
-                lineage.source_subscription_id,
-                lineage.source_job_id,
-                now_ms(),
-            ],
-        )?;
-        upsert_source_membership_conn(
-            &tx,
-            source,
-            lineage.source_subscription_id.as_deref(),
-            "voxvulgi_download",
-        )?;
-        if let Some(subscription_id) = lineage.source_subscription_id.as_deref() {
-            tx.execute(
-                "UPDATE provider_subscription_item SET state='materialized',library_item_id=?1,materialized_at_ms=?2,updated_at_ms=?2 WHERE service=?3 AND subscription_id=?4 AND media_id=?5",
-                params![item.id, now_ms(), source.service, subscription_id, source.media_id],
+                params![
+                    item.id,
+                    source_url,
+                    now_ms(),
+                    source.service,
+                    source.media_id
+                ],
             )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO media_source_association (id, service, media_id, origin_kind, source_subscription_id, source_job_id, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    source.service,
+                    source.media_id,
+                    lineage.classification.origin_kind,
+                    lineage.source_subscription_id,
+                    lineage.source_job_id,
+                    now_ms(),
+                ],
+            )?;
+            upsert_source_membership_conn(
+                &tx,
+                source,
+                lineage.source_subscription_id.as_deref(),
+                "voxvulgi_download",
+            )?;
+            if let Some(subscription_id) = lineage.source_subscription_id.as_deref() {
+                tx.execute(
+                    "UPDATE provider_subscription_item SET state='materialized',library_item_id=?1,materialized_at_ms=?2,updated_at_ms=?2 WHERE service=?3 AND subscription_id=?4 AND media_id=?5",
+                    params![item.id, now_ms(), source.service, subscription_id, source.media_id],
+                )?;
+            }
         }
-    }
-    match previous_media_path.as_deref() {
-        Some(previous_path) => persist_media_path_observation_rewrite_invalidation(
-            &tx,
-            previous_path,
-            &item.media_path,
-        )?,
-        None => persist_media_path_observation_invalidation(&tx, &item.media_path)?,
-    };
-    tx.commit()?;
+        match previous_media_path.as_deref() {
+            Some(previous_path) => persist_media_path_observation_rewrite_invalidation(
+                &tx,
+                previous_path,
+                &item.media_path,
+            )?,
+            None => persist_media_path_observation_invalidation(&tx, &item.media_path)?,
+        };
+        tx.commit()?;
+        drop(conn);
 
-    match previous_media_path {
-        Some(previous_path) => {
-            invalidate_media_path_observation_rewrite_memory(&previous_path, &item.media_path);
-            // WP-0320 MT-2: the download job that produced this item finalized/moved its output
-            // to `item.media_path`; drop any stale fresh-probe `present` entry for both the old
-            // and new canonical path.
+        match previous_media_path {
+            Some(previous_path) => {
+                invalidate_media_path_observation_rewrite_memory(&previous_path, &item.media_path);
+                // WP-0320 MT-2: the download job that produced this item finalized/moved its output
+                // to `item.media_path`; drop any stale fresh-probe `present` entry for both the old
+                // and new canonical path.
+            }
+            None => invalidate_media_path_observation_memory(&item.media_path),
+        };
+
+        item.lineage_service = Some(lineage.classification.service);
+        item.lineage_origin_kind = Some(lineage.classification.origin_kind);
+        item.lineage_work_track = Some(lineage.classification.work_track);
+        if restored_operator_deleted {
+            item.file_status = LIBRARY_FILE_STATUS_AVAILABLE.to_string();
+            item.file_status_changed_at_ms = Some(now_ms());
+            item.file_status_change_source = Some("authorized_redownload_completed".to_string());
+            item.file_delete_method = None;
+            item.file_redownload_authorized_job_id = None;
         }
-        None => invalidate_media_path_observation_memory(&item.media_path),
-    };
 
-    item.lineage_service = Some(lineage.classification.service);
-    item.lineage_origin_kind = Some(lineage.classification.origin_kind);
-    item.lineage_work_track = Some(lineage.classification.work_track);
-    if restored_operator_deleted {
-        item.file_status = LIBRARY_FILE_STATUS_AVAILABLE.to_string();
-        item.file_status_changed_at_ms = Some(now_ms());
-        item.file_status_change_source = Some("authorized_redownload_completed".to_string());
-        item.file_delete_method = None;
-        item.file_redownload_authorized_job_id = None;
+        return Ok(item);
     }
-
-    Ok(item)
+    Err(EngineError::InstallFailed("library_source_candidates_changed: four import read snapshots invalidated; no writer scan performed".into()))
 }
 
 fn import_media_file(
@@ -4194,6 +4530,25 @@ pub(crate) fn prepare_media_item(
     source_type: &str,
     source_uri: &str,
     title_hint: Option<&str>,
+) -> Result<LibraryItem> {
+    prepare_media_item_with_import_scope(paths, media_path, source_type, source_uri, title_hint, false)
+}
+
+pub(crate) fn prepare_isolated_local_media_item(
+    paths: &AppPaths,
+    media_path: &Path,
+    source_uri: &str,
+) -> Result<LibraryItem> {
+    prepare_media_item_with_import_scope(paths, media_path, "local_file", source_uri, None, true)
+}
+
+fn prepare_media_item_with_import_scope(
+    paths: &AppPaths,
+    media_path: &Path,
+    source_type: &str,
+    source_uri: &str,
+    title_hint: Option<&str>,
+    isolated_import: bool,
 ) -> Result<LibraryItem> {
     let id = Uuid::new_v4().to_string();
     let created_at_ms = now_ms();
@@ -4220,7 +4575,12 @@ pub(crate) fn prepare_media_item(
 
     // Import should remain possible even when ffmpeg/ffprobe is not installed. Metadata and
     // thumbnails are best-effort.
-    let probe = match ffmpeg::probe(paths, media_path) {
+    let probe_result = if isolated_import {
+        ffmpeg::probe_isolated_import(paths, media_path)
+    } else {
+        ffmpeg::probe(paths, media_path)
+    };
+    let probe = match probe_result {
         Ok(v) => v,
         Err(crate::EngineError::ExternalToolMissing { .. }) => ffmpeg::MediaProbe {
             duration_ms: None,
@@ -4252,14 +4612,21 @@ pub(crate) fn prepare_media_item(
     let thumbnail_path = thumbnail_cache_path(paths, &id);
     let timestamp_seconds = thumbnail_timestamp_seconds(probe.duration_ms);
 
+    let thumbnail_result = if isolated_import {
+        ffmpeg::generate_isolated_import_thumbnail(paths, media_path, &thumbnail_path, timestamp_seconds)
+    } else {
+        ffmpeg::generate_thumbnail(paths, media_path, &thumbnail_path, timestamp_seconds)
+    };
     let thumbnail_path_str =
-        match ffmpeg::generate_thumbnail(paths, media_path, &thumbnail_path, timestamp_seconds) {
+        match thumbnail_result {
             Ok(()) => Some(thumbnail_path.to_string_lossy().to_string()),
             Err(crate::EngineError::ExternalToolMissing { .. }) => None,
             Err(crate::EngineError::ExternalToolFailed { .. }) => None,
             Err(_) => None,
         };
-    prune_thumbnail_cache(paths, THUMB_CACHE_MAX_BYTES, THUMB_CACHE_MAX_AGE_DAYS);
+    if !isolated_import {
+        request_thumbnail_cache_maintenance(paths);
+    }
 
     Ok(LibraryItem {
         id,
@@ -4434,6 +4801,53 @@ fn thumbnail_cache_file_name(item_id: &str) -> String {
     format!("{trimmed}.jpg")
 }
 
+static THUMBNAIL_CACHE_MAINTENANCE: OnceLock<Option<mpsc::SyncSender<AppPaths>>> = OnceLock::new();
+const THUMBNAIL_CACHE_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+
+pub(crate) fn request_thumbnail_cache_maintenance(paths: &AppPaths) {
+    let sender = THUMBNAIL_CACHE_MAINTENANCE.get_or_init(|| {
+        spawn_thumbnail_cache_maintenance(THUMBNAIL_CACHE_MAINTENANCE_INTERVAL, |paths| {
+            prune_thumbnail_cache(&paths, THUMB_CACHE_MAX_BYTES, THUMB_CACHE_MAX_AGE_DAYS);
+        })
+    });
+    if let Some(sender) = sender {
+        // A pending sweep already covers new thumbnails. Never wait for filesystem cleanup.
+        let _ = sender.try_send(paths.clone());
+    }
+}
+
+fn spawn_thumbnail_cache_maintenance(
+    interval: Duration,
+    mut prune: impl FnMut(AppPaths) + Send + 'static,
+) -> Option<mpsc::SyncSender<AppPaths>> {
+    let (sender, receiver) = mpsc::sync_channel::<AppPaths>(1);
+    std::thread::Builder::new()
+        .name("thumbnail-cache-maintenance".into())
+        .spawn(move || {
+            let mut next = receiver.recv().ok();
+            while let Some(paths) = next {
+                prune(paths);
+                let next_sweep = Instant::now() + interval;
+                // Coalesce requests while cooling down; the mailbox and worker count stay bounded.
+                let mut pending = None;
+                loop {
+                    let remaining = next_sweep.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match receiver.recv_timeout(remaining) {
+                        Ok(paths) => pending = Some(paths),
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                next = pending.or_else(|| receiver.recv().ok());
+            }
+        })
+        .ok()?;
+    Some(sender)
+}
+
 fn prune_thumbnail_cache(paths: &AppPaths, max_bytes: u64, max_age_days: i64) {
     let cache_dir = paths.thumbnail_cache_dir();
     if !cache_dir.exists() {
@@ -4507,6 +4921,786 @@ mod tests {
     use super::*;
     use filetime::{set_file_mtime, FileTime};
     use rusqlite::params;
+
+    fn legacy_identity_fixture() -> (tempfile::TempDir, rusqlite::Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        let conn = db::open(&paths).unwrap();
+        (dir, conn)
+    }
+
+    fn seed_legacy_identity_candidate(conn: &rusqlite::Connection, id: &str, url: &str, created: i64) {
+        conn.execute(
+            "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES(?1,?2,'url_direct',?3,?1,'unprobed.mkv')",
+            params![id, created, url],
+        ).unwrap();
+    }
+
+    fn legacy_identity_link(conn: &rusqlite::Connection, url: &str) -> Option<String> {
+        let source = canonical_media_source(url).unwrap();
+        ensure_source_identity_conn(conn, &source, url).unwrap();
+        conn.query_row(
+            "SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",
+            params![source.service, source.media_id], |row| row.get(0),
+        ).unwrap()
+    }
+
+
+    #[test]
+    fn wp0340_remaining_legacy_association_preserves_hit_miss_and_unrelated_storage_types() {
+        for hit in [false, true] {
+            let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ContextHit1";
+            if hit { seed_legacy_identity_candidate(&conn, "original", url, 7); conn.execute("UPDATE library_item SET media_path=x'0102' WHERE id='original'", []).unwrap(); }
+            conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms) VALUES('sub','Saved title','https://youtube.com/@saved/videos','saved',1,1)", []).unwrap();
+            let runtime = db::AppDatabase::for_paths(&paths).unwrap(); let mut attempts = 0;
+            record_source_association_controlled(&paths, url, "subscription", Some("sub"), Some("first"), |_| {
+                attempts += 1; assert_eq!(runtime.snapshot().active_readers, 0); assert!(!runtime.snapshot().writer_active); Ok(())
+            }).unwrap();
+            record_source_association(&paths, url, "subscription", Some("sub"), Some("later")).unwrap();
+            assert_eq!(attempts, 1);
+            assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity", [], |r| r.get::<_, Option<String>>(0)).unwrap(), hit.then(|| "original".to_string()));
+            assert_eq!(conn.query_row("SELECT source_job_id FROM media_source_association", [], |r| r.get::<_, String>(0)).unwrap(), "first");
+            assert_eq!(conn.query_row("SELECT source_title_snapshot FROM media_source_membership", [], |r| r.get::<_, String>(0)).unwrap(), "Saved title");
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_association_retries_generation_schema_and_link_changes() {
+        for change in ["generation", "schema", "link"] {
+            let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ContextRace";
+            seed_legacy_identity_candidate(&conn, "older", url, 1); seed_legacy_identity_candidate(&conn, "protected", "https://example.com/other", 2);
+            let source = canonical_media_source(url).unwrap(); let mut attempts = 0;
+            record_source_association_controlled(&paths, url, "single", None, Some("job"), |attempt| {
+                attempts += 1;
+                if attempt == 0 { match change {
+                    "generation" => seed_legacy_identity_candidate(&conn, "newer", url, 3),
+                    "schema" => { conn.execute("CREATE INDEX owned_context_schema ON library_item(title)", [])?; },
+                    _ => { ensure_source_identity_row_conn(&conn, &source, url)?; conn.execute("UPDATE media_source_identity SET library_item_id='protected'", [])?; },
+                } }
+                Ok(())
+            }).unwrap();
+            assert_eq!(attempts, 2, "{change}");
+            let expected = match change { "generation" => "newer", "link" => "protected", _ => "older" };
+            assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity", [], |r| r.get::<_, String>(0)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_deferred_error_yields_to_concurrent_link_only_after_retry() {
+        let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ContextBad1";
+        seed_legacy_identity_candidate(&conn, "bad", url, 1); seed_legacy_identity_candidate(&conn, "protected", "https://example.com/other", 2);
+        conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'", []).unwrap(); let source = canonical_media_source(url).unwrap(); let mut attempts = 0;
+        record_source_association_controlled(&paths, url, "single", None, Some("job"), |attempt| {
+            attempts += 1; if attempt == 0 { ensure_source_identity_row_conn(&conn, &source, url)?; conn.execute("UPDATE media_source_identity SET library_item_id='protected'", [])?; } Ok(())
+        }).unwrap();
+        assert_eq!(attempts, 2); assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity", [], |r| r.get::<_, String>(0)).unwrap(), "protected");
+        conn.execute("DELETE FROM media_source_association", []).unwrap(); conn.execute("UPDATE media_source_identity SET library_item_id=NULL", []).unwrap();
+        let error = record_source_association(&paths, url, "single", None, Some("failed")).unwrap_err(); assert!(matches!(error, EngineError::Database(_)));
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_association_abort_rolls_back_initial_identity_alias_and_context() {
+        let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ContextFail";
+        seed_legacy_identity_candidate(&conn, "kept", url, 1);
+        conn.execute_batch("CREATE TRIGGER owned_context_abort BEFORE INSERT ON media_source_association BEGIN SELECT RAISE(ABORT,'owned context abort'); END;").unwrap();
+        assert!(matches!(record_source_association(&paths, url, "single", None, Some("job")), Err(EngineError::Database(_))));
+        for table in ["media_source_identity", "media_source_alias", "media_source_association", "media_source_membership"] {
+            assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        }
+        assert_eq!(conn.query_row("SELECT id FROM library_item", [], |r| r.get::<_, String>(0)).unwrap(), "kept");
+        assert!(!db::AppDatabase::for_paths(&paths).unwrap().snapshot().writer_active);
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_association_and_replacement_four_invalidations_are_atomic() {
+        for replacement in [false, true] {
+            let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ContextFour"; let mut attempts = 0;
+            let mut change = |attempt| { attempts += 1; seed_legacy_identity_candidate(&conn, &format!("unrelated{attempt}"), "https://example.com/other", attempt as i64); Ok(()) };
+            let result = if replacement { replace_canonical_source_url_controlled(&paths, "youtube", "ContextFour", url, &mut change) }
+                else { record_source_association_controlled(&paths, url, "single", None, Some("job"), &mut change) };
+            assert!(matches!(result, Err(EngineError::InstallFailed(message)) if message.starts_with("library_source_candidates_changed:"))); assert_eq!(attempts, 4);
+            for table in ["media_source_identity", "media_source_alias", "media_source_association"] { assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0); }
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_replacement_preserves_claim_authorization_and_error_rollback() {
+        let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ReplaceCtx1"; let alias = "https://www.youtube.com/watch?v=ReplaceCtx1";
+        seed_legacy_identity_candidate(&conn, "kept", url, 9); let source = canonical_media_source(url).unwrap(); ensure_source_identity_row_conn(&conn, &source, url).unwrap();
+        conn.execute("UPDATE media_source_identity SET active_job_id='original',last_error='old',last_failed_url='old'", []).unwrap();
+        conn.execute("UPDATE library_item SET file_status='operator_deleted',file_redownload_authorized_job_id='original',media_path=x'0102'", []).unwrap();
+        replace_canonical_source_url(&paths, "youtube", "ReplaceCtx1", alias).unwrap();
+        let state: (String, String, Option<String>, Option<String>) = conn.query_row("SELECT canonical_url,active_job_id,last_error,last_failed_url FROM media_source_identity", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(state, (alias.into(), "original".into(), None, None));
+        assert_eq!(conn.query_row("SELECT file_redownload_authorized_job_id FROM library_item", [], |r| r.get::<_, String>(0)).unwrap(), "original");
+        conn.execute_batch("CREATE TRIGGER owned_replace_abort BEFORE UPDATE ON media_source_identity WHEN NEW.canonical_url='https://www.youtube.com/shorts/ReplaceCtx1' BEGIN SELECT RAISE(ABORT,'owned replace abort'); END;").unwrap();
+        assert!(matches!(replace_canonical_source_url(&paths, "youtube", "ReplaceCtx1", "https://www.youtube.com/shorts/ReplaceCtx1"), Err(EngineError::Database(_))));
+        assert_eq!(conn.query_row("SELECT canonical_url FROM media_source_identity", [], |r| r.get::<_, String>(0)).unwrap(), alias);
+        assert!(replace_canonical_source_url(&paths, "youtube", "different", alias).is_err());
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_prepared_binding_projection_and_unknown_link_refuse_stale_apply() {
+        for change in ["database", "url", "sqlite", "projection", "unlink"] {
+            let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/BindingCtx1";
+            seed_legacy_identity_candidate(&conn, "kept", url, 1); let source = canonical_media_source(url).unwrap();
+            if change == "unlink" { ensure_source_identity_conn(&conn, &source, url).unwrap(); }
+            let reader = db::open_readonly(&paths).unwrap(); let read_tx = reader.unchecked_transaction().unwrap(); let mut prepared = prepare_source_identity_in_read_conn(&paths, &read_tx, url).unwrap(); read_tx.commit().unwrap(); drop(reader);
+            if change == "sqlite" { prepared.sqlite_path.push_str(".wrong"); }
+            if change == "projection" { conn.execute("UPDATE library_item SET media_path='changed.mkv'", []).unwrap(); }
+            if change == "unlink" { conn.execute("UPDATE media_source_identity SET library_item_id=NULL", []).unwrap(); }
+            let mut database = db::AppDatabase::for_paths(&paths).unwrap().database_path().to_path_buf(); if change == "database" { database.set_extension("other"); }
+            let mut writer = db::write_context(&paths).unwrap(); let tx = writer.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            assert!(!apply_prepared_source_identity_conn(&tx, &database, if change == "url" { "https://youtu.be/OtherCtx001" } else { url }, prepared).unwrap(), "{change}"); drop(tx); drop(writer);
+            assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_import_retries_then_keeps_existing_item_and_atomic_lineage() {
+        let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ImportCtx01";
+        seed_legacy_identity_candidate(&conn, "kept", url, 77); seed_direct_success_job(&paths, "import-job", None, None, url, None);
+        let media = dir.path().join("owned_import.mkv"); std::fs::write(&media, b"owned fixture").unwrap(); let mut attempts = 0;
+        let imported = import_downloaded_file_with_lineage_controlled(&paths, &media, url, "kept rights", "youtube", 55,
+            DownloadedFileLineageInput { source_job_id: "import-job".into(), source_job_attempt_no: None, source_batch_id: None, source_subscription_id: None, classification: classify_direct_download_execution(url, None).unwrap() }, |attempt| {
+                attempts += 1; let runtime = db::AppDatabase::for_paths(&paths)?; assert_eq!(runtime.snapshot().active_readers, 0); assert!(!runtime.snapshot().writer_active);
+                if attempt == 0 { seed_legacy_identity_candidate(&conn, "unrelated", "https://example.com/other", 88); } Ok(())
+            }).unwrap();
+        assert_eq!(attempts, 2); assert_eq!(imported.id, "kept"); assert_eq!(imported.created_at_ms, 77);
+        assert_eq!(conn.query_row("SELECT rights_note FROM ingest_provenance WHERE item_id='kept'", [], |r| r.get::<_, String>(0)).unwrap(), "kept rights");
+        assert_eq!(conn.query_row("SELECT source_job_id FROM library_download_lineage WHERE item_id='kept'", [], |r| r.get::<_, String>(0)).unwrap(), "import-job");
+    }
+
+    #[test]
+    fn wp0340_remaining_legacy_import_failure_rolls_back_backfill_and_publication_together() {
+        let (dir, conn) = legacy_identity_fixture(); let paths = AppPaths::new(dir.path().join("app")); let url = "https://youtu.be/ImportFail1";
+        seed_legacy_identity_candidate(&conn, "kept", url, 1); seed_direct_success_job(&paths, "import-job", None, None, url, None);
+        conn.execute_batch("CREATE TRIGGER owned_import_abort BEFORE INSERT ON library_download_lineage BEGIN SELECT RAISE(ABORT,'owned import abort'); END;").unwrap();
+        let media = dir.path().join("owned_import_fail.mkv"); std::fs::write(&media, b"owned fixture").unwrap();
+        let result = import_downloaded_file_with_lineage(&paths, &media, url, "rights", "youtube", 55,
+            DownloadedFileLineageInput { source_job_id: "import-job".into(), source_job_attempt_no: None, source_batch_id: None, source_subscription_id: None, classification: classify_direct_download_execution(url, None).unwrap() });
+        assert!(matches!(result, Err(EngineError::Database(_))));
+        for table in ["media_source_identity", "media_source_alias", "media_source_association", "ingest_provenance", "library_download_lineage"] { assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0); }
+        assert_eq!(conn.query_row("SELECT title FROM library_item WHERE id='kept'", [], |r| r.get::<_, String>(0)).unwrap(), "kept");
+        assert_eq!(conn.query_row("SELECT status FROM job WHERE id='import-job'", [], |r| r.get::<_, String>(0)).unwrap(), "succeeded");
+    }
+
+    fn preflight_read_sources(url:&str)->Vec<(usize,CanonicalMediaSource,String)> {vec![(0,canonical_media_source(url).unwrap(),url.to_string())]}
+
+    fn claim_evidence_read_count(runtime:&db::AppDatabase,after:u64)->usize {
+        runtime.snapshot().recent_receipts.iter().filter(|v|v.operation_id>after && format!("{:?}",v.mode)=="Read").count()
+    }
+    fn claim_evidence_fence(runtime:&db::AppDatabase)->u64 {runtime.snapshot().recent_receipts.iter().map(|v|v.operation_id).max().unwrap_or(0)}
+
+    #[test]
+    fn wp0340_claim_evidence_multiple_misses_skip_per_member_scan_and_preserve_public_rows() {
+        let (dir,_conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let urls=(0..4).map(|n|format!("https://youtu.be/TokenMiss{n:02}")).collect::<Vec<_>>();
+        let batch=preflight_download_urls_with_evidence_controlled(&paths,&urls,||false,|_|panic!("miss has no media path")).unwrap();
+        assert!(batch.iter().all(|(_,evidence)|evidence.is_some()));
+        let public=preflight_download_urls(&paths,&urls).unwrap();
+        for ((row,_),expected)in batch.iter().zip(public) {assert_eq!(serde_json::to_value(row).unwrap(),serde_json::to_value(expected).unwrap());}
+        let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);
+        for (index,(row,evidence))in batch.into_iter().enumerate() {
+            assert_eq!(claim_download_source_with_evidence(&paths,&row.url,&format!("job{index}"),true,false,"single",None,evidence.as_ref()).unwrap(),DownloadSourceClaim::Claimed);
+        }
+        assert_eq!(claim_evidence_read_count(&runtime,fence),0,"valid batch misses must not reopen the legacy readonly oracle per member");
+        assert!(!runtime.snapshot().writer_active);
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_source_url_and_sqlite_path_mismatch_fall_back_to_oracle() {
+        for binding in ["source","url","sqlite_path"] {
+            let (dir,_conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/TokenBind01";
+            let mut batch=preflight_download_urls_with_evidence_controlled(&paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,mut evidence)=batch.pop().unwrap();let evidence=evidence.as_mut().unwrap();
+            match binding {"source"=>evidence.source.media_id="different-source".into(),"url"=>evidence.source_url="https://www.youtube.com/watch?v=TokenBind01".into(),_=>evidence.sqlite_path="owned-wrong-database".into()}
+            let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);
+            assert_eq!(claim_download_source_with_evidence(&paths,url,"claim",true,false,"single",None,Some(evidence)).unwrap(),DownloadSourceClaim::Claimed);
+            assert_eq!(claim_evidence_read_count(&runtime,fence),1,"{binding}: mismatch must perform a fresh read instead of trusting the negative");
+        }
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_database_mismatch_never_reuses_equal_version_negative() {
+        let (first_dir,first)=legacy_identity_fixture();let first_paths=AppPaths::new(first_dir.path().join("app"));let url="https://youtu.be/TokenOther1";
+        seed_legacy_identity_candidate(&first,"unrelated","https://example.com/unrelated",1);
+        let mut batch=preflight_download_urls_with_evidence_controlled(&first_paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,evidence)=batch.pop().unwrap();let evidence=evidence.unwrap();
+        let (other_dir,other)=legacy_identity_fixture();let other_paths=AppPaths::new(other_dir.path().join("app"));seed_legacy_identity_candidate(&other,"existing",url,1);
+        assert_eq!(evidence.version,db::library_source_candidate_version(&other).unwrap());
+        let runtime=db::AppDatabase::for_paths(&other_paths).unwrap();let fence=claim_evidence_fence(&runtime);
+        let result=claim_download_source_evidence_controlled(&other_paths,url,"claim",true,false,"single",None,Some(&evidence),|_|Ok(()),|_|MediaPathObservation::Present).unwrap();
+        assert_eq!(result,DownloadSourceClaim::Present("existing".into()));assert_eq!(claim_evidence_read_count(&runtime,fence),1);
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_generation_and_schema_invalidation_refetch_without_upgrading_token() {
+        for change in ["generation","schema"] {
+            let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/TokenFresh1";
+            let mut batch=preflight_download_urls_with_evidence_controlled(&paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,evidence)=batch.pop().unwrap();let evidence=evidence.unwrap();let version=evidence.version;
+            if change=="generation" {seed_legacy_identity_candidate(&conn,"late",url,1);}else{conn.execute_batch("CREATE INDEX owned_token_schema_change ON library_item(title)").unwrap();assert_eq!(db::library_source_candidate_version(&conn).unwrap().0,version.0);}
+            let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);let mut attempts=0;
+            let result=claim_download_source_evidence_controlled(&paths,url,"claim",true,false,"single",None,Some(&evidence),|_|{attempts+=1;assert_eq!(runtime.snapshot().active_readers,0);Ok(())},|_|MediaPathObservation::Present).unwrap();
+            assert_eq!(attempts,2);assert_eq!(claim_evidence_read_count(&runtime,fence),1);assert_eq!(evidence.version,version);
+            assert_eq!(result,if change=="generation" {DownloadSourceClaim::Present("late".into())}else{DownloadSourceClaim::Claimed});
+        }
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_concurrent_current_link_wins_without_scan() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/TokenRelink";seed_legacy_identity_candidate(&conn,"protected","https://example.com/protected",1);
+        let mut batch=preflight_download_urls_with_evidence_controlled(&paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,evidence)=batch.pop().unwrap();let evidence=evidence.unwrap();
+        conn.execute("UPDATE media_source_identity SET library_item_id='protected' WHERE media_id='TokenRelink'",[]).unwrap();assert_eq!(evidence.version,db::library_source_candidate_version(&conn).unwrap());
+        let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);
+        let result=claim_download_source_evidence_controlled(&paths,url,"claim",true,false,"single",None,Some(&evidence),|_|Ok(()),|_|MediaPathObservation::Present).unwrap();
+        assert_eq!(result,DownloadSourceClaim::Present("protected".into()));assert_eq!(claim_evidence_read_count(&runtime,fence),0);
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_is_absent_for_invalid_duplicate_linked_and_error_rows() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let missing="https://youtu.be/TokenEmpty1";let linked="https://youtu.be/TokenLinked";seed_legacy_identity_candidate(&conn,"existing",linked,1);
+        let rows=preflight_download_urls_with_evidence_controlled(&paths,&["not a URL".into(),missing.into(),missing.into(),linked.into()],||false,|_|MediaPathObservation::Present).unwrap();
+        assert_eq!(rows.iter().map(|(row,_)|row.status.as_str()).collect::<Vec<_>>(),vec!["invalid","ready","duplicate_input","present"]);
+        assert_eq!(rows.iter().map(|(_,evidence)|evidence.is_some()).collect::<Vec<_>>(),vec![false,true,false,false]);
+        let bad="https://youtu.be/TokenError1";seed_legacy_identity_candidate(&conn,"bad","https://example.com/TokenError1",2);conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();
+        let result=preflight_download_urls_with_evidence_controlled(&paths,&[bad.into()],||false,|_|panic!("malformed candidate cannot probe"));assert!(matches!(result,Err(EngineError::Database(_))));
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity WHERE media_id='TokenError1'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_valid_negative_retains_atomic_membership_failure_rollback() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/TokenAtomic";
+        conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms) VALUES('owned-sub','Saved original','https://www.youtube.com/@owned/videos','owned',1,1)",[]).unwrap();
+        conn.execute_batch("CREATE TRIGGER owned_token_membership_abort BEFORE INSERT ON media_source_membership BEGIN SELECT RAISE(ABORT,'owned membership refusal'); END").unwrap();
+        let mut batch=preflight_download_urls_with_evidence_controlled(&paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,evidence)=batch.pop().unwrap();let evidence=evidence.unwrap();
+        let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);
+        let result=claim_download_source_with_evidence(&paths,url,"claim",true,false,"subscription",Some("owned-sub"),Some(&evidence));assert!(matches!(result,Err(EngineError::Database(_))));assert_eq!(claim_evidence_read_count(&runtime,fence),0);
+        for table in ["media_source_association","media_source_membership"] {assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);}
+        assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity WHERE media_id='TokenAtomic'",[],|r|r.get::<_,Option<String>>(0)).unwrap(),None);
+        assert_eq!(conn.query_row("SELECT title FROM youtube_subscription WHERE id='owned-sub'",[],|r|r.get::<_,String>(0)).unwrap(),"Saved original");assert!(!runtime.snapshot().writer_active);
+    }
+
+    #[test]
+    fn wp0340_claim_evidence_four_invalidations_refuse_without_stale_upgrade() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/TokenRetry1";
+        let mut batch=preflight_download_urls_with_evidence_controlled(&paths,&[url.into()],||false,|_|panic!("miss")).unwrap();let (_,evidence)=batch.pop().unwrap();let evidence=evidence.unwrap();let version=evidence.version;
+        let runtime=db::AppDatabase::for_paths(&paths).unwrap();let fence=claim_evidence_fence(&runtime);let mut attempts=0;
+        let result=claim_download_source_evidence_controlled(&paths,url,"claim",true,false,"single",None,Some(&evidence),|attempt|{attempts+=1;seed_legacy_identity_candidate(&conn,&format!("invalidate{attempt}"),"https://example.com/other",attempt as i64);Ok(())},|_|panic!("invalid snapshot cannot probe"));
+        assert!(matches!(result,Err(EngineError::InstallFailed(message))if message.starts_with("library_source_candidates_changed:")));assert_eq!(attempts,4);assert_eq!(evidence.version,version);assert_eq!(claim_evidence_read_count(&runtime,fence),3);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association",[],|r|r.get::<_,i64>(0)).unwrap(),0);assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity WHERE media_id='TokenRetry1'",[],|r|r.get::<_,Option<String>>(0)).unwrap(),None);
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_generation_hit_and_miss_retry_without_reader_lease() {
+        for initial_hit in [false,true] {
+            let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimRead01";
+            if initial_hit {seed_legacy_identity_candidate(&conn,"old",url,1);}
+            let runtime=db::AppDatabase::for_paths(&paths).unwrap();let mut attempts=0;
+            let result=claim_download_source_controlled(&paths,url,"claim",true,false,"single",None,|attempt| {
+                attempts+=1;assert_eq!(runtime.snapshot().active_readers,0);assert!(!runtime.snapshot().writer_active);
+                if attempt==0 {
+                    if initial_hit {conn.execute("UPDATE library_item SET source_uri='https://example.com/unrelated' WHERE id='old'",[])?;}
+                    seed_legacy_identity_candidate(&conn,"fresh",url,2);
+                }Ok(())
+            },|_| {assert!(!runtime.snapshot().writer_active);MediaPathObservation::Present}).unwrap();
+            assert_eq!(attempts,2);assert_eq!(result,DownloadSourceClaim::Present("fresh".into()));
+            assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association WHERE source_job_id='claim'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        }
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_linked_then_unlinked_retries_unknown() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimUnlink";
+        seed_legacy_identity_candidate(&conn,"existing",url,1);assert_eq!(legacy_identity_link(&conn,url).as_deref(),Some("existing"));let mut attempts=0;
+        let result=claim_download_source_controlled(&paths,url,"claim",true,false,"single",None,|attempt| {
+            attempts+=1;if attempt==0 {conn.execute("UPDATE media_source_identity SET library_item_id=NULL WHERE media_id='ClaimUnlink'",[])?;}Ok(())
+        },|_|MediaPathObservation::Present).unwrap();
+        assert_eq!(attempts,2);assert_eq!(result,DownloadSourceClaim::Present("existing".into()));
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_error_retries_changed_link_and_keeps_unchanged_error_atomic() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimError1";let source=canonical_media_source(url).unwrap();
+        seed_legacy_identity_candidate(&conn,"protected","https://example.com/protected",1);seed_legacy_identity_candidate(&conn,"bad","https://example.com/ClaimError1",2);
+        conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();let generation=db::library_source_candidate_version(&conn).unwrap().0;let mut attempts=0;
+        let result=claim_download_source_controlled(&paths,url,"claim",true,false,"single",None,|attempt| {
+            attempts+=1;if attempt==0 {ensure_source_identity_row_conn(&conn,&source,url)?;conn.execute("UPDATE media_source_identity SET library_item_id='protected' WHERE media_id=?1",[&source.media_id])?;assert_eq!(db::library_source_candidate_version(&conn)?.0,generation);}Ok(())
+        },|_|MediaPathObservation::Present).unwrap();
+        assert_eq!(attempts,2);assert_eq!(result,DownloadSourceClaim::Present("protected".into()));
+        conn.execute("DELETE FROM media_source_association",[]).unwrap();conn.execute("DELETE FROM media_source_alias",[]).unwrap();conn.execute("DELETE FROM media_source_identity",[]).unwrap();
+        let error=claim_download_source_controlled(&paths,url,"failed",true,false,"single",None,|_|Ok(()),|_|panic!("decode failure must precede probe")).unwrap_err();
+        assert!(matches!(error,EngineError::Database(_)));
+        for table in ["media_source_identity","media_source_alias","media_source_association"] {assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);}
+        assert_eq!(conn.query_row("SELECT count(*) FROM library_item",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_four_invalidations_publish_no_partial_claim() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let mut attempts=0;
+        let result=claim_download_source_controlled(&paths,"https://youtu.be/ClaimRetry1","claim",true,false,"single",None,|attempt| {
+            attempts+=1;seed_legacy_identity_candidate(&conn,&format!("unrelated{attempt}"),"https://example.com/unrelated",attempt as i64);Ok(())
+        },|_|panic!("invalidated snapshot cannot reach filesystem"));
+        assert!(matches!(result,Err(EngineError::InstallFailed(message))if message.starts_with("library_source_candidates_changed:")));assert_eq!(attempts,4);
+        for table in ["media_source_identity","media_source_alias","media_source_association"] {assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);}
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_authorization_failure_rolls_back_initial_writes() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimAtomic";let alias="https://www.youtube.com/watch?v=ClaimAtomic&t=1";
+        seed_legacy_identity_candidate(&conn,"kept",url,1);assert_eq!(legacy_identity_link(&conn,url).as_deref(),Some("kept"));
+        conn.execute("UPDATE library_item SET file_status='operator_deleted',file_redownload_authorized_job_id='original-authority' WHERE id='kept'",[]).unwrap();
+        conn.execute_batch("CREATE TRIGGER owned_refuse_authorization BEFORE UPDATE OF file_redownload_authorized_job_id ON library_item BEGIN SELECT RAISE(ABORT,'owned authorization refusal'); END").unwrap();
+        conn.execute("INSERT INTO youtube_subscription(id,title,source_url,folder_map,created_at_ms,updated_at_ms) VALUES('owned-sub','Saved original subscription','https://www.youtube.com/@owned/videos','owned',1,1)",[]).unwrap();
+        let error=claim_download_source_controlled(&paths,alias,"new-claim",true,true,"subscription",Some("owned-sub"),|_|Ok(()),|_|panic!("failed atomic write cannot probe")).unwrap_err();assert!(matches!(error,EngineError::Database(_)));
+        assert_eq!(conn.query_row("SELECT file_redownload_authorized_job_id FROM library_item WHERE id='kept'",[],|r|r.get::<_,String>(0)).unwrap(),"original-authority");
+        assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity WHERE media_id='ClaimAtomic'",[],|r|r.get::<_,String>(0)).unwrap(),"kept");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_alias WHERE source_url=?1",[alias],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_membership",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(conn.query_row("SELECT title FROM youtube_subscription WHERE id='owned-sub'",[],|r|r.get::<_,String>(0)).unwrap(),"Saved original subscription");
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_double_claim_and_stale_claim_keep_exact_authority() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimActive";
+        let result=claim_download_source_controlled(&paths,url,"second",true,false,"single",None,|attempt| {
+            assert_eq!(attempt,0);assert_eq!(claim_download_source(&paths,url,"first",true,false,"single",None)?,DownloadSourceClaim::Claimed);Ok(())
+        },|_|panic!("competing active claim cannot probe")).unwrap();
+        assert_eq!(result,DownloadSourceClaim::Active("first".into()));
+        conn.execute("UPDATE media_source_identity SET updated_at_ms=0 WHERE media_id='ClaimActive'",[]).unwrap();
+        assert_eq!(claim_download_source(&paths,url,"third",true,false,"single",None).unwrap(),DownloadSourceClaim::Claimed);
+        assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity WHERE media_id='ClaimActive'",[],|r|r.get::<_,String>(0)).unwrap(),"third");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(conn.query_row("SELECT source_job_id FROM media_source_association",[],|r|r.get::<_,String>(0)).unwrap(),"first");
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_tombstone_and_active_claim_preserve_authorization() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimDelete";
+        seed_legacy_identity_candidate(&conn,"deleted",url,1);assert_eq!(legacy_identity_link(&conn,url).as_deref(),Some("deleted"));
+        conn.execute("UPDATE library_item SET file_status='operator_deleted',file_redownload_authorized_job_id='original' WHERE id='deleted'",[]).unwrap();
+        let denied=claim_download_source_controlled(&paths,url,"denied",true,false,"single",None,|_|Ok(()),|_|panic!("unapproved tombstone cannot probe")).unwrap();assert_eq!(denied,DownloadSourceClaim::OperatorDeleted("deleted".into()));
+        conn.execute("UPDATE media_source_identity SET active_job_id='inflight',updated_at_ms=?1 WHERE media_id='ClaimDelete'",[now_ms()]).unwrap();
+        assert_eq!(claim_download_source_controlled(&paths,url,"replacement",true,true,"single",None,|_|Ok(()),|_|panic!("active claim cannot probe")).unwrap(),DownloadSourceClaim::Active("inflight".into()));
+        assert_eq!(conn.query_row("SELECT file_redownload_authorized_job_id FROM library_item WHERE id='deleted'",[],|r|r.get::<_,String>(0)).unwrap(),"original");
+        assert_eq!(conn.query_row("SELECT count(*) FROM media_source_association",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(conn.query_row("SELECT source_job_id FROM media_source_association",[],|r|r.get::<_,String>(0)).unwrap(),"denied");
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_post_probe_state_change_retains_existing_second_cas() {
+        for change in ["item","active"] {
+            let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let url="https://youtu.be/ClaimProbe1";seed_legacy_identity_candidate(&conn,"original",url,1);
+            let runtime=db::AppDatabase::for_paths(&paths).unwrap();
+            let result=claim_download_source_controlled(&paths,url,"claim",true,false,"single",None,|_|Ok(()),|_| {
+                assert!(!runtime.snapshot().writer_active);
+                if change=="item" {conn.execute("UPDATE library_item SET media_path='changed.mkv' WHERE id='original'",[]).unwrap();}
+                else {assert_eq!(claim_download_source_controlled(&paths,url,"competing",true,false,"single",None,|_|Ok(()),|_|MediaPathObservation::Missing).unwrap(),DownloadSourceClaim::Claimed);}
+                MediaPathObservation::Missing
+            });
+            let active=conn.query_row("SELECT active_job_id FROM media_source_identity WHERE media_id='ClaimProbe1'",[],|r|r.get::<_,Option<String>>(0)).unwrap();
+            if change=="item" {assert!(matches!(result,Err(EngineError::InstallFailed(message))if message.starts_with("canonical media state changed during the storage probe")));assert_eq!(active,None);}
+            else {assert_eq!(result.unwrap(),DownloadSourceClaim::Active("competing".into()));assert_eq!(active.as_deref(),Some("competing"));}
+        }
+    }
+
+    #[test]
+    fn wp0340_single_claim_read_cancellation_and_shutdown_publish_no_initial_rows() {
+        for shutdown in [false,true] {
+            let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));let runtime=db::AppDatabase::for_paths(&paths).unwrap();
+            let result=claim_download_source_controlled(&paths,"https://youtu.be/ClaimStop01","claim",true,false,"single",None,|_| {
+                assert_eq!(runtime.snapshot().active_readers,0);
+                if shutdown {runtime.shutdown_and_drain(Duration::from_secs(1))?;Ok(())}else{Err(EngineError::JobInterruptedByShutdown)}
+            },|_|panic!("stopped claim cannot probe"));
+            if shutdown {assert!(matches!(result,Err(EngineError::DatabaseRuntime(_))));}else{assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown)));}
+            for table in ["media_source_identity","media_source_alias","media_source_association"] {assert_eq!(conn.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0)).unwrap(),0);}
+            assert!(!runtime.snapshot().writer_active);
+        }
+    }
+
+    #[test]
+    fn wp0340_preflight_read_miss_invalidated_by_import_and_reader_released() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadMiss001";let sources=preflight_read_sources(url);let mut attempts=0;
+        let result=preflight_identity_chunk_controlled(&paths,&sources,&mut ||false,|attempt| {
+            attempts+=1;let state=db::AppDatabase::for_paths(&paths)?.snapshot();assert_eq!(state.active_readers,0);assert!(!state.writer_active);
+            if attempt==0 {seed_legacy_identity_candidate(&conn,"late",url,1);}Ok(())
+        }).unwrap();
+        assert_eq!(attempts,2);assert_eq!(result[&0].1.0.as_deref(),Some("late"));
+    }
+
+    #[test]
+    fn wp0340_preflight_read_candidate_changes_discard_old_positive_and_rowid_order() {
+        for change in ["source","id","created","delete","rowid","_rowid_","oid"] {
+            let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadChange1";
+            seed_legacy_identity_candidate(&conn,"fallback",url,1);seed_legacy_identity_candidate(&conn,"old",url,2);
+            if matches!(change,"rowid"|"_rowid_"|"oid") {conn.execute("UPDATE library_item SET created_at_ms=2 WHERE id='fallback'",[]).unwrap();}
+            let mut attempts=0;let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {
+                attempts+=1;if attempt==0 {
+                    let sql=match change {"source"=>"UPDATE library_item SET source_uri='https://example.com/ReadChange1' WHERE id='old'".into(),"id"=>"UPDATE library_item SET id='new-id' WHERE id='old'".into(),"created"=>"UPDATE library_item SET created_at_ms=0 WHERE id='old'".into(),"delete"=>"DELETE FROM library_item WHERE id='old'".into(),alias=>format!("UPDATE library_item SET {alias}=1000 WHERE id='fallback'")};conn.execute(&sql,[])?;
+                }Ok(())
+            }).unwrap();
+            assert_eq!(attempts,2,"{change}");assert_eq!(result[&0].1.0.as_deref(),Some(if change=="id" {"new-id"}else{"fallback"}),"{change}");
+        }
+    }
+
+    #[test]
+    fn wp0340_preflight_read_current_link_claim_and_projection_win_over_prepared() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadCurrent1";let source=canonical_media_source(url).unwrap();
+        seed_legacy_identity_candidate(&conn,"candidate",url,2);seed_legacy_identity_candidate(&conn,"protected",url,1);
+        let generation=db::library_source_candidate_version(&conn).unwrap().0;
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {
+            assert_eq!(attempt,0);ensure_source_identity_row_conn(&conn,&source,url)?;
+            conn.execute("UPDATE media_source_identity SET library_item_id='protected',active_job_id='inflight-publish',updated_at_ms=?1 WHERE service='youtube' AND media_id=?2",params![now_ms(),source.media_id])?;
+            conn.execute("UPDATE library_item SET title='Fresh title',media_path='fresh.mkv',file_status='operator_deleted' WHERE id='protected'",[])?;
+            assert_eq!(db::library_source_candidate_version(&conn)?.0,generation);Ok(())
+        }).unwrap();
+        assert_eq!(result[&0].0.as_deref(),Some("inflight-publish"));let row=&result[&0].1;assert_eq!(row.0.as_deref(),Some("protected"));assert_eq!(row.1.as_deref(),Some("Fresh title"));assert_eq!(row.2.as_deref(),Some("fresh.mkv"));assert_eq!(row.5.as_deref(),Some("operator_deleted"));
+    }
+
+    #[test]
+    fn wp0340_preflight_read_linked_then_unlinked_retries_unknown_instead_of_miss() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadUnlink1";seed_legacy_identity_candidate(&conn,"existing",url,1);assert_eq!(legacy_identity_link(&conn,url).as_deref(),Some("existing"));let mut attempts=0;
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {
+            attempts+=1;if attempt==0 {conn.execute("UPDATE media_source_identity SET library_item_id=NULL WHERE media_id='ReadUnlink1'",[])?;}Ok(())
+        }).unwrap();assert_eq!(attempts,2);assert_eq!(result[&0].1.0.as_deref(),Some("existing"));
+    }
+
+    #[test]
+    fn wp0340_preflight_read_schema_cookie_invalidates_and_missing_trigger_refuses() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadSchema1";let mut attempts=0;
+        preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {attempts+=1;if attempt==0 {conn.execute_batch("CREATE INDEX owned_schema_change ON library_item(title)")?;}Ok(())}).unwrap();assert_eq!(attempts,2);
+        conn.execute_batch("DROP TRIGGER trg_library_source_candidates_insert").unwrap();assert!(preflight_identity_chunk(&paths,&preflight_read_sources(url),&mut ||false).is_err());
+    }
+
+    #[test]
+    fn wp0340_preflight_read_four_invalidations_refuse_without_partial_identity() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadRetry01";let mut attempts=0;
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {attempts+=1;seed_legacy_identity_candidate(&conn,&format!("other{attempt}"),"https://example.com/unrelated",attempt as i64);Ok(())});
+        assert!(matches!(result,Err(EngineError::InstallFailed(message))if message.starts_with("library_source_candidates_changed:")));assert_eq!(attempts,4);assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn wp0340_preflight_read_cancel_after_scan_has_no_writer_admission() {
+        let (_dir,_conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let stop=std::cell::Cell::new(false);let runtime=db::AppDatabase::for_paths(&paths).unwrap();
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources("https://youtu.be/ReadStop001"),&mut ||stop.get(),|_| {assert_eq!(runtime.snapshot().active_readers,0);stop.set(true);Ok(())});
+        assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown)));let snapshot=runtime.snapshot();assert!(!snapshot.writer_active);assert!(!snapshot.recent_receipts.iter().any(|receipt|format!("{:?}",receipt.mode)=="Write"));
+    }
+
+    #[test]
+    fn wp0340_preflight_read_error_retries_only_after_exact_identity_link_change() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadRelink1";let source=canonical_media_source(url).unwrap();
+        seed_legacy_identity_candidate(&conn,"protected","https://example.com/protected",1);seed_legacy_identity_candidate(&conn,"bad","https://example.com/ReadRelink1",2);conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();let generation=db::library_source_candidate_version(&conn).unwrap().0;let mut attempts=0;
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {
+            attempts+=1;if attempt==0 {ensure_source_identity_row_conn(&conn,&source,url)?;conn.execute("UPDATE media_source_identity SET library_item_id='protected' WHERE service='youtube' AND media_id=?1",[&source.media_id])?;assert_eq!(db::library_source_candidate_version(&conn)?.0,generation);}Ok(())
+        }).unwrap();assert_eq!(attempts,2);assert_eq!(result[&0].1.0.as_deref(),Some("protected"));
+        conn.execute("UPDATE media_source_identity SET library_item_id=NULL",[]).unwrap();
+        let mut unchanged_attempts=0;let error=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|_| {unchanged_attempts+=1;Ok(())}).unwrap_err();assert!(matches!(error,EngineError::Database(_)));assert_eq!(unchanged_attempts,1);
+    }
+
+    #[test]
+    fn wp0340_preflight_read_stale_decode_error_is_discarded_after_mutation() {
+        let (_dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(_dir.path().join("app"));let url="https://youtu.be/ReadDecode1";seed_legacy_identity_candidate(&conn,"valid",url,1);seed_legacy_identity_candidate(&conn,"bad","https://example.com/ReadDecode1",2);conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();let mut attempts=0;
+        let result=preflight_identity_chunk_controlled(&paths,&preflight_read_sources(url),&mut ||false,|attempt| {attempts+=1;if attempt==0 {conn.execute("DELETE FROM library_item WHERE id IS NULL",[])?;}Ok(())}).unwrap();assert_eq!(attempts,2);assert_eq!(result[&0].1.0.as_deref(),Some("valid"));
+    }
+
+    #[test]
+    fn wp0340_preflight_stop_preserves_completed_identities_and_active_claim() {
+        let dir=tempfile::tempdir().unwrap();let paths=AppPaths::new(dir.path().join("app"));db::ensure_schema(&paths).unwrap();
+        let urls=(0..130).map(|n|format!("https://www.youtube.com/watch?v=stop{:07}",n)).collect::<Vec<_>>();
+        let first=canonical_media_source(&urls[0]).unwrap();
+        let conn=db::open(&paths).unwrap();ensure_source_identity_conn(&conn,&first,&urls[0]).unwrap();
+        conn.execute("UPDATE media_source_identity SET active_job_id='existing-live-claim',updated_at_ms=?1 WHERE service='youtube' AND media_id=?2",params![now_ms(),first.media_id]).unwrap();drop(conn);
+        let result=preflight_download_urls_cancellable(&paths,&urls,None,|| {
+            let conn=db::open_readonly(&paths).unwrap();let count:i64=conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get(0)).unwrap();count>=64
+        });
+        assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown)));
+        let conn=db::open_readonly(&paths).unwrap();assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),64);
+        assert_eq!(conn.query_row("SELECT active_job_id FROM media_source_identity WHERE service='youtube' AND media_id=?1",[first.media_id],|r|r.get::<_,String>(0)).unwrap(),"existing-live-claim");
+        assert_eq!(conn.query_row("SELECT count(*) FROM job",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+    #[test]
+    fn wp0340_preflight_stop_during_probe_preserves_atomic_chunk_and_refuses_next_chunk() {
+        let dir=tempfile::tempdir().unwrap();let paths=AppPaths::new(dir.path().join("app"));db::ensure_schema(&paths).unwrap();
+        let first="https://www.youtube.com/watch?v=probe000001".to_string();let second="https://www.youtube.com/watch?v=probe000002".to_string();
+        seed_lineage_item(&paths,"probe-original",1,&first,"Preserved title","unprobed-existing.mkv");
+        let stop=std::cell::Cell::new(false);let probes=std::cell::Cell::new(0);
+        let result=preflight_download_urls_controlled(&paths,&[first,second],||stop.get(),|_| {probes.set(probes.get()+1);stop.set(true);MediaPathObservation::Present});
+        assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown)));assert_eq!(probes.get(),1);
+        let conn=db::open_readonly(&paths).unwrap();assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(conn.query_row("SELECT library_item_id FROM media_source_identity WHERE library_item_id IS NOT NULL",[],|r|r.get::<_,String>(0)).unwrap(),"probe-original");
+        assert_eq!(conn.query_row("SELECT title FROM library_item WHERE id='probe-original'",[],|r|r.get::<_,String>(0)).unwrap(),"Preserved title");
+    }
+    #[test]
+    fn wp0340_preflight_stop_at_return_refuses_partial_projection() {
+        let dir=tempfile::tempdir().unwrap();let paths=AppPaths::new(dir.path().join("app"));db::ensure_schema(&paths).unwrap();
+        let mut checks=0;
+        let result=preflight_download_urls_cancellable(&paths,&["invalid-url".into()],None,|| {checks+=1;checks>3});
+        assert!(matches!(result,Err(EngineError::JobInterruptedByShutdown)));
+        let conn=db::open_readonly(&paths).unwrap();assert_eq!(conn.query_row("SELECT count(*) FROM media_source_identity",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    fn batch_identity_links(conn: &rusqlite::Connection, urls: &[&str]) -> Vec<Option<String>> {
+        let sources = urls.iter().enumerate().map(|(i,url)| (i, canonical_media_source(url).unwrap(), (*url).to_string())).collect::<Vec<_>>();
+        let patterns = preflight_legacy_patterns(&sources);
+        resolve_preflight_legacy_batch_conn(conn, &sources, patterns.as_ref()).unwrap();
+        sources.iter().map(|(_,source,_)| conn.query_row("SELECT library_item_id FROM media_source_identity WHERE service=?1 AND media_id=?2",params![source.service,source.media_id],|row|row.get(0)).unwrap()).collect()
+    }
+
+    fn assert_batch_matches_single(conn: &rusqlite::Connection, urls: &[&str]) {
+        let expected = urls.iter().map(|url| legacy_identity_link(conn,url)).collect::<Vec<_>>();
+        conn.execute("DELETE FROM media_source_alias",[]).unwrap();
+        conn.execute("DELETE FROM media_source_identity",[]).unwrap();
+        assert_eq!(batch_identity_links(conn,urls), expected);
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_matches_alias_case_literal_and_fallback_oracles() {
+        let (_dir,conn)=legacy_identity_fixture();
+        for (id,url) in [
+            ("watch","https://youtube.com/watch?v=Batch_A-01&list=z"),
+            ("short","https://youtube.com/shorts/BatchShort1"),
+            ("live","https://youtube.com/live/BatchLive01"),
+            ("embed","https://youtube.com/embed/BatchEmbed1"),
+            ("case","https://youtu.be/batchcase01"),
+            ("wild","https://youtu.be/wild_%id"),
+            ("foreign","https://example.com/BatchOther1"),
+            ("unicode","https://youtu.be/é"),
+        ] {seed_legacy_identity_candidate(&conn,id,url,10);}
+        assert_batch_matches_single(&conn,&[
+            "https://youtu.be/Batch_A-01","https://youtu.be/BatchShort1","https://youtu.be/BatchLive01",
+            "https://youtu.be/BatchEmbed1","https://youtu.be/BatchCase01","https://youtube.com/watch?v=wild_%25id",
+            "https://youtu.be/BatchOther1","https://youtube.com/watch?v=%C3%A9"]);
+    }
+
+    #[test]
+    fn preflight_generation_index_reuses_distinct_misses_and_invalidates_after_import() {
+        let (dir,conn)=legacy_identity_fixture();
+        let paths=AppPaths::new(dir.path().join("app"));
+        {
+            let tx=conn.unchecked_transaction().unwrap();
+            for n in 0..512 {seed_legacy_identity_candidate(&tx,&format!("unrelated{n}"),&format!("https://example.com/unrelated/{n}/{}","padding-".repeat(1024)),1);}
+            seed_legacy_identity_candidate(&tx,"kept","https://youtube.com/shorts/CacheFound1",2);
+            tx.commit().unwrap();
+        }
+        let lookup=|url:&str| {
+            db::AppDatabase::begin_vfs_timing_probe();
+            let result={
+                let read=db::open_readonly(&paths).unwrap();let tx=read.unchecked_transaction().unwrap();
+                let source=canonical_media_source(url).unwrap();
+                let result=read_preflight_legacy_candidates_conn(&tx,&[(0,source,url.into())],None).unwrap();
+                tx.commit().unwrap();result
+            };
+            db::AppDatabase::finish_vfs_timing_probe();
+            (result,db::AppDatabase::vfs_open_read_timing_probe()[1].1)
+        };
+        let (first,cold_reads)=lookup("https://youtu.be/CacheMiss01");assert_eq!(first,vec![Some(None)]);
+        let (second,warm_reads)=lookup("https://youtu.be/CacheMiss02");assert_eq!(second,vec![Some(None)]);
+        assert!(cold_reads>warm_reads.saturating_add(100),"Distinct misses must reuse the generation index: cold={cold_reads}, warm={warm_reads}");
+        assert_eq!(lookup("https://youtu.be/CacheFound1").0,vec![Some(Some("kept".into()))]);
+        seed_legacy_identity_candidate(&conn,"late","https://youtu.be/CacheMiss02",3);
+        assert_eq!(lookup("https://youtu.be/CacheMiss02").0,vec![Some(Some("late".into()))]);
+    }
+
+    #[test]
+    fn preflight_generation_index_preserves_raw_fifty_nul_and_malformed_candidates() {
+        let (dir,conn)=legacy_identity_fixture();let paths=AppPaths::new(dir.path().join("app"));
+        seed_legacy_identity_candidate(&conn,"older-valid","https://youtu.be/CacheCap001",1);
+        for n in 0..50 {seed_legacy_identity_candidate(&conn,&format!("decoy{n}"),&format!("https://example.com/cachecap001/{n}"),2);}
+        seed_legacy_identity_candidate(&conn,"nul","https://example.com/\0CacheNul001",3);
+        seed_legacy_identity_candidate(&conn,"winner","https://youtu.be/CacheBad001",4);
+        seed_legacy_identity_candidate(&conn,"bad","https://example.com/CacheBad001",1);
+        conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();
+        let read=db::open_readonly(&paths).unwrap();let tx=read.unchecked_transaction().unwrap();
+        for url in ["https://youtu.be/CacheCap001","https://youtu.be/CacheNul001","https://youtu.be/CacheBad001"] {
+            let source=canonical_media_source(url).unwrap();
+            let oracle=legacy_source_candidate_read_conn(&tx,&source,url);
+            let indexed=read_preflight_legacy_candidates_conn(&tx,&[(0,source,url.into())],None);
+            match (oracle,indexed) {
+                (Ok(expected),Ok(actual))=>assert_eq!(actual,vec![Some(expected)]),
+                (Err(_),Err(_))=>{},
+                _=>panic!("Cached raw50 candidate semantics differ from SQLite oracle"),
+            }
+        }
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_raw_fifty_ties_wrongcase_and_null_match_oracle() {
+        let (_dir,conn)=legacy_identity_fixture();
+        seed_legacy_identity_candidate(&conn,"older-valid","https://youtu.be/BatchCap01",10);
+        for i in 0..50 {seed_legacy_identity_candidate(&conn,&format!("decoy{i}"),&format!("https://example.com/batchcap01/{i}"),10);}
+        seed_legacy_identity_candidate(&conn,"nul-decoy","https://example.com/\0BatchNul01",11);
+        assert_batch_matches_single(&conn,&["https://youtu.be/BatchCap01","https://youtu.be/BatchNul01"]);
+        assert_eq!(batch_identity_links(&conn,&["https://youtu.be/BatchCap01"]),vec![None]);
+        conn.execute("DELETE FROM library_item WHERE id='decoy0'",[]).unwrap();
+        assert_batch_matches_single(&conn,&["https://youtu.be/BatchCap01"]);
+        assert_eq!(batch_identity_links(&conn,&["https://youtu.be/BatchCap01"]),vec![Some("older-valid".into())]);
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_miss_rechecks_late_import_and_preserves_existing_link() {
+        let (_dir,conn)=legacy_identity_fixture();
+        let url="https://youtu.be/BatchLate01";
+        assert_eq!(batch_identity_links(&conn,&[url]),vec![None]);
+        seed_legacy_identity_candidate(&conn,"late",url,1);
+        assert_eq!(batch_identity_links(&conn,&[url]),vec![Some("late".into())]);
+        seed_legacy_identity_candidate(&conn,"newer",url,2);
+        assert_eq!(batch_identity_links(&conn,&[url]),vec![Some("late".into())]);
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_nontext_storage_uses_original_oracle() {
+        let (_dir,conn)=legacy_identity_fixture();
+        seed_legacy_identity_candidate(&conn,"blob","https://youtu.be/BatchBlob01",1);
+        conn.execute("UPDATE library_item SET source_uri=CAST(source_uri AS BLOB) WHERE id='blob'",[]).unwrap();
+        let source=canonical_media_source("https://youtu.be/BatchBlob01").unwrap();
+        let original=ensure_source_identity_conn(&conn,&source,"https://youtu.be/BatchBlob01").map(|_|());
+        conn.execute("DELETE FROM media_source_alias",[]).unwrap();conn.execute("DELETE FROM media_source_identity",[]).unwrap();
+        let sources=vec![(0,source,"https://youtu.be/BatchBlob01".into())];
+        let batch=resolve_preflight_legacy_batch_conn(&conn,&sources,preflight_legacy_patterns(&sources).as_ref());
+        assert_eq!(original.is_ok(),batch.is_ok());
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_decodes_all_raw_candidates_even_after_winner() {
+        let (_dir,conn)=legacy_identity_fixture();
+        let url="https://youtu.be/BatchDecode1";
+        seed_legacy_identity_candidate(&conn,"winner",url,10);
+        seed_legacy_identity_candidate(&conn,"bad", "https://example.com/BatchDecode1",1);
+        for malformed_id in [true,false] {
+            if malformed_id {
+                conn.execute("UPDATE library_item SET id=NULL WHERE id='bad'",[]).unwrap();
+            } else {
+                conn.execute("UPDATE library_item SET id='bad',source_uri=CAST(?1 AS TEXT) WHERE id IS NULL",[b"https://example.com/BatchDecode1\xff".as_slice()]).unwrap();
+            }
+            let source=canonical_media_source(url).unwrap();
+            assert!(ensure_source_identity_conn(&conn,&source,url).is_err());
+            conn.execute("DELETE FROM media_source_alias",[]).unwrap();conn.execute("DELETE FROM media_source_identity",[]).unwrap();
+            let sources=vec![(0,source,url.into())];
+            assert!(resolve_preflight_legacy_batch_conn(&conn,&sources,preflight_legacy_patterns(&sources).as_ref()).is_err());
+            conn.execute("DELETE FROM media_source_alias",[]).unwrap();conn.execute("DELETE FROM media_source_identity",[]).unwrap();
+        }
+        let paths=AppPaths::new(_dir.path().join("app"));
+        let mut checks=0;
+        let error=preflight_download_urls_cancellable(&paths,&[url.into()],None,|| {checks+=1;checks>5}).unwrap_err();
+        assert!(matches!(error,EngineError::Database(_)),"Malformed stored data is not a shutdown admission refusal: {error}");
+    }
+
+    #[test]
+    fn wp0340_preflight_batch_probes_after_writer_release_and_keeps_input_order() {
+        let dir=tempfile::tempdir().unwrap();let paths=AppPaths::new(dir.path().join("app"));db::ensure_schema(&paths).unwrap();
+        let url="https://youtu.be/BatchProbe1".to_string();seed_lineage_item(&paths,"probe",1,&url,"Kept","outside-writer.mkv");
+        let result=preflight_download_urls_controlled(&paths,&["invalid".into(),url.clone(),url],||false,|_| {
+            let mut conn=db::write_context(&paths).expect("probe cannot run under another writer permit");
+            let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();tx.commit().unwrap();MediaPathObservation::Present
+        }).unwrap();
+        assert_eq!(result.iter().map(|r|r.status.as_str()).collect::<Vec<_>>(),vec!["invalid","present","duplicate_input"]);
+        assert_eq!(result.iter().map(|r|r.input_index).collect::<Vec<_>>(),vec![0,1,2]);
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_uses_covering_candidates_and_rowid_lookup() {
+        let (_dir, conn) = legacy_identity_fixture();
+        let details = conn.prepare(&format!("EXPLAIN QUERY PLAN {LEGACY_SOURCE_CANDIDATES_SQL}"))
+            .unwrap().query_map(params!["https://youtu.be/missing", "%missing%"], |row| row.get::<_, String>(3))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().join("\n");
+        assert!(details.contains("COVERING INDEX idx_library_item_source_uri_created"), "{details}");
+        assert!(details.contains("MATERIALIZE candidates"), "{details}");
+        assert!(details.contains("SEARCH li USING INTEGER PRIMARY KEY (rowid=?)"), "{details}");
+        assert!(!details.contains("USING INDEX idx_library_item_created"), "{details}");
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_preserves_canonical_filter_and_aliases() {
+        let (_dir, conn) = legacy_identity_fixture();
+        for (media_id, candidate_url, expected) in [
+            ("WatchCase01", "https://www.youtube.com/watch?v=WatchCase01&list=abc", true),
+            ("ShortsCase1", "https://www.youtube.com/shorts/ShortsCase1?feature=share", true),
+            ("ShortLink01", "https://youtu.be/ShortLink01?t=4", true),
+            ("LiveCase001", "https://www.youtube.com/live/LiveCase001", true),
+            ("EmbedCase01", "https://www.youtube.com/embed/EmbedCase01", false),
+            ("ForeignCase", "https://example.com/ForeignCase", false),
+            ("NestedCase1", "https://example.com/?url=https://www.youtube.com/watch?v=NestedCase1", false),
+            ("CaseMatch01", "https://www.youtube.com/watch?v=casematch01", false),
+        ] {
+            seed_legacy_identity_candidate(&conn, media_id, candidate_url, 10);
+            let input = format!("https://www.youtube.com/watch?v={media_id}");
+            assert_eq!(legacy_identity_link(&conn, &input), expected.then(|| media_id.to_string()), "{candidate_url}");
+        }
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_miss_is_rechecked_after_late_import_and_link_is_stable() {
+        let (_dir, conn) = legacy_identity_fixture();
+        let url = "https://www.youtube.com/watch?v=LateImport1";
+        assert_eq!(legacy_identity_link(&conn, url), None);
+        seed_legacy_identity_candidate(&conn, "old-import", "https://youtu.be/LateImport1", 1);
+        assert_eq!(legacy_identity_link(&conn, url).as_deref(), Some("old-import"));
+        seed_legacy_identity_candidate(&conn, "newer-import", url, 2);
+        assert_eq!(legacy_identity_link(&conn, url).as_deref(), Some("old-import"));
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_raw_limit_precedes_canonical_filter() {
+        let (_dir, conn) = legacy_identity_fixture();
+        let url = "https://www.youtube.com/watch?v=RawLimit001";
+        seed_legacy_identity_candidate(&conn, "older-valid", url, 1);
+        for i in 0..50 {
+            seed_legacy_identity_candidate(&conn, &format!("raw-{i}"), &format!("https://example.com/RawLimit001/{i}"), i + 2);
+        }
+        assert_eq!(legacy_identity_link(&conn, url), None, "The 51st raw candidate remains excluded");
+        conn.execute("DELETE FROM library_item WHERE id='raw-0'", []).unwrap();
+        assert_eq!(legacy_identity_link(&conn, url).as_deref(), Some("older-valid"));
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_preserves_literal_wildcards_and_sql_case_behavior() {
+        let (_dir, conn) = legacy_identity_fixture();
+        for (id, uri) in [
+            ("literal", "https://youtu.be/wild_%id"),
+            ("wildcard-decoy", "https://youtu.be/wildXXid"),
+            ("case-decoy", "https://youtu.be/WILD_%ID"),
+        ] {
+            seed_legacy_identity_candidate(&conn, id, uri, 1);
+        }
+        let mut stmt = conn.prepare(LEGACY_SOURCE_CANDIDATES_SQL).unwrap();
+        let rows = stmt.query_map(params!["not-an-exact-uri", "%wild\\_\\%id%"], |row| row.get::<_, String>(0))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(rows, vec!["case-decoy", "literal"], "LIKE remains ASCII-insensitive while wildcards are literal");
+        assert_eq!(legacy_identity_link(&conn, "https://www.youtube.com/watch?v=wild_%25id").as_deref(), Some("literal"));
+    }
+
+    #[test]
+    fn wp0340_legacy_identity_preserves_observed_tie_order_and_fifty_row_cap() {
+        let (_dir, conn) = legacy_identity_fixture();
+        for i in 0..70 {
+            seed_legacy_identity_candidate(&conn, &format!("tie-{i}"), &format!("https://example.com/TieBoundary/{i:03}"), 10);
+        }
+        let rows = conn.prepare(LEGACY_SOURCE_CANDIDATES_SQL).unwrap()
+            .query_map(params!["not-an-exact-uri", "%TieBoundary%"], |row| row.get::<_, String>(0))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(rows, (20..70).rev().map(|i| format!("tie-{i}")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn wp0338_title_hydration_releases_outer_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app"));
+        db::ensure_schema(&paths).unwrap();
+        seed_lineage_item(&paths, "reader-item", 1, "https://www.youtube.com/watch?v=reader12345", "Reader title", "reader.mkv");
+        let database = db::AppDatabase::for_paths(&paths).unwrap();
+        let held = (0..3).map(|i| database.read_context(db::DatabaseOperationContext::new("wp0338", format!("held-{i}"))).unwrap()).collect::<Vec<_>>();
+        // Counterfactual: the former outer scope consumes the last slot before hydration.
+        let outer = db::open_readonly(&paths).unwrap();
+        assert!(hydrate_library_display_titles(&paths, &mut []).unwrap_err().to_string().contains("read_admission_timeout"));
+        drop(outer);
+        assert_eq!(list_items_by_file_status(&paths, 10, 0, Some("available")).unwrap().len(), 1);
+        assert_eq!(query_items_page(&paths, 10, 0, None, None, None, None, false, None, None).unwrap().items.len(), 1);
+        assert!(list_subscription_items_by_file_status(&paths, "absent-subscription", "available", 10).unwrap().is_empty());
+        assert!(list_subscription_items_by_file_status(&paths, "absent-subscription", "deleted", 10).unwrap().is_empty());
+        assert_eq!(database.snapshot().active_readers, 3);
+        drop(held);
+        assert_eq!(database.snapshot().active_readers, 0);
+    }
 
     #[test]
     fn available_library_list_uses_file_status_created_index() {
@@ -5087,6 +6281,7 @@ WHERE
             10,
             DownloadedFileLineageInput {
                 source_job_id: "atomic-success-job".to_string(),
+                source_job_attempt_no: None,
                 source_batch_id: None,
                 source_subscription_id: None,
                 classification,
@@ -5132,6 +6327,7 @@ WHERE
             20,
             DownloadedFileLineageInput {
                 source_job_id: "atomic-failure-job".to_string(),
+                source_job_attempt_no: None,
                 source_batch_id: None,
                 source_subscription_id: None,
                 classification: classify_direct_download_execution(failure_url, None)
@@ -5267,6 +6463,30 @@ WHERE
     fn thumbnail_cache_file_name_is_sanitized() {
         let key = thumbnail_cache_file_name("  ab/cd:ef?gh  ");
         assert_eq!(key, "ab_cd_ef_gh.jpg");
+    }
+
+    #[test]
+    fn thumbnail_cache_maintenance_coalesces_while_cleanup_is_blocked() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        let (entered, observed) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let sender = spawn_thumbnail_cache_maintenance(Duration::ZERO, move |_| {
+            entered.send(()).expect("observe worker");
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+        }).expect("start maintenance");
+
+        sender.try_send(paths.clone()).expect("first request");
+        observed.recv_timeout(Duration::from_secs(2)).expect("cleanup entered");
+        sender.try_send(paths.clone()).expect("one pending sweep");
+        for _ in 0..100 {
+            assert!(matches!(sender.try_send(paths.clone()), Err(mpsc::TrySendError::Full(_))));
+        }
+        assert!(observed.try_recv().is_err(), "only one cleanup can run");
+        release.send(()).expect("release first cleanup");
+        observed.recv_timeout(Duration::from_secs(2)).expect("pending sweep runs");
+        drop(sender);
+        release.send(()).expect("release pending cleanup");
     }
 
     #[test]
@@ -5459,6 +6679,27 @@ INSERT INTO library_item (
         let mut titles: Vec<String> = items.iter().map(|i| i.title.clone()).collect();
         titles.sort();
         assert_eq!(titles, vec!["Alpha".to_string(), "Gamma".to_string()]);
+    }
+
+    #[test]
+    fn checked_relocation_refuses_stale_path_and_preserves_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().join("app_data"));
+        db::ensure_schema(&paths).unwrap();
+        let original = dir.path().join("original.mkv");
+        let target = dir.path().join("target.mkv");
+        std::fs::write(&original, b"preserved").unwrap();
+        std::fs::write(&target, b"preserved").unwrap();
+        seed_lineage_item(&paths, "relocation-item", 10, "https://www.youtube.com/watch?v=canon123456",
+            "Relocation", &original.to_string_lossy());
+        assert!(relocate_canonical_media_checked(&paths, "relocation-item", "stale", &target).is_err());
+        assert_eq!(get_item_by_id(&paths, "relocation-item").unwrap().media_path, original.to_string_lossy());
+        assert!(relocate_canonical_media_checked(&paths, "relocation-item", &original.to_string_lossy(), &dir.path().join("missing.mkv")).is_err());
+        let item = relocate_canonical_media_checked(&paths, "relocation-item", &original.to_string_lossy(), &target).unwrap();
+        assert_eq!(PathBuf::from(item.media_path), target.canonicalize().unwrap());
+        assert!(relocate_canonical_media_checked(&paths, "relocation-item", &original.to_string_lossy(), &original).is_err());
+        assert_eq!(std::fs::read(original).unwrap(), b"preserved");
+        assert_eq!(std::fs::read(target).unwrap(), b"preserved");
     }
 
     #[test]
@@ -5890,6 +7131,7 @@ FROM library_item li WHERE li.id='deleted-item'
             20,
             DownloadedFileLineageInput {
                 source_job_id: "manual-restore-job".to_string(),
+                source_job_attempt_no: None,
                 source_batch_id: Some("restore-batch".to_string()),
                 source_subscription_id: None,
                 classification: DownloadLineageClassification {
@@ -5950,6 +7192,7 @@ FROM library_item li WHERE li.id='deleted-item'
             12,
             DownloadedFileLineageInput {
                 source_job_id: "reuse-job".to_string(),
+                source_job_attempt_no: None,
                 source_batch_id: Some("reuse-batch".to_string()),
                 source_subscription_id: None,
                 classification: classify_direct_download_execution(source_url, None)
@@ -6259,14 +7502,6 @@ fn media_availability_observation_persists_and_invalidation_forces_refresh() {
     assert!(row.3.is_none());
 }
 
-// Explicitly `#[cfg(test)]`-gated (not relying on enclosing `mod tests`, which closes above this
-// point in the file) so a plain, non-test `cargo check`/build does not try to resolve the
-// `#[cfg(test)]`-gated `MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT` thread-local.
-#[cfg(test)]
-fn media_path_fresh_probe_dispatch_count() -> u64 {
-    MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT.with(|count| count.get())
-}
-
 #[cfg(test)]
 #[test]
 fn fresh_probe_is_never_cached_and_observes_a_deletion_immediately() {
@@ -6380,71 +7615,6 @@ fn bounded_probe_timeout_persists_as_slow_not_unreachable() {
             .expect("slow row"),
         "slow"
     );
-}
-
-#[test]
-fn media_observation_cache_is_bounded_and_evicts_oldest_entry() {
-    let mut cache = media_path_observations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache.clear();
-    drop(cache);
-    for index in 0..=MEDIA_PATH_OBSERVATION_CACHE_CAPACITY {
-        cache_media_path_observation(
-            &format!("bounded-observation-{index}"),
-            MediaPathObservation::Missing,
-        );
-    }
-    let cache = media_path_observations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    assert_eq!(cache.len(), MEDIA_PATH_OBSERVATION_CACHE_CAPACITY);
-    assert!(!cache.contains_key("bounded-observation-0"));
-    assert!(cache.contains_key(&format!(
-        "bounded-observation-{MEDIA_PATH_OBSERVATION_CACHE_CAPACITY}"
-    )));
-}
-
-#[test]
-fn media_observation_generation_map_is_bounded_beyond_4096_paths() {
-    let mut generations = media_path_observation_generations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    generations.clear();
-    for index in 0..=(MEDIA_PATH_OBSERVATION_CACHE_CAPACITY + 64) {
-        let path = format!("bounded-generation-{index}");
-        bound_media_path_observation_generations(&mut generations, &path);
-        generations.insert(path, (index as u64, Instant::now()));
-    }
-    assert_eq!(generations.len(), MEDIA_PATH_OBSERVATION_CACHE_CAPACITY);
-    assert!(!generations.contains_key("bounded-generation-0"));
-    assert!(generations.contains_key(&format!(
-        "bounded-generation-{}",
-        MEDIA_PATH_OBSERVATION_CACHE_CAPACITY + 64
-    )));
-}
-
-#[test]
-fn nas_probe_receipt_preserves_causal_envelope_generation_source_duration_and_result() {
-    let causal = MediaProbeCausalEnvelope {
-        request_id: Some("request-fixture".into()),
-        span_id: Some("span-fixture".into()),
-        incident_id: Some("incident-fixture".into()),
-    };
-    let details = media_path_probe_details(
-        Some(&causal),
-        17,
-        "nas_bounded_worker_pool",
-        Some(Duration::from_millis(23)),
-        Some("unreachable"),
-    );
-    assert_eq!(details["request_id"], "request-fixture");
-    assert_eq!(details["span_id"], "span-fixture");
-    assert_eq!(details["incident_id"], "incident-fixture");
-    assert_eq!(details["generation"], 17);
-    assert_eq!(details["duration_ms"], 23);
-    assert_eq!(details["source"], "nas_bounded_worker_pool");
-    assert_eq!(details["result"], "unreachable");
 }
 
 #[test]
@@ -6849,4 +8019,6 @@ fn alias_aware_dedupe_uses_indexed_bounded_candidates_without_library_scan() {
         .expect("indexed lookup")
         .expect("wanted row");
     assert_eq!(found.id, "wanted");
+
+
 }

@@ -1,0 +1,12 @@
+{
+  "file_id": "WP-0343-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-11-11",
+  "id": "WP-0343",
+  "status": "IN_PROGRESS",
+  "version": 1,
+  "title": "Verified automatic retries for archiver media",
+  "refinement": "WP-0343_MEDIA_AUTO_RETRY_v1_REFINEMENT.json",
+  "scope": ["Video singles and subscription members", "Other Video", "Instagram singles and subscriptions", "TikTok singles and subscriptions", "Image Archiver singles and subscriptions", "Jobs and archiver failure visibility"],
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0343/summary.md"
+}

@@ -1,0 +1,53 @@
+{
+  "file_id": "WP-0336-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-14",
+  "id": "WP-0336",
+  "version": 1,
+  "title": "Canonical relocation bridge and misplaced download recovery",
+  "status": "DONE",
+  "board": "../TASK_BOARD.md",
+  "refinement": "WP-0336_CANONICAL_RELOCATION_v1_REFINEMENT.json",
+  "operator_request": "Add bridge command; move all32 real WP0334 outputs to NAS without overwrite; update library paths; verify fresh NAS download; leave4 fixtures alone",
+  "scope": [
+    "Authenticated library.relocate using existing library relocation and AppDatabase",
+    "Exact old-path guard; existing target SHA256; durable actor/operation receipts; Safe Mode",
+    "Copy32 canonical videos without overwrite; hash before metadata mutation; canonical reread before removing source",
+    "Fresh selected-only download after all32 reconciled"
+  ],
+  "non_goals": [
+    "Offline ISO",
+    "Version or release changelog changes",
+    "Test fixture movement",
+    "Direct SQL production writes",
+    "Stopping nonowned processes without exact operator phrase"
+  ],
+  "acceptance": [
+    "Focused stale path/hash/schema tests pass",
+    "Retained-version managed CoreOnly build and isolated packaged bridge proof",
+    "32 independent canonical library paths point to verified NAS files; no existing target overwritten;4 fixtures unchanged",
+    "Fresh actual MKV output exists on NAS with video/audio and available subtitles; canonical job terminal proof"
+  ],
+  "verification": [
+    "cargo engine checked relocation and existing canonical relocation regression",
+    "cargo desktop relocation schema/hash guard",
+    "Packaged isolated headless command/receipt and canonical database reread",
+    "Production recovery manifest and fresh download byte/ffprobe proof"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0336/20261014/summary.md",
+  "execution": {
+    "focused_tests": "PASS; exact engine2 and desktop1; documented resource-only libtest manifest derivative",
+    "core_build": "PASS; managed CoreOnly 0.1.205; version/changelog unchanged",
+    "packaged_boundary": "PASS; hash/stale/token/schema/replay and canonical reread; opened ready manual screenshot",
+    "migration": "PASS32; canonical reread and SHA256; only media_path changed;4 fixture hashes unchanged",
+    "fresh_nas_download": "PASS; selected-only default NAS root; canonical succeeded;1920x1080 MKV video/audio/eng+kor subtitles;decoded frame inspected",
+    "required_input": null,
+    "backup": "Independent source/backup digest equality for13 protected tables,32 full canonical rows and config bytes",
+    "deployment": "PASS; approved230520 exited; installed exact candidate with NSIS marker; normal background bridge verified",
+    "caveats": [
+      "One transient writer admission timeout; unchanged canonical old path and retained source verified; distinct operation retry completed",
+      "Initial NASA fresh test failed regional audio metadata validation: expected en-US, embedded eng. Failed job and NAS staging retained; policy unchanged",
+      "Source changes uncommitted; version0.1.205 and changelog unchanged"
+    ]
+  }
+}

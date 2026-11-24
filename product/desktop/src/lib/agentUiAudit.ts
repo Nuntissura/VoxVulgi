@@ -5,7 +5,7 @@ export type AgentUiAuditRequest = {
 
 export type AgentUiActionRequest = {
   audit_id?: string;
-  action?: "click" | "scroll_into_view" | "scroll_content" | "activate_product_action" | "set_value" | "select_option";
+  action?: "click" | "scroll_into_view" | "scroll_content" | "scroll_surface" | "activate_product_action" | "set_value" | "select_option";
   scroll_top?: number;
   value?: string;
   actor_id?: string;
@@ -49,6 +49,8 @@ export type AgentUiElement = {
   available_choices: AgentUiSelectChoice[] | null;
   available_choices_truncated: boolean;
   rect: AgentUiRect;
+  scroll?: { top: number; height: number; client_height: number; total_count: number | null; rendered_count: number | null };
+  collection_position?: { position: number; total: number; item_key: string | null; collection_label: string | null };
   safe_actions: string[];
   dom_path: string;
 };
@@ -246,8 +248,10 @@ export function classifySafeAgentActions(
   productActionId = "",
   effectClass = "",
   inputKind = "",
+  scrollSurface = false,
 ): string[] {
   const actions = ["scroll_into_view"];
+  if (scrollSurface) actions.push("scroll_surface");
   if (tag === "summary" || role === "tab" || hasStructuralState || explicitlySafe) actions.push("click");
   if (
     /^[a-z0-9][a-z0-9._-]{2,127}$/.test(productActionId) &&
@@ -335,6 +339,19 @@ function describeElement(element: HTMLElement): AgentUiElement {
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     },
+    ...(element.dataset.agentScrollRegion === "true" ? { scroll: {
+      top: Math.round(element.scrollTop),
+      height: Math.round(element.scrollHeight),
+      client_height: Math.round(element.clientHeight),
+      total_count: element.dataset.totalCount === undefined ? null : Number(element.dataset.totalCount),
+      rendered_count: element.dataset.renderedCount === undefined ? null : Number(element.dataset.renderedCount),
+    } } : {}),
+    ...(element.hasAttribute("aria-posinset") && element.hasAttribute("aria-setsize") ? { collection_position: {
+      position: Number(element.getAttribute("aria-posinset")),
+      total: Number(element.getAttribute("aria-setsize")),
+      item_key: element.dataset.collectionKey ?? null,
+      collection_label: element.closest('[data-agent-scroll-region="true"]')?.getAttribute("aria-label") ?? null,
+    } } : {}),
     safe_actions: classifySafeAgentActions(
       tag,
       role,
@@ -345,6 +362,7 @@ function describeElement(element: HTMLElement): AgentUiElement {
       productActionId,
       rawEffectClass,
       inputKind ?? "",
+      element.dataset.agentScrollRegion === "true",
     ),
     dom_path: domPath(element),
   };
@@ -433,6 +451,13 @@ export function performAgentUiAction(request: AgentUiActionRequest): Record<stri
 
   if (action === "scroll_into_view") {
     target.scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+  } else if (action === "scroll_surface") {
+    if (!before.safe_actions.includes("scroll_surface")) throw new Error("refused undeclared scroll surface");
+    const actorId = normalizeAgentActorId(request.actor_id, true);
+    const requested = Number(request.scroll_top ?? 0);
+    if (!Number.isFinite(requested)) throw new Error("scroll_top must be finite");
+    target.scrollTop = Math.max(0, Math.min(target.scrollHeight - target.clientHeight, requested));
+    return { action, actor_id: actorId, target_before: before, scroll_top: Math.round(target.scrollTop) };
   } else if (action === "click") {
     if (!before.safe_actions.includes("click")) {
       throw new Error(`refused unsafe click for ${before.tag} "${before.name || before.text_preview}"`);

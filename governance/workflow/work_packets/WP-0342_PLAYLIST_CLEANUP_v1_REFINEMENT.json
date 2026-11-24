@@ -1,0 +1,23 @@
+{
+  "file_id": "WP-0342-v1-refinement",
+  "file_kind": "refinement",
+  "updated_at": "2026-11-10",
+  "wp": "WP-0342",
+  "spec_anchors": [
+    "PRODUCT_SPEC.md:88",
+    "PRODUCT_SPEC.md:466",
+    "PRODUCT_SPEC.md:636"
+  ],
+  "research": [
+    "WP-0284 deletion and exact restore",
+    "WP-0341 complete subscription lists",
+    "https://www.sqlite.org/atomiccommit.html"
+  ],
+  "approach": "Reuse full-query selection and canonical file tombstones. Persist removal history separately from current lifecycle. Model never-downloaded entries by provider identity.",
+  "red_team": [
+    "Disclose global effect of removing a shared file",
+    "Failed restore must preserve suppression",
+    "Use canonical membership and exact stable IDs",
+    "Prove with disposable state; preserve live files"
+  ]
+}

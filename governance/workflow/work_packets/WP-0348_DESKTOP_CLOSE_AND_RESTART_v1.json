@@ -1,0 +1,18 @@
+{
+  "file_id": "WP-0348-v1",
+  "file_kind": "work_packet",
+  "id": "WP-0348",
+  "version": 1,
+  "status": "DONE",
+  "title": "Desktop Close and Restart",
+  "updated_at": "2026-11-11",
+  "predecessor": "WP-0332",
+  "acceptance": [
+    "Main-window close and the Close button exit the desktop process through normal shutdown.",
+    "Restart VoxVulgi runs the same shutdown before reopening the application.",
+    "Running download recovery retains original job identity and selected attempt order. The existing queue pause setting is preserved.",
+    "Verify the packaged executable using an isolated profile and actual process, database, and shutdown evidence."
+  ],
+  "research": "WP-0332 records window-close cases and the existing shutdown/active-job recovery proof. WP-0347 records the later minimized-window exit failure. Tauri 2.10.2 AppHandle documentation and source distinguish window close, application exit and event-preserving request_restart.",
+  "proof_summary": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0348/summary.md"
+}

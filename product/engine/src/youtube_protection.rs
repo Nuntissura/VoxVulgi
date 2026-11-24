@@ -22,7 +22,7 @@ pub const POLICY_STATE_OPERATION: &str = OPERATION_DOWNLOAD;
 const RAW_RETENTION_MS: i64 = 90 * 24 * 60 * 60_000;
 const RAW_RETENTION_BATCH_SIZE: usize = 1_000;
 const CANARY_LEASE_MS: i64 = 15 * 60_000;
-const COOLDOWN_META_KEY: &str = "youtube_cooldown_v1";
+pub(crate) const COOLDOWN_META_KEY: &str = "youtube_cooldown_v1";
 const LEGACY_TUNING_META_KEY: &str = "youtube_protection_tuning_v1";
 const LEGACY_ANTIBOT_RECURRING_MIN_SLEEP_META_KEY: &str =
     "antibot_recurring_download_min_sleep_secs";
@@ -55,7 +55,7 @@ impl Default for YoutubeCooldownSettings {
 }
 
 impl YoutubeCooldownSettings {
-    fn normalized(mut self) -> Self {
+    pub(crate) fn normalized(mut self) -> Self {
         self.base_wait_secs = self.base_wait_secs.clamp(600, 86_400);
         self.max_wait_secs = self
             .max_wait_secs
@@ -63,11 +63,11 @@ impl YoutubeCooldownSettings {
         self
     }
 
-    fn base_wait_ms(&self) -> i64 {
+    pub(crate) fn base_wait_ms(&self) -> i64 {
         self.base_wait_secs.saturating_mul(1_000).min(i64::MAX as u64) as i64
     }
 
-    fn max_wait_ms(&self) -> i64 {
+    pub(crate) fn max_wait_ms(&self) -> i64 {
         self.max_wait_secs.saturating_mul(1_000).min(i64::MAX as u64) as i64
     }
 
@@ -2466,6 +2466,12 @@ mod tests {
     fn classifier_keeps_failure_domains_distinct() {
         assert_eq!(
             classify_youtube_outcome(Some("HTTP Error 429: Too Many Requests")),
+            DownloaderOutcomeClass::RateLimited
+        );
+        assert_eq!(
+            classify_youtube_outcome(Some(
+                "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests"
+            )),
             DownloaderOutcomeClass::RateLimited
         );
         assert_eq!(

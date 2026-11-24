@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VoxVulgi SurrealDB trial</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 "Segoe UI", sans-serif; background: #16191d; color: #f0f2f4; }
+    body { margin: 0; }
+    header { padding: 18px 24px; border-bottom: 1px solid #404750; }
+    header p { color: #bfc8d3; margin: 4px 0 0; }
+    h1 { font-size: 22px; margin: 0; }
+    h2 { font-size: 18px; }
+    nav { display: flex; gap: 8px; margin: 16px 24px; }
+    main { margin: 0 24px 24px; }
+    button, select, textarea { font: inherit; color: inherit; background: #252c35; border: 1px solid #697887; border-radius: 4px; padding: 6px 10px; }
+    button[aria-selected="true"] { background: #c4e4fa; color: #17232c; border-color: #c4e4fa; }
+    button:disabled { opacity: .55; }
+    textarea { display: block; width: min(96%, 750px); min-height: 90px; margin: 6px 0 10px; }
+    li { padding: 4px 0; overflow-wrap: anywhere; }
+    #status { min-height: 1.5em; color: #c4e4fa; margin: 12px 24px; }
+    #items, #priority, #queue-results { margin: 14px 0; }
+    select { max-width: 100%; }
+  </style>
+  <script type="module" src="/src/surreal_trial.js"></script>
+</head>
+<body>
+  <header>
+    <h1>VoxVulgi · SurrealDB trial</h1>
+    <p>Disposable profile. Imported jobs stay held.</p>
+  </header>
+  <nav aria-label="Trial views">
+    <button id="tab-singles" aria-selected="true" aria-controls="singles">Singles</button>
+    <button id="tab-playlists" aria-selected="false" aria-controls="playlists">NAS playlists</button>
+    <button id="tab-jobs" aria-selected="false" aria-controls="jobs">Job priority</button>
+    <button id="tab-workers" aria-selected="false" aria-controls="workers">Trial downloads</button>
+  </nav>
+  <p id="status" role="status"></p>
+  <main>
+    <section id="singles">
+      <h2>Queue single videos</h2>
+      <label for="urls">Video URLs, one per line</label>
+      <textarea id="urls" rows="5"></textarea>
+      <button id="enqueue">Queue URLs</button>
+      <ol id="queue-results"></ol>
+    </section>
+    <section id="playlists" hidden>
+      <h2>NAS playlists</h2>
+      <label for="playlist">Playlist</label>
+      <select id="playlist"></select>
+      <button id="more-items" disabled>Load next page</button>
+      <ul id="items"></ul>
+    </section>
+    <section id="jobs" hidden>
+      <h2>Job priority</h2>
+      <button id="refresh">Refresh</button>
+      <ol id="priority"></ol>
+    </section>
+    <section id="workers" hidden>
+      <h2>Trial downloads</h2>
+      <p id="worker-mode"></p>
+      <div id="provider-inputs" hidden>
+        <label for="worker-provider">Provider</label>
+        <select id="worker-provider">
+          <option value="youtube">YouTube</option>
+          <option value="instagram">Instagram</option>
+          <option value="tiktok">TikTok</option>
+        </select>
+        <label for="provider-url">Public video, post or subscription URL</label>
+        <input id="provider-url" type="url" autocomplete="off">
+        <button id="run-provider">Queue download</button>
+        <button id="refresh-provider">Enroll subscription</button>
+      </div>
+      <label for="worker-urls">Fixture URLs, one per line</label>
+      <textarea id="worker-urls" rows="3"></textarea>
+      <button id="run-videos">Queue test videos</button>
+      <button id="run-images">Queue test images</button>
+      <button id="refresh-workers">Refresh</button>
+      <ol id="worker-results"></ol>
+    </section>
+  </main>
+</body>
+</html>

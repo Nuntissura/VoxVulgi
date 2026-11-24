@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use crate::database_status::*;
 
 pub const WRITER_QUEUE_CAPACITY: usize = 64;
 pub const WRITER_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -35,6 +36,33 @@ pub const CANCELLATION_POLICY: &str =
     "cancellable_before_admission_then_raii_rollback_or_terminal_commit";
 
 static NEXT_OPERATION_ID: AtomicU64 = AtomicU64::new(1);
+static APPLICATION_SQLITE_RETIRED: AtomicBool = AtomicBool::new(false);
+
+/// WP-0353: message returned for every SQLite open once a SurrealDB desktop owns the profile.
+pub const APPLICATION_SQLITE_RETIRED_MESSAGE: &str =
+    "This action still depends on the retired SQLite database and is not available in the SurrealDB build yet";
+
+/// True once [`AppDatabase::retired`] has handed the profile to SurrealDB for this process.
+pub fn application_sqlite_retired() -> bool {
+    APPLICATION_SQLITE_RETIRED.load(Ordering::SeqCst)
+}
+
+/// Call before any filesystem change in an operation that will also need SQLite, so a
+/// SurrealDB desktop refuses the whole operation instead of leaving a partial change.
+pub fn require_application_sqlite() -> Result<()> {
+    if application_sqlite_retired() {
+        return Err(EngineError::DatabaseRuntime(APPLICATION_SQLITE_RETIRED_MESSAGE.into()));
+    }
+    Ok(())
+}
+
+pub(super) fn refuse_retired_application_sqlite() -> rusqlite::Result<()> {
+    if !application_sqlite_retired() { return Ok(()); }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+        Some(APPLICATION_SQLITE_RETIRED_MESSAGE.to_owned()),
+    ))
+}
 static RUNTIMES: OnceLock<Mutex<HashMap<PathBuf, Arc<RuntimeInner>>>> = OnceLock::new();
 
 fn runtime_map() -> &'static Mutex<HashMap<PathBuf, Arc<RuntimeInner>>> {
@@ -47,22 +75,6 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
         .as_millis()
         .min(u64::MAX as u128) as u64
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DatabaseMode {
-    Read,
-    Write,
-    Maintenance,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DatabasePriority {
-    Foreground,
-    Background,
-    Maintenance,
 }
 
 #[derive(Debug, Clone)]
@@ -150,116 +162,11 @@ impl DatabaseOperationContext {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ActiveDatabaseOperation {
-    pub operation_id: u64,
-    pub lane: String,
-    pub operation: String,
-    pub request_id: Option<String>,
-    pub mode: DatabaseMode,
-    pub priority: DatabasePriority,
-    pub enqueued_at_ms: u64,
-    pub admitted_at_ms: Option<u64>,
-    pub queue_wait_ms: Option<u64>,
-    pub worker_id: Option<String>,
-    pub batch_identity: Option<String>,
-    pub transaction_behavior: Option<String>,
-    pub phase_ms: BTreeMap<String, u64>,
-    pub row_count: Option<u64>,
-    /// Bytes SQLite read from the database/WAL/journal files on the operation's thread while its
-    /// context was open (read-counting VFS); recorded when the context closes on that thread.
-    pub file_bytes_read: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DatabaseOperationReceipt {
-    pub operation_id: u64,
-    pub lane: String,
-    pub operation: String,
-    pub request_id: Option<String>,
-    pub mode: DatabaseMode,
-    pub priority: DatabasePriority,
-    pub enqueued_at_ms: u64,
-    pub admitted_at_ms: Option<u64>,
-    pub finished_at_ms: u64,
-    pub queue_wait_ms: Option<u64>,
-    pub execution_ms: Option<u64>,
-    pub retry_count: u32,
-    pub outcome: String,
-    pub batch_identity: Option<String>,
-    pub transaction_behavior: Option<String>,
-    pub phase_ms: BTreeMap<String, u64>,
-    pub row_count: Option<u64>,
-    pub file_bytes_read: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DatabaseRuntimeSnapshot {
-    pub connection_reuse: Option<ConnectionReuseProof>,
-    pub checkpoint_maintenance: CheckpointMaintenanceHealth,
-    pub database_path: PathBuf,
-    pub sqlite_version: String,
-    pub sqlite_version_number: i32,
-    pub sqlite_source_id: String,
-    pub writer_capacity: usize,
-    pub waiting_writers: usize,
-    pub writer_active: bool,
-    pub read_executor_limit: usize,
-    pub read_admission_capacity: usize,
-    pub active_readers: usize,
-    pub waiting_readers: usize,
-    pub shutting_down: bool,
-    pub active_operations: Vec<ActiveDatabaseOperation>,
-    pub recent_receipts: Vec<DatabaseOperationReceipt>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WalHealth {
-    pub connection_reuse: Option<ConnectionReuseProof>,
-    pub checkpoint_maintenance: CheckpointMaintenanceHealth,
-    pub database_path: PathBuf,
-    pub wal_path: PathBuf,
-    pub wal_bytes: u64,
-    pub shm_bytes: u64,
-    pub active_readers: usize,
-    pub writer_active: bool,
-    pub waiting_writers: usize,
-    pub oldest_reader_age_ms: Option<u64>,
-    pub long_reader_candidates: Vec<ActiveDatabaseOperation>,
-    pub last_checkpoint: Option<WalCheckpointReceipt>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WalCheckpointReceipt {
-    pub mode: String,
-    pub busy: i64,
-    pub log_frames: i64,
-    pub checkpointed_frames: i64,
-    pub elapsed_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub struct DatabaseContentionReceipt {
     pub classification: String,
     pub database_path: PathBuf,
     pub active_internal_candidates: Vec<ActiveDatabaseOperation>,
     pub recent_receipts: Vec<DatabaseOperationReceipt>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CheckpointMaintenanceHealth {
-    pub enabled: bool,
-    pub owner_state: String,
-    pub last_cycle_at_ms: Option<u64>,
-    pub cycle_age_ms: Option<u64>,
-    pub consecutive_errors: u32,
-    pub last_error: Option<String>,
-    pub last_checkpoint: Option<WalCheckpointReceipt>,
-    pub backlog_bytes: Option<u64>,
-    pub backlog_warning: bool,
-    pub writer_backpressure: Option<String>,
-    pub physical_wal_bytes: u64,
-    pub max_physical_wal_bytes: u64,
-    pub cycles: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -304,10 +211,18 @@ struct CheckpointCycleTerminal<'a> {
     operation_id: u64,
     started: Instant,
     finished: bool,
+    native_span: Option<OperationNativeSpan>,
+}
+
+impl CheckpointCycleTerminal<'_> {
+    fn record_native(&mut self) {
+        if let Some(span)=self.native_span.take().filter(|span|span.capture_due()) { self.runtime.record_native_diagnostics(self.operation_id,span.snapshot("maintenance_cycle")); }
+    }
 }
 
 impl Drop for CheckpointCycleTerminal<'_> {
     fn drop(&mut self) {
+        self.record_native();
         if !self.finished {
             self.runtime.finish(self.operation_id,self.started,
                 if std::thread::panicking(){"maintenance_owner_panicked"}else{"maintenance_cycle_abandoned"},0);
@@ -370,12 +285,18 @@ fn reject_manual_checkpoints(shared: &MaintenanceShared, reason: &str) {
 
 fn maintenance_cycle(runtime: &RuntimeInner, shared: &MaintenanceShared, connection: &Connection,
     page_size: u64, operation_id: u64, started: Instant) -> Result<WalCheckpointReceipt> {
-    let mut terminal=CheckpointCycleTerminal{runtime,operation_id,started,finished:false};
+    let mut terminal=CheckpointCycleTerminal{runtime,operation_id,started,finished:false,native_span:None};
     runtime.admitted(operation_id,started.elapsed());
+    terminal.native_span=Some(OperationNativeSpan::start());
     #[cfg(test)]
     {
         let manual=runtime.registry.lock().unwrap_or_else(|p|p.into_inner()).active.get(&operation_id)
             .is_some_and(|operation|operation.operation=="wal_checkpoint_passive");
+        if manual && runtime.test_manual_checkpoint_delay.swap(false,Ordering::AcqRel) {
+            // One owned focused test crosses the real SQL snapshot threshold without a
+            // production clock seam. Not enabled by normal/background checkpoint work.
+            std::thread::sleep(Duration::from_millis(1050));
+        }
         if manual && runtime.test_manual_checkpoint_panic.swap(false,Ordering::AcqRel) {
             panic!("owned manual checkpoint panic fixture");
         }
@@ -383,6 +304,7 @@ fn maintenance_cycle(runtime: &RuntimeInner, shared: &MaintenanceShared, connect
     let result=connection.query_row("PRAGMA wal_checkpoint(PASSIVE)",[],|row| {
         Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?))
     });
+    if let Some(span)=terminal.native_span.as_ref().filter(|span|span.capture_due()) { runtime.record_native_diagnostics(operation_id,span.snapshot("checkpoint_sql_before_wal_metadata_and_health_lock")); }
     runtime.operation_metadata(operation_id,Some(("checkpoint_sql",started.elapsed())),None,None);
     let physical=std::fs::metadata(runtime.database_path.with_extension("sqlite-wal")).map(|m|m.len()).unwrap_or(0);
     let mut state=shared.state.lock().unwrap_or_else(|p|p.into_inner());
@@ -407,6 +329,7 @@ fn maintenance_cycle(runtime: &RuntimeInner, shared: &MaintenanceShared, connect
             let backlog_bytes=state.health.backlog_bytes;
             drop(state);
             *runtime.last_checkpoint.lock().unwrap_or_else(|p|p.into_inner())=Some(receipt.clone());
+            terminal.record_native();
             runtime.finish(operation_id,started,if busy!=0 {"checkpoint_busy"}
                 else if log_frames>checkpointed_frames {"checkpoint_partial"}else{"checkpoint_completed"},0);
             terminal.finished=true;
@@ -423,6 +346,7 @@ fn maintenance_cycle(runtime: &RuntimeInner, shared: &MaintenanceShared, connect
             state.health.last_error=Some(error.to_string());
             let consecutive_errors=state.health.consecutive_errors;
             drop(state);
+            terminal.record_native();
             runtime.finish(operation_id,started,"checkpoint_failed",0);
             terminal.finished=true;
             runtime.admission_changed.notify_all();
@@ -579,26 +503,6 @@ struct RegistryState {
     receipts: VecDeque<DatabaseOperationReceipt>,
 }
 
-#[derive(Debug, Default, Clone, Serialize)]
-pub struct ConnectionReuseProof {
-    pub enabled: bool,
-    pub physical_writer_opens: u64,
-    pub physical_reader_opens: u64,
-    pub max_writer_owners: usize,
-    pub max_reader_owners: usize,
-    pub lease_returns: u64,
-    pub quarantines: u64,
-    pub physical_closes: u64,
-    pub close_errors: u64,
-    pub remaining_owners: usize,
-    pub writer_owners: usize,
-    pub reader_owners: usize,
-    pub shutdown_joined: bool,
-    pub physical_close_receipts: Vec<serde_json::Value>,
-    pub explicit_shutdown: bool,
-    pub guards: usize,
-}
-
 #[derive(Debug)]
 pub struct ConnectionReuseGuard { runtime: Arc<RuntimeInner> }
 
@@ -724,6 +628,8 @@ struct RuntimeInner {
         reuse: Mutex<Option<ConnectionReuse>>,
     #[cfg(test)]
     test_manual_checkpoint_panic: AtomicBool,
+    #[cfg(test)]
+    test_manual_checkpoint_delay: AtomicBool,
     #[cfg(test)]
     test_maintenance_unavailable: AtomicBool,
     maintenance: Mutex<Option<MaintenanceOwner>>,
@@ -929,6 +835,7 @@ impl RuntimeInner {
             phase_ms: BTreeMap::new(),
             row_count: None,
             file_bytes_read: None,
+            native_diagnostics: None,
         };
         self.registry
             .lock()
@@ -987,6 +894,14 @@ impl RuntimeInner {
         }
     }
 
+    fn record_native_diagnostics(&self, id:u64, value:serde_json::Value) {
+        if let Some(operation)=self.registry.lock().unwrap_or_else(|p|p.into_inner()).active.get_mut(&id) {
+            let phase=value.get("scope").and_then(serde_json::Value::as_str).unwrap_or("unknown").to_string();
+            let phases=operation.native_diagnostics.get_or_insert_with(||serde_json::json!({}));
+            if let Some(phases)=phases.as_object_mut() { phases.insert(phase,value); }
+        }
+    }
+
     fn finish(
         &self,
         operation_id: u64,
@@ -1007,6 +922,7 @@ impl RuntimeInner {
             .admitted_at_ms
             .map(|_| elapsed_ms.saturating_sub(operation.queue_wait_ms.unwrap_or(0)));
         let outcome: String = outcome.into();
+        let slow_native=(execution_ms.is_some_and(|ms|ms>=1000)).then(||serde_json::json!({"operation_id":operation_id,"operation":operation.operation,"mode":operation.mode,"execution_ms":execution_ms,"native_diagnostics":operation.native_diagnostics}));
         let request_trace = operation.request_id.as_ref().map(|_| serde_json::json!({
             "operation_id": operation_id, "request_id": operation.request_id,
             "operation": operation.operation, "mode": operation.mode,
@@ -1060,11 +976,13 @@ impl RuntimeInner {
             phase_ms: operation.phase_ms,
             row_count: operation.row_count,
             file_bytes_read: operation.file_bytes_read,
+            native_diagnostics: operation.native_diagnostics,
         });
         while registry.receipts.len() > OPERATION_RECEIPT_CAPACITY {
             registry.receipts.pop_front();
         }
         drop(registry);
+        if let Some(details)=slow_native { crate::diagnostics::emit_trace_event(&self.paths,"database_slow_native_phases","warn",details); }
         if let Some(details) = request_trace {
             crate::diagnostics::emit_trace_event(&self.paths, "database_request_completed", "info", details);
         }
@@ -1220,6 +1138,7 @@ impl RuntimeInner {
                     runtime: Arc::clone(self),
                     operation_id,
                     started,
+                    native_span: Some(OperationNativeSpan::start()),
                     outcome: "completed_write_context",
                     retry_count: 0,
                 });
@@ -1302,6 +1221,7 @@ impl RuntimeInner {
                     runtime: Arc::clone(self),
                     operation_id,
                     started,
+                    native_span: Some(OperationNativeSpan::start()),
                     outcome: "completed_read_context",
                 });
             }
@@ -1333,6 +1253,7 @@ impl RuntimeInner {
 }
 
 struct WriterPermit {
+    native_span: Option<OperationNativeSpan>,
     runtime: Arc<RuntimeInner>,
     operation_id: u64,
     started: Instant,
@@ -1363,6 +1284,9 @@ impl WriterPermit {
 
 impl Drop for WriterPermit {
     fn drop(&mut self) {
+        if let Some(span)=self.native_span.take().filter(|span|span.capture_due()) {
+            self.runtime.record_native_diagnostics(self.operation_id,span.snapshot("admitted_lease_including_open_use_cleanup"));
+        }
         {
             let mut state = self
                 .runtime
@@ -1383,6 +1307,7 @@ impl Drop for WriterPermit {
 }
 
 struct ReaderPermit {
+    native_span: Option<OperationNativeSpan>,
     runtime: Arc<RuntimeInner>,
     operation_id: u64,
     started: Instant,
@@ -1391,6 +1316,9 @@ struct ReaderPermit {
 
 impl Drop for ReaderPermit {
     fn drop(&mut self) {
+        if let Some(span)=self.native_span.take().filter(|span|span.capture_due()) {
+            self.runtime.record_native_diagnostics(self.operation_id,span.snapshot("admitted_lease_including_open_use_cleanup"));
+        }
         {
             let mut state = self
                 .runtime
@@ -1457,7 +1385,93 @@ thread_local! {
     static THREAD_SQLITE_BYTES_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-// Disposable example probes only; no allocation, logging or runtime mutex inside SQLite callbacks.
+// Production per-operation counters never share reset/enable state with legacy probes.
+// SQLite callbacks perform no allocation, logging or runtime mutex acquisition.
+#[derive(Clone, Copy, Default)]
+struct OperationVfsCounter { calls: u64, total_ns: u64 }
+thread_local! {
+    static OPERATION_VFS: std::cell::Cell<[OperationVfsCounter; 17]> = const {
+        std::cell::Cell::new([OperationVfsCounter { calls: 0, total_ns: 0 }; 17])
+    };
+    static OPERATION_VFS_OVERFLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OPERATION_SPAN_SEQUENCE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+fn record_operation_vfs(index: usize, elapsed: u64) {
+    let _ = OPERATION_VFS.try_with(|counter| {
+        let mut values = counter.get();
+        let item = &mut values[index];
+        match (item.calls.checked_add(1), item.total_ns.checked_add(elapsed)) {
+            (Some(calls), Some(total)) => { item.calls = calls; item.total_ns = total; },
+            _ => { let _ = OPERATION_VFS_OVERFLOW.try_with(|flag| flag.set(true)); }
+        }
+        counter.set(values);
+    });
+}
+#[cfg(windows)]
+fn operation_thread_cpu() -> std::result::Result<(u64,u64),u32> {
+    use windows_sys::Win32::Foundation::{FILETIME,GetLastError};
+    use windows_sys::Win32::System::Threading::{GetCurrentThread,GetThreadTimes};
+    let mut c=FILETIME {dwLowDateTime:0,dwHighDateTime:0};
+    let mut e=c;let mut k=c;let mut u=c;
+    if unsafe {GetThreadTimes(GetCurrentThread(),&mut c,&mut e,&mut k,&mut u)}==0 {
+        return Err(unsafe {GetLastError()});
+    }
+    Ok((((k.dwHighDateTime as u64)<<32)|k.dwLowDateTime as u64,
+        ((u.dwHighDateTime as u64)<<32)|u.dwLowDateTime as u64))
+}
+#[cfg(not(windows))]
+fn operation_thread_cpu() -> std::result::Result<(u64,u64),u32> { Err(u32::MAX) }
+struct OperationNativeSpan {
+    thread: ThreadId, sequence: u64, started: Instant,
+    counters: [OperationVfsCounter;17], cpu: std::result::Result<(u64,u64),u32>,
+}
+// Native spans start after admission, on their own monotonic clock. None on a receipt
+// means no captured slow span (including unadmitted/below-threshold), never zero cost.
+// Keep counters permanent; avoid callback JSON allocation/store for every fast lease.
+fn operation_native_capture_due(elapsed: Duration) -> bool { elapsed >= Duration::from_secs(1) }
+impl OperationNativeSpan {
+    fn capture_due(&self) -> bool { operation_native_capture_due(self.started.elapsed()) }
+    fn start() -> Self {
+        let sequence=OPERATION_SPAN_SEQUENCE.try_with(|value| {
+            let next=value.get().checked_add(1);
+            if next.is_none() { let _=OPERATION_VFS_OVERFLOW.try_with(|flag|flag.set(true)); }
+            let next=next.unwrap_or(u64::MAX);value.set(next);next
+        }).unwrap_or(u64::MAX);
+        Self {thread:std::thread::current().id(),sequence,started:Instant::now(),
+            counters:OPERATION_VFS.try_with(std::cell::Cell::get).unwrap_or([OperationVfsCounter::default();17]),cpu:operation_thread_cpu()}
+    }
+    fn snapshot(&self, scope: &'static str) -> serde_json::Value {
+        if self.thread!=std::thread::current().id() {
+            return serde_json::json!({"status":"UNPROVEN_THREAD_CHANGED","scope":scope,
+                "wall_ns":self.started.elapsed().as_nanos().min(u64::MAX as u128)as u64,
+                "native_callbacks":null,"kernel_100ns":null,"user_100ns":null});
+        }
+        let cpu=operation_thread_cpu();
+        let Ok(end)=OPERATION_VFS.try_with(std::cell::Cell::get)else{return serde_json::json!({"status":"UNPROVEN_TLS_UNAVAILABLE","scope":scope})};
+        let overflow=OPERATION_VFS_OVERFLOW.try_with(std::cell::Cell::get).unwrap_or(true);
+        let mut invalid=overflow||self.sequence==u64::MAX;
+        let callbacks=[("xClose",0usize),("xShmUnmap",1),("xShmLock",2),("xSync",3),("xDelete",4),("xCloseOk",12),("xCloseError",13),("xOpen",14),("xRead",15),("xWrite",16)].map(|(name,index)| {
+            let before=self.counters[index];let after=end[index];
+            let calls=after.calls.checked_sub(before.calls);let elapsed=after.total_ns.checked_sub(before.total_ns);
+            invalid |= calls.is_none()||elapsed.is_none();
+            serde_json::json!({"name":name,"calls":calls,"total_ns":elapsed})
+        });
+        let (kernel,user,error)=match (&self.cpu,cpu) {
+            (Ok((k,u)),Ok((ek,eu))) if ek>=*k&&eu>=*u => (Some(ek-k),Some(eu-u),None),
+            (Err(error),_) => (None,None,Some(*error)),
+            (_,Err(error)) => (None,None,Some(error)),
+            _ => (None,None,Some(u32::MAX-1)),
+        };
+        serde_json::json!({"status":if invalid {"UNPROVEN_COUNTER_OVERFLOW"}else if error.is_some(){"CPU_UNAVAILABLE_NATIVE_COUNTERS_OBSERVED"}else{"OBSERVED"},
+            "scope":scope,"wall_ns":self.started.elapsed().as_nanos().min(u64::MAX as u128)as u64,
+            "kernel_100ns":kernel,"user_100ns":user,"cpu_error_code":error,
+            "same_thread_inclusive":true,"nested_span_observed":OPERATION_SPAN_SEQUENCE.try_with(|sequence|sequence.get()!=self.sequence).unwrap_or(true),
+            "native_callbacks":callbacks,
+            "limits":"Same-thread inclusive counts/totals, not a duration partition or physical-I/O cause; CPU accounting quantized. No interval maxima, no file-kind claim."})
+    }
+}
+
+// Legacy resettable probe family, separate from the cumulative operation counters.
 #[derive(Clone, Copy, Default)]
 struct VfsTiming { calls: u64, total_ns: u64, max_ns: u64 }
 const VFS_TIMING_NAMES: [&str; 16] = ["xClose", "xShmUnmap", "xShmLock", "xSync", "xDelete", "xSyncMainDb", "xSyncWal", "xSyncUnknown", "fileKindOverflow", "xCloseMainDb", "xCloseWal", "xCloseUnknown", "xCloseOk", "xCloseError", "xOpen", "xRead"];
@@ -1594,24 +1608,29 @@ fn probe_sync_kind(file: *mut rusqlite::ffi::sqlite3_file) -> usize {
 }
 
 fn timed_vfs_call(index: usize, call: impl FnOnce() -> std::os::raw::c_int) -> std::os::raw::c_int {
-    if !VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) { return call(); }
+    let legacy=VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false);
     let started = Instant::now();
     let result = call();
     let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-    record_vfs_timing(index, elapsed);
+    record_operation_vfs(index, elapsed);
+    if legacy { record_vfs_timing(index, elapsed); }
     result
 }
 
 fn timed_vfs_close(file: *mut rusqlite::ffi::sqlite3_file, delegate_present: bool, call: impl FnOnce() -> std::os::raw::c_int) -> std::os::raw::c_int {
-    if !VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) { return call(); }
+    let legacy=VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false);
     // Capture flags before the delegate frees the real file. All three metrics use one sample.
-    let kind = if delegate_present { probe_sync_kind(file) + 4 } else { 11 };
+    let kind = if legacy && delegate_present { probe_sync_kind(file) + 4 } else { 11 };
     let started = Instant::now();
     let result = call();
     let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-    record_vfs_timing(0, elapsed);
-    record_vfs_timing(kind, elapsed);
-    record_vfs_timing(if result == rusqlite::ffi::SQLITE_OK { 12 } else { 13 }, elapsed);
+    record_operation_vfs(0,elapsed);
+    record_operation_vfs(if result == rusqlite::ffi::SQLITE_OK { 12 } else { 13 },elapsed);
+    if legacy {
+        record_vfs_timing(0, elapsed);
+        record_vfs_timing(kind, elapsed);
+        record_vfs_timing(if result == rusqlite::ffi::SQLITE_OK { 12 } else { 13 }, elapsed);
+    }
     result
 }
 
@@ -1657,15 +1676,13 @@ macro_rules! forward_io {
 }
 
 unsafe extern "C" fn counting_close(file: *mut rusqlite::ffi::sqlite3_file) -> std::os::raw::c_int {
-    let result = if VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) {
-        let real = read_counting_real_file(file);
-        let methods = (*real).pMethods;
-        let close = if methods.is_null() { None } else { (*methods).xClose };
-        timed_vfs_close(file, close.is_some(), || match close {
-            Some(function) => function(real),
-            None => rusqlite::ffi::SQLITE_OK,
-        })
-    } else { forward_io!(file, xClose, rusqlite::ffi::SQLITE_OK) };
+    let real = read_counting_real_file(file);
+    let methods = (*real).pMethods;
+    let close = if methods.is_null() { None } else { (*methods).xClose };
+    let result = timed_vfs_close(file, close.is_some(), || match close {
+        Some(function) => function(real),
+        None => rusqlite::ffi::SQLITE_OK,
+    });
     if result == rusqlite::ffi::SQLITE_OK { capture_shm_close(file); }
     else { with_shm_capture(|state|state.unknown = state.unknown.saturating_add(1)); }
     probe_file_close(file);
@@ -1692,7 +1709,10 @@ unsafe extern "C" fn counting_write(
     amount: std::os::raw::c_int,
     offset: rusqlite::ffi::sqlite3_int64,
 ) -> std::os::raw::c_int {
-    forward_io!(file, xWrite, rusqlite::ffi::SQLITE_IOERR, buffer, amount, offset)
+    let started=Instant::now();
+    let result=forward_io!(file, xWrite, rusqlite::ffi::SQLITE_IOERR, buffer, amount, offset);
+    record_operation_vfs(16,started.elapsed().as_nanos().min(u64::MAX as u128)as u64);
+    result
 }
 
 unsafe extern "C" fn counting_truncate(
@@ -1706,15 +1726,13 @@ unsafe extern "C" fn counting_sync(
     file: *mut rusqlite::ffi::sqlite3_file,
     flags: std::os::raw::c_int,
 ) -> std::os::raw::c_int {
-    if !VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) {
-        return forward_io!(file, xSync, rusqlite::ffi::SQLITE_IOERR, flags);
-    }
+    let legacy=VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false);
     let kind = probe_sync_kind(file);
     let started = Instant::now();
     let result = forward_io!(file, xSync, rusqlite::ffi::SQLITE_IOERR, flags);
     let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-    record_vfs_timing(3, elapsed);
-    record_vfs_timing(kind, elapsed);
+    record_operation_vfs(3,elapsed);
+    if legacy { record_vfs_timing(3, elapsed); record_vfs_timing(kind, elapsed); }
     result
 }
 
@@ -1931,6 +1949,7 @@ pub(super) fn open_counted_connection(
     path: &Path,
     flags: rusqlite::OpenFlags,
 ) -> rusqlite::Result<Connection> {
+    refuse_retired_application_sqlite()?;
     let path = AppDatabase::disposable_open_filename(path)?;
     let path = AppDatabase::sqlite_open_filename(path.as_ref());
     match read_counting_vfs_name() {
@@ -2286,21 +2305,56 @@ impl AppDatabase {
         std::array::from_fn(|index| {let i=index+14;
             (VFS_TIMING_NAMES[i],metrics[i].calls,metrics[i].total_ns,metrics[i].max_ns)})
     }
+    /// WP-0353: a handle for a process whose profile lives in SurrealDB. It probes no file,
+    /// joins no registry, and makes every later application-SQLite open in this process fail
+    /// instead of opening or creating `db/app.sqlite`. The switch is one-way for the process.
+    pub fn retired(paths: &AppPaths) -> Self {
+        APPLICATION_SQLITE_RETIRED.store(true, Ordering::SeqCst);
+        Self { inner: Arc::new(RuntimeInner {
+            reuse: Mutex::new(None),
+            #[cfg(test)]
+            test_manual_checkpoint_panic: AtomicBool::new(false),
+            #[cfg(test)]
+            test_manual_checkpoint_delay: AtomicBool::new(false),
+            #[cfg(test)]
+            test_maintenance_unavailable: AtomicBool::new(false),
+            maintenance: Mutex::new(None),
+            database_path: paths.db_dir().join("app.sqlite"),
+            paths: paths.clone(),
+            admission: Mutex::new(AdmissionState::default()),
+            admission_changed: Condvar::new(),
+            registry: Mutex::new(RegistryState::default()),
+            last_checkpoint: Mutex::new(None),
+        }) }
+    }
+
     pub fn for_paths(paths: &AppPaths) -> Result<Self> {
+        if application_sqlite_retired() {
+            return Err(EngineError::DatabaseRuntime(APPLICATION_SQLITE_RETIRED_MESSAGE.into()));
+        }
         let database_path = paths.db_dir().join("app.sqlite");
-        let key = absolute_key(&database_path)?;
+        let spelling = absolute_path(&database_path)?;
+        // A registered spelling is bound to its canonical owner for that owner's
+        // process lifetime. Repeated reads/writes need no filesystem identity probe.
+        if let Some(runtime) = runtime_map().lock().unwrap_or_else(|p|p.into_inner()).get(&spelling).cloned() {
+            return Ok(Self { inner: runtime });
+        }
+        // Resolve new aliases outside the registry lock; canonical aliases still
+        // share admission, maintenance and shutdown with exactly one owner.
+        let key = absolute_key(&spelling)?;
         let mut runtimes = runtime_map()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(runtime) = runtimes.get(&key) {
-            return Ok(Self {
-                inner: Arc::clone(runtime),
-            });
+        if let Some(runtime) = runtimes.get(&key).cloned() {
+            runtimes.insert(spelling, Arc::clone(&runtime));
+            return Ok(Self { inner: runtime });
         }
         let runtime = Arc::new(RuntimeInner {
                         reuse: Mutex::new(None),
             #[cfg(test)]
             test_manual_checkpoint_panic: AtomicBool::new(false),
+            #[cfg(test)]
+            test_manual_checkpoint_delay: AtomicBool::new(false),
             #[cfg(test)]
             test_maintenance_unavailable: AtomicBool::new(false),
             maintenance: Mutex::new(None),
@@ -2312,6 +2366,7 @@ impl AppDatabase {
             last_checkpoint: Mutex::new(None),
         });
         runtimes.insert(key, Arc::clone(&runtime));
+        runtimes.insert(spelling, Arc::clone(&runtime));
         Ok(Self { inner: runtime })
     }
 
@@ -2846,12 +2901,16 @@ impl AppDatabase {
     }
 }
 
-fn absolute_key(database_path: &Path) -> Result<PathBuf> {
-    let absolute = if database_path.is_absolute() {
+fn absolute_path(database_path: &Path) -> Result<PathBuf> {
+    Ok(if database_path.is_absolute() {
         database_path.to_path_buf()
     } else {
         std::env::current_dir()?.join(database_path)
-    };
+    })
+}
+
+fn absolute_key(database_path: &Path) -> Result<PathBuf> {
+    let absolute = absolute_path(database_path)?;
     if absolute.exists() {
         return Ok(std::fs::canonicalize(absolute)?);
     }
@@ -3616,6 +3675,11 @@ mod tests {
             Arc::ptr_eq(&database.inner, &alias_database.inner),
             "canonical aliases must map to the same runtime instance"
         );
+        // Once resolved, this spelling uses the pinned canonical owner rather
+        // than re-probing its temporary namespace segment for each operation.
+        std::fs::remove_dir(&alias_segment).expect("remove empty alias segment");
+        let warmed_alias = AppDatabase::for_paths(&alias_paths).expect("warm alias needs no filesystem probe");
+        assert!(Arc::ptr_eq(&database.inner, &warmed_alias.inner));
 
         let reader = database
             .read_context(DatabaseOperationContext::new("test", "alias_shared_state"))
@@ -4421,5 +4485,747 @@ mod tests {
             "a small read must stay below the trace threshold: {:?}",
             small.file_bytes_read
         );
+    }
+// SOURCE ONLY: insert this child module inside database_runtime::tests.
+// Uses that module's owned fixtures; no operator profile or environment changes.
+mod independent_native_context_tests {
+    use super::*;
+
+    fn diagnostics(database: &AppDatabase, operation: &str) -> serde_json::Value {
+        let snapshot = database.snapshot();
+        let receipts: Vec<_> = snapshot.recent_receipts.iter()
+            .filter(|row| row.operation == operation).collect();
+        assert_eq!(receipts.len(), 1, "exactly one terminal receipt per owned operation");
+        receipts[0].native_diagnostics.clone().expect("terminal diagnostics")
+    }
+
+    fn same_thread_phase(value: &serde_json::Value, phase: &str) {
+        let phase = &value[phase];
+        assert!(matches!(phase["status"].as_str(),
+            Some("OBSERVED" | "CPU_UNAVAILABLE_NATIVE_COUNTERS_OBSERVED")));
+        assert_eq!(phase["same_thread_inclusive"], true);
+        assert!(phase["wall_ns"].is_u64());
+        let callbacks = phase["native_callbacks"].as_array().expect("callback array");
+        assert_eq!(callbacks.len(), 10);
+        for callback in callbacks {
+            assert!(callback["calls"].is_u64());
+            assert!(callback["total_ns"].is_u64());
+            assert!(callback.get("max_ns").is_none(), "no synthetic interval maximum");
+        }
+    }
+
+    #[test]
+    fn wp0340_native_context_slow_capture_exact_duration_boundary() {
+        assert!(!operation_native_capture_due(Duration::from_nanos(999_999_999)));
+        assert!(operation_native_capture_due(Duration::from_secs(1)));
+        assert!(operation_native_capture_due(Duration::from_nanos(1_000_000_001)));
+    }
+
+    #[test]
+    fn wp0340_native_context_aged_maintenance_guard_records_on_unwind() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let (id, started) = database.inner.register(
+            &DatabaseOperationContext::new("owned_native_context", "native_aged_maintenance_unwind").maintenance(),
+            DatabaseMode::Maintenance);
+        database.inner.admitted(id, Duration::ZERO);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut span = OperationNativeSpan::start();
+            span.started = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+            let _terminal = CheckpointCycleTerminal { runtime: &database.inner, operation_id: id,
+                started, finished: false, native_span: Some(span) };
+            panic!("owned aged maintenance terminal unwind");
+        }));
+        assert!(result.is_err());
+        let value = diagnostics(&database, "native_aged_maintenance_unwind");
+        same_thread_phase(&value, "maintenance_cycle");
+        assert!(value.get("checkpoint_sql_before_wal_metadata_and_health_lock").is_none());
+        assert_eq!(database.snapshot().recent_receipts.iter().find(|r| r.operation_id == id).unwrap()
+            .outcome, "maintenance_owner_panicked");
+    }
+
+    #[test]
+    fn wp0340_native_context_read_open_failure_reconciles_admitted_span() {
+        let _serial = serial_test_guard();
+        let (_dir, paths, database) = fixture();
+        std::fs::rename(paths.db_dir().join("app.sqlite"),
+            paths.db_dir().join("owned_saved.sqlite")).unwrap();
+        assert!(database.read_context(DatabaseOperationContext::new(
+            "owned_native_context", "native_read_open_failure")).is_err());
+        let snapshot = database.snapshot();
+        assert_eq!(snapshot.active_readers, 0);
+        assert!(snapshot.active_operations.is_empty());
+        let row = snapshot.recent_receipts.iter()
+            .find(|r| r.operation == "native_read_open_failure").unwrap();
+        assert_eq!(row.outcome, "open_failed");
+        assert!(row.admitted_at_ms.is_some());
+        if let Some(value) = &row.native_diagnostics {
+            same_thread_phase(value, "admitted_lease_including_open_use_cleanup");
+            assert!(value["admitted_lease_including_open_use_cleanup"]["wall_ns"].as_u64().unwrap() >= 1_000_000_000);
+        }
+    }
+
+    #[test]
+    fn wp0340_native_context_read_panic_keeps_terminal_and_releases_slot() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut reader = database.read_context(DatabaseOperationContext::new(
+                "owned_native_context", "native_reader_panic")).unwrap();
+            reader.permit.as_mut().unwrap().native_span.as_mut().unwrap().started =
+                Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+            assert_eq!(reader.query_row("SELECT COUNT(*) FROM meta", [],
+                |r| r.get::<_, i64>(0)).unwrap(), 0);
+            panic!("owned native reader unwind");
+        }));
+        assert!(result.is_err());
+        assert_eq!(database.snapshot().active_readers, 0);
+        same_thread_phase(&diagnostics(&database, "native_reader_panic"),
+            "admitted_lease_including_open_use_cleanup");
+        drop(database.read_context(DatabaseOperationContext::new(
+            "owned_native_context", "native_after_reader_panic")).unwrap());
+    }
+
+    #[test]
+    fn wp0340_native_context_writer_checkout_error_keeps_admitted_failure() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database, mut owner, mut guard) = production_reuse_fixture();
+        database.inner.reuse.lock().unwrap().as_mut().unwrap().ownership_unreconciled = true;
+        let error = database.write_context(DatabaseOperationContext::new(
+            "owned_native_context", "native_writer_checkout_failure")).err().unwrap();
+        assert!(error.to_string().contains("ownership_unreconciled"));
+        assert!(!database.snapshot().writer_active);
+                let snapshot = database.snapshot();
+        let row = snapshot.recent_receipts.iter()
+            .find(|r| r.operation == "native_writer_checkout_failure").unwrap();
+        assert!(row.admitted_at_ms.is_some());
+        assert_eq!(row.outcome, "open_failed");
+        if let Some(value) = &row.native_diagnostics {
+            same_thread_phase(value, "admitted_lease_including_open_use_cleanup");
+            assert!(value["admitted_lease_including_open_use_cleanup"]["wall_ns"].as_u64().unwrap() >= 1_000_000_000);
+        }
+        database.inner.reuse.lock().unwrap().as_mut().unwrap().ownership_unreconciled = false;
+        guard.begin_explicit_shutdown();
+        assert!(owner.stop_and_join(SHUTDOWN_DRAIN_TIMEOUT).unwrap().joined);
+        database.shutdown_and_drain(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+    }
+
+    #[test]
+    fn wp0340_native_context_actual_reader_send_marks_thread_change_unproven() {
+        // This compiles only if the actual complete context is Send; no unsafe impl or mock.
+        fn require_send<T: Send>() {}
+        require_send::<DatabaseReadContext>();
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let mut reader = database.read_context(DatabaseOperationContext::new(
+            "owned_native_context", "native_cross_thread_reader")).unwrap();
+        reader.permit.as_mut().unwrap().native_span.as_mut().unwrap().started =
+            Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        std::thread::spawn(move || drop(reader)).join().unwrap();
+        assert_eq!(database.snapshot().active_readers, 0);
+        let value = diagnostics(&database, "native_cross_thread_reader");
+        let phase = &value["admitted_lease_including_open_use_cleanup"];
+        assert_eq!(phase["status"], "UNPROVEN_THREAD_CHANGED");
+        assert!(phase["native_callbacks"].is_null());
+        assert!(phase["kernel_100ns"].is_null());
+        assert!(phase["user_100ns"].is_null());
+    }
+
+    #[test]
+    fn wp0340_native_context_writer_quarantine_close_is_inclusive_and_legacy_safe() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database, mut owner, mut guard) = production_reuse_fixture();
+        let before = database.connection_reuse_proof().unwrap();
+        AppDatabase::begin_vfs_timing_probe();
+        {
+            let mut writer = database.write_context(DatabaseOperationContext::new(
+                "owned_native_context", "native_quarantine_writer")).unwrap();
+            writer.permit.as_mut().unwrap().native_span.as_mut().unwrap().started =
+                Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+            writer.execute_batch("CREATE TEMP TABLE owned_native_contamination(value)").unwrap();
+        }
+        // Physical quarantine has its own existing resettable probe. Its enabled state may
+        // finish false; the independent cumulative family must still include that close.
+        let _legacy = AppDatabase::finish_vfs_timing_probe();
+        let after = database.connection_reuse_proof().unwrap();
+        assert_eq!(after.quarantines, before.quarantines + 1);
+        assert_eq!(after.physical_closes, before.physical_closes + 1);
+        let value = diagnostics(&database, "native_quarantine_writer");
+        same_thread_phase(&value, "admitted_lease_including_open_use_cleanup");
+        let phase = &value["admitted_lease_including_open_use_cleanup"];
+        assert!(phase["native_callbacks"].as_array().unwrap().iter().any(
+            |r| r["name"] == "xClose" && r["calls"].as_u64().unwrap() > 0));
+        assert!(!database.snapshot().writer_active);
+        guard.begin_explicit_shutdown();
+        assert!(owner.stop_and_join(SHUTDOWN_DRAIN_TIMEOUT).unwrap().joined);
+        database.shutdown_and_drain(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+    }
+
+    #[test]
+    fn wp0340_native_context_actual_slow_checkpoint_retains_sql_and_cycle_phases() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let mut owner = database.start_checkpoint_maintenance().unwrap();
+        database.inner.test_manual_checkpoint_delay.store(true, Ordering::Release);
+        database.checkpoint_passive().unwrap();
+        assert!(!database.inner.test_manual_checkpoint_delay.load(Ordering::Acquire));
+        let value = diagnostics(&database, "wal_checkpoint_passive");
+        same_thread_phase(&value, "checkpoint_sql_before_wal_metadata_and_health_lock");
+        same_thread_phase(&value, "maintenance_cycle");
+        let sql = value["checkpoint_sql_before_wal_metadata_and_health_lock"]["wall_ns"].as_u64().unwrap();
+        let cycle = value["maintenance_cycle"]["wall_ns"].as_u64().unwrap();
+        assert!(sql >= 1_000_000_000 && cycle >= sql);
+        let snapshot = database.snapshot();
+        let rows: Vec<_> = snapshot.recent_receipts.iter()
+            .filter(|r| r.operation == "wal_checkpoint_passive").collect();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].admitted_at_ms.is_some());
+        assert!(matches!(rows[0].outcome.as_str(), "checkpoint_completed" | "checkpoint_partial"));
+        assert!(owner.stop_and_join(SHUTDOWN_DRAIN_TIMEOUT).unwrap().joined);
+        database.shutdown_and_drain(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+    }
+
+    #[test]
+    fn wp0340_native_context_maintenance_success_and_sql_failure_keep_both_phases() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let mut owner = database.start_checkpoint_maintenance().unwrap();
+        let shared = database.inner.maintenance_shared().unwrap();
+        for failed in [false, true] {
+            let connection = Connection::open_in_memory().unwrap();
+            if failed {
+                // SQLite refuses checkpoint on a connection with its own write transaction.
+                connection.execute_batch("BEGIN IMMEDIATE; CREATE TABLE owned_lock(value)").unwrap();
+            }
+            let operation = if failed { "native_checkpoint_sql_failure" }
+                else { "native_checkpoint_success" };
+            let (id, started) = database.inner.register(
+                &DatabaseOperationContext::new("owned_native_context", operation).maintenance(),
+                DatabaseMode::Maintenance);
+            let result = maintenance_cycle(&database.inner, &shared, &connection, 4096, id, started);
+            assert_eq!(result.is_err(), failed);
+            let snapshot = database.snapshot();
+            let row = snapshot.recent_receipts.iter().find(|r| r.operation_id == id).unwrap();
+            assert_eq!(row.outcome, if failed { "checkpoint_failed" } else { "checkpoint_completed" });
+            // This actual fast SQL path must not allocate callback JSON. A real slow
+            // cycle may capture; tolerate it rather than assume an OS wall deadline.
+            if let Some(value) = &row.native_diagnostics {
+                same_thread_phase(value, "maintenance_cycle");
+            }
+        }
+        assert!(owner.stop_and_join(SHUTDOWN_DRAIN_TIMEOUT).unwrap().joined);
+        database.shutdown_and_drain(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+    }
+
+    #[test]
+    fn wp0340_native_context_actual_maintenance_panic_retains_unwind_diagnostics() {
+        let _serial = serial_test_guard();
+        let (_dir, _paths, database) = fixture();
+        let mut owner = database.start_checkpoint_maintenance().unwrap();
+        database.inner.test_manual_checkpoint_panic.store(true, Ordering::Release);
+        assert!(database.checkpoint_passive().unwrap_err().to_string()
+            .contains("maintenance_owner_panicked"));
+        let snapshot = database.snapshot();
+        let row = snapshot.recent_receipts.iter()
+            .find(|r| r.operation == "wal_checkpoint_passive").unwrap();
+        assert_eq!(row.outcome, "maintenance_owner_panicked");
+        if let Some(value) = &row.native_diagnostics { same_thread_phase(value, "maintenance_cycle"); }
+        let receipt = owner.stop_and_join(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+        assert!(receipt.joined);
+        assert!(receipt.owner_close_error.is_some());
+        assert!(database.snapshot().active_operations.is_empty());
+        database.shutdown_and_drain(SHUTDOWN_DRAIN_TIMEOUT).unwrap();
+    }
+}
+
+// SOURCE ONLY: append child module INSIDE database_runtime::tests after independent review.
+// Baseline functions below are mechanically extracted from sealed126762 runtime, renamed only.
+mod independent_native_overhead_tests {
+    use super::*;
+    use std::hint::black_box;
+fn baseline_timed_vfs_call(index: usize, call: impl FnOnce() -> std::os::raw::c_int) -> std::os::raw::c_int {
+    if !VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) { return call(); }
+    let started = Instant::now();
+    let result = call();
+    let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    record_vfs_timing(index, elapsed);
+    result
+}
+
+fn baseline_timed_vfs_close(file: *mut rusqlite::ffi::sqlite3_file, delegate_present: bool, call: impl FnOnce() -> std::os::raw::c_int) -> std::os::raw::c_int {
+    if !VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) { return call(); }
+    // Capture flags before the delegate frees the real file. All three metrics use one sample.
+    let kind = if delegate_present { probe_sync_kind(file) + 4 } else { 11 };
+    let started = Instant::now();
+    let result = call();
+    let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    record_vfs_timing(0, elapsed);
+    record_vfs_timing(kind, elapsed);
+    record_vfs_timing(if result == rusqlite::ffi::SQLITE_OK { 12 } else { 13 }, elapsed);
+    result
+}
+
+unsafe extern "C" fn baseline_counting_close(file: *mut rusqlite::ffi::sqlite3_file) -> std::os::raw::c_int {
+    let result = if VFS_PROBE_ENABLED.try_with(std::cell::Cell::get).unwrap_or(false) {
+        let real = read_counting_real_file(file);
+        let methods = (*real).pMethods;
+        let close = if methods.is_null() { None } else { (*methods).xClose };
+        baseline_timed_vfs_close(file, close.is_some(), || match close {
+            Some(function) => function(real),
+            None => rusqlite::ffi::SQLITE_OK,
+        })
+    } else { forward_io!(file, xClose, rusqlite::ffi::SQLITE_OK) };
+    if result == rusqlite::ffi::SQLITE_OK { capture_shm_close(file); }
+    else { with_shm_capture(|state|state.unknown = state.unknown.saturating_add(1)); }
+    probe_file_close(file);
+    result
+}
+
+unsafe extern "C" fn baseline_counting_read(
+    file: *mut rusqlite::ffi::sqlite3_file,
+    buffer: *mut std::os::raw::c_void,
+    amount: std::os::raw::c_int,
+    offset: rusqlite::ffi::sqlite3_int64,
+) -> std::os::raw::c_int {
+    let rc = baseline_timed_vfs_call(15, || forward_io!(file, xRead, rusqlite::ffi::SQLITE_IOERR, buffer, amount, offset));
+    if rc == rusqlite::ffi::SQLITE_OK || rc == SQLITE_IOERR_SHORT_READ {
+        let amount = amount.max(0) as u64;
+        THREAD_SQLITE_BYTES_READ.with(|total| total.set(total.get().saturating_add(amount)));
+    }
+    rc
+}
+
+unsafe extern "C" fn baseline_counting_write(
+    file: *mut rusqlite::ffi::sqlite3_file,
+    buffer: *const std::os::raw::c_void,
+    amount: std::os::raw::c_int,
+    offset: rusqlite::ffi::sqlite3_int64,
+) -> std::os::raw::c_int {
+    forward_io!(file, xWrite, rusqlite::ffi::SQLITE_IOERR, buffer, amount, offset)
+}
+    thread_local! { static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+    unsafe extern "C" fn read_delegate(_: *mut rusqlite::ffi::sqlite3_file, buffer: *mut std::os::raw::c_void,
+        amount: i32, offset: i64) -> i32 {
+        assert_eq!((amount, offset), (3,8193));
+        std::ptr::write_bytes(buffer.cast::<u8>(), 17, 3);
+        CALLS.with(|v|v.set(v.get()+1)); rusqlite::ffi::SQLITE_OK
+    }
+    unsafe extern "C" fn write_delegate(_: *mut rusqlite::ffi::sqlite3_file, buffer: *const std::os::raw::c_void,
+        amount:i32, offset:i64) -> i32 {
+        assert_eq!((amount,offset),(3,8193)); assert_eq!(*buffer.cast::<u8>(),17);
+        CALLS.with(|v|v.set(v.get()+1));rusqlite::ffi::SQLITE_OK
+    }
+    unsafe extern "C" fn close_delegate(_: *mut rusqlite::ffi::sqlite3_file) -> i32 {
+        CALLS.with(|v|v.set(v.get()+1));rusqlite::ffi::SQLITE_OK
+    }
+    fn timed(mut work:impl FnMut()) -> serde_json::Value {
+        let cpu=operation_thread_cpu();let start=Instant::now();work();let wall=start.elapsed().as_nanos();
+        let end=operation_thread_cpu();
+        let cpu=match(cpu,end) { (Ok((k,u)),Ok((ek,eu))) if ek>=k&&eu>=u=>serde_json::json!({"kernel_100ns":ek-k,"user_100ns":eu-u}),
+            _=>serde_json::Value::Null };
+        serde_json::json!({"wall_ns":wall,"cpu":cpu})
+    }
+    #[test]
+    #[ignore = "Owned opt3 component overhead is measured separately after correctness tests"]
+    fn wp0340_native_overhead_release_callbacks_spans_and_serialization() {
+        // Caller must verify compilerJSON opt_level3; debug runs produce no accepted metric.
+        let _serial=serial_test_guard();
+        assert!(!VFS_PROBE_ENABLED.with(std::cell::Cell::get));
+        assert!(!SHM_LOCK_ENABLED.with(std::cell::Cell::get));
+        let mut files:[rusqlite::ffi::sqlite3_file;2]=unsafe{std::mem::zeroed()};
+        let mut methods:rusqlite::ffi::sqlite3_io_methods=unsafe{std::mem::zeroed()};
+        methods.iVersion=1;methods.xRead=Some(read_delegate);methods.xWrite=Some(write_delegate);methods.xClose=Some(close_delegate);
+        files[1].pMethods=&methods;
+        let file=files.as_mut_ptr();let mut bytes=[17u8;3];let mut rows=Vec::new();
+        const N:usize=50_000;
+        // Alternate order to disclose warm/order effects rather than claim a cold benchmark.
+        for round in 0..3 {
+            for candidate in if round%2==0 {[false,true]}else{[true,false]} {
+                CALLS.with(|v|v.set(0));
+                let metrics=timed(|| {
+                    for _ in 0..N { unsafe {
+                        let read=if candidate {counting_read}else{baseline_counting_read};
+                        let write=if candidate {counting_write}else{baseline_counting_write};
+                        let close=if candidate {counting_close}else{baseline_counting_close};
+                        assert_eq!(black_box(read(file,bytes.as_mut_ptr().cast(),3,8193)),rusqlite::ffi::SQLITE_OK);
+                        assert_eq!(black_box(write(file,bytes.as_ptr().cast(),3,8193)),rusqlite::ffi::SQLITE_OK);
+                        assert_eq!(black_box(close(file)),rusqlite::ffi::SQLITE_OK);
+                    }}
+                });
+                assert_eq!(CALLS.with(std::cell::Cell::get),3*N as u64);
+                rows.push(serde_json::json!({"case":"actual_callback_wrappers","round":round,"candidate":candidate,"iterations":N,"delegate_calls":3*N,"metrics":metrics}));
+            }
+        }
+        let spans=timed(||for _ in 0..10_000 {
+            let span=black_box(OperationNativeSpan::start());
+            black_box(span.capture_due());black_box(span);
+        });
+        let mut slow=OperationNativeSpan::start();slow.started=Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        assert!(slow.capture_due());let snapshot=slow.snapshot("owned_slow_serialization");
+        let serialization=timed(||for _ in 0..1000 {black_box(serde_json::to_vec(&snapshot).unwrap());});
+        let (_dir,_paths,database)=fixture();
+        for _ in 0..520 {drop(database.read_context(DatabaseOperationContext::new("owned_native_overhead","fast_status_fixture")).unwrap());}
+        let actual=serde_json::to_value(database.snapshot()).unwrap();
+        let mut baseline=actual.clone();let receipts=baseline["recent_receipts"].as_array_mut().unwrap();
+        assert_eq!(receipts.len(),512);
+        for row in receipts {assert!(row["native_diagnostics"].is_null());row.as_object_mut().unwrap().remove("native_diagnostics");}
+        let candidate_bytes=serde_json::to_vec(&actual).unwrap().len();let baseline_bytes=serde_json::to_vec(&baseline).unwrap().len();
+        let status_candidate=timed(||for _ in 0..100 {black_box(serde_json::to_vec(&actual).unwrap());});
+        let status_baseline=timed(||for _ in 0..100 {black_box(serde_json::to_vec(&baseline).unwrap());});
+        println!("VV_OPERATION_NATIVE_OVERHEAD_JSON:{}",serde_json::json!({"status":"MICROBENCH_CAPTURED_NOT_APP_LATENCY_PROOF","callback_rows":rows,"span_start_fast_predicate_10000":spans,"slow_snapshot_serialize1000":serialization,"slow_snapshot_bytes":serde_json::to_vec(&snapshot).unwrap().len(),"status512":{"candidate_bytes":candidate_bytes,"baseline_bytes":baseline_bytes,"candidate_serialize100":status_candidate,"baseline_serialize100":status_baseline},"scope":"Legacy-disabled production callback path, fake native delegates, assertions included equally, same process opt3; no NAS/physical-I/O or whole-app overhead claim. Status baseline is exact actual value with the new null diagnostic field removed; not a separate baseline engine."}));
+    }
+}
+
+}
+// SOURCE-ONLY test module for the local diagnostic draft; not installed in product.
+#[cfg(test)]
+mod wp0340_operation_native_close_tests {
+    use super::*;
+    thread_local! {
+        static CLOSE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static CLOSE_RESULT: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    }
+    unsafe extern "C" fn delegate(_: *mut rusqlite::ffi::sqlite3_file) -> i32 {
+        CLOSE_CALLS.with(|v|v.set(v.get()+1));
+        CLOSE_RESULT.with(std::cell::Cell::get)
+    }
+    fn callback_count(snapshot: &serde_json::Value, name: &str) -> u64 {
+        snapshot["native_callbacks"].as_array().unwrap().iter()
+            .find(|v|v["name"]==name).unwrap()["calls"].as_u64().unwrap()
+    }
+    fn exercise(result:i32,legacy:bool) {
+        AppDatabase::end_shm_lock_probe();
+        let legacy_before=AppDatabase::finish_vfs_timing_probe();
+        CLOSE_CALLS.with(|v|v.set(0));CLOSE_RESULT.with(|v|v.set(result));
+        // Two correctly aligned headers: wrapper then fake real file, matching the VFS layout.
+        let mut files:[rusqlite::ffi::sqlite3_file;2]=unsafe {std::mem::zeroed()};
+        let mut methods:rusqlite::ffi::sqlite3_io_methods=unsafe {std::mem::zeroed()};
+        methods.iVersion=1;methods.xClose=Some(delegate);files[1].pMethods=&methods;
+        let file=files.as_mut_ptr();
+        assert_eq!(unsafe {read_counting_real_file(file)},unsafe {file.add(1)});
+        if legacy {AppDatabase::begin_vfs_timing_probe();probe_file_open(file,rusqlite::ffi::SQLITE_OPEN_MAIN_DB);}
+        let span=OperationNativeSpan::start();
+        assert_eq!(unsafe {counting_close(file)},result,"Native delegate result must survive instrumentation");
+        assert_eq!(CLOSE_CALLS.with(std::cell::Cell::get),1,"Actual counting_close must delegate exactly once");
+        let snapshot=span.snapshot("owned_fake_close");
+        assert_eq!(callback_count(&snapshot,"xClose"),1);
+        assert_eq!(callback_count(&snapshot,"xCloseOk"),u64::from(result==rusqlite::ffi::SQLITE_OK));
+        assert_eq!(callback_count(&snapshot,"xCloseError"),u64::from(result!=rusqlite::ffi::SQLITE_OK));
+        let legacy_after=AppDatabase::finish_vfs_timing_probe();
+        if legacy {
+            assert_eq!(legacy_after[0].1,1);assert_eq!(legacy_after[9].1,1);
+        } else {assert_eq!(legacy_after,legacy_before,"Production capture cannot reset or modify legacy counters");}
+    }
+    #[test]
+    fn wp0340_native_close_legacy_disabled_success_is_counted() {exercise(rusqlite::ffi::SQLITE_OK,false);}
+    #[test]
+    fn wp0340_native_close_legacy_disabled_error_is_counted_and_preserved() {exercise(rusqlite::ffi::SQLITE_IOERR,false);}
+    #[test]
+    fn wp0340_native_close_legacy_enabled_preserves_both_independent_counters() {exercise(rusqlite::ffi::SQLITE_OK,true);}
+}
+
+// SOURCE ONLY: append as a sibling module to the reviewed diagnostic draft; not product code.
+#[cfg(test)]
+mod wp0340_operation_native_counter_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    // Restore the calling thread's probe state even when an assertion unwinds.
+    struct NativeStateGuard {
+        counters: [OperationVfsCounter; 17],
+        overflow: bool,
+        sequence: u64,
+        legacy_enabled: bool,
+        legacy_timings: [VfsTiming; 16],
+        legacy_files: [VfsProbeFile; 64],
+    }
+    impl NativeStateGuard {
+        fn isolated() -> Self {
+            let saved = Self {
+                counters: OPERATION_VFS.with(Cell::get),
+                overflow: OPERATION_VFS_OVERFLOW.with(Cell::get),
+                sequence: OPERATION_SPAN_SEQUENCE.with(Cell::get),
+                legacy_enabled: VFS_PROBE_ENABLED.with(Cell::get),
+                legacy_timings: VFS_PROBE_TIMINGS.with(Cell::get),
+                legacy_files: VFS_PROBE_FILES.with(Cell::get),
+            };
+            OPERATION_VFS.with(|v| v.set([OperationVfsCounter::default(); 17]));
+            OPERATION_VFS_OVERFLOW.with(|v| v.set(false));
+            OPERATION_SPAN_SEQUENCE.with(|v| v.set(0));
+            VFS_PROBE_ENABLED.with(|v| v.set(false));
+            VFS_PROBE_TIMINGS.with(|v| v.set([VfsTiming::default(); 16]));
+            VFS_PROBE_FILES.with(|v| v.set([VfsProbeFile::default(); 64]));
+            saved
+        }
+    }
+    impl Drop for NativeStateGuard {
+        fn drop(&mut self) {
+            OPERATION_VFS.with(|v| v.set(self.counters));
+            OPERATION_VFS_OVERFLOW.with(|v| v.set(self.overflow));
+            OPERATION_SPAN_SEQUENCE.with(|v| v.set(self.sequence));
+            VFS_PROBE_ENABLED.with(|v| v.set(self.legacy_enabled));
+            VFS_PROBE_TIMINGS.with(|v| v.set(self.legacy_timings));
+            VFS_PROBE_FILES.with(|v| v.set(self.legacy_files));
+        }
+    }
+    fn callback(snapshot: &serde_json::Value, name: &str) -> (u64, u64) {
+        let matches: Vec<_> = snapshot["native_callbacks"].as_array().unwrap().iter()
+            .filter(|v| v["name"] == name).collect();
+        assert_eq!(matches.len(), 1);
+        (matches[0]["calls"].as_u64().unwrap(), matches[0]["total_ns"].as_u64().unwrap())
+    }
+    fn legacy16() -> Vec<(&'static str, u64, u64, u64)> {
+        let mut values = AppDatabase::finish_vfs_timing_probe().to_vec();
+        values.extend(AppDatabase::vfs_open_read_timing_probe());
+        assert_eq!(values.len(), 16);
+        values
+    }
+    thread_local! {
+        static WRITE_CALLS: Cell<u64> = const { Cell::new(0) };
+        static WRITE_RESULT: Cell<i32> = const { Cell::new(0) };
+        static WRITE_ARGS: Cell<(i32, i64, bool)> = const { Cell::new((0, 0, false)) };
+    }
+    unsafe extern "C" fn write_delegate(
+        _: *mut rusqlite::ffi::sqlite3_file,
+        buffer: *const std::os::raw::c_void,
+        amount: std::os::raw::c_int,
+        offset: rusqlite::ffi::sqlite3_int64,
+    ) -> std::os::raw::c_int {
+        WRITE_CALLS.with(|v| v.set(v.get() + 1));
+        WRITE_ARGS.with(|v| v.set((amount, offset, !buffer.is_null())));
+        WRITE_RESULT.with(Cell::get)
+    }
+    fn exercise_write(result: i32, legacy: bool) {
+        let _restore = NativeStateGuard::isolated();
+        let mut files: [rusqlite::ffi::sqlite3_file; 2] = unsafe { std::mem::zeroed() };
+        let mut methods: rusqlite::ffi::sqlite3_io_methods = unsafe { std::mem::zeroed() };
+        methods.iVersion = 1;
+        methods.xWrite = Some(write_delegate);
+        files[1].pMethods = &methods;
+        let file = files.as_mut_ptr();
+        assert_eq!(unsafe { read_counting_real_file(file) }, unsafe { file.add(1) });
+        WRITE_CALLS.with(|v| v.set(0));
+        WRITE_RESULT.with(|v| v.set(result));
+        WRITE_ARGS.with(|v| v.set((0, 0, false)));
+        if legacy { AppDatabase::begin_vfs_timing_probe(); }
+        let span = OperationNativeSpan::start();
+        let bytes = [17_u8, 29, 43];
+        let actual = unsafe { counting_write(file, bytes.as_ptr().cast(), 3, 8193) };
+        assert_eq!(actual, result, "Instrumentation must preserve the actual delegate return");
+        assert_eq!(WRITE_CALLS.with(Cell::get), 1, "Actual xWrite delegates once");
+        assert_eq!(WRITE_ARGS.with(Cell::get), (3, 8193, true));
+        let observed = span.snapshot("owned_fake_write");
+        assert_eq!(callback(&observed, "xWrite").0, 1);
+        assert_eq!(callback(&observed, "xRead").0, 0);
+        let legacy_after = legacy16();
+        assert!(legacy_after.iter().all(|(_, count, total, max)| (*count, *total, *max) == (0, 0, 0)),
+            "New seventeenth xWrite counter must not spill into any legacy sixteen slots");
+    }
+    #[test]
+    fn wp0340_native_write_legacy_disabled_success_preserves_delegate_and_counter() {
+        exercise_write(rusqlite::ffi::SQLITE_OK, false);
+    }
+    #[test]
+    fn wp0340_native_write_legacy_disabled_error_preserves_delegate_and_counter() {
+        exercise_write(rusqlite::ffi::SQLITE_IOERR, false);
+    }
+    #[test]
+    fn wp0340_native_write_legacy_enabled_preserves_all_legacy16_slots() {
+        exercise_write(rusqlite::ffi::SQLITE_OK, true);
+        exercise_write(rusqlite::ffi::SQLITE_IOERR, true);
+    }
+    #[test]
+    fn wp0340_native_cumulative_counts_survive_legacy_begin_finish_reset() {
+        let _restore = NativeStateGuard::isolated();
+        let parent = OperationNativeSpan::start();
+        assert_eq!(timed_vfs_call(15, || rusqlite::ffi::SQLITE_OK), rusqlite::ffi::SQLITE_OK);
+        AppDatabase::begin_vfs_timing_probe();
+        assert_eq!(timed_vfs_call(15, || rusqlite::ffi::SQLITE_IOERR), rusqlite::ffi::SQLITE_IOERR);
+        let enabled = legacy16();
+        assert_eq!(enabled[15].1, 1);
+        assert_eq!(callback(&parent.snapshot("before_legacy_reset"), "xRead").0, 2);
+        let permanent_before_reset = OPERATION_VFS.with(Cell::get)[15];
+        let sequence_before_reset = OPERATION_SPAN_SEQUENCE.with(Cell::get);
+        AppDatabase::begin_vfs_timing_probe();
+        let reset = legacy16();
+        assert!(reset.iter().all(|(_, count, total, max)| (*count, *total, *max) == (0, 0, 0)));
+        let permanent_after_reset = OPERATION_VFS.with(Cell::get)[15];
+        assert_eq!((permanent_after_reset.calls, permanent_after_reset.total_ns),
+            (permanent_before_reset.calls, permanent_before_reset.total_ns),
+            "Legacy begin/finish must preserve cumulative counts AND nanoseconds exactly");
+        assert_eq!(OPERATION_SPAN_SEQUENCE.with(Cell::get), sequence_before_reset);
+        assert_eq!(timed_vfs_call(15, || 73), 73);
+        assert_eq!(callback(&parent.snapshot("after_legacy_reset"), "xRead").0, 3,
+            "Legacy reset must not reset independent cumulative operation counts");
+        assert_eq!(legacy16(), reset, "Disabled legacy probe must remain unchanged");
+    }
+    #[test]
+    fn wp0340_native_nested_spans_are_inclusive_and_followup_is_independent() {
+        let _restore = NativeStateGuard::isolated();
+        let parent = OperationNativeSpan::start();
+        record_operation_vfs(15, 7);
+        let child = OperationNativeSpan::start();
+        record_operation_vfs(15, 11);
+        let child_observation = child.snapshot("child");
+        assert_eq!(callback(&child_observation, "xRead"), (1, 11));
+        assert_eq!(child_observation["nested_span_observed"], false);
+        record_operation_vfs(15, 13);
+        let parent_observation = parent.snapshot("parent");
+        assert_eq!(callback(&parent_observation, "xRead"), (3, 31));
+        assert_eq!(parent_observation["nested_span_observed"], true);
+        assert_eq!(parent_observation["same_thread_inclusive"], true);
+        let followup = OperationNativeSpan::start();
+        record_operation_vfs(15, 17);
+        assert_eq!(callback(&followup.snapshot("followup"), "xRead"), (1, 17));
+    }
+    #[test]
+    fn wp0340_native_counter_and_sequence_overflow_stay_unproven_after_legacy_reset() {
+        let _restore = NativeStateGuard::isolated();
+        for scenario in 0..3 {
+            OPERATION_VFS.with(|v| v.set([OperationVfsCounter::default(); 17]));
+            OPERATION_VFS_OVERFLOW.with(|v| v.set(false));
+            OPERATION_SPAN_SEQUENCE.with(|v| v.set(if scenario == 2 { u64::MAX } else { 0 }));
+            if scenario < 2 {
+                OPERATION_VFS.with(|v| {
+                    let mut values = v.get();
+                    values[16] = if scenario == 0 {
+                        OperationVfsCounter { calls: u64::MAX, total_ns: 0 }
+                    } else { OperationVfsCounter { calls: 0, total_ns: u64::MAX } };
+                    v.set(values);
+                });
+            }
+            let span = OperationNativeSpan::start();
+            record_operation_vfs(16, 1);
+            assert!(OPERATION_VFS_OVERFLOW.with(Cell::get));
+            assert_eq!(span.snapshot("overflow")["status"], "UNPROVEN_COUNTER_OVERFLOW");
+            if scenario < 2 {
+                let unchanged = OPERATION_VFS.with(Cell::get)[16];
+                assert_eq!((unchanged.calls, unchanged.total_ns),
+                    if scenario == 0 { (u64::MAX, 0) } else { (0, u64::MAX) },
+                    "Checked failure must not silently wrap either member");
+            }
+            AppDatabase::begin_vfs_timing_probe();
+            let _ = legacy16();
+            let followup = OperationNativeSpan::start();
+            record_operation_vfs(15, 5);
+            assert_eq!(followup.snapshot("after_legacy_reset")["status"], "UNPROVEN_COUNTER_OVERFLOW",
+                "A later span and legacy reset cannot clear sticky unproven state");
+        }
+    }
+    #[test]
+    fn wp0340_native_cpu_unavailable_keeps_counters_without_inventing_zero_cpu() {
+        let _restore = NativeStateGuard::isolated();
+        let mut span = OperationNativeSpan::start();
+        // Deterministic capture-boundary failure, not a replacement implementation of GetThreadTimes.
+        span.cpu = Err(0x5a17);
+        record_operation_vfs(16, 23);
+        let observed = span.snapshot("injected_start_cpu_unavailable");
+        assert_eq!(observed["status"], "CPU_UNAVAILABLE_NATIVE_COUNTERS_OBSERVED");
+        assert_eq!(observed["cpu_error_code"], 0x5a17);
+        assert!(observed["kernel_100ns"].is_null() && observed["user_100ns"].is_null());
+        assert_eq!(callback(&observed, "xWrite"), (1, 23));
+    }
+
+    #[test]
+    fn wp0340_native_close_missing_delegate_preserves_ok_fallback_and_counts_wrapper() {
+        for has_methods in [false, true] {
+            let _restore = NativeStateGuard::isolated();
+            let mut files: [rusqlite::ffi::sqlite3_file; 2] = unsafe { std::mem::zeroed() };
+            let mut methods: rusqlite::ffi::sqlite3_io_methods = unsafe { std::mem::zeroed() };
+            methods.iVersion = 1;
+            assert!(methods.xClose.is_none());
+            if has_methods { files[1].pMethods = &methods; }
+            let span = OperationNativeSpan::start();
+            assert_eq!(unsafe { counting_close(files.as_mut_ptr()) }, rusqlite::ffi::SQLITE_OK,
+                "Both null methods and missing real xClose retain the original OK fallback");
+            let observed = span.snapshot("missing_real_close_delegate");
+            assert_eq!(callback(&observed, "xClose").0, 1,
+                "The actual wrapper callback is counted even when no real delegate exists");
+            assert_eq!(callback(&observed, "xCloseOk").0, 1);
+            assert_eq!(callback(&observed, "xCloseError").0, 0);
+            assert!(legacy16().iter().all(|(_, count, total, max)| (*count, *total, *max) == (0, 0, 0)));
+        }
+    }
+    thread_local! {
+        static FAILED_OPEN_CALLS: Cell<u64> = const { Cell::new(0) };
+        static FAILED_OPEN_CLOSE_CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+    unsafe extern "C" fn failed_open_real_close(_: *mut rusqlite::ffi::sqlite3_file) -> i32 {
+        FAILED_OPEN_CLOSE_CALLS.with(|v| v.set(v.get() + 1));
+        rusqlite::ffi::SQLITE_OK
+    }
+    unsafe extern "C" fn failed_open_with_methods(
+        vfs: *mut rusqlite::ffi::sqlite3_vfs,
+        _: rusqlite::ffi::sqlite3_filename,
+        file: *mut rusqlite::ffi::sqlite3_file,
+        flags: std::os::raw::c_int,
+        out_flags: *mut std::os::raw::c_int,
+    ) -> std::os::raw::c_int {
+        FAILED_OPEN_CALLS.with(|v| v.set(v.get() + 1));
+        (*file).pMethods = (*vfs).pAppData.cast::<rusqlite::ffi::sqlite3_io_methods>();
+        if !out_flags.is_null() { *out_flags = flags; }
+        rusqlite::ffi::SQLITE_CANTOPEN
+    }
+    #[test]
+    fn wp0340_native_failed_open_with_methods_retains_actual_wrapper_close() {
+        const CHILD: &str = "VOXVULGI_OWNED_FAILED_OPEN_VFS_TEST_CHILD";
+        const MARKER: &str = "VV_NATIVE_FAILED_OPEN_CHILD_OBSERVED";
+        let qualified = concat!(module_path!(), "::wp0340_native_failed_open_with_methods_retains_actual_wrapper_close");
+        let (crate_name, exact) = qualified.split_once("::").expect("crate-qualified module path");
+        assert_eq!(crate_name, env!("CARGO_CRATE_NAME"), "Strip only the actual crate root for libtest names");
+        if std::env::var_os(CHILD).as_deref() != Some(std::ffi::OsStr::new("1")) {
+            // OnceLock cannot be replaced/restored safely in a shared test process. The child
+            // runs this single exact case; its fake VFS never reaches any other fixture.
+            let output = std::process::Command::new(std::env::current_exe().expect("current pinned test executable"))
+                .args(["--exact", exact, "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1").output().expect("owned exact-case VFS child");
+            assert!(output.status.success(), "Owned failed-open child refused: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            assert!(String::from_utf8_lossy(&output.stdout).contains(MARKER),
+                "Successful exit with zero selected tests cannot stand in for the actual callback path");
+            return;
+        }
+        let arguments: Vec<_> = std::env::args().collect();
+        assert!(arguments.windows(2).any(|pair| pair[0] == "--exact" && pair[1] == exact)
+            && arguments.iter().any(|arg| arg == "--test-threads=1"),
+            "Fake process-global VFS is permitted only in the dedicated exact-case child");
+        let _restore = NativeStateGuard::isolated();
+        assert!(READ_COUNTING_BASE_VFS.get().is_none(), "Fresh child must not have initialized a real VFS");
+        FAILED_OPEN_CALLS.with(|v| v.set(0));
+        FAILED_OPEN_CLOSE_CALLS.with(|v| v.set(0));
+        let mut methods: Box<rusqlite::ffi::sqlite3_io_methods> = Box::new(unsafe { std::mem::zeroed() });
+        methods.iVersion = 1;
+        methods.xClose = Some(failed_open_real_close);
+        let mut vfs: Box<rusqlite::ffi::sqlite3_vfs> = Box::new(unsafe { std::mem::zeroed() });
+        vfs.iVersion = 1;
+        vfs.szOsFile = std::mem::size_of::<rusqlite::ffi::sqlite3_file>() as i32;
+        vfs.xOpen = Some(failed_open_with_methods);
+        vfs.pAppData = Box::into_raw(methods).cast();
+        let fake_base = Box::into_raw(vfs);
+        assert!(READ_COUNTING_BASE_VFS.set(fake_base as usize).is_ok());
+        // Intentional process-lifetime leaks satisfy the same stable-pointer ownership as
+        // SQLite's base VFS. Only this child uses them; no SQLite/OS file is opened.
+        let mut files: [rusqlite::ffi::sqlite3_file; 2] = unsafe { std::mem::zeroed() };
+        let file = files.as_mut_ptr();
+        let flags = rusqlite::ffi::SQLITE_OPEN_READWRITE | rusqlite::ffi::SQLITE_OPEN_MAIN_DB;
+        let mut out_flags = 0;
+        let span = OperationNativeSpan::start();
+        assert_eq!(unsafe { counting_open(fake_base, std::ptr::null(), file, flags, &mut out_flags) },
+            rusqlite::ffi::SQLITE_CANTOPEN, "Actual wrapper must preserve failed xOpen");
+        assert_eq!(FAILED_OPEN_CALLS.with(Cell::get), 1);
+        assert_eq!(out_flags, flags);
+        assert!(!files[1].pMethods.is_null() && !files[0].pMethods.is_null(),
+            "Failed real xOpen with methods must preserve the wrapper's close obligation");
+        assert_eq!(files[0].pMethods, &READ_COUNTING_IO_METHODS as *const rusqlite::ffi::sqlite3_io_methods);
+        let advertised_close = unsafe { (*files[0].pMethods).xClose }.expect("advertised actual wrapper xClose");
+        assert_eq!(unsafe { advertised_close(file) }, rusqlite::ffi::SQLITE_OK);
+        assert_eq!(FAILED_OPEN_CLOSE_CALLS.with(Cell::get), 1);
+        let observed = span.snapshot("failed_open_actual_wrapper_close");
+        assert_eq!(callback(&observed, "xOpen").0, 1);
+        assert_eq!(callback(&observed, "xClose").0, 1);
+        assert_eq!(callback(&observed, "xCloseOk").0, 1);
+        assert_eq!(callback(&observed, "xCloseError").0, 0);
+        assert!(legacy16().iter().all(|(_, count, total, max)| (*count, *total, *max) == (0, 0, 0)));
+        println!("{MARKER}");
     }
 }

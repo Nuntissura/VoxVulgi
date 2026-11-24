@@ -1,0 +1,332 @@
+{
+  "file_id": "VV-DIAG-20261020-FINALIZATION",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "finding": "Four old download worker threads are positively observed executing synchronous per-import thumbnail-cache size eviction; filesystem deletion traverses a local filter-mediated flush path before library database publication.",
+  "classification": "CONFIRMED_CAPTURED_FINALIZATION_OPERATION_UPSTREAM_DELAY_OWNERSHIP_UNRESOLVED",
+  "capture": {
+    "root": "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665",
+    "etl_sha256": "b9bb1f457186900abde96010e4c50333c7a9d9036b8c29ff2b7e5c0b0e74cdc9",
+    "pid": 431688,
+    "events_lost": 175584701,
+    "selected_output_cap": 250000,
+    "selected_output_truncated": true,
+    "positive_evidence_only": true
+  },
+  "method": "Read existing scoped JSONL only; map captured module addresses, verify local PDB identity, resolve exact RVAs; inspect candidate executable machine code with local pefile/capstone; verify physical kernel PE identities and reuse previously hash/GUID/age-verified cached Microsoft PDBs. No additional ETL scan, capture, or application mutation.",
+  "application_module": {
+    "captured_image": "140701283057664",
+    "captured_image_size": 64196608,
+    "captured_image_event_timestamp": 0,
+    "pdb_guid": "5ac2ac57-a387-4741-bb8a-49093a925e40",
+    "pdb_age": 1,
+    "identity_record": "2026-10-20_download_freeze_symbol_identity.json",
+    "native_image_record": "2026-10-20_download_freeze_native_identity.json",
+    "qualification": "Captured image size and actual base are available; rundown timestamp is zero, not a COFF timestamp match. Running native image differs from raw candidate by the separately investigated product marker; do not substitute the older shell-visible installed image."
+  },
+  "positive_stack_counts": {
+    "full_old_thread_stack_records": 239,
+    "application_mapped_records": 195,
+    "by_tid": {
+      "450016": 142,
+      "439404": 38,
+      "508804": 9,
+      "445160": 6
+    },
+    "interpretation": "Counts are retained stack-event records, not independent downloads or latency measurements."
+  },
+  "exact_call_chain": [
+    {
+      "caller": "prepare_media_item",
+      "return_rva": 18255555,
+      "instruction_rva": 18255550,
+      "bytes": "e8ed8c0000",
+      "direct_call_target_rva": 18291632
+    },
+    {
+      "caller": "function18291632",
+      "return_rva": 18293223,
+      "instruction_rva": 18293218,
+      "bytes": "e8c943ab00",
+      "direct_call_target_rva": 29517232,
+      "resolved_target": "std::sys::fs::remove_file"
+    },
+    {
+      "callee": "std::sys::fs::windows::unlink",
+      "return_rva": 29526205
+    },
+    {
+      "callee": "std::sys::fs::windows::File::open_native",
+      "return_rva": 29524354,
+      "qualification": "Present in a subset of the same import/pruning call chain"
+    }
+  ],
+  "binary_function_identification": {
+    "function_start_rva": 18291632,
+    "function_end_rva": 18293597,
+    "path_literals": [
+      "cache",
+      "thumbs"
+    ],
+    "age_compare": {
+      "instruction_rva": 18292541,
+      "seconds": 3888000,
+      "days": 45
+    },
+    "size_compares": [
+      {
+        "instruction_rva": 18293000,
+        "max_bytes_plus_one": 536870913
+      },
+      {
+        "instruction_rva": 18293190,
+        "max_bytes_plus_one": 536870913
+      }
+    ],
+    "remove_calls": [
+      {
+        "instruction_rva": 18292579,
+        "branch": "age_expiry"
+      },
+      {
+        "instruction_rva": 18293218,
+        "branch": "size_eviction",
+        "observed_return_rva": 18293223
+      }
+    ],
+    "conclusion": "Captured return18293223 is the size-eviction remove call in the cache/thumbs pruning function, corroborating inspected source constants and control flow."
+  },
+  "source_anchors": [
+    "product/engine/src/library.rs:4706",
+    "product/engine/src/library.rs:4881",
+    "product/engine/src/library.rs:4943",
+    "product/engine/src/paths.rs:485"
+  ],
+  "file_io_positive_rows": [
+    {
+      "at_utc": "2026-10-20T18:15:37.0800185Z",
+      "relative_ms": 2442.5744,
+      "event_qpc": "28876510864237",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Create",
+      "id": 65535,
+      "version": 3,
+      "opcode": 64,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603920780028424",
+        "FileObject": "18446603919798877664",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\cache\\thumbs\\89612d4e-60fb-4f4b-8e05-64e7d942450b.jpg"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0801034Z",
+      "relative_ms": 2442.6593,
+      "event_qpc": "28876510865086",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/OperationEnd",
+      "id": 65535,
+      "version": 3,
+      "opcode": 76,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603920780028424",
+        "ExtraInfo": "0",
+        "NtStatus": -1073741772
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0802509Z",
+      "relative_ms": 2442.8068,
+      "event_qpc": "28876510866561",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Create",
+      "id": 65535,
+      "version": 3,
+      "opcode": 64,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603919825813752",
+        "FileObject": "18446603919798876864",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\cache\\thumbs\\d3026b27-4327-494f-95eb-ed0f664a4377.jpg"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0803146Z",
+      "relative_ms": 2442.8705,
+      "event_qpc": "28876510867198",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/OperationEnd",
+      "id": 65535,
+      "version": 3,
+      "opcode": 76,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603919825813752",
+        "ExtraInfo": "1",
+        "NtStatus": 0
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0804188Z",
+      "relative_ms": 2442.9747,
+      "event_qpc": "28876510868240",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/QueryInfo",
+      "id": 65535,
+      "version": 3,
+      "opcode": 74,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603919825813752",
+        "FileObject": "18446603919798876864",
+        "FileKey": "18446631409984326224",
+        "ExtraInfo": "0",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\cache\\thumbs\\d3026b27-4327-494f-95eb-ed0f664a4377.jpg"
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0804401Z",
+      "relative_ms": 2442.996,
+      "event_qpc": "28876510868453",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/OperationEnd",
+      "id": 65535,
+      "version": 3,
+      "opcode": 76,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603919825813752",
+        "ExtraInfo": "8",
+        "NtStatus": 0
+      }
+    },
+    {
+      "at_utc": "2026-10-20T18:15:37.0805765Z",
+      "relative_ms": 2443.1324,
+      "event_qpc": "28876510869817",
+      "provider": "Windows Kernel",
+      "event_name": "FileIO/Delete",
+      "id": 65535,
+      "version": 3,
+      "opcode": 70,
+      "pid": 431688,
+      "tid": 450016,
+      "cpu": 31,
+      "fields": {
+        "IrpPtr": "18446603919825813752",
+        "FileObject": "18446603919798876864",
+        "FileKey": "18446631409984326224",
+        "ExtraInfo": "1",
+        "FileName": "C:\\Users\\Ilja Smets\\AppData\\Roaming\\com.voxvulgi.voxvulgi\\cache\\thumbs\\d3026b27-4327-494f-95eb-ed0f664a4377.jpg"
+      }
+    }
+  ],
+  "file_io_interpretation": "TID450016 has actual FileIO/Create and Delete events for APPDATA/cache/thumbs/*.jpg adjacent to the captured open_native stack; this proves local-cache pathname activity, not NAS video-file deletion. No end-to-end IRP latency inferred from these rows.",
+  "representative_stacks": {
+    "resolved_artifact": "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_representative_resolved_stacks.json",
+    "unlink_trigger_qpc": "28876508621751",
+    "open_trigger_qpc": "28876510863035",
+    "resolved_flush_chain": [
+      "NtSetInformationFile",
+      "FLTMGR pre-callback path",
+      "WinSetupMon.sys address-range frames, private symbols unresolved",
+      "FltFlushBuffers",
+      "NtfsFsdFlushBuffers",
+      "NtfsFlushUserStream",
+      "CcCoherencyFlushAndPurgeCache",
+      "MmFlushSection",
+      "MiIssueSynchronousFlush"
+    ],
+    "qualification": "Positive stack describes the deletion-triggered flush path; it does not establish the resource owner, elapsed wait, disk device, driver defect or cause of the earlier two-hour interval."
+  },
+  "winsetupmon": {
+    "captured_module": {
+      "at_utc": "2026-10-20T18:15:36.1220397Z",
+      "relative_ms": 1484.5956,
+      "event_qpc": "28876501284449",
+      "provider": "Windows Kernel",
+      "event_name": "Image/DCStart",
+      "id": 65535,
+      "version": 3,
+      "opcode": 3,
+      "pid": 0,
+      "tid": -1,
+      "cpu": 14,
+      "fields": {
+        "ImageBase": "18446735299307307008",
+        "ImageSize": 159744,
+        "ImageChecksum": 211183,
+        "TimeDateStamp": -717462915,
+        "DefaultBase": "0",
+        "BuildTime": "2083-05-14T09:13:01+02:00",
+        "FileName": "C:\\WINDOWS\\system32\\DRIVERS\\WinSetupMon.sys"
+      }
+    },
+    "physical_file": {
+      "path": "C:/WINDOWS/system32/DRIVERS/WinSetupMon.sys",
+      "bytes": 169416,
+      "pe_timestamp": 3577504381,
+      "image_size": 159744,
+      "checksum": 211183,
+      "sha256": "b0bbe29f13c2dda72f7dd1588932cba308bd0ee1456cabbcb6dff0f7d0bf86a6",
+      "file_version": "10.0.26100.2314 (WinBuild.160101.0800)",
+      "company": "Microsoft Corporation",
+      "description": "WinSetupMon Filter Driver",
+      "authenticode_status": "Valid",
+      "signer_subject": "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    },
+    "qualification": "Physical PE timestamp/image-size/checksum match captured identity. Driver presence and filter callback position are not causal blame, and no purpose/vendor inference beyond file metadata is made."
+  },
+  "proof_limits": [
+    "Original job6eafc025 remains only temporally correlated with TID450016; exact canonical job-to-native-thread binding is not exposed. Do not claim the captured thread is definitively that exact job.",
+    "The other two old TIDs have retained stack-key activity but no full retained application stack; do not assign this operation to all six.",
+    "PDB source locations are null; machine-code call targets, function unwind bounds, constants, path literals and actual FileIO rows establish the operation.",
+    "FindNameForRva wrongly returns nearest preceding library_item_from_row+6743 for RVA18293223. That label is explicitly rejected as function attribution.",
+    "Massive ETW loss and capped02 output forbid absence-based conclusions, total duration/throughput estimates and complete attribution. Focused03 gives additional coverage but does not undo ETW loss.",
+    "Raw CSwitch WaitMode values outside documented domain are not interpreted.",
+    "No proof that idle localization, NAS transport, SQLite, antivirus, or a named filter caused these particular deletion stalls.",
+    "The structural bottleneck is synchronous cache-maintenance work on download finalization; this record does not authorize a fix or cleanup."
+  ],
+  "artifacts": [
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_stack_inputs.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_app_rvas.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_app_symbols.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_stack_symbol_groups.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_callsite_disassembly.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_prune_candidate_disassembly.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_kernel_rvas.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_kernel_symbols.json",
+    "governance/research/download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/old_thread_representative_resolved_stacks.json"
+  ],
+  "changes": "Diagnostic evidence artifacts only; no product, queue, database, configuration, media or process changes.",
+  "database_flush_stack_coverage": {
+    "source": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_02/database_flush_thread14164_inputs.json",
+    "tid": 14164,
+    "window_utc": "2026-10-20T18:16:54..18:16:59Z",
+    "events": 2061,
+    "file_io_flush_events": 2,
+    "stack_key_kernel_events": 1677,
+    "stack_key_user_events": 50,
+    "full_stack_events": 1,
+    "full_stack_frame_count": 1,
+    "full_stack_at_utc": "2026-10-20T18:16:54.9540257Z",
+    "flush_events_at_utc": [
+      "2026-10-20T18:16:54.9553565Z",
+      "2026-10-20T18:16:57.4522501Z"
+    ],
+    "qualification": "Retained full stack does not identify the later WAL flush call chain. Stack keys lack their retained applicable dictionary; no dictionary reconstruction or additional raw ETL pass performed. WinSetupMon involvement in thumbnail deletion cannot be transferred to database flushing as an attributed cause."
+  }
+}

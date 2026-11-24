@@ -264,6 +264,7 @@ pub fn create_voice_library_profile(
     let name = normalize_non_empty(Some(name.to_string()))
         .ok_or_else(|| EngineError::InstallFailed("profile name is empty".to_string()))?;
     let profile_id = Uuid::new_v4().to_string();
+    db::require_application_sqlite()?;
     std::fs::create_dir_all(paths.voice_library_profile_refs_dir(&profile_id))?;
 
     let mut conn = db::write_context(paths)?;
@@ -332,6 +333,7 @@ pub fn create_voice_library_profile_from_item_speaker(
         })?;
 
     let profile_id = Uuid::new_v4().to_string();
+    db::require_application_sqlite()?;
     let refs_dir = paths.voice_library_profile_refs_dir(&profile_id);
     std::fs::create_dir_all(&refs_dir)?;
     let references =
@@ -423,6 +425,7 @@ pub fn add_voice_library_reference(
             "profile_id or source_path is empty".to_string(),
         ));
     }
+    db::require_application_sqlite()?;
     let refs_dir = paths.voice_library_profile_refs_dir(profile_id);
     std::fs::create_dir_all(&refs_dir)?;
     let mut copied = copy_profile_references(
@@ -881,7 +884,7 @@ fn refresh_profile_reference_cache(conn: &rusqlite::Connection, profile_id: &str
     Ok(())
 }
 
-fn copy_profile_references(
+pub(crate) fn copy_profile_references(
     refs_dir: &Path,
     source_paths: &[String],
     override_label: Option<String>,
@@ -925,7 +928,7 @@ fn copy_profile_references(
     Ok(out)
 }
 
-fn normalize_profile_kind(value: &str) -> Result<String> {
+pub(crate) fn normalize_profile_kind(value: &str) -> Result<String> {
     let normalized = value.trim().to_ascii_lowercase();
     match normalized.as_str() {
         "memory" => Ok("memory".to_string()),
@@ -936,14 +939,14 @@ fn normalize_profile_kind(value: &str) -> Result<String> {
     }
 }
 
-fn normalize_profile_kind_opt(value: Option<&str>) -> Result<Option<String>> {
+pub(crate) fn normalize_profile_kind_opt(value: Option<&str>) -> Result<Option<String>> {
     match value {
         Some(value) => Ok(Some(normalize_profile_kind(value)?)),
         None => Ok(None),
     }
 }
 
-fn normalize_non_empty(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_non_empty(value: Option<String>) -> Option<String> {
     value.and_then(|value| {
         let trimmed = value.trim().to_string();
         if trimmed.is_empty() {
@@ -954,7 +957,7 @@ fn normalize_non_empty(value: Option<String>) -> Option<String> {
     })
 }
 
-fn normalize_token(value: &str) -> String {
+pub(crate) fn normalize_token(value: &str) -> String {
     let mut out = String::new();
     for ch in value.trim().chars() {
         if ch.is_ascii_alphanumeric() {
@@ -964,7 +967,7 @@ fn normalize_token(value: &str) -> String {
     out
 }
 
-fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
+pub(crate) fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
     if profile_paths.is_empty() {
         None
     } else {
@@ -972,7 +975,7 @@ fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
     }
 }
 
-fn decode_profile_paths(
+pub(crate) fn decode_profile_paths(
     profile_paths_json: Option<String>,
     single_profile_path: Option<String>,
 ) -> Vec<String> {

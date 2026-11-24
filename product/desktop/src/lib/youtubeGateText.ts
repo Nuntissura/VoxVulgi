@@ -39,6 +39,10 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
     return `YouTube rejected the sign-in; downloads paused until ${until} or until you reconnect (Options → YouTube sign-in).`;
   }
 
+  const helperHold = gate.hold_reason === "youtube_po_provider_unavailable"
+    ? "YouTube downloads are waiting for VoxVulgi's local download helper to respond."
+    : null;
+
   const isCooldown = pausedByPolicy || gate.hold_reason === "adaptive_youtube_cooldown" || gate.hold_reason === "adaptive_youtube_canary_pending";
   if (isCooldown) {
     const attempt = gate.cooldown_attempt > 0 ? `, attempt ${gate.cooldown_attempt}` : "";
@@ -46,8 +50,11 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
     const next = gate.next_eligible_at_ms
       ? ` — one test download at ${formatClock(gate.next_eligible_at_ms, false)}; the wait doubles after each failed test, up to the longest wait.`
       : ".";
-    return `YouTube blocked downloads (cooldown${attempt})${since}${next}`;
+    const cooldown = `YouTube blocked downloads (cooldown${attempt})${since}${next}`;
+    return helperHold ? `${helperHold} ${cooldown}` : cooldown;
   }
+
+  if (helperHold) return helperHold;
 
   if (gate.state === "waiting") {
     return gate.next_eligible_at_ms

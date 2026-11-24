@@ -1,0 +1,47 @@
+{
+  "file_id": "WP-0337-v1",
+  "file_kind": "work_packet",
+  "updated_at": "2026-10-15",
+  "id": "WP-0337",
+  "version": 1,
+  "title": "Desktop executable and core installer rebuild",
+  "status": "DONE",
+  "board": "../TASK_BOARD.md",
+  "operator_request": "Create a new installer and exe; read repo instructions; exclude offline installer",
+  "scope": [
+    "Run canonical CoreOnly build from current source",
+    "Retain assigned0.1.205 and release changelog bytes",
+    "Publish executable and NSIS installer under Current; archive previous outputs",
+    "Quiet disposable headless app-boundary navigation, semantic interaction and visual inspection"
+  ],
+  "non_goals": [
+    "Offline installer or dependency payload",
+    "Product changes",
+    "Installation over operator app",
+    "Stopping existing processes",
+    "Version assignment"
+  ],
+  "acceptance": [
+    "Canonical build exits0; executable and installer exist with hashes",
+    "Version and changelog unchanged",
+    "Exact new executable passes isolated headless health/state/catalog/navigation/semantic and opened screenshot proof"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0337/20261015/summary.md",
+  "result": {
+    "build": "PASS",
+    "app_boundary": "PASS",
+    "version": "0.1.205",
+    "artifacts": [
+      {
+        "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\desktop\\build_target\\Current\\release\\desktop.exe",
+        "bytes": 60877312,
+        "sha256": "3a499f42f42fe8003449541649fa799f3d2418766930866fd1609c173dca2212"
+      },
+      {
+        "path": "D:\\Projects\\LLM projects\\VoxVulgi\\product\\desktop\\build_target\\Current\\release\\bundle\\nsis\\VoxVulgi_0.1.205_x64-setup.exe",
+        "bytes": 235885740,
+        "sha256": "e021a832966499f63a8833e5065ccf79133dad07e80d1f33066c95f2701ac0b7"
+      }
+    ]
+  }
+}

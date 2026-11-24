@@ -1,0 +1,66 @@
+{
+  "file_id": "VV-DIAG-20261020-HOST-IO",
+  "file_kind": "diagnostic_evidence",
+  "updated_at": "2026-10-20",
+  "scope": "Read-only host observation; no profiling session, benchmark, setting change or process disruption",
+  "timezone": "Europe/Brussels",
+  "collection": {
+    "physical_disk_command": "Get-Counter -Counter '\\PhysicalDisk(*)\\Avg. Disk sec/Read','\\PhysicalDisk(*)\\Avg. Disk sec/Write','\\PhysicalDisk(*)\\Disk Read Bytes/sec','\\PhysicalDisk(*)\\Disk Write Bytes/sec','\\PhysicalDisk(*)\\Current Disk Queue Length' -MaxSamples 2 -SampleInterval 1",
+    "process_command": "Get-Counter -Counter '\\Process(*)\\ID Process','\\Process(*)\\IO Read Bytes/sec','\\Process(*)\\IO Write Bytes/sec','\\Process(*)\\% Processor Time' -MaxSamples 2 -SampleInterval 1",
+    "narrow_process_command": "Get-Counter for Process(desktop), Process(system), Process(d5_ps_compare-9be46635c1034f4e): ID Process, IO Read Bytes/sec, IO Write Bytes/sec, % Processor Time; Memory Available MBytes and Pages Input/sec; MaxSamples 2; SampleInterval 1",
+    "system_event_command": "Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddHours(-6); Level=1,2,3} -MaxEvents 60 -ErrorAction SilentlyContinue | Select-Object TimeCreated,ProviderName,Id,Message",
+    "collector_status_command": "logman query -ets",
+    "raw_output_storage": "Original command outputs retained in chat tool results; this file preserves relevant measurements and qualifications, not a full raw export"
+  },
+  "physical_disk_samples": [
+    {"at":"2026-10-20T19:42:11.052+02:00","instance":"1 c:","avg_read_seconds":0.08500779621993128,"avg_write_seconds":0.06160439112903226,"read_bytes_per_second":2205367.2186779296,"write_bytes_per_second":1573515.2429014433,"current_queue":47},
+    {"at":"2026-10-20T19:42:12.092+02:00","instance":"1 c:","avg_read_seconds":0.07463810558375635,"avg_write_seconds":0.1164341550295858,"read_bytes_per_second":3251308.167574378,"write_bytes_per_second":2687255.462745187,"current_queue":57},
+    {"at":"2026-10-20T19:42:11.052+02:00","instance":"0 d:","avg_read_seconds":0.3275850265895954,"avg_write_seconds":0,"read_bytes_per_second":9476250.962512352,"write_bytes_per_second":0,"current_queue":55},
+    {"at":"2026-10-20T19:42:12.092+02:00","instance":"0 d:","avg_read_seconds":0.24581249416666667,"avg_write_seconds":0.046486019047619044,"read_bytes_per_second":7505103.020150856,"write_bytes_per_second":28422344.853995655,"current_queue":18}
+  ],
+  "physical_disk_limits": "No Get-Counter error was emitted for these disk samples; Status was not selected into that command output. These show current device latency, not issuer/file/filter attribution or a retrospective explanation of the 16:05 failures.",
+  "process_samples_status_explicit": [
+    {"at":"2026-10-20T19:42:47.137+02:00","instance":"desktop","pid":431688,"all_counter_status":0,"logical_read_bytes_per_second":1730732.9247012148,"logical_write_bytes_per_second":77606.18599899267,"cpu_percent_one_logical_core_basis":67.82808983907275},
+    {"at":"2026-10-20T19:42:48.221+02:00","instance":"desktop","pid":431688,"all_counter_status":0,"logical_read_bytes_per_second":461.9582456135174,"logical_write_bytes_per_second":1720.5869986323823,"cpu_percent_one_logical_core_basis":48.9961846152257},
+    {"at":"2026-10-20T19:42:47.137+02:00","instance":"system","pid":4,"all_counter_status":0,"logical_read_bytes_per_second":0,"logical_write_bytes_per_second":68198.05815723348,"cpu_percent_one_logical_core_basis":41.851374581555525},
+    {"at":"2026-10-20T19:42:48.221+02:00","instance":"system","pid":4,"all_counter_status":0,"logical_read_bytes_per_second":472.1010414253911,"logical_write_bytes_per_second":49098.50830824067,"cpu_percent_one_logical_core_basis":50.437248868614695}
+  ],
+  "memory_samples": [
+    {"at":"2026-10-20T19:42:47.137+02:00","all_counter_status":0,"available_mbytes":86473,"pages_input_per_second":591.0720372514132},
+    {"at":"2026-10-20T19:42:48.221+02:00","all_counter_status":0,"available_mbytes":86321,"pages_input_per_second":1671.7171642660821}
+  ],
+  "broad_process_sample_limit": {
+    "error": "The data in one of the performance counter samples is not valid",
+    "status_not_exported": true,
+    "prefilter_only": [
+      {"at":"2026-10-20T19:42:27.083+02:00","instance":"d5_ps_compare-9be46635c1034f4e","pid":466700,"logical_read_bytes_per_second":4062613.8610376627,"cpu_percent":641.1767414502125},
+      {"at":"2026-10-20T19:42:28.269+02:00","instance":"d5_ps_compare-9be46635c1034f4e","pid":466700,"logical_read_bytes_per_second":462846.015521109,"cpu_percent":363.57998430852024}
+    ],
+    "follow_up": "Narrow paths for d5_ps_compare were no longer valid and Get-Process found no PID466700; no process was stopped by this agent",
+    "conclusion": "These broad samples cannot establish persistent ownership, physical disk traffic, or cause of a SQLite stall; valid narrow desktop/system samples are preserved separately"
+  },
+  "relevant_system_events": [
+    {"at":"2026-10-20T18:48:54.7684035+02:00","provider":"Tcpip","id":4227,"message":"TCP/IP failed to establish an outgoing connection because the selected local endpoint was recently used to connect to the same remote endpoint. This error typically occurs when outgoing connections are opened and closed at a high rate, causing all available local ports to be used and forcing TCP/IP to reuse a local port for an outgoing connection. To minimize the risk of data corruption, the TCP/IP standard requires a minimum time period to elapse between successive connections from a given local endpoint to a given remote endpoint."},
+    {"at":"2026-10-20T14:26:15.8407369+02:00","provider":"Tcpip","id":4266,"message":"A request to allocate an ephemeral port number from the global UDP port space has failed due to all such ports being in use."}
+  ],
+  "system_event_limits": "The returned bounded System warning/error set contained no storage-provider event. This is not a comprehensive storage event-log audit and does not rule out storage latency or hardware/filter issues. Port events lack process/endpoint attribution and do not prove the 16:05 helper failures.",
+  "profiling_readiness": {
+    "commands": ["Get-Command wpr.exe,wprui.exe,xperf.exe -ErrorAction SilentlyContinue", "whoami /priv", "whoami /groups", "wpr -status", "wpr -profiles", "Get-Item C:\\Windows\\System32\\wpr.exe", "Test-Path for xperf.exe and wpa.exe in Program Files (x86)/Windows Kits/10/Windows Performance Toolkit"],
+    "wpr_path":"C:\\Windows\\System32\\wpr.exe",
+    "wpr_file_version":"10.0.26100.9444 (WinBuild.160101.0800)",
+    "wpr_status":"WPR is not recording",
+    "logman_status":"No Data Collector Sets listed",
+    "relevant_available_profiles":["GeneralProfile","CPU","DiskIO","FileIO","Minifilter"],
+    "current_shell_integrity":"Medium Mandatory Level, S-1-16-8192",
+    "administrators_group":"Group used for deny only",
+    "listed_token_privileges":["SeShutdownPrivilege disabled","SeChangeNotifyPrivilege enabled","SeUndockPrivilege disabled","SeIncreaseWorkingSetPrivilege disabled","SeTimeZonePrivilege disabled"],
+    "system_profile_privilege_listed":false,
+    "xperf_command_discovered":false,
+    "xperf_standard_wpt_path_exists":false,
+    "wpa_standard_wpt_path_exists":false,
+    "native_context_limit":"These discovery results belong to the current packaged shell view. Parent is independently reconciling native file/process views. No native elevated recorder token was inspected and no profile start was attempted.",
+    "smallest_blocker":"The observed shell token is unelevated and lacks SeSystemProfilePrivilege. An elevated native recorder execution context must be established before kernel file/disk profiling; exact start failure was not probed because starting profiling is outside this authorization. Native-context availability and ETL analysis tooling must be checked before promising stack attribution.",
+    "profiling_started":false
+  },
+  "conclusion":"Current local-device latency is measured. Exact SQLite file/device/filter/process attribution remains unresolved; neither NAS nor disk hardware nor antivirus nor another workload is established as owner. No OS changes or profiling session were initiated."
+}

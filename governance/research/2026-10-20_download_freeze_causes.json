@@ -1,0 +1,553 @@
+{
+  "file_id": "VV-DIAG-20261020-DOWNLOADS",
+  "file_kind": "diagnostic_findings",
+  "updated_at": "2026-10-21T01:04:22.083Z",
+  "status": "APPLICATION_REPAIRS_IMPLEMENTED_FOCUSED_VERIFIED_STORAGE_OWNER_UNRESOLVED",
+  "authority": "Initial diagnosis-only investigation retained. Operator subsequently authorized six recorded application repairs with subagents, minimal focused validation and paperwork last; yt-dlp excluded.",
+  "related_work_packet": "../workflow/work_packets/WP-0340_STARTUP_YOUTUBE_v1.json",
+  "relationship": "Diagnostic context only; does not change WP-0340 requirements, status or acceptance",
+  "evidence": "2026-10-20_download_freeze_evidence.json",
+  "readable_report": "2026-10-20_download_freeze_causes.md",
+  "observed_runtime": {
+    "pid": 431688,
+    "bridge_app_version": "0.1.206",
+    "page": "video_ingest"
+  },
+  "operator_intent_preserved": [
+    {
+      "id": "VV-DIAG-INTENT-001",
+      "intent": "YouTube, Instagram and TikTok should have consistent single/batch-single and recurring-subscription lanes; singles should not wait for subscriptions to finish"
+    },
+    {
+      "id": "VV-DIAG-INTENT-002",
+      "intent": "YouTube subscriptions can be channels or playlists; Instagram channel subscriptions include independently optional reels and stories; TikTok supports single video and channel subscriptions"
+    },
+    {
+      "id": "VV-DIAG-INTENT-003",
+      "intent": "Multiple libraries select multiple download folders; currently the operator uses a NAS"
+    },
+    {
+      "id": "VV-DIAG-INTENT-004",
+      "intent": "An unavailable configured destination should retain queued work and resume when available; silent host-folder fallback is not the desired behavior"
+    },
+    {
+      "id": "VV-DIAG-INTENT-005",
+      "intent": "A host download folder for new users without configuration was suggested tentatively, not finalized"
+    },
+    {
+      "id": "VV-DIAG-INTENT-006",
+      "intent": "Investigate database size, database connections, yt-dlp CPU, NAS connections and idle localization as separate potential contributors; do not presume an obsolete-model core rewrite is necessary"
+    },
+    {
+      "id": "VV-DIAG-INTENT-007",
+      "intent": "Operator wording also says start when the db is available; distinguish SQLite readiness from destination availability rather than silently treating them as the same dependency"
+    }
+  ],
+  "findings": [
+    {
+      "id": "VV-FREEZE-001",
+      "classification": "CONFIRMED_RUNTIME_FAILURE_AND_SOURCE_TIMEOUT_BOUNDARY",
+      "finding": "The recent single-video failures are local PO-helper readiness failures; total elapsed job time is not bounded by the reported 60-second startup deadline",
+      "runtime_evidence": {
+        "jobs": [
+          "316df7d4-4186-4c60-96cd-e9a47746ce12",
+          "20ebc027-cde5-4a8b-97cd-76b1f616677b"
+        ],
+        "error": "model/tool install failed: localhost PO provider did not become healthy within 60 seconds",
+        "local_times": [
+          "16:05:03 to 16:11:21",
+          "16:05:14 to 16:12:29"
+        ]
+      },
+      "source": [
+        "product/engine/src/tools.rs:5868",
+        "product/engine/src/tools.rs:5973",
+        "product/engine/src/tools.rs:5763"
+      ],
+      "mechanism": "Lifecycle mutex acquisition, verification and identity probes occur before the startup deadline. Probe HTTP/body/JSON/version failures collapse into None",
+      "not_proven": "Which phase consumed the extra minutes and why these exact children failed readiness; the localhost ping does not establish a YouTube or NAS outage",
+      "next_proof": "Exact failed launch flight with lock wait, verification, spawn PID/port, initialization duration and last redacted health outcome"
+    },
+    {
+      "id": "VV-FREEZE-002",
+      "classification": "CONFIRMED_SHARED_DEPENDENCY_AND_REPEATED_WORK",
+      "finding": "YouTube single and recurring paths share serialized helper verification before healthy-child reuse",
+      "runtime_evidence": "Passive provider counters recorded over 8,000 forced-fresh requests in this app process; recent recomputations reached 12,012ms; the helper later reported healthy",
+      "source": [
+        "product/engine/src/tools.rs:5885",
+        "product/engine/src/tools.rs:5898",
+        "product/engine/src/tools.rs:2069",
+        "product/engine/src/tools.rs:2737",
+        "product/engine/src/tools.rs:1454",
+        "product/engine/src/jobs.rs:14586",
+        "product/engine/src/jobs.rs:15116",
+        "product/engine/src/jobs.rs:24937"
+      ],
+      "mechanism": "Normal ensure authenticates and computes fresh identity, then computes fresh identity again before reusing a healthy child. Identity probes spawn Node/npm version checks and hash selected runtime files",
+      "qualification": "Do not claim every ensure hashes every tree byte. The seven-day receipt shortcut still walks file metadata but skips complete byte hashing when valid and unchanged (tools.rs:1606,2391)",
+      "not_proven": "Per-job contribution to the two exact readiness failures, and whether this work caused a particular observed UI stall",
+      "next_proof": "Correlate lifecycle phases and actual flight identities with canonical job and UI command timestamps",
+      "passive_targeted_observation": {
+        "observed_node_starts": 66,
+        "observed_cmd_starts": 52,
+        "npm_prefix_lifetimes": 19,
+        "npm_cli_lifetimes": 20,
+        "script_read_markers": 75,
+        "evidence": "2026-10-21_download_freeze_helper_targeted_processes.json",
+        "qualification": "Observed production descendants under severe trace loss. Script reads establish path access, not command arguments or success. No exact15s rejection captured; do not label every child as a helper startup."
+      }
+    },
+    {
+      "id": "VV-FREEZE-003",
+      "classification": "CONFIRMED_NATIVE_DATABASE_STALLS_UPSTREAM_CAUSE_UNRESOLVED",
+      "finding": "During slow single-video preflight, most measured database delay was inside native filesystem reads and synchronization",
+      "runtime_evidence": {
+        "preflight_ms": 19241,
+        "queue_control_ms": 11829,
+        "track_status_ms": 11564,
+        "read_example": "library.rs:1445 operation wall11555ms, xRead11552ms",
+        "checkpoint_example": "wall12275ms, xSync12145ms",
+        "database_location": "%APPDATA%/com.voxvulgi.voxvulgi/db/app.sqlite",
+        "database_bytes_observed": 2135085056
+      },
+      "mechanism": "Database-dependent UI requests wait behind slow SQL/native calls; an async frontend does not make those results available sooner",
+      "qualification": "The database is local; NAS media paths are separate. Native callback wall time includes OS scheduling and filesystem/filter delays, and cannot identify physical disk, antivirus, other process or NAS ownership",
+      "later_state": "A later passive runtime read showed no waiting readers/writers, no checkpoint backlog and a completed0ms checkpoint; the stall is intermittent",
+      "next_proof": "Contemporaneous file/device/process I/O attribution during a recurrence, correlated to the exact slow operation and app identity; do not infer hardware failure from Healthy or a queue counter"
+    },
+    {
+      "id": "VV-FREEZE-004",
+      "classification": "CONFIRMED_SOURCE_AMPLIFICATION",
+      "finding": "Unknown YouTube identities can require a broad legacy-library scan before enqueue and again during import",
+      "source": [
+        "product/engine/src/library.rs:1249",
+        "product/engine/src/library.rs:1299",
+        "product/engine/src/library.rs:1441",
+        "product/engine/src/library.rs:1445",
+        "product/engine/src/library.rs:4436",
+        "product/desktop/src/pages/LibraryPage.tsx:3575"
+      ],
+      "mechanism": "The covering source-URI index is walked until each unresolved identity has50 matching candidates; a genuinely new/missing identity normally exhausts the scan. The read finishes before writer admission, but preflight still requires the shared writer and can repeat up to4 times on generation changes. UI enqueue waits for this preflight",
+      "prior_independent_evidence": "WP-0340 candidate_native_wait_diagnostic_all_secrets/independent_actual_native_wait_assessment.json: preflight op7732 wall8029ms,51141006 logical bytes,12499 xRead calls totaling7685ms",
+      "qualification": "Logical bytes are not physical device traffic. Large database size increases the work touched; size alone is not a proven explanation for the multi-second native waits",
+      "next_proof": "Exact URL and candidate identity snapshot, query plan/read counters, result equivalence and timed phase reconciliation; no source-query change authorized now"
+    },
+    {
+      "id": "VV-FREEZE-005",
+      "classification": "CONFIRMED_SHARED_RESOURCE_DESIGN",
+      "finding": "Separate track budgets do not isolate singles from subscription database or scheduler delays",
+      "source": [
+        "product/engine/src/database_runtime.rs:14",
+        "product/engine/src/database_runtime.rs:361",
+        "product/engine/src/database_runtime.rs:405",
+        "product/engine/src/jobs.rs:11746",
+        "product/engine/src/jobs.rs:12019"
+      ],
+      "mechanism": "All tracks share one FIFO writer and four read executors; dispatch checks are sequential on the shared runner. YouTube also shares pacing/auth/helper dependencies. A maintenance cycle older than10s can refuse new writes as maintenance_unavailable; observed12.145s sync crosses this design threshold",
+      "qualification": "The threshold crossing is confirmed from source and timing, not proof that every concurrent request was actually refused. Frozen limits/checkpoint policy remain authoritative and unchanged",
+      "next_proof": "Exact refused/admitted receipts across a slow maintenance interval and cross-track dispatch timestamps"
+    },
+    {
+      "id": "VV-FREEZE-006",
+      "classification": "CONFIRMED_SOURCE_GAP_AGAINST_OPERATOR_INTENT",
+      "finding": "Destination unavailability does not consistently mean durable waiting with automatic recovery",
+      "source": [
+        "product/engine/src/paths.rs:839",
+        "product/engine/src/paths.rs:1321",
+        "product/engine/src/jobs.rs:27173",
+        "product/engine/src/jobs.rs:27236",
+        "product/engine/src/root_rebind.rs:824",
+        "product/engine/src/jobs.rs:12951",
+        "product/engine/src/jobs.rs:21650"
+      ],
+      "mechanism": "No-output-override path can choose local_fallback_downloads after a failed3s configured-root check. Explicit paths bypass that fallback; alias resolution probes matched aliases, but unmatched paths continue to ordinary filesystem exists/create/is_dir calls. Recognized unreachable destinations reuse a five-attempt app-busy requeue, then fail",
+      "qualification": "No NAS outage was induced. Existing probes in the retained trace mostly report present, including multi-second probes; that does not establish the NAS condition at each failed helper startup or prove active-transfer recovery",
+      "next_proof": "Provider-by-provider destination-resolution inventory, then separately authorized controlled unreachable/recovery scenarios preserving original jobs, partial files and selected destination"
+    },
+    {
+      "id": "VV-FREEZE-007",
+      "classification": "CONFIRMED_STUCK_COMPLETION_REGION_EXACT_WAIT_UNRESOLVED",
+      "finding": "Some recurring jobs remain nonterminal at0.70 after validation; original6eafc025 subsequently watchdog-failed without a library item",
+      "runtime_evidence": {
+        "job": "6eafc025-3db9-49d7-a2d2-5da77a692f81",
+        "validated_at_ms": 1792505293943,
+        "stalled_at_ms": 1792505952031,
+        "stalled_secs": 619,
+        "status": "running",
+        "progress": 0.699999988079071
+      },
+      "source": [
+        "product/engine/src/jobs.rs:29127",
+        "product/engine/src/jobs.rs:14809",
+        "product/engine/src/jobs.rs:14832",
+        "product/engine/src/library.rs:4432",
+        "product/engine/src/library.rs:4650",
+        "product/engine/src/ffmpeg.rs:9",
+        "product/engine/src/jobs.rs:11029",
+        "product/engine/src/jobs.rs:21547",
+        "product/engine/src/subscriptions.rs:5314"
+      ],
+      "mechanism": "set_progress persists0.70 then synchronously refreshes subscription rollup before returning. The unresolved region includes that rollup, cancellation read, path canonicalization, metadata/thumbnail/cache work, source-identity resolution and database publication. The0.70 value does not prove import began. Watchdog SQL status does not prove worker termination",
+      "qualification": "Absence of a downloader child in a process snapshot does not identify the blocked Rust thread or prove deadlock, NAS failure, or successful library import",
+      "next_proof": "Four old workers are now proven in thumbnail-cache size eviction (VV-FREEZE-012); exact original6eafc025-to-thread binding and lower-layer deletion wait remain unresolved",
+      "continuation_evidence": "2026-10-20_download_freeze_wait_chain.json",
+      "runtime_continuation": {
+        "finished_at_ms": 1792512541145,
+        "watchdog_event_at_ms": 1792512541142,
+        "stalled_secs": 7209,
+        "canonical_item_id": null,
+        "old_blocked_worker_count": 6,
+        "job_to_thread_binding": "Not exposed; matching thread creation time alone is not canonical binding"
+      }
+    },
+    {
+      "id": "VV-FREEZE-008",
+      "classification": "NO_CURRENT_EVIDENCE_FOR_IDLE_LOCALIZATION_CAUSE",
+      "finding": "Inspected evidence does not identify idle voice/localization inference as the current cause",
+      "runtime_evidence": "Canonical localization track has0 queued and0 running; retained trace command-start window contains no localization/voice/ASR/TTS commands; process snapshot had desktop/WebView/helper children and no Python/ffmpeg inference child",
+      "source": [
+        "product/desktop/src/App.tsx:1168",
+        "product/desktop/src/App.tsx:1308",
+        "product/desktop/src/App.tsx:1422",
+        "product/desktop/src/pages/SubtitleEditorPage.tsx:6342"
+      ],
+      "qualification": "Visibility guards and absence in this observation window do not prove zero startup cost, zero shared scheduler overhead, or every hidden effect is gated. Source-to-running-binary identity is not reconciled",
+      "next_proof": "Only if recurrence indicates localization: attributable hidden-page invocation/child-process and startup timing; do not remove the studio based on assumption"
+    },
+    {
+      "id": "VV-FREEZE-009",
+      "classification": "CPU_CAUSE_NOT_ESTABLISHED",
+      "finding": "The current observation does not justify attributing general CPU pressure to yt-dlp",
+      "runtime_evidence": "No yt-dlp or Python descendant was present in the16:49 process snapshot. The desktop had cumulative logical reads exceeding1TB; a later formatted counter showed local C: queue33 and0percent idle, with other host workloads present",
+      "qualification": "Cumulative logical reads are not physical disk bytes. A single formatted counter sample, especially inconsistent process aggregates, cannot establish saturation ownership or retrospectively explain16:05 failures",
+      "next_proof": "Aligned per-process CPU and file/device I/O deltas during an actual yt-dlp execution and freeze interval, separating downloader, JS runtime, ffmpeg, desktop, NAS and unrelated workloads"
+    },
+    {
+      "id": "VV-FREEZE-010",
+      "classification": "CONFIRMED_PRE_ADMISSION_DIAGNOSTIC_BLIND_SPOT",
+      "finding": "Database calls perform filesystem work before operation registration",
+      "source": [
+        "product/engine/src/db.rs:405",
+        "product/engine/src/paths.rs:1116",
+        "product/engine/src/database_runtime.rs:2984"
+      ],
+      "mechanism": "write_context calls14 directory create_dir_all operations via ensure_dirs; runtime path-key resolution does exists/canonicalize before registration. A filesystem wait here is absent from active DB-operation receipts",
+      "not_proven": "Whether any particular old blocked worker is in these calls",
+      "evidence": "2026-10-20_download_freeze_wait_chain.json"
+    },
+    {
+      "id": "VV-FREEZE-011",
+      "classification": "CONFIRMED_FAILURE_WINDOW_ADMISSION_CASCADE",
+      "finding": "Native file reads/flushes held shared writer resources while foreground and background admissions failed",
+      "evidence": [
+        "2026-10-20_download_freeze_native_trace.json",
+        "2026-10-20_download_freeze_native_admission.json"
+      ],
+      "details": "Nine writer_admission_timeout events occur in the16:00–16:15 window; op3539429 preflight failed while metadata writer3539426 was active. That writer subsequently completed with14637ms wall, native read dominated and0ms measuredCPU. A real maintenance_unavailable terminal-write wait for job058e6ee7 then recovered/requeued is also recorded",
+      "limits": "Admitted candidates and exact operation timelines show internal contention, not the underlying physical-device/filter owner"
+    },
+    {
+      "id": "VV-FREEZE-012",
+      "classification": "CONFIRMED_NATIVE_FINALIZATION_CALL_FOUR_WORKERS",
+      "finding": "Four old download workers execute synchronous thumbnail-cache size eviction inside media import before library database publication",
+      "evidence": "2026-10-20_download_freeze_finalization.json",
+      "runtime_evidence": {
+        "tids": [
+          450016,
+          439404,
+          508804,
+          445160
+        ],
+        "positive_app_stacks": 195,
+        "call_chain": [
+          "execute_job_with_shutdown",
+          "import_downloaded_file_with_lineage",
+          "prepare_media_item",
+          "thumbnail-cache size eviction",
+          "std::fs::remove_file",
+          "Windows unlink/open_native"
+        ],
+        "observed_path": "Local APPDATA/cache/thumbs/*.jpg"
+      },
+      "binary_proof": {
+        "prepare_return_rva": 18255555,
+        "called_function_rva": 18291632,
+        "remove_file_return_rva": 18293223,
+        "size_branch_call_rva": 18293218,
+        "age_seconds": 3888000,
+        "max_bytes": 536870912,
+        "pdb_guid": "5ac2ac57-a387-4741-bb8a-49093a925e40",
+        "pdb_age": 1
+      },
+      "source": [
+        "product/engine/src/library.rs:4432",
+        "product/engine/src/library.rs:4706",
+        "product/engine/src/library.rs:4881",
+        "product/engine/src/library.rs:4943",
+        "product/engine/src/paths.rs:485"
+      ],
+      "mechanism": "Every prepare_media_item synchronously scans thumbnail-cache metadata and may sort/delete to512MiB before returning. There is no cancellation or batch bound within this function; this housekeeping occupies the download worker before canonical library publication.",
+      "limits": [
+        "No canonical mapping from these worker TIDs to original job6eafc025 was exposed",
+        "Samples prove execution in eviction, not one continuously blocked delete or duration per file",
+        "Nearest PDB library_item_from_row+6743 label is incorrect for this unnamed function; exact machine-code targets/path/age/size constants identify it",
+        "Windows device/filter cause of slow deletion remains unproven; trace event loss forbids absence claims"
+      ]
+    },
+    {
+      "id": "VV-FREEZE-013",
+      "classification": "CONFIRMED_NATIVE_WAL_SYNC_AND_PARTIAL_PHYSICAL_FLUSH_CORRELATION",
+      "finding": "A2.898-second database write aligns with two local-WAL-associated file flushes and a384.95ms physical flush issued by the same app thread",
+      "evidence": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_03/exact_db_flush_positive.json",
+      "operation_id": 4520540,
+      "thread_id": 14164,
+      "native_xsync_calls": 2,
+      "native_xsync_total_ms": 2897.8851,
+      "retained_file_flush_ms": [
+        2496.7196,
+        401.0321
+      ],
+      "physical_flush_ms": 384.9503,
+      "disk_number": 1,
+      "limits": [
+        "FileKey maps to local app.sqlite-wal at later rundown; missing lifecycle transitions remain possible",
+        "App/FileIO IRPs and physical IRP differ; same-thread temporal overlap is not a complete parent-child chain",
+        "Disk1 drive-letter mapping was not independently verified in this record",
+        "Most delay before the retained physical flush remains unattributed; filter ownership, competing I/O and hardware failure are not proven",
+        "Database thread has compressed stack-key records without a usable resolved flush stack; do not transfer WinSetupMon deletion-stack observations to this database flush",
+        "Severe ETW loss and recorder traffic prevent unperturbed timing or absence claims"
+      ],
+      "continuation": {
+        "evidence": "2026-10-20_download_freeze_storport_continuation.json",
+        "verified_disk_mapping": "Disk1 partition3 is C:; Disk0 partition2 is D:",
+        "controller_endpoint": "Port1/Bus4/Target0/LUN0",
+        "max_observed_same_endpoint_synchronize_cache_ms": 1759.362,
+        "exact_db_to_storport_parent_chain": "UNRESOLVED; matching pointers outside request lifetimes rejected as reuse",
+        "stack_dictionary": "Candidate reconstruction rejected: compressed keys reused and applicable generations lost; no DB filter/GUI attribution accepted"
+      }
+    },
+    {
+      "id": "VV-FREEZE-014",
+      "classification": "CONFIRMED_PRODUCTION_VERSION_ACCEPTANCE_FAILURE_WITH_INTACT_PAYLOAD",
+      "finding": "A fresh single-video job failed npm version acceptance while every payload integrity predicate passed",
+      "evidence": "2026-10-20_download_freeze_helper_continuation.json",
+      "job_id": "41e154e9-2a13-4e41-9ffb-0bde8f54595e",
+      "canonical_read_at_ms": 1792533071912,
+      "job_elapsed_ms": 32064,
+      "mechanism": "npm version executes npm.cmd --version under the15s owned-command helper. Any execution/cancellation/timeout/pipe-collection error becomes None via .ok(); nonzero exit or empty first line also becomes None. Otherwise only the trimmed first stdout line is compared exactly to11.17.0. A false result makes installed=false even with authenticated bytes. ensure clears the managed child slot on rejection; dropping a populated slot closes its lifecycle job and kills/reaps that child",
+      "limits": [
+        "Exact rejection reason was discarded; timeout, cancellation, execution, output and mismatch remain distinguishable possibilities, not proven causes",
+        "Source clears a rejected managed slot; this receipt does not establish that a healthy populated child was killed"
+      ],
+      "owned_probe": "Exact npm wrapper returned expected11.17.0 in11010ms total, within15s post-resume budget. Fresh owned compile cache differs from production. Earlier helper unavailable in one owned run; later instrumented exact-entrypoint run reached readiness in2410ms. Intermittence reproduced, underlying wait not yet attributed.",
+      "owned_probe_alignment": "Subsequent targeted capture did not run npm: medium coordinator timed out before WPR start returned. No replacement probe was launched."
+    },
+    {
+      "id": "VV-FREEZE-015",
+      "classification": "CONFIRMED_LOCAL_NTFS_SYNCHRONOUS_WRITEBACK_DELAY",
+      "finding": "A3.455s checkpoint waits in local NTFS cache writeback:35 serial physical writes accumulate2.715s before the final physical flush",
+      "evidence": [
+        "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/checkpoint_writeback_correlations.json",
+        "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/checkpoint_5445670_wait_stack_examples.json",
+        "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/targeted_wait_symbol_extents.json",
+        "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/ntfs_wait_import_target.json"
+      ],
+      "operation_id": 5445670,
+      "checkpoint_thread": 454752,
+      "second_file_flush_ms": 3142.3973,
+      "physical_write_count": 35,
+      "physical_write_bytes": 155648,
+      "serial_physical_write_response_total_ms": 2715.1433,
+      "max_write_ms": 121.7088,
+      "final_physical_flush_ms": 205.987,
+      "controller_endpoint": "Port1/Bus4/Target0/LUN0",
+      "proof": "All35 write Init events have exact-QPC full stacks and within-lifetime StorPort OriginalIrp ancestry; zero overlapping adjacent writes. Kernel PE/PDB identities and function extents verified; NtfsWaitOnIo call target independently verified as KeWaitForSingleObject through import slot. Repeated wait stacks include NTFS cache flush/noncached write path.",
+      "limits": [
+        "Does not identify why small requests take tens tohundreds of milliseconds: hardware/miniport/controller/competing workload attribution remains unresolved",
+        "Write FileKeys differ; do not call every written byte SQLite page data without path provenance",
+        "10,877,167 events lost in decoded trace (WPR summary10,877,166); overall stack/image caps hit, though exact checkpoint windows and all35 Init stacks retained",
+        "Pre-final-physical-FLUSH time includes actual writes; it is not all pre-device idle time",
+        "Separate checkpoint5445411 has substantial xWrite as well as xSync; whole2552ms is not pure sync",
+        "Observer recording/merge adds storage I/O; captured timings are not unperturbed baseline"
+      ]
+    }
+  ],
+  "cross_cutting_proof_limits": [
+    "The current checkout contains extensive preexisting product/governance edits; none were reconciled or modified by this diagnosis",
+    "Initial shell-visible205/native206 mismatch resolved for eight relevant core source files through native file identity and recorded build/installation lineage; retained initial observations are historical, not a remaining core-source identity blocker",
+    "Saved latest freeze report initially belonged to old PID463260. Current findings use live PID431688 and current trace, not that stale report",
+    "Worker heartbeats exist; observed JS freezes were approximately321-608ms. Multi-second command waits are a separate measured surface and do not prove an equally long JS main-thread freeze",
+    "No database integrity check, production SQL mutation, NAS disconnect, package change, process stop, build or controlled download retry was performed",
+    "SMB connection-detail query was denied; no live network-route or DSM-health conclusion follows",
+    "Helper stdout contains token material and was not copied into durable evidence"
+  ],
+  "primary_references": [
+    {
+      "url": "https://www.sqlite.org/wal.html",
+      "relevance": "WAL filesystem restrictions, FULL synchronization and checkpoint behavior; does not attribute this machine's native waits"
+    },
+    {
+      "url": "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop",
+      "relevance": "CPU/blocking initialization can delay Node request handling; not proof that it caused these helper failures"
+    }
+  ],
+  "execution_changes": "Diagnostic records, ignored read-only wrappers, owned elevated recorder and offline decoders only. No product, task contract/status, configuration, queues, media or app-process controls changed. One preparation step was accidentally added then retired in prior startup gameplan; its confirmation history remains.",
+  "next_decision": "Evidence-first investigation recorded. Four workers located in synchronous thumbnail-cache size eviction; exact database flush observed. Historical helper failure detail, exact original-job/TID binding and remaining Windows I/O owner are unresolved. No product fixes, app stops, queue mutations or download retries performed; successful single-video workflow remains unproven.",
+  "revisions": [
+    {
+      "id": "VV-DIAG-REVISION-002",
+      "at_ms": 1792518637299,
+      "reason": "Continued user-authorized read-only investigation with three subagents; correct progress-stage inference and reconcile native source identity",
+      "superseded_finalization_mechanism": "The0.70 stage precedes canonical library import. That region includes path canonicalization, media metadata/thumbnail/cache work, source-identity resolution and database publication. Validation does not prove import or terminal success. Watchdog warns after600s and only fails after7200s"
+    },
+    {
+      "id": "VV-DIAG-REVISION-003",
+      "at_ms": 1792521298281,
+      "reason": "Operator authorized elevated recording; completed owned session with app left running; preserve severe loss and observer-I/O limits"
+    }
+  ],
+  "continued_evidence": {
+    "native_identity": "2026-10-20_download_freeze_native_identity.json",
+    "native_trace": "2026-10-20_download_freeze_native_trace.json",
+    "native_admission": "2026-10-20_download_freeze_native_admission.json",
+    "host_io": "2026-10-20_download_freeze_host_io.json",
+    "helper_flights": "2026-10-20_download_freeze_helper_flights.json",
+    "wait_chain": "2026-10-20_download_freeze_wait_chain.json",
+    "symbol_identity": "2026-10-20_download_freeze_symbol_identity.json",
+    "elevated_capture": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/capture_receipt.json",
+    "capture_summary": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/acquisition_progress.json",
+    "finalization": "2026-10-20_download_freeze_finalization.json",
+    "focused_trace_decode": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_03/decode_receipt.json",
+    "exact_db_flush": "download_freeze_trace_20261020/VVFreeze20261020_44217741e665/decoded_scoped_03/exact_db_flush_positive.json",
+    "helper_continuation": "2026-10-20_download_freeze_helper_continuation.json",
+    "disk_continuation": "2026-10-20_download_freeze_disk_continuation.json",
+    "storport_continuation": "2026-10-20_download_freeze_storport_continuation.json",
+    "live_continuation": "2026-10-20_download_freeze_live_continuation.json",
+    "stack_dictionary_assessment": "2026-10-20_download_freeze_stack_dictionary_assessment.json",
+    "targeted_record_plan": "2026-10-20_download_freeze_targeted_record_plan.json",
+    "targeted_observation": "2026-10-21_download_freeze_targeted_observation.json",
+    "helper_targeted_processes": "2026-10-21_download_freeze_helper_targeted_processes.json",
+    "targeted_decode": "download_freeze_targeted_trace_20261020/VVDownloadTargeted_7a4fde2536bc/decoded_targeted_01/decode_receipt.json",
+    "targeted_stack_findings": "2026-10-21_download_freeze_targeted_stack_findings.json",
+    "database_writeback": "2026-10-21_download_freeze_database_writeback.json"
+  },
+  "source_identity_resolution": {
+    "status": "EIGHT_RELEVANT_SOURCE_FILES_MATCH_RECORDED_INSTALLED_BUILD",
+    "evidence": "2026-10-20_download_freeze_native_identity.json",
+    "native_image_sha256": "0c8edddb8cfa95a3109a02e02153033d5b8656711f20a631d6e28f802c19b46e",
+    "details": "Native image matches recorded0.1.206 NSIS installation; raw candidate transformed only by exact Tauri UNK->NSS marker yields same hash; update/build/manifest hashes match, eight inspected core source files match manifest. Not a complete checkout audit or loaded-memory hash"
+  },
+  "incidental_preparation_edit": {
+    "plan": ".gameplan/VV-STARTUP-YOUTUBE-20261019.yaml",
+    "step": "GP-164",
+    "state": "removed_per_operator_instruction",
+    "confirmation": ".local/gameplan/.gameplan__VV-STARTUP-YOUTUBE-20261019.confirmations.yaml",
+    "cause": "Subagent used prior active plan rather than diagnosis-specific GAMEPLAN_PATH; root ran correct diagnostic plan",
+    "other_existing_steps_changed": false,
+    "resolution": "Removed only accidental GP-164 and its confirmation entry; other existing bytes preserved. Gameplans retired by operator2026-10-20; no further gameplan execution or edits."
+  },
+  "remaining_cause_blockers": [
+    {
+      "id": "VV-DIAG-BLOCKER-HELPER",
+      "observed": "Exact historical npm version probe failed acceptance with all payload hashes valid",
+      "missing": "Specific execution/timeout/cancellation/collection/exit/output terminal outcome discarded by current path",
+      "consequence": "Historical exact rejection cannot be reconstructed from the preserved job error or the successful/lossy later observations"
+    },
+    {
+      "id": "VV-DIAG-BLOCKER-STORAGE",
+      "observed": "Exact NTFS synchronous writeback and slow serial local controller requests proven",
+      "missing": "Authoritative device/controller queue and service telemetry separating hardware/media/firmware, host controller/miniport/link and competing workload",
+      "consequence": "Current request durations and stack callers do not identify the underlying owner; no fault or driver blame established"
+    }
+  ],
+  "remediation_20261021": {
+    "updated_at": "2026-10-21",
+    "status": "IMPLEMENTED_FOCUSED_TESTS_AND_BUILD_PASS_BACKEND_AND_VISUAL_CHECKED",
+    "scope": "Six recorded application-level findings only; yt-dlp excluded; preserve preexisting edits.",
+    "items": [
+      {
+        "id": "VV-REPAIR-001",
+        "area": "helper_startup",
+        "change": "Reuse authenticated pinned runtime versions without Node/npm version subprocesses; remove duplicate fresh identity computation; bound lifecycle-lock wait; retain living helper through transient health failure and expose startup phase/health diagnostics.",
+        "files": [
+          "product/engine/src/tools.rs"
+        ]
+      },
+      {
+        "id": "VV-REPAIR-002",
+        "area": "database_access",
+        "change": "Remove unrelated directory bootstrap from production database access and reuse already-bound runtime path spelling before filesystem canonicalization; retain existing durability, maintenance and admission policies.",
+        "files": [
+          "product/engine/src/db.rs",
+          "product/engine/src/database_runtime.rs"
+        ]
+      },
+      {
+        "id": "VV-REPAIR-003",
+        "area": "lane_dispatch",
+        "change": "Separate owned per-track schedulers and maintenance/refresh dispatch; preserve one fair global YouTube start gate without sleeping or reading configuration under its mutex or a writer permit.",
+        "files": [
+          "product/engine/src/jobs.rs"
+        ]
+      },
+      {
+        "id": "VV-REPAIR-004",
+        "area": "identity_lookup",
+        "change": "Reuse a bounded generation-aware legacy candidate index; preserve original SQLite matching, first-50/error semantics, fallback oracle and invalidation. Release cache mutex before SQLite candidate reads.",
+        "files": [
+          "product/engine/src/library.rs"
+        ]
+      },
+      {
+        "id": "VV-REPAIR-005",
+        "area": "finalization_thumbnail_cleanup",
+        "change": "Move unchanged thumbnail-cache pruning off import critical path into one coalesced bounded background worker.",
+        "files": [
+          "product/engine/src/library.rs"
+        ]
+      },
+      {
+        "id": "VV-REPAIR-006",
+        "area": "destination_wait",
+        "change": "Retain configured destination and original queued job/auth/progress indefinitely during storage unavailability, use bounded destination probes and 15-second eligibility, retry queue persistence on database admission pressure. Invalid paths remain errors; no silent local fallback.",
+        "files": [
+          "product/engine/src/jobs.rs",
+          "product/engine/src/paths.rs"
+        ]
+      }
+    ],
+    "validation": {
+      "focused_tests": {
+        "passed": 23,
+        "failed": 0,
+        "log": "product/desktop/build_target/logs/download_freeze_fixes_tests_20261021_01.log",
+        "reuse": "One successful shared engine-test compilation; one bundled test-binary invocation. No green test reruns."
+      },
+      "desktop_build": {
+        "status": "PASS",
+        "version": "0.1.206",
+        "mode": "CoreOnly",
+        "log": "product/desktop/build_target/logs/build_desktop_target_release_freeze_20261021_d767b5527e70.log",
+        "executable": "product/desktop/build_target/Current/release/desktop.exe",
+        "sha256": "f2da1a26da3f78c068996c1714414e68e37b1fcff44a977c9d9fe536306d2d6f",
+        "installer": "product/desktop/build_target/Current/release/bundle/nsis/VoxVulgi_0.1.206_x64-setup.exe",
+        "version_and_release_changelog_unchanged": true,
+        "cache": "product/desktop/build_target/cargo_cache",
+        "payload_refresh": false
+      },
+      "app_boundary": {
+        "backend": "PASS: isolated headless 0.1.206 startup, managed runtime verified, capabilities/manual read, empty canonical job store, maintenance owner running without backpressure.",
+        "visual": "PASS: root directly opened loaded Jobs / Queue screenshot; empty queue and readable controls without overlap.",
+        "receipt": ".local/download_freeze_fixes_headless_20261021_04/result.json",
+        "snapshot": "governance/snapshots/download_freeze_fixes_20261021/jobs_loaded_1792544611399.png",
+        "controller_limit": "Four owned isolated launches: redacted-path assertion, navigation before frontend readiness, lazy-page screenshot and audit result-wrapper mismatch. Original controller failures preserved; final loaded snapshot acquired independently before cleanup. No product edits or rebuilds caused by controller corrections.",
+        "cleanup": "Final owned app exited; zero owned Job-object children remain."
+      },
+      "limits": [
+        "No real provider download or NAS outage recovery exercised; yt-dlp excluded by operator.",
+        "Underlying Windows storage service latency and exact historical discarded helper-probe failure remain unresolved; application amplification repaired, no OS/storage-policy change.",
+        "Updated build published, not installed; no existing application or helper process stopped/restarted."
+      ]
+    }
+  }
+}

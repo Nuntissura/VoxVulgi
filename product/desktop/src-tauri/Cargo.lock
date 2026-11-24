@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.205"
+version = "0.1.208"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -4919,6 +4919,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "csv",
+ "dirs",
  "dunce",
  "ffmpeg-sidecar",
  "hex",
@@ -4934,8 +4935,18 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "voxvulgi_library_query",
  "windows-sys 0.59.0",
  "zip 0.6.6",
+]
+
+[[package]]
+name = "voxvulgi_library_query"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

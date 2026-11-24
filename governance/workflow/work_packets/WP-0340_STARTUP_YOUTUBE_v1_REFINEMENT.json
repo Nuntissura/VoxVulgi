@@ -1,0 +1,1076 @@
+{
+  "file_id": "WP-0340-refinement-v1",
+  "file_kind": "refinement",
+  "updated_at": "2026-10-19",
+  "wp": "WP-0340",
+  "operator_request": "Fix remaining startup UI/writer stalls, preserve library, verify app, build EXE/installer excluding offline installer; explain/fix Chrome-versus-Firefox connectivity UX without changing Firefox; repair new YouTube subscriptions including four reported tab URLs",
+  "spec_anchors": [
+    "AGENTS.md VV-STARTUP and VV-DBRUNTIME",
+    "PRODUCT_SPEC.md VV-0338-POLICY-001 and VV-0339-POLICY-001/002",
+    "TECHNICAL_DESIGN.md bounded runtime and Chrome credential draft/CAS",
+    "PROOF_STANDARD.md"
+  ],
+  "research": {
+    "sources": [
+      "https://www.sqlite.org/isolation.html",
+      "https://www.sqlite.org/wal.html",
+      "https://www.sqlite.org/atomiccommit.html",
+      "https://security.googleblog.com/2024/07/improving-security-of-chrome-cookies-on.html",
+      "https://developer.chrome.com/docs/extensions/reference/api/cookies",
+      "https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp",
+      "https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies",
+      "https://github.com/yt-dlp/yt-dlp#differences-in-default-behavior",
+      "https://react.dev/reference/react/Profiler",
+      "https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/debug-visual-studio-code"
+    ],
+    "selected": [
+      "Startup skips replay only for current-schema applied/alias_activated root-rebind receipts with exactly matching durable active alias; incomplete/mismatched recovery and explicit apply/rollback retain atomic guards",
+      "Chrome primary flow explicitly stages then applies/tests imported session; saved credential source and draft browser remain distinct; manual import must not visually revert Chrome to Firefox",
+      "Subscription canonical-store/list/add/initial-check diagnosis precedes selecting repairs; preserve videos/shorts tab identity; asynchronous detail errors must be visible and stale responses must not replace another selection",
+      "Profile exact startup long task before selecting UI remediation; use existing bridge/diagnostics and isolated WebView2 CPU profile when necessary"
+    ],
+    "rejected": [
+      "Increase writer/reader deadlines or limits",
+      "Move rebind stale checks outside atomic writer transaction",
+      "Bypass Chrome encryption or silently replace credentials",
+      "Merge channel tabs or equate visible rows with full canonical store",
+      "Declare slow UI fixed from backend health alone"
+    ],
+    "reuse": [
+      "AppDatabase counted receipts",
+      "Root alias/receipt recovery protocol",
+      "Existing Chrome connector/import/CAS preflight",
+      "Subscription canonical commands and semantic UI bridge",
+      "Canonical CoreOnly build/cache and runtime206"
+    ]
+  },
+  "verified_baseline": [
+    "Root rebind writer op1310 held11262ms and caused two5s admission failures; already applied7840-row15MB receipt is replayed at startup",
+    "First installed UI freeze54375ms and longtask54467ms; underlying long task not yet profiled",
+    "Chrome Connect only stages file unlike Firefox save/preflight; manual-save reconciliation resets browser draft to Firefox",
+    "399 canonical subscriptions; CHORI04 videos/shorts stored with never-started refresh jobs; mayninxtxxn videos stored neverqueued; shorts absent",
+    "Subscription detail loader converts errors into empty success and lacks selected-request generation protection"
+  ],
+  "flat_metadata_selection": {
+    "sources": [
+      "https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide#cases-where-a-po-token-is-required",
+      "https://react.dev/reference/react/useEffect#fetching-data-with-effects"
+    ],
+    "evidence": "Four exact reported tab URLs each returned one metadata row/exit0 through the pinned managed yt-dlp with no provider/plugins/cookies or downloads; upstream_tab_probe/result.json SHA4258b1c9d682f9961a3e8174c6b5fe7061b7849e6383a2816ff8d2bcbc10acf2. Existing app blocks their refresh jobs on video PO-provider readiness before extraction.",
+    "selected": "Separate strictly recognized YouTube flat channel/tab/playlist metadata URLs from video/player PO requirements consistently at recurring scheduling, refresh execution and flat-playlist argument construction. Preserve exact tab URL, authentication circuit, cookies, request spacing, adaptive cooldown, single refresh concurrency and selected-engine integrity. Flat branch disables provider plugins; all downloads/preflight/single-video or ambiguous URLs retain original provider gates.",
+    "controls": [
+      "Parse exact allowed host/path/query forms, reject watch/shortlink/video-ID paths, userinfo and foreign/ambiguous URLs",
+      "No blanket healthy=true and no relaxation of download integrity or provider attestation",
+      "Preserve normal child-download enqueue policy; no bulk queue resume or direct production SQL mutation",
+      "Boundary/negative URL and provider-unavailable tests, plus actual four-URL app proof"
+    ],
+    "diagnostic_command": "Add strict token/actor-authenticated read-only tools.youtube_provider_status exposing original process install/runtime/verification snapshots without ensure/start/install/fresh tree verification; diagnose actual passive readiness mismatch before changing provider behavior"
+  },
+  "red_team": [
+    {
+      "risk": "Skip necessary root recovery",
+      "control": "Exact current schema/terminal phase/active alias match only; incomplete and mismatched alias regressions"
+    },
+    {
+      "risk": "Corrupt or lose library data",
+      "control": "Read-only consistent backup before mutation; clone-first proof; independent protected canonical data reconciliation"
+    },
+    {
+      "risk": "False Chrome success or altered Firefox",
+      "control": "Saved/draft source explicit; original Firefox path regression; authenticated source-bound preflight; no secret logs"
+    },
+    {
+      "risk": "Hidden or misattributed subscription data",
+      "control": "Full canonical set versus visible slice proof; exact four URLs and general cases; error/race negative probes"
+    },
+    {
+      "risk": "Mask UI stall with a longer timeout",
+      "control": "Profile/reproduce then fix exact cause; startup and repeated navigation visual/trace proof"
+    }
+  ],
+  "non_goals": [
+    "Offline installer or dependency refresh",
+    "Unrequested semantic-version bump",
+    "Media deletion or overwrite",
+    "Firefox connection-path changes",
+    "Unrelated queue bulk restart"
+  ],
+  "startup_verification_selection": {
+    "evidence": "Independent native handle offsets/read bytes and exact startup trace show full runtime required-file hashing precedes app_dirs/bridge; owned baseline449464 spent235.68s before app_dirs then243ms DB schema. Original54s frontend task remains separately unproven.",
+    "sources": [
+      "https://docs.rs/tauri/2.10.2/tauri/struct.AppHandle.html#method.run_on_main_thread",
+      "https://docs.rs/tauri/2.10.2/tauri/struct.State.html",
+      "https://github.com/tauri-apps/tauri/discussions/7596"
+    ],
+    "selected": "Run unchanged full managed runtime validation on an owned blocking worker, leaving the native event loop responsive. Publish no AppPaths or AppState before validation; schedule the existing database-first continuation on the main loop only while startup remains owned and uncancelled. An independent lightweight bootstrap status exposes pending/error and prevents mounting application pages until AppState is published, so initial commands cannot fail and silently remain unloaded. Preserve all current database-first and background ordering.",
+    "controls": [
+      "No skipped hashes or persisted untrusted attestation cache",
+      "No bridge or database/background access before existing readiness gates",
+      "Close/exit cancellation prevents late continuation or background startup",
+      "Explicit error status; no false verified provenance",
+      "Focused ordering/cancellation/status tests plus exact packaged startup UI/trace/profile proof"
+    ],
+    "error_boundary": {
+      "pre_database": "Verification/spawn/dispatch failure retains typed Failed bootstrap and Close without AppState or database/background startup",
+      "continuation": "After database/continuation initialization failure, record acknowledged startup_initialization_failed fatal:true and request exit1, preserving prior fatal setup semantics. Existing RAII/Exit shutdown attempts remain authoritative; detached NAS/rebind workers are not claimed joined.",
+      "bridge_readiness": "Existing bridge starts after database readiness and before final AppState publication; commands remain fail-closed503 until state exists. Application pages mount only after final Ready."
+    }
+  },
+  "isolated_auth_import_contract": {
+    "authorization": "Operator supplied exact session JSON path for real Chrome test, directed autonomous completion and permitted scope expansion; saved production Firefox must remain unchanged.",
+    "command": "youtube.auth.import_session",
+    "scope": "Headless isolated state only; refuse normal production sessions. Explicit per-launch file grant VOXVULGI_AGENT_AUTH_IMPORT_FILE and SHA256 grant bind the authorized absolute canonical file. Request requires bridge token, actor, unique operation ID, exact isolated-import confirmation and expected credential generation/fingerprint CAS.",
+    "behavior": "Read at most256KiB from one opened granted file, verify granted SHA256, consume through same original normalizer/CAS implementation as Options save, then same source-bound metadata preflight. Independent receipt polling keeps health responsive. No cookie values or file locators are emitted into receipts/traces/errors. No anonymous fallback or browser launch.",
+    "controls": [
+      "Reject missing grant, altered file, different/relative path, oversize, normal/live mode, stale CAS and unknown fields",
+      "Redact all response errors using existing credential redaction",
+      "Same UI save helper and auth operation lock; preserve exact Firefox behavior",
+      "Test negative authorization/CAS boundaries then actual authorized export at packaged app boundary"
+    ],
+    "implemented_surface": {
+      "commands": [
+        "youtube.auth.status",
+        "youtube.auth.import_session"
+      ],
+      "request_fields": [
+        "bridge_token",
+        "actor_id",
+        "command",
+        "operation_id",
+        "confirmation",
+        "expected_credential_generation",
+        "expected_credential_fingerprint"
+      ],
+      "confirmation": "YOUTUBE_AUTH_IMPORT:ISOLATED",
+      "file_grants": [
+        "VOXVULGI_AGENT_AUTH_IMPORT_FILE",
+        "VOXVULGI_AGENT_AUTH_IMPORT_SHA256"
+      ],
+      "file_request_path": "absent; inherited process grant only",
+      "preflight_target": "original built-in default; no request URL",
+      "existing_session_policy": "refuse any already configured browser or manual session even with matching CAS",
+      "failure_receipt": "bounded categorical failure_kind; no raw stderr, cookie values or locators",
+      "source_binding": [
+        "source_sha256",
+        "credential_generation",
+        "credential_fingerprint"
+      ],
+      "shared_original_helper": "set_youtube_auth_config_locked; UI retains existing outer lock; agent holds same lock across save and preflight",
+      "input_formats": "JSON cookie-export array or object.cookies array; original normalizer handles contents; no recursive locator input",
+      "proof_state": "source prepared; desktop focused tests and packaged app boundary pending",
+      "isolation_checks": "Missing/unresolvable production APPDATA authority fails closed; reject reparse/symlink and canonical escape on config/auth/block/suspect/cache/cookie/diagnostic-operation targets before receipt write and under auth lock before read/CAS"
+    }
+  },
+  "legacy_identity_selection": {
+    "evidence": {
+      "app_case": "CHORI04/videos refresh32eeac69-d738-4aa8-987d-f0a104d6fbab: enumeration exit0 then repeated library.rs1250 writer identity fallback;16operations read2516803584VFSlogicalbytes in4112ms",
+      "measurement": "identity_perf/stable_result.json",
+      "measurement_sha256": "abc42c8eaec508e4e375ec3facca427e33bf712bda66d7778d54328d5b883b31",
+      "bundled_sqlite": "3.53.2",
+      "cache_misses": "30294 to6378/6381",
+      "elapsed_ms": "original186.85\u00e2\u20ac\u201c199.67 to stable65.58\u00e2\u20ac\u201c66.59; warm OS cache, nonexclusive environment"
+    },
+    "sources": [
+      "https://www.sqlite.org/queryplanner.html",
+      "https://www.sqlite.org/lang_with.html",
+      "https://www.sqlite.org/lang_select.html"
+    ],
+    "selected": "Materialize only rowid/source_uri/created_at_ms from existing covering idx_library_item_source_uri_created, exact original OR/LIKE/ESCAPE predicate and rawLIMIT50; join same-statement rowid to fetch <=50textIDs; explicit createdDESC,rowidDESC in inner and outer preserves observed reverse-created-index tie behavior",
+    "controls": [
+      "No schema/index/dependency/timeout changes or negative cache",
+      "Canonical parser and NULL-only identity linking unchanged; already-linked never reassigned",
+      "Live claim/grace60seconds/operator-deleted/availability behavior unchanged; filesystem stays outside writer",
+      "Focused actual query-plan and canonical URI/falsepositive/50cap/ties/lateimport tests; independent adversarial review",
+      "Fresh packaged and normal installed proof against exact fourURLs, canonical memberships and writer receipt timings"
+    ],
+    "rejected": [
+      "Wide historical table scan for every unlinked item",
+      "Skip historical matching or persist negative misses",
+      "New covering index/schema64/startup DDL",
+      "Implicit tie ordering which changed constructed70way tie boundary"
+    ]
+  },
+  "subscription_coherence_selection": {
+    "evidence": "Original b2e actualsnapshot metadata_51c5c0cf-4382-4b12-8c1b-6bf51f061fea_1792374206178.png shows Neverchecked/Media0/0archived with10downloadedrows; canonical row last_checked1792371561388/upstream20. Original recurring effect schedules one-shot timeouts; selectedmedia fetch does not reconcile canonical rows/counts. Original GUIharness separately fails seeking Overview-only Check whileMediaactive; preserve failedreceipt2a8f13c0a1b0a58904a3fee81d349974eb5f703ecde911bd1873933b17909665",
+    "sources": [
+      "https://react.dev/reference/react/useEffect#fetching-data-with-effects",
+      "product/desktop/src/lib/activity.ts",
+      "product/desktop/src/pages/LibraryPage.tsx",
+      "product/desktop/src/lib/subscriptionMediaProjection.ts"
+    ],
+    "selected": "Reuse bounded serial polling for mounted YouTube recurring projection including hidden headless; reconcile canonical savedrows and full backendarchivecounts onselection/Media entry and whilemounted; reloadselectedmedia after canonical refreshstamp/count changes. Retain request-generation/selection guards, confirmeddata onfailure and visible stale/error state",
+    "controls": [
+      "No totals inferred from500loadedmedia or200renderedsubscriptions",
+      "No overlapping poll flights or continuedpolls afterpage/tab/unmount invalidation",
+      "Late responses cannot overwrite newerselected/subscription/save state",
+      "Freshfocusedfrontend tests/tsc thenexactfourURL app proof mustassert canonical checkedstate/counts plusrows and directlyinspect snapshots",
+      "Newproofproducer preserves originalfaileda169source/receipt and checks selectedcanonicalrow independent of Overview-only controls"
+    ]
+  },
+  "options_timestamp_stall_selection": {
+    "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/installed_app_proof/independent_later_task_attribution.json",
+    "research": [
+      "https://tc39.es/ecma402/#sup-date.prototype.tolocalestring",
+      "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toLocaleString"
+    ],
+    "observed": "1813ms Options task contains1808.578ms sampled in formatAuthCheckedAt Date.toLocaleString; separate2492ms Video task belongs to diagnostic rendered-text read.",
+    "selected": "Replace seven Options date locale calls with Intl-free explicitly labeled UTC display timestamps using Date.toISOString; preserve auth state, timestamp instant, null/invalid handling and existing auth zero-is-empty guard.",
+    "rejected": "Cached Intl.DateTimeFormat alone does not prove removal of first cold formatter initialization; no global date cleanup or authentication logic changes.",
+    "validation": "Focused actual formatter boundary/negative tests, no locale API calls in Options, existing Chrome/Firefox contract tests and TypeScript check; new candidate app-boundary proof independently reviewed.",
+    "acceptance_change": false
+  },
+  "refresh_backlog_repair_selection": {
+    "kind": "authorized_researched_implementation_selection",
+    "status": "AUTHORIZED_IMPLEMENTATION_AFTER_2084_FREEZE_RELEASE",
+    "actual_backlog": {
+      "queued": 6018,
+      "distinct_sid": 397,
+      "receipt_sha256": "3459c8ffaa418315ea4d78394bf274e382cb9593d7f4836449ff677eee3aeec9"
+    },
+    "sources": [
+      {
+        "url": "https://docs.bullmq.io/guide/jobs/deduplication",
+        "basis": "Atomic active-key deduplication; keepLastIfActive retains one follow-up for arrivals during processing"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/taskforcesh/bullmq/master/src/commands/includes/deduplicateJob.lua",
+        "basis": "Deduplication is atomic with admission and emits attributable representative/duplicate events"
+      },
+      {
+        "url": "https://github.com/taskforcesh/bullmq/issues/3427",
+        "basis": "Naive active-job suppression can lose a request arriving after execution starts"
+      },
+      {
+        "url": "https://docs.bullmq.io/guide/jobs/prioritized",
+        "basis": "Priority changes order; equal-priority FIFO does not itself prevent starvation"
+      },
+      {
+        "url": "https://docs.celeryq.dev/en/stable/userguide/tasks.html",
+        "basis": "SUCCESS denotes executed work; revoked/custom disposition must not pretend execution"
+      }
+    ],
+    "repo_anchors": [
+      "WP-0281_SUBSCRIPTION_SOURCE_PRIORITY_AND_MEMBERSHIP_BACKFILL_v1_REFINEMENT.md: cohort FIFO prevents playlist starvation; no blanket backlog rewriting",
+      "PRODUCT_SPEC.md:66 and TECHNICAL_DESIGN.md:662: feed priority inside one cohort",
+      "jobs.rs:3929: unconditional refresh enqueue",
+      "subscriptions.rs:747 and 5524: due based on last_queued/backoff, no pending-SID coalescing",
+      "jobs.rs:11872 and 12097: one enumeration; cohort age then feed priority",
+      "jobs.rs:14959: reload current canonical subscription source/output/browser at execution",
+      "jobs.rs:15305..15435: count/success writes currently ignore errors",
+      "jobs.rs:29071: current global cookie/browser precedes historical per-job secret",
+      "LibraryPage.tsx:3956 and lib.rs:15461: Save persists only; Check now uses queue_one"
+    ],
+    "selected": {
+      "admission": "Reuse matching queued representative atomically, retain original identity/params/batch; explicit manual intent may promote it. During running, retain at most one matching follow-up; do not lose later intent.",
+      "origins": "single Check now manual; due/startup/group/update-all background; Save unchanged. Legacy origin unknown/background, never inferred manual.",
+      "fairness": "Three actual manual admissions then one oldest eligible background admission; consume quota on claim, never peek; preserve within-background-cohort feed-before-playlist ordering and all existing pacing/auth gates.",
+      "commit": "Typed Completed versus Canceled outcome: only actual full completion can atomically commit counts plus last_checked/failure reset before winner true success. Propagate errors; preserve any already-enqueued children/history. Require affected row count1 and running/attempt/source/not-deleted CAS.",
+      "historical": "Only after actual successful winner and committed canonical metadata, queued equivalent requests created at or before winner start may receive canceled/coalesced_by_success disposition, durable winner/attempt receipt and log attribution. Never mark them succeeded or imply independent network/child batches.",
+      "preserve": "Every original job ID, params, created time, batch and history; all user library/subscription/playlist values; Firefox and single-enumeration/pacing behavior.",
+      "exclude": "Running or newer requests; absent/deleted SID; different preset/cap/secret; changed canonical source/settings/auth revision; malformed/unknown context or I/O. Fail closed.",
+      "storage": "Existing meta PK registry for typed pending-equivalence/intent/coalescence receipts, existing canceled status plus explicit disposition. One shared bounded historical metadata snapshot/adoption, not399 repeated6018-row JSON scans. No new schema/status; do not misuse retry_replacement or video target_key.",
+      "limits": "Historical 6018 is reduced only for genuinely satisfied equivalent requests. Unknown/secret-bearing groups can remain queued. No instant-cleanup claim.",
+      "claim_freeze": "Freeze candidate sibling IDs plus monotonic manual intent revision inside actual claim transaction; later arrivals/promotions remain pending even equal/rollback wall-clock time"
+    },
+    "required_tests": [
+      "parallel matching queued admission yields one representative without rewriting original params/batch",
+      "manual request during active execution retains exactly one follow-up",
+      "different explicit cookies/preset/max_items/source remain distinct; unknown I/O excludes",
+      "3 manual claims then oldest background; peeks and failed admissions consume no quota",
+      "continuous manual demand cannot starve old playlists; background cohort feed priority retained",
+      "Save alone creates no job; Check now promotes matching old pending job",
+      "counts/last_checked/reset-failure atomic commit precedes winner succeeded",
+      "injected commit failure yields meaningful job failure and no sibling coalescing; children survive",
+      "failed/canceled winner, source/auth changes, running/newer requests mutate zero siblings; canceled Ok branch never publishes success receipt",
+      "set_succeeded returning Ok with zero changed rows cannot satisfy exact winner status/attempt/start receipt check",
+      "coalesced originals retain rows/params/batch/history and explicit winner; no fake network success",
+      "source-bound focused tests then packaged app boundary and independent canonical four-URL proof",
+      "actual retained production data/auth/pacing preservation and visible metadata/coalescence provenance",
+      "postclaim same-or-earlier timestamp arrival stays queued by frozenID boundary",
+      "manual promotion of old frozen sibling bumps intent revision and protects follow-up"
+    ],
+    "rejected": [
+      "future deduplication alone leaves current backlog ahead",
+      "TTL/debounce replacing payloads can lose exact intent",
+      "raising concurrency violates one-at-a-time policy",
+      "unbounded manual/global feed priority violates starvation protection",
+      "bulk cancel/recreate or mark-success fakes history/execution",
+      "SID-only equivalence ignores secret/preset/cap/source changes"
+    ],
+    "before_implementation": [
+      "Root-authored refinement and red team",
+      "Root-approved helper/interface and metadata UI truth",
+      "2084 source freeze released"
+    ],
+    "red_team": [
+      "Canceled Ok is not completion; explicit typed completion required",
+      "Winner success helper rowcount0 cannot satisfy receipt",
+      "Preset contents/source/auth changes exclude aliases",
+      "Secret I/O outside reader/writer; auth-lock-beforeDB, pass revision without recursive lock",
+      "One historical indexed snapshot plus positive pending registry; no399 rescans",
+      "Fairness quota consumed only on admitted claim; bounded eligibility search avoids blocked-head starvation",
+      "Preserve originals and annotate coalesced canceled rather than fake success"
+    ]
+  },
+  "startup_storage_warmup_selection": {
+    "status": "AUTHORIZED_RUNTIME_HYPOTHESIS_NOT_PROVEN_FIX",
+    "observed_blocker": "Actual normal prepaint fontScale safeLocalStorageGet task2161.951ms, before React root creation",
+    "selected": "Paint bootstrap first, acquire only localStorage handle in rAF-following task, retain while native runtime verifies; once ready read/apply exact saved font scale before App mounts",
+    "sources": [
+      "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/storage/dom_window_storage.cc",
+      "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/storage/cached_storage_area.cc",
+      "https://raw.githubusercontent.com/chromium/chromium/main/components/services/storage/dom_storage/local_storage_impl.cc"
+    ],
+    "source_basis": "Getter constructs/binds StorageArea without GetAll; browser BindStorageArea uses RunWhenConnected; first GetItem still synchronously EnsureLoaded/GetAll, so overlapping cold connection is a hypothesis requiring runtime timing",
+    "preservation": [
+      "No storage writes, key deletion, migration or new preference authority",
+      "Existing saved90..135/default normalization and Options setters unchanged",
+      "StrictMode shared warm flight, unmounted/cancelled/failed bootstrap cannot apply or mount App",
+      "Visible mode prefers actual FCP plus post-rAF task; hidden250ms/visible2s bounded fallback is explicit diagnostic evidence, never an optional-font fatal startup dependency",
+      "Production instrumentation errors never skip/retry the action; missing measures or visible paint fallback fails the proof, not the app"
+    ],
+    "proof": [
+      "Focused lease sequencing/cancellation/StrictMode/default/error/clamp tests",
+      "Nonsecret property-acquisition and first-get performance marks",
+      "Actual normal startup profile must refuse either shifted stage >=1000ms; no deferred-only elimination claim"
+    ],
+    "non_goals": [
+      "No IndexedDB/native preference migration",
+      "No browser permission request/SAA/iframe",
+      "No dependency/version/engine change"
+    ]
+  },
+  "shutdown_diagnostic_selection": {
+    "status": "AUTHORIZED_DIAGNOSTIC_ONLY_CAUSE_NOT_YET_PROVEN",
+    "actual_failure": "normal510120 close7c558 runnerjoin_failed120012ms;8directworkers interrupted<=4s, refreshd699 lastenum lacked outcome",
+    "selected": "Attribute each existing owned thread and worker/child/pipe phase; shutdown failure snapshot distinguishes scheduler/prune vsworkers and records only IDs/attempt/type/phase/pipecompleted/bytecounts/nativeThreadID",
+    "constraints": [
+      "No child-control behavior changes, detaching pipe threads, forced app stop or fakejoined outcome",
+      "No raw stdout/stderr/params/URLs/cookies in diagnostics",
+      "No product dependency/version/schema changes",
+      "No claim exactmissingworker cause before actualinstrumentedapp evidence"
+    ],
+    "tests": [
+      "Owned pure phase/readercompletion snapshot and cleanup test",
+      "Timeout registry phase report distinguishes unfinished named thread",
+      "Existing40behavior proof reuse only when asserted source regions unchanged; focuseddiagnosticcompile/tests rootcoordinated"
+    ],
+    "actual_cause_evidence": {
+      "receipt_sha256": "380187052cee144ce9d460ae4e4f9f676f79e884305a2bfe8a4a0bc92e81c28e",
+      "observed": "Six completed_write_context operations library.rs1256 continued after close,63\u201385ms/~26165248logicalbytes each,op52093..53631. Whole1000URLpreflight loop lacks stopchecks; other8workers interrupted<=4s. Three priorrequeues exactmaintenance_unavailable; no WAL64causeclaim."
+    },
+    "minimal_behavior_repair": [
+      "Keep existing preflight APIs unchanged; add injected cancellable wrapper with stop-before-each-URL/admission, after admitted work/probe and finalreturn",
+      "Refresh and subscription child-enqueue phases use globalshutdown predicate; alreadyadmitted per-item work completes and partial identity/children remain durable",
+      "Typed JobInterruptedByShutdown bypasses provider/auth/backoff/failure/newcounts and preserves originalrunningjob for startup recovery",
+      "Retain original single legacy resolver; separate selected chunk64 subscription batch path reduces repeated scans without a cache or schema change"
+    ]
+  },
+  "subscription_preflight_batch_selection": {
+    "status": "AUTHORIZED_IMPLEMENTATION_RUNTIME_AND_PERFORMANCE_PROOF_REQUIRED",
+    "evidence": {
+      "receipt": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/shutdown510120_database_operations.json",
+      "sha256": "380187052cee144ce9d460ae4e4f9f676f79e884305a2bfe8a4a0bc92e81c28e",
+      "observed": "Preflight library.rs1256 continues after close; each missing legacy identity scans about26MiB in63-85ms. Whole1000URL preflight has no stop boundary; refreshes requeued3times with maintenance_unavailable."
+    },
+    "sources": [
+      "https://www.sqlite.org/lang_expr.html#like",
+      "https://docs.rs/regex/latest/regex/struct.RegexSet.html",
+      "https://docs.rs/regex/latest/regex/struct.RegexSetBuilder.html"
+    ],
+    "source_basis": "SQLite LIKE folds ASCII letters and escaped percent/underscore are literal; existing RegexSet can match bounded many literal patterns in one source-uri index pass. Readonly-prefetched negative cache is rejected because no current library mutation generation proves freshness.",
+    "selected": "For subscription preflight, compile at most64 eligible ASCII YouTube identity patterns outside admission. Inside one bounded writer transaction per chunk, scan the existing narrow covering source-uri index once in created_at_ms DESC,rowid DESC order; preserve per-key first50 raw OR candidates before unchanged canonical validation; validate IDs/source text for every matched raw candidate (at most3200 validation fetches per64-input chunk), retain at most64 winner IDs, and retain NULL-CAS. Commit/release before any NAS/path observation. Existing single resolver and unsupported/nonASCII/backslash inputs keep their original oracle.",
+    "reuse": [
+      "Existing regex crate and source-uri covering index",
+      "Existing canonical parser, source identity/alias/claim SQL and bounded filesystem observation",
+      "Original preflight output order, duplicate-input, operator-deleted and active-claim semantics"
+    ],
+    "controls": [
+      "No schema/dependency/admission-limit changes, permanent cache or external-generation assumption",
+      "Exact URL equality OR ASCII case-insensitive literal media-ID match, once per candidate row; cap50 precedes canonical filtering; same timestamp rowid tie preserved",
+      "No filesystem/NAS/hash/network work within writer admission",
+      "Cancellation before next chunk and after outside probes; admitted atomic chunk completes, prior committed identities and children remain",
+      "Typed shutdown retains original job and never publishes false completed counts or provider/auth failure",
+      "Decode every first50 raw candidate even after a canonical winner; malformed stored IDs/UTF8 keep original errors. Remap only exact shutdown-admission runtime tokens when stop is true, never arbitrary failures."
+    ],
+    "red_team": [
+      {
+        "risk": "Late legacy import makes prefetched misses stale",
+        "control": "Resolve on current writer transaction; never trust cross-admission miss cache"
+      },
+      {
+        "risk": "Batch changes raw50/case/wildcard/tie semantics",
+        "control": "Independent existing SQL oracle comparisons including invalid newest candidates, wildcard IDs, service mismatch and equal timestamps"
+      },
+      {
+        "risk": "Long writer chunk or NAS under permit",
+        "control": "Chunk64; compile outside writer; inspect physical readbytes/VM/EQP/duration; path probes only after release"
+      },
+      {
+        "risk": "Shutdown loses partial work or fakes successful refresh",
+        "control": "Stop before next admission, preserve admitted writes and original job; verify cancellation and no completion receipt"
+      }
+    ],
+    "proof": [
+      "Focused exact-oracle and cancellation regression tests on actual library implementation",
+      "Independent source/boundary review plus actual fixed-SQLite performance against retained production-copy shape",
+      "Real app four-URL metadata/UI/preservation and writer/reader runtime; graceful join and database drain"
+    ]
+  },
+  "subscription_preflight_read_selection": {
+    "status": "SELECTED_FOR_IMPLEMENTATION_ACTUAL_APP_PROOF_REQUIRED",
+    "evidence": {
+      "trace_receipt_sha256": "544d54fc6dad5fe71172218916ef446f14fd8245eccf9083f9271414506d35a8",
+      "actual": "Current library.rs1312 holds writer10726ms/op5988 and6186ms/op11975; op11975 blocks a real writer_admission_timeout. Earlier isolated release369ms does not prove loaded installed behavior."
+    },
+    "sources": [
+      "https://www.sqlite.org/isolation.html",
+      "https://www.sqlite.org/lang_createtrigger.html",
+      "https://www.sqlite.org/pragma.html#pragma_data_version",
+      "https://www.sqlite.org/pragma.html#pragma_schema_version"
+    ],
+    "source_basis": "SQLite WAL readers observe one snapshot; AFTER row triggers update durable generation atomically with library candidate changes. Cross-connection data_version cannot validate freshness; schema cookie invalidates schema/VACUUM rowid changes. UPDATE OF depends on literal SET names, so compare OLD/NEW rowid in an unrestricted UPDATE trigger.",
+    "selected": "Retain bounded64-source exact legacy resolver, but perform its complete candidate scan, raw50 decoding and canonical validation in an AppDatabase readonly transaction. Release reader before writer admission. Validate durable candidate generation plus SQLite schema cookie in short IMMEDIATE writer transaction; re-read current identity/claim/item projection, apply only NULL-CAS links. Discard hits AND misses on invalidation; at most4 outside-writer attempts, then explicit error. Never fallback to fullscan under writer.",
+    "storage": "Schema64 ordinary startup migration only; reuse derived_projection_state with library_source_candidates row, dirty0 and nonnegative integer updated_at_ms generation. Three AFTER library_item INSERT/DELETE/UPDATE triggers increment generation for candidate membership or id/source_uri/created_at_ms/rowid change. Missing/corrupt/exhausted generation refuses candidate mutations and preflight; no counter reset or user-row rewrite.",
+    "preservation": [
+      "No library/subscription/playlist/media deletion or rewrite",
+      "Preserve exact raw50 OR predicate, ASCII LIKE/NUL/equality/tie/invalid-ID-decode and unsupported-input single SQL oracle semantics",
+      "Concurrent existing links/active jobs/operator-delete/path/title state reloaded under writer; prepared negative result never overwrites a live link",
+      "No reader held while waiting for writer; no FS/NAS/hash/network work under writer; cancellation checks between bounded attempts",
+      "Frozen admission limits, FULL durability, checkpoint and database-first startup policy unchanged; no new dependency/version/changelog changes",
+      "Reject unexpected library_item UNIQUE indexes beyond canonical primary key: UPDATE OR REPLACE on an unrelated unique field can delete a candidate without DELETE triggers when recursive_triggers is OFF. Candidate id/source comparisons use BINARY explicitly."
+    ],
+    "red_team": [
+      "Any insert/delete/candidate-field or rowid-alias update between read and writer invalidates positives and misses",
+      "Any schema change invalidates snapshot; missing trigger state/schema drift refuses rather than trusts stale cache",
+      "Unrelated title/path/file-status edits do not invalidate candidate scan but must be reloaded for final result",
+      "Failed validation or writer failure rolls back admitted atomic changes; generation increments roll back with candidate mutation",
+      "Overflow/corrupt/missing generation cannot wrap silently; no indefinite retry and no unsafe writer-scan fallback"
+    ],
+    "validation": [
+      "Existing raw50 SQL oracle and cancellation tests plus focused mutation-between-phases/reader-release/current-link/alias-rowid/schema/rollback/overflow/invalid-storage tests",
+      "Schema migration preservation and database-ready startup regression tests for schema64",
+      "Owned production-shape fixedSQLite release proof and real installed writer/reader admission proof, exact four URLs and graceful worker/maintenance/database drain"
+    ]
+  },
+  "claim_priority_lookup_selection": {
+    "status": "SELECTED_MINIMAL_QUERY_PLAN_REPAIR_APP_PROOF_REQUIRED",
+    "evidence": {
+      "actual_trace_sha256": "544d54fc6dad5fe71172218916ef446f14fd8245eccf9083f9271414506d35a8",
+      "actual_point_sha256": "28775b84c65bedba237cf7f6616cb36bf9d6b4fa4fa82745a8b0a14630efe2bd",
+      "fixed_sqlite_phase_sha256": "ca0954f1cf9f3c82aceb4da3d76389a2799ba504b0b57caf42d8d2ab461c82ba",
+      "observed": "Writer34252984ms reads24498176B; durable claim started_at is13ms beforeterminal, so delay precedesjobUPDATE binding. SQLite3.53.2 priorityJOIN drives queuedjobs even when selectionempty:113897VM/5849cachemisses versusCROSSJOIN20VM/1miss, exactsamefalse result on sealedprelaunchbackup. Contextpoint/singleton queries35/19VM. This proves avoidable querywork, not exactnative walltime attribution."
+    },
+    "sources": [
+      "https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join",
+      "product/engine/src/jobs.rs has_selected_downloads_conn already uses selection-first CROSSJOIN"
+    ],
+    "selected": "Change only selected_priority_prevents_claim_conn JOIN operator to selection-first CROSSJOIN; preserve predicate, attempts, selectedpriority lanes and transaction semantics. No schema/index/admission/atomicity changes for thisquery.",
+    "red_team": [
+      "Selectedattempt/status/lane mismatch muststillreturnfalse",
+      "Currentexactselectedjob bypassremains unchanged",
+      "No queue-count/rendered-subset assumptions; EXISTS checks canonicalselectiontable",
+      "Actual installedclaimhold/readbytes and noadmissionfailures required; fastownedSQL alone cannot certifyshippingfix"
+    ],
+    "validation": [
+      "Focused actualfunction EQP test requiring selection outer andjobPKlookup, with wideunselectedqueued rows",
+      "Behavior boundary tests for each lane, emptyselection, terminal/staleattempt selectedrow and ownselected bypass",
+      "Existing affected selected-dispatch focused tests plus installednormal/fourURL proof and independent review"
+    ]
+  },
+  "atomic_metadata_timing_selection": {
+    "status": "SELECTED_DIAGNOSTIC_FOR_EXACT_INSTALLED_STALL_NOT_A_FIX_CLAIM",
+    "evidence": {
+      "actual_native_trace_sha256": "544d54fc6dad5fe71172218916ef446f14fd8245eccf9083f9271414506d35a8",
+      "observed": "Provider metadata writer5469 held22713ms/1996changes and blocked actualwriter_admission_timeout; exactinternalphase unknown.",
+      "owned_representative_phase_sha256": "b2257cb9e36eb6e4043b98735e51aeb3aee7355bbd03a3e50c46f961c74c7031",
+      "representative": "996 retained canonical observations on identicalownedDcopies, disclosedtimestamp+1; actual FULL/reuse500ms owner. Public420ms, instrumented378ms; rowloop191ms/commit185ms, not a reproduction of live C-profile22713ms."
+    },
+    "selected": "Instrument only existing upsert_provider_metadata_batch normalization/admission/transaction-begin/row-loop/commit phases and terminal outcome/count. Retain existing single atomic transaction, exact SQL/winner/receipts and EngineError. Emit bounded nonsecret diagnostics after releasing writer; failed paths preserve actualphase/result and originalerror. No new write-runtime API or statement caching/splitting/durability change.",
+    "research": [
+      "https://www.sqlite.org/atomiccommit.html",
+      "https://docs.rs/rusqlite/0.40.2/rusqlite/struct.Transaction.html",
+      "product/engine/src/diagnostics.rs existing bounded trace event surface"
+    ],
+    "red_team": [
+      "No filesystem/hash/network/trace persistence under writer admission",
+      "No raw observations/titles/URLs/auth/payloads in timingevent",
+      "Diagnostics cannot replace/erase originalerrors or acknowledge failed writes",
+      "Metadata batch atomicity and quality/time order remain exact; no new single-item commits"
+    ],
+    "validation": [
+      "Source inverse for functional atomicbatch body and focused atomicity/quality/UTF8/flatparser regressions",
+      "Packaged installed exactreportedfourURL flow; read actualtimingevents and canonicaldata, no proxyshippingPASS from ownedD benchmark"
+    ]
+  },
+  "single_download_claim_read_selection": {
+    "status": "SELECTED_RECORDED_INSTALLED_WRITER_REMEDIATION",
+    "evidence": "Installed schema64 observer operations129587/130884/131361 at library.rs1514 held writer3780/2982/4126ms and each read26292224B; claim_download_source still invokes legacy candidate scan within writer admission",
+    "research_basis": "Reuse subscription_preflight_read_selection schema64 snapshot/generation/schema-cookie protocol, existing exact single-source SQL oracle and SQLite WAL isolation/IMMEDIATE transaction documentation already cited above",
+    "selected": "Read one-source legacy candidate outside writer using bounded AppDatabase readonly snapshot; release reader before writer wait. Validate durable candidate generation/schema cookie and current identity under initial IMMEDIATE transaction; preserve alias, membership, association, operator-delete, active-claim and redownload authorization decisions. Four bounded attempts, no writer-scan fallback. Leave post-filesystem-probe current-item/stale-claim/active-job CAS unchanged",
+    "failure_semantics": "Initial claim changes become atomic: candidate decode/validation/write failure preserves all preexisting records and publishes no partial new claim, association or authorization. Prior autocommit could leave newly seeded internal identity/alias rows on error; this explicit atomicity improvement must be tested rather than claimed byte-identical",
+    "constraints": "No schema/version/dependency/admission/checkpoint/durability change; no filesystem, network, hash or legacy scan under writer; no reader held while waiting for writer; preserve all library/subscription/playlist/media data",
+    "validation": [
+      "Generation hit/miss invalidation, linked-to-unlinked and concurrent-link/error races, bounded exhaustion, reader release, rollback and double-claim tests",
+      "Existing tombstone/redownload/stale-claim/post-probe identity and shutdown/cancellation regressions",
+      "Final canonical CoreOnly build, installed original-data preservation, actual claim writer receipts and exact four-URL metadata proof with direct visual inspection"
+    ]
+  },
+  "batch_negative_claim_evidence_selection": {
+    "status": "SELECTED_RECORDED_FANOUT_SCAN_REMEDIATION",
+    "evidence": "jobs::enqueue_download_targets_batch_with_subscription preflights identity_urls then calls claim_download_source for each target; source identities with library_item_id NULL retain proven misses, causing a repeat26MB legacy scan for each fanout member even after the single-claim writer repair",
+    "research_basis": "Reuse existing schema64 generation/schema-cookie snapshot protocol, exact legacy raw50 SQL oracle, bounded64 preflight chunks and same initial IMMEDIATE claim transaction; no new schema/cache/dependency",
+    "selected": "Private nonserialized proven-MISS evidence per preflight input, bound to canonical AppDatabase path identity, canonical source, exact trimmed sourceURL and validated generation/schema-cookie. Initial claim transaction checks all bindings and fresh current identity before using a negative; current links win. Missing or invalid evidence falls back to the existing single-source readonly oracle outside writer; four retry bound unchanged. Never promote stale evidence to a fresh generation without a new scan",
+    "scope": "library.rs private preflight/evidence/claim siblings and only jobs::enqueue_download_targets_batch_with_subscription caller; public serialized preflight rows and public standalone/retry claim API remain unchanged",
+    "constraints": "Emit evidence only for successful proven negative candidate results whose generation is unchanged through initial preflight commit. No token for errors, skipped-linked, invalid or duplicate inputs. No persistence or serialization; no schema/version/limits/auth/queue changes. Existing atomic initial claim and post-probe CAS semantics retained",
+    "validation": [
+      "Multiple proven misses eliminate per-member legacy scans through the real production claim path",
+      "Reject mismatched database/source/URL and invalidated generation/schema; fallback observes fresh candidates",
+      "Concurrent current link wins; stale evidence is never refreshed by metadata alone",
+      "Preserve initial atomic error semantics, original serialized projection, cancellation and existing claim/enqueue/retry regressions"
+    ]
+  },
+  "job_title_stamp_selection": {
+    "status": "AUTHORIZED_IMPLEMENTATION",
+    "scope": "Recorded remaining writer-stall remediation; jobs.rs stamp function/private helpers/focused tests only",
+    "evidence": {
+      "trace": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/installed_app_proof_schema64/native_trace_observation/events.redacted.jsonl",
+      "operation_id": 261558,
+      "caller": "jobs.rs:26700",
+      "observed_writer_hold_ms": 13224,
+      "blocking_outcome": "writer_admission_timeout"
+    },
+    "selected": [
+      "Prepare ordered typed DownloadDirectUrlParams id/title pairs before writer admission with exact canonical_source_url.unwrap_or(url) and original map/title bytes; malformed and unmatched rows skipped",
+      "No prepared matches means no writer admission; each bounded32-row chunk gets its own writer and IMMEDIATE transaction; one prepared original UPDATE statement per transaction; drop permit between chunks",
+      "Retain exact target_title IS NULL OR TRIM(target_title)=empty condition; never overwrite nonblank titles or concurrent operator edits; do not change original job params/status/history",
+      "Best effort: admission/begin failure stops remaining chunks; statement ABORT errors are ignored while transaction stays active so other rows may commit; transaction ROLLBACK or commit failure loses only current chunk and stops; earlier committed chunks remain. No claim every title was stamped."
+    ],
+    "tests": [
+      "typed canonical precedence/malformed/unmatched/blank-title exact preparation",
+      "NULL/empty/whitespace fill and nonblank/concurrent edit preservation",
+      "65 candidates split32/32/1 with committed prior chunk visible between callbacks",
+      "middle-row ABORT does not prevent other statement updates",
+      "second-chunk full ROLLBACK retains first32 and leaves failed/current/later chunks unchanged"
+    ],
+    "validation": "Focused new tests only after root permits compiler execution; independent source review and actual normal writer observation remain required",
+    "dependencies_changed": false
+  },
+  "remaining_legacy_writer_selection": {
+    "status": "AUTHORIZED_IMPLEMENTATION",
+    "evidence": "WP-0340/20261019/installed_app_proof_single_claim_extended/independent_dispatch_writer_diagnosis.json",
+    "problem": "Actual dispatch writer261 held19595ms and read26468352 bytes; queued subscription writer263 timed out5005ms. Same production legacy oracle remains reachable in four writer entrypoints.",
+    "scope": [
+      "jobs::claim_job_for_track direct-download dispatch",
+      "library::record_source_association",
+      "library::replace_canonical_source_url",
+      "library::import_downloaded_file_with_lineage"
+    ],
+    "selected_approach": "Reuse schema64 durable generation and exact raw50 readonly legacy oracle. Prepare one-source candidate, deferred error and effective current library projection before writer admission. Revalidate database/source/exactURL/generation/schema/current identity under existing atomic writer transaction. Retry bounded four times outside writer; never scan under writer.",
+    "constraints": [
+      "Preserve canonical raw50 ordering and all association/membership/tombstone/active-job/selected-item authorization semantics",
+      "Release readonly transaction and runtime lease before filesystem probes, publication/auth locks and writer admission",
+      "Keep dispatch queue/status/type/params/priority and fresh library tuple checks; a newly adopted legacy candidate must progress safely rather than defer forever",
+      "Preserve import/source replacement transaction atomicity and metadata; no new schema, dependency or production SQL repair",
+      "Retain all failed proof artifacts; no reuse as passing app evidence"
+    ],
+    "acceptance": [
+      "All four production entrypoints no longer execute legacy oracle SQL during writer admission",
+      "Legacy hit/miss/errors and generation/schema/link/state races validate under writer before applying; errors and invalidation publish no partial identity/context/job changes",
+      "Exact dispatch storage Present/Missing/Slow/Unreachable, competing claims, operator deletion and exact selected authorization retain existing outcomes",
+      "Source-bound focused tests and independent HIGH review pass; final installed normal app proves no admission failure in the affected observed window"
+    ],
+    "research_reuse": [
+      "Existing WP-0340 single_download_claim_read_selection and schema64 optimistic generation contract",
+      "Existing SQLite readonly snapshot plus IMMEDIATE validation implementation in library.rs"
+    ],
+    "risk_controls": [
+      "Probe effective prepared candidate projection from the same readonly snapshot; revalidate it before dispatch",
+      "No persistent negative cache; original rows and failed attempts retained",
+      "Do not attribute the entire captured wall duration solely to one SQL subphase without separate timing"
+    ]
+  },
+  "native_ui_preference_selection": {
+    "status": "AUTHORIZED_IMPLEMENTATION",
+    "evidence": "WP-0340/20261019/installed_app_proof_single_claim_extended/independent_partial_extended_normal_assessment.json",
+    "problem": "Actual first localStorage.getItem blocked renderer20108ms; handle-only prewarm shifted rather than removed synchronous StorageArea.GetAll wait.",
+    "research_basis": {
+      "sources": [
+        "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/storage/cached_storage_area.cc",
+        "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/public/mojom/dom_storage/storage_area.mojom",
+        "https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/modules/storage/inspector_dom_storage_agent.cc",
+        "https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-model",
+        "https://v2.tauri.app/develop/calling-rust/",
+        "https://v2.tauri.app/plugin/store/",
+        "Locked Tauri2.10.2 app.rs2370 and manager/webview.rs505; existing engine persistence::atomic_write_text"
+      ],
+      "patterns": [
+        "Native asynchronous preference stores with synchronous hydrated memory projections",
+        "Serialized per-key read/merge/atomic-write/readback avoids stale whole-map replacement",
+        "Tauri auto-creates configured windows before user setup; context must disable creation before build"
+      ],
+      "rejected": [
+        "Further deferring synchronous localStorage calls",
+        "Font-only native preference while App/help/Options retain cold synchronous readers",
+        "CDP DOMStorage as supposed asynchronous backend; its agent loops synchronous renderer StorageArea calls",
+        "Parallel same-profile hidden WebViews as guaranteed renderer isolation",
+        "New store plugin/dependency or browser process flags without need"
+      ]
+    },
+    "selected_approach": "Native bounded UI preference document outside SQLite, asynchronously hydrated before lazy App mount; all durable UI preference access uses a memory projection plus native per-key serialized durable writes. Legacy import uses a sequential owned hidden migration-only helper before ANY parent main WebView exists; retain same original profile/origin and leave legacy storage unchanged.",
+    "scope": [
+      "Native preference store and migration-only startup mode/context orchestration",
+      "persist/font/Options verified writes-reset-rollback and all direct durable localStorage access sites",
+      "Cross-window preference revision notifications and semantic/manual capability updates",
+      "Exact current-profile preference baseline and cold normal installed proof"
+    ],
+    "constraints": [
+      "No library/subscription/playlist/auth deletion or direct production SQL",
+      "No Firefox/Edge opening or credential-path changes",
+      "Keep existing profile and data directory; never reset or substitute profile",
+      "Preserve unknown namespace keys, empty strings and absent-versus-unavailable states; refuse oversize/unrepresentable/corrupt input without committing default values",
+      "Migration marker and imported map commit atomically only after complete stable successful canonical export",
+      "Migration helper starts no app database, runtime validation, agent bridge, jobs, subscription refresh, watcher or normal shutdown handler",
+      "Preserve separate transient sessionStorage voice-setup flag semantics; do not make it durable",
+      "Ordinary setters retain best-effort semantics; Options success/reset/rollback waits for verified durable native receipt and stale acknowledgments cannot override newer drafts",
+      "No main-renderer dual writes to legacy localStorage; main debugger uses memory snapshot",
+      "No new dependency, schema migration, version bump or offline payload work"
+    ],
+    "acceptance": [
+      "Current original preferences independently preserved across migration/restart, including saved help/font/navigation and unknown raw values",
+      "Failed/interrupted/unavailable migration never creates a successful empty/default snapshot; retries remain safe and original browser data unchanged",
+      "Concurrent per-key writes merge without loss; atomic write/readback errors remain visible; reset/rollback and cross-window revisions are truthful",
+      "Cold normal main WebView performs no durable localStorage calls and remains responsive through asynchronous hydration; trace covers actual startup and Options with no >=1s main-thread task attributable to preference persistence",
+      "Generic first legacy migration is explicitly bounded/observable and may take time before main-window creation; no claim that the first legacy export itself became faster",
+      "Focused tests, independent HIGH review and exact final installed EXE/standard installer proof pass"
+    ],
+    "risks_and_controls": [
+      "Prevent helper from sharing an active main renderer by sequencing before parent main-window creation and refusing another live same-profile app",
+      "Separate migration-only builder and exit path prevent accidental global job/bridge teardown",
+      "Bind helper to nonce/parent identity/exact origin/window label and canonical root; use bounded payloads and exclusive migration ownership",
+      "Use canonical native paths/atomic writes and independent reopened receipts; never trust frontend optimistic cache as persistence proof",
+      "Existing generic diagnostic dump truncates values at4096 and cannot be treated as lossless without explicit refusal; prefer exact bounded export"
+    ],
+    "conditional_verified_writes": {
+      "trigger": "Opened optionsLocalPersistence reset failure path: reread then unconditional restore can overwrite another window same-key winner",
+      "contract": "Optional expected object with required value string-or-null; compare canonical key under existing serialization before mutation; mismatch publishes nothing and does not increment revision",
+      "scope": "Verified reset, rollback and persistence probe restoration; ordinary best-effort setters retain existing semantics",
+      "acceptance": [
+        "Absent and empty string remain distinct",
+        "Malformed expected object refuses rather than silently meaning absence",
+        "Concurrent winner survives stale reset/rollback; unrelated-key writes still merge",
+        "Frontend stale acknowledgment never replaces a newer draft or durable baseline"
+      ],
+      "rollback_ownership": {
+        "receipt": "Actual successful reset previous bytes, written value and revision; never create ownership from a rejected call even if later refresh sees target",
+        "guard": "Optional strict expected.revision compares full native snapshot revision under existing locks; malformed present values refuse",
+        "multi_key": "Track contiguous own reset acknowledgments; reverse rollback uses the current owned revision cursor and advances only after its own verified ACK; any foreign gap invalidates chain rather than rebasing from refreshed state",
+        "acceptance": [
+          "Two uncontended native-key resets followed by later failure restore both exact previous values",
+          "Same-value ABA and foreign writes between reset/rollback steps preserve current canonical winner",
+          "Unavailable/ambiguous acknowledgment never claims an owned successful rollback"
+        ]
+      }
+    }
+  },
+  "remaining_reader_hold_remediation": {
+    "id": "WP0340-READ-HOLD-REMEDIATION-001",
+    "status": "SELECTED_MINIMAL_MEMBERSHIP_INDEX_AND_READER_RELEASE_PENDING_IMPLEMENTATION",
+    "operator_scope": "Fix slow reads causing reader-pool exhaustion; preserve data and prove in installed app",
+    "actual_normal_receipt": {
+      "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/installed_app_proof_native_preferences/result.json",
+      "sha256": "9caa5ed438fe291b63e160c795c48c6f9507f875b1091c06fc90cb79e1ac8371",
+      "status": "FAILED_NORMAL_APP_LEFT_RUNNING_FOR_INSPECTION",
+      "failure": "Trace parser expected one index module; actual artifact has three. Original failure remains immutable."
+    },
+    "observed_reads": [
+      {
+        "id": "WP0340-READ-HOLD-OBS-001",
+        "operation_id": 377,
+        "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/subscriptions.rs:4736",
+        "execution_ms": 13859,
+        "bytes_read": 7278592,
+        "queue_wait_ms": 0
+      },
+      {
+        "id": "WP0340-READ-HOLD-OBS-002",
+        "operation_id": 4629,
+        "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/subscriptions.rs:4570",
+        "execution_ms": 12773,
+        "bytes_read": 1490944,
+        "queue_wait_ms": 0
+      },
+      {
+        "id": "WP0340-READ-HOLD-OBS-003",
+        "operation_id": 228,
+        "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/refresh_requests.rs:126",
+        "execution_ms": 12221,
+        "bytes_read": 4231168,
+        "queue_wait_ms": 0
+      },
+      {
+        "id": "WP0340-READ-HOLD-OBS-004",
+        "operation_id": 282,
+        "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/jobs.rs:12084",
+        "execution_ms": 8621,
+        "bytes_read": 8522888,
+        "queue_wait_ms": 0
+      },
+      {
+        "id": "WP0340-READ-HOLD-OBS-005",
+        "operation_id": 3404,
+        "operation": "D:/Projects/LLM projects/VoxVulgi/product/engine/src/jobs.rs:5415",
+        "execution_ms": 6347,
+        "bytes_read": 2887680,
+        "queue_wait_ms": 0
+      }
+    ],
+    "interpretation": "Observed long admitted reader ownership; receipts do not alone identify SQL CPU, filesystem I/O, branch or decode cause. No admission failures observed in this normal window.",
+    "next_proof": "Targeted migration65 preservation/idempotence/index mutation and pending-reader-release/error/cap tests; source-frozen canonical CoreOnly206 build, independent artifact/library preservation, normal installed read workload and warmstartup timing. Jobs source-bound phase remains diagnostic prerequisite before further jobs changes.",
+    "research_basis": [
+      {
+        "url": "https://www.sqlite.org/eqp.html",
+        "pattern": "Separate SEARCH/SCAN/covering/temp sort via actual query plan; plan alone is not wall-time proof."
+      },
+      {
+        "url": "https://www.sqlite.org/queryplanner.html",
+        "pattern": "Existing multi-column/covering index selection can reduce table lookups; measure canonical result equality."
+      },
+      {
+        "url": "https://www.sqlite.org/lang_indexedby.html",
+        "pattern": "INDEXED BY is a requirement, not a tuning hint; compare only as a diagnosis until a tested final plan is justified."
+      },
+      {
+        "url": "https://www.sqlite.org/partialindex.html",
+        "pattern": "Partial-index eligibility depends on query predicate implication."
+      }
+    ],
+    "constraints": [
+      "No out-of-band production SQL writes, admission limit/timeout increases, offline actions, Firefox changes or new semantic-version bump. Only reviewed database-first additive migration may alter the live schema.",
+      "Preserve original canonical rows, operator fields, source identity, request semantics, ordering and bounded admission.",
+      "Existing85 green tests remain historical-valid for unchanged product inputs; rerun only affected targets after a concrete edit."
+    ],
+    "diagnostic_receipts": [
+      {
+        "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/remaining_subscription_read_phase/result.json",
+        "sha256": "1c4f88cdf9f6a3787f3ef06bbd1f8dca903a1d4b1f31067115f882e5285a5070"
+      },
+      {
+        "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/membership_narrow_query_phase/result.json",
+        "sha256": "7a2b32d26aa6bd4addd62c8771ba1284ee8fce111ce42c7965eefd60922cd77f"
+      },
+      {
+        "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/membership_covering_index_phase/result.json",
+        "sha256": "c7183d2fbe6c72c1fac2b3e3e628e868e851596478b49b384237e19334dd9435"
+      }
+    ],
+    "selected_changes": [
+      {
+        "id": "WP0340-READ-HOLD-FIX-001",
+        "files": [
+          "product/engine/src/db.rs"
+        ],
+        "change": "Additive schema65 migration creates idx_media_source_membership_subscription_service_media(source_subscription_id,service,media_id); retain original membership SELECT and database-first gate",
+        "evidence": "Actual3.53 dense query unchanged3231-row multiset;1777->55 cache misses,401073->12934 VM steps. ZeroSID1776->2 misses. Ownedindexcreation6.48MB/302.8ms underPython3.50; no liveCwalltimecausality claimed."
+      },
+      {
+        "id": "WP0340-READ-HOLD-FIX-002",
+        "files": [
+          "product/engine/src/refresh_requests.rs"
+        ],
+        "change": "Return owned raw pending rows from a readonly helper so reader and statements drop before JSON grouping/cache publication; retain exact queries,20000 adoption refusal,256 per-SID order and existing PENDING mutex semantics",
+        "evidence": "Inspected snapshot currently retains connection+legacy statement throughout CPU grouping; SQL-only3.53 phase13.7ms. No claim that grouping alone explains12221ms native hold."
+      }
+    ],
+    "rejected_options": [
+      "Pending INDEXED BY hint: originalalreadyuses intended expressionindex, sameplan/VM",
+      "Membership semijoin: equivalent but still1567cache misses and58173VM on denseSID",
+      "Larger readerpool/admissiontimeouts: hideslongownership withoutremovingwork"
+    ],
+    "validation": {
+      "required_new_tests": [
+        "wp0340_membership_covering_migration65_preserves_schema64_rows_and_is_idempotent",
+        "wp0340_membership_covering_index_tracks_insert_update_delete",
+        "wp0340_refresh_pending_reader_released_before_grouping",
+        "wp0340_refresh_pending_group_preserves_invalid_rows_order_and_per_source_cap",
+        "wp0340_refresh_pending_read_error_releases_reader_and_does_not_publish_cache"
+      ],
+      "runtime": "Exact installed newartifact normal startup/read operations and four original refresh-job canonical reconciliation, including failure paths; no admission-limit increase; preserve all library/operator fields and Firefox bytes"
+    },
+    "red_team": [
+      {
+        "risk": "Index migration addsdisk/writecost and could blockstartup",
+        "control": "Onlyadditive migration behindDBreadiness, exactschema64->65 preservation/idempotence+incrementalwrites, ownedactualindex measurement, packagednormal/warm startup proof"
+      },
+      {
+        "risk": "Moving readerrelease could altercache/order/errorpublication",
+        "control": "Ownedrawrows beforegroup;sameexistingmutex, no partialpublication, cap/order/malformed/error tests"
+      },
+      {
+        "risk": "FastownedDquery is mistakenforliveCfix",
+        "control": "RecordcacheandPythonDDLscope; independentlymeasureactualnewinstallednormalholds; retain unresolvedjobs/pendingwalltime asopen"
+      }
+    ]
+  },
+  "native_preference_same_value_remediation": {
+    "id": "WP0340-UI-PREFERENCE-NOOP-001",
+    "status": "SELECTED_SOURCE_REMEDIATION",
+    "operator_scope": "Fix remaining startup UI and writer stalls while preserving preferences and explicit save/reset behavior",
+    "failure_receipt": {
+      "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/installed_app_proof_membership65/result.json",
+      "sha256": "1df71d11da9343f840a308f4fefafe8648eaab7218ad64f52db9f5fef329aa79"
+    },
+    "canonical_observation": {
+      "path": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0340/20261019/installed_app_proof_membership65/failed_preferences_native_capture/result.json",
+      "sha256": "b014aea9dcb5d02566b8407a0e5d9fd6fcc0bca5509528981bcbc9fb01114714",
+      "baseline_revision": 55,
+      "ready_revision": 98,
+      "identical_values": 87,
+      "added_removed_changed_values": 0,
+      "interpretation": "43 acknowledged unchanged-value writes; saved CDP samples show pending backlog before test interaction. No data-loss or physical-I/O cause claim."
+    },
+    "research_basis": {
+      "mode": "Recorded-failure remediation under GLOBAL-REMEDIATE",
+      "inspected_sources": [
+        "product/desktop/src/lib/persist.ts:safeLocalStorageSet",
+        "product/desktop/src/lib/uiPreferences.ts:diagnostics/write/createUiPreferenceRollbackChain",
+        "product/desktop/src-tauri/src/ui_preferences.rs:set_expected",
+        "product/desktop/src/App.tsx:mount preference effects",
+        "product/desktop/src/pages/LibraryPage.tsx:mount preference effects"
+      ],
+      "selected": "Only void best-effort saves may omit an already settled, healthy, exact own-key value from the canonical memory snapshot. Explicit verified saves, native writes, CAS and rollback revisions remain unchanged.",
+      "rejected": [
+        "Native global same-value no-op would invalidate contiguous reset rollback revision/foreign-intent semantics",
+        "Frontend optimistic-value comparison could omit a restore while an earlier write is pending",
+        "Synthetic durable receipt would falsely claim a native acknowledgment"
+      ]
+    },
+    "contract": [
+      "Change only safeLocalStorageSet product behavior; no browser-storage access, new API or native write-revision semantics",
+      "Skip only when hydrated===true, pending_count===0, last_write_error===null, the canonical values map owns the key and the requested string matches exactly",
+      "Any pending operation, error, missing key, unhydrated state or different value uses the original write path",
+      "Return void; never fabricate a durable success receipt; preserve unknown/empty values and all explicit same-value intent/CAS/reset/probe/rollback writes"
+    ],
+    "validation": [
+      "Meaningful actual-function tests: 43 identical mount saves perform zero native writes and retain revision",
+      "Pending optimistic equality, unrelated pending operations, error, absent/empty, unhydrated and foreign-notification boundaries preserve fallback",
+      "Explicit verified same-value save still reaches native persistence and advances revision; existing rollback/CAS tests remain green",
+      "Reuse unaffected engine/native focused proofs by exact unchanged dependency closure; run affected frontend proof and canonical CoreOnly206 build",
+      "Independently verify installed preservation and fresh normal full-current map, revision, pending drain, startup trace, read holds and four original jobs; preserve original failed proof"
+    ],
+    "risks": [
+      {
+        "risk": "Best-effort cache can lag a foreign notification",
+        "control": "No durability/ownership receipt; explicit saves remain authoritative native operations; skip does not overwrite unseen foreign values"
+      },
+      {
+        "risk": "An optimistic pending value is mistaken for durable state",
+        "control": "Require pending_count exactly zero and healthy hydrated canonical snapshot; exercise pending failures and restore ordering"
+      }
+    ]
+  },
+  "startup_cpu_trace_consumer_selection": {
+    "id": "WP0340-CPU-CONSUMER-SELECTION-001",
+    "status": "AUTHORIZED_IMPLEMENTATION",
+    "trigger": "Actualfont captureadbd retains14 signedV8 reversals,2 insideentry/FCP(-15us/-57us); existingstrict7bb correctly FAILED underitsrule. Primaryconsumerresearch shows signedcumulativepairedsorting isofficialsemantics. ExistingWP requires actualstartup trace andpreservedwall/stage proof, not unsigneddeltas.",
+    "research": {
+      "sources": [
+        "https://chromium.googlesource.com/devtools/devtools-frontend/+/9a696c4e723caa3c7e1f78886da353f1f06a79b0/front_end/core/sdk/CPUProfileDataModel.ts",
+        "https://raw.githubusercontent.com/v8/v8/48a0da03cb526a5eef4c7c096ef8047516c06e33/src/profiler/profile-generator.cc",
+        "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/95b1af69d6a20161dc3558f8e38366b7fa7a27d1/pdl/js_protocol.pdl"
+      ],
+      "patterns": "Officialconsumer decodes signedcumulative deltas and stablysorts paired samples/timestamps. Presentationnormalization andmissing-sample repairs areexcluded.",
+      "reuse": "Existingexactservedentry/mainrenderer/ProfileID/timingmarks/calibration/RunTask gates",
+      "rejected": [
+        "abs/clamp/drop/reorder rawdeltas",
+        "rewrite old failedreceipts",
+        "synthetic terminalsample extrapolation",
+        "replace(program) samples",
+        "fontCSS substitution withoutcausalproof"
+      ],
+      "selected": "Distinctderived purepairedconsumer andindependentcanonical rawreconciliation; existingstrictproofs remainimmutableFAILED",
+      "risks": "Presentationrepairs orwrongintervalorientation could fabricatecoverage; rawclockbasis/chunkassociation coulddrift",
+      "mitigations": "Controls001-009 plusindependentreview andactualrawreread",
+      "validation": "Focusedpurenegativecontrols, sourceinverse/primaryalgorithm check, independentactualadbd reread andfreshnormalapp verification; no wholeappPASS fromscopedCPUproof"
+    },
+    "controls": [
+      {
+        "id": "WP0340-CPU-CONSUMER-001",
+        "require": "Keep allrawfiles/rawsigneddeltas andalloldFAILED statuses unchanged; derivedresult hasdistinctmethod/source/rawhashbindings andscope"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-002",
+        "require": "Decodefinite signedcumulativetimestamps usingexisting data.startTime clockbasis; bindexactmainrenderer PID/ProfileID/header/chunk/node provenance; report header.ts difference andcalibrationuncertainty"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-003",
+        "require": "Stablepairedsort isderivedonly; provebijection ofrawsample index/chunk/profile/nodeID/timestamp andcount/hashpreservation; resolveevery node"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-004",
+        "require": "Usegenuineforwardintervals [timestamp_i,timestamp_i+1] associatedwithsample_i; reportduplicates aszeroduration, allreversalspans andmaxgaps; no synthesizedfinalendpoint/normalization/interpolation/missing-stack replacement"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-005",
+        "require": "Everyrequiredwindow needsrealfirst/last samplebracketing andpositiveobservedintervaloverlap; refuseany>=1s samplegap overlappingrequiredwindow includingcalibrationuncertainty; do notclaimcontinuoussampling"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-006",
+        "require": "Preserve exactservedentry/frame/navigation/FCP association andboth RunTask names; any>=1s actualprepaint/task orfontacquire/read/stageoverlap stillrefuses regardlessofCPU sorting"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-007",
+        "require": "Keep actualfont marks/measures, native/APIcalibration, validreadCPUsource andoutsidecoveragegap refusal; rawprogramframes remainunknownnative/JSstack, no inventedCPUcause"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-008",
+        "require": "Independentreview andseparate canonicalrawreread mustreconcile actualnewderivedresult; authorcannotacceptsoleproducerresult asproof"
+      },
+      {
+        "id": "WP0340-CPU-CONSUMER-009",
+        "require": "Thisselection onlychangesCPUconsumerinterpretation; no1s threshold/admission/maintenance/database policychange andnoautomaticnormalapp acceptance; earlier1046ms task/13sreader/runtime refusals stayFAILED"
+      }
+    ]
+  },
+  "operation_native_wait_diagnostic_selection": {
+    "id": "WP0340-NATIVE-WAIT-DIAGNOSTIC-001",
+    "status": "SELECTED_DIAGNOSTICS_PENDING_SOURCE_APPLICATION_AND_FOCUSED_PROOF",
+    "operator_scope": "Fix remaining startup UI and writer/read stalls while preserving library and Firefox; final executable and standard installer remain required",
+    "canonical_evidence": {
+      "normal_result_sha256": "41c59383c07590a3159e6c796f7b41ac447a4c6d29b2cf2534952509bb29d7ef",
+      "independent_assessment_sha256": "59b9503f40ab8db64719bc5e0433677afe861726c08894d02884343c57a0b9ca",
+      "observed": "Foreground16 reads8.79..285.77ms; all5579 receipts terminal/no observed admissionrefusals. Background reader5289ms, startupwriter3159ms, postreadywriter1651ms, maintenance2690ms remain unresolved. File bytes and phase durations do not identify CPU/native wait cause."
+    },
+    "next_direct_step_unlocked": "Capture native callback elapsed totals and same-thread CPU in actual installed slow leases, distinguishing CPU work from callback waits before selecting further SQL/runtime changes",
+    "research_basis": [
+      {
+        "source": "https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadtimes",
+        "pattern": "Kernel/user FILETIME totals use100ns units; nonzero success/zero failure+GetLastError; execution totals are neither walltime nor exclusive per-operation CPU"
+      },
+      {
+        "source": "https://www.sqlite.org/c3ref/io_methods.html",
+        "pattern": "Preserve every callback argument/delegate/result, including shortread behavior; failed xOpen with nonnull pMethods may still require xClose"
+      },
+      {
+        "source": "https://www.sqlite.org/vfs.html",
+        "pattern": "Reuse existing counting VFS shim rather than replacing SQLite or durability/locking behavior"
+      },
+      {
+        "source": "product/engine/src/database_runtime.rs",
+        "pattern": "Existing bounded operation registry, VFS delegates, diagnostics trace queue and maintenance terminal guard; locked windows-sys already exposes thread CPU APIs"
+      },
+      {
+        "source": "product/engine/src/jobs.rs;product/engine/src/subscriptions.rs;product/engine/src/library.rs",
+        "pattern": "Actual five slow-site lease boundaries inspected; existing FS projections release readers. One shared per-lease span covers their admitted work without speculative query changes"
+      }
+    ],
+    "selected_controls": [
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-001",
+        "require": "Add independent never-reset per-thread checked cumulative callback counts/total_ns; preserve legacy16 probe schema and enable/reset behavior, add separate productionxWrite slot"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-002",
+        "require": "Capture same-thread inclusive native span/CPU across actual admitted lease, before open through cleanup/close and before terminal. Cross-thread/TLS/overflow/CPU failure remain explicit unproven states and never alter app result"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-003",
+        "require": "Construct/store JSON only when measured native span duration >=1second; independently gate checkpoint SQL and cycle capture. Absent diagnostics mean notcaptured, never zero cost or proof of no stall; retain separate native-span clock scope"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-004",
+        "require": "Keep native callbacks allocation/log/registry-lock free; preserve callback args, exactly one delegate and original return codes. No invented interval maxima, file-kind attribution or physical-I/O cause"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-005",
+        "require": "Preserve admission limits/timeouts, FIFO/atomic writes, FULL/no-close/auto0 maintenance owner500ms, startup database-first and shutdown joins/drain. No schema/dependency/browser/offline changes"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-006",
+        "require": "Emit bounded fixed-name/nonsecret slow native event only after dropping registry lock; retain error/panic/abandoned original terminal outcome and no duplicate terminal"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-007",
+        "require": "Before application independently review source; focused actual callback/context/maintenance failure tests and optimized overhead must pass before diagnostic candidate runtime acceptance. Runtime still must independently re-read canonical data and exact four original cases"
+      },
+      {
+        "id": "WP0340-NATIVE-WAIT-CTRL-008",
+        "require": "Do not treat diagnostics or a successful diagnostic build as the requested stall fix or final release. Select any corrective change from actual captured evidence; new finalartifact requires its own app proof"
+      }
+    ],
+    "rejected_options": [
+      "Larger reader pool/timeouts: conceal ownership without removing cause",
+      "Speculative SQL/font/durability changes: representative leaf probes did not reproduce actual long holds",
+      "Resettable legacy probes around concurrent production contexts: nested/cross-thread interference can produce false deltas",
+      "Native JSON on every fast operation: expands bounded512 receipt snapshots and creates unnecessary per-permit allocations",
+      "Typed full diagnostics on every fast receipt: still expands bridge polling responses; slow-only snapshots meet current diagnostic need"
+    ],
+    "red_team": [
+      {
+        "risk": "Observer diagnostics adds latency and bridge response volume",
+        "control": "Slow-only JSON capture, permanent numeric counters, optimized matched overhead proof and bounded registry/trace paths"
+      },
+      {
+        "risk": "Nested/cross-thread spans fabricate exclusive CPU or native duration partitions",
+        "control": "Same-thread inclusive labels, explicit nesting/unproven states, no summed overlapping categories"
+      },
+      {
+        "risk": "Callback instrumentation changes error/close behavior or corrupts legacy probe",
+        "control": "Actual delegate OK/IOERR/missing/failed-open tests plus legacyreset, callbackresult and close bookkeeping regressions"
+      },
+      {
+        "risk": "New teardown instrumentation loses original admitted outcomes",
+        "control": "Openerror/unwind/quarantine/maintenancepanic/shutdown exact terminal and ownership tests"
+      }
+    ],
+    "validation": [
+      "Focused actual xWrite/xClose callbacks, failed-open close, cumulativelegacyreset/nesting/overflow/CPUfailure/cross-thread lifecycle",
+      "Actual readopenerror/panic, writercleanup/quarantine and maintenance SQLerror/panic exactly-once terminal tests",
+      "Only affected admission/reuse/VFS/maintenance/shutdown regressions; matched opt3 instrumentation/serialization overhead",
+      "Canonical CoreOnly0.1.206 diagnostic build, owned graceful update/preservation, actual normal app measurements; original failed receipts immutable"
+    ]
+  },
+  "bounded_metadata_enumeration_selection": {
+    "id": "WP0340-METADATA-ENUMERATION-001",
+    "research_basis": ["https://www.sqlite.org/wal.html", "https://docs.rs/rusqlite/0.40.2/rusqlite/struct.Transaction.html", "Current jobs::parse_ytdlp_flat_json_entries and provider_metadata::upsert_provider_metadata_batch"],
+    "actual_failure": "Native trace correlation SHA6dc70c4aa8e8ff744d40dc5fbda68ac775e48910a99efb38624476db2efa9f80: operation7540 committed120 observations in one8590ms writer span,8264ms row loop and326ms commit; a queued writer timed out. The caller submits every parsed observation in one public batch.",
+    "selected": "Validate the whole enumeration before any write, then persist ordered chunks of at most16 observations using the unchanged atomic public batch primitive; release FIFO writer admission between chunks",
+    "scope_boundary": "The earlier atomic_metadata_timing_selection continues to govern the unchanged public batch primitive and its diagnostics. This new selection changes only flat-enumeration caller persistence; it does not split a public batch transaction.",
+    "failure_semantics": "A failed chunk rolls back completely and returns the original error. Earlier completed discovery chunks remain committed and are reported as a prefix in a redacted bounded diagnostic. The parser returns no entries on failure; refresh success/count/check/coalescence publication remains unchanged and cannot occur for that failed job.",
+    "non_changes": ["No schema or dependency change", "No cache/admission-limit/timeout change", "FULL/no-close/auto0/500ms owner unchanged", "No Firefox/auth/queue-control changes", "No library/subscription/playlist removal or media overwrite"],
+    "risks_and_controls": ["Additional FULL commits may increase total enumeration cost; verify actual app throughput and writer/admission outcomes", "Chunking bounds rows, not filesystem latency; no hard wall-clock guarantee", "Late invalid input must produce zero metadata writes through full prevalidation", "Duplicates crossing a boundary retain order and quality/timestamp decisions", "Partial discovery is explicit and cannot be relabeled whole-enumeration atomic or successful refresh"],
+    "verification": ["Ordered success across more than two chunks against atomic-reference canonical fields and receipt decisions", "Invalid late member produces zero writes", "Injected second-chunk failure preserves the first prefix, rolls back the current chunk and retains the original database error", "Between-chunk callback acquires a separate writer, proving the permit was released", "Existing public batch atomicity and error tests remain green", "Packaged normal app writer/read receipts and fresh exact-four subscription completion"]
+  },
+  "native_viewport_snapshot_selection": {
+    "id": "WP0340-NATIVE-VIEWPORT-001",
+    "actual_failure": "Failed normal e62d6a41027161e98b1ef198bb9acbee2cfdd217d002297c95f4f0a8883d4ea5: Options html2canvas snapshot19.742s/17.1s CPU overlapped CDP15s timeout; metadata3072 xRead8786ms and maintenance3096 xSync7531ms are separate observed native waits; capture overlap is not exclusive DB causation",
+    "source_anchors": [
+      "App.tsx captureVisualDebuggerCanvas/fullscroll16000",
+      "lib.rs agent_handle_snapshot/build_snapshot_artifact_path",
+      "agent_viewport.rs with_webview",
+      "locked webview2-com0.38.2 callback.rs314/bindings1455"
+    ],
+    "research": [
+      "https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2?view=webview2-1.0.3537.50#calldevtoolsprotocolmethod",
+      "https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model",
+      "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol/master/pdl/domains/Page.pdl"
+    ],
+    "selected": "Explicit POST /agent/snapshot mode viewport on Windows: private hardcoded COM Page.captureScreenshot PNG/fromSurface true/captureBeyondViewport false. No generic CDP, port, dependencies, focus or geometry changes. Omitted mode retains legacy behavior; viewport rejects scroll_top",
+    "controls": [
+      "Request-local completion and one flight; UI thread only bounded dispatch/callback transfer, no wait/decode/file IO",
+      "Queued deadline cancellation; admitted timeout never publishes late or resends/falls back; ownership until completion/window destruction",
+      "Bound encoded/decoded PNG32MiB and8M pixels; exclusive publication/no overwrite; truthful busy/unsupported/timeout/error",
+      "No DB/schema/FULL/no-close/auto0/500ms/admission policy changes; no claim this fixes native DB waits"
+    ],
+    "validation": [
+      "Focused malformed/oversize/PNG/deadline/late/doublecallback/dispatch failure tests",
+      "Independent source review before compilation",
+      "Exact packaged hidden/headless and minimized background readable pixels, foreground/geometry/scroll unchanged, health/evaluate responsiveness and native latency; no capability-success claim before proof"
+    ],
+    "risks": [
+      "CDP flags experimental/current runtime may refuse hidden capture; fail closed without show/focus or HTML fallback",
+      "COM callback wrapper copies UTF16 JSON before worker validation; bound viewport before call",
+      "Viewport is not full-content; preserve legacy omitted-mode contract"
+    ]
+  }
+}
