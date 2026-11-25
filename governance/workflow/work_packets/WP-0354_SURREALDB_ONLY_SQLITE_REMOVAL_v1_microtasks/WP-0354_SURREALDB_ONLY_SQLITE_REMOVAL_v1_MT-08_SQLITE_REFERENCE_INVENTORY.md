@@ -25,10 +25,12 @@ Watcher
 - PD/src-tauri/watcher/vv_watch.ps1 — byte-identical copy; keep in sync.
 - GS/test_vv_watch.ps1:29-30, 76 — WAL/SHM helper and "database is locked" fixture.
 
-Offline installer
-- OIR/scripts/build_offline_full_installer.ps1:1088-1112, 1245-1291 — SQLite logical snapshot and canonical job query.
-- OIR/scripts/test_offline_full_installer_runtime.ps1:243-276, 698-754, 759-816, 848-881, 1116, 1150 — `Get-SqliteLogicalSnapshot`, `Get-SeedSqliteSnapshot`, "app.sqlite absent before launch".
-- OIR/tests/offlineFullInstallerContract.test.ts:330, 554, 558, 572, 587, 588 — regexes over the two scripts above.
+Offline installer (re-verified at 91d444e, 2026-11-25; full record with file:line in the contract, `mt_06_07_progress.i1_offline_installer_inventory_2026_11_25`)
+- OIR/scripts/build_offline_full_installer.ps1:1088, 1091, 1093-1112, 1244-1291 — legacy publisher: SQLite snapshot texts and two Python `sqlite3` re-reads of `db\app.sqlite`.
+- OIR/scripts/test_offline_full_installer_runtime.ps1:243-278, 698-757, 759-819, 821-842 (`--offline-update-preservation-seed`), 844-922 (`--offline-localization-proof`, "app.sqlite absent before launch", `terminal_status.json`), 1115-1117, 1150.
+- OIR/tests/offlineFullInstallerContract.test.ts:330, 502-518, 538-539, 554-562, 568-572, 587-588 — regexes over the two scripts above; line 518 forbids bridge use.
+- OIR/tests/localizationOfflineProofContract.test.ts — all five tests describe the removed one-shot mode in `lib.rs`.
+- Not SQLite, found by the same inventory: the acceptance script pointed the hidden app at the standard app-data folder (refused by the app), assigned `$pid`, and tested path prefixes with `'\\'`; the wrapper's close list lacks the installed `runtime\surrealdb\surreal.exe`; Phase A never checked that the core setup carries that server; Phase B's firewall attestation requires a loopback TCP block while the app needs loopback TCP to its own server.
 
 Cargo
 - PD/src-tauri/Cargo.toml:39 — `rusqlite`.
