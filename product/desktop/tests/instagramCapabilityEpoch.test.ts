@@ -36,7 +36,22 @@ test("Instagram mutations carry canonical CAS revision and rehydrate conflicts",
   assert.match(jobs, /InstagramAuthMutationReceipt/);
   assert.match(jobs, /credentials were committed, but the previous authentication hold could not be cleared/);
   assert.match(jobs, /acquire_instagram_auth_interprocess_lock/);
-  assert.match(jobs, /ensure_instagram_preflight_revision_current/);
+  // WP-0354: `ensure_instagram_preflight_revision_current` was the SQLite preflight's last step.
+  // Both SurrealDB preflights (saved cookie, connected browser) take the credential revision
+  // before the provider call and re-read it after; a changed revision fails the preflight
+  // instead of answering with a receipt for replaced credentials.
+  for (const preflight of ["desktop_instagram_auth_preflight", "desktop_installed_instagram_auth_preflight"]) {
+    const start = jobs.indexOf(`pub fn ${preflight}(`);
+    const end = jobs.indexOf("Ok(InstagramAuthPreflightResult {", start);
+    assert.ok(start >= 0 && end > start, `${preflight} must exist and answer with a preflight receipt`);
+    const body = jobs.slice(start, end);
+    assert.match(body, /let \(revision, cookie, \w+\) =\s*(?:jobs::)?instagram_auth_snapshot_with\(/, `${preflight} must snapshot the revision first`);
+    assert.match(
+      body,
+      /if self\.desktop_instagram_auth_revision\(paths\)\? != revision \{\s*return Err\([\s\S]{0,60}"Instagram credential preflight became stale because the saved credentials changed"[\s\S]{0,40}\}\s*$/,
+      `${preflight} must reject a receipt for replaced credentials as its last step`,
+    );
+  }
   assert.match(jobs, /pub struct InstagramAuthPreflightResult \{[\s\S]*?credential_generation: u64[\s\S]*?credential_fingerprint: String/);
   assert.match(options, /isCurrentInstagramCredentialRevision\(currentRevision, result\)/);
   assert.match(options, /saved\.cleanup_warning/);

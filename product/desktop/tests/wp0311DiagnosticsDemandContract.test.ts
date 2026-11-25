@@ -114,16 +114,21 @@ test("ordinary protection projection crosses the Tauri boundary through one snap
   const options = read("src", "pages", "OptionsPage.tsx");
   const tauri = readDesktopBackendSource();
   const jobs = readEngineSource();
+  // WP-0354: the command is followed by other protection commands now, so it ends at the next
+  // command attribute; `jobs::get_youtube_protection_snapshot` is the store method
+  // `SurrealTrial::desktop_youtube_protection_snapshot` (surreal_parity_protection.rs).
   const command = sliceBetween(
     tauri,
     "async fn youtube_protection_snapshot_get(",
-    "async fn youtube_protection_history_replay(",
+    "#[tauri::command]",
   );
   const projection = sliceBetween(
     jobs,
-    "pub fn get_youtube_protection_snapshot(",
-    "pub struct YoutubeProtectionHistoryExportReceipt",
+    "pub fn desktop_youtube_protection_snapshot(",
+    "pub fn desktop_youtube_protection_history(",
   );
+  const scopeRead = sliceBetween(jobs, "fn protection_scope_state(", "fn protection_write_settings(");
+  const scopeStatement = sliceBetween(jobs, 'const SCOPE_STATE: &str = r#"', '"#;');
 
   assert.equal((helper.match(/return invoke</g) ?? []).length, 1);
   assert.equal((helper.match(/"youtube_protection_snapshot_get"/g) ?? []).length, 1);
@@ -140,15 +145,31 @@ test("ordinary protection projection crosses the Tauri boundary through one snap
   }
 
   assert.match(command, /history_limit\.unwrap_or\(100\)\.clamp\(1, 500\)/);
-  assert.equal((command.match(/jobs::get_youtube_protection_snapshot\(/g) ?? []).length, 1);
-  assert.doesNotMatch(command, /replay_youtube_protection_history/);
-  assert.equal((projection.match(/db::open_readonly\(paths\)/g) ?? []).length, 1);
-  assert.equal((projection.match(/transaction_with_behavior\(TransactionBehavior::Deferred\)/g) ?? []).length, 1);
+  assert.equal((command.match(/store\.desktop_youtube_protection_snapshot\(&paths, history_limit\)/g) ?? []).length, 1);
+  assert.equal((command.match(/\bstore\.desktop_\w+\(/g) ?? []).length, 1, "the snapshot command must make one store call");
+  assert.doesNotMatch(command, /replay_youtube_protection_history|desktop_youtube_protection_history_replay/);
+  // WP-0354: one read-only SQLite connection with one deferred transaction became one store
+  // request: the projection reads the scope state once, that read is one query, and the query
+  // is one transaction returning the policy row, the settings and the bounded history page.
+  assert.equal((projection.match(/self\.protection_scope_state\(&scope, Some\(history_limit\)\)/g) ?? []).length, 1);
+  assert.equal((projection.match(/self\.(?:query|protection_\w+|desktop_\w+)\(/g) ?? []).length, 1, "the snapshot projection must read the store once");
+  assert.equal((scopeRead.match(/self\.query\(/g) ?? []).length, 1);
+  assert.match(scopeRead, /self\.query\(SCOPE_STATE, Value::Object\(params\)\)/);
+  assert.match(scopeRead, /params\.insert\("limit"\.into\(\), json!\(history_limit\.unwrap_or\(1\)\.clamp\(1, 500\)\)\);/);
+  assert.equal((scopeStatement.match(/BEGIN TRANSACTION;/g) ?? []).length, 1);
+  assert.equal((scopeStatement.match(/COMMIT TRANSACTION;/g) ?? []).length, 1);
+  assert.match(scopeStatement, /ORDER BY occurred_at_ms DESC, vv_id DESC LIMIT \$limit/);
   // WP-0321 S4: downloads and subscription checks share one protection state per sign-in
   // identity, so the snapshot reads one shared state and one history.
-  assert.match(projection, /POLICY_STATE_OPERATION/);
+  assert.match(jobs, /fn params\(&self\) -> serde_json::Map<String, Value> \{[\s\S]{0,120}params\.insert\("operation"\.into\(\), json!\(POLICY_STATE_OPERATION\)\);/);
+  assert.equal(
+    (scopeStatement.match(/FROM downloader_\w+\s+WHERE provider = 'youtube' AND operation = \$operation/g) ?? []).length,
+    (scopeStatement.match(/FROM downloader_\w+/g) ?? []).length,
+    "every protection table read must be scoped to the one shared operation",
+  );
   assert.doesNotMatch(projection, /OPERATION_ENUMERATION/);
-  assert.equal((projection.match(/policy_history_conn\(/g) ?? []).length, 1);
+  assert.equal((projection.match(/history_from\(state\)/g) ?? []).length, 1);
+  assert.match(projection, /enumeration_history: download_history\.clone\(\),\s*download_history,/);
   assert.match(tauri, /generate_handler!\[[\s\S]*youtube_protection_snapshot_get/);
 });
 

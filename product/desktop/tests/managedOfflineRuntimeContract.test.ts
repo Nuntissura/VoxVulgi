@@ -56,14 +56,40 @@ test("managed runtime fails closed instead of using PATH or in-app repair", () =
 test("headless verification refuses production app data and runtime provenance is visible", () => {
   assert.match(desktop, /is required for --agent-headless; refusing the production app-data root/);
   assert.match(desktop, /must not resolve to the production app-data root/);
-  assert.match(desktop, /immutable installed input/);
+  // WP-0354: the SQLite desktop's hidden launch redirected user data only and read the managed
+  // runtime from the installed LocalAppData generation ("immutable installed input"). The
+  // SurrealDB desktop's hidden launches never touch installed data at all: the isolated profile
+  // may not overlap the installed roaming or local app data, the installed-profile proof takes
+  // its runtime from inside the copy and refuses one that resolves outside it, and
+  // `--agent-headless` uses plain profile paths. The installed runtime stays untouched either way.
+  assert.match(
+    desktop,
+    /for protected in \[installed_data, installed_local_data\] \{[\s\S]{0,600}if overlaps\(&profile, &protected\) \{\s*return Err\("Migration profile overlaps installed application data"\.into\(\)\);/,
+  );
+  assert.match(desktop, /let local_data = profile\.join\("installed_local_app_data"\);\s*Ok\(\(profile, local_data\)\)/);
+  assert.match(
+    desktop,
+    /let paths = if startup\.installed\(\) \{\s*let runtime = local_data\.join\("runtime"\);\s*if startup == Startup::InstalledProof && runtime\.exists\(\)\s*&& runtime\.canonicalize\(\)\.is_ok_and\(\|path\| !path\.starts_with\(&profile\)\)\s*\{\s*fail_app_dirs\("Installed-profile proof runtime resolves outside the copy"\.into\(\)\);\s*return;\s*\}[\s\S]{0,400}match AppPaths::installed\(profile\.clone\(\), runtime\.clone\(\), &version\) \{[\s\S]{0,600}\}\s*\} else \{ Ok\(AppPaths::new\(profile\.clone\(\)\)\) \};/,
+  );
+  assert.match(
+    desktop,
+    /fn validate_proof_paths\([\s\S]{0,400}"Installed-profile proof path resolves outside the copy"[\s\S]{0,200}for dir in \[paths\.runtime_root\(\), paths\.runtime_generation_root\(\), paths\.config_dir\(\)\.as_path\(\)\]/,
+  );
   assert.doesNotMatch(desktop, /let runtime_root = if cli_agent_headless/);
   assert.match(desktop, /"runtime": state\.runtime/);
-  assert.match(desktop, /AppPaths::invalid_managed/);
   assert.match(paths, /ManagedOfflineInvalid/);
   assert.match(diagnostics, /<h2>Data and runtime<\/h2>/);
   assert.match(diagnostics, /Selected generation/);
   assert.match(diagnostics, /Dependency fallback/);
+  // WP-0354: an installed launch whose managed runtime fails verification still starts, on
+  // `AppPaths::invalid_managed` (mode ManagedOfflineInvalid, status "invalid: <reason>"), so
+  // Diagnostics > Data and runtime shows why and nothing falls back to PATH tools. Only the
+  // visible installed launch does this; a hidden proof launch is refused with the same reason.
+  assert.match(
+    desktop,
+    /Err\(error\) if startup == Startup::Installed => \{[\s\S]{0,160}Ok\(AppPaths::invalid_managed\(profile\.clone\(\), runtime, error\)\)\s*\}\s*result => result,/,
+    "an installed launch with an invalid managed runtime must stay managed, fail closed and show its provenance",
+  );
 });
 
 test("invalid stale release entrypoint remains absent", () => {

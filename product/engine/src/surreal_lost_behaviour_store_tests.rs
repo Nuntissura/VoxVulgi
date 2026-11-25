@@ -386,3 +386,28 @@ fn provider_metadata_scenario(store: &SurrealTrial, paths: &AppPaths) {
 fn wp0354_l1_provider_metadata_on_the_surrealdb_store() {
     with_native_store(|store, paths, _| provider_metadata_scenario(store, paths));
 }
+
+/// The read a download publication does before it replaces a record's file: the stored paths of
+/// the authorized replacement and of the job's missing-file repair target, and nothing else.
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn wp0354_publication_reads_the_paths_it_is_about_to_replace() {
+    with_native_store(|store, _, _| {
+        let job = "00000000-0000-4000-8000-00000000aaaa";
+        store.query(
+            "CREATE type::record('library_item', 'old-repair') CONTENT { vv_id: 'old-repair', media_path: 'C:/media/repair.mp4' } RETURN NONE;
+             CREATE type::record('library_item', 'old-replacement') CONTENT { vv_id: 'old-replacement', media_path: 'C:/media/replacement.mp4' } RETURN NONE;
+             CREATE type::record('job', $job) CONTENT { vv_id: $job, missing_repair_item_id: 'old-repair' } RETURN NONE;
+             CREATE type::record('job', 'plain-job') CONTENT { vv_id: 'plain-job' } RETURN NONE;",
+            json!({"job": job}),
+        ).unwrap();
+        let read = |id: &str, replacement: Value| store.query(
+            crate::surreal_trial_work_store::PUBLICATION_PREVIOUS_PATHS, json!({"id": id, "replacement_id": replacement}),
+        ).unwrap().pop().unwrap();
+        assert_eq!(read(job, Value::Null), json!(["C:/media/repair.mp4"]));
+        assert_eq!(read("plain-job", json!("old-replacement")), json!(["C:/media/replacement.mp4"]));
+        assert_eq!(read(job, json!("old-replacement")), json!(["C:/media/replacement.mp4", "C:/media/repair.mp4"]));
+        assert_eq!(read("plain-job", Value::Null), json!([]), "a new item replaces nothing");
+        assert_eq!(read("no-such-job", json!("no-such-item")), json!([]));
+    });
+}

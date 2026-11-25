@@ -2282,6 +2282,22 @@
       "body": "If Jobs says YouTube downloads are waiting for the local download helper, the app is waiting for its own helper to respond. The raw reason is youtube_po_provider_unavailable. This hold gives no information about whether a particular video is available. In Options, open Video Archiver, find When YouTube blocks downloads, and expand Cooldown evidence and history. Pinned downloader runtime and PO-token provider show downloader and helper readiness. A verification in progress can temporarily hold starts. For agent inspection, tools.youtube_provider_status reads the current process's provider health, verification state, and readiness error. Check those fields together when the helper is still starting or verifying."
     },
     {
+      "title": "A subscription whose refresh fails",
+      "body": "A failed YouTube subscription refresh is tried again by itself after a wait that starts at five minutes and doubles with each further failure, up to 320 minutes. One private, removed or members-only video named in the failure does not hold the subscription and does not change its status. Only a refresh that the provider answers with HTTP 404 marks the subscription unavailable; it stays active, is checked again later, and returns to normal after the next successful refresh. Nothing automatic marks a subscription deleted: that is the manual status. A subscription that was already held with the reason content_unavailable_or_private by an earlier build stays held until it is refreshed by hand once."
+    },
+    {
+      "title": "Voice cloning setup during a Localization run",
+      "body": "When a Localization run reaches dubbing and the voice cloning pack is not installed, VoxVulgi queues the pack install as the run's own stage. The run shows the stage voice_setup and the install job appears in Jobs on the Localization track. When the install has finished the same run continues with the dub from the item's newest English subtitles. If the pack is still missing afterwards the run ends as failed and says so; it does not install again. A subtitles-only run never starts this setup."
+    },
+    {
+      "title": "Optional pyannote speaker detection",
+      "body": "Speaker detection uses the bundled backend unless a job names pyannote_byo_v1. That optional backend runs your own Python with pyannote.audio; VoxVulgi never installs it. Enable it in Diagnostics under Optional diarization backend, with the Python executable and either a local model folder or a model id plus an access token. A job that names it without that setup fails before any audio is extracted and says which setting is missing. Exact and ranged speaker counts are passed to either backend. Each run writes diarization_report.json beside its subtitles with the requested count, the speakers observed, which turns labelled the cues, and how many cues stayed unlabelled."
+    },
+    {
+      "title": "Command timing in the diagnostics trace",
+      "body": "Each timed backend command writes command_started and command_completed rows to diagnostics_trace.jsonl, and a command_slow row when it took 500 ms or longer. The library, jobs overview, subscription and download-check reads also write command_phase rows: dispatch_queue_wait is the wait for a worker thread, store_request (or store_and_storage_observation, rebuild_reconciliation) is the database work, serialization is the answer being prepared for the window, and projection_permit_wait is a library read waiting for the previous one. Rows carry the command name, an invocation id and, when the window supplied them, its request and span ids."
+    },
+    {
       "title": "YouTube translated subtitles and sign-in",
       "body": "YouTube automatic translations receive a 60-second wait before each subtitle request because immediate requests can return HTTP 429. Native/manual captions do not get this additional delay. Your selected browser sign-in remains in use after errors. After verifying that the failure cause is repaired, youtube.return_to_baseline clears the current download hold without deleting evidence or changing saved pacing."
     },

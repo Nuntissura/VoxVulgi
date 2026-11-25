@@ -18,24 +18,56 @@ const workStore = engine("surreal_trial_work_store.rs");
 const settings = engine("surreal_parity_runtime_settings.rs");
 const itemFields = engine("library.rs");
 
+// WP-0354: the WP-0340 rework moved the subscription video list out of LibraryPage.tsx into
+// components/archiver/SubscriptionMedia.tsx and the library read into lib/libraryCollection.ts.
+const subscriptionMedia = fs.readFileSync(path.join(desktopRoot, "src", "components", "archiver", "SubscriptionMedia.tsx"), "utf8");
+const libraryCollection = fs.readFileSync(path.join(desktopRoot, "src", "lib", "libraryCollection.ts"), "utf8");
+
 test("WP-0284 exposes exact selection actions on both requested screens", () => {
-  assert.match(page, /Select loaded/);
-  assert.match(page, /aria-label="Subscription video selection actions"/);
-  assert.match(page, /aria-label="Media library selection actions"/);
-  assert.match(page, /Delete selected \(\{subscriptionSelectedAvailableIds\.length\}\)/);
-  assert.match(page, /Redownload selected \(\{subscriptionSelectedDeletedIds\.length\}\)/);
-  assert.match(page, /Delete selected \(\{mediaLibrarySelectedAvailableIds\.length\}\)/);
-  assert.match(page, /Redownload selected \(\{mediaLibrarySelectedDeletedIds\.length\}\)/);
-  assert.match(page, /<option value="trash">Recycle Bin<\/option>/);
-  assert.match(page, /<option value="permanent">Permanent<\/option>/);
+  // Media Library screen (LibraryPage.tsx).
+  const libraryToolbar = page.slice(page.indexOf('aria-label="Media library selection actions"'));
+  assert.match(page, /className="library-selection-toolbar media-collection-selection" aria-label="Media library selection actions">/);
+  assert.match(libraryToolbar, /Select loaded/);
+  assert.match(libraryToolbar, /Delete selected \(\{mediaLibrarySelectedAvailableIds\.length\}\)/);
+  // WP-0354: relabelled "Redownload selected YouTube videos"; still the exact deleted selection.
+  assert.match(libraryToolbar, /Redownload selected YouTube videos \(\{mediaLibrarySelectedDeletedIds\.length\}\)/);
+  assert.match(libraryToolbar, /<option value="trash">Recycle Bin \(empty it to free space\)<\/option>/);
+  assert.match(libraryToolbar, /<option value="permanent">Permanent \(free space now\)<\/option>/);
+
+  // Subscription screen (SubscriptionMedia.tsx). WP-0354: its selection is per lifecycle view, so
+  // the "Downloaded" view deletes exactly the selected files and the "Deleted files" view
+  // restores exactly the selected ones; "Select loaded" became "Select all N matches" here.
+  const subscriptionToolbar = subscriptionMedia.slice(
+    subscriptionMedia.indexOf('aria-label="Subscription video selection actions"'),
+    subscriptionMedia.indexOf('aria-label="Playlist cleanup selection"'),
+  );
+  assert.match(subscriptionMedia, /const selectionView = view === "available" \|\| view === "operator_deleted";/);
+  assert.match(subscriptionMedia, /\{selectionView && <div className="library-selection-toolbar media-collection-selection" aria-label="Subscription video selection actions">/);
+  assert.match(subscriptionToolbar, /<span>\{selected\.size\} selected<\/span>/);
+  assert.match(subscriptionToolbar, /onClick=\{\(\) => void selectAll\(\)\}>\{loading && !total \? "Select all matches" : `Select all \$\{total\} matches`\}/);
+  assert.match(subscriptionToolbar, /\{view === "available" \? <>[\s\S]*?onClick=\{\(\) => void mutateSelected\(false\)\}>Delete selected files \(\{selected\.size\}\)<\/button>/);
+  assert.match(subscriptionToolbar, /<\/> : <button type="button" disabled=\{busy \|\| !selected\.size\} onClick=\{\(\) => void mutateSelected\(true\)\}>Restore and redownload \(\{selected\.size\}\)<\/button>\}/);
+  assert.match(subscriptionToolbar, /<option value="trash">Recycle Bin \(empty it to free space\)<\/option><option value="permanent">Permanent \(free space now\)<\/option>/);
+  assert.match(subscriptionMedia, /await \(restore \? onRestore\(Array\.from\(selected\)\) : onDelete\(Array\.from\(selected\)\)\)/);
 });
 
 test("WP-0284 keeps deleted media discoverable without mixing it into normal pagination", () => {
   assert.match(page, /<option value="available">Available<\/option>/);
   assert.match(page, /<option value="operator_deleted">Deleted<\/option>/);
   assert.match(page, /<option value="all">All \(deleted last\)<\/option>/);
-  assert.match(page, /invoke<LibraryItemsPage>\("library_query"[\s\S]*fileStatus: mediaLibraryFileStatus/);
-  assert.match(page, /<section className="sub-video-section" aria-label="Deleted videos">/);
+  // WP-0354: the page no longer invokes `library_query` itself. The selected file status is one
+  // of the collection predicates, and the collection reader sends the predicates as the query
+  // options of `library_collection_snapshot`.
+  assert.match(page, /const canonicalLibraryPredicates = useMemo\(\(\) => \(\{\s*fileStatus: showMediaLibrary \|\| showTiktokArchive \? mediaLibraryFileStatus : "available",/);
+  assert.match(page, /createLibraryCollection\(libraryCollectionReader\(collectionPredicates, groupingEnabled, showMediaLibrary\)/);
+  assert.match(
+    libraryCollection,
+    /const options = Object\.fromEntries\(Object\.entries\(predicates\)\.map\(\(\[key, value\]\) => \[key\.replace\(\/\[A-Z\]\/g, \(letter\) => `_\$\{letter\.toLowerCase\(\)\}`\), value\]\)\);[\s\S]{0,120}invoke<LibraryCollectionSnapshot>\("library_collection_snapshot", \{ options, includeGrouping \}\)/,
+  );
+  // WP-0354: the subscription's "Deleted videos" section is now the "Deleted files" lifecycle
+  // view of SubscriptionMedia; the "Downloaded" view only ever reads available files.
+  assert.match(subscriptionMedia, /<select aria-label="Subscription media lifecycle"[\s\S]{0,400}<option value="available">Downloaded<\/option>[\s\S]{0,400}<option value="operator_deleted">Deleted files<\/option>/);
+  assert.match(subscriptionMedia, /libraryCollectionReader\(\{ fileStatus: view === "operator_deleted" \? view : "available",[\s\S]{0,260}sourceSubscriptionId: subscriptionId \}\)/);
   assert.match(library, /&\["available", "operator_deleted", "deleted", "all"\], "file status filter"/);
   assert.match(library, /WHERE file_status IN \['operator_deleted', 'delete_pending'\]/);
   assert.match(library, /FROM media_source_membership WHERE source_subscription_id = \$subscription_id/);

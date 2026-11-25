@@ -35,7 +35,26 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
   await t.test("availability and item status", () => {
     assert.match(library, /pub fn resolve_media_path/);
     assert.match(library, /observe_media_path_fresh/);
-    assert.match(desktopBackend, /build_item_outputs[\s\S]*library::resolve_media_path/);
+    // WP-0354: `build_item_outputs` (lib.rs) resolved the stored source path with
+    // `library::resolve_media_path`. The item status command now builds its answer in
+    // `copied_localization_outputs`, which resolves the stored source path through
+    // `localization_media_input`: the active drive aliases, a regular-file check, and no test on
+    // the container extension, so a historical .mp4 source stays available.
+    assert.match(
+      desktopBackend,
+      /async fn item_outputs\([\s\S]{0,500}copied_localization_outputs\(store, &paths, &\[id\.trim\(\)\.to_owned\(\)\]\)/,
+    );
+    assert.match(
+      desktopBackend,
+      /fn copied_localization_outputs\([\s\S]{0,1500}if !outputs\.source_media_exists \{\s*if let Some\(media\) = stored_media\.and_then\(\|stored\| localization_media_input\(paths, &stored\)\.ok\(\)\) \{[\s\S]{0,160}outputs\.source_media_exists = true;/,
+    );
+    const mediaInputStart = library.indexOf("pub fn localization_media_input(");
+    const mediaInputEnd = library.indexOf("pub fn localization_preview_profile_path(", mediaInputStart);
+    assert.ok(mediaInputStart >= 0 && mediaInputEnd > mediaInputStart, "localization_media_input must exist");
+    const mediaInput = library.slice(mediaInputStart, mediaInputEnd);
+    assert.match(mediaInput, /crate::root_rebind::resolve_active_alias_path\(paths, stored, false\)/);
+    assert.match(mediaInput, /Ok\(metadata\) if metadata\.is_file\(\) => Ok\(resolved\)/);
+    assert.doesNotMatch(mediaInput, /extension\(\)|mkv|mp4/);
   });
 
   await t.test("dedupe and repair", () => {

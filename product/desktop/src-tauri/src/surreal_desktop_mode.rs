@@ -456,15 +456,24 @@ fn copied_dub_artifacts(
             });
         };
         match artifact.kind.as_str() {
-            "render" => {
-                let (id, title) = if artifact.backend.as_deref() == Some("cosyvoice") {
-                    ("tts_cosyvoice_manifest", "TTS manifest (CosyVoice 2)")
-                } else {
-                    ("tts_voice_preserving_manifest", "TTS manifest (voice-preserving)")
-                };
-                push(id, title, "TTS", ArtifactKind::TtsManifest, "dub_voice_preserving_v1",
-                     ArtifactRerunKind::DubVoicePreservingV1, artifact.path, None, artifact.backend);
-            }
+            "render" => match artifact.backend.clone().as_deref() {
+                Some("cosyvoice") => push(
+                    "tts_cosyvoice_manifest", "TTS manifest (CosyVoice 2)", "TTS", ArtifactKind::TtsManifest,
+                    "dub_voice_preserving_v1", ArtifactRerunKind::DubVoicePreservingV1, artifact.path, None, artifact.backend,
+                ),
+                // A render of an experimental backend is its own output with its own rerun; it is
+                // never listed or rerun as the managed dub (the SQLite desktop kept the two apart
+                // by skipping the folders `"pyttsx3_v1" | "tts_neural_local_v1" | "dub_voice_preserving_v1" | "cosyvoice"`).
+                Some(backend) if !matches!(backend, "openvoice_v2" | "pyttsx3_v1" | "tts_neural_local_v1") => push(
+                    &format!("tts_manifest_backend_{backend}"), &format!("TTS manifest ({backend})"), "TTS experiments",
+                    ArtifactKind::TtsManifest, "experimental_voice_backend_render_v1",
+                    ArtifactRerunKind::ExperimentalVoiceBackendRenderV1, artifact.path, None, artifact.backend,
+                ),
+                _ => push(
+                    "tts_voice_preserving_manifest", "TTS manifest (voice-preserving)", "TTS", ArtifactKind::TtsManifest,
+                    "dub_voice_preserving_v1", ArtifactRerunKind::DubVoicePreservingV1, artifact.path, None, artifact.backend,
+                ),
+            },
             "background" => {
                 let (prefix, backend, job_type, rerun) = match artifact.backend.as_deref() {
                     Some("demucs") => ("sep_demucs", "Demucs", "separate_audio_demucs_v1", ArtifactRerunKind::SeparateDemucs),
@@ -2389,7 +2398,17 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                         fail_app_dirs("Installed-profile proof runtime resolves outside the copy".into());
                         return;
                     }
-                    AppPaths::installed(profile.clone(), runtime, &version)
+                    // An installed launch whose managed runtime fails verification still starts:
+                    // it stays managed, fails closed on that runtime, and Diagnostics > Data and
+                    // runtime shows the reason. A hidden proof launch has no window to show it in
+                    // and is refused with the same reason.
+                    match AppPaths::installed(profile.clone(), runtime.clone(), &version) {
+                        Err(error) if startup == Startup::Installed => {
+                            eprintln!("VoxVulgi managed runtime is invalid: {error}");
+                            Ok(AppPaths::invalid_managed(profile.clone(), runtime, error))
+                        }
+                        result => result,
+                    }
                 } else { Ok(AppPaths::new(profile.clone())) };
                 let paths = match paths {
                     Ok(paths) => paths,

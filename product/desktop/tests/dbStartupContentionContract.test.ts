@@ -41,15 +41,36 @@ test("Video Archiver visible list reads run off the Tauri command lane", () => {
 test("Video Archiver base refresh does not wait for archive counts", () => {
   const librarySource = readRepoFile("src", "pages", "LibraryPage.tsx");
   const refreshStart = librarySource.indexOf("const refresh = useCallback");
-  const loadMoreStart = librarySource.indexOf("const loadMoreItems = useCallback", refreshStart);
+  // WP-0354: `loadMoreItems` left LibraryPage in the WP-0340 rework (paging is usePagedRows), so
+  // the refresh callback now ends where it is published through `refreshRef`.
+  const refreshEnd = librarySource.indexOf("refreshRef.current = refresh;", refreshStart);
   assert.notEqual(refreshStart, -1, "LibraryPage refresh callback must exist");
-  assert.notEqual(loadMoreStart, -1, "LibraryPage loadMore callback must follow refresh");
-  const refreshBlock = librarySource.slice(refreshStart, loadMoreStart);
+  assert.notEqual(refreshEnd, -1, "LibraryPage refresh callback must be published through refreshRef");
+  const refreshBlock = librarySource.slice(refreshStart, refreshEnd);
+  assert.match(refreshBlock, /await Promise\.all\(\[[\s\S]*?invoke<YoutubeSubscriptionRow\[\]>\("youtube_subscriptions_list"\)/);
 
+  // WP-0354: the WP-0340 rework replaced `refreshArchiveStats` and its 15 s
+  // `ARCHIVE_STATS_DEFER_MS` timer by the single-flight subscription summary projection. The
+  // archive counts are still read outside the base refresh: in `refreshSubscriptionSummary`, only
+  // while the subscriptions lane is shown and one flight at a time. That read is no longer
+  // delayed: an effect starts it when the lane opens, and the 5 s polling loop below repeats it.
+  const summaryStart = librarySource.indexOf("const refreshSubscriptionSummary = useCallback");
+  const summaryEnd = librarySource.indexOf("const refreshSubscriptionActivity = useCallback", summaryStart);
+  assert.notEqual(summaryStart, -1, "archive stats should have a separate refresh");
+  assert.notEqual(summaryEnd, -1, "subscription summary refresh must precede the activity refresh");
+  assert.ok(summaryEnd < refreshStart, "subscription summary refresh is a callback of its own, not part of the base refresh");
+  const summaryBlock = librarySource.slice(summaryStart, summaryEnd);
+  assert.match(summaryBlock, /if \(!recurringViewRef\.current\) return;/, "archive stats are read only while the subscriptions lane is shown");
+  assert.match(
+    summaryBlock,
+    /if \(subscriptionSummaryFlight\.current\) return subscriptionSummaryFlight\.current;/,
+    "archive stats reads must not stack: one flight at a time",
+  );
+  assert.match(summaryBlock, /invoke<Record<string, number>>\("youtube_subscriptions_archive_stats"\)/);
   assert.match(
     librarySource,
-    /const\s+ARCHIVE_STATS_DEFER_MS\s*=\s*15_000;/,
-    "archive stats should be delayed long enough that Video Archiver can paint first",
+    /usePollingLoop\(async \(\) => \{\s*await Promise\.all\(\[refreshSubscriptionSummary\(\), refreshActiveRefreshIds\(\),[\s\S]{0,260}intervalMs: ACTIVE_REFRESH_IDS_DEFER_MS, initialDelayMs: ACTIVE_REFRESH_IDS_DEFER_MS \}\);/,
+    "archive stats and active refresh ids are repeated by the polling loop, not by the base refresh",
   );
   assert.match(
     librarySource,
@@ -65,11 +86,6 @@ test("Video Archiver base refresh does not wait for archive counts", () => {
     refreshBlock,
     /youtube_subscriptions_active_refresh_ids/,
     "base refresh must not await active refresh ids",
-  );
-  assert.match(
-    librarySource,
-    /const\s+refreshArchiveStats\s*=\s*useCallback/,
-    "archive stats should have a separate deferred refresh",
   );
   assert.match(
     librarySource,

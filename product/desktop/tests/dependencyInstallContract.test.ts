@@ -142,11 +142,18 @@ test("voice-preserving lockfile keeps NumPy aligned with the Kokoro base pack", 
 
 test("phase2 resume skips prior done steps only when current pack state is still satisfied", () => {
   const jobsSource = readEngineSource();
-  const block = functionBlock(jobsSource, "execute_job");
+  // WP-0354: the install arm of the SQLite runner's `execute_job` is now
+  // `SurrealTrial::run_install_phase2` (surreal_parity_job_types/phase2.rs).
+  const block = functionBlock(jobsSource, "run_install_phase2");
   assert.match(
     block,
     /phase2_pack_step_satisfied\(paths,\s*&item\.id\)/,
     "resumed voice-pack installs must re-run stale prior-done steps when the current lockfile/status no longer matches",
+  );
+  assert.match(
+    block,
+    /let carried = prior_done\.get\(&item\.id\)\.filter\(\|_\| \{[\s\S]{0,700}\n\s*satisfied\s*\}\);[\s\S]{0,200}else if let Some\(prior\) = carried \{\s*\("done",/,
+    "a prior-done step is carried as done only through the current pack-state check",
   );
 });
 

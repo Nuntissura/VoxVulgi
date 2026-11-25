@@ -32,7 +32,12 @@ test("Jobs exposes a backend-filtered canonical source selector", () => {
   assert.match(page, /data-testid="jobs-track-filter"/);
   assert.match(page, /setSelectedTrack\(event\.currentTarget\.value as DisplayJobTrack \| "all"\)/);
   assert.match(page, /invoke<JobsOverviewSnapshot>\("jobs_overview",\s*\{\s*view:\s*primaryView,\s*track:\s*selectedTrack/s);
-  assert.match(bridge, /async fn jobs_overview\([\s\S]{0,260}store\.desktop_jobs_overview\(view\.as_deref\(\), track\.as_deref\(\)\)/);
+  // WP-0354 L3: the command gained its timer and the caller's request and span identity, so the
+  // store call sits further from the signature; it is still inside the same command.
+  const overviewStart = bridge.indexOf("async fn jobs_overview(");
+  const overview = bridge.slice(overviewStart, bridge.indexOf("#[tauri::command]", overviewStart));
+  assert.ok(overviewStart >= 0 && overview.length < 900, "jobs_overview command must remain locatable and small");
+  assert.match(overview, /store\.desktop_jobs_overview\(view\.as_deref\(\), track\.as_deref\(\)\)/);
   assert.match(engine, /selected_counts:\s*JobsOverviewCounts/);
 });
 

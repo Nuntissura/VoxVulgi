@@ -135,7 +135,11 @@ test("Single videos renders before the full-library unclassified diagnostic coun
   const tauri = readDesktopBackendSource();
   const source = readRepoFile("src", "pages", "LibraryPage.tsx");
 
-  assert.match(engine, /pub fn count_youtube_single_unclassified/);
+  // WP-0354: `library::count_youtube_single_unclassified` became the store method
+  // `desktop_youtube_single_unclassified_total`; it stays a separate count, so the history page
+  // itself still answers with `unclassified_total: None`.
+  assert.match(engine, /pub fn desktop_youtube_single_unclassified_total\(&self\) -> Result<usize, String>/);
+  assert.match(tauri, /query_store\(state, SurrealTrial::desktop_youtube_single_unclassified_total\)/);
   assert.match(
     engine,
     /YoutubeSingleHistoryPage \{[\s\S]*?unclassified_total: None,[\s\S]*?items,/,

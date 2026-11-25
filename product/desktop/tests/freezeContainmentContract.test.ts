@@ -54,10 +54,23 @@ test("Jobs active polling refreshes only the lightweight job snapshot", () => {
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
   const engineSource = readEngineSource();
 
+  // WP-0354: `jobs::jobs_overview_snapshot` is now `SurrealTrial::desktop_jobs_overview`
+  // (surreal_desktop_jobs.rs). The preview bounds are module constants, the "now" view reads only
+  // the running and queued previews, and every preview statement carries its LIMIT.
   assert.match(
     engineSource,
-    /pub fn jobs_overview_snapshot[\s\S]{0,500}RUNNING_PREVIEW_LIMIT:\s*usize\s*=\s*100[\s\S]{0,160}QUEUED_PREVIEW_LIMIT:\s*usize\s*=\s*200/,
+    /const RUNNING_PREVIEW_LIMIT:\s*usize\s*=\s*100;\s*const QUEUED_PREVIEW_LIMIT:\s*usize\s*=\s*200;/,
     "Jobs polling must use explicit bounded current-work previews",
+  );
+  assert.match(
+    engineSource,
+    /_ => \(\s*"now",\s*&\[\s*\("running", RUNNING_PREVIEW_LIMIT\),\s*\("queued", QUEUED_PREVIEW_LIMIT\),\s*\],\s*\),/,
+    "the default Jobs overview must preview only bounded running and queued work",
+  );
+  assert.match(
+    engineSource,
+    /pub fn desktop_jobs_overview\([\s\S]{0,1400}for \(status, limit\) in preview \{[\s\S]{0,200}SELECT \{JOB_COLUMNS\} FROM job WHERE status = '\{status\}'\{track_clause\}\s*ORDER BY created_at_ms DESC, id DESC LIMIT \{limit\};/,
+    "every Jobs overview preview statement must be bounded by its preview limit",
   );
   assert.match(
     jobsSource,
@@ -99,8 +112,10 @@ test("Jobs landing view is bounded, current-work-first, and receipt-linked", () 
   const refreshStart = jobsSource.indexOf("const refreshJobsSnapshot = useCallback");
   const refreshEnd = jobsSource.indexOf("const refreshQueueControls", refreshStart);
   const refreshBlock = jobsSource.slice(refreshStart, refreshEnd);
-  const overviewStart = engineSource.indexOf("pub fn jobs_overview_snapshot");
-  const overviewEnd = engineSource.indexOf("pub fn search_jobs", overviewStart);
+  // WP-0354: `jobs::jobs_overview_snapshot` is now `SurrealTrial::desktop_jobs_overview`; the
+  // next method of that impl is `desktop_job_detail`.
+  const overviewStart = engineSource.indexOf("pub fn desktop_jobs_overview(");
+  const overviewEnd = engineSource.indexOf("pub fn desktop_job_detail(", overviewStart);
   const overviewBlock = engineSource.slice(overviewStart, overviewEnd);
 
   assert.match(
@@ -120,17 +135,35 @@ test("Jobs landing view is bounded, current-work-first, and receipt-linked", () 
   assert.doesNotMatch(jobsSource, /<th>Created<\/th>[\s\S]*<th>Started<\/th>[\s\S]*<th>Finished<\/th>/);
 
   assert.match(tauriSource, /async fn jobs_overview/);
-  assert.match(tauriSource, /jobs::jobs_overview_snapshot/);
-  assert.ok(overviewStart > 0, "bounded jobs overview must exist in the engine");
+  assert.match(
+    tauriSource,
+    /async fn jobs_overview\([\s\S]{0,700}store\.desktop_jobs_overview\(view\.as_deref\(\), track\.as_deref\(\)\)/,
+  );
+  assert.ok(overviewStart > 0 && overviewEnd > overviewStart, "bounded jobs overview must exist in the engine");
   assert.doesNotMatch(
     overviewBlock,
-    /hydrate_job_target_titles/,
+    /hydrate_job_target_titles|desktop_hydrate_job_titles/,
     "bounded overview must not perform per-row fallback title hydration",
   );
+  // WP-0354: the five SQLite `SELECT COUNT(*) ... WHERE status=...` statements are one SurrealDB
+  // aggregate per scope, grouped by the indexed `status` field; the totals are computed in the
+  // store and no job row is loaded to count it.
   assert.match(
+    engineSource,
+    /const OVERVIEW_COUNTS: &str = "SELECT status, count\(\) AS total FROM job";/,
+    "canonical totals must be a status aggregate, not loaded job rows",
+  );
+  assert.match(overviewBlock, /let mut query = format!\("\{OVERVIEW_COUNTS\} GROUP BY status;"\);/);
+  assert.match(overviewBlock, /"\{OVERVIEW_COUNTS\} WHERE \{filter\} GROUP BY status;"/);
+  assert.match(
+    engineSource,
+    /\("idx_vv_job_status", "job", "status"\)/,
+    "the job status field the totals and previews select on must stay indexed",
+  );
+  assert.doesNotMatch(
     overviewBlock,
-    /SELECT COUNT\(\*\) FROM job WHERE status='queued'/,
-    "canonical totals must use the status index instead of scanning every job row",
+    /SELECT \{JOB_COLUMNS\} FROM job(?! WHERE status = '\{status\}'\{track_clause\}\s*ORDER BY created_at_ms DESC, id DESC LIMIT \{limit\};)/,
+    "the overview must not read job rows outside the bounded per-status previews",
   );
   assert.match(
     jobsSource,
@@ -536,11 +569,21 @@ test("Jobs track runtime distinguishes loading, stale, error, and canonical stat
   assert.match(jobsSource, /Loading canonical track status and scheduler budgets…/);
   assert.match(jobsSource, /Canonical track status is unavailable\. No track totals or budgets are shown until it loads\./);
   assert.match(jobsSource, /showing the last confirmed state/);
+  // WP-0354: plainTrackHoldReason gained two hold codes (publication index, copied queue) and
+  // outgrew the 1,200-character window, so the contract now reads the function body itself: every
+  // return is fixed operator copy, the last one is the generic fallback, and the raw code is
+  // never returned.
+  const holdReason = functionBlock(jobsSource, "plainTrackHoldReason");
   assert.match(
-    jobsSource,
-    /function\s+plainTrackHoldReason[\s\S]{0,1200}The scheduler is temporarily holding new starts for this track\./,
+    holdReason,
+    /return "The scheduler is temporarily holding new starts for this track\.";\s*\}$/,
     "raw scheduler hold codes must be translated to operator copy",
   );
+  const holdReturns = holdReason.match(/\breturn\b[^;]*;/g) ?? [];
+  assert.ok(holdReturns.length >= 9, "hold-reason translation must keep its specific operator messages");
+  for (const statement of holdReturns) {
+    assert.match(statement, /^return (null|"[^"$]+");$/, `hold-reason translation must return fixed copy, got: ${statement}`);
+  }
   assert.match(
     jobsSource,
     /plainTrackHoldReason\(track\.hold_reason\)/,
@@ -665,9 +708,19 @@ test("visual debugger snapshots capture a bounded app viewport under load", () =
     /recv_timeout\(Duration::from_secs\(5\)\)/,
     "frontend snapshot fallback should retry periodically instead of losing an event emitted before listeners are registered",
   );
-  assert.match(
-    tauriSource,
-    /fn\s+agent_handle_snapshot[\s\S]{0,900}try_native_agent_snapshot/,
+  // WP-0354: agent_handle_snapshot gained the explicit `mode: "viewport"` branch ahead of the
+  // default path and outgrew the 900-character window, so the order is now read from the handler
+  // body: the native capture is attempted, and returns its path, before the first frontend emit.
+  const snapshotHandlerStart = tauriSource.search(/fn\s+agent_handle_snapshot\(/);
+  const snapshotHandlerEnd = tauriSource.indexOf("fn agent_handle_dump(", snapshotHandlerStart);
+  assert.ok(snapshotHandlerStart >= 0 && snapshotHandlerEnd > snapshotHandlerStart, "agent_handle_snapshot must exist");
+  const snapshotHandler = tauriSource.slice(snapshotHandlerStart, snapshotHandlerEnd);
+  const nativeAttempt = snapshotHandler.search(
+    /if let Ok\(path\) = try_native_agent_snapshot\(&subfolder, &label\) \{\s*return \(\s*"200 OK",/,
+  );
+  const frontendEmit = snapshotHandler.indexOf("emit_agent_snapshot_request(");
+  assert.ok(
+    nativeAttempt >= 0 && frontendEmit > nativeAttempt,
     "the bridge snapshot endpoint should try backend capture before asking the frontend to run html2canvas",
   );
   assert.match(

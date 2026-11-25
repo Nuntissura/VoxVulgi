@@ -123,12 +123,47 @@ test("engine/tauri surfaces implement the WP-0321 S4 backend contract (coordinat
   const engine = readRepo("product", "engine", "src", "youtube_protection.rs");
   const jobs = readEngineSource();
   const tauri = readDesktopBackendSource();
-  assert.match(engine, /claim_cooldown_canary|claim_youtube_controlled_canary/);
+  // WP-0354: `claim_cooldown_canary` (a lease row in SQLite) is part of the SurrealDB queue claim
+  // (CLAIM in surreal_trial_work_store.rs) and the policy functions of
+  // surreal_trial_youtube_policy.surql. During a cooldown nothing is claimed before the probe is
+  // due or while a canary job is running; the job that is claimed becomes the one canary; a
+  // canary that is no longer running stops holding the lane; its outcome ends or extends the
+  // cooldown.
+  const policyFunctions = readRepo("product", "engine", "src", "surreal_trial_youtube_policy.surql");
+  assert.match(
+    jobs,
+    /LET \$canary = \$policy\.mode = 'cooldown';\s*LET \$policy_hold = IF \$canary \{\s*\$policy\.next_eligible_probe_at_ms = NONE OR \$policy\.next_eligible_probe_at_ms = NULL\s*OR \$policy\.next_eligible_probe_at_ms > \$now OR fn::vv_youtube_canary_active\(\$policy\)\s*\} ELSE \{ false \};/,
+  );
+  assert.match(jobs, /AND \(\$record\.trial_wait_until_ms \?\? 0\) <= \$now AND \$policy_hold = false/);
+  assert.match(
+    jobs,
+    /IF \$canary \{\s*UPDATE \$policy\.id SET trial_canary_job_id=\$id, trial_canary_attempt=\$attempt,\s*trial_canary_nonce=\$claim_nonce RETURN NONE;\s*\};/,
+  );
+  assert.match(
+    policyFunctions,
+    /DEFINE FUNCTION IF NOT EXISTS fn::vv_youtube_canary_active\(\$policy: object\) \{[\s\S]{0,260}RETURN \$owner\.status = 'running' AND \$owner\.attempt_no = \$policy\.trial_canary_attempt\s*AND \$owner\.trial_claim_nonce = \$policy\.trial_canary_nonce;/,
+  );
+  assert.match(
+    policyFunctions,
+    /IF \$outcome\.canary \{\s*IF \$mode != 'cooldown' OR \$policy\.trial_canary_job_id != \$job_id\s*OR \$policy\.trial_canary_attempt != \$attempt OR \$policy\.trial_canary_nonce != \$nonce \{\s*RETURN NULL;/,
+  );
+  assert.match(policyFunctions, /LET \$wait = math::min\(\[\$outcome\.max_wait_ms, \$outcome\.base_wait_ms \* <int>math::pow\(2,math::min\(\[\$failed,21\]\)\)\]\);/);
+  assert.match(policyFunctions, /after_mode='normal', reason='controlled_canary_success'/);
+  assert.match(policyFunctions, /after_mode='cooldown', reason='rate_limited_block'/);
   assert.match(engine, /YoutubeCooldownSettings|YoutubeProtectionTuning/);
-  assert.match(engine, /reset_policy_history/);
+  // WP-0354: `reset_policy_history` is `SurrealTrial::desktop_youtube_protection_history_reset`.
+  assert.match(jobs, /pub fn desktop_youtube_protection_history_reset\([\s\S]{0,1200}self\.query\(HISTORY_RESET, Value::Object\(params\)\)/);
   assert.match(engine, /runtime_epoch/);
   assert.match(jobs, /adaptive_youtube_cooldown/);
-  assert.match(jobs, /adaptive_youtube_canary_pending/);
+  // WP-0354: the gate label `adaptive_youtube_canary_pending` ("waiting", probe due) is not
+  // produced by the SurrealDB desktop. A cooldown is one gate state: held, with the time of the
+  // next test download and the attempt number; the canary itself is the claim asserted above.
+  assert.match(
+    jobs,
+    /if policy\.mode == "cooldown" \{\s*gate\.hold_reason = Some\("adaptive_youtube_cooldown"\.into\(\)\);\s*gate\.next_eligible_at_ms = policy\.next_eligible_probe_at_ms;\s*gate\.cooldown_attempt = policy\s*\.cooldown_failed_probe_count\s*\.unwrap_or\(0\)\s*\.saturating_add\(1\);/,
+  );
+  // WP-0354: not re-pointed. These two hold reasons are matched today only by the gate-emission
+  // unit test in jobs.rs; no SurrealDB gate code produces them.
   assert.match(jobs, /youtube_auth_circuit_open/);
   assert.match(jobs, /paced_after_youtube_start/);
   assert.match(jobs, /youtube_po_provider_unavailable/);

@@ -13,11 +13,24 @@ function readRepoFile(...parts: string[]): string {
 
 test("YouTube subscription save previews and confirms existing library folders before merge", () => {
   const librarySource = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const saveStart = librarySource.indexOf("async function saveSubscription()");
+  // WP-0354: the WP-0340 rework gave saveSubscription a `startIndexing` parameter (save and check
+  // now, or save only); the preview, merge prompt and archive seeding are still inside it.
+  const saveStart = librarySource.indexOf("async function saveSubscription(startIndexing = false) {");
   const saveEnd = librarySource.indexOf("async function setSubscriptionManualStatus", saveStart);
   assert.notEqual(saveStart, -1, "saveSubscription must exist");
   assert.notEqual(saveEnd, -1, "manual status control must follow saveSubscription");
   const saveBlock = librarySource.slice(saveStart, saveEnd);
+  const previewAt = saveBlock.indexOf('"youtube_subscriptions_preview_output_dir"');
+  const mergePromptAt = saveBlock.indexOf('title: "Merge with existing folder"');
+  const firstWriteAt = Math.min(
+    ...['"youtube_subscriptions_upsert"', '"youtube_subscriptions_subscribe"'].map((command) => saveBlock.indexOf(command)),
+  );
+  const seedAt = saveBlock.indexOf('"youtube_subscriptions_seed_archive_scan"');
+  assert.ok(
+    previewAt >= 0 && mergePromptAt > previewAt && firstWriteAt > mergePromptAt && seedAt > firstWriteAt,
+    "subscription save must preview the folder, ask to merge, save, and only then seed the archive state",
+  );
+  assert.match(saveBlock, /if \(!ok\) \{\s*setNotice\("Subscription not saved\."\);\s*return;\s*\}/);
 
   assert.match(
     saveBlock,

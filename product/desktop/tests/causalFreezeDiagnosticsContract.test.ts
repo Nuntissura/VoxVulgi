@@ -85,23 +85,46 @@ test("request span and invocation identity survive every measured command phase"
   assert.doesNotMatch(tauri, /"span_id":\s*format!\("invoke-/);
   assert.match(tauri, /struct InvokePhaseRecorder[\s\S]*?invocation_id:\s*u64[\s\S]*?request_id:\s*Option<String>[\s\S]*?span_id:\s*Option<String>/);
   assert.match(tauri, /fn phase_recorder\(&self\)[\s\S]*?invocation_id:\s*self\.invocation_id[\s\S]*?request_id:\s*self\.request_id\.clone\(\)[\s\S]*?span_id:\s*self\.span_id\.clone\(\)/);
-  for (const [command, phases] of Object.entries({
-    library_query: ["dispatch_queue_wait", "db_open_prepare_step_map"],
-    youtube_subscriptions_archive_stats: ["dispatch_queue_wait", "db_storage"],
-    subscription_download_activity: ["dispatch_queue_wait", "db_open_prepare_step_map"],
-    subscription_projections_rebuild: ["dispatch_queue_wait", "rebuild_reconciliation"],
-    jobs_overview: ["dispatch_queue_wait", "db_open_prepare_step_map"],
-    library_download_preflight: ["dispatch_queue_wait", "db_storage_observation"],
+  // WP-0354: the measured SurrealDB commands share one helper. It copies the timer's exact
+  // invocation context to the blocking thread and records where the time went: the wait for that
+  // thread, the store work (named by the command; `db_open_prepare_step_map` and `db_storage`
+  // were SQLite phases and no longer describe anything), and the serialization of the answer.
+  const helperStart = tauri.indexOf("async fn measured_store<");
+  assert.ok(helperStart >= 0, "missing measured_store");
+  const helper = tauri.slice(helperStart, tauri.indexOf("#[tauri::command]", helperStart));
+  assert.match(helper, /let phase_recorder = timer\.phase_recorder\(\);/, "the helper must copy the exact timer invocation context");
+  assert.match(helper, /spawn_blocking\(move \|\| \{\s*phase_recorder\.phase\("dispatch_queue_wait", queued_at\.elapsed\(\)\);/);
+  assert.match(helper, /let result = query\(&store\);\s*phase_recorder\.phase\(store_phase, store_started\.elapsed\(\)\);/);
+  assert.match(helper, /timer\.phase\("serialization", serialization_started\.elapsed\(\)\);/);
+  for (const [command, phase] of Object.entries({
+    library_query: "store_request",
+    library_query_rows: "store_request",
+    library_collection_snapshot: "store_request",
+    youtube_subscriptions_archive_stats: "store_request",
+    subscription_download_activity: "store_request",
+    jobs_overview: "store_request",
+    library_download_preflight: "store_and_storage_observation",
+    subscription_projections_rebuild: "rebuild_reconciliation",
   })) {
     const start = tauri.indexOf(`async fn ${command}(`);
     assert.ok(start >= 0, `missing ${command}`);
     const next = tauri.indexOf("#[tauri::command]", start + 1);
     const body = tauri.slice(start, next < 0 ? undefined : next);
-    assert.match(body, /let phase_recorder = timer\.phase_recorder\(\)/, `${command} must copy the exact timer invocation context`);
-    for (const phase of phases) {
-      assert.match(body, new RegExp(`(?:phase_recorder|timer)\\.phase\\("${phase}"`), `${command} missing ${phase}`);
+    assert.match(body, new RegExp(`measured_store\\(&timer, state, "${phase}"`), `${command} missing ${phase}`);
+    if (command !== "subscription_projections_rebuild") {
+      // The caller's request and span identity reach the timer unchanged.
+      assert.match(body, /request_id: Option<String>,\s*span_id: Option<String>,/, `${command} must accept the caller's identity`);
+      assert.match(
+        body,
+        new RegExp(`InvokeTimer::start_with_context\\(\\s*paths(?:\\.inner\\(\\))?\\.clone\\(\\), "${command}", request_id, span_id,?\\s*\\)`),
+        `${command} must time with the caller's identity`,
+      );
     }
   }
+  // The single-flight library projection records its wait for the permit as its own phase.
+  assert.match(tauri, /timer\.phase\("projection_permit_wait", permit_requested\.elapsed\(\)\);/);
+  // Every completed command is a `command_completed` row; a slow one also a `command_slow` row.
+  assert.match(tauri, /impl Drop for InvokeTimer \{[\s\S]*?"command_completed"[\s\S]*?if elapsed_ms >= 500 \{[\s\S]*?"command_slow"/);
   for (const source of [library, jobs]) {
     for (const command of ["library_query", "library_download_preflight", "jobs_overview", "subscription_download_activity"]) {
       const calls = source.match(new RegExp(`invoke<[^>]+>\\("${command}"[\\s\\S]{0,700}?\\}`, "g")) ?? [];

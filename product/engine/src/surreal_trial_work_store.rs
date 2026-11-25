@@ -579,6 +579,17 @@ mod bounded_reason_tests {
     }
 }
 
+/// The stored paths of the records a download publication may move to its new file: the
+/// authorized replacement and the missing-file repair target of the job. Two keyed reads.
+pub(crate) const PUBLICATION_PREVIOUS_PATHS: &str = r#"
+LET $job = type::record('job', $id);
+LET $repair_id = $job.missing_repair_item_id ?? NULL;
+RETURN [
+    IF $replacement_id != NULL { type::record('library_item', $replacement_id).media_path } ELSE { NONE },
+    IF $repair_id != NULL { type::record('library_item', $repair_id).media_path } ELSE { NONE }
+].filter(|$path| type::is_string($path));
+"#;
+
 impl TrialWork {
     /// A claimed attempt for a store test: attempt 1 of `id` with this claim nonce.
     #[cfg(test)]
@@ -1207,8 +1218,27 @@ impl SurrealTrial {
     }
 
     pub(crate) fn finish_trial_success(&self, prepared: &Value) -> Result<(), String> {
+        let new_path = prepared["item"]["media_path"].as_str();
         let _guard = self.lock_trial_work()?;
+        // A repair or an authorized redownload moves an existing library record to the new
+        // file. Its old path is read before the publication replaces it, so that the cached
+        // availability of both paths can be dropped afterwards.
+        let previous_paths = match new_path {
+            Some(_) => self.query(PUBLICATION_PREVIOUS_PATHS, json!({
+                "id": prepared["id"], "replacement_id": prepared["replacement_id"],
+            })).ok().and_then(|mut result| result.pop()).unwrap_or(Value::Null),
+            None => Value::Null,
+        };
         self.query(FINISH, prepared.clone())?;
+        // SQLite `import_downloaded_file_with_lineage` did the same after its commit: a preflight
+        // result cached in this process for the old or the new path must not outlive the
+        // publication. The stored observations are invalidated by the publication itself.
+        if let Some(new_path) = new_path {
+            crate::library::invalidate_media_path_observation_memory(new_path);
+            for old_path in previous_paths.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                crate::library::invalidate_media_path_observation_rewrite_memory(old_path, new_path);
+            }
+        }
         Ok(())
     }
 }

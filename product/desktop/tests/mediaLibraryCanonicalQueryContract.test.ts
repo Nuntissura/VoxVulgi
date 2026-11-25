@@ -13,9 +13,12 @@ const page = fs.readFileSync(path.join(desktopRoot, "src", "pages", "LibraryPage
 const tauri = readDesktopBackendSource();
 const library = readEngineSource();
 
-const queryAdapter = readEngineSource();
-const queryCore = fs.readFileSync(path.join(repoRoot, "product", "library-query", "src", "lib.rs"), "utf8");
-const querySql = fs.readFileSync(path.join(repoRoot, "product", "library-query", "src", "query.sql"), "utf8");
+// WP-0354: the Media Library query is the SurrealDB library query of the engine. The SQLite
+// query crate (product/library-query) is no longer linked into the desktop and is not read here.
+const enginePath = (...parts: string[]) => path.join(repoRoot, "product", "engine", "src", ...parts);
+const queryStore = fs.readFileSync(enginePath("surreal_desktop_library.rs"), "utf8");
+const queryHydration = fs.readFileSync(enginePath("surreal_desktop_library", "hydration.rs"), "utf8");
+const querySearch = fs.readFileSync(enginePath("surreal_desktop_library", "search.rs"), "utf8");
 const collection = fs.readFileSync(path.join(desktopRoot, "src", "lib", "libraryCollection.ts"), "utf8");
 const collectionAdapter = fs.readFileSync(path.join(desktopRoot, "src-tauri", "src", "library_query_rows.rs"), "utf8");
 
@@ -64,23 +67,46 @@ test("Instagram and TikTok gallery queries cover canonical sources and favorites
   assert.doesNotMatch(page, /instagramGalleryItems\.slice|<LibraryResultNavigation/);
 });
 
-test("WP-0286 host query adapter keeps filtered totals, identities and hydration in one canonical transaction", () => {
+test("WP-0286 host query adapter keeps filtered totals and identities in one canonical read and hydrates exact identities", () => {
   assert.match(library, /pub struct LibraryPage \{[\s\S]*pub filtered_total: usize/);
-  assert.match(queryAdapter, /let tx = conn.unchecked_transaction\(\)\?;[\s\S]*query_items_page_in_read_snapshot\(&tx, limit, offset, options\)\?;[\s\S]*tx.commit\(\)/);
-  assert.match(queryAdapter, /voxvulgi_library_query::query_page\(conn, limit, offset, options\)/);
-  assert.match(queryAdapter, /voxvulgi_library_query::query_ids_snapshot\(&tx, options\)/);
-  assert.match(queryAdapter, /hydrate_library_display_titles_conn\(conn/);
-  assert.match(queryCore, /total AS \(SELECT COUNT\(\*\) AS total FROM matching\)/);
-  assert.match(queryCore, /SELECT total.total,page.id,page.canonical_service FROM total LEFT JOIN page/);
-  assert.match(queryCore, /FROM matching ORDER BY \{\} LIMIT \?\d+ OFFSET \?\d+/);
-  assert.match(queryCore, /limit.clamp\(1, 1_000\)/);
-  for (const predicate of ["display_title", "media_source_membership", "favorite", "source_subscription_id"]) assert.ok((queryCore + querySql).includes(predicate), predicate);
+  // One read-only transaction pulls everything the predicates need; the total and the page
+  // identities are both taken from that one evaluated set, never from two separate reads.
+  assert.match(queryStore, /fn pull_statement\(&self, columns: Columns, tables: Tables\) -> \(String, Vec<&'static str>\) \{\s*let mut sql = String::from\("BEGIN READ ONLY;\\n"\);/);
+  assert.match(queryStore, /\/\/ The pulls are the statements just before the final COMMIT\./);
+  assert.match(
+    queryStore,
+    /pub fn desktop_query_library_items\([\s\S]{0,200}let matched = self\.evaluate_library_query\(&scope, false\)\?;\s*let filtered_total = matched\.len\(\);\s*let ids: Vec<String> = matched\.into_iter\(\)\.skip\(offset\)\.take\(limit\.clamp\(1, MAX_LIST_PAGE\)\)/,
+  );
+  assert.match(queryStore, /const MAX_LIST_PAGE: usize = 1_000;/);
+  // Selection and the collection snapshot evaluate the same scope, so "select all" covers
+  // exactly the set the page total counts.
+  assert.match(queryStore, /pub fn desktop_library_selection_snapshot\([\s\S]{0,200}self\.evaluate_library_query\(&scope, false\)\?[\s\S]{0,120}filtered_total: item_ids\.len\(\), item_ids/);
+  assert.match(queryStore, /pub fn desktop_library_collection_snapshot\([\s\S]{0,260}self\.evaluate_library_query\(&scope, include_grouping\)\?/);
+  assert.match(queryStore, /LibraryCollectionSnapshot \{ filtered_total: item_ids\.len\(\), item_ids, grouping_items \}/);
+  // Every predicate is evaluated by the store query, before paging.
+  for (const predicate of ["DISPLAY_TITLE", "media_source_membership", "favorite_ids", "source_subscription_id"]) {
+    assert.ok((queryStore + querySearch).includes(predicate), predicate);
+  }
   assert.match(tauri, /async fn library_query\(/);
   assert.match(tauri, /async fn library_selection_snapshot\(/);
-  assert.match(tauri, /\n\s*library_query,/);
-  assert.match(queryAdapter, /ids.len\(\) > 1000/);
-  assert.match(queryAdapter, /Library changed while loading/);
-  assert.match(collectionAdapter, /InvokeTimer::start\(state.paths.clone\(\), "library_query_rows"\)/);
-  assert.match(collectionAdapter, /InvokeTimer::start\(state.paths.clone\(\), "library_collection_snapshot"\)/);
-  assert.match(collectionAdapter, /spawn_blocking/);
+  // Registered in the SurrealDB desktop's command handler.
+  assert.match(tauri, /\n\s*self::library_query,/);
+  assert.match(tauri, /self::library_query_rows, self::library_collection_snapshot, self::library_selection_snapshot,/);
+  // Rows are hydrated for at most 1,000 exact identities in one request, in the caller's order,
+  // and an identity that vanished since the snapshot is an error, not a silently shorter page.
+  assert.match(queryHydration, /if ids\.len\(\) > 1_000 \{\s*return Err\("at most 1000 library IDs may be hydrated"\.into\(\)\);/);
+  assert.match(queryHydration, /let results = self\.query\(&sql, json!\(\{"item_ids": ids\}\)\)\?;/);
+  assert.match(queryHydration, /hydrated\.get\(id\)\.ok_or\("Library changed while loading; reload the collection"\)\?/);
+  assert.match(collection, /throw new Error\("Library changed while loading\. Reload the collection\."\)/);
+  // One library projection at a time, off the UI thread, each timed with its phases (L3).
+  assert.match(collectionAdapter, /pub\(crate\) static LIBRARY_PROJECTION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new\(1\);/);
+  for (const command of ["library_query_rows", "library_collection_snapshot"]) {
+    const start = tauri.indexOf(`async fn ${command}(`);
+    assert.ok(start >= 0, `missing ${command}`);
+    const body = tauri.slice(start, tauri.indexOf("#[tauri::command]", start));
+    assert.match(body, new RegExp(`InvokeTimer::start_with_context\\(\\s*paths\\.inner\\(\\)\\.clone\\(\\), "${command}", request_id, span_id,?\\s*\\)`));
+    assert.match(body, /measured_store\(&timer, state, "store_request"/);
+  }
+  assert.match(tauri, /LIBRARY_PROJECTION\.acquire\(\)\.await[\s\S]{0,120}timer\.phase\("projection_permit_wait"/);
+  assert.match(tauri, /async fn measured_store<[\s\S]{0,700}tauri::async_runtime::spawn_blocking/);
 });

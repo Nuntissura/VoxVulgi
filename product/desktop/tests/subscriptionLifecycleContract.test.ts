@@ -49,9 +49,24 @@ test("assistant status endpoint is headless-only and actor-attributed", () => {
 
 test("engine keeps deleted manual-only and unavailable exact-404-only", () => {
   const source = readEngineSource();
-  assert.match(source, /manual subscription status must be normal or deleted/);
-  assert.match(source, /manual subscription status actor must be operator or assistant/);
-  assert.match(source, /is_confirmed_http_404_refresh_error/);
-  assert.match(source, /source_status <> 'deleted'/);
+  // WP-0354: the SurrealDB store function refuses with the same two sentences, capitalised.
+  assert.match(source, /Manual subscription status must be normal or deleted/);
+  assert.match(source, /Manual subscription status actor must be operator or assistant/);
+  assert.match(source, /pub\(crate\) fn is_confirmed_http_404_refresh_error/);
+  // WP-0354: the SQLite `source_status <> 'deleted'` guard of the failure write is this guard of
+  // the SurrealDB failure write; only a confirmed HTTP 404 of a YouTube refresh reaches it.
+  const failureWrite = /IF \$confirmed_404 \{\s*UPDATE [^;]*?SET source_status='unavailable',[^;]*?source_status_change_source='refresh_404'\s*WHERE \(source_status \?\? 'normal'\) != 'deleted' RETURN NONE;/g;
+  assert.equal((source.match(failureWrite) ?? []).length, 2, "the scheduled and the migrated refresh both guard the 404 write");
+  assert.match(source, /provider == Provider::Youtube && crate::subscriptions::is_confirmed_http_404_refresh_error\(Some\(error\)\)/);
   assert.match(source, /automatic refresh outcomes cannot change deleted/);
+  // One unavailable or private video named in a refresh error is retried after the back-off;
+  // it is not a hold and it does not change the subscription's status.
+  assert.match(
+    source,
+    /DownloaderOutcomeClass::ContentUnavailableOrPrivate =>\s*\(class\.as_str\(\), Some\(crate::subscriptions::youtube_refresh_backoff_ms\(failures\)\), None\),/,
+  );
+  // Any successful refresh brings an unavailable source back to normal.
+  const indexPublication = readFileSync(join(root, "..", "engine", "src", "surreal_trial_provider_index.surql"), "utf8");
+  assert.match(indexPublication, /source_status=IF source_status='unavailable' \{ 'normal' \} ELSE \{ source_status \},/);
+  assert.match(indexPublication, /source_status_change_source=IF source_status='unavailable' \{ 'refresh_success' \}/);
 });

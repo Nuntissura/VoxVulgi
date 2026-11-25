@@ -19,8 +19,23 @@ test("WP-0214 keeps the default Localization home setup-first and output-root li
   assert.match(app, /Change in Options/);
   assert.match(app, /Start localization[\s\S]{0,500}>\s*Stop\s*</);
   assert.match(app, /aria-label=\{`Progress \$\{currentProgressPct\}%`\}/);
-  assert.match(app, /aria-label="Successful localization jobs"/);
-  assert.match(app, /Latest usable outputs/);
+  // WP-0354: the home's "Successful localization jobs / Latest usable outputs" section was
+  // replaced in the WP-0340/0341 rework by the complete workspace list under the same
+  // `loc-setup-history` section: every localization file with its real subtitle and dub output
+  // state and the output-folder actions.
+  assert.match(app, /<section className="loc-setup-history" aria-label="Localization workspace outputs">/);
+  assert.match(app, /Localization files and outputs/);
+  const outputs = app.slice(
+    app.indexOf('aria-label="Localization workspace outputs"'),
+    app.indexOf('<details className="loc-setup-recent-drawer"'),
+  );
+  assert.match(outputs, /<LocalizationWorkspaceList<HomeLibraryItem>[\s\S]{0,200}label="All localization files and outputs"/);
+  assert.match(outputs, /const exportDir = localizationExportDirForItem\(localizationRootDir, item\);/);
+  assert.match(outputs, /subtitlePath \? "Subtitles available" : "No subtitle output"/);
+  assert.match(outputs, /dubPath \? "Dub available" : "No dub output"/);
+  assert.match(outputs, /openLocalizationPath\("Localization folder", workFolder, "reveal"\)/);
+  assert.match(outputs, /openLocalizationPath\("Subtitle file", subtitlePath, "reveal"\)/);
+  assert.match(outputs, /openLocalizationPath\("Dub preview", dubPath\)/);
 });
 
 test("WP-0214 persists one source-copy preference and the editor consumes it", () => {
@@ -40,7 +55,25 @@ test("WP-0214 preserves language-marked exports and the subtitle-only stop gate"
   assert.match(editor, /`\$\{sourceBaseStem\}\.sub-en\.srt`/);
   assert.match(editor, /`\$\{sourceBaseStem\}\.sub-en\.vtt`/);
   assert.match(editor, /`\$\{sourceBaseStem\}\.dub-en\.\$\{dubExt\}`/);
-  assert.match(jobs, /output_mode == "subtitles"[\s\S]{0,300}track\.kind == "translated"/);
-  assert.match(jobs, /English subtitles are ready; no dubbing stages were requested\./);
-  assert.match(jobs, /fn enqueue_localization_run_v1_stops_at_english_subtitles_when_requested/);
+  // WP-0354: the SQLite `enqueue_localization_run_v1` gate is now the stage decision of the
+  // SurrealDB run (surreal_desktop_localization_run.rs). Once the newest track is the English
+  // translation, a subtitles-only request is done before any speaker, voice or dub stage is chosen.
+  const stageStart = jobs.indexOf("fn desktop_next_localization_track(");
+  const stageEnd = jobs.indexOf("fn desktop_next_run_stage(", stageStart);
+  assert.ok(stageStart >= 0 && stageEnd > stageStart, "the Localization stage decision must exist");
+  const stage = jobs.slice(stageStart, stageEnd);
+  assert.match(jobs, /fn english_translation\(track: &SubtitleTrackRow\) -> bool \{\s*track\.kind == "translated" && normalize_lang_tag\(Some\(&track\.lang\)\)\.as_deref\(\) == Some\("eng"\)/);
+  assert.match(
+    stage,
+    /if !english_translation\(track\) \{ return Ok\(NextStage::Translate\(track\.id\.clone\(\)\)\); \}\s*if request\.output_mode\.as_deref\(\) == Some\("subtitles"\) \{ return Ok\(NextStage::Done\("subtitles"\)\); \}/,
+  );
+  const stopGate = stage.indexOf('return Ok(NextStage::Done("subtitles"));');
+  for (const dubbingStage of ["NextStage::Diarize(", "NextStage::VoiceReferences {", "NextStage::VoicePlan(", "NextStage::Dub("]) {
+    assert.ok(stage.indexOf(dubbingStage) > stopGate, `${dubbingStage} must only be reachable after the subtitles-only stop gate`);
+  }
+  // WP-0354: the note "English subtitles are ready; no dubbing stages were requested." is now
+  // "English subtitles are ready."; a finished decision queues no job and ends the run as succeeded.
+  assert.match(jobs, /NextStage::Done\(_\) => \{ notes\.push\("English subtitles are ready\."\.into\(\)\); Vec::new\(\) \}/);
+  assert.match(jobs, /Ok\(NextStage::Done\(_\)\) => self\.finish_desktop_localization_run\(&run, "succeeded", None\)\?/);
+  assert.match(jobs, /NextStage::Done\(_\) \| NextStage::VoicePlan\(_\) => Err\("Localization stage does not queue work"\.into\(\)\)/);
 });

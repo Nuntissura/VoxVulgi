@@ -13,9 +13,12 @@ const diagnostics = readFileSync(join(desktopRoot, "src", "pages", "DiagnosticsP
 const jobs = readEngineSource();
 const tools = readFileSync(join(repoRoot, "product", "engine", "src", "tools.rs"), "utf8");
 
+// WP-0354: the SQLite runner arm (`if let Some(prior) = prior_done_steps ... status: "queued"`) is
+// now `SurrealTrial::run_install_phase2`: a prior-done step is looked up as `carried`, and the
+// step status falls back to "queued" when it is not carried.
 function priorDoneCarryBlock() {
-  const start = jobs.indexOf("if let Some(prior) = prior_done_steps");
-  const end = jobs.indexOf('status: "queued".to_string()', start);
+  const start = jobs.indexOf("let carried = prior_done.get(&item.id).filter(");
+  const end = jobs.indexOf('("queued", None, None, None)', start);
   assert.ok(start >= 0 && end > start, "prior-done carry must precede queued fallback");
   return jobs.slice(start, end);
 }
@@ -42,10 +45,23 @@ test("WP-0229 skips satisfied packs and preserves an explicit all-pack force pat
   }
   assert.match(jobs, /#\[serde\(default\)\]\s*force: bool/);
   const carry = priorDoneCarryBlock();
-  assert.match(carry, /\.filter\(\|_\| \{\s*if p\.force \{ return false; \}/);
+  // WP-0354: `p.force` is `params.force` (InstallPhase2Params) in run_install_phase2; a forced
+  // install never carries a prior-done step.
+  assert.match(jobs, /let params: InstallPhase2Params = serde_json::from_value\(work\.params\.clone\(\)\)/);
+  assert.match(carry, /\.filter\(\|_\| \{\s*if !item\.supported \|\| params\.force \{ return false; \}/);
   assert.match(carry, /let satisfied = tools::phase2_pack_step_satisfied\(paths, &item\.id\);/);
   assert.match(carry, /\n\s*satisfied\s*\}\)/);
-  assert.match(jobs, /if p\.force[\s\S]{0,180}install_spleeter_pack\(paths\)[\s\S]{0,180}install_spleeter_pack_if_needed\(paths\)/);
+  // WP-0354: the per-step force switch moved into `install_step(paths, step_id, force, log_path)`,
+  // which the runner calls with `params.force`.
+  assert.match(jobs, /if force \{ tools::install_spleeter_pack\(paths\)\?; \} else \{ tools::install_spleeter_pack_if_needed\(paths\)\?; \}/);
+  for (const pack of ["diarization", "tts_preview", "tts_neural_local_v1", "tts_voice_preserving_local_v1", "voice_clone_cosyvoice_v1"]) {
+    assert.match(
+      jobs,
+      new RegExp(`if force \\{\\s*tools::install_${pack}_pack\\(paths\\)\\?;\\s*\\} else \\{\\s*tools::install_${pack}_pack_if_needed\\(paths\\)\\?;\\s*\\}`),
+      `${pack} must keep both the forced and the if-needed install path`,
+    );
+  }
+  assert.match(jobs, /\|\| install_step\(paths, &step_id, params\.force, &log_path\)/);
   assert.match(bridge, /force: Option<bool>[\s\S]{0,180}force\.unwrap_or\(false\)/);
   assert.match(diagnostics, /onClick=\{\(\) => enqueueInstallPhase2Packs\(false\)\}/);
   assert.match(diagnostics, /onClick=\{\(\) => enqueueInstallPhase2Packs\(true\)\}[\s\S]{0,100}Force reinstall all packs/);
@@ -58,10 +74,13 @@ test("WP-0229 skips satisfied packs and preserves an explicit all-pack force pat
 });
 
 test("WP-0228 preserves only still-valid completed steps when resuming", () => {
-  assert.match(jobs, /read_to_string\(&latest_path\)[\s\S]{0,500}filter\(\|s\| s\.status == "done"\)/);
+  // WP-0354: same three facts in run_install_phase2: only "done" steps of latest.json are
+  // candidates, a candidate is carried as "done" only when the current pack state still satisfies
+  // it, and the install loop skips a carried step.
+  assert.match(jobs, /read_to_string\(&latest_path\)[\s\S]{0,500}filter\(\|step\| step\.status == "done"\)/);
   assert.match(
     priorDoneCarryBlock(),
-    /\.filter\(\|_\| \{[\s\S]*?let satisfied = tools::phase2_pack_step_satisfied\(paths, &item\.id\);[\s\S]*?\n\s*satisfied\s*\}\)[\s\S]*?status: "done"\.to_string\(\)/,
+    /\.filter\(\|_\| \{[\s\S]*?let satisfied = tools::phase2_pack_step_satisfied\(paths, &item\.id\);[\s\S]*?\n\s*satisfied\s*\}\);[\s\S]*?else if let Some\(prior\) = carried \{\s*\("done", prior\.started_at_ms, prior\.finished_at_ms, prior\.delta_bytes\)/,
   );
-  assert.match(jobs, /if state\.steps\[step_index\]\.status == "done"[\s\S]{0,80}continue/);
+  assert.match(jobs, /if matches!\(state\.steps\[index\]\.status\.as_str\(\), "skipped" \| "done"\) \{\s*continue;/);
 });
