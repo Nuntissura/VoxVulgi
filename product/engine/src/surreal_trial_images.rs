@@ -461,7 +461,8 @@ impl<'a> Acquisition<'a> {
             SELECT * FROM array::distinct(array::concat($keys,$aliases)).map(|$key| type::record('media_source_identity',$key));
             SELECT vv_id, file_status FROM library_item WHERE source_uri IN $urls;
         ", json!({"urls":urls,"keys":keys})).map_err(failed)?;
-        let identities = rowset(&rows, 1)?.to_vec();
+        let mut identities = rowset(&rows, 1)?.to_vec();
+        self.release_ended_owners(&mut identities)?;
         let ids = identities.iter().filter_map(|row| row["library_item_id"].as_str()).collect::<Vec<_>>();
         let mut items = rowset(&rows, 2)?.to_vec();
         if !ids.is_empty() {
@@ -470,6 +471,27 @@ impl<'a> Acquisition<'a> {
             items.extend(rowset(&linked, 0)?.iter().cloned());
         }
         Ok((identities, items))
+    }
+
+    /// A job that ended without releasing an image owns it no longer, so the next check of the
+    /// source takes it.
+    fn release_ended_owners(&self, identities: &mut [Value]) -> Result<()> {
+        let owners: Vec<Value> = identities.iter().filter_map(|row| row["active_job_id"].as_str())
+            .filter(|owner| *owner != self.job_id).map(|owner| {
+                let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(owner);
+                json!({"bound":bound,"uuid":uuid})
+            }).collect();
+        if owners.is_empty() { return Ok(()); }
+        let active = self.store.query("SELECT VALUE <string>vv_id FROM $owners.map(|$owner| type::record('job',
+            IF $owner.uuid { $owner.bound } ELSE { string::slice($owner.bound, 1) })) WHERE status IN ['queued', 'running'];",
+            json!({"owners":owners})).map_err(failed)?;
+        let active: HashSet<&str> = rowset(&active, 0)?.iter().filter_map(Value::as_str).collect();
+        for row in identities {
+            if row["active_job_id"].as_str().is_some_and(|owner| owner != self.job_id && !active.contains(owner)) {
+                row["active_job_id"] = Value::Null;
+            }
+        }
+        Ok(())
     }
 
     /// Whether the operator removed this image, under any address it is known by.
@@ -605,7 +627,9 @@ impl ImageAcquisition for Acquisition<'_> {
         vars["subscription_id"] = json!(self.subscription_id);
         let body = format!("
             LET $identity = type::record('media_source_identity',$source_id);
-            IF ($identity.active_job_id ?? $job_id) != $job_id OR ($identity.library_item_id ?? '') != ''
+            LET $owner = $identity.active_job_id ?? NULL;
+            IF ($owner != NULL AND $owner != $job_id AND (type::record('job',$owner).status ?? '') IN ['queued','running'])
+                OR ($identity.library_item_id ?? '') != ''
                 OR $identity.repair_state = 'operator_deleted' {{ THROW 'image candidate already has a canonical owner'; }};
             UPSERT $identity SET service=$service,media_id=$media_id,canonical_url=$source_url,
                 active_job_id=$job_id,trial_image_claim_token=$claim_token,repair_state='downloading',

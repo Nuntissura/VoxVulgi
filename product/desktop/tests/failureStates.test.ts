@@ -27,6 +27,28 @@ test("maintenance backpressure stays recoverable and describes the database safe
   }
 });
 
+test("the answer of a site is told in plain words, not as an unrecognized error", () => {
+  for (const [message, label, acts] of [
+    ["model/tool install failed: http 503 for http://127.0.0.1:53551/...", "The site has a problem", "app"],
+    ["http 500 for https://media.example/...", "The site has a problem", "app"],
+    ["http 401 for https://media.example/...", "The site asks for a sign-in", "you"],
+    ["http 403 for https://media.example/...", "The site refused access", "you"],
+    ["http 404 for https://media.example/...", "Not found", "you"],
+    ["http 410 for https://media.example/...", "Not found", "you"],
+    ["http 416 for https://media.example/...", "The site refused the rest of the file", "app"],
+    ["http 429 for https://media.example/...", "The site limits requests", "app"],
+    ["http 451 for https://media.example/...", "Blocked for legal reasons", "you"],
+    ["HTTP Error 502: Bad Gateway", "The site has a problem", "app"],
+    ["request failed: http status: 504", "The site has a problem", "app"],
+  ] as const) {
+    const failure = classifyFailure(message);
+    assert.deepEqual([failure.kind, failure.label, failure.whoActs], ["http_status", label, acts], message);
+    assert.match(failure.whatHappened, /\(HTTP \d{3}\)$/);
+  }
+  assert.equal(classifyFailure("HTTP Error 429: Too Many Requests").kind, "youtube_blocked");
+  assert.equal(classifyFailure("video 503 of the http list").kind, "unknown");
+});
+
 const FIXTURES: Array<{ message: string; kind: FailureKind }> = [
   // 58 subs mislabeled "Network problem" before WP-0322 — must be app_busy.
   { message: "database runtime error: writer_admission_timeout", kind: "app_busy" },

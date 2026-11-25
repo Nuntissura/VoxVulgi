@@ -11,6 +11,8 @@ use crate::jobs::{
 use crate::paths::AppPaths;
 use crate::surreal_copy_destination::CopiedDestination;
 use crate::surreal_parity_runtime_settings::{installed_job_cookie_file, JobCookieFile};
+use crate::surreal_desktop_migrated_retry::{image_source_id, is_migrated_download, migrated_download, refusal};
+use crate::surreal_desktop_restore_retry::RestoreState;
 use crate::surreal_trial_jobs::DesktopRetry;
 use crate::{surreal_trial::SurrealTrial, youtube_protection};
 
@@ -297,8 +299,16 @@ impl SurrealTrial {
         Ok(())
     }
 
+    /// A download that can never be reopened as it is stored says why: in the answer, and on the job.
     pub fn desktop_retry_job(&self, paths: &AppPaths, id: &str) -> Result<JobRow, String> {
-        self.retry_job(paths, id, None)
+        self.retry_job(paths, id, None).inspect_err(|_| {
+            let stored = self.inspect_job(id.trim()).and_then(|inspected| self.migrated_refusal(paths, &inspected["job"]));
+            if let Ok(Some(code)) = stored {
+                if let Err(error) = self.end_auto_retry(id.trim(), code) {
+                    eprintln!("The reason of {id} could not be stored: {error}");
+                }
+            }
+        })
     }
 
     /// The same reopen without the operator: never a missing-file repair, and behind the videos
@@ -320,6 +330,27 @@ impl SurrealTrial {
         if automatic.is_some() && expected["status"] != "failed" {
             return Err("Only a failed download is tried again automatically".into());
         }
+        if matches!(expected["status"].as_str(), Some("failed" | "canceled")) && expected["type"] == "download_image_batch"
+            && image_source_id(expected).is_some()
+        {
+            return Err("This check is not repeated by itself: what it did not save is tried again with the next check of its source.".into());
+        }
+        // A failed restore is asked for again, and is an ordinary download once the operator has
+        // allowed the video again.
+        let mut lifted = None;
+        if terminal_download {
+            if let Some(job) = self.retry_restore(paths, expected, automatic)? {
+                return Ok(job);
+            }
+            let saved: Value = expected["params_json"].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+            if self.restore_state(id, &saved)? == Some(RestoreState::Lifted) {
+                let mut saved = saved;
+                saved.as_object_mut().map(|saved| saved.remove("playlist_restore_event_id"));
+                lifted = Some(saved.to_string());
+            }
+        }
+        let migrated_images = expected["type"] == "download_image_batch" && !expected["vv_sqlite_rowid"].is_null()
+            && matches!(expected["status"].as_str(), Some("failed" | "canceled"));
         // Installed profiles only: as SQLite `retry_job` claims the source with `allow_missing`,
         // a download whose library file is missing is retried as a repair of that record. The
         // file is probed here, before any queue lock.
@@ -331,7 +362,8 @@ impl SurrealTrial {
         let mut preserve_copied_destination = false;
         // Installed profiles only: the retried parameters and the ticket that binds them.
         let mut installed_retry: Option<(String, Option<String>, Option<Value>)> = None;
-        let enroll_worker = if terminal_download {
+        let mut migrated_track = None;
+        let enroll_worker = if terminal_download || migrated_images {
             match self.desktop_worker_ticket(id)? {
                 Some((attempt, digest)) if expected["attempt_no"] == attempt => {
                     if let Some(digest) = digest {
@@ -352,11 +384,15 @@ impl SurrealTrial {
                             "Retry is held because this job has no native worker ticket".into()
                         );
                     }
-                    if surreal_installed_profile(paths) {
+                    if surreal_installed_profile(paths) && is_migrated_download(expected) {
+                        let download = migrated_download(paths, expected).map_err(refusal)?;
+                        installed_retry = Some((self.migrated_download_params(paths, &download)?, None, None));
+                        migrated_track = Some(download.track);
+                    } else if surreal_installed_profile(paths) {
                         // Same rule as the SQLite desktop: a failed or canceled download is
                         // reopened with its saved folder and sign-in settings, single or
                         // recurring. The ticket binds the attempt and parameters being published.
-                        let params = expected["params_json"].as_str().ok_or("Download job parameters are absent")?;
+                        let params = lifted.as_deref().or(expected["params_json"].as_str()).ok_or("Download job parameters are absent")?;
                         let updated = authorize_desktop_download_retry(paths, params)
                             .map_err(|error| error.to_string())?;
                         let attempt = expected["attempt_no"].as_u64().and_then(|attempt| attempt.checked_add(1))
@@ -397,8 +433,7 @@ impl SurrealTrial {
         let params = if let Some((updated, _, _)) = installed_retry {
             Some(updated)
         } else if terminal_download {
-            let params = expected["params_json"]
-                .as_str()
+            let params = lifted.as_deref().or(expected["params_json"].as_str())
                 .ok_or("Download job parameters are absent")?;
             let updated = authorize_desktop_download_retry(paths, params)
                 .map_err(|error| error.to_string())?;
@@ -414,6 +449,7 @@ impl SurrealTrial {
             ticket_destination,
             ticket_recurring,
             automatic,
+            track: migrated_track.as_deref(),
         };
         let mut updated = match &repair {
             Some((item_id, media_path)) => self.desktop_retry_missing_file_repair(id, retry, item_id, media_path)?,

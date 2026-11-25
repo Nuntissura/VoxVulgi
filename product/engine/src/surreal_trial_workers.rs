@@ -1228,9 +1228,12 @@ fn execute_attempt(
         "download_direct_url" => {
             let url = work.params["url"].as_str().filter(|url| direct_video_source_allowed(origin, url))
                 .ok_or_else(|| EngineError::InstallFailed("Direct video source is outside the authorized request scope".into()))?;
-            crate::jobs::transfer_trial_direct_video(paths, url, &work.id, output, canceled, |candidate| {
-                direct_video_source_allowed(origin, candidate)
-            })
+            let fetch = |folder: &Path| crate::jobs::transfer_trial_direct_video(
+                paths, url, &work.id, folder, canceled, |candidate| direct_video_source_allowed(origin, candidate),
+            );
+            // A migrated download keeps the folder it was asked to save to, beside what is there.
+            let saved = !isolated && crate::surreal_parity_installed_sources::saved_folder(store, paths, work)?.is_some();
+            if saved { crate::surreal_parity_installed_sources::publish_staged(output, fetch) } else { fetch(output) }
                 .map(Completed::Video)
         }
         "download_image_batch" => {
@@ -1315,7 +1318,12 @@ fn execute_provider(
         }?;
         return Ok(Completed::ProviderIndex(provider, entries, None));
     }
-    let url = provider.single_url(url).map_err(EngineError::InstallFailed)?;
+    let url = if work.kind == "download_direct_url" && provider != Provider::Youtube {
+        crate::surreal_desktop_migrated_retry::provider_media_url(provider, &work.params)
+            .map_err(|_| EngineError::InstallFailed("Provide an exact public video or Instagram post".into()))?
+    } else {
+        provider.single_url(url).map_err(EngineError::InstallFailed)?
+    };
     if work.kind == INSTAGRAM_DISCOVERY && provider == Provider::Instagram {
         let sources = match installed::instagram_sources(store, paths, work, &url, !isolated, canceled)? {
             Some(sources) => sources,

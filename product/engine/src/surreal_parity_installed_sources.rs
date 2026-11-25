@@ -5,8 +5,8 @@
 
 pub use installed_provider_sources::InstalledProviderRequest;
 pub(crate) use installed_provider_sources::{
-    freeze_subscription_refresh, instagram_download, instagram_refresh, instagram_sources, run_images,
-    saved_folder, settle_request_cookie, sweep_request_cookies, tiktok_download, tiktok_refresh,
+    freeze_subscription_refresh, instagram_download, instagram_refresh, instagram_sources, publish_staged, run_images,
+    saved_download_folder, saved_folder, settle_request_cookie, sweep_request_cookies, tiktok_download, tiktok_refresh,
 };
 
 /// The installed desktop (`Startup::Installed`) honours the saved folder, browser and one-request
@@ -293,6 +293,9 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
     impl SurrealTrial {
         fn installed_job_request(&self, paths: &AppPaths, work: &TrialWork) -> Result<JobRequest> {
             let image = work.kind == "download_image_batch" && work.track == "image_archive";
+            if work.kind == "download_direct_url" && work.track == "other_video" {
+                return Ok(JobRequest { folder: saved_download_folder(paths, &work.params)?, ..JobRequest::default() });
+            }
             let single = match work.kind.as_str() {
                 "download_direct_url" => matches!(work.track.as_str(), "instagram_single" | "tiktok_single"),
                 kind => kind == INSTAGRAM_DISCOVERY,
@@ -309,7 +312,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             let cookie_owner = own_cookie(paths, &work.id);
             let own_settings = SETTING_KEYS.iter().any(|key| !work.params[*key].is_null());
             if own_settings || work.track != "instagram_single" || work.kind != "download_direct_url" {
-                let (folder, browser) = request_settings(paths, &work.params)?;
+                let (folder, browser) = download_settings(paths, &work.params)?;
                 return Ok(JobRequest { folder, browser, cookie_owner, discovery: None });
             }
             // A download an Instagram post's discovery queued takes that request's folder and
@@ -336,7 +339,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         /// download migrated from SQLite keeps the folder and browser its parameters carry.
         fn subscription_request(&self, paths: &AppPaths, work: &TrialWork, service: &str) -> Result<JobRequest> {
             let cookie_owner = own_cookie(paths, &work.id);
-            let (own_folder, own_browser) = request_settings(paths, &work.params)?;
+            let (own_folder, own_browser) = download_settings(paths, &work.params)?;
             let download = work.kind == "download_direct_url";
             if own_folder.is_some() || (!download && own_browser.is_some()) {
                 return Ok(JobRequest { folder: own_folder, browser: own_browser, cookie_owner, discovery: None });
@@ -536,6 +539,24 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str(),
         )?;
         Ok((folder, browser))
+    }
+
+    /// The same for a download of the SQLite application, which may name a subfolder of the
+    /// download folder instead.
+    fn download_settings(paths: &AppPaths, params: &Value) -> Result<(Option<PathBuf>, Option<String>)> {
+        let (folder, browser) = request_settings(paths, params)?;
+        let subdir = params["output_subdir"].as_str().map(str::trim).filter(|subdir| !subdir.is_empty());
+        let (None, Some(subdir)) = (&folder, subdir) else { return Ok((folder, browser)) };
+        let relative = Path::new(subdir);
+        if subdir.contains('\0') || !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+            return Err(failed("The saved subfolder must stay within the download folder"));
+        }
+        Ok((Some(paths.effective_download_dir()?.join(relative)), browser))
+    }
+
+    /// The folder a download's own parameters name, if any.
+    pub(crate) fn saved_download_folder(paths: &AppPaths, params: &Value) -> Result<Option<PathBuf>> {
+        Ok(download_settings(paths, params)?.0)
     }
 
     /// Installed desktop start: settles the request cookies of Instagram discovery jobs that ended
@@ -1074,7 +1095,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
     /// Downloads into a staging folder of this attempt inside `destination`, then publishes the
     /// file without replacing anything: an existing file of the same name is kept, and is the
     /// result only when it holds the same bytes. The staging folder is removed afterwards.
-    fn publish_staged(destination: &Path, fetch: impl FnOnce(&Path) -> Result<PathBuf>) -> Result<PathBuf> {
+    pub(crate) fn publish_staged(destination: &Path, fetch: impl FnOnce(&Path) -> Result<PathBuf>) -> Result<PathBuf> {
         let marker = Uuid::new_v4().simple().to_string();
         let mut attempt = jobs::AttemptDirectoryGuard::acquire(destination, &marker)?;
         let staged = fetch(attempt.path())?.canonicalize()?;

@@ -86,6 +86,8 @@ pub mod provider_start_gate;
 mod provider_retry_rules;
 mod surreal_desktop_retry_schedule;
 mod surreal_desktop_auto_retry;
+mod surreal_desktop_migrated_retry;
+mod surreal_desktop_restore_retry;
 pub mod surreal_desktop_subscription_stop;
 mod surreal_trial_library;
 mod surreal_trial_images;

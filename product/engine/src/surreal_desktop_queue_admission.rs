@@ -111,6 +111,8 @@ FOR $index IN 0..array::len($jobs) {
                 copied_recurring = $entry.copied_recurring,
                 dispatch_queue = IF $entry.copied_recurring = NULL { 'standard' } ELSE { 'copied_recurring' }
             RETURN NONE;
+        UPDATE type::record('job', $entry.job_id) SET wait_reason = NONE
+            WHERE string::starts_with(wait_reason ?? '', 'migrated_') RETURN NONE;
     };
 };
 RETURN $results;
@@ -153,11 +155,20 @@ impl SurrealTrial {
         self.prepare_trial_worker_queue()
             .map_err(|error| format!("Preparing copied worker tickets: {error}"))?;
         let mut receipt = DesktopLegacyQueueAdmission::default();
+        let installed = surreal_installed_profile(paths);
+        if installed {
+            let (enrolled, held) = self.admit_migrated_downloads(paths)
+                .map_err(|error| format!("Admitting migrated downloads: {error}"))?;
+            receipt.scanned += enrolled;
+            receipt.enrolled += enrolled;
+            receipt.held("migrated_download", held);
+        }
         let unsupported = self.query(
             &format!(
                 "SELECT type, track, count() AS total FROM job
                  WHERE status IN ['queued', 'running'] AND vv_sqlite_rowid != NONE
-                    AND NOT ({YOUTUBE_PENDING}) GROUP BY type, track;"
+                    AND NOT ({YOUTUBE_PENDING}) AND type::record('trial_worker_ticket', vv_id).job_id = NONE
+                    AND !string::starts_with(wait_reason ?? '', 'migrated_') GROUP BY type, track;"
             ),
             json!({}),
         ).map_err(|error| format!("Counting other copied jobs: {error}"))?;
@@ -202,7 +213,6 @@ impl SurrealTrial {
         let has_session = surreal_youtube_saved_session(paths).ok().flatten().is_some();
         // Installed profiles only: without an imported cookie a download reads browser cookies,
         // so it has a session whenever a browser is saved in Options or named by the job.
-        let installed = surreal_installed_profile(paths);
         let saved_auth = surreal_youtube_saved_auth(paths).ok();
         // It also has one when the job brings its own sign-in (its cookie file or a cookie in its
         // parameters), which an installed profile uses when nothing is saved in Options.
@@ -227,6 +237,7 @@ impl SurrealTrial {
             receipt.scanned += id_page.len();
             receipt.held("attempt_changed", id_page.len().saturating_sub(page.len()));
             let mut eligible = Vec::with_capacity(page.len());
+            let mut holds: Vec<(String, &'static str)> = Vec::new();
             let mut library_urls = Vec::with_capacity(page.len());
             for job in page {
                 match legacy_youtube_source_with_destination(paths, job, true) {
@@ -241,7 +252,10 @@ impl SurrealTrial {
                         }));
                         library_urls.push(source.canonical_url);
                     }
-                    Err(reason) => receipt.held(reason, 1),
+                    Err(reason) => {
+                        receipt.held(reason, 1);
+                        holds.extend(job["vv_id"].as_str().map(|id| (id.to_owned(), reason)));
+                    }
                 }
             }
             if !eligible.is_empty() {
@@ -261,7 +275,15 @@ impl SurrealTrial {
                     .find_map(Value::as_array)
                     .filter(|rows| rows.len() == eligible.len())
                     .ok_or("Legacy job admission did not return every decision")?;
-                for decision in decisions {
+                for (job, decision) in eligible.iter().zip(decisions) {
+                    let hold = match decision["outcome"].as_str() {
+                        Some("known_library_media") => Some("library_record"),
+                        Some("playlist_excluded") => Some("removed"),
+                        Some("missing_exact_identity") => Some("missing_exact_identity"),
+                        Some("refresh_parent_invalid") => Some("refresh_parent_invalid"),
+                        _ => None,
+                    };
+                    holds.extend(hold.zip(job["job_id"].as_str()).map(|(code, id)| (id.to_owned(), code)));
                     match decision["outcome"]
                         .as_str()
                         .ok_or("Invalid legacy job admission decision")?
@@ -275,6 +297,10 @@ impl SurrealTrial {
                     }
                 }
             }
+            self.state_migrated_holds(&holds)?;
+        }
+        if installed {
+            self.state_other_migrated_holds()?;
         }
         Ok(receipt)
     }
@@ -436,6 +462,16 @@ pub(super) fn installed_retry_ticket(
     }
     legacy_youtube_source_with_destination(paths, job, true)
         .map(|(_, destination, recurring)| (destination, recurring))
+}
+
+/// Why a migrated YouTube download without a ticket cannot be retried as it is stored.
+pub(crate) fn migrated_youtube_refusal(paths: &AppPaths, job: &Value) -> Option<&'static str> {
+    let Some(attempt) = job["attempt_no"].as_u64().and_then(|attempt| attempt.checked_add(1)) else {
+        return Some("invalid_attempt");
+    };
+    let mut next = job.clone();
+    next["attempt_no"] = json!(attempt);
+    installed_retry_ticket(paths, &next).err()
 }
 
 fn canonical_uuid(id: &str) -> bool {

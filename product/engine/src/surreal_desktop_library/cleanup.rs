@@ -431,7 +431,7 @@ impl SurrealTrial {
             .ok_or_else(|| "The removed video no longer has a valid canonical source.".into())
     }
 
-    fn enqueue_playlist_restore(
+    pub(crate) fn enqueue_playlist_restore(
         &self, service: &str, subscription_id: &str, batch: &str, selection: &PlaylistRestoreSelection, installed: bool,
     ) -> Result<(), String> {
         let _writer = self.lock_trial_work()?;

@@ -127,7 +127,8 @@ FOR $claim IN $claims {
     LET $url = string::slice($claim.canonical_url, 1);
     LET $identity = type::record('media_source_identity', string::concat($claim.service, '__', $media_id));
     IF $identity.active_job_id != NONE AND $identity.active_job_id != NULL
-        AND $identity.active_job_id != $claim.job_id {
+        AND $identity.active_job_id != $claim.job_id
+        AND (type::record('job', $identity.active_job_id).status ?? '') IN ['queued', 'running'] {
         THROW 'another job owns the source identity';
     };
     LET $repair_id = $claim.repair_item_id ?? NULL;
@@ -675,6 +676,8 @@ pub(crate) struct DesktopRetry<'a> {
     pub(crate) ticket_recurring: Option<Value>,
     /// An automatic retry: the number of automatic retries including this one.
     pub(crate) automatic: Option<i64>,
+    /// The track a migrated download runs on in this build, when its ticket is created.
+    pub(crate) track: Option<&'a str>,
 }
 
 impl WorkerAdmission<'_> {
@@ -1183,12 +1186,14 @@ impl SurrealTrial {
                 return Err("Retry attempt or context changed before admission".into());
             }
         }
-        let track = string_field(job, "track").ok_or("Download track is absent")?;
+        let track = desktop.as_ref().and_then(|desktop| desktop.track)
+            .or(string_field(job, "track")).ok_or("Download track is absent")?;
         let discovery = job["type"] == crate::surreal_trial_providers::INSTAGRAM_DISCOVERY
             && track == "instagram_single";
         // A single Image Archiver request has no media identity of its own, like a discovery.
         let single_images = job["type"] == "download_image_batch" && track == "image_archive"
-            && string_field(job, "lane") != Some("recurring");
+            && string_field(job, "lane") != Some("recurring")
+            && crate::surreal_desktop_migrated_retry::image_source_id(job).is_none();
         let provider_download = job["type"] == "download_direct_url"
             && matches!(
                 track,
@@ -1205,11 +1210,8 @@ impl SurrealTrial {
             .as_ref()
             .is_some_and(|desktop| desktop.enroll_worker);
         let automatic = desktop.as_ref().and_then(|desktop| desktop.automatic);
-        let requires_worker_ticket = discovery
-            || single_images
-            || provider_download
-            || refresh.is_some()
-            || (desktop.is_some() && !native_enrollment);
+        let requires_worker_ticket = refresh.is_some()
+            || !native_enrollment && (discovery || single_images || provider_download || desktop.is_some());
         let recurring_youtube_download = desktop.as_ref()
             .is_some_and(|desktop| recurring_youtube_retry(job, desktop.allow_recurring));
         if !discovery && !single_images && !provider_download && refresh.is_none() && !foreground_download(job)
@@ -1289,9 +1291,8 @@ impl SurrealTrial {
             return Err("Playlist exclusion is active. Use Restore and redownload.".into());
         }
         if let Some(identity) = rows(&result, 1)?.first() {
-            if string_field(identity, "library_item_id").is_some()
-                || string_field(identity, "active_job_id").is_some_and(|owner| owner != job_id)
-            {
+            let owner = string_field(identity, "active_job_id").filter(|owner| *owner != job_id);
+            if string_field(identity, "library_item_id").is_some() || self.job_is_active(owner)? {
                 return Err(
                     "Download source already has a library record or another active owner".into(),
                 );
@@ -1301,6 +1302,19 @@ impl SurrealTrial {
         claim["guard_retry"] = json!(true);
         self.save_queue(Vec::new(), vec![patch], vec![claim], Vec::new(), now)?;
         self.inspect_job(job_id)
+    }
+
+    /// Whether a job that is recorded as the owner of a source still waits or runs. A job that
+    /// ended without releasing it owns nothing.
+    fn job_is_active(&self, id: Option<&str>) -> Result<bool, String> {
+        let Some(id) = id else { return Ok(false) };
+        let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+        let rows = self.query(
+            "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+             RETURN (type::record('job', $key).status ?? '') IN ['queued', 'running'];",
+            json!({"bound":bound,"uuid":uuid}),
+        )?;
+        Ok(rows.last() == Some(&Value::Bool(true)))
     }
 
     pub fn claim_for_trial(&self, job_id: &str) -> Result<Value, String> {

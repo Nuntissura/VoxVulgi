@@ -77,8 +77,8 @@ test("job cancel is served by the bridge, documented with its request shape, and
   const activity = readFileSync(new URL("../src/components/DownloadActivity.tsx", import.meta.url), "utf8");
   assert.match(
     activity,
-    /data-agent-action-id=\{`activity\.stop\.\$\{job\.id\}`\} data-agent-effect-class="reversible_state_change" onClick=\{\(\) => void action\("jobs_cancel", \{ jobId: job\.id \}\)\}>Stop</,
-    "the Stop button of a running or queued download is the declared product action",
+    /data-agent-action-id=\{`activity\.stop\.\$\{job\.id\}`\} data-agent-effect-class="reversible_state_change" onClick=\{\(\) => void action\("jobs_cancel", \{ jobId: job\.id \}\)\}>\{cancelJobLabel\(job\.job_type\)\}</,
+    "the Cancel button of a running or queued download is the declared product action",
   );
   for (const id of ["jobs.cancel.job-1", "activity.stop.job-1"]) {
     assert.deepEqual(

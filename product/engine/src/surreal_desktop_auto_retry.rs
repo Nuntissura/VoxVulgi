@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::paths::AppPaths;
 use crate::provider_retry_rules::{classify_failure, spread_ms, ProviderFailure, RetryKind, DAY_MS, HOUR_MS, MINUTE_MS};
+use crate::surreal_desktop_restore_retry::RestoreState;
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_providers::{Provider, INSTAGRAM_DISCOVERY};
 use crate::surreal_trial_work_store::{now_ms, result_rows, TrialWork};
@@ -132,6 +133,8 @@ impl RetryProvider {
     /// The provider of a download; `None` for work that has its own schedule or is no download.
     pub(crate) fn of(kind: &str, track: &str, lane: &str) -> Option<Self> {
         match kind {
+            // The track of an Instagram download stored by an older SQLite application.
+            "download_direct_url" if track == "instagram" => Some(Self::Site(Provider::Instagram)),
             "download_direct_url" | INSTAGRAM_DISCOVERY => Self::ALL.into_iter()
                 .find(|provider| *provider != Self::Images && provider.tracks().iter().any(|known| known == track)),
             "download_image_batch" if lane != "recurring" => Some(Self::Images),
@@ -236,8 +239,8 @@ impl SurrealTrial {
             }
             match self.auto_retry_block(provider, job)?.as_deref() {
                 None => {}
-                Some(reason @ ("removed" | "library_record" | "restore")) => {
-                    self.set_auto_retry(id, None, Some(reason))?;
+                Some(reason @ ("removed" | "library_record" | "missing_url")) => {
+                    self.end_auto_retry(id, reason)?;
                     continue;
                 }
                 // The subscription is stopped, paused or deleted: looked at again later.
@@ -260,6 +263,11 @@ impl SurrealTrial {
                     return Ok(Some(id.to_owned()));
                 }
                 Err(error) => {
+                    let stored = self.inspect_job(id).and_then(|inspected| self.migrated_refusal(paths, &inspected["job"]))?;
+                    if let Some(reason) = stored {
+                        self.end_auto_retry(id, reason)?;
+                        continue;
+                    }
                     // The checks of Jobs > Retry refused it: the next look is a day away.
                     eprintln!("Automatic retry of {id} was refused: {error}");
                     self.set_auto_retry(id, Some(now.saturating_add(DAY_MS)), None)?;
@@ -314,11 +322,22 @@ impl SurrealTrial {
 
     fn auto_retry_block(&self, provider: RetryProvider, job: &Value) -> Result<Option<String>, String> {
         let params: Value = job["params_json"].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
-        if params["playlist_restore_event_id"].is_number() || params["operator_deleted_replacement_item_id"].is_string() {
-            return Ok(Some("restore".into()));
-        }
         if job["type"] != "download_direct_url" {
             return Ok(None);
+        }
+        match self.restore_state(job["id"].as_str().unwrap_or_default(), &params)? {
+            Some(RestoreState::Ended(reason)) => return Ok(Some(reason.into())),
+            // A restore undoes the removal or deletion; only its subscription can hold it.
+            Some(RestoreState::Pending) => {
+                let (Some(site), Some(id)) = (provider.site(), params["subscription_id"].as_str()) else { return Ok(None) };
+                let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+                let state = self.query(
+                    "RETURN fn::vv_subscription_state($table, IF $uuid { $bound } ELSE { string::slice($bound, 1) });",
+                    json!({"table":site.table(),"bound":bound,"uuid":uuid}),
+                )?;
+                return Ok(state.first().and_then(Value::as_str).filter(|state| !matches!(*state, "runs" | "unknown")).map(str::to_owned));
+            }
+            Some(RestoreState::Lifted) | None => {}
         }
         let Some(source) = params["canonical_source_url"].as_str().or_else(|| params["url"].as_str())
             .and_then(crate::library::canonical_media_source) else { return Ok(None) };
@@ -344,6 +363,11 @@ impl SurrealTrial {
         ).map(|_| ())
     }
 
+    /// Ends the automatic retries of a failed job with the reason the window shows.
+    pub(crate) fn end_auto_retry(&self, id: &str, reason: &str) -> Result<(), String> {
+        self.set_auto_retry(id, None, Some(reason))
+    }
+
     /// Local failures are due again after the checks of a start; the per-minute limit still holds.
     pub(crate) fn auto_retry_local_after_start(&self, now: i64) -> Result<usize, String> {
         let mut moved = 0;
@@ -361,7 +385,7 @@ impl SurrealTrial {
     /// The failed downloads of earlier builds that have no next try yet.
     fn auto_retry_backlog(&self) -> Result<Vec<String>, String> {
         let mut ids = Vec::new();
-        for kind in ["download_direct_url", INSTAGRAM_DISCOVERY] {
+        for kind in ["download_direct_url", INSTAGRAM_DISCOVERY, "download_image_batch"] {
             let rows = self.query(
                 "SELECT VALUE <string>vv_id FROM job WITH INDEX idx_vv_job_type_status_created
                     WHERE type = $kind AND status = 'failed' AND auto_retry_class = NONE;",
@@ -372,26 +396,35 @@ impl SurrealTrial {
         Ok(ids)
     }
 
-    pub(crate) fn auto_retry_admit_backlog(&self, ids: &[String], now: i64) -> Result<(), String> {
+    pub(crate) fn auto_retry_admit_backlog(&self, paths: &AppPaths, ids: &[String], now: i64) -> Result<(), String> {
         let bound = |id: &str| {
             let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
             json!({"bound":bound,"uuid":uuid})
         };
         let rows = self.query(
-            "SELECT <string>vv_id AS id, type, track, lane, error FROM $ids.map(|$id| type::record('job',
+            "SELECT <string>vv_id AS id, vv_id, vv_sqlite_rowid, type, track, lane, error, status, attempt_no, created_at_ms,
+                batch_id, target_key, params_json FROM $ids.map(|$id| type::record('job',
                 IF $id.uuid { $id.bound } ELSE { string::slice($id.bound, 1) })) WHERE status = 'failed';",
             json!({"ids":ids.iter().map(|id| bound(id)).collect::<Vec<_>>()}),
         )?;
-        let entries: Vec<Value> = result_rows(&rows, 0)?.iter().filter_map(|row| {
-            let id = row["id"].as_str()?;
-            let provider = RetryProvider::of(row["type"].as_str()?, row["track"].as_str()?, row["lane"].as_str().unwrap_or("single"))?;
-            let failure = classify_failure(provider.site(), row["error"].as_str().unwrap_or_default());
+        let mut entries = Vec::new();
+        for row in result_rows(&rows, 0)? {
+            let (Some(id), Some(kind), Some(track)) = (row["id"].as_str(), row["type"].as_str(), row["track"].as_str()) else { continue };
             let mut entry = bound(id);
+            if let Some(reason) = self.migrated_refusal(paths, row)? {
+                entry["kind"] = json!(format!("ended:{reason}"));
+                entry["provider"] = Value::Null;
+                entry["next"] = Value::Null;
+                entries.push(entry);
+                continue;
+            }
+            let Some(provider) = RetryProvider::of(kind, track, row["lane"].as_str().unwrap_or("single")) else { continue };
+            let failure = classify_failure(provider.site(), row["error"].as_str().unwrap_or_default());
             entry["provider"] = json!(provider.name());
             entry["kind"] = json!(failure.kind.name());
             entry["next"] = json!(now.saturating_add(HOUR_MS).saturating_add(spread_ms(id, BACKLOG_SPREAD_MS - HOUR_MS)));
-            Some(entry)
-        }).collect();
+            entries.push(entry);
+        }
         let _guard = self.lock_trial_work()?;
         self.query(
             "BEGIN TRANSACTION;
@@ -431,7 +464,7 @@ impl AutoRetry {
         // local failures keep their place in the week.
         if !self.backlog_done && self.local_done && now >= self.next_step {
             self.next_step = now + BACKLOG_STEP;
-            if let Err(error) = self.backlog_step(store) {
+            if let Err(error) = self.backlog_step(store, paths) {
                 self.next_step = now + Duration::from_secs(60);
                 return Err(error);
             }
@@ -447,7 +480,7 @@ impl AutoRetry {
         store.auto_retry_pass(paths, now_ms()).map(|_| ())
     }
 
-    fn backlog_step(&mut self, store: &SurrealTrial) -> Result<(), String> {
+    fn backlog_step(&mut self, store: &SurrealTrial, paths: &AppPaths) -> Result<(), String> {
         if self.backlog.is_none() {
             let done = store.query("SELECT VALUE value FROM ONLY meta:auto_retry_backlog;", json!({}))?;
             if done.first().and_then(Value::as_str) == Some("1") {
@@ -465,7 +498,7 @@ impl AutoRetry {
             let _guard = store.lock_trial_work()?;
             store.query("UPSERT meta:auto_retry_backlog SET key='auto_retry_backlog', value='1' RETURN NONE;", json!({}))?;
             self.backlog_done = true;
-        } else if let Err(error) = store.auto_retry_admit_backlog(&page, now_ms()) {
+        } else if let Err(error) = store.auto_retry_admit_backlog(paths, &page, now_ms()) {
             backlog.extend(page);
             return Err(error);
         }
@@ -484,6 +517,7 @@ mod tests {
         assert_eq!(of("download_direct_url", "youtube_recurring", "recurring"), Some("youtube"));
         assert_eq!(of("download_direct_url", "instagram_recurring", "recurring"), Some("instagram"));
         assert_eq!(of("instagram_single_discovery_v1", "instagram_single", "single"), Some("instagram"));
+        assert_eq!(of("download_direct_url", "instagram", "single"), Some("instagram"), "an older migrated row");
         assert_eq!(of("download_direct_url", "tiktok_single", "single"), Some("tiktok"));
         assert_eq!(of("download_direct_url", "other_video", "single"), Some("direct"));
         assert_eq!(of("download_image_batch", "image_archive", "single"), Some("images"));

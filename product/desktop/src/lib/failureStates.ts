@@ -29,6 +29,7 @@ export type FailureKind =
   | "storage"
   | "instagram_checkpoint"
   | "internal"
+  | "http_status"
   | "unknown";
 
 export type WhoActs = "you" | "app";
@@ -286,6 +287,27 @@ const RULES: Rule[] = [
   },
 ];
 
+// WP-0354 K12: the answer of a site that no rule above names, in plain words.
+function httpStatusRule(raw: string): Rule | null {
+  const status = Number(/\bhttp(?:\s+(?:error|response error|status|status code))?[\s:]+([45]\d\d)\b/i.exec(raw)?.[1] ?? 0);
+  if (!status) return null;
+  const rule = (label: string, whatHappened: string, yourFix?: string): Rule => ({
+    kind: "http_status", test: /^/, label, whatHappened: `${whatHappened} (HTTP ${status})`,
+    whoActs: yourFix ? "you" : "app", yourFix, appWillDo: yourFix ? undefined : "Tries again by itself.",
+    actions: ["retry_now"], tone: yourFix ? "action" : "warn",
+  });
+  if (status === 400 || status === 405 || status === 406) return rule("The site did not accept the request", "The site answered that it does not accept this request.", "Check the link.");
+  if (status === 401 || status === 407) return rule("The site asks for a sign-in", "The site gives this only to signed-in visitors.", "Use a link that works without a sign-in.");
+  if (status === 403) return rule("The site refused access", "The site does not give access to this link. A media link is often only valid for a short time.", "Open the page it came from and use the link there.");
+  if (status === 404 || status === 410) return rule("Not found", "The site says there is nothing at this link any more.", "Check the link.");
+  if (status === 408 || status === 425) return rule("The site was too slow", "The site stopped waiting for the request.");
+  if (status === 416) return rule("The site refused the rest of the file", "The site did not give the part of the file that was still missing.");
+  if (status === 429) return rule("The site limits requests", "The site asks for fewer requests for now.");
+  if (status === 451) return rule("Blocked for legal reasons", "The site does not give this link out here for legal reasons.", "Check the link.");
+  if (status >= 500) return rule("The site has a problem", status === 503 ? "The site is not available for now." : "The site itself reported a problem.");
+  return rule("The site refused the request", "The site refused this request.", "Check the link.");
+}
+
 const UNKNOWN: Omit<FailureState, "kind"> & { kind: "unknown" } = {
   kind: "unknown",
   label: "Unrecognized error",
@@ -314,8 +336,8 @@ export function classifyFailure(
   const raw = (errorText ?? "").trim();
   if (!raw) return OK;
 
-  for (const rule of RULES) {
-    if (rule.test.test(raw)) {
+  for (const rule of [...RULES, httpStatusRule(raw)]) {
+    if (rule?.test.test(raw)) {
       let actions = rule.actions;
       if (
         rule.kind === "youtube_not_responding" &&

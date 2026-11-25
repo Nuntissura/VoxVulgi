@@ -19,6 +19,9 @@ use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_providers::Provider;
 use crate::surreal_trial_work_store::{now_ms, ProviderOutcome, TrialWork};
 
+#[path = "surreal_migrated_retry_store_tests.rs"]
+mod migrated;
+
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 
@@ -656,10 +659,11 @@ fn k4_removed_canceled_stopped_and_saved_videos_are_never_reopened() {
         set_job(store, canceled, json!({"status":"canceled"}));
         store.query(
             "CREATE playlist_exclusion:1 SET vv_id=1, service='youtube', media_id=$excluded, removed_at_ms=1 RETURN NONE;
+             CREATE playlist_exclusion:8 SET vv_id=8, service='youtube', media_id=$other_removal, removed_at_ms=1 RETURN NONE;
              CREATE library_item:linked SET vv_id='linked', source_uri='x', file_status='operator_deleted' RETURN NONE;
              UPDATE type::record('media_source_identity',$linked) SET library_item_id='linked' RETURN NONE;
              CREATE library_item:saved SET vv_id='saved', source_uri=string::slice($url,1), file_status='missing' RETURN NONE;",
-            json!({"excluded":media(2),"linked":format!("youtube__{}", media(3)),
+            json!({"excluded":media(2),"other_removal":media(5),"linked":format!("youtube__{}", media(3)),
                 "url":format!("~https://www.youtube.com/watch?v={}", media(4))})).unwrap();
         let params = |id: &str| serde_json::from_str::<Value>(job(store, id)["params_json"].as_str().unwrap()).unwrap();
         let mut restore = params(restoring);
@@ -673,7 +677,7 @@ fn k4_removed_canceled_stopped_and_saved_videos_are_never_reopened() {
         for id in &failed { make_due(store, id); }
         assert!(pass(store, paths).is_empty());
         for (id, class) in [(excluded, "ended:removed"), (linked, "ended:library_record"), (saved, "ended:library_record"),
-            (restoring, "ended:restore")] {
+            (restoring, "ended:removed")] {
             let row = job(store, id);
             assert_eq!((row["status"].as_str(), row["auto_retry_class"].as_str()), (Some("failed"), Some(class)), "{row}");
             assert!(row["auto_retry_not_before_ms"].is_null());

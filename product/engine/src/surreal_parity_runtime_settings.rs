@@ -484,7 +484,7 @@ impl SurrealTrial {
         {
             return Err("Retry attempt or context changed before admission".into());
         }
-        let track = job["track"].as_str().ok_or("Download track is absent")?;
+        let track = desktop.track.or(job["track"].as_str()).ok_or("Download track is absent")?;
         let params = job["params_json"].as_str().ok_or("Download job parameters are absent")?;
         let decoded = serde_json::from_str::<Value>(params).map_err(|_| "Invalid download job parameters")?;
         // The downloads `retry_checked` retries: foreground videos, installed YouTube subscription
@@ -497,7 +497,7 @@ impl SurrealTrial {
         if !foreground && !recurring_youtube && !provider_download {
             return Err("Retry supports foreground downloads and enrolled provider jobs".into());
         }
-        let requires_worker_ticket = provider_download || !desktop.enroll_worker;
+        let requires_worker_ticket = !desktop.enroll_worker;
         if requires_worker_ticket {
             let tickets = self.query(
                 "SELECT job_id, attempt_no FROM type::record('trial_worker_ticket', $id);",

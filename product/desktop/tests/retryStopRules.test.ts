@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { subscriptionWaitText } from "../src/components/archiver/SubscriptionWaitLine";
 import { subscriptionStopNotice } from "../src/components/archiver/SubscriptionStopButton";
+import { cancelJobLabel } from "../src/lib/downloadActivity";
 import { jobWaitText } from "../src/lib/jobWaitText";
 import { libraryDeleteQuestion } from "../src/lib/libraryDeleteQuestion";
 
@@ -40,9 +41,24 @@ test("a queued or failed job says what it waits for, never a code", () => {
   }
   assert.match(jobWaitText({ status: "failed", auto_retry_not_before_ms: now + 60_000 }, now) ?? "", /^Next automatic try: /);
   assert.equal(jobWaitText({ status: "failed", auto_retry_not_before_ms: now - 1 }, now), "The next automatic try is due.");
-  for (const ended of ["removed", "library_record", "restore", "new_code"]) {
+  for (const ended of ["removed", "library_record", "source_gone", "explicit_output", "new_code"]) {
     assert.match(jobWaitText({ status: "failed", auto_retry_class: `ended:${ended}` }, now) ?? "", /^Not tried again/);
   }
+  assert.match(jobWaitText({ status: "failed", auto_retry_class: "ended:source_check" }, now) ?? "", /^Tried again with the next check/);
+  // Every reason of the engine is a sentence of the window, word for word.
+  const engine = read("..", "engine", "src", "surreal_desktop_migrated_retry.rs");
+  const reasons = [...engine.matchAll(/^    \("([a-z_]+)", "([^"]+)"\),$/gm)];
+  assert.equal(reasons.length, 10);
+  for (const [, code, text] of reasons) {
+    assert.equal(jobWaitText({ status: "failed", auto_retry_class: `ended:${code}` }, now), `Not tried again: ${text}.`);
+    assert.equal(jobWaitText({ status: "queued", wait_reason: `migrated_${code}` }, now), `Cannot start: ${text}. Cancel it to add it again.`);
+  }
+  for (const code of ["removed", "library_record", "other_job", "new_code"]) {
+    const text = jobWaitText({ status: "queued", wait_reason: `migrated_${code}` }, now) ?? "";
+    assert.match(text, /^Cannot start: [a-z ]+\. Cancel it to add it again\.$/);
+  }
+  assert.deepEqual(["download_direct_url", "download_image_batch", "tiktok_subscription_refresh_v1", "instagram_single_discovery_v1", "asr_local"].map(cancelJobLabel),
+    ["Cancel download", "Cancel download", "Cancel check", "Cancel check", "Cancel job"]);
   assert.equal(jobWaitText({ status: "failed" }, now), null);
   assert.equal(jobWaitText({ status: "canceled", auto_retry_not_before_ms: now }, now), null);
   const jobs = read("src", "pages", "JobsPage.tsx");

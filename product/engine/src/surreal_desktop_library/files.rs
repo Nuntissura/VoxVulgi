@@ -720,7 +720,7 @@ impl SurrealTrial {
         Ok(receipt)
     }
 
-    fn enqueue_deleted_replacement(
+    pub(crate) fn enqueue_deleted_replacement(
         &self, paths: &AppPaths, item_id: &str, subscription_id: Option<&str>, batch_id: &str, title: &mut Option<String>,
     ) -> Result<String, String> {
         let _active = InFlight::acquire(paths, item_id)?;

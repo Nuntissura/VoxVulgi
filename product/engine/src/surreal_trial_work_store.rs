@@ -110,7 +110,9 @@ WHERE target.type IN $kinds AND target.track IN $tracks AND target.status = 'que
     AND (target.type != 'download_direct_url' OR target.lane != 'recurring'
         OR target.batch_id = NONE OR target.batch_id = NULL
         OR type::record('job', target.batch_id).type NOT IN ['youtube_subscription_refresh_v1', 'instagram_subscription_refresh_v1', 'tiktok_subscription_refresh_v1']
-        OR type::record('job', target.batch_id).status = 'succeeded')
+        OR type::record('job', target.batch_id).status = 'succeeded'
+        -- An installed profile runs migrated downloads whatever became of the check that queued them.
+        OR ($installed AND target.vv_sqlite_rowid != NONE))
     AND (target.media_retry_not_before_ms ?? 0) <= $now
     AND (target.trial_wait_until_ms ?? 0) <= $now
     AND ($desktop = false OR (
@@ -571,7 +573,9 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
                 + $auto_retry.waits[math::min([$record.auto_retry_count ?? 0, array::len($auto_retry.waits) - 1])] }
             ELSE { $auto_retry.spread + ($policy_due ?? ($now + $auto_retry.waits[0])) };
         UPDATE $record SET status = $status, finished_at_ms = $now, trial_claim_nonce = NULL,
-            auto_retry_provider = $auto_retry.provider, auto_retry_class = $auto_retry.kind,
+            auto_retry_provider = $auto_retry.provider,
+            auto_retry_class = $auto_retry.kind ?? IF $status = 'failed' AND $kind = 'download_image_batch'
+                AND $image_source_id != NULL { 'ended:source_check' } ELSE { NONE },
             auto_retry_not_before_ms = $next_try,
             auto_retry_count = IF $auto_retry = NULL { NONE } ELSE { auto_retry_count ?? 0 },
             progress = IF $status = 'succeeded' { 1.0 } ELSE { progress },
@@ -1023,6 +1027,7 @@ impl SurrealTrial {
         };
         let candidates = self.query(
             CANDIDATE, json!({"now":now, "kinds":kinds,"tracks":tracks,"desktop":desktop.is_some(),
+                "installed":desktop.is_some_and(crate::jobs::surreal_installed_profile),
                 "canary_kind":gate.as_ref().filter(|gate| gate.canary_due).map(|gate| gate.provider.refresh_kind())}),
         )?;
         let mut candidate = result_rows(&candidates, 0)?.first().cloned();
@@ -1410,7 +1415,7 @@ impl SurrealTrial {
         let (item, lineage, provenance) = match (work.kind.as_str(), path) {
             (VIDEO, Some(path)) => {
                 let canonical = path.canonicalize().map_err(|e| e.to_string())?;
-                let instagram = work.params["provider"] == "instagram_instaloader";
+                let instagram = work.track.starts_with("instagram_");
                 let valid_extension = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                     ext.eq_ignore_ascii_case("mkv")
                         || (instagram && ["jpg", "png", "gif", "webp", "avif"].iter().any(|image| ext.eq_ignore_ascii_case(image)))

@@ -22,6 +22,12 @@ export type ArchiveQuality = { state: string; width: number; height: number; fps
   subtitles: { language: string; kind: string }[]; english_available: boolean; original_available: boolean | null };
 export type ActivityRow = { job: ActivityJob; live: LiveActivity | null; quality?: ArchiveQuality | null };
 
+/** "Stop" belongs to subscriptions; this ends one job. */
+export function cancelJobLabel(jobType: string): string {
+  if (jobType.startsWith("download_")) return "Cancel download";
+  return /_subscription_refresh_v1$|_discovery_v1$/.test(jobType) ? "Cancel check" : "Cancel job";
+}
+
 type MediaOutcome =
   | { kind: "scheduled"; notBeforeMs: number; attempt: number; limit: number; reason: string }
   | { kind: "stopped"; outcome: "exhausted" | "unverified"; reason: string }
