@@ -287,7 +287,6 @@ fn provider_metadata_batch_phase_details(
     error: Option<&EngineError>,
 ) -> serde_json::Value {
     let error_kind = error.map(|error| match error {
-        EngineError::Database(_) => "database",
         EngineError::DatabaseRuntime(_) => "database_runtime",
         EngineError::Json(_) => "json",
         EngineError::InstallFailed(_) => "install_failed",

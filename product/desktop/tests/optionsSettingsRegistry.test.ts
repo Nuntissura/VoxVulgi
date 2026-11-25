@@ -91,7 +91,6 @@ test("registry preserves existing persistence keys and command boundaries", () =
   for (const key of [
     "voxvulgi.v1.ui.font_scale_pct",
     "voxvulgi.v1.library.legacy_archive_root",
-    "voxvulgi.v1.library.legacy_archive_install_path",
     "voxvulgi.v1.library.legacy_archive_max_depth",
     "voxvulgi.v1.library.legacy_archive_max_files",
     "voxvulgi.v1.library.cleanup_root",
@@ -206,10 +205,10 @@ test("module reset executes only declared adapters and returns truthful failure 
   assert.equal(receipt.deletesProductData, false);
   assert.ok(receipt.excludedSettingIds.includes("media-library.cleanup-run"));
   assert.ok(called.every((entry) => !entry.includes("cleanup-run")));
-  assert.equal(receipt.adapterReceipts.length, 6);
+  assert.equal(receipt.adapterReceipts.length, 5);
   assert.ok(receipt.adapterReceipts.every(({ settingIds }) => settingIds.length === 1));
   assert.equal(receipt.adapterReceipts.filter(({ status }) => status === "failure").length, 1);
-  assert.equal(receipt.adapterReceipts.filter(({ status }) => status === "not_attempted").length, 5);
+  assert.equal(receipt.adapterReceipts.filter(({ status }) => status === "not_attempted").length, 4);
   assert.equal(called.length, 1, "module reset must fail-stop after the first adapter failure");
 
   const videoAdapters: string[] = [];
@@ -232,7 +231,7 @@ test("local storage reset receipts identify each applied and failed setting exac
   const receipt = await executeOptionsModuleReset("media_library", async (adapter, descriptors) => {
     assert.equal(adapter, "local_storage");
     assert.equal(descriptors.length, 1);
-    if (descriptors[0].id === "media-library.legacy-install-path") {
+    if (descriptors[0].id === "media-library.legacy-max-depth") {
       throw new Error("quota after another key succeeded");
     }
     return `${descriptors[0].id} verified`;
@@ -242,8 +241,8 @@ test("local storage reset receipts identify each applied and failed setting exac
   });
   const bySetting = new Map(receipt.adapterReceipts.filter((entry) => entry.settingIds.length > 0).map((entry) => [entry.settingIds[0], entry]));
   assert.equal(bySetting.get("media-library.legacy-root")?.status, "rolled_back");
-  assert.equal(bySetting.get("media-library.legacy-install-path")?.status, "failure");
-  assert.match(bySetting.get("media-library.legacy-install-path")?.message ?? "", /quota/);
+  assert.equal(bySetting.get("media-library.legacy-max-depth")?.status, "failure");
+  assert.match(bySetting.get("media-library.legacy-max-depth")?.message ?? "", /quota/);
   assert.equal(receipt.status, "failure");
   assert.equal(receipt.rollbackAttempted, true);
   assert.equal(receipt.rollbackSucceeded, true);

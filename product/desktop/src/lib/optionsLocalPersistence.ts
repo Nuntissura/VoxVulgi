@@ -2,7 +2,6 @@ import { readLocalStorageBaseline, verifiedLocalStorageSet, refreshUiPreferences
 
 export const OPTIONS_LOCAL_PREFERENCE_DEFAULTS = {
   "voxvulgi.v1.library.legacy_archive_root": "",
-  "voxvulgi.v1.library.legacy_archive_install_path": "C:\\Program Files\\4KDownload\\4kvideodownloaderplus",
   "voxvulgi.v1.library.legacy_archive_max_depth": "4",
   "voxvulgi.v1.library.legacy_archive_max_files": "15000",
   "voxvulgi.v1.library.cleanup_root": "",

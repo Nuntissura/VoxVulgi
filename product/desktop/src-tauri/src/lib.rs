@@ -8522,37 +8522,6 @@ fn subscriptions_export_settings_set(
 }
 
 #[tauri::command]
-async fn legacy_archive_analyze(
-    state: State<'_, AppState>,
-    root_path: String,
-    install_path: Option<String>,
-    max_depth: Option<usize>,
-    max_files: Option<usize>,
-) -> Result<subscriptions::LegacyArchiveAnalysisSummary, String> {
-    let paths = state.paths.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let install_path = install_path
-            .as_deref()
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
-        subscriptions::analyze_legacy_archive_root(
-            &paths,
-            &std::path::PathBuf::from(root_path),
-            if install_path.as_os_str().is_empty() {
-                None
-            } else {
-                Some(install_path.as_path())
-            },
-            max_depth,
-            max_files,
-        )
-        .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 fn download_presets_default_safety_patch(
     state: State<'_, AppState>,
     expected_default_preset_id: String,

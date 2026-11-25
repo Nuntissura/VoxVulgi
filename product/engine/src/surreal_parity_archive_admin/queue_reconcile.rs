@@ -22,7 +22,7 @@ use crate::paths::AppPaths;
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::now_ms;
 
-use super::fourkvdp_import::AssociationKey;
+use super::association_keys::AssociationKey;
 use super::{id_binding, io_failed, projection, refused, rows};
 
 const SCAN_PAGE: usize = 2_000;
@@ -607,5 +607,27 @@ impl SurrealTrial {
             canceled.extend(ids);
         }
         Ok(canceled)
+    }
+}
+
+/// The statements sent through `archive_admin_query_idempotent` are idempotent, so one cut off by
+/// the client timeout (before or while its reply is read; during a storage stall the server may
+/// still commit it) or by a write conflict is sent again.
+fn retryable(error: &str) -> bool {
+    error.contains("timeout") || error.contains("conflicted") || error == "Could not read the SurrealDB response"
+}
+
+impl SurrealTrial {
+    pub(super) fn archive_admin_query_idempotent(&self, sql: &str, params: Value) -> Result<Vec<Value>, String> {
+        let mut attempt = 0;
+        loop {
+            match self.query(sql, params.clone()) {
+                Err(error) if retryable(&error) && attempt < 4 => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_secs(2 * attempt));
+                }
+                result => return result,
+            }
+        }
     }
 }

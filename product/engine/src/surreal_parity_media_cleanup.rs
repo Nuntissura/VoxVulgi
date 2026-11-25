@@ -3384,6 +3384,5 @@ mod wp0354_no_rows_text_tests {
             media_cleanup_null_column(1, "physical_path"),
             "database error: Invalid column type Null at index: 1, name: physical_path"
         );
-        assert_eq!(EngineError::Database("Query returned no rows".into()).to_string(), media_cleanup_no_rows());
     }
 }

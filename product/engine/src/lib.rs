@@ -7,7 +7,6 @@ pub mod diagnostics;
 pub mod download_engines;
 mod error;
 pub mod ffmpeg;
-pub mod fourkvdp_reader;
 pub mod image_batch;
 pub mod image_library;
 pub mod image_subscriptions;

@@ -2362,7 +2362,6 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             super::jobs_prune_logs, 
             
             
-            super::legacy_archive_analyze,
             
             
             super::localization_pipeline_preset_apply, 
@@ -2448,7 +2447,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::root_rebind_dry_run, self::root_rebind_prepare, self::root_rebind_apply, self::root_rebind_rollback,
             self::root_rebind_recover,
             // archive_admin
-            self::youtube_subscriptions_seed_archive_scan, self::youtube_subscriptions_import_4kvdp_dir, self::youtube_subscriptions_import_4kvdp_state, self::youtube_imported_identity_enrich_4kvdp,
+            self::youtube_subscriptions_seed_archive_scan,
             self::youtube_queue_identity_reconcile, self::subscription_projections_rebuild,
             // job_types
             self::jobs_enqueue_dummy, self::jobs_enqueue_clean_vocals_v1, self::jobs_enqueue_tts_preview_pyttsx3_v1, self::jobs_enqueue_tts_neural_local_v1,

@@ -38,6 +38,19 @@ test("WP-0354: SurrealDB is the only build and no SQLite runtime module remains"
   }
 });
 
+test("WP-0354: no crate depends on rusqlite and the 4K Video Downloader importer is gone", () => {
+  for (const crate of [["product", "engine"], ["product", "desktop", "src-tauri"], ["product", "library-query"]]) {
+    assert.doesNotMatch(read(...crate, "Cargo.toml"), /rusqlite|sqlite/i, `${crate.join("/")}/Cargo.toml`);
+    assert.doesNotMatch(read(...crate, "Cargo.lock"), /name = "(rusqlite|libsqlite3-sys)"/, `${crate.join("/")}/Cargo.lock`);
+  }
+  assert.equal(exists("product", "engine", "src", "fourkvdp_reader.rs"), false);
+  const handlers = read("product", "desktop", "src-tauri", "src", "surreal_desktop_mode.rs");
+  assert.doesNotMatch(handlers, /import_4kvdp|identity_enrich_4kvdp|legacy_archive_analyze/);
+  const options = read("product", "desktop", "src", "pages", "OptionsPage.tsx");
+  assert.doesNotMatch(options, /4K Video Downloader|import_4kvdp|legacy_archive_analyze|sqlitePath/);
+  assert.match(options, /invoke<any>\("youtube_subscriptions_import_existing_downloads"/, "adding existing downloads stays");
+});
+
 test("WP-0354: the governed build needs no flavour flag and checks the staged SurrealDB server", () => {
   const build = read("governance", "scripts", "build_desktop_target.ps1");
   assert.match(build, /stage_surrealdb_runtime\.ps1/);

@@ -26,11 +26,10 @@ use crate::video_libraries::{
 };
 use crate::EngineError;
 
-// Round 2 (archive_subscriptions): YouTube archive seeding, 4KVDP imports, imported-identity
-// enrichment, queue identity compaction and the subscription projections.
+// Round 2 (archive_subscriptions): YouTube archive seeding, imported memberships, queue identity
+// compaction and the subscription projections.
 mod archive_members;
-mod fourkvdp_import;
-mod identity_enrich;
+mod association_keys;
 mod projections;
 mod queue_reconcile;
 

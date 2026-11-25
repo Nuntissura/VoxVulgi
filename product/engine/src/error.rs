@@ -18,9 +18,6 @@ pub enum EngineError {
     #[error("model contains unsupported source types; only bundled sources are supported for now")]
     UnsupportedModelSource,
 
-    #[error("database error: {0}")]
-    Database(String),
-
     #[error("database runtime error: {0}")]
     DatabaseRuntime(String),
 

@@ -45,7 +45,7 @@ async fn video_library_bundle_export(
     query_store(state, move |store| store.desktop_export_video_library_bundle(&paths, Path::new(&out_path))).await
 }
 
-// Round 2 (archive_subscriptions). The 4KVDP export folder and app-state database are only read.
+// Round 2 (archive_subscriptions).
 
 /// Seeded video IDs become archive members, which the SurrealDB refresh never downloads again.
 #[tauri::command]
@@ -55,35 +55,6 @@ async fn youtube_subscriptions_seed_archive_scan(
     let paths = paths.inner().clone();
     query_store(state, move |store| {
         store.desktop_seed_archive_from_scan(&paths, Path::new(&scan_dir), subscription_id)
-    }).await
-}
-
-#[tauri::command]
-async fn youtube_subscriptions_import_4kvdp_dir(
-    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, dir_path: String,
-) -> Result<subscriptions::YoutubeSubscriptionsImport4kvdpSummary, String> {
-    let paths = paths.inner().clone();
-    query_store(state, move |store| store.desktop_import_youtube_subscriptions_4kvdp_dir(&paths, Path::new(&dir_path))).await
-}
-
-#[tauri::command]
-async fn youtube_subscriptions_import_4kvdp_state(
-    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, root_path: String, sqlite_path: Option<String>,
-) -> Result<subscriptions::YoutubeSubscriptionsImport4kvdpStateSummary, String> {
-    let paths = paths.inner().clone();
-    query_store(state, move |store| {
-        let sqlite_path = sqlite_path.map(PathBuf::from).filter(|path| !path.as_os_str().is_empty());
-        store.desktop_import_youtube_subscriptions_4kvdp_state(&paths, Path::new(&root_path), sqlite_path.as_deref())
-    }).await
-}
-
-#[tauri::command]
-async fn youtube_imported_identity_enrich_4kvdp(
-    state: State<'_, Arc<SurrealTrial>>, sqlite_path: Option<String>, dry_run: Option<bool>, max_items: Option<usize>,
-) -> Result<subscriptions::YoutubeImportedIdentityEnrichmentSummary, String> {
-    query_store(state, move |store| {
-        let sqlite_path = sqlite_path.map(PathBuf::from).filter(|path| !path.as_os_str().is_empty());
-        store.desktop_enrich_imported_youtube_identity_4kvdp(sqlite_path.as_deref(), dry_run.unwrap_or(true), max_items)
     }).await
 }
 

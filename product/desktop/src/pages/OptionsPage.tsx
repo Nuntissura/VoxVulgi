@@ -1463,9 +1463,6 @@ export function OptionsPage() {
   const [legacyRecoveryRoot, setLegacyRecoveryRoot] = useState(
     () => localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_root"].value,
   );
-  const [legacyRecoveryInstallPath, setLegacyRecoveryInstallPath] = useState(() => {
-    return localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_install_path"].value;
-  });
   const [legacyRecoveryMaxDepth, setLegacyRecoveryMaxDepth] = useState(() => {
     const raw = localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_max_depth"].value;
     const parsed = raw ? Number(raw) : NaN;
@@ -1478,7 +1475,6 @@ export function OptionsPage() {
   });
   const [legacyRecoveryBusy, setLegacyRecoveryBusy] = useState(false);
   const [legacyRecoveryMessage, setLegacyRecoveryMessage] = useState("");
-  const [legacyRecoveryReportPath, setLegacyRecoveryReportPath] = useState("");
   const [cleanupRoot, setCleanupRoot] = useState(
     () => localPreferenceBaselines["voxvulgi.v1.library.cleanup_root"].value,
   );
@@ -2337,17 +2333,10 @@ export function OptionsPage() {
   }
 
   async function chooseLegacyRecoveryRoot() {
-    const selected = await chooseFolder("Select 4K Video Downloader library folder");
+    const selected = await chooseFolder("Select the folder with your downloaded videos");
     if (!selected) return;
     setLegacyRecoveryRoot(selected);
     persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_root", selected);
-  }
-
-  async function chooseLegacyRecoveryInstallPath() {
-    const selected = await chooseFolder("Select 4K Video Downloader+ install or data folder");
-    if (!selected) return;
-    setLegacyRecoveryInstallPath(selected);
-    persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_install_path", selected);
   }
 
   async function runLegacyRecovery<T>(
@@ -2366,58 +2355,10 @@ export function OptionsPage() {
     }
   }
 
-  async function analyzeLegacyRecoveryRoot() {
-    const root = legacyRecoveryRoot.trim();
-    if (!root) {
-      setLegacyRecoveryMessage("Error: choose your 4K Video Downloader library folder first.");
-      return;
-    }
-    await runLegacyRecovery(
-      () =>
-        invoke<any>("legacy_archive_analyze", {
-          rootPath: root,
-          installPath: legacyRecoveryInstallPath.trim() || null,
-          maxDepth: Math.max(1, Math.min(16, Math.round(legacyRecoveryMaxDepth))),
-          maxFiles: Math.max(1, Math.min(100000, Math.round(legacyRecoveryMaxFiles))),
-        }),
-      (summary) => {
-        setLegacyRecoveryReportPath(summary.local_report_path || "");
-        return `Analyzed ${summary.media_file_count} sampled media file(s), ${summary.managed_container_count} managed container(s),${summary.unmatched_top_level_dirs} unmatched top-level folder(s).`;
-      },
-    );
-  }
-
-  async function importLegacyRecoveryState() {
-    const root = legacyRecoveryRoot.trim();
-    if (!root) {
-      setLegacyRecoveryMessage("Error: choose your 4K Video Downloader library folder first.");
-      return;
-    }
-    await runLegacyRecovery(
-      () =>
-        invoke<any>("youtube_subscriptions_import_4kvdp_state", {
-          rootPath: root,
-          sqlitePath: legacyRecoveryInstallPath.trim() || null,
-        }),
-      (summary) =>
-        `Imported ${summary.imported_sources} source(s): ${summary.imported_subscription_sources} subscription page(s), ${summary.imported_playlist_sources} playlist(s), ${summary.source_memberships_added ?? 0} source membership(s). Linked ${summary.identity_exact_items ?? 0} imported video(s) by exact evidence; preserved ${summary.identity_ambiguous_items ?? 0} ambiguous, ${summary.identity_unresolved_items ?? 0} unresolved, and ${summary.identity_conflict_items ?? 0} conflicting item(s) for review.`,
-    );
-  }
-
-  async function importLegacyRecoveryExportDir() {
-    const selected = await chooseFolder("Select exported 4K Video Downloader subscription folder");
-    if (!selected) return;
-    await runLegacyRecovery(
-      () => invoke<any>("youtube_subscriptions_import_4kvdp_dir", { dirPath: selected }),
-      (summary) =>
-        `Imported ${summary.imported_subscriptions} exported subscription(s), seeded ${summary.archive_seeded_entries} archive entrie(s).`,
-    );
-  }
-
   async function indexLegacyRecoveryDownloads() {
     const root = legacyRecoveryRoot.trim();
     if (!root) {
-      setLegacyRecoveryMessage("Error: choose your 4K Video Downloader library folder first.");
+      setLegacyRecoveryMessage("Error: choose the folder with your downloaded videos first.");
       return;
     }
     await runLegacyRecovery(
@@ -2976,7 +2917,6 @@ export function OptionsPage() {
   });
   const localProjection = (key: OptionsLocalPreferenceKey) => localPreferenceBaselines[key];
   setProjection("media-library.legacy-root", legacyRecoveryRoot, localProjection("voxvulgi.v1.library.legacy_archive_root").value, localProjection("voxvulgi.v1.library.legacy_archive_root").value, null, localProjection("voxvulgi.v1.library.legacy_archive_root").error, localProjection("voxvulgi.v1.library.legacy_archive_root").available);
-  setProjection("media-library.legacy-install-path", legacyRecoveryInstallPath, localProjection("voxvulgi.v1.library.legacy_archive_install_path").value, localProjection("voxvulgi.v1.library.legacy_archive_install_path").value, null, localProjection("voxvulgi.v1.library.legacy_archive_install_path").error, localProjection("voxvulgi.v1.library.legacy_archive_install_path").available);
   setProjection("media-library.legacy-max-depth", legacyRecoveryMaxDepth, Number(localProjection("voxvulgi.v1.library.legacy_archive_max_depth").value), Number(localProjection("voxvulgi.v1.library.legacy_archive_max_depth").value), null, localProjection("voxvulgi.v1.library.legacy_archive_max_depth").error, localProjection("voxvulgi.v1.library.legacy_archive_max_depth").available);
   setProjection("media-library.legacy-max-files", legacyRecoveryMaxFiles, Number(localProjection("voxvulgi.v1.library.legacy_archive_max_files").value), Number(localProjection("voxvulgi.v1.library.legacy_archive_max_files").value), null, localProjection("voxvulgi.v1.library.legacy_archive_max_files").error, localProjection("voxvulgi.v1.library.legacy_archive_max_files").available);
   setProjection("media-library.cleanup-root", cleanupRoot, localProjection("voxvulgi.v1.library.cleanup_root").value, localProjection("voxvulgi.v1.library.cleanup_root").value, null, localProjection("voxvulgi.v1.library.cleanup_root").error, localProjection("voxvulgi.v1.library.cleanup_root").available);
@@ -3240,7 +3180,6 @@ export function OptionsPage() {
         [descriptor.persistence.key]: { value, available: true, error: null },
       }));
       if (descriptor.id === "media-library.legacy-root") setLegacyRecoveryRoot(String(descriptor.defaultValue ?? ""));
-      if (descriptor.id === "media-library.legacy-install-path") setLegacyRecoveryInstallPath(String(descriptor.defaultValue ?? ""));
       if (descriptor.id === "media-library.legacy-max-depth") setLegacyRecoveryMaxDepth(Number(descriptor.defaultValue));
       if (descriptor.id === "media-library.legacy-max-files") setLegacyRecoveryMaxFiles(Number(descriptor.defaultValue));
       if (descriptor.id === "media-library.cleanup-root") setCleanupRoot(String(descriptor.defaultValue ?? ""));
@@ -4567,11 +4506,10 @@ export function OptionsPage() {
 
       {activeModule === "media_library" ? (
       <section className="options-setting-section" aria-labelledby="options-legacy-import-heading">
-        <h2 id="options-legacy-import-heading">Import from 4K Video Downloader</h2>
+        <h2 id="options-legacy-import-heading">Add videos you already downloaded</h2>
         <div style={{ color: "#4b5563", marginTop: 6, marginBottom: 12 }}>
-          Already used 4K Video Downloader? Bring your videos and subscriptions into VoxVulgi. It
-          reads your existing folder and adds them here. Your original files are never moved or
-          deleted.
+          Have a folder of videos you downloaded earlier? VoxVulgi reads that folder and adds the
+          videos to your library. Your original files are never moved or deleted.
         </div>
         <details>
           <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
@@ -4580,7 +4518,7 @@ export function OptionsPage() {
           <div style={{ marginTop: 8 }}>
         <div className="row">
           <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>Your 4K Video Downloader folder</span>
+            <span>Folder with your downloaded videos</span>
             <input
               id="options-setting-media-legacy-root"
               data-testid="options-setting-media-library.legacy-root"
@@ -4588,8 +4526,8 @@ export function OptionsPage() {
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_root"].available}
               onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_root"); setLegacyRecoveryRoot(e.currentTarget.value); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_root", legacyRecoveryRoot)}
-              placeholder="The folder where 4K Video Downloader saved your videos"
-              title="Pick the folder where 4K Video Downloader saved your videos. It can be on this PC or a network drive."
+              placeholder="The folder that holds your downloaded videos"
+              title="Pick the folder that holds your downloaded videos. It can be on this PC or a network drive."
               style={{ width: "100%" }}
             />
           </label>
@@ -4598,31 +4536,8 @@ export function OptionsPage() {
           </button>
         </div>
         <div className="row">
-          <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
-            <span>4K Video Downloader program folder (optional)</span>
-            <input
-              id="options-setting-media-legacy-install-path"
-              data-testid="options-setting-media-library.legacy-install-path"
-              value={legacyRecoveryInstallPath}
-              disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_install_path"].available}
-              onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_install_path"); setLegacyRecoveryInstallPath(e.currentTarget.value); }}
-              onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_install_path", legacyRecoveryInstallPath)}
-              placeholder="Only needed if importing subscriptions doesn't find them automatically"
-              title="Where 4K Video Downloader is installed. Only needed if importing your subscriptions can't find them automatically."
-              style={{ width: "100%" }}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_install_path"].available}
-            onClick={chooseLegacyRecoveryInstallPath}
-          >
-            Choose folder
-          </button>
-        </div>
-        <div className="row">
           <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span title="How many folders deep to look inside your 4K Video Downloader folder. The default is fine for most people.">Folder depth to search</span>
+            <span title="How many folders deep to look inside that folder. The default is fine for most people.">Folder depth to search</span>
             <input
               id="options-setting-media-legacy-max-depth"
               data-testid="options-setting-media-library.legacy-max-depth"
@@ -4633,7 +4548,7 @@ export function OptionsPage() {
               disabled={legacyRecoveryBusy || !localPreferenceBaselines["voxvulgi.v1.library.legacy_archive_max_depth"].available}
               onChange={(e) => { beginLocalPreferenceIntent("voxvulgi.v1.library.legacy_archive_max_depth"); setLegacyRecoveryMaxDepth(Number(e.currentTarget.value) || 1); }}
               onBlur={() => persistLocalPreferenceDraft("voxvulgi.v1.library.legacy_archive_max_depth", String(legacyRecoveryMaxDepth))}
-              title="How many folders deep to look inside your 4K Video Downloader folder. The default is fine for most people."
+              title="How many folders deep to look inside that folder. The default is fine for most people."
               style={{ width: 96 }}
             />
           </label>
@@ -4665,15 +4580,6 @@ export function OptionsPage() {
           </div>
         ) : null}
         <div className="row">
-          <button type="button" disabled={legacyRecoveryBusy} onClick={analyzeLegacyRecoveryRoot} title="Take a quick look at your folder and show what can be imported, without changing anything.">
-            Preview what's there
-          </button>
-          <button type="button" disabled={legacyRecoveryBusy} onClick={importLegacyRecoveryState} title="Bring in your subscriptions and their download history.">
-            Import subscriptions
-          </button>
-          <button type="button" disabled={legacyRecoveryBusy} onClick={importLegacyRecoveryExportDir} title="Import subscriptions from a folder you exported out of 4K Video Downloader.">
-            Import an exported subscriptions folder
-          </button>
           <button type="button" disabled={legacyRecoveryBusy} onClick={indexLegacyRecoveryDownloads} title="Add the videos you already downloaded to your VoxVulgi library.">
             Add my downloaded videos
           </button>
@@ -4682,14 +4588,6 @@ export function OptionsPage() {
           </button>
           <button type="button" disabled={legacyRecoveryBusy} onClick={() => reconcileQueuedYoutubeDuplicates(true)} title="Create and verify an online database backup, then cancel present-media jobs and redundant queued attempts while preserving one deterministic keeper, memberships, and job history. Missing or unreachable identities keep one queued owner.">
             Cancel verified duplicate jobs
-          </button>
-          <button
-            type="button"
-            disabled={legacyRecoveryBusy || !legacyRecoveryReportPath}
-            onClick={() => openPathBestEffort(legacyRecoveryReportPath).catch(() => undefined)}
-            title="Open the summary of the last preview or import."
-          >
-            Open report
           </button>
         </div>
           </div>
