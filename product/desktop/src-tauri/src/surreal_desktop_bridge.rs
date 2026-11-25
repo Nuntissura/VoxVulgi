@@ -626,6 +626,16 @@ fn bridge_command(body: &str) -> (&'static str, String) {
     }
 }
 
+/// The job's current attempt in a job detail projection. A retried download keeps its ID, so the
+/// detail lists the earlier attempts under the same ID; the current one is flagged, and the
+/// highest attempt number decides when no flag is set.
+pub(super) fn current_attempt_job(detail: &Value, id: &str) -> Option<Value> {
+    detail["attempts"].as_array().into_iter().flatten()
+        .filter(|attempt| attempt["job"]["id"] == id)
+        .max_by_key(|attempt| (attempt["is_current_attempt"] == true, attempt["job"]["attempt_no"].as_u64().unwrap_or(0)))
+        .map(|attempt| attempt["job"].clone())
+}
+
 fn bridge_strings(input: &Value, field: &str) -> Result<Vec<String>, String> {
     serde_json::from_value(input[field].clone()).map_err(|_| format!("Provide a list for {field}"))
 }
@@ -729,9 +739,7 @@ fn bridge_queue_command(
             let id = input["job_id"].as_str().map(str::trim).filter(|id| !id.is_empty())
                 .ok_or("Provide an exact job ID")?;
             let before = serde_json::to_value(store.desktop_job_detail(id)?).map_err(|error| error.to_string())?;
-            let before = before["attempts"].as_array().into_iter().flatten()
-                .find(|attempt| attempt["job"]["id"] == id).map(|attempt| attempt["job"].clone())
-                .ok_or_else(|| format!("job not found: {id}"))?;
+            let before = current_attempt_job(&before, id).ok_or_else(|| format!("job not found: {id}"))?;
             let row = serde_json::to_value(store.desktop_retry_job(paths, id)?).map_err(|error| error.to_string())?;
             Ok(json!({
                 "job_id": id, "status_before": before["status"], "attempt_before": before["attempt_no"],
@@ -747,8 +755,7 @@ fn bridge_queue_command(
                 .ok_or("Provide an exact job ID")?;
             let status = |store: &SurrealTrial| -> Result<Value, String> {
                 let detail = serde_json::to_value(store.desktop_job_detail(id)?).map_err(|error| error.to_string())?;
-                detail["attempts"].as_array().into_iter().flatten()
-                    .find(|attempt| attempt["job"]["id"] == id).map(|attempt| attempt["job"]["status"].clone())
+                current_attempt_job(&detail, id).map(|job| job["status"].clone())
                     .ok_or_else(|| format!("job not found: {id}"))
             };
             let before = status(store)?;
@@ -913,6 +920,14 @@ mod surreal_desktop_bridge_tests {
         assert!(capabilities["manual_mutation_commands"].as_array().unwrap().contains(&json!("jobs.retry")));
         assert!(BRIDGE_READS.contains(&"root_rebind_dry_run") && !bridge_command_mutates("root_rebind_dry_run"));
         assert!(BRIDGE_QUEUE_WRITES.contains(&"jobs_retry") && bridge_command_mutates("jobs.retry"));
+        // A retried download keeps its ID: receipts must read its current attempt, not the first.
+        let detail = json!({"attempts": [
+            {"is_current_attempt": false, "job": {"id": "j", "status": "canceled", "attempt_no": 1}},
+            {"is_current_attempt": true, "job": {"id": "j", "status": "running", "attempt_no": 2}},
+            {"is_current_attempt": false, "job": {"id": "other", "status": "failed", "attempt_no": 9}},
+        ]});
+        assert_eq!(current_attempt_job(&detail, "j").unwrap()["status"], "running");
+        assert_eq!(current_attempt_job(&detail, "missing"), None);
         for route in ["/agent/ui_audit", "/agent/ui_action", "/agent/command"] {
             assert!(advertised.iter().any(|endpoint| endpoint["path"] == route && endpoint["bridge_token"] == true));
         }

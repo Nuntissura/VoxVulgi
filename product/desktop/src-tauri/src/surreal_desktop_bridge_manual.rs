@@ -128,8 +128,7 @@ fn safe_job(job: &Value) -> Value {
 fn job_with_attempts(store: &SurrealTrial, id: &str) -> Result<(Value, Vec<Value>), String> {
     let detail = json(store.desktop_job_detail(id).map_err(|_| format!("job not found: {id}"))?)?;
     let attempts: Vec<Value> = detail["attempts"].as_array().cloned().unwrap_or_default();
-    let job = attempts.iter().map(|attempt| &attempt["job"]).find(|job| job["id"] == id)
-        .cloned().ok_or_else(|| format!("job not found: {id}"))?;
+    let job = current_attempt_job(&detail, id).ok_or_else(|| format!("job not found: {id}"))?;
     Ok((job, attempts))
 }
 
