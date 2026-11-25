@@ -106,7 +106,7 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     // 1. A storage host that does not answer: the delete is refused within the probe bounds and
     //    the row stays available with its stored path.
     let started = Instant::now();
-    let receipt = store.desktop_delete_library_files(paths, &["item-u".into()], "permanent", false).unwrap();
+    let receipt = store.desktop_delete_library_files(paths, &["item-u".into()], "permanent", &[]).unwrap();
     let elapsed = started.elapsed();
     assert_eq!((receipt.deleted, receipt.failed), (0, 1), "{:?}", receipt.results[0].message);
     let message = &receipt.results[0].message;
@@ -184,7 +184,7 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
 
     // 6. Delete through the alias: the file under the current root goes, the old tree and the
     //    row's stored path and container stay.
-    let receipt = store.desktop_delete_library_files(paths, &["item-a".into()], "permanent", false).unwrap();
+    let receipt = store.desktop_delete_library_files(paths, &["item-a".into()], "permanent", &[]).unwrap();
     assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results[0].message);
     assert!(!new_root.join("Channel").join("a.mp4").exists());
     assert!(old_root.join("Channel").join("a.mp4").is_file(), "the historical tree is never touched");
@@ -209,7 +209,7 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     std::thread::sleep(ALIAS_TARGET_CACHE_TTL + Duration::from_millis(300));
     assert_eq!(plain(&resolve_media_path(paths, &stored_c).unwrap()), stored_c);
     let started = Instant::now();
-    let receipt = store.desktop_delete_library_files(paths, &["item-c".into()], "permanent", false).unwrap();
+    let receipt = store.desktop_delete_library_files(paths, &["item-c".into()], "permanent", &[]).unwrap();
     assert_eq!((receipt.deleted, receipt.failed), (0, 1));
     assert!(receipt.results[0].message.contains("alias"), "{}", receipt.results[0].message);
     assert!(started.elapsed() < Duration::from_secs(8));

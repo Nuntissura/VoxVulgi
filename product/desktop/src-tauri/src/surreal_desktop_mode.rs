@@ -300,12 +300,12 @@ async fn library_subscription_removal_history(
 #[tauri::command]
 async fn library_file_delete(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
-    item_ids: Vec<String>, mode: String, network_delete_confirmed: Option<bool>,
+    item_ids: Vec<String>, mode: String, network_confirmed_item_ids: Option<Vec<String>>,
 ) -> Result<library::LibraryFileDeleteReceipt, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_file_delete");
     let paths = paths.inner().clone();
     query_store(state, move |store| store.desktop_delete_library_files(
-        &paths, &item_ids, &mode, network_delete_confirmed == Some(true),
+        &paths, &item_ids, &mode, &network_confirmed_item_ids.unwrap_or_default(),
     )).await
 }
 

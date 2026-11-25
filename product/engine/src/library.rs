@@ -288,10 +288,12 @@ pub struct LibraryRemovalPage {
 pub struct LibraryFileDeletePlan {
     pub requested: usize,
     pub local: usize,
-    /// On network storage, which has no Recycle Bin.
-    pub network: usize,
-    /// The location could not be resolved now.
-    pub unknown: usize,
+    /// The records whose file is on network storage, which has no Recycle Bin.
+    pub network: Vec<String>,
+    /// The records whose file location is not known now; nothing of them is deleted.
+    pub unknown: Vec<String>,
+    /// The records whose file another record, outside this request, has too.
+    pub shared: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -21,6 +21,8 @@ use crate::surreal_trial_work_store::{now_ms, ProviderOutcome, TrialWork};
 
 #[path = "surreal_migrated_retry_store_tests.rs"]
 mod migrated;
+#[path = "surreal_delete_store_tests.rs"]
+mod delete;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -1254,7 +1256,7 @@ fn k10_an_interrupted_delete_never_leads_to_a_redownload_or_a_false_record() {
         library_file(store, "offline", &video("k10video003"), &root.join("offline_share").join("folder").join("video.mkv"));
         store.reserve_delete_for_crash_test("offline", &root.join("offline_share").join("folder").join("video.mkv").to_string_lossy(), &video("k10video003"));
 
-        let settled = store.reconcile_pending_deletes(paths).unwrap();
+        let settled = store.reconcile_pending_deletes(paths, &mut String::new()).unwrap();
         assert_eq!((settled.recorded, settled.released, settled.waiting), (1, 1, 1), "{settled:?}");
         assert_eq!((status_of(store, "kept"), status_of(store, "gone"), status_of(store, "offline")),
             ("available".into(), "operator_deleted".into(), "delete_pending".into()));
@@ -1263,15 +1265,15 @@ fn k10_an_interrupted_delete_never_leads_to_a_redownload_or_a_false_record() {
         for id in ["k10video001", "k10video002", "k10video003"] {
             never_downloaded(store, paths, &subscription, &canonical(id));
         }
-        assert_eq!(store.reconcile_pending_deletes(paths).unwrap().waiting, 1, "looked at again while storage is away");
+        assert_eq!(store.reconcile_pending_deletes(paths, &mut String::new()).unwrap().waiting, 1, "looked at again while storage is away");
 
         // A whole permanent delete of such a record, and what it leaves behind.
         let whole = file("whole.mkv");
         let neighbour = file("neighbour.mkv");
         library_file(store, "whole", &video("k10video004"), &whole);
         let plan = store.desktop_library_delete_plan(paths, &["whole".into(), "missing".into()]).unwrap();
-        assert_eq!((plan.requested, plan.local, plan.network, plan.unknown), (2, 1, 0, 1));
-        let receipt = store.desktop_delete_library_files(paths, &["whole".into()], "permanent", false).unwrap();
+        assert_eq!((plan.requested, plan.local, plan.network.len(), plan.unknown), (2, 1, 0, vec!["missing".to_owned()]));
+        let receipt = store.desktop_delete_library_files(paths, &["whole".into()], "permanent", &[]).unwrap();
         assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
         assert!(!whole.exists() && neighbour.is_file());
         never_downloaded(store, paths, &subscription, &canonical("k10video004"));
@@ -1280,7 +1282,7 @@ fn k10_an_interrupted_delete_never_leads_to_a_redownload_or_a_false_record() {
         never_downloaded(store, paths, &subscription, &canonical("k10video004"));
         // Storage that does not answer: nothing is deleted and nothing is marked.
         library_file(store, "away", &video("k10video005"), &root.join("offline_share").join("folder").join("other.mkv"));
-        let receipt = store.desktop_delete_library_files(paths, &["away".into()], "permanent", true).unwrap();
+        let receipt = store.desktop_delete_library_files(paths, &["away".into()], "permanent", &["away".into()]).unwrap();
         assert_eq!((receipt.deleted, receipt.failed, status_of(store, "away").as_str()), (0, 1, "available"), "{:?}", receipt.results);
     });
 }

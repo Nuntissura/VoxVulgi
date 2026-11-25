@@ -18,7 +18,8 @@ import { MediaDestination } from "../components/archiver/MediaDestination";
 import { SubscriptionIndexStatus } from "../components/archiver/SubscriptionIndexStatus";
 import { SinglesBatchResults } from "../components/archiver/SinglesBatchResults";
 import { FileDeletionResults, type LibraryFileDeleteReceipt } from "../components/archiver/FileDeletionResults";
-import { libraryDeleteQuestion } from "../lib/libraryDeleteQuestion";
+import { InWindowQuestion, type WindowQuestion } from "../components/InWindowQuestion";
+import { deleteLibraryFiles } from "../lib/libraryDeleteQuestion";
 import { ThumbnailPreview } from "../components/archiver/ThumbnailPreview";
 import { mediaLibraryMatchLabel, MediaLibraryRow } from "../components/archiver/MediaLibraryRow";
 import { MediaLibraryInspector } from "../components/archiver/MediaLibraryInspector";
@@ -1356,6 +1357,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   } | null>(null);
   const [showMediaLibrarySelectionTools, setShowMediaLibrarySelectionTools] = useState(false);
   const [fileActionReceipts, setFileActionReceipts] = useState<LibraryFileDeleteReceipt[]>([]);
+  const [windowQuestion, setWindowQuestion] = useState<(WindowQuestion & { answer: (accepted: boolean) => void }) | null>(null);
   const [libraryFileDeleteMode, setLibraryFileDeleteMode] = useState<"trash" | "permanent">(
     "trash",
   );
@@ -2587,56 +2589,37 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     }
   }
 
+  function askInWindow(question: WindowQuestion): Promise<boolean> {
+    return new Promise((resolve) => setWindowQuestion({ ...question, answer: resolve }));
+  }
+
   async function deleteSelectedVideoFiles(
     itemIds: string[],
     surface: "subscription" | "media_library",
   ) {
     if (!itemIds.length) return false;
-    const permanent = libraryFileDeleteMode === "permanent";
-    let onNetwork = 0;
-    try {
-      onNetwork = (await invoke<{ network: number }>("library_file_delete_plan", { itemIds })).network;
-    } catch (e) {
-      setError(`Could not check where the selected files are. Nothing was deleted. ${String(e)}`);
-      return false;
-    }
     const sharedFileWarning = surface === "subscription"
       ? " This removes the saved file across VoxVulgi, including from any other playlist that shares it. The upstream playlist is unchanged."
       : "";
-    const accepted = await confirm(
-      libraryDeleteQuestion(itemIds.length, onNetwork, permanent) + sharedFileWarning,
-      {
-        title: permanent || onNetwork > 0 ? "Permanently delete selected media" : "Delete selected media",
-        kind: "warning",
-        okLabel: permanent || onNetwork === itemIds.length ? "Delete permanently" : onNetwork > 0 ? "Recycle and delete permanently" : "Move to Recycle Bin",
-        cancelLabel: "Cancel",
-      },
-    );
-    if (!accepted) return false;
     setBusy(true);
     setError(null);
     setNotice(null);
     setFileActionReceipts([]);
     try {
-      const totals = { deleted: 0, already_deleted: 0, failed: 0 };
-      let processed = 0;
-      let interruptedError: string | null = null;
-      for (let offset = 0; offset < itemIds.length; offset += 500) {
-        const batch = itemIds.slice(offset, offset + 500);
-        setNotice(`Deleting selected media: ${processed} of ${itemIds.length} processed…`);
-        try {
-          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: libraryFileDeleteMode, networkDeleteConfirmed: onNetwork > 0 });
-          setFileActionReceipts((previous) => [...previous, receipt]);
-          totals.deleted += receipt.deleted;
-          totals.already_deleted += receipt.already_deleted;
-          totals.failed += receipt.failed;
-          processed += receipt.requested;
-        } catch (batchError) {
-          interruptedError = `Stopped after ${processed} of ${itemIds.length} items: ${String(batchError)}. ${totals.deleted} deleted; selection kept for review.`;
-          break;
-        }
-      }
-      setNotice(`Media file action${interruptedError ? " stopped" : " complete"}: ${totals.deleted} deleted, ${totals.already_deleted} already deleted, ${totals.failed} failed. Metadata and source memberships were preserved.`);
+      const run = await deleteLibraryFiles({
+        itemIds, mode: libraryFileDeleteMode, note: sharedFileWarning, call: invoke, ask: askInWindow,
+        onProgress: (progress) => {
+          setFileActionReceipts([...progress.receipts]);
+          setNotice(`Deleting selected media: ${progress.processed} of ${itemIds.length} processed…`);
+        },
+      });
+      if (run.canceled) return false;
+      const interruptedError = run.error
+        ? `Stopped after ${run.processed} of ${itemIds.length} items: ${run.error}. ${run.deleted} deleted; selection kept for review.`
+        : null;
+      const totals = { failed: run.failed + run.unknown };
+      const notKnown = run.unknown ? ` ${run.unknown} not deleted because it is not known now where ${run.unknown === 1 ? "that file is" : "those files are"}.` : "";
+      setNotice(`Media file action${interruptedError ? " stopped" : " complete"}: ${run.deleted} deleted, ${run.already_deleted} already deleted, ${run.failed} failed.${notKnown} Metadata and source memberships were preserved.`);
       if (surface === "subscription") {
         setSubscriptionMediaRevision((value) => value + 1);
       } else {
@@ -4768,6 +4751,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       {error ? <div className="error">{error}</div> : null}
       {notice ? <p role="status" className="archiver-notice">{notice}</p> : null}
       <FileDeletionResults receipts={fileActionReceipts} />
+      <InWindowQuestion pending={visible ? windowQuestion : null} onAnswer={(accepted) => { windowQuestion?.answer(accepted); setWindowQuestion(null); }} />
 
       {showVideoBatchPanel ? (
         <div
@@ -6540,7 +6524,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             <button type="button" disabled={busy || canonicalResultsPending || selectingAllMatches || mediaLibraryFilteredTotal === 0} data-agent-action-id="archiver.instagram.gallery.select-all" data-agent-effect-class="read_only" onClick={() => void selectAllMatchingMedia()}>Select all {mediaLibraryFilteredTotal} matches</button>
             <button type="button" disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0} data-agent-safe-action="true" onClick={() => setMediaLibrarySelectedIds(new Set())}>Clear selection</button>
             <label>Delete method <select value={libraryFileDeleteMode} data-agent-action-id="archiver.instagram.gallery.delete-method" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setLibraryFileDeleteMode(event.currentTarget.value === "permanent" ? "permanent" : "trash")}><option value="trash">Recycle Bin (empty it to free space)</option><option value="permanent">Permanent (free space now)</option></select></label>
-            <button type="button" disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0} onClick={() => void deleteSelectedVideoFiles(Array.from(mediaLibrarySelectedIds), "media_library")}>Delete selected files ({mediaLibrarySelectedIds.size})</button>
+            <button type="button" disabled={busy || canonicalResultsPending || mediaLibrarySelectedIds.size === 0} data-agent-action-id="archiver.gallery.ask-delete" data-agent-effect-class="read_only" onClick={() => void deleteSelectedVideoFiles(Array.from(mediaLibrarySelectedIds), "media_library")}>Delete selected files ({mediaLibrarySelectedIds.size})</button>
           </div>
 
         </div>
@@ -7089,6 +7073,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             <button
               type="button"
               disabled={mediaLibraryActionsBlocked || mediaLibrarySelectedAvailableIds.length === 0}
+              data-agent-action-id="library.ask-delete"
+              data-agent-effect-class="read_only"
               onClick={() =>
                 deleteSelectedVideoFiles(mediaLibrarySelectedAvailableIds, "media_library")
               }

@@ -182,7 +182,7 @@ fn k11_installed_file_work_on_the_test_root() {
         let neighbour = created.file(&library, "neighbour.mkv");
         library_video(store, "k11first", "k11video002", &first);
         library_video(store, "k11neighbour", "k11video003", &neighbour);
-        let receipt = store.desktop_delete_library_files(paths, &["k11first".into()], "permanent", false).unwrap();
+        let receipt = store.desktop_delete_library_files(paths, &["k11first".into()], "permanent", &["k11first".into()]).unwrap();
         assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
         assert!(!first.exists() && neighbour.is_file());
         assert_eq!(item(store, "k11first")["file_status"], "operator_deleted");
@@ -192,14 +192,14 @@ fn k11_installed_file_work_on_the_test_root() {
         //    then deletes exactly that file there. On a local folder it is not exercised here: it
         //    would put the test's file into the user's Recycle Bin.
         let plan = store.desktop_library_delete_plan(paths, &["k11neighbour".into()]).unwrap();
-        assert_eq!((plan.network, plan.local), if network { (1, 0) } else { (0, 1) }, "{plan:?}");
+        assert_eq!((plan.network.len(), plan.local), if network { (1, 0) } else { (0, 1) }, "{plan:?}");
         if network {
             let third = created.file(&library, "third.mkv");
-            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", false).unwrap();
+            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", &[]).unwrap();
             assert_eq!((receipt.deleted, receipt.results[0].outcome.as_str()), (0, "network_delete_not_confirmed"), "{:?}", receipt.results);
             assert!(neighbour.is_file());
             assert_eq!(item(store, "k11neighbour")["file_status"], "available");
-            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", true).unwrap();
+            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", &["k11neighbour".into()]).unwrap();
             assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
             assert!(!neighbour.exists() && third.is_file());
             let row = item(store, "k11neighbour");

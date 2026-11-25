@@ -65,7 +65,18 @@ LET $removed_media = array::concat($identities, IF $source = NULL { [] } ELSE { 
 FOR $media IN $removed_media {
     LET $active = SELECT VALUE vv_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
         WHERE service = $media.service AND media_id = $media.media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 1;
-    IF array::len($active) = 0 AND ($item.vv_id ?? NONE) != NONE {
+    -- Another record of the same media keeps it: only this duplicate goes.
+    LET $owner = type::record('media_source_identity', string::concat($media.service, '__', $media.media_id)).library_item_id ?? NULL;
+    LET $linked = IF $owner != NULL AND $owner != $item_id AND type::record('library_item', $owner).vv_id != NONE { $owner } ELSE { NULL };
+    LET $same = IF $linked != NULL { [$linked] } ELSE {
+        SELECT VALUE vv_id FROM library_item WITH INDEX idx_vv_library_uri
+            WHERE source_uri = $media.canonical_url AND vv_id != $item_id LIMIT 1
+    };
+    IF array::len($same) > 0 {
+        UPDATE type::record('media_source_identity', string::concat($media.service, '__', $media.media_id))
+            SET library_item_id = $same[0], updated_at_ms = $now WHERE library_item_id = $item_id RETURN NONE;
+    };
+    IF array::len($same) = 0 AND array::len($active) = 0 AND ($item.vv_id ?? NONE) != NONE {
         LET $member = SELECT source_subscription_id, source_title_snapshot FROM media_source_membership
             WITH INDEX idx_vv_search_membership_media
             WHERE media_id = $media.media_id AND service = $media.service LIMIT 1;

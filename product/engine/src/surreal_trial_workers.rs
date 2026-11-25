@@ -977,10 +977,11 @@ fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerContr
     let stopped = || control.stopped.load(Ordering::Acquire);
     let mut next_start_retries = Instant::now();
     let mut held_cursor = String::new();
+    let mut pending_deletes_cursor = String::new();
     while !stopped() {
         if Instant::now() >= next_start_retries {
             next_start_retries = Instant::now() + MAINTENANCE_TICK;
-            match store.reconcile_pending_deletes(paths) {
+            match store.reconcile_pending_deletes(paths, &mut pending_deletes_cursor) {
                 Ok(settled) if settled != Default::default() => eprintln!("Interrupted deletions settled: {settled:?}"),
                 Ok(_) => {}
                 Err(error) => eprintln!("Could not settle interrupted deletions: {error}"),

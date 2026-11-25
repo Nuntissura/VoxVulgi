@@ -9,7 +9,7 @@ import { subscriptionWaitText } from "../src/components/archiver/SubscriptionWai
 import { subscriptionStopNotice } from "../src/components/archiver/SubscriptionStopButton";
 import { cancelJobLabel } from "../src/lib/downloadActivity";
 import { jobWaitText } from "../src/lib/jobWaitText";
-import { libraryDeleteQuestion } from "../src/lib/libraryDeleteQuestion";
+import { deleteLibraryFiles, libraryDeleteRequest, type LibraryDeletePlan } from "../src/lib/libraryDeleteQuestion";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (...parts: string[]) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
@@ -124,19 +124,67 @@ test("removing videos from downloads works on the Instagram and TikTok lanes too
 });
 
 test("a delete says how many files are on network storage and confirms that they are deleted there for good", () => {
-  assert.match(libraryDeleteQuestion(3, 0, false), /^Move 3 selected media files to the OS Recycle Bin\?/);
-  assert.match(libraryDeleteQuestion(1, 1, false), /^Permanently delete 1 selected media file\? It is on network storage, which has no Recycle Bin, and is deleted there for good\./);
-  assert.match(libraryDeleteQuestion(5, 2, false), /^Move 3 selected local files to the OS Recycle Bin and permanently delete 2 on network storage\?.*deleted there for good\./);
-  assert.match(libraryDeleteQuestion(5, 2, true), /^Permanently delete 5 selected media files\?.*2 of them are on network storage/);
-  for (const question of [libraryDeleteQuestion(2, 0, false), libraryDeleteQuestion(2, 1, false), libraryDeleteQuestion(2, 2, true)]) {
+  const ids = (count: number) => Array.from({ length: count }, (_, index) => `item-${index}`);
+  const ask = (total: number, network: number, permanent: boolean) => libraryDeleteRequest(ids(total),
+    { requested: total, local: total - network, network: ids(network), unknown: [], shared: [] }, permanent).question;
+  assert.match(ask(3, 0, false), /^Move 3 selected media files to the OS Recycle Bin\?/);
+  assert.match(ask(1, 1, false), /^Permanently delete 1 selected media file\? It is on network storage, which has no Recycle Bin, and is deleted there for good\./);
+  assert.match(ask(5, 2, false), /^Move 3 selected local files to the OS Recycle Bin and permanently delete 2 on network storage\?.*deleted there for good\./);
+  assert.match(ask(5, 2, true), /^Permanently delete 5 selected media files\?.*2 of them are on network storage/);
+  for (const question of [ask(2, 0, false), ask(2, 1, false), ask(2, 2, true)]) {
     assert.match(question, /never downloads them again by itself\.$/);
   }
   const library = read("src", "pages", "LibraryPage.tsx");
-  assert.ok(library.includes('invoke<{ network: number }>("library_file_delete_plan", { itemIds })'));
-  assert.ok(library.includes("mode: libraryFileDeleteMode, networkDeleteConfirmed: onNetwork > 0 });"));
+  assert.ok(library.includes("await deleteLibraryFiles({"), "the window deletes only through the checked path");
+  assert.ok(!library.includes('"library_file_delete"'));
   assert.ok(read("src", "components", "archiver", "FileDeletionResults.tsx").includes('"network_delete_not_confirmed"'));
+  // An agent can open and cancel the question; only the operator's click confirms it.
+  const dialog = read("src", "components", "InWindowQuestion.tsx");
+  assert.match(dialog, /data-agent-action-id="library\.delete-question\.cancel"/);
+  assert.match(dialog, /<button type="button" onClick=\{\(\) => onAnswer\(true\)\}>/);
   // No agent command deletes media files.
   assert.doesNotMatch(read("src-tauri", "src", "surreal_desktop_bridge.rs"), /desktop_delete_library_files|library_file_delete/);
+});
+
+test("a delete names what is on network storage, deletes nothing of unknown location, and asks again for what turned up there", async () => {
+  type Call = { command: string; args: any };
+  const run = async (plans: LibraryDeletePlan[], answers: boolean[], outcome: (id: string, confirmed: string[], round: number) => string, mode: "trash" | "permanent" = "trash") => {
+    const calls: Call[] = [];
+    const questions: string[] = [];
+    let round = -1;
+    const result = await deleteLibraryFiles({
+      itemIds: ["net", "away", "disk", "moves"], mode,
+      ask: async ({ question }) => { questions.push(question); return answers.shift() ?? false; },
+      call: async (command, args: any) => {
+        calls.push({ command, args });
+        if (command === "library_file_delete_plan") { round += 1; return plans[round] as any; }
+        const results = args.itemIds.map((item_id: string) => ({ item_id, title: null, media_path: null, message: "", outcome: outcome(item_id, args.networkConfirmedItemIds, round) }));
+        const count = (name: string) => results.filter((entry: any) => entry.outcome === name).length;
+        return { mode, requested: results.length, deleted: count("deleted"), already_deleted: 0, failed: results.length - count("deleted"), results } as any;
+      },
+    });
+    return { result, calls, questions, deletes: calls.filter((call) => call.command === "library_file_delete").map((call) => call.args) };
+  };
+  const plan: LibraryDeletePlan = { requested: 4, local: 2, network: ["net"], unknown: ["away"], shared: ["disk"] };
+  const later: LibraryDeletePlan = { requested: 1, local: 0, network: ["moves"], unknown: [], shared: [] };
+  const engine = (id: string, confirmed: string[], round: number) => id === "moves" && round === 0 ? "network_delete_not_confirmed" : id === "net" && !confirmed.includes(id) ? "network_delete_not_confirmed" : "deleted";
+  for (const mode of ["trash", "permanent"] as const) {
+    const { result, questions, deletes } = await run([plan, later], [true, true], engine, mode);
+    assert.deepEqual(deletes.map((args) => [args.itemIds, args.networkConfirmedItemIds]), [[["net", "disk", "moves"], ["net"]], [["moves"], ["moves"]]], "never the file of unknown location");
+    assert.match(questions[0], /It is not known now where 1 of the selected files is, .*: it is not deleted\./);
+    assert.match(questions[0], /1 of these files also belongs to another library record, which loses its file too\./);
+    assert.match(questions[1], /^One file was found on network storage only while deleting and was not deleted\./);
+    assert.deepEqual([result.deleted, result.failed, result.unknown, result.canceled], [3, 0, 1, false]);
+  }
+  // The second question is refused: that file stays.
+  const refused = await run([plan, later], [true, false], engine);
+  assert.deepEqual([refused.result.deleted, refused.result.failed, refused.deletes.length], [2, 1, 1]);
+  // Canceled: nothing is sent.
+  const canceled = await run([plan], [false], engine);
+  assert.deepEqual([canceled.result.canceled, canceled.deletes.length], [true, 0]);
+  // Only unknown locations: nothing is asked and nothing is sent.
+  const unknown = await run([{ requested: 4, local: 0, network: [], unknown: ["net", "away", "disk", "moves"], shared: [] }], [true], engine);
+  assert.deepEqual([unknown.questions.length, unknown.deletes.length, unknown.result.unknown], [0, 0, 4]);
 });
 
 test("there is no separate Active switch: a subscription runs or is stopped, and adding it again restarts it", () => {

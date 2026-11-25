@@ -44,9 +44,13 @@ IF $source != NULL {
             created_at_ms = created_at_ms ?? $now, updated_at_ms = $now RETURN NONE;
     };
 };
-LET $direct_jobs = SELECT VALUE vv_id FROM job WHERE item_id = $item_id AND status IN ['queued', 'running'];
-LET $active_jobs = SELECT VALUE active_job_id FROM media_source_identity WHERE library_item_id = $item_id;
-LET $provider_jobs = SELECT VALUE job_id FROM provider_subscription_item WHERE library_item_id = $item_id;
+-- Other records of the same file lose it too.
+LET $same_file = SELECT VALUE vv_id FROM library_item WHERE media_path.?.lowercase() = string::lowercase($path)
+    AND vv_id != $item_id AND file_status IN ['available', 'delete_pending'];
+LET $item_ids = array::concat([$item.vv_id], $same_file);
+LET $direct_jobs = SELECT VALUE vv_id FROM job WHERE item_id IN $item_ids AND status IN ['queued', 'running'];
+LET $active_jobs = SELECT VALUE active_job_id FROM media_source_identity WHERE library_item_id IN $item_ids;
+LET $provider_jobs = SELECT VALUE job_id FROM provider_subscription_item WHERE library_item_id IN $item_ids;
 LET $jobs = array::distinct(array::flatten([$direct_jobs, $active_jobs, $provider_jobs]))
     .filter(|$id| $id != NONE AND $id != NULL).map(|$id| type::record('job', $id));
 LET $running = SELECT VALUE vv_id FROM $jobs WHERE status = 'running' LIMIT 1;
@@ -60,6 +64,23 @@ UPDATE $item SET file_status = 'delete_pending', file_status_changed_at_ms = $no
     file_status_change_source = 'operator', file_delete_method = $mode,
     file_redownload_authorized_job_id = NULL, native_delete_nonce = $nonce RETURN NONE;
 RETURN { reserved: true, was_pending: $was_pending };
+COMMIT;
+"#;
+
+/// A `delete_pending` record without a reservation: its media is tied to it, as `RESERVE` does.
+const ADOPT: &str = r#"
+BEGIN TRANSACTION;
+LET $adopted = UPDATE type::record('library_item', $item_id) SET native_delete_nonce = $nonce
+    WHERE file_status = 'delete_pending' AND (native_delete_nonce ?? NULL) = NULL RETURN AFTER;
+IF array::len($adopted) = 1 AND $source != NULL {
+    LET $media_id = string::slice($source.media, 1);
+    LET $identity = type::record('media_source_identity', string::concat($source.service, '__', $media_id));
+    IF ($identity.library_item_id ?? '') = '' {
+        UPSERT $identity SET service = $source.service, media_id = $media_id,
+            canonical_url = canonical_url ?? string::slice($source.url, 1), library_item_id = $item_id,
+            repair_state = 'operator_deleted', created_at_ms = created_at_ms ?? $now, updated_at_ms = $now RETURN NONE;
+    };
+};
 COMMIT;
 "#;
 
@@ -98,6 +119,24 @@ LET $removal_id = ($history[0] ?? 0) + 1;
 CREATE type::record('library_removal_history', <string> $removal_id) SET vv_id = $removal_id,
     item_id = $item_id, title = $item.title, media_path = $item.media_path, removed_at_ms = $now,
     delete_method = $mode RETURN NONE;
+-- The same file under another record is gone as well; that record and its media are not left as
+-- if it were still there.
+LET $same_file = SELECT id, vv_id, title, media_path FROM library_item
+    WHERE media_path.?.lowercase() = string::lowercase($item.media_path) AND vv_id != $item_id
+        AND file_status IN ['available', 'delete_pending'];
+FOR $index IN 0..array::len($same_file) {
+    LET $other = $same_file[$index];
+    LET $other_removal = $removal_id + 1 + $index;
+    CREATE type::record('library_removal_history', <string> $other_removal) SET vv_id = $other_removal,
+        item_id = $other.vv_id, title = $other.title, media_path = $other.media_path, removed_at_ms = $now,
+        delete_method = $mode RETURN NONE;
+    UPDATE $other.id SET file_status = 'operator_deleted', file_status_changed_at_ms = $now,
+        file_status_change_source = 'operator', file_delete_method = $mode, native_delete_nonce = NONE,
+        file_redownload_authorized_job_id = NULL RETURN NONE;
+};
+LET $same_file_ids = $same_file.vv_id;
+UPDATE media_source_identity SET active_job_id = NULL, repair_state = 'operator_deleted', updated_at_ms = $now
+    WHERE library_item_id IN $same_file_ids RETURN NONE;
 LET $identities = SELECT service, media_id FROM media_source_identity WHERE library_item_id = $item_id;
 LET $identity_keys = $identities.map(|$identity| [$identity.service, $identity.media_id]);
 LET $member_rows = SELECT service, media_id, source_subscription_id FROM media_source_membership
@@ -324,18 +363,53 @@ fn inspect_row_file(target: PathBuf) -> Result<RowFile, String> {
     }
 }
 
-/// The outcome of a delete without a Recycle Bin that nobody confirmed as permanent.
+/// A delete that was confirmed as permanent for this record because it is on network storage.
+const NETWORK_PERMANENT: &str = "network_permanent";
+
+/// The outcome of a delete on network storage that nobody confirmed for this record.
 const NETWORK_NOT_CONFIRMED: &str = "network_delete_not_confirmed";
 const NO_RECYCLE_BIN_MESSAGE: &str = "This file is on network storage, which has no Recycle Bin. Nothing was deleted. \
     It can only be deleted there for good, and that has to be confirmed.";
+/// The outcome for a file whose location is not known now.
+const LOCATION_UNKNOWN: &str = "storage_location_unknown";
+const LOCATION_UNKNOWN_MESSAGE: &str = "It is not known now where this file is: its drive is not connected. Nothing was deleted.";
 
-/// Windows keeps no Recycle Bin on network shares: a shell delete there can remove the file for
-/// good. The path is the one after alias resolution, so an alias to a share counts as the share.
-pub(crate) fn on_network_storage(path: &Path) -> bool {
-    network_path(path, drive_is_remote)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StorageKind {
+    Local,
+    /// Windows keeps no Recycle Bin on network shares: a shell delete there can remove the file
+    /// for good.
+    Network,
+    /// For example a mapped drive that is not connected; never treated as local.
+    Unknown,
 }
 
-fn network_path(path: &Path, drive_is_remote: impl Fn(u8) -> bool) -> bool {
+pub(crate) fn on_network_storage(path: &Path) -> bool {
+    storage_kind(path) == StorageKind::Network
+}
+
+/// Where a file is. The path is the one after alias resolution, so an alias to a share counts as
+/// the share. Storage is not touched.
+fn storage_kind(path: &Path) -> StorageKind {
+    #[cfg(test)]
+    if let Some(kind) = STORAGE_FOR_TEST.lock().unwrap().iter().find(|(root, _)| path.starts_with(root)).map(|(_, kind)| *kind) {
+        return kind;
+    }
+    kind_of_path(path, drive_kind)
+}
+
+/// Folders a test declares to be on network storage or of unknown location.
+#[cfg(test)]
+static STORAGE_FOR_TEST: Mutex<Vec<(PathBuf, StorageKind)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn storage_for_test(root: &Path, kind: StorageKind) {
+    let mut known = STORAGE_FOR_TEST.lock().unwrap();
+    known.retain(|(known, _)| known != root);
+    known.push((root.to_path_buf(), kind));
+}
+
+fn kind_of_path(path: &Path, drive_kind: impl Fn(u8) -> StorageKind) -> StorageKind {
     let text = path.to_string_lossy().replace('/', "\\");
     let text = text.as_str();
     let drive = |rest: &str| {
@@ -343,33 +417,56 @@ fn network_path(path: &Path, drive_is_remote: impl Fn(u8) -> bool) -> bool {
         (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':').then(|| bytes[0].to_ascii_uppercase())
     };
     if let Some(rest) = text.strip_prefix("\\\\?\\").or_else(|| text.strip_prefix("\\\\.\\")) {
-        // Any other device path is not known to have a Recycle Bin either.
-        return drive(rest).is_none_or(drive_is_remote);
+        let share = rest.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("UNC\\"));
+        return if share { StorageKind::Network } else { drive(rest).map_or(StorageKind::Unknown, drive_kind) };
     }
     if text.starts_with("\\\\") {
-        return true;
+        return StorageKind::Network;
     }
-    drive(text).is_some_and(drive_is_remote)
+    drive(text).map_or(StorageKind::Unknown, drive_kind)
 }
 
 #[cfg(windows)]
-fn drive_is_remote(letter: u8) -> bool {
-    const DRIVE_REMOTE: u32 = 4;
+fn drive_kind(letter: u8) -> StorageKind {
     let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
-    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+    drive_type_kind(unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) })
 }
 
 #[cfg(not(windows))]
-fn drive_is_remote(_letter: u8) -> bool {
-    false
+fn drive_kind(_letter: u8) -> StorageKind {
+    StorageKind::Local
 }
 
-/// Every Recycle Bin delete of the product goes through here; a network path is never handed on.
-fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
-    if on_network_storage(target) {
-        return Err(NO_RECYCLE_BIN_MESSAGE.into());
+/// `GetDriveTypeW`: a drive without a root, such as a mapped drive that is not connected, and a
+/// drive of unknown type are not local.
+fn drive_type_kind(drive_type: u32) -> StorageKind {
+    match drive_type {
+        4 => StorageKind::Network,
+        2 | 3 | 5 | 6 => StorageKind::Local,
+        _ => StorageKind::Unknown,
     }
+}
+
+/// Every Recycle Bin delete of the product goes through here; only a local file is handed on.
+fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
+    match storage_kind(target) {
+        StorageKind::Local => recycle(target),
+        StorageKind::Network => Err(NO_RECYCLE_BIN_MESSAGE.into()),
+        StorageKind::Unknown => Err(LOCATION_UNKNOWN_MESSAGE.into()),
+    }
+}
+
+#[cfg(not(test))]
+fn recycle(target: &Path) -> Result<(), String> {
     trash::delete(target).map_err(|error| error.to_string())
+}
+
+/// Tests keep out of the operator's Recycle Bin.
+#[cfg(test)]
+fn recycle(target: &Path) -> Result<(), String> {
+    let mut name = target.as_os_str().to_owned();
+    name.push(".recycled");
+    fs::rename(target, name).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -378,16 +475,29 @@ mod network_storage_tests {
 
     #[test]
     fn k10_network_paths_are_recognized_in_every_spelling() {
-        let mapped = |letter: u8| letter == b'Z';
+        let drives = |letter: u8| match letter {
+            b'Z' => drive_type_kind(4),
+            // A mapped drive that is not connected has no root directory.
+            b'Y' => drive_type_kind(1),
+            b'X' => drive_type_kind(0),
+            _ => drive_type_kind(3),
+        };
         for path in [
             r"\\nas\video\clip.mkv", r"\\?\UNC\nas\video\clip.mkv", r"\\?\unc\nas\video\clip.mkv", "//nas/video/clip.mkv",
             r"\\.\UNC\nas\video\clip.mkv", r"Z:\video\clip.mkv", r"z:/video/clip.mkv", r"\\?\Z:\video\clip.mkv",
-            r"\\?\Volume{0000}\clip.mkv",
         ] {
-            assert!(network_path(Path::new(path), mapped), "{path}");
+            assert_eq!(kind_of_path(Path::new(path), drives), StorageKind::Network, "{path}");
         }
-        for path in [r"C:\video\clip.mkv", r"\\?\C:\video\clip.mkv", r"D:/video/clip.mkv", r"relative\clip.mkv", ""] {
-            assert!(!network_path(Path::new(path), mapped), "{path}");
+        for path in [r"C:\video\clip.mkv", r"\\?\C:\video\clip.mkv", r"D:/video/clip.mkv"] {
+            assert_eq!(kind_of_path(Path::new(path), drives), StorageKind::Local, "{path}");
+        }
+        for path in [r"Y:\video\clip.mkv", r"\\?\Y:\video\clip.mkv", r"X:\clip.mkv", r"\\?\Volume{0000}\clip.mkv", r"relative\clip.mkv", ""] {
+            assert_eq!(kind_of_path(Path::new(path), drives), StorageKind::Unknown, "{path}");
+        }
+        // No drive of this machine has this letter: it is unknown, and the Recycle Bin gets nothing.
+        if let Some(free) = (b'A'..=b'Z').rev().find(|letter| drive_kind(*letter) == StorageKind::Unknown) {
+            let path = format!("{}:\\clip.mkv", char::from(free));
+            assert_eq!(move_to_recycle_bin(Path::new(&path)), Err(LOCATION_UNKNOWN_MESSAGE.to_owned()));
         }
         // This machine's own temporary folder is local.
         assert!(!on_network_storage(&std::env::temp_dir()));
@@ -410,7 +520,7 @@ mod network_storage_tests {
         let code = format!("{before}{}", tests.split_once(&format!("/// Removes {}", "the row")).unwrap().1);
         assert_eq!(code.matches("trash::delete(").count(), 1, "only move_to_recycle_bin calls the Recycle Bin");
         assert_eq!(code.matches("move_to_recycle_bin(&target)?").count(), 2);
-        assert!(code.matches("on_network_storage(").count() >= 4, "refused before the deletion is reserved");
+        assert!(code.matches("match storage_kind(").count() >= 2, "decided before the deletion is reserved and again at the delete");
     }
 }
 
@@ -427,7 +537,11 @@ fn delete_installed_row_file(
         RowFile::Present(target) => {
             match mode {
                 "trash" => move_to_recycle_bin(&target)?,
-                "permanent" => fs::remove_file(&target).map_err(|error| error.to_string())?,
+                // Confirmed for a file on network storage, and only there.
+                NETWORK_PERMANENT if storage_kind(&target) != StorageKind::Network => {
+                    return Err("media location changed while the deletion was prepared; nothing was deleted".into());
+                }
+                "permanent" | NETWORK_PERMANENT => fs::remove_file(&target).map_err(|error| error.to_string())?,
                 value => return Err(format!("unsupported file deletion mode: {value}")),
             }
             Ok((target, true))
@@ -477,24 +591,42 @@ impl SurrealTrial {
     /// Settles deletions that were reserved but not recorded, after a crash between the two. Until
     /// then the record is neither available nor deleted and nothing downloads its media. No file
     /// is deleted here.
-    pub(crate) fn reconcile_pending_deletes(&self, paths: &AppPaths) -> Result<PendingDeletes, String> {
+    pub(crate) fn reconcile_pending_deletes(&self, paths: &AppPaths, cursor: &mut String) -> Result<PendingDeletes, String> {
         let rows = self.query(
-            "SELECT vv_id, media_path, native_delete_nonce AS nonce, file_delete_method AS mode FROM library_item
-                WITH INDEX idx_vv_library_status_created
-                WHERE file_status = 'delete_pending' AND native_delete_nonce != NONE AND native_delete_nonce != NULL LIMIT $limit;",
-            json!({"limit": PENDING_DELETES_PER_STEP}),
+            "SELECT <string>vv_id AS key, vv_id, media_path, source_uri, native_delete_nonce ?? NULL AS nonce, file_delete_method AS mode
+                FROM library_item WITH INDEX idx_vv_library_status_created
+                WHERE file_status = 'delete_pending' AND <string>vv_id > string::slice($cursor, 1) ORDER BY key LIMIT $limit;",
+            json!({"cursor": format!("~{cursor}"), "limit": PENDING_DELETES_PER_STEP}),
         )?;
+        let rows = rows.first().and_then(Value::as_array).cloned().unwrap_or_default();
+        // Storage that stays away must not keep the records behind it from being settled.
+        *cursor = if rows.len() < PENDING_DELETES_PER_STEP { String::new() } else {
+            rows.last().and_then(|row| row["key"].as_str()).unwrap_or_default().to_owned()
+        };
         let mut settled = PendingDeletes::default();
-        for row in rows.first().and_then(Value::as_array).into_iter().flatten() {
-            let (Some(item_id), Some(path), Some(nonce)) = (
-                row["vv_id"].as_str(), row["media_path"].as_str(), row["nonce"].as_str(),
-            ) else { continue };
+        for row in &rows {
+            let (Some(item_id), Some(path)) = (row["vv_id"].as_str(), row["media_path"].as_str()) else { continue };
             // A deletion that runs now settles itself.
             let Ok(_active) = InFlight::acquire(paths, item_id) else { continue };
             let found = if self_contained_profile(paths) {
                 owned_media_target(&paths.base_dir, Path::new(path)).map(|(_, exists)| exists)
             } else {
                 installed_row_file(paths, path).map(|file| matches!(file, RowFile::Present(_)))
+            };
+            // A deletion the SQLite application left half done has no reservation of its own yet.
+            let adopted;
+            let nonce = match row["nonce"].as_str() {
+                Some(nonce) => nonce,
+                None if found.is_err() => { settled.waiting += 1; continue }
+                None => {
+                    let source = row["source_uri"].as_str().and_then(canonical_media_source).map(|source| json!({
+                        "service": source.service, "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
+                    }));
+                    adopted = Uuid::new_v4().to_string();
+                    let _writer = self.lock_trial_work()?;
+                    self.query(ADOPT, json!({"item_id": item_id, "nonce": adopted, "source": source, "now": now_ms()}))?;
+                    adopted.as_str()
+                }
             };
             match found {
                 Err(_) => settled.waiting += 1,
@@ -528,38 +660,53 @@ impl SurrealTrial {
         })).unwrap();
     }
 
-    /// How many of these files a delete finds on network storage. Nothing is changed. A location
-    /// that cannot be resolved now counts as unknown; its delete decides again.
+    /// Where the files of these records are, for the confirmation of a delete. Nothing is changed.
     pub fn desktop_library_delete_plan(
         &self, paths: &AppPaths, item_ids: &[String],
     ) -> Result<LibraryFileDeletePlan, String> {
         let mut seen = HashSet::new();
         let ids: Vec<&str> = item_ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty() && seen.insert(*id)).collect();
-        let mut plan = LibraryFileDeletePlan { requested: ids.len(), local: 0, network: 0, unknown: 0 };
-        let mut known = 0;
+        let mut plan = LibraryFileDeletePlan {
+            requested: ids.len(), local: 0, network: Vec::new(), unknown: Vec::new(), shared: Vec::new(),
+        };
+        let mut found = HashSet::new();
         for page in ids.chunks(500) {
             let rows = self.query(
-                "SELECT VALUE media_path FROM $ids.map(|$id| type::record('library_item', $id)) WHERE vv_id != NONE;",
+                "LET $items = SELECT <string>vv_id AS id, vv_id, media_path FROM $ids.map(|$id| type::record('library_item', $id)) WHERE vv_id != NONE;
+                 LET $lower = array::distinct($items.map(|$item| string::lowercase($item.media_path ?? '')));
+                 LET $same = SELECT <string>vv_id AS id, string::lowercase(media_path) AS path FROM library_item
+                    WHERE media_path.?.lowercase() IN $lower AND file_status IN ['available', 'delete_pending'];
+                 RETURN { items: $items, same: $same };",
                 json!({"ids": page}),
             )?;
-            for path in rows.first().and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-                known += 1;
-                let location = if self_contained_profile(paths) { Ok(PathBuf::from(path)) } else { installed_row_location(paths, path) };
-                match location {
-                    Ok(target) if on_network_storage(&target) => plan.network += 1,
-                    Ok(_) => plan.local += 1,
-                    Err(_) => plan.unknown += 1,
+            let page = rows.last().ok_or("Missing deletion plan")?;
+            let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+            let same: Vec<(String, String)> = page["same"].as_array().into_iter().flatten()
+                .map(|row| (text(row, "id"), text(row, "path"))).collect();
+            for item in page["items"].as_array().into_iter().flatten() {
+                let (id, path) = (text(item, "id"), text(item, "media_path"));
+                found.insert(id.clone());
+                let lower = path.to_lowercase();
+                if same.iter().any(|(other, path)| *path == lower && !seen.contains(other.as_str())) {
+                    plan.shared.push(id.clone());
+                }
+                let location = if self_contained_profile(paths) { Ok(PathBuf::from(&path)) } else { installed_row_location(paths, &path) };
+                match location.map_or(StorageKind::Unknown, |target| storage_kind(&target)) {
+                    StorageKind::Local => plan.local += 1,
+                    StorageKind::Network => plan.network.push(id),
+                    StorageKind::Unknown => plan.unknown.push(id),
                 }
             }
         }
-        plan.unknown += plan.requested.saturating_sub(known);
+        plan.unknown.extend(ids.iter().filter(|id| !found.contains(**id)).map(|id| (*id).to_owned()));
         Ok(plan)
     }
 
-    /// Deletes the files of the selected records. On network storage a `trash` request deletes for
-    /// good, and only when the request says that this was confirmed.
+    /// Deletes the files of the selected records. A file on network storage is deleted there for
+    /// good, and only for a record `network_confirmed` names; one whose location is not known is
+    /// not deleted.
     pub fn desktop_delete_library_files(
-        &self, paths: &AppPaths, item_ids: &[String], mode: &str, network_delete_confirmed: bool,
+        &self, paths: &AppPaths, item_ids: &[String], mode: &str, network_confirmed: &[String],
     ) -> Result<LibraryFileDeleteReceipt, String> {
         let mode = match mode.trim() {
             "trash" => "trash",
@@ -575,7 +722,7 @@ impl SurrealTrial {
             results: Vec::with_capacity(ids.len()),
         };
         for id in ids {
-            let result = self.delete_rehearsal_file(paths, id, mode, network_delete_confirmed);
+            let result = self.delete_rehearsal_file(paths, id, mode, network_confirmed.iter().any(|confirmed| confirmed.trim() == id));
             match result.outcome.as_str() {
                 "deleted" => receipt.deleted += 1,
                 "already_deleted" => receipt.already_deleted += 1,
@@ -587,7 +734,7 @@ impl SurrealTrial {
     }
 
     fn delete_rehearsal_file(
-        &self, paths: &AppPaths, item_id: &str, requested_mode: &str, network_delete_confirmed: bool,
+        &self, paths: &AppPaths, item_id: &str, requested_mode: &str, network_confirmed: bool,
     ) -> LibraryFileDeleteResult {
         let mut result = LibraryFileDeleteResult {
             item_id: item_id.to_string(), title: None, media_path: None, outcome: "failed".into(), message: String::new(),
@@ -608,30 +755,31 @@ impl SurrealTrial {
             // Installed profile: the row's own alias-resolved file, as the SQLite desktop deletes it.
             // Any copy: only this profile's worker output.
             let planned = if !self_contained_profile(paths) {
+                // Decided before storage is asked for anything.
+                match storage_kind(&installed_row_location(paths, &item.media_path)?) {
+                    StorageKind::Unknown => return Ok((LOCATION_UNKNOWN, LOCATION_UNKNOWN_MESSAGE.into())),
+                    StorageKind::Network if !network_confirmed => return Ok((NETWORK_NOT_CONFIRMED, NO_RECYCLE_BIN_MESSAGE.into())),
+                    StorageKind::Network => mode = NETWORK_PERMANENT,
+                    StorageKind::Local => {}
+                }
                 let (row_file, observed) = installed_row_file_observed(paths, &item.media_path);
                 if let Some(observed) = observed {
                     self.commit_media_observations(&[observed]);
                 }
-                let row_file = row_file?;
-                if mode == "trash" && matches!(&row_file, RowFile::Present(target) if on_network_storage(target)) {
-                    if !network_delete_confirmed {
-                        return Ok((NETWORK_NOT_CONFIRMED, NO_RECYCLE_BIN_MESSAGE.into()));
-                    }
-                    mode = "permanent";
-                }
-                Some(match row_file {
+                Some(match row_file? {
                     RowFile::Present(target) | RowFile::Absent(target) => target,
                 })
             } else {
-                let (target, exists) = owned_media_target(&paths.base_dir, stored)?;
-                if mode == "trash" && exists && on_network_storage(&target) {
-                    if !network_delete_confirmed {
-                        return Ok((NETWORK_NOT_CONFIRMED, NO_RECYCLE_BIN_MESSAGE.into()));
-                    }
-                    mode = "permanent";
+                let (target, _) = owned_media_target(&paths.base_dir, stored)?;
+                match storage_kind(&target) {
+                    StorageKind::Unknown => return Ok((LOCATION_UNKNOWN, LOCATION_UNKNOWN_MESSAGE.into())),
+                    StorageKind::Network if !network_confirmed => return Ok((NETWORK_NOT_CONFIRMED, NO_RECYCLE_BIN_MESSAGE.into())),
+                    StorageKind::Network => mode = NETWORK_PERMANENT,
+                    StorageKind::Local => {}
                 }
                 None
             };
+            let stored_mode = if mode == NETWORK_PERMANENT { "permanent" } else { mode };
             let nonce = Uuid::new_v4().to_string();
             let source = item.source_uri.as_str();
             let source = canonical_media_source(source).map(|source| json!({
@@ -641,7 +789,7 @@ impl SurrealTrial {
                 let _writer = self.lock_trial_work()?;
                 decode_projection(self.query(RESERVE, json!({
                     "item_id": item_id, "stored_path": format!("~{}", item.media_path), "nonce": nonce,
-                    "source": source, "mode": mode, "now": now_ms(),
+                    "source": source, "mode": stored_mode, "now": now_ms(),
                 })).map_err(|error| format!("Could not reserve media deletion. The item may be in use or changed: {error}"))?, "reserved")?
             };
             let was_pending = reserve["was_pending"].as_bool().ok_or("Invalid media deletion reservation")?;
@@ -672,7 +820,7 @@ impl SurrealTrial {
             let finalized: Value = {
                 let _writer = self.lock_trial_work()?;
                 decode_projection(self.query(FINALIZE, json!({
-                    "item_id": item_id, "nonce": nonce, "literal_paths": literal_paths, "mode": mode, "now": now_ms(),
+                    "item_id": item_id, "nonce": nonce, "literal_paths": literal_paths, "mode": stored_mode, "now": now_ms(),
                 })).map_err(|error| format!("The file is absent, but deletion finalization failed: {error}"))?, "deleted")?
             };
             if finalized["deleted"] != true { return Err("The file is absent, but the deletion receipt is missing".into()); }

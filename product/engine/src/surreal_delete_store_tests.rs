@@ -1,0 +1,162 @@
+//! WP-0354 K13 H1, L3, L4, M6: what a delete may touch. The store tests of the retry rules run them.
+
+use super::*;
+use crate::surreal_desktop_library::{storage_for_test, StorageKind};
+
+fn record(store: &SurrealTrial, id: &str, number: usize, path: &Path) {
+    library_file(store, id, &format!("https://www.youtube.com/watch?v=k13video{number:03}"), path);
+}
+
+fn written(folder: &Path, name: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(folder).unwrap();
+    let path = folder.join(name);
+    std::fs::write(&path, b"media").unwrap();
+    path
+}
+
+fn outcomes(receipt: &crate::library::LibraryFileDeleteReceipt) -> Vec<&str> {
+    receipt.results.iter().map(|result| result.outcome.as_str()).collect()
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k13_h1_only_the_confirmed_records_are_deleted_on_network_storage() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let (share, unplugged, disk) = (root.join("share"), root.join("unplugged"), root.join("disk"));
+        storage_for_test(&share, StorageKind::Network);
+        storage_for_test(&unplugged, StorageKind::Unknown);
+        let files: Vec<_> = [("net_a", &share), ("net_b", &share), ("gone_drive", &unplugged), ("local", &disk), ("moves", &disk)].into_iter()
+            .enumerate().map(|(number, (id, folder))| {
+                let path = written(folder, &format!("{id}.mkv"));
+                record(store, id, number, &path);
+                path
+            }).collect();
+        let [net_a, net_b, gone_drive, local, moves] = files.as_slice() else { unreachable!() };
+        let ids = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let plan = store.desktop_library_delete_plan(paths, &ids(&["net_a", "net_b", "gone_drive", "local", "missing"])).unwrap();
+        assert_eq!((plan.requested, plan.local), (5, 1));
+        assert_eq!((plan.network, plan.unknown), (ids(&["net_a", "net_b"]), ids(&["gone_drive", "missing"])));
+
+        // One boolean once promoted every row found on the network: only the named record may be.
+        for mode in ["trash", "permanent"] {
+            let receipt = store.desktop_delete_library_files(paths, &ids(&["net_b", "gone_drive"]), mode, &ids(&["net_a"])).unwrap();
+            assert_eq!(outcomes(&receipt), ["network_delete_not_confirmed", "storage_location_unknown"], "{mode}: {:?}", receipt.results);
+            assert!(net_b.is_file() && gone_drive.is_file(), "{mode}");
+            assert_eq!((status_of(store, "net_b"), status_of(store, "gone_drive")), ("available".into(), "available".into()), "{mode}");
+        }
+        // Even a record that was confirmed is not deleted while its location is unknown.
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["gone_drive"]), "trash", &ids(&["gone_drive"])).unwrap();
+        assert_eq!(outcomes(&receipt), ["storage_location_unknown"]);
+        assert!(gone_drive.is_file());
+        // Confirmed on the network: deleted there for good. Confirmed, but local by now: its normal mode.
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["net_a", "local"]), "trash", &ids(&["net_a", "local"])).unwrap();
+        assert_eq!(outcomes(&receipt), ["deleted", "deleted"], "{:?}", receipt.results);
+        assert!(!net_a.exists() && !net_a.with_file_name("net_a.mkv.recycled").exists(), "for good");
+        assert!(!local.exists() && local.with_file_name("local.mkv.recycled").is_file(), "to the Recycle Bin");
+        let method = |id: &str| one(store, "SELECT VALUE file_delete_method FROM ONLY type::record('library_item',$id);", json!({"id":id}));
+        assert_eq!((method("net_a"), method("local")), (json!("permanent"), json!("trash")));
+        // Local when the question was asked, on the network when it is deleted: refused, and asked again.
+        let plan = store.desktop_library_delete_plan(paths, &ids(&["moves"])).unwrap();
+        assert!(plan.network.is_empty() && plan.unknown.is_empty());
+        storage_for_test(&disk, StorageKind::Network);
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["moves"]), "trash", &plan.network).unwrap();
+        assert_eq!(outcomes(&receipt), ["network_delete_not_confirmed"]);
+        assert!(moves.is_file());
+        let again = store.desktop_library_delete_plan(paths, &ids(&["moves"])).unwrap();
+        assert_eq!(again.network, ids(&["moves"]), "the next question names it");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k13_l3_another_record_of_a_deleted_file_is_not_left_as_if_it_were_there() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let file = written(&root.join("media"), "Shared.mkv");
+        record(store, "first", 1, &file);
+        record(store, "second", 2, &file.with_file_name("shared.mkv"));
+        store.query("UPSERT media_source_identity:youtube__k13video002 SET service='youtube', media_id='k13video002',
+            canonical_url='https://www.youtube.com/watch?v=k13video002', library_item_id='second', repair_state='ready' RETURN NONE;", json!({})).unwrap();
+        record(store, "other", 3, &written(&root.join("media"), "Other.mkv"));
+        let ids = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        assert_eq!(store.desktop_library_delete_plan(paths, &ids(&["first", "other"])).unwrap().shared, ids(&["first"]));
+        assert!(store.desktop_library_delete_plan(paths, &ids(&["first", "second"])).unwrap().shared.is_empty(), "both were chosen");
+        // A job that uses the file through the other record keeps it.
+        store.query("CREATE job:busy SET vv_id='busy', item_id='second', status='running', type='asr_local' RETURN NONE;", json!({})).unwrap();
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["first"]), "permanent", &[]).unwrap();
+        assert_eq!(receipt.deleted, 0, "{:?}", receipt.results);
+        assert!(file.is_file());
+        store.query("UPDATE job:busy SET status='succeeded' RETURN NONE;", json!({})).unwrap();
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["first"]), "permanent", &[]).unwrap();
+        assert_eq!(receipt.deleted, 1, "{:?}", receipt.results);
+        assert_eq!((status_of(store, "first"), status_of(store, "second"), status_of(store, "other")),
+            ("operator_deleted".into(), "operator_deleted".into(), "available".into()));
+        let mut removed: Vec<String> = serde_json::from_value(one(store, "SELECT VALUE item_id FROM library_removal_history;", json!({}))).unwrap();
+        removed.sort();
+        assert_eq!(removed, ["first", "second"]);
+        let subscription = subscription(store, paths, Provider::Youtube, "lists_it");
+        never_downloaded(store, paths, &subscription, "https://www.youtube.com/watch?v=k13video002");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k13_l4_every_interrupted_deletion_is_looked_at_and_old_ones_without_a_reservation_settle_safely() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        // More than one step of records on storage that does not answer, and behind them the rest.
+        for number in 0..30 {
+            record(store, &format!("away{number:02}"), 100 + number, &root.join("offline").join("folder").join(format!("{number}.mkv")));
+        }
+        store.query("UPDATE library_item SET file_status='delete_pending', native_delete_nonce='n' RETURN NONE;", json!({})).unwrap();
+        let kept = written(&root.join("media"), "kept.mkv");
+        record(store, "old_kept", 1, &kept);
+        record(store, "old_gone", 2, &root.join("media").join("gone.mkv"));
+        store.query("UPDATE library_item SET file_status='delete_pending' WHERE vv_id IN ['old_kept', 'old_gone'] RETURN NONE;", json!({})).unwrap();
+        let mut cursor = String::new();
+        let first = store.reconcile_pending_deletes(paths, &mut cursor).unwrap();
+        assert_eq!((first.waiting, first.recorded, first.released), (25, 0, 0));
+        let second = store.reconcile_pending_deletes(paths, &mut cursor).unwrap();
+        assert_eq!((second.waiting, second.recorded, second.released), (5, 1, 1), "those behind are not starved");
+        assert_eq!((status_of(store, "old_kept"), status_of(store, "old_gone")), ("available".into(), "operator_deleted".into()));
+        assert!(kept.is_file(), "settling deletes nothing");
+        let subscription = subscription(store, paths, Provider::Youtube, "lists_it");
+        never_downloaded(store, paths, &subscription, "https://www.youtube.com/watch?v=k13video002");
+        assert_eq!(cursor, "", "from the start again");
+        assert_eq!(store.reconcile_pending_deletes(paths, &mut cursor).unwrap().waiting, 25);
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k13_m6_removing_a_duplicate_record_does_not_exclude_the_video_the_other_record_owns() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let excluded = || one(store, "RETURN array::len(SELECT VALUE vv_id FROM playlist_exclusion);", json!({}));
+        let owner = |media: &str| one(store, "RETURN type::record('media_source_identity', string::concat('youtube__', $media)).library_item_id ?? NULL;", json!({"media":media}));
+        let link = |media: &str, item: &str| store.query(
+            "UPSERT type::record('media_source_identity', string::concat('youtube__', $media)) SET service='youtube', media_id=$media,
+                canonical_url=string::concat('https://www.youtube.com/watch?v=', $media), library_item_id=$item, repair_state='ready' RETURN NONE;",
+            json!({"media":media,"item":item})).unwrap();
+        // The identity belongs to the other record.
+        record(store, "kept_a", 1, &root.join("a.mkv"));
+        record(store, "duplicate_a", 1, &root.join("a copy.mkv"));
+        link("k13video001", "kept_a");
+        assert!(store.desktop_remove_canonical_library_record("duplicate_a").unwrap());
+        assert_eq!((excluded(), owner("k13video001")), (json!(0), json!("kept_a")));
+        // The identity belonged to the removed one: the record that is left takes it.
+        record(store, "kept_b", 2, &root.join("b.mkv"));
+        record(store, "duplicate_b", 2, &root.join("b copy.mkv"));
+        link("k13video002", "duplicate_b");
+        assert!(store.desktop_remove_canonical_library_record("duplicate_b").unwrap());
+        assert_eq!((excluded(), owner("k13video002")), (json!(0), json!("kept_b")));
+        // The last record: removed, as before.
+        assert!(store.desktop_remove_canonical_library_record("kept_b").unwrap());
+        assert_eq!((excluded(), owner("k13video002")), (json!(1), Value::Null));
+    });
+}

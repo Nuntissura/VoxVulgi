@@ -238,7 +238,7 @@ export function SubscriptionMedia({ subscriptionId, service = "youtube", revisio
       <button type="button" disabled={busy || !selected.size} data-agent-action-id="subscriptions.media.clear-selection" data-agent-effect-class="read_only" onClick={() => setSelected(new Set())}>Clear</button>
       {view === "available" ? <>
         <label>Delete method <select value={deleteMode} disabled={busy} data-agent-action-id="subscriptions.media.delete-method" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => onDeleteModeChange(event.currentTarget.value === "permanent" ? "permanent" : "trash")}><option value="trash">Recycle Bin (empty it to free space)</option><option value="permanent">Permanent (free space now)</option></select></label>
-        <button type="button" disabled={busy || !selected.size} onClick={() => void mutateSelected(false)}>Delete selected files ({selected.size})</button>
+        <button type="button" disabled={busy || !selected.size} data-agent-action-id="subscriptions.media.ask-delete" data-agent-effect-class="read_only" onClick={() => void mutateSelected(false)}>Delete selected files ({selected.size})</button>
       </> : <button type="button" disabled={busy || !selected.size} onClick={() => void mutateSelected(true)}>Restore and redownload ({selected.size})</button>}
     </div>}
     {view === "available" && selected.size > 0 && <p>Deletion affects the shared file across subscriptions. The library keeps its record and blocks automatic redownload.</p>}
