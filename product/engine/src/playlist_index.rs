@@ -228,7 +228,7 @@ pub(super) fn resolve_trial_youtube_dates(
     paths: &AppPaths,
     store: &crate::surreal_trial::SurrealTrial,
     entries: Vec<FlatPlaylistItem>,
-    cookie_file: Option<&Path>,
+    sign_in: &[String],
     sleep_requests_secs: u32,
     canceled: &dyn Fn() -> bool,
     source_title: Option<String>,
@@ -251,7 +251,7 @@ pub(super) fn resolve_trial_youtube_dates(
         }
     }
     progress(TrialIndexProgress::ResolvingDates { discovered, source_title, eligible: videos.len() });
-    let dates = metadata::resolve_trial(paths, store, &videos, cookie_file, sleep_requests_secs, canceled)?;
+    let dates = metadata::resolve_trial(paths, store, &videos, sign_in, sleep_requests_secs, canceled)?;
     let mut resolved_dates = 0;
     let mut held_items = Vec::new();
     for video in &videos {

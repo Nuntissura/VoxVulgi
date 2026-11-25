@@ -179,9 +179,13 @@ RETURN {
 };
 "#;
 
+/// Only a refresh with a worker ticket of its attempt will ever run; `waits` marks one that waits
+/// for its stopped, paused or deleted subscription.
 const SCHEDULE_PENDING: &str = r#"
-SELECT params_json FROM job WITH INDEX idx_vv_provider_refresh_pending
-    WHERE type = $kind AND status IN ['queued','running'];
+SELECT params_json, type::record('trial_worker_ticket', vv_id).dispatch_queue = 'subscription_held' AS waits
+    FROM job WITH INDEX idx_vv_provider_refresh_pending
+    WHERE type = $kind AND status IN ['queued','running']
+        AND (status = 'running' OR type::record('trial_worker_ticket', vv_id).attempt_no = attempt_no);
 "#;
 
 const SCHEDULE_CANDIDATES: &str = r#"
@@ -351,11 +355,16 @@ impl SurrealTrial {
     fn active_provider_refresh(
         &self, enrollment: &Value, auth_required: bool,
     ) -> Result<Option<Value>, String> {
-        if enrollment["auth_required"].as_bool().unwrap_or(false) != auth_required {
-            return Err("The source is already enrolled with a different sign-in requirement".into());
-        }
-        let job = self.inspect_job(enrollment["job_id"].as_str().ok_or("Missing refresh job")?)?;
+        // Its last job may have been removed from the job history since.
+        let job = match self.inspect_job(enrollment["job_id"].as_str().ok_or("Missing refresh job")?) {
+            Err(error) if error == "Job not found" => return Ok(None),
+            job => job?,
+        };
         if matches!(job["job"]["status"].as_str(), Some("queued" | "running")) {
+            // A finished refresh never keeps a changed sign-in setting from being used.
+            if enrollment["auth_required"].as_bool().unwrap_or(false) != auth_required {
+                return Err("A check with the earlier sign-in setting is still queued or running".into());
+            }
             return Ok(Some(json!({"status":"active","job_id":enrollment["job_id"]})));
         }
         Ok(None)
@@ -481,11 +490,36 @@ impl SurrealTrial {
     }
 
     fn pending_provider_sources(&self, provider: Provider) -> Result<HashSet<String>, String> {
+        Ok(self.pending_provider_refreshes(provider)?.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// The subscriptions with a pending refresh, and whether it waits for its subscription.
+    fn pending_provider_refreshes(&self, provider: Provider) -> Result<Vec<(String, bool)>, String> {
         let rows = self.query(SCHEDULE_PENDING, json!({"kind":provider.refresh_kind()}))?;
         Ok(result_rows(&rows, 0)?.iter().filter_map(|row| {
             let params: Value = serde_json::from_str(row["params_json"].as_str()?).ok()?;
-            params["subscription_id"].as_str().map(str::to_owned)
+            Some((params["subscription_id"].as_str()?.to_owned(), row["waits"] == true))
         }).collect())
+    }
+
+    /// Queues a check with the current settings of an edited subscription.
+    pub(crate) fn requeue_youtube_refresh(&self, paths: &AppPaths, id: &str, manual: bool) -> Result<(), String> {
+        let _guard = self.lock_trial_work()?;
+        let rows = self.query("SELECT * FROM ONLY type::record('youtube_subscription',$id);", json!({"id":id}))?;
+        let source = rows.first().filter(|source| source["vv_id"].as_str() == Some(id)).ok_or("the subscription no longer exists")?;
+        check_refresh_source(source, manual, true)?;
+        if self.pending_provider_sources(Provider::Youtube)?.contains(id) {
+            return Ok(());
+        }
+        let raw = source["source_url"].as_str().ok_or("missing subscription URL")?;
+        let url = crate::subscriptions::copied_youtube_refresh_url(raw).ok_or("the subscription URL is invalid")?;
+        let destination = self.scheduled_youtube_destination(paths, source)?;
+        let title = source["title"].as_str().unwrap_or(&url).to_owned();
+        self.publish_provider_parent(
+            Provider::Youtube, &url, &title, Some(id), None, Some(source), false,
+            if manual { RefreshAdmission::DesktopManual } else { RefreshAdmission::DesktopBulk },
+            destination.as_deref(), None, Some(paths),
+        ).map(|_| ())
     }
 
     fn admit_scheduled_provider_refreshes(
@@ -518,8 +552,10 @@ impl SurrealTrial {
             Some(result_rows(&rows, 0)?.iter().filter_map(Value::as_str).map(|id| format!("~{id}"))
                 .collect::<HashSet<_>>())
         } else { None };
-        let pending = self.pending_provider_sources(provider)?;
-        if provider == Provider::Instagram && !pending.is_empty() {
+        let pending = self.pending_provider_refreshes(provider)?;
+        // Instagram sources are listed one at a time; one that waits for its own subscription
+        // does not hold the lane.
+        if provider == Provider::Instagram && pending.iter().any(|(_, waits)| !waits) {
             return Ok(Vec::new());
         }
         let limit = match (provider, admission, force) {
@@ -530,7 +566,7 @@ impl SurrealTrial {
             _ => 1,
         };
         let sql = SCHEDULE_CANDIDATES.replace("{table}", provider.table());
-        let pending = pending.into_iter().map(|id| format!("~{id}")).collect::<Vec<_>>();
+        let pending = pending.into_iter().map(|(id, _)| format!("~{id}")).collect::<Vec<_>>();
         const PAGE_SIZE: usize = 64;
         let mut candidates = Vec::new();
         let mut offset = 0;

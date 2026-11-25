@@ -152,7 +152,7 @@ pub(super) fn resolve_trial(
     paths: &AppPaths,
     store: &crate::surreal_trial::SurrealTrial,
     videos: &[IndexedVideo],
-    cookie_file: Option<&Path>,
+    sign_in: &[String],
     sleep_requests_secs: u32,
     canceled: &dyn Fn() -> bool,
 ) -> Result<HashMap<String, DateResolution>> {
@@ -166,11 +166,9 @@ pub(super) fn resolve_trial(
         .collect();
     let Some(first) = missing.first() else { return Ok(results); };
     let mut args = metadata_args(sleep_requests_secs);
-    if let Some(path) = cookie_file {
-        args.extend(["--cookies".into(), path.to_string_lossy().into_owned()]);
-    }
+    args.extend(sign_in.iter().cloned());
     let js_runtime_available = append_yt_dlp_runtime_args_with(
-        paths, &mut args, &first.url, cookie_file.is_some(), Some(store),
+        paths, &mut args, &first.url, !sign_in.is_empty(), Some(store),
     )?;
     let mut next_request = Instant::now();
     for batch in missing.chunks(METADATA_BATCH_SIZE) {
@@ -188,7 +186,7 @@ pub(super) fn resolve_trial(
         );
         next_request = Instant::now() + Duration::from_secs(sleep_requests_secs.into());
         let decoded = output.and_then(|output| decode_batch(batch, &output))
-            .map_err(|error| augment_yt_dlp_error(&batch[0].url, error, false, cookie_file.is_some(), js_runtime_available))?;
+            .map_err(|error| augment_yt_dlp_error(&batch[0].url, error, false, !sign_in.is_empty(), js_runtime_available))?;
         results.extend(decoded);
     }
     Ok(results)

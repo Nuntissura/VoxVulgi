@@ -32,6 +32,8 @@ pub(crate) struct TrialWork {
     pub params: Value,
     pub copied_destination: Option<CopiedDestination>,
     pub youtube_session: Option<String>,
+    /// Installed profiles only: the browser a refresh without a saved session reads.
+    pub youtube_browser: Option<String>,
     pub policy_scope: Option<ProviderPolicyScope>,
     pub legacy_youtube_refresh: Option<LegacyYoutubeRefresh>,
     pub(crate) claim_nonce: String,
@@ -730,7 +732,7 @@ impl TrialWork {
     pub(crate) fn for_test(id: &str, kind: &str, params: Value, claim_nonce: &str) -> Self {
         Self {
             id: id.into(), attempt: 1, kind: kind.into(), track: String::new(), params,
-            copied_destination: None, youtube_session: None, policy_scope: None,
+            copied_destination: None, youtube_session: None, youtube_browser: None, policy_scope: None,
             legacy_youtube_refresh: None, claim_nonce: claim_nonce.into(), policy_canary: false,
             policy_version: 0, batch_id: Value::Null,
         }
@@ -1110,6 +1112,9 @@ impl SurrealTrial {
         // Options or the browser the job names. `browser_for` is always `None` for a copy.
         let job: &Value = &params;
         let youtube_browser = match youtube_auth.as_ref() {
+            // A refresh reads the browser saved in Options, else the one its subscription names.
+            Some(auth) if installed && legacy_youtube_refresh.is_some() && youtube_session.is_none() =>
+                legacy_youtube_refresh.as_ref().and_then(|plan| plan.browser(auth)),
             Some(auth) if youtube_download && youtube_session.is_none() => auth.browser_for(
                 job["use_browser_cookies"] == true, job["browser_cookie_source"].as_str(),
             ).unwrap_or(None),
@@ -1135,6 +1140,7 @@ impl SurrealTrial {
             params,
             copied_destination,
             youtube_session,
+            youtube_browser,
             policy_scope,
             legacy_youtube_refresh,
             claim_nonce: Uuid::new_v4().simple().to_string(),
@@ -1334,6 +1340,7 @@ impl SurrealTrial {
                 .map_err(|_| "Invalid worker parameters")?,
             copied_destination: None,
             youtube_session: None,
+            youtube_browser: None,
             policy_scope: None,
             legacy_youtube_refresh: None,
             claim_nonce: String::new(),

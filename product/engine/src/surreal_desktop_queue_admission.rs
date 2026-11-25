@@ -181,6 +181,20 @@ impl SurrealTrial {
             };
             receipt.held(reason, count);
         }
+        // A migrated Instagram or TikTok refresh has no worker of its own: it is canceled with the
+        // reason, and the schedule checks its subscription.
+        {
+            let _guard = self.lock_trial_work()?;
+            for provider in [Provider::Instagram, Provider::Tiktok] {
+                self.query(
+                    "UPDATE job SET status='canceled', finished_at_ms=$now,
+                        error='[refresh-replaced] This check was queued before the database change. The next check is scheduled automatically.'
+                     WHERE type=$kind AND status='queued' AND vv_sqlite_rowid != NONE
+                        AND type::record('trial_worker_ticket', vv_id).job_id = NONE RETURN NONE;",
+                    json!({"kind":provider.refresh_kind(),"now":crate::surreal_trial_work_store::now_ms()}),
+                ).map_err(|error| format!("Replacing migrated refreshes: {error}"))?;
+            }
+        }
         let ids = self.query(
             &format!("SELECT VALUE vv_id FROM job WHERE {YOUTUBE_PENDING} ORDER BY target_key, vv_id;"),
             json!({}),

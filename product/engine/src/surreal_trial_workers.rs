@@ -967,6 +967,9 @@ fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerContr
     while !stopped() {
         if Instant::now() >= next_start_retries {
             next_start_retries = Instant::now() + MAINTENANCE_TICK;
+            if let Err(error) = store.requeue_changed_refreshes(paths) {
+                eprintln!("Could not renew the checks of edited subscriptions: {error}");
+            }
             if let Err(error) = start_retries.tick(store, paths) {
                 eprintln!("Could not schedule the retries of this start: {error}");
             }
@@ -1254,7 +1257,7 @@ fn execute_provider(
         }
         let preset = jobs::copied_youtube_refresh_preset(paths, plan)?;
         let entries = jobs::trial_legacy_youtube_refresh(
-            paths, store, plan, work.youtube_session.as_deref(), canceled,
+            paths, store, plan, work.youtube_session.as_deref(), work.youtube_browser.as_deref(), canceled,
             &|progress| store.subscription_index_progress(paths, work, progress),
         )?;
         return Ok(Completed::ProviderIndex(provider, entries, Some(preset)));

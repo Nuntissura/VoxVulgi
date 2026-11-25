@@ -19,6 +19,8 @@ use crate::{
 };
 
 const REFRESH_PAGE: usize = 64;
+/// Refreshes looked at for one whose browser can be used.
+const BROWSER_CANDIDATES: usize = 16;
 
 /// The SQLite runner's subscription-enumeration pacing (`recurring_dispatch_interval_secs`):
 /// after a refresh is dispatched, the next one waits `antibot_recurring_min_interval_secs` plus a
@@ -262,6 +264,15 @@ struct SavedIntent {
     manual: bool,
 }
 
+impl LegacyYoutubeRefresh {
+    /// Installed profiles only: the browser whose session this refresh reads without a cookie.
+    pub(crate) fn browser(&self, auth: &SurrealYoutubeSavedAuth) -> Option<String> {
+        let flag = &self.source_snapshot["use_browser_cookies"];
+        let requested = flag.as_bool() == Some(true) || flag.as_i64().is_some_and(|value| value != 0);
+        auth.browser_for(requested, self.source_snapshot["browser_cookie_source"].as_str()).ok().flatten()
+    }
+}
+
 impl SurrealTrial {
     pub(crate) fn prepare_legacy_youtube_refresh_functions(&self) -> Result<(), String> {
         self.query(SOURCE_FUNCTIONS, json!({})).map(|_| ())
@@ -391,13 +402,17 @@ impl SurrealTrial {
              AND legacy_youtube_refresh.use_subscription_session=true
              AND type::record('job',job_id).status='queued';", json!({}))?;
         let subscription_scopes = result_rows(&subscription_scopes, 0)?;
-        let held_scopes = if sidecar_jobs.is_empty() && subscription_scopes.is_empty() && !has_session {
+        // Without a saved cookie an installed profile refreshes on browser cookies.
+        let browser_fallback = auth.browser_fallback && crate::jobs::surreal_installed_profile(paths);
+        let held_scopes = if sidecar_jobs.is_empty() && subscription_scopes.is_empty() && !has_session && !browser_fallback {
             HashSet::new()
         } else {
             self.copied_youtube_policy_holds(now)?
         };
         let global_eligible = auth.cookie.as_ref()
             .is_some_and(|cookie| !held_scopes.contains(&youtube_auth_material_key_from_cookie(cookie)));
+        let browser_held = |browser: &str| held_scopes.contains(&format!("browser:{browser}"));
+        let global_browser = browser_fallback && auth.browser_source.as_deref().is_some_and(|browser| !browser_held(browser));
         let mut subscription_cookies = HashMap::new();
         for row in subscription_scopes {
             let Some(id) = row["source_id"].as_str() else { continue; };
@@ -410,11 +425,12 @@ impl SurrealTrial {
             }
         }
         let rows = self.query(COPIED_REFRESH_CANDIDATE, json!({
-            "now":now,"has_session":global_eligible,"sidecar_jobs":sidecar_jobs,
+            "now":now,"has_session":global_eligible || browser_fallback,"sidecar_jobs":sidecar_jobs,
             "subscription_sessions":subscription_cookies.keys().map(|id| format!("~{id}")).collect::<Vec<_>>(),
-            "allow_guest":global_eligible || !has_session && !auth.browser_required
+            "allow_guest":global_eligible || global_browser || !has_session && !auth.browser_required
                 && allow_ambient_guest && !held_scopes.contains(youtube_protection::ANONYMOUS_AUTH_FINGERPRINT),
-            "candidate_limit":sidecar_jobs.len().saturating_add(subscription_cookies.len()).saturating_add(1),
+            "candidate_limit":sidecar_jobs.len().saturating_add(subscription_cookies.len())
+                .saturating_add(if browser_fallback { BROWSER_CANDIDATES } else { 1 }),
         }))?;
         for row in result_rows(&rows, 1)? {
             let plan = &row["legacy_youtube_refresh"];
@@ -426,6 +442,13 @@ impl SurrealTrial {
             }
             if global_eligible || row["legacy_youtube_refresh"]["requires_session"] == false {
                 return Ok(Some((row.clone(), None)));
+            }
+            if browser_fallback {
+                let browser = serde_json::from_value::<LegacyYoutubeRefresh>(plan.clone()).ok()
+                    .and_then(|plan| plan.browser(auth));
+                if browser.is_some_and(|browser| !browser_held(&browser)) {
+                    return Ok(Some((row.clone(), None)));
+                }
             }
             let id = row["job_id"].as_str().ok_or("Copied YouTube refresh has no job ID")?;
             if let Some(cookie) = directory.as_ref().and_then(|directory| directory.read(id).ok().flatten()) {
@@ -472,6 +495,7 @@ impl SurrealTrial {
         }
         let mut receipt = DesktopLegacyYoutubeRefreshAdmission { scanned: rows.len(), ..Default::default() };
         let mut entries = Vec::with_capacity(rows.len());
+        let mut refused: Vec<(Value, &'static str)> = Vec::new();
         for (row, request) in rows.iter().zip(requests) {
             let plan = request.ok_or("invalid_parameters").and_then(|request| {
                 let source = sources.get(request.subscription_id.as_str()).ok_or("missing_source")?;
@@ -483,9 +507,13 @@ impl SurrealTrial {
                     receipt.invalid_source_urls += usize::from(plan.source_error.is_some());
                     entries.push(json!({"id":row["vv_id"],"attempt":row["attempt_no"],"plan":plan}));
                 }
-                Err(reason) => *receipt.held_by_reason.entry(reason.into()).or_default() += 1,
+                Err(reason) => {
+                    refused.push((row["vv_id"].clone(), reason));
+                    *receipt.held_by_reason.entry(reason.into()).or_default() += 1;
+                }
             }
         }
+        self.cancel_unusable_refreshes(&refused)?;
         for page in entries.chunks(REFRESH_PAGE) {
             let _guard = self.lock_trial_work()?;
             let results = self.query(ADMIT, json!({"entries":page}))?;
@@ -500,6 +528,62 @@ impl SurrealTrial {
             }
         }
         Ok(receipt)
+    }
+
+    /// A migrated refresh that cannot run any more would wait for ever and keep its subscription
+    /// from being checked: it is canceled with the reason, and the schedule checks the subscription.
+    fn cancel_unusable_refreshes(&self, refused: &[(Value, &'static str)]) -> Result<(), String> {
+        for page in refused.chunks(REFRESH_PAGE) {
+            let entries: Vec<Value> = page.iter().map(|(id, reason)| json!({"id":id,"reason":match *reason {
+                "source_changed" => "The subscription was changed after this check was queued.",
+                "missing_source" => "The subscription of this check no longer exists.",
+                "invalid_intent" | "invalid_session_marker" => "The saved request of this check cannot be used.",
+                _ => "The saved settings of this check cannot be used.",
+            }})).collect();
+            let _guard = self.lock_trial_work()?;
+            self.query(
+                "FOR $entry IN $entries {
+                    UPDATE type::record('job', $entry.id) SET status='canceled', finished_at_ms=$now,
+                        error=string::concat('[refresh-replaced] ', $entry.reason, ' The next check is scheduled automatically.')
+                        WHERE status='queued' RETURN NONE;
+                 };",
+                json!({"entries":entries,"now":now_ms()}),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Checks whose subscription was edited after they were queued carry the old settings and are
+    /// never offered. Each is replaced by a check with the current settings.
+    pub(crate) fn requeue_changed_refreshes(&self, paths: &AppPaths) -> Result<usize, String> {
+        let rows = self.query(
+            "SELECT <string>job_id AS id, legacy_youtube_refresh.source_id AS source,
+                legacy_youtube_refresh.manual_order ?? NULL AS manual
+             FROM trial_worker_ticket WITH INDEX idx_vv_worker_ticket_dispatch_queue
+             WHERE dispatch_queue='copied_refresh' AND type::record('job',job_id).status='queued'
+                AND !fn::vv_legacy_youtube_refresh_matches(legacy_youtube_refresh) LIMIT 20;",
+            json!({}),
+        )?;
+        let mut replaced = 0;
+        for row in result_rows(&rows, 0)? {
+            let (Some(id), Some(source)) = (row["id"].as_str(), row["source"].as_str()) else { continue };
+            let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+            {
+                let _guard = self.lock_trial_work()?;
+                self.query(
+                    "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+                     UPDATE type::record('job', $key) SET status='canceled', finished_at_ms=$now,
+                        error='[refresh-replaced] The subscription was changed after this check was queued. A check with the current settings replaces it.'
+                        WHERE status='queued' RETURN NONE;",
+                    json!({"bound":bound,"uuid":uuid,"now":now_ms()}),
+                )?;
+            }
+            match self.requeue_youtube_refresh(paths, source, row["manual"].is_number()) {
+                Ok(()) => replaced += 1,
+                Err(error) => eprintln!("The check of subscription {source} was not queued again: {error}"),
+            }
+        }
+        Ok(replaced)
     }
 
     pub(crate) fn finish_legacy_youtube_refresh_failure(

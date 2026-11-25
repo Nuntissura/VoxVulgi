@@ -1999,7 +1999,11 @@ fn youtube_auth_preflight_with_store(
             );
             let raw_error = err.to_string();
             let checked_at_ms = now_ms();
-            config::mark_youtube_auth_reconnect_required(paths, checked_at_ms)?;
+            // Only YouTube's own rejection of the session says that it must be reconnected; being
+            // offline or a missing tool says nothing about it.
+            if youtube_session_rejected(&url, &raw_error) {
+                config::mark_youtube_auth_reconnect_required(paths, checked_at_ms)?;
+            }
             if is_youtube_saved_cookie_rejection(&url, &raw_error) {
                 record_youtube_auth_block(
                     paths,
@@ -2111,7 +2115,7 @@ pub(crate) fn surreal_youtube_saved_auth(paths: &AppPaths) -> Result<SurrealYout
         }
     }
     let auth = config::load_youtube_auth_config(paths)?;
-    if auth.reconnect_required_at_ms.is_some() {
+    if youtube_reconnect_still_required(auth.reconnect_required_at_ms, now_ms()) {
         return Ok(SurrealYoutubeSavedAuth { cookie: None, browser_required: true, ..Default::default() });
     }
     // The Options import stores inline Netscape material. Never resolve saved strings as file paths.
@@ -2603,6 +2607,38 @@ fn record_youtube_auth_block(
     save_youtube_auth_block(paths, &state)?;
     config::mark_youtube_auth_reconnect_required(paths, now)?;
     Ok(())
+}
+
+/// Whether this failure of a signed-in request is YouTube refusing the sign-in itself.
+fn youtube_session_rejected(url: &str, message: &str) -> bool {
+    is_youtube_saved_cookie_rejection(url, message)
+        || youtube_protection::classify_youtube_outcome(Some(message))
+            == youtube_protection::DownloaderOutcomeClass::AuthenticationRequiredOrInvalid
+}
+
+/// A rejected sign-in is tried again after the sign-in wait, with one request at a time like any
+/// other; a changed sign-in clears it at once.
+fn youtube_reconnect_still_required(rejected_at_ms: Option<i64>, now: i64) -> bool {
+    let wait = crate::provider_retry_rules::RetryKind::SignIn.wait_bounds_ms().0;
+    rejected_at_ms.is_some_and(|rejected| now < rejected.saturating_add(wait))
+}
+
+#[cfg(test)]
+mod youtube_reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn k7_only_a_rejected_session_must_be_reconnected_and_only_for_the_sign_in_wait() {
+        let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        for offline in ["connection timed out", "getaddrinfo failed", "yt-dlp not found", "HTTP Error 429: Too Many Requests"] {
+            assert!(!youtube_session_rejected(url, offline), "{offline}");
+        }
+        assert!(youtube_session_rejected(url, "Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies"));
+        assert!(youtube_session_rejected(url, "The provided cookies were rejected"));
+        assert!(!youtube_reconnect_still_required(None, 10));
+        assert!(youtube_reconnect_still_required(Some(0), 6 * 3_600_000 - 1));
+        assert!(!youtube_reconnect_still_required(Some(0), 6 * 3_600_000));
+    }
 }
 
 fn is_youtube_saved_cookie_rejection(url: &str, message: &str) -> bool {
@@ -7353,7 +7389,7 @@ pub(crate) fn trial_youtube_refresh(
     }
     let standalone_cookie = desktop_cookie.is_none().then(|| resolve_global_youtube_auth_cookie(paths)).flatten();
     let cookie = desktop_cookie.unwrap_or(standalone_cookie.as_deref());
-    trial_youtube_refresh_with_settings(paths, store, url, None, cookie, canceled, progress)
+    trial_youtube_refresh_with_settings(paths, store, url, None, cookie, None, canceled, progress)
 }
 
 pub(crate) fn trial_legacy_youtube_refresh(
@@ -7361,16 +7397,17 @@ pub(crate) fn trial_legacy_youtube_refresh(
     store: &crate::surreal_trial::SurrealTrial,
     plan: &crate::surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
     cookie: Option<&str>,
+    browser: Option<&str>,
     canceled: &dyn Fn() -> bool,
     progress: &dyn Fn(playlist_index::TrialIndexProgress),
 ) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
     if subscriptions::copied_youtube_refresh_url(&plan.url).as_deref() != Some(plan.url.as_str()) {
         return Err(EngineError::InstallFailed("The copied YouTube refresh source is invalid".into()));
     }
-    if plan.requires_session && cookie.is_none() {
+    if plan.requires_session && cookie.is_none() && browser.is_none() {
         return Err(EngineError::InstallFailed("This copied refresh requires an isolated YouTube session".into()));
     }
-    trial_youtube_refresh_with_settings(paths, store, &plan.url, plan.max_items, cookie, canceled, progress)
+    trial_youtube_refresh_with_settings(paths, store, &plan.url, plan.max_items, cookie, browser, canceled, progress)
 }
 
 fn trial_youtube_refresh_with_settings(
@@ -7379,6 +7416,8 @@ fn trial_youtube_refresh_with_settings(
     url: &str,
     max_items: Option<usize>,
     cookie: Option<&str>,
+    // Installed profiles only: the browser whose session the refresh reads when no cookie is saved.
+    browser: Option<&str>,
     canceled: &dyn Fn() -> bool,
     progress: &dyn Fn(playlist_index::TrialIndexProgress),
 ) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
@@ -7390,13 +7429,16 @@ fn trial_youtube_refresh_with_settings(
         args.extend(["--sleep-requests".into(), sleep_requests.to_string()]);
     }
     append_flat_playlist_runtime_args(&mut args, url, |args| {
-        append_yt_dlp_runtime_args_with(paths, args, url, cookie.is_some(), Some(store))
+        append_yt_dlp_runtime_args_with(paths, args, url, cookie.is_some() || browser.is_some(), Some(store))
     })?;
     let cookie_file = cookie.map(|cookie| write_auth_cookie_as_netscape_temp_file(paths, url, cookie))
         .transpose()?;
-    if let Some(path) = &cookie_file {
-        args.extend(["--cookies".into(), path.to_string_lossy().into_owned()]);
-    }
+    let sign_in: Vec<String> = match (&cookie_file, browser) {
+        (Some(path), _) => vec!["--cookies".into(), path.to_string_lossy().into_owned()],
+        (None, Some(browser)) => vec!["--cookies-from-browser".into(), browser.to_owned()],
+        (None, None) => Vec::new(),
+    };
+    args.extend(sign_in.iter().cloned());
     let result = (|| {
         let output = run_trial_yt_dlp(paths, &args, None, YT_DLP_EXPAND_TIMEOUT_SECS, None, canceled)?;
         if let Some(error) = playlist_index::check_source_index_output(&output.stdout, &output.stderr)? {
@@ -7404,7 +7446,7 @@ fn trial_youtube_refresh_with_settings(
         }
         persist_flat_enumeration_metadata(&output.stdout)?;
         playlist_index::resolve_trial_youtube_dates(
-            paths, store, parse_flat_playlist_items(&output.stdout), cookie_file.as_deref(), sleep_requests, canceled,
+            paths, store, parse_flat_playlist_items(&output.stdout), &sign_in, sleep_requests, canceled,
             playlist_index::observed_source_title(url, &output.stdout), progress,
         )
     })();
@@ -14303,7 +14345,7 @@ with tempfile.TemporaryDirectory() as root:
         assert!(auth.browser_required && auth.cookie.is_none());
 
         config.browser_cookie_source = None;
-        config.reconnect_required_at_ms = Some(1);
+        config.reconnect_required_at_ms = Some(now_ms());
         crate::config::save_youtube_auth_config(&paths, &config).unwrap();
         let auth = surreal_youtube_saved_auth(&paths).unwrap();
         assert!(auth.browser_required && auth.cookie.is_none());
@@ -14359,7 +14401,7 @@ with tempfile.TemporaryDirectory() as root:
         // A sign-in that needs reconnecting holds session work in both kinds of profile.
         config.netscape_cookie_json = Some(cookie.into());
         config.browser_cookie_source = None;
-        config.reconnect_required_at_ms = Some(1);
+        config.reconnect_required_at_ms = Some(now_ms());
         for paths in [&installed, &copy] {
             crate::config::save_youtube_auth_config(paths, &config).unwrap();
             let auth = surreal_youtube_saved_auth(paths).unwrap();

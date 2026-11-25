@@ -1104,3 +1104,67 @@ fn k6_a_missing_file_or_unreachable_storage_is_neither_a_removal_nor_a_redownloa
         assert_eq!(one(store, "SELECT VALUE file_status FROM ONLY library_item:offline;", json!({})), "available");
     });
 }
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k7_no_refresh_waits_silently_for_ever() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        // Edited after it was queued: replaced by a check with the current settings.
+        let id = subscription(store, paths, Provider::Youtube, "edited");
+        let old = store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &id);
+        set_source(store, Provider::Youtube, &id, json!({"folder_map":"moved"}));
+        forget_pacing(store, paths, Provider::Youtube);
+        assert!(claim_any(store, paths, Provider::Youtube, true).is_none(), "the old settings are not used");
+        assert_eq!(store.requeue_changed_refreshes(paths).unwrap(), 1);
+        let row = job(store, &old);
+        assert_eq!(row["status"], "canceled");
+        assert!(row["error"].as_str().unwrap().contains("was changed"));
+        forget_pacing(store, paths, Provider::Youtube);
+        let work = claim_any(store, paths, Provider::Youtube, true).expect("the renewed check");
+        assert_ne!(work.id, old);
+        assert_eq!(store.requeue_changed_refreshes(paths).unwrap(), 0);
+        store.cancel_trial_work(&work.id).unwrap();
+
+        // A migrated Instagram refresh without a ticket neither runs nor holds the lane.
+        let instagram = subscription(store, paths, Provider::Instagram, "followed");
+        let migrated = Uuid::new_v4().to_string();
+        store.query("CREATE type::record('job',$id) SET vv_id=$id, vv_sqlite_rowid=7, type='instagram_subscription_refresh_v1',
+                status='queued', track='instagram_recurring', lane='recurring', attempt_no=1, created_at_ms=1, params_json=$params RETURN NONE;",
+            json!({"id":migrated,"params":json!({"subscription_id":instagram}).to_string()})).unwrap();
+        meta(store, "antibot_instagram_last_enum_dispatch_ms", "0");
+        store.queue_due_provider_refresh(Provider::Instagram, Some(paths)).unwrap();
+        assert_eq!(pending_refreshes(store, Provider::Instagram), 2, "only ticketed refreshes are pending");
+        store.desktop_prepare_legacy_queue_admission(paths).unwrap();
+        let row = job(store, &migrated);
+        assert_eq!(row["status"], "canceled");
+        assert!(row["error"].as_str().unwrap().starts_with("[refresh-replaced]"));
+        assert_eq!(pending_refreshes(store, Provider::Instagram), 1, "the native one stays");
+
+        // A migrated YouTube refresh whose subscription changed is canceled with the reason.
+        let stale = Uuid::new_v4().to_string();
+        store.query("CREATE type::record('job',$id) SET vv_id=$id, vv_sqlite_rowid=8, type='youtube_subscription_refresh_v1',
+                status='queued', track='youtube_recurring', lane='recurring', attempt_no=1, created_at_ms=1, params_json=$params RETURN NONE;",
+            json!({"id":stale,"params":json!({"subscription_id":id,"source_page_url":"https://www.youtube.com/@before/videos"}).to_string()})).unwrap();
+        store.desktop_prepare_legacy_youtube_refreshes().unwrap();
+        assert_eq!(job(store, &stale)["status"], "canceled");
+
+        // A subscription that reads browser cookies is checked on the installed profile.
+        let browser = subscription(store, paths, Provider::Youtube, "browser");
+        set_source(store, Provider::Youtube, &browser, json!({"use_browser_cookies":1,"browser_cookie_source":"firefox"}));
+        let job_id = store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &browser);
+        forget_pacing(store, paths, Provider::Youtube);
+        let work = claim_any(store, paths, Provider::Youtube, true).expect("the browser refresh is claimed");
+        assert_eq!((work.id.as_str(), work.youtube_browser.as_deref(), work.youtube_session.as_deref()), (job_id.as_str(), Some("firefox"), None));
+        assert!(work.legacy_youtube_refresh.as_ref().unwrap().requires_session);
+        assert_eq!(work.policy_scope.as_ref().unwrap().fingerprint, "browser:firefox");
+        // Its wait belongs to that browser session and does not hold the others.
+        store.finish_provider_refresh_failure(paths, &work, Provider::Youtube, "HTTP Error 429: Too Many Requests").unwrap();
+        store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &browser);
+        let other = subscription(store, paths, Provider::Youtube, "guest");
+        let guest = store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &other);
+        forget_pacing(store, paths, Provider::Youtube);
+        assert_eq!(claim_any(store, paths, Provider::Youtube, true).expect("the guest refresh is claimed").id, guest);
+    });
+}
