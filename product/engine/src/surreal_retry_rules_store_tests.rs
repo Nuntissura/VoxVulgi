@@ -1308,8 +1308,21 @@ fn k5_only_a_restart_or_adding_the_same_source_again_ends_a_stop() {
                 assert_eq!(exclude(store, provider, &id, &media), "removed");
                 media
             });
+            // A check that runs when the stop comes.
+            let running = provider.map(|provider| {
+                store.enqueue_provider_refresh_for_test(paths, provider, &id);
+                forget_pacing(store, paths, provider);
+                store.claim_trial_work(&[provider.refresh_kind()], &[&format!("{lane}_recurring")], Some(paths)).unwrap().unwrap()
+            });
             store.desktop_set_subscription_stopped(lane, &id, true, "operator").unwrap();
             let still = |event: &str| assert!(stopped_of(lane, &id).is_number(), "{lane}: {event}");
+            if let (Some(provider), Some(work)) = (provider, &running) {
+                let preset = work.legacy_youtube_refresh.as_ref()
+                    .map(|plan| crate::jobs::copied_youtube_refresh_preset(paths, plan).unwrap());
+                store.finish_provider_index(work, provider, &[], preset.as_ref(), paths).unwrap();
+                assert_eq!(job(store, &work.id)["status"], "succeeded", "{lane}: running work finishes");
+                still("its own running check");
+            }
             // A start of the application, with everything it repairs and schedules.
             store.prepare_desktop_worker_queue().unwrap();
             store.begin_desktop_run().unwrap();
@@ -1335,6 +1348,10 @@ fn k5_only_a_restart_or_adding_the_same_source_again_ends_a_stop() {
                         let _ = store.desktop_retry_job(paths, &job_id);
                         still("retry");
                         assert!(claim_download(store, paths, provider).is_none());
+                        let batch = job(store, &job_id)["batch_id"].as_str().unwrap().to_owned();
+                        let _ = store.desktop_retry_failed_jobs_for_batch(paths, &batch);
+                        store.auto_retry_pass(paths, now_ms()).unwrap();
+                        still("batch retry");
                     }
                 }
                 None => {
@@ -1346,10 +1363,11 @@ fn k5_only_a_restart_or_adding_the_same_source_again_ends_a_stop() {
             }
             if lane == "youtube" {
                 let file = paths.base_dir.join("import.json");
-                std::fs::write(&file, json!({"schema_version":1,"exported_at_ms":1,"subscriptions":[{
+                std::fs::write(&file, json!({"schema_version":1,"exported_at_ms":1,"app":"VoxVulgi","subscriptions":[{
                     "title":"followed","source_url":"https://www.youtube.com/@followed/videos","folder_map":null,
                     "output_dir_override":null,"use_browser_cookies":false,"active":true,"source_status":"normal"}]}).to_string()).unwrap();
-                store.desktop_import_youtube_subscriptions_json(&file).unwrap();
+                let imported = store.desktop_import_youtube_subscriptions_json(&file).unwrap();
+                assert_eq!((imported.inserted, imported.updated), (0, 1));
                 still("subscription import");
             }
             assert!(stopped_of(lane, &id).is_number());
