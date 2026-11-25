@@ -154,6 +154,24 @@ fn isolated_managed_backend(
     Ok("openvoice_v2".into())
 }
 
+/// Whether the voice backend a dub of this item would render with is installed in this runtime:
+/// the answer of the renderer's own backend selection, so a run is sent to voice setup exactly
+/// when its dub stage would otherwise fail on a missing voice pack.
+pub(crate) fn managed_voice_backend_installed(paths: &AppPaths, plan: Option<&voice_plans::ItemVoicePlan>) -> bool {
+    #[cfg(test)]
+    if let Some(installed) = VOICE_BACKEND_INSTALLED_FOR_TEST.with(std::cell::Cell::get) {
+        return installed;
+    }
+    isolated_managed_backend(paths, plan, &LocalizationPipelineOptions::default()).is_ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A store test decides the answer for its own thread; no voice pack can be installed there.
+    pub(crate) static VOICE_BACKEND_INSTALLED_FOR_TEST: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn owned_voice_output(
     command: &mut std::process::Command,
     tool: &str,

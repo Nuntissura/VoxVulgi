@@ -19,6 +19,7 @@ use crate::paths::AppPaths;
 use crate::subtitle_tracks::SubtitleTrackRow;
 use crate::surreal_desktop_asr::safe_item_directory_name;
 use crate::surreal_desktop_localization::identifier_binding;
+use crate::surreal_desktop_localization_run::{enqueue_localization_stage, LocalizationStageContext, VOICE_SETUP_STAGE};
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::now_ms;
 
@@ -124,6 +125,13 @@ struct QueuedJob<'a> {
 
 impl SurrealTrial {
     fn job_types_enqueue(&self, job: QueuedJob<'_>) -> Result<JobRow, String> {
+        self.job_types_enqueue_stage(job, None)
+    }
+
+    /// `stage` admits the job as the named stage of a Localization run in the same transaction.
+    fn job_types_enqueue_stage(
+        &self, job: QueuedJob<'_>, stage: Option<(&str, &LocalizationStageContext)>,
+    ) -> Result<JobRow, String> {
         if let Some(item_id) = job.item_id {
             self.job_types_item(item_id)?;
         }
@@ -147,12 +155,35 @@ impl SurrealTrial {
             }),
             None => Value::Null,
         };
-        {
-            let _writer = self.lock_trial_work()?;
-            self.query(ENQUEUE, vars)?;
+        match stage {
+            Some((stage, context)) => {
+                let item_id = job.item_id.ok_or("A Localization stage needs its item")?;
+                if job.batch_id != Some(context.batch_id.as_str()) {
+                    return Err("A Localization stage must join its run's batch".into());
+                }
+                enqueue_localization_stage(self, ENQUEUE, vars, &id, item_id, stage, Some(context))?;
+            }
+            None => {
+                let _writer = self.lock_trial_work()?;
+                self.query(ENQUEUE, vars)?;
+            }
         }
         self.desktop_jobs_by_exact_ids(std::iter::once(id.as_str()))?.pop()
             .ok_or_else(|| "Queued job could not be read back after queue admission".into())
+    }
+
+    /// SQLite `queue_voice_setup_for_localization`: the voice pack install as the `voice_setup`
+    /// stage of a Localization run that reached dubbing without its voice pack. The job carries
+    /// the request to restart, so the install finishes by continuing this item's run.
+    pub(crate) fn desktop_enqueue_voice_setup_for_localization(
+        &self, item_id: &str, resume: LocalizationRunRequest, context: &LocalizationStageContext,
+    ) -> Result<JobRow, String> {
+        let params = serde_json::to_string(&InstallPhase2Params { resume_localization_run: Some(resume), force: false })
+            .map_err(|error| error.to_string())?;
+        self.job_types_enqueue_stage(QueuedJob {
+            kind: INSTALL_PHASE2_JOB_KIND, track: "localization", item_id: Some(item_id),
+            batch_id: Some(context.batch_id.as_str()), params, followup: None,
+        }, Some((VOICE_SETUP_STAGE, context)))
     }
 
     /// The library item a job is queued for; it must exist like the SQLite runner requires.
