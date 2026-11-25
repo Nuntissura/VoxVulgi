@@ -103,7 +103,7 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
             UPDATE $source SET last_queued_at_ms=IF $copy = NULL { $now } ELSE { last_queued_at_ms },
                 last_attempt_at_ms=$now, last_success_at_ms=$now,
                 last_checked_at_ms=$now, last_error_at_ms=NULL, last_error=NULL, last_error_message=NULL,
-                hold_reason=NULL, last_failure_class=NULL, consecutive_failures=0,
+                hold_reason=NULL, attention_reason=NULL, retry_kind=NULL, last_failure_class=NULL, consecutive_failures=0,
                 consecutive_successes=(consecutive_successes ?? 0)+1,
                 next_allowed_refresh_at_ms=IF $copy = NULL { $next } ELSE { NULL },
                 source_status_changed_at_ms=IF source_status='unavailable' { $now } ELSE { source_status_changed_at_ms },

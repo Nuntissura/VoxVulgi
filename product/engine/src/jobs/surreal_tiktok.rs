@@ -133,7 +133,7 @@ pub(crate) fn parse_refresh_items(
 ) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
     let index_error = |reason: String| {
         let detail = redact_auth_credential_locators(&reason);
-        let class = classify_provider_failure("tiktok", &detail, 1).class;
+        let class = classify_provider_failure("tiktok", &detail).class;
         if matches!(class, "session" | "private_content") {
             EngineError::InstallFailed(detail)
         } else {
@@ -605,7 +605,7 @@ mod tests {
         let error =
             parse_refresh_items(video, b"ERROR: TikTok page 2 could not be read").unwrap_err();
         assert_eq!(
-            super::super::classify_provider_failure("tiktok", &error.to_string(), 1).class,
+            super::super::classify_provider_failure("tiktok", &error.to_string()).class,
             "index_incomplete",
         );
 
@@ -615,7 +615,7 @@ mod tests {
 
         let login = parse_refresh_items(video, b"ERROR: TikTok is requiring login for access to this content")
             .unwrap_err();
-        assert_eq!(classify_provider_failure("tiktok", &login.to_string(), 1).class, "session");
+        assert_eq!(classify_provider_failure("tiktok", &login.to_string()).class, "session");
     }
 
     #[test]
@@ -661,7 +661,7 @@ mod tests {
             &paths, "https://www.tiktok.com/@artist", true, &|| false,
         ).unwrap_err();
         for error in [download, refresh] {
-            assert_eq!(classify_provider_failure("tiktok", &error.to_string(), 1).class, "session");
+            assert_eq!(classify_provider_failure("tiktok", &error.to_string()).class, "session");
         }
     }
 }

@@ -15,7 +15,8 @@ use uuid::Uuid;
 use crate::paths::AppPaths;
 use crate::surreal_lost_behaviour_store_tests::{pinned_server, with_native_store};
 use crate::surreal_trial::SurrealTrial;
-use crate::surreal_trial_work_store::{now_ms, TrialWork};
+use crate::surreal_trial_providers::Provider;
+use crate::surreal_trial_work_store::{now_ms, ProviderOutcome, TrialWork};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -166,7 +167,7 @@ fn k1_a_youtube_wait_survives_a_new_runtime_epoch_and_ends_with_one_canary() {
         // A successful canary ends the wait of every epoch.
         move_cooldowns(store, now_ms() - 1);
         let canary = claim(store, paths, &["youtube_single"]).expect("the last canary");
-        let outcome = store.provider_policy_outcome(&canary, "success").unwrap().unwrap();
+        let outcome = store.provider_policy_outcome(&canary, ProviderOutcome::Success).unwrap().unwrap();
         store.query("RETURN fn::vv_provider_policy_finish($outcome,$id,1,$nonce,$now);",
             json!({"outcome":outcome,"id":canary.id,"nonce":canary.claim_nonce,"now":now_ms()})).unwrap();
         assert_eq!(modes(store), BTreeSet::from(["normal".to_owned()]));
@@ -211,5 +212,132 @@ fn k1_youtube_work_waits_for_the_startup_checks_and_the_last_start_is_remembered
         assert!(store.copied_refresh_paced(paths, now_ms()).unwrap());
         assert!(store.copied_refresh_candidate(paths, now_ms(), &auth, true).unwrap().is_none());
         assert!(!store.copied_refresh_paced(paths, now_ms() + 24 * HOUR).unwrap());
+    });
+}
+
+fn forget_start(store: &SurrealTrial, provider: &str) {
+    meta(store, &format!("provider_last_start_{provider}"), &(now_ms() - HOUR).to_string());
+}
+
+fn provider_url(provider: Provider, handle: &str) -> String {
+    match provider {
+        Provider::Youtube => format!("https://www.youtube.com/@{handle}/videos"),
+        Provider::Instagram => format!("https://www.instagram.com/{handle}/"),
+        Provider::Tiktok => format!("https://www.tiktok.com/@{handle}"),
+    }
+}
+
+/// A source the operator follows, saved as the window saves it and due now; its id.
+fn subscription(store: &SurrealTrial, paths: &AppPaths, provider: Provider, handle: &str) -> String {
+    save_subscription(store, paths, provider, None, handle, true)
+}
+
+fn save_subscription(
+    store: &SurrealTrial, paths: &AppPaths, provider: Provider, id: Option<&str>, handle: &str, active: bool,
+) -> String {
+    let request = json!({
+        "id":id, "title":handle, "source_url":provider_url(provider, handle), "active":active,
+        "use_browser_cookies":false, "group_ids":[], "refresh_interval_minutes":60,
+    });
+    match provider {
+        Provider::Youtube => store.desktop_save_youtube_subscription(
+            paths, serde_json::from_value(request).unwrap(), false).unwrap().subscription.id,
+        Provider::Instagram => store.desktop_save_instagram_subscription(
+            paths, serde_json::from_value(request).unwrap(), false).unwrap().id,
+        Provider::Tiktok => store.desktop_save_tiktok_subscription(
+            serde_json::from_value(request).unwrap(), false).unwrap().id,
+    }
+}
+
+fn source(store: &SurrealTrial, provider: Provider, id: &str) -> Value {
+    one(store, "SELECT * FROM ONLY type::record($table,$id);", json!({"table":provider.table(),"id":id}))
+}
+
+fn claim_any(store: &SurrealTrial, paths: &AppPaths, provider: Provider, recurring: bool) -> Option<TrialWork> {
+    let track = format!("{}_{}", provider.name(), if recurring { "recurring" } else { "single" });
+    store.claim_trial_work(
+        &["download_direct_url", provider.refresh_kind(), "instagram_single_discovery_v1"], &[&track], Some(paths),
+    ).unwrap()
+}
+
+fn queue_tiktok(store: &SurrealTrial, number: usize) -> String {
+    let url = format!("https://www.tiktok.com/@someone/video/{}", 7_400_000_000_000_000_000_u64 + number as u64);
+    let receipt = store.enqueue_desktop_provider_urls(vec![url], "tiktok", false).unwrap();
+    receipt["jobs"][0]["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k2_a_refusal_waits_for_the_whole_provider_and_ends_with_one_canary() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        for number in 1..=4 { queue_tiktok(store, number); }
+        // Starts are spaced.
+        let first = claim_any(store, paths, Provider::Tiktok, false).expect("first download");
+        assert!(claim_any(store, paths, Provider::Tiktok, false).is_none(), "the next start waits 30 to 60 seconds");
+        store.prepare_trial_worker_queue().unwrap();
+        assert!(claim_any(store, paths, Provider::Tiktok, false).is_none(), "also after a restart");
+        forget_start(store, "tiktok");
+        let second = claim_any(store, paths, Provider::Tiktok, false).expect("second download");
+
+        // An ordinary failure is no refusal.
+        store.finish_trial_failure(&second, "connection reset", false).unwrap();
+        assert!(store.provider_waits(now_ms()).unwrap().is_empty());
+
+        // A block holds every lane of the provider, and only that provider.
+        let before = now_ms();
+        store.finish_trial_failure(&first, "TikTok HTTP Error 429: Too Many Requests", false).unwrap();
+        let (provider, due) = store.provider_waits(now_ms()).unwrap()[0];
+        assert_eq!(provider, Provider::Tiktok);
+        assert!((before + HOUR..=now_ms() + HOUR).contains(&due));
+        forget_start(store, "tiktok");
+        let id = subscription(store, paths, Provider::Tiktok, "someone");
+        store.enqueue_provider_refresh_for_test(paths, Provider::Tiktok, &id);
+        for recurring in [false, true] {
+            assert!(claim_any(store, paths, Provider::Tiktok, recurring).is_none(), "recurring={recurring}");
+        }
+        let tracks = store.desktop_jobs_track_runtime(paths, true, true).unwrap().tracks;
+        let track = |name: &str| tracks.iter().find(|row| json!(row.track) == name).unwrap().clone();
+        assert_eq!((track("tiktok_single").hold_reason.as_deref(), track("tiktok_single").next_eligible_at_ms),
+            (Some("provider_cooldown"), Some(due)));
+        assert_eq!(track("instagram_single").hold_reason.as_deref(), None);
+        assert!(store.enqueue_desktop_provider_urls(
+            vec!["https://www.instagram.com/p/ABCDEFGHIJK/?vv_asset=1".into()], "instagram", false).is_ok());
+
+        // Neither a restart, nor editing the subscription, nor Retry shortens the wait.
+        store.prepare_trial_worker_queue().unwrap();
+        save_subscription(store, paths, Provider::Tiktok, Some(&id), "someone", true);
+        store.desktop_retry_job(paths, &first.id).unwrap();
+        assert_eq!(store.provider_waits(now_ms()).unwrap(), [(Provider::Tiktok, due)]);
+        assert!(claim_any(store, paths, Provider::Tiktok, false).is_none());
+
+        // The wait has ended: the queued refresh is the canary, one at a time.
+        move_cooldowns(store, now_ms() - 1);
+        assert!(claim_any(store, paths, Provider::Tiktok, false).is_none(), "the refresh goes first");
+        let canary = claim_any(store, paths, Provider::Tiktok, true).expect("the refresh is the canary");
+        assert_eq!(canary.kind, Provider::Tiktok.refresh_kind());
+        forget_start(store, "tiktok");
+        for recurring in [false, true] {
+            assert!(claim_any(store, paths, Provider::Tiktok, recurring).is_none(), "one canary per provider");
+        }
+        // A sign-in refusal of the canary doubles the sign-in wait.
+        let before = now_ms();
+        store.finish_provider_refresh_failure(paths, &canary, Provider::Tiktok, "TikTok is requiring login for access").unwrap();
+        let due = store.provider_waits(now_ms()).unwrap()[0].1;
+        assert!((before + 12 * HOUR..=now_ms() + 12 * HOUR).contains(&due));
+        let row = source(store, Provider::Tiktok, &id);
+        assert!(row["hold_reason"].is_null(), "{row}");
+        assert_eq!((row["last_failure_class"].as_str(), row["next_allowed_refresh_at_ms"].as_i64()), (Some("session"), Some(due)));
+        assert!(row["attention_reason"].as_str().unwrap().contains("sign-in"));
+
+        // Without a queued refresh a download is the canary; its success ends the wait.
+        move_cooldowns(store, now_ms() - 1);
+        let canary = claim_any(store, paths, Provider::Tiktok, false).expect("a download is the canary");
+        let outcome = store.provider_policy_outcome(&canary, ProviderOutcome::Success).unwrap().unwrap();
+        store.query("RETURN fn::vv_provider_policy_finish($outcome,$id,$attempt,$nonce,$now);",
+            json!({"outcome":outcome,"id":canary.id,"attempt":canary.attempt,"nonce":canary.claim_nonce,"now":now_ms()})).unwrap();
+        assert!(store.provider_waits(now_ms()).unwrap().is_empty());
+        forget_start(store, "tiktok");
+        assert!(claim_any(store, paths, Provider::Tiktok, false).is_some());
     });
 }

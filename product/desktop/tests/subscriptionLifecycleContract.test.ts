@@ -59,12 +59,14 @@ test("engine keeps deleted manual-only and unavailable exact-404-only", () => {
   assert.equal((source.match(failureWrite) ?? []).length, 2, "the scheduled and the migrated refresh both guard the 404 write");
   assert.match(source, /provider == Provider::Youtube && crate::subscriptions::is_confirmed_http_404_refresh_error\(Some\(error\)\)/);
   assert.match(source, /automatic refresh outcomes cannot change deleted/);
-  // One unavailable or private video named in a refresh error is retried after the back-off;
-  // it is not a hold and it does not change the subscription's status.
+  // One unavailable or private video named while listing a source leaves the source's wait short;
+  // no failure class holds a subscription and none changes its status except a confirmed 404 (K3).
   assert.match(
     source,
-    /DownloaderOutcomeClass::ContentUnavailableOrPrivate =>\s*\(class\.as_str\(\), Some\(crate::subscriptions::youtube_refresh_backoff_ms\(failures\)\), None\),/,
+    /DownloaderOutcomeClass::ContentUnavailableOrPrivate if error\.contains\("index is incomplete"\) =>\s*ProviderFailure::new\(class\.as_str\(\), RetryKind::Soon, None\),/,
   );
+  assert.equal((source.match(/retry_kind=\$kind, attention_reason=\$attention,\s*hold_reason=NULL,/g) ?? []).length, 2,
+    "the scheduled and the migrated refresh failure write clear the hold and store what to know");
   // Any successful refresh brings an unavailable source back to normal.
   const indexPublication = readFileSync(join(root, "..", "engine", "src", "surreal_trial_provider_index.surql"), "utf8");
   assert.match(indexPublication, /source_status=IF source_status='unavailable' \{ 'normal' \} ELSE \{ source_status \},/);

@@ -13,6 +13,7 @@ use crate::{
         CopiedRefreshCredential, SurrealYoutubeJobCookies, SurrealYoutubeSavedAuth},
     library::{canonical_media_source, classify_direct_download_execution, prepare_media_item, MediaPathObservation},
     paths::AppPaths,
+    provider_retry_rules::{classify_failure, spread_ms, ProviderFailure, RetryKind},
     surreal_copy_destination::CopiedDestination,
     surreal_desktop_jobs::CopiedRecurring,
     surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
@@ -49,11 +50,55 @@ pub(crate) struct ProviderPolicyScope {
     pub epoch: String,
 }
 
+/// Instagram and TikTok waits belong to the whole provider.
+pub(crate) const PROVIDER_GATE_OPERATION: &str = "provider_gate";
+const PROVIDER_GATE_SCOPE: &str = "provider";
+
+impl ProviderPolicyScope {
+    fn whole_provider(provider: Provider) -> Self {
+        Self {
+            provider, operation: PROVIDER_GATE_OPERATION,
+            fingerprint: PROVIDER_GATE_SCOPE.into(), epoch: PROVIDER_GATE_SCOPE.into(),
+        }
+    }
+}
+
+/// What an attempt proved about its provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProviderOutcome {
+    Success,
+    Failure,
+    Refused(RetryKind),
+}
+
+impl ProviderOutcome {
+    pub(crate) fn of(failure: &ProviderFailure) -> Self {
+        if failure.refused { Self::Refused(failure.kind) } else { Self::Failure }
+    }
+}
+
+/// Instagram and TikTok requests start at least this far apart, plus up to the spread.
+const PROVIDER_START_INTERVAL_MS: i64 = 30_000;
+const PROVIDER_START_SPREAD_MS: i64 = 30_001;
+/// After a provider wait a queued refresh has this long to become the canary before a download may.
+const CANARY_REFRESH_GRACE_MS: i64 = 120_000;
+
+/// When the next Instagram or TikTok request may start after the recorded one.
+fn next_provider_start_ms(last: &str, now: i64) -> i64 {
+    match last.parse::<i64>() {
+        Ok(started) if started <= now => started
+            .saturating_add(PROVIDER_START_INTERVAL_MS)
+            .saturating_add(spread_ms(last, PROVIDER_START_SPREAD_MS)),
+        _ => 0,
+    }
+}
+
 const CANDIDATE: &str = r#"
 SELECT job_id, attempt_no, enrolled_at_ms, target.type AS kind, target.track AS track, target.params_json AS params_json,
     target.batch_id AS batch_id, copied_destination_sha256, target.created_at_ms AS created_at_ms,
     IF priority.attempt_no = attempt_no { priority.ordinal ?? 2147483647 } ELSE { 2147483647 } AS priority_order,
-    target.trial_source_ordinal ?? 0 AS source_order, target.missing_repair_item_id AS missing_repair_item_id
+    target.trial_source_ordinal ?? 0 AS source_order, target.missing_repair_item_id AS missing_repair_item_id,
+    IF $canary_kind != NULL AND target.type = $canary_kind { 0 } ELSE { 1 } AS canary_order
 FROM (
     SELECT job_id, attempt_no, enrolled_at_ms, copied_destination_sha256, type::record('job', job_id).* AS target,
         type::record('job_selected_download', job_id).* AS priority
@@ -73,7 +118,7 @@ WHERE target.type IN $kinds AND target.track IN $tracks AND target.status = 'que
                 AND target.track IN ['youtube_single', 'other_video']))
         AND (target.lane != 'recurring' OR meta:jobs_recurring_paused.value != '1')
     ))
-ORDER BY priority_order, enrolled_at_ms, source_order, job_id LIMIT 1;
+ORDER BY canary_order, priority_order, enrolled_at_ms, source_order, job_id LIMIT 1;
 "#;
 
 const COPIED_RECURRING_CANDIDATE: &str = r#"
@@ -287,6 +332,7 @@ LET $policy_hold = IF $canary {
     $policy.due > $now OR fn::vv_youtube_canary_active($policy)
 } ELSE { false };
 IF meta:trial_worker_paused.value != '1'
+    AND ($pace_key = NULL OR (type::record('meta', $pace_key).value ?? '') = $pace_seen)
     AND $ticket.job_id = $id AND $ticket.attempt_no = $attempt
     AND ($ticket.copied_destination_sha256 ?? NULL) = $copied_destination_sha256
     AND ($ticket.copied_recurring ?? NULL) = $recurring_projection
@@ -335,6 +381,9 @@ IF meta:trial_worker_paused.value != '1'
     } ELSE {
         UPDATE $record SET status = 'running', started_at_ms = $now, finished_at_ms = NULL,
             trial_wait_until_ms = NULL, trial_claim_nonce = $claim_nonce RETURN NONE;
+        IF $pace_key != NULL {
+            UPSERT type::record('meta', $pace_key) SET key = $pace_key, value = <string>$now RETURN NONE;
+        };
         IF $repair_missing {
             UPDATE $source SET repair_state = 'redownloading', updated_at_ms = $now
                 WHERE active_job_id = $id RETURN NONE;
@@ -491,7 +540,7 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
         UPDATE $record SET status = $status, finished_at_ms = $now, trial_claim_nonce = NULL,
             progress = IF $status = 'succeeded' { 1.0 } ELSE { progress },
             trial_failure_class = IF $policy_outcome.result = 'rate_limited' {
-                'adaptive_youtube_cooldown'
+                $policy_outcome.failure_class
             } ELSE { trial_failure_class },
             item_id = IF $authorized_repair AND $item != NULL { $repair_id }
                 ELSE { $replacement_id ?? $item.vv_id ?? item_id },
@@ -601,7 +650,41 @@ RETURN [
 ].filter(|$path| type::is_string($path));
 "#;
 
+/// The Instagram or TikTok request start a claim may take.
+struct ProviderGate {
+    provider: Provider,
+    /// The provider wait has ended, so the claimed job is its one canary.
+    canary_due: bool,
+    pace_key: String,
+    pace_seen: String,
+}
+
+#[cfg(test)]
+mod provider_pacing_tests {
+    use super::*;
+
+    #[test]
+    fn k2_provider_starts_are_thirty_to_sixty_seconds_apart() {
+        let now = 1_800_000_000_000;
+        for started in (0..200).map(|step| now - step) {
+            let next = next_provider_start_ms(&started.to_string(), now);
+            assert!((started + 30_000..=started + 60_000).contains(&next));
+        }
+        // No recorded start, an unreadable one and one from a changed clock hold nothing.
+        for last in ["", "x", "1900000000000"] {
+            assert_eq!(next_provider_start_ms(last, now), 0);
+        }
+    }
+}
+
 impl TrialWork {
+    /// The provider this attempt sends requests to; `None` for direct links and images.
+    pub(crate) fn provider(&self) -> Option<Provider> {
+        Provider::ALL.into_iter().find(|provider| {
+            self.track.starts_with(&format!("{}_", provider.name())) || self.kind == provider.refresh_kind()
+        })
+    }
+
     /// A claimed attempt for a store test: attempt 1 of `id` with this claim nonce.
     #[cfg(test)]
     pub(crate) fn for_test(id: &str, kind: &str, params: Value, claim_nonce: &str) -> Self {
@@ -821,6 +904,9 @@ impl SurrealTrial {
             recurring_paused: meta:jobs_recurring_paused.value = '1'
         };"#, json!({}))?;
         let state = state.first().ok_or("Missing copied queue state")?;
+        let gate_provider = [Provider::Instagram, Provider::Tiktok].into_iter().find(|provider| {
+            desktop.is_some() && tracks.iter().any(|track| track.starts_with(provider.name()))
+        });
         if state["trial_paused"] == true || desktop.is_some() && state["desktop_held"] == true {
             return Ok(None);
         }
@@ -830,6 +916,13 @@ impl SurrealTrial {
             return Ok(None);
         }
         let now = now_ms();
+        let gate = match gate_provider {
+            Some(provider) => match self.provider_gate(provider, kinds, tracks, now)? {
+                Some(gate) => Some(gate),
+                None => return Ok(None),
+            },
+            None => None,
+        };
         let youtube_paths = desktop.filter(|_| tracks.iter().any(|track| track.starts_with("youtube_")));
         let youtube_auth = youtube_paths.map(surreal_youtube_saved_auth).transpose()
             .map_err(|error| redact_auth_credential_locators(&error.to_string()))?;
@@ -847,7 +940,8 @@ impl SurrealTrial {
             kinds
         };
         let candidates = self.query(
-            CANDIDATE, json!({"now":now, "kinds":kinds,"tracks":tracks,"desktop":desktop.is_some()}),
+            CANDIDATE, json!({"now":now, "kinds":kinds,"tracks":tracks,"desktop":desktop.is_some(),
+                "canary_kind":gate.as_ref().filter(|gate| gate.canary_due).map(|gate| gate.provider.refresh_kind())}),
         )?;
         let mut candidate = result_rows(&candidates, 0)?.first().cloned();
         let copied_recurring_allowed = desktop.is_some() && tracks.contains(&"youtube_recurring")
@@ -952,7 +1046,7 @@ impl SurrealTrial {
                 .or_else(|| youtube_browser.as_deref().map(|source| format!("browser:{source}")))
                 .unwrap_or_else(|| crate::youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_owned()),
             epoch: crate::youtube_protection::runtime_epoch_for_paths(paths),
-        });
+        }).or_else(|| gate.as_ref().map(|gate| ProviderPolicyScope::whole_provider(gate.provider)));
         let mut work = TrialWork {
             id,
             attempt,
@@ -999,7 +1093,9 @@ impl SurrealTrial {
                 "replacement_id":work.replacement_id(), "repair":repair,
                 "policy_provider":work.policy_scope.as_ref().map(|scope| scope.provider.name()),
                 "fingerprint":format!("~{fingerprint}"), "epoch":format!("~{epoch}"),
-                "operation":work.policy_scope.as_ref().map(|scope| scope.operation)
+                "operation":work.policy_scope.as_ref().map(|scope| scope.operation),
+                "pace_key":gate.as_ref().map(|gate| gate.pace_key.as_str()),
+                "pace_seen":gate.as_ref().map(|gate| gate.pace_seen.as_str())
             }),
         )?;
         let claimed = result.last().and_then(Value::as_array).ok_or("Missing worker claim result")?;
@@ -1015,6 +1111,61 @@ impl SurrealTrial {
         } else {
             Ok(None)
         }
+    }
+
+    /// Whether the next Instagram or TikTok request may start: `None` while the provider wait or
+    /// the pause after the last start runs, while its canary runs, or while a queued refresh
+    /// should be the canary instead.
+    fn provider_gate(
+        &self, provider: Provider, kinds: &[&str], tracks: &[&str], now: i64,
+    ) -> Result<Option<ProviderGate>, String> {
+        let pace_key = format!("provider_last_start_{}", provider.name());
+        let rows = self.query(
+            "RETURN {
+                policy: fn::vv_provider_policy($provider, $operation, $scope, $scope),
+                last_start: type::record('meta', $pace_key).value ?? ''
+            };",
+            json!({"provider":provider.name(),"operation":PROVIDER_GATE_OPERATION,"scope":PROVIDER_GATE_SCOPE,
+                "pace_key":pace_key}),
+        )?;
+        let state = rows.first().ok_or("Missing provider wait state")?;
+        let pace_seen = state["last_start"].as_str().unwrap_or_default().to_owned();
+        let due = (state["policy"]["mode"] == "cooldown").then(|| state["policy"]["due"].as_i64().unwrap_or(i64::MAX));
+        if due.is_some_and(|due| due > now) || next_provider_start_ms(&pace_seen, now) > now {
+            return Ok(None);
+        }
+        let canary_due = due.is_some();
+        let offers_refresh = kinds.contains(&provider.refresh_kind())
+            && tracks.iter().any(|track| track.ends_with("_recurring"));
+        if canary_due && !offers_refresh && due.is_some_and(|due| now < due.saturating_add(CANARY_REFRESH_GRACE_MS)) {
+            let waiting = self.query(
+                "RETURN meta:jobs_recurring_paused.value != '1' AND array::len(
+                    SELECT VALUE vv_id FROM job WITH INDEX idx_vv_provider_refresh_pending
+                        WHERE type=$kind AND status='queued' LIMIT 1) > 0;",
+                json!({"kind":provider.refresh_kind()}),
+            )?;
+            if waiting.first().and_then(Value::as_bool) == Some(true) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(ProviderGate { provider, canary_due, pace_key, pace_seen }))
+    }
+
+    /// The running provider-wide waits of Instagram and TikTok.
+    pub(crate) fn provider_waits(&self, now: i64) -> Result<Vec<(Provider, i64)>, String> {
+        let mut waits = Vec::new();
+        let rows = self.query(
+            "SELECT provider, math::max(next_eligible_probe_at_ms) AS due FROM downloader_policy_state
+                WHERE operation=$operation AND mode='cooldown' GROUP BY provider;",
+            json!({"operation":PROVIDER_GATE_OPERATION}),
+        )?;
+        for row in result_rows(&rows, 0)? {
+            let due = row["due"].as_i64().unwrap_or_default();
+            if let Some(provider) = row["provider"].as_str().and_then(|name| Provider::parse(name).ok()).filter(|_| due > now) {
+                waits.push((provider, due));
+            }
+        }
+        Ok(waits)
     }
 
     /// Reads the approved record and the source identity's link, probes the record's file
@@ -1135,10 +1286,8 @@ impl SurrealTrial {
         error: &str,
         verified_transient: bool,
     ) -> Result<(), String> {
-        use crate::youtube_protection::{classify_youtube_outcome, DownloaderOutcomeClass};
-        let rate_limited = work.policy_scope.is_some()
-            && classify_youtube_outcome(Some(error)) == DownloaderOutcomeClass::RateLimited;
-        let policy_outcome = self.provider_policy_outcome(work, if rate_limited { "rate_limited" } else { "failure" })?;
+        let failure = classify_failure(work.provider(), error);
+        let policy_outcome = self.provider_policy_outcome(work, ProviderOutcome::of(&failure))?;
         let error = bounded_reason(error);
         let _guard = self.lock_trial_work()?;
         self.query(FINISH, json!({
@@ -1233,28 +1382,46 @@ impl SurrealTrial {
             "archive_key":archive_key,"provider_subscription":subscription,"video_id":video_id,
             "image_source_id":work.params["source_subscription_id"],
             "image_error":note.and_then(|note|note.split_once(']').map(|(_, reason)|bounded_reason(reason.trim()))),
-            "policy_outcome":self.provider_policy_outcome(work, "success")?,
+            "policy_outcome":self.provider_policy_outcome(work, ProviderOutcome::Success)?,
         }))
     }
 
-    pub(crate) fn provider_policy_outcome(&self, work: &TrialWork, result: &str) -> Result<Option<Value>, String> {
+    pub(crate) fn provider_policy_outcome(
+        &self, work: &TrialWork, outcome: ProviderOutcome,
+    ) -> Result<Option<Value>, String> {
         let Some(scope) = &work.policy_scope else { return Ok(None) };
-        if !work.policy_canary && result != "rate_limited" {
-            return Ok(None);
-        }
-        use crate::youtube_protection::YoutubeCooldownSettings;
-        let settings = if result == "success" {
-            YoutubeCooldownSettings::default()
+        let refused = match outcome {
+            ProviderOutcome::Refused(kind) => Some(kind),
+            ProviderOutcome::Success | ProviderOutcome::Failure if !work.policy_canary => return Ok(None),
+            ProviderOutcome::Success | ProviderOutcome::Failure => None,
+        };
+        let result = match outcome {
+            ProviderOutcome::Success => "success",
+            ProviderOutcome::Failure => "failure",
+            ProviderOutcome::Refused(_) => "rate_limited",
+        };
+        let (base_wait_ms, max_wait_ms) = if scope.provider == Provider::Youtube {
+            use crate::youtube_protection::YoutubeCooldownSettings;
+            let settings = if outcome == ProviderOutcome::Success {
+                YoutubeCooldownSettings::default()
+            } else {
+                let raw = self.query("SELECT VALUE value FROM ONLY meta:youtube_cooldown_v1;", json!({}))?;
+                raw.first().and_then(Value::as_str)
+                    .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default()
+            }.normalized();
+            (settings.base_wait_ms(), settings.max_wait_ms())
         } else {
-            let raw = self.query("SELECT VALUE value FROM ONLY meta:youtube_cooldown_v1;", json!({}))?;
-            raw.first().and_then(Value::as_str)
-                .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default()
-        }.normalized();
+            refused.unwrap_or(RetryKind::Blocked).wait_bounds_ms()
+        };
         Ok(Some(json!({
             "provider":scope.provider.name(), "fingerprint":format!("~{}", scope.fingerprint),
             "epoch":format!("~{}", scope.epoch), "operation":scope.operation, "result":result,
-            "canary":work.policy_canary, "version":work.policy_version, "base_wait_ms":settings.base_wait_ms(),
-            "max_wait_ms":settings.max_wait_ms(), "transition":Uuid::new_v4().to_string(),
+            "canary":work.policy_canary, "version":work.policy_version, "base_wait_ms":base_wait_ms, "max_wait_ms":max_wait_ms,
+            "reason_class":refused.map(RetryKind::name),
+            "failure_class":refused.map(|kind| match scope.provider {
+                Provider::Youtube => "adaptive_youtube_cooldown",
+                _ => kind.name(),
+            }), "transition":Uuid::new_v4().to_string(),
         })))
     }
 

@@ -586,7 +586,7 @@ test("Jobs track runtime distinguishes loading, stale, error, and canonical stat
   }
   assert.match(
     jobsSource,
-    /plainTrackHoldReason\(track\.hold_reason\)/,
+    /plainTrackHoldReason\(track\.hold_reason, track\.next_eligible_at_ms\)/,
     "track strip must render translated hold copy rather than the raw code",
   );
   assert.match(

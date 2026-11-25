@@ -132,7 +132,7 @@ test("engine/tauri surfaces implement the WP-0321 S4 backend contract (coordinat
   const policyFunctions = readRepo("product", "engine", "src", "surreal_trial_youtube_policy.surql");
   assert.match(
     jobs,
-    /LET \$canary = \$policy\.mode = 'cooldown';\s*LET \$policy_hold = IF \$canary \{\s*\$policy\.next_eligible_probe_at_ms = NONE OR \$policy\.next_eligible_probe_at_ms = NULL\s*OR \$policy\.next_eligible_probe_at_ms > \$now OR fn::vv_youtube_canary_active\(\$policy\)\s*\} ELSE \{ false \};/,
+    /LET \$canary = \$policy\.mode = 'cooldown';\s*LET \$policy_hold = IF \$canary \{\s*\$policy\.due > \$now OR fn::vv_youtube_canary_active\(\$policy\)\s*\} ELSE \{ false \};/,
   );
   assert.match(jobs, /AND \(\$record\.trial_wait_until_ms \?\? 0\) <= \$now AND \$policy_hold = false/);
   assert.match(
@@ -141,13 +141,21 @@ test("engine/tauri surfaces implement the WP-0321 S4 backend contract (coordinat
   );
   assert.match(
     policyFunctions,
-    /DEFINE FUNCTION IF NOT EXISTS fn::vv_youtube_canary_active\(\$policy: object\) \{[\s\S]{0,260}RETURN \$owner\.status = 'running' AND \$owner\.attempt_no = \$policy\.trial_canary_attempt\s*AND \$owner\.trial_claim_nonce = \$policy\.trial_canary_nonce;/,
+    /DEFINE FUNCTION OVERWRITE fn::vv_youtube_canary_active\(\$policy: object\) \{[\s\S]{0,260}RETURN \$owner\.status = 'running' AND \$owner\.attempt_no = \$policy\.trial_canary_attempt\s*AND \$owner\.trial_claim_nonce = \$policy\.trial_canary_nonce;/,
   );
   assert.match(
     policyFunctions,
     /IF \$outcome\.canary \{\s*IF \$mode != 'cooldown' OR \$policy\.trial_canary_job_id != \$job_id\s*OR \$policy\.trial_canary_attempt != \$attempt OR \$policy\.trial_canary_nonce != \$nonce \{\s*RETURN NULL;/,
   );
   assert.match(policyFunctions, /LET \$wait = math::min\(\[\$outcome\.max_wait_ms, \$outcome\.base_wait_ms \* <int>math::pow\(2,math::min\(\[\$failed,21\]\)\)\]\);/);
+  // K1: the wait belongs to the provider, operation and credential; the runtime epoch is evidence.
+  assert.match(
+    policyFunctions,
+    /LET \$rows = SELECT \* FROM downloader_policy_state WITH INDEX idx_vv_youtube_policy_scope\s*WHERE provider=\$provider AND operation=\$operation AND auth_fingerprint=\$fingerprint;/,
+  );
+  // K3: only a refusal counts against the canary; any other failure releases it without doubling.
+  assert.match(policyFunctions, /IF \$outcome\.result = 'rate_limited' \{\s*LET \$failed/);
+  assert.match(policyFunctions, /IF \$outcome\.result = 'failure' \{[\s\S]{0,260}LET \$due = \$now \+ math::min\(\[\$outcome\.base_wait_ms, 300000\]\);/);
   assert.match(policyFunctions, /after_mode='normal', reason='controlled_canary_success'/);
   assert.match(policyFunctions, /after_mode='cooldown', reason='rate_limited_block'/);
   assert.match(engine, /YoutubeCooldownSettings|YoutubeProtectionTuning/);
@@ -160,7 +168,7 @@ test("engine/tauri surfaces implement the WP-0321 S4 backend contract (coordinat
   // next test download and the attempt number; the canary itself is the claim asserted above.
   assert.match(
     jobs,
-    /if policy\.mode == "cooldown" \{\s*gate\.hold_reason = Some\("adaptive_youtube_cooldown"\.into\(\)\);\s*gate\.next_eligible_at_ms = policy\.next_eligible_probe_at_ms;\s*gate\.cooldown_attempt = policy\s*\.cooldown_failed_probe_count\s*\.unwrap_or\(0\)\s*\.saturating_add\(1\);/,
+    /if policy\.mode == "cooldown" \{\s*gate\.hold_reason = Some\("adaptive_youtube_cooldown"\.into\(\)\);\s*gate\.next_eligible_at_ms = policy\.due;\s*gate\.cooldown_attempt = policy\s*\.cooldown_failed_probe_count\s*\.unwrap_or\(0\)\s*\.saturating_add\(1\);/,
   );
   // WP-0354: not re-pointed. These two hold reasons are matched today only by the gate-emission
   // unit test in jobs.rs; no SurrealDB gate code produces them.

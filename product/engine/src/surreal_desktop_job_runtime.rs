@@ -11,6 +11,7 @@ use crate::{
     },
     paths::AppPaths,
     surreal_trial::SurrealTrial,
+    surreal_trial_providers::Provider,
     tools, youtube_protection,
 };
 
@@ -132,6 +133,7 @@ impl SurrealTrial {
                 json!({}),
             )?.first().and_then(Value::as_array).is_some_and(|rows| !rows.is_empty())
         } else { false };
+        let provider_waits = self.provider_waits(crate::surreal_trial_work_store::now_ms())?;
         let mut totals = HashMap::<JobTrack, JobTrackStatusTotals>::new();
         let mut unclassified = JobTrackStatusTotals::default();
         for row in snapshot.counts {
@@ -171,6 +173,11 @@ impl SurrealTrial {
                 let global_hold = dispatch_blocked || (global_paused && !selected);
                 let paused = global_hold || (recurring && recurring_paused);
                 let counts = totals.remove(&track).unwrap_or_default();
+                let provider_wait = provider_waits.iter()
+                    .find(|(provider, _)| matches!((provider, track),
+                        (Provider::Instagram, InstagramSingle | InstagramRecurring)
+                        | (Provider::Tiktok, TiktokSingle | TiktokRecurring)))
+                    .map(|(_, due)| *due);
                 let hold_reason = if !worker_enabled {
                     Some("worker_unavailable")
                 } else if global_hold {
@@ -180,7 +187,7 @@ impl SurrealTrial {
                 } else if matches!(track, YoutubeSingle | YoutubeRecurring) {
                     youtube_gate.hold_reason.as_deref()
                 } else {
-                    None
+                    provider_wait.map(|_| "provider_cooldown")
                 }
                 .or_else(|| {
                     (counts.queued > 0 && enrolled == 0).then_some(if track == YoutubeRecurring && refresh_index_hold {
@@ -196,6 +203,7 @@ impl SurrealTrial {
                     effective_budget: if worker_enabled && hold_reason.is_none() { configured_budget } else { 0 },
                     paused,
                     hold_reason: hold_reason.map(str::to_owned),
+                    next_eligible_at_ms: provider_wait,
                     queued: counts.queued,
                     running: counts.running,
                     succeeded: counts.succeeded,

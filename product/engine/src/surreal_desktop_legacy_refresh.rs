@@ -10,14 +10,17 @@ use crate::{
     jobs::{redact_auth_credential_locators, surreal_subscription_cookie, surreal_youtube_saved_auth, youtube_auth_material_key_from_cookie,
         SurrealYoutubeJobCookies, SurrealYoutubeSavedAuth},
     paths::AppPaths,
+    provider_retry_rules::ProviderFailure,
     subscriptions::copied_youtube_refresh_url,
     surreal_copy_destination::copied_destination_binding,
     surreal_trial::SurrealTrial,
-    surreal_trial_work_store::{bounded_reason, now_ms, result_rows, TrialWork, COPIED_REFRESH_CANDIDATE},
+    surreal_trial_work_store::{bounded_reason, now_ms, result_rows, ProviderOutcome, TrialWork, COPIED_REFRESH_CANDIDATE},
     youtube_protection,
 };
 
 const REFRESH_PAGE: usize = 64;
+/// Every refresh wait has reached its longest value by this many consecutive failures.
+const WAIT_STEPS: i64 = 12;
 
 /// The SQLite runner's subscription-enumeration pacing (`recurring_dispatch_interval_secs`):
 /// after a refresh is dispatched, the next one waits `antibot_recurring_min_interval_secs` plus a
@@ -158,7 +161,8 @@ BEGIN TRANSACTION;
 LET $job = type::record('job', $plan.job_id);
 LET $ticket = type::record('trial_worker_ticket', $plan.job_id);
 LET $source = type::record('youtube_subscription', $plan.source_id);
-LET $limited = $class = 'adaptive_youtube_cooldown';
+LET $failures = ($source.consecutive_failures ?? 0) + 1;
+LET $due = $now + $waits[math::min([$failures, array::len($waits)]) - 1];
 IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$attempt
     AND $job.trial_claim_nonce=$nonce AND $ticket.legacy_youtube_refresh=$plan {
     LET $matches = crypto::sha256($job.params_json)=$plan.params_sha256
@@ -166,7 +170,7 @@ IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$at
     LET $policy_due = IF $matches AND $policy_outcome != NONE AND $policy_outcome != NULL {
         fn::vv_provider_policy_finish($policy_outcome,$plan.job_id,$attempt,$nonce,$now)
     } ELSE { NULL };
-    LET $next = IF $limited { $policy_due ?? $due } ELSE { $due };
+    LET $next = IF $refused { $policy_due ?? $due } ELSE { $due };
     UPDATE $job SET status='failed', finished_at_ms=$now, trial_claim_nonce=NULL,
         error=IF $matches { $error } ELSE { 'The copied YouTube refresh source or intent changed while running' },
         trial_failure_class=IF $matches { $class } ELSE { NONE },
@@ -174,8 +178,8 @@ IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$at
     IF $matches {
         UPDATE $source SET last_attempt_at_ms=$now, last_error_at_ms=$now,
             last_error=$error, last_error_message=$error, last_failure_class=$class,
-            hold_reason=IF $limited { NULL } ELSE { $hold },
-            consecutive_failures=(consecutive_failures ?? 0)+1,
+            retry_kind=$kind, attention_reason=$attention, hold_reason=NULL,
+            consecutive_failures=$failures,
             next_allowed_refresh_at_ms=$next, updated_at_ms=$now RETURN NONE;
         -- A confirmed HTTP 404 marks the source unavailable; a manual 'deleted' stays.
         IF $confirmed_404 {
@@ -503,19 +507,18 @@ impl SurrealTrial {
         &self,
         work: &TrialWork,
         error: &str,
-        class: &str,
-        delay: Option<i64>,
-        hold: Option<&str>,
+        failure: &ProviderFailure,
     ) -> Result<(), String> {
         let plan = work.legacy_youtube_refresh.as_ref().ok_or("Copied refresh has no source snapshot")?;
-        let outcome = if class == "adaptive_youtube_cooldown" { "rate_limited" } else { "failure" };
-        let policy_outcome = self.provider_policy_outcome(work, outcome)?;
+        let policy_outcome = self.provider_policy_outcome(work, ProviderOutcome::of(failure))?;
+        // One wait per consecutive failure; the stored count picks it.
+        let waits: Vec<i64> = (1..=WAIT_STEPS).map(|failures| failure.kind.refresh_wait_ms(failures)).collect();
         let now = now_ms();
         let _guard = self.lock_trial_work()?;
         self.query(FINISH_FAILURE, json!({
             "plan":plan,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
-            "error":bounded_reason(error),"class":class,"due":delay.map(|delay| now.saturating_add(delay)),
-            "hold":hold,"policy_outcome":policy_outcome,
+            "error":bounded_reason(error),"class":failure.class,"kind":failure.kind.name(),
+            "attention":failure.attention,"refused":failure.refused,"waits":waits,"policy_outcome":policy_outcome,
             "confirmed_404":crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error)),
         })).map(|_| ())
     }

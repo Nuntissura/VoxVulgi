@@ -2,7 +2,8 @@ use crate::library::{canonical_media_source, classify_direct_download_execution}
 use crate::paths::AppPaths;
 use crate::surreal_copy_destination::copied_destination_binding;
 use crate::surreal_trial::SurrealTrial;
-use crate::surreal_trial_work_store::{bounded_reason, now_ms, result_rows, TrialWork};
+use crate::provider_retry_rules::{classify_failure, ProviderFailure};
+use crate::surreal_trial_work_store::{bounded_reason, now_ms, result_rows, ProviderOutcome, TrialWork};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use url::Url;
@@ -337,6 +338,13 @@ impl SurrealTrial {
             provider, &url, title, Some(subscription_id), None, Some(source), auth_required,
             RefreshAdmission::DesktopManual, destination.as_deref(), None, Some(paths),
         )
+    }
+
+    /// The same admission as the operator's check of one subscription.
+    #[cfg(test)]
+    pub(crate) fn enqueue_provider_refresh_for_test(&self, paths: &AppPaths, provider: Provider, id: &str) -> String {
+        let receipt = self.enroll_desktop_provider_refresh(paths, provider, id, false).unwrap();
+        receipt["job_id"].as_str().unwrap().to_owned()
     }
 
     fn active_provider_refresh(
@@ -704,7 +712,7 @@ impl SurrealTrial {
             "source_kind":legacy.map_or("subscription", |plan| if plan.source_order == 1 { "playlist" } else { "channel" }),
             "enrollment_id":subscription.map(|id| format!("{}__{id}",provider.name())),
             "provider":provider.name(), "cursor":cursor, "legacy_refresh":legacy,
-            "policy_outcome":self.provider_policy_outcome(work, "success")?,
+            "policy_outcome":self.provider_policy_outcome(work, ProviderOutcome::Success)?,
             "indexed_count":children.len(),"held_count":children.iter().filter(|child| child["held"] == true).count()
         });
         let index_receipt = subscription.map(|_| IndexReceiptCounts {
@@ -910,13 +918,18 @@ impl SurrealTrial {
         Ok(())
     }
 
+    /// Records the failure with its class, its next try and what the operator should know. No
+    /// failure stops the subscription: it is always tried again.
     fn record_provider_refresh_failure(&self, work: &TrialWork, provider: Provider, error: &str) -> Result<(), String> {
-        if let Some(plan) = &work.legacy_youtube_refresh {
-            let (class, delay, hold) = match plan.source_error {
-                Some(error) => (error.class(), None, None),
-                None => youtube_refresh_failure(error, 1),
-            };
-            return self.finish_legacy_youtube_refresh_failure(work, error, class, delay, hold);
+        let failure = match work.legacy_youtube_refresh.as_ref().and_then(|plan| plan.source_error) {
+            Some(invalid) => ProviderFailure {
+                class: invalid.class(), kind: crate::provider_retry_rules::RetryKind::Unavailable,
+                attention: Some(invalid.message()), refused: false,
+            },
+            None => classify_failure(Some(provider), error),
+        };
+        if work.legacy_youtube_refresh.is_some() {
+            return self.finish_legacy_youtube_refresh_failure(work, error, &failure);
         }
         let id = work.params["subscription_id"].as_str().ok_or("Refresh has no source ID")?;
         let key = format!("{}__{id}",provider.name());
@@ -925,14 +938,8 @@ impl SurrealTrial {
             json!({"key":key}))?;
         let failures = data.first().and_then(|row| row["failures"].as_i64()).unwrap_or(0).saturating_add(1);
         let now = now_ms();
-        let (class, delay, hold) = if provider == Provider::Youtube {
-            youtube_refresh_failure(error, failures)
-        } else {
-            crate::jobs::trial_provider_failure(provider.name(), error, failures)
-        };
-        let outcome = if class == "adaptive_youtube_cooldown" { "rate_limited" } else { "failure" };
-        let policy_outcome = self.provider_policy_outcome(work, outcome)?;
-        let due = delay.map(|delay| now.saturating_add(delay));
+        let policy_outcome = self.provider_policy_outcome(work, ProviderOutcome::of(&failure))?;
+        let due = now.saturating_add(failure.kind.refresh_wait_ms(failures));
         self.query(r#"
             BEGIN TRANSACTION;
             LET $job = type::record('job', $id);
@@ -943,16 +950,14 @@ impl SurrealTrial {
                 LET $policy_due = IF $policy_outcome != NONE AND $policy_outcome != NULL {
                     fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$nonce,$now)
                 } ELSE { NULL };
-                LET $limited = $class = 'adaptive_youtube_cooldown' AND $policy_due != NULL;
-                LET $next = IF $limited { $policy_due } ELSE { $due };
-                LET $hold_reason = IF $limited { NULL } ELSE { $hold };
+                LET $next = IF $refused AND $policy_due != NULL { $policy_due } ELSE { $due };
                 UPDATE $job SET status='failed', finished_at_ms=$now, trial_claim_nonce=NULL,
                     error=$error, trial_failure_class=$class, trial_wait_until_ms=$next RETURN NONE;
-                UPDATE $enrollment SET failures=$failures, hold_reason=$hold_reason,
-                    due_at_ms=$next RETURN NONE;
+                UPDATE $enrollment SET failures=$failures, hold_reason=NULL, due_at_ms=$next RETURN NONE;
                 UPDATE type::record($table,$source) SET last_attempt_at_ms=$now,
                     last_error=$error, last_error_message=$error, last_error_at_ms=$now,
-                    last_failure_class=$class, hold_reason=$hold_reason, consecutive_failures=$failures,
+                    last_failure_class=$class, retry_kind=$kind, attention_reason=$attention,
+                    hold_reason=NULL, consecutive_failures=$failures,
                     next_allowed_refresh_at_ms=$next, updated_at_ms=$now RETURN NONE;
                 -- A confirmed HTTP 404 marks the source unavailable; a manual 'deleted' stays.
                 IF $confirmed_404 {
@@ -966,7 +971,8 @@ impl SurrealTrial {
             "confirmed_404":youtube_refresh_confirmed_404(provider, error),
             "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,
             "key":key,"table":provider.table(),"source":id,"now":now,"error":bounded_reason(error),
-            "class":class,"failures":failures,"hold":hold,"due":due,"policy_outcome":policy_outcome,
+            "class":failure.class,"kind":failure.kind.name(),"attention":failure.attention,
+            "refused":failure.refused,"failures":failures,"due":due,"policy_outcome":policy_outcome,
         }))?;
         Ok(())
     }
@@ -1179,30 +1185,6 @@ mod desktop_refresh_tests {
     }
 }
 
-fn youtube_refresh_failure(error: &str, failures: i64) -> (&'static str, Option<i64>, Option<&'static str>) {
-    use crate::youtube_protection::{classify_youtube_outcome, DownloaderOutcomeClass};
-    let class = classify_youtube_outcome(Some(error));
-    match class {
-        DownloaderOutcomeClass::RateLimited => {
-            let delay = (3_600_000_i64 << failures.saturating_sub(1).clamp(0, 3)).min(21_600_000);
-            ("adaptive_youtube_cooldown", Some(delay), Some("youtube_canary_required"))
-        }
-        DownloaderOutcomeClass::PoTokenOrClientCapability =>
-            ("youtube_po_provider_unavailable", None, Some("repair_youtube_provider")),
-        DownloaderOutcomeClass::AuthenticationRequiredOrInvalid =>
-            (class.as_str(), None, Some("youtube_authentication_required")),
-        // One private, removed or members-only video named in a refresh error says nothing about
-        // the subscription. The SQLite desktop tried such a refresh again after its back-off and
-        // changed the subscription only on a confirmed HTTP 404 (`unavailable`, never `deleted`),
-        // so this class is not a hold: a hold would keep a healthy subscription out of every
-        // automatic refresh until the operator refreshed it by hand.
-        DownloaderOutcomeClass::ContentUnavailableOrPrivate =>
-            (class.as_str(), Some(crate::subscriptions::youtube_refresh_backoff_ms(failures)), None),
-        DownloaderOutcomeClass::StorageOrLocalTool => (class.as_str(), None, Some(class.as_str())),
-        _ => (class.as_str(), Some(900_000), None),
-    }
-}
-
 /// Whether this refresh failure is the confirmed HTTP 404 that marks a YouTube subscription
 /// `unavailable`. Other providers keep their own failure classes.
 fn youtube_refresh_confirmed_404(provider: Provider, error: &str) -> bool {
@@ -1215,21 +1197,17 @@ mod refresh_failure_tests {
 
     #[test]
     fn wp0354_one_unavailable_video_backs_a_refresh_off_and_never_holds_the_subscription() {
+        // The video named while listing a source leaves the source's own wait short.
+        let listed = "YouTube source index is incomplete: ERROR: [youtube] abc123DEF45: Video unavailable";
+        let failure = classify_failure(Some(Provider::Youtube), listed);
+        assert_eq!((failure.class, failure.kind.refresh_wait_ms(1)), ("content_unavailable_or_private", 300_000));
         for error in [
-            "YouTube source index is incomplete: ERROR: [youtube] abc123DEF45: Video unavailable",
-            "ERROR: [youtube] abc123DEF45: Private video",
+            listed, "ERROR: [youtube] abc123DEF45: Private video",
             "ERROR: [youtube] abc123DEF45: This video is members-only content",
         ] {
-            let (class, delay, hold) = youtube_refresh_failure(error, 1);
-            assert_eq!((class, delay, hold), ("content_unavailable_or_private", Some(300_000), None), "{error}");
+            assert!(!classify_failure(Some(Provider::Youtube), error).refused, "{error}");
             assert!(!youtube_refresh_confirmed_404(Provider::Youtube, error), "{error}");
         }
-        // The wait is the SQLite back-off: it grows with consecutive failures and stays bounded.
-        let delays: Vec<_> = (1..=9).map(|failures| youtube_refresh_failure("Video unavailable", failures).1.unwrap() / 60_000).collect();
-        assert_eq!(delays, [5, 10, 20, 40, 80, 160, 320, 320, 320]);
-        // What needs the operator still holds; a rate limit still cools down.
-        assert_eq!(youtube_refresh_failure("ERROR: ffmpeg not found", 1).2, Some("storage_or_local_tool"));
-        assert_eq!(youtube_refresh_failure("HTTP Error 429: Too Many Requests", 1).0, "adaptive_youtube_cooldown");
     }
 
     #[test]
@@ -1238,8 +1216,8 @@ mod refresh_failure_tests {
         assert!(youtube_refresh_confirmed_404(Provider::Youtube, not_found));
         assert!(!youtube_refresh_confirmed_404(Provider::Instagram, not_found));
         assert!(!youtube_refresh_confirmed_404(Provider::Tiktok, not_found));
-        // A 404 is retried like any other failure; it is not a hold either.
-        assert_eq!(youtube_refresh_failure(not_found, 1).2, None);
+        // A 404 is tried again after six hours.
+        assert_eq!(classify_failure(Some(Provider::Youtube), not_found).kind.refresh_wait_ms(1), 6 * 3_600_000);
         for error in ["network connection timed out", "This channel does not exist", "Video unavailable", "playlist not found"] {
             assert!(!youtube_refresh_confirmed_404(Provider::Youtube, error), "{error}");
         }
