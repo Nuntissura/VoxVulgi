@@ -996,6 +996,704 @@
       }
     },
     {
+      "name": "youtube_subscriptions_stop",
+      "description": "Stop one YouTube subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "youtube_subscriptions_stop"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "youtube_subscriptions_resume",
+      "description": "Resume one stopped YouTube subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "youtube_subscriptions_resume"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "instagram_subscriptions_stop",
+      "description": "Stop one Instagram subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "instagram_subscriptions_stop"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "instagram_subscriptions_resume",
+      "description": "Resume one stopped Instagram subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "instagram_subscriptions_resume"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tiktok_subscriptions_stop",
+      "description": "Stop one TikTok subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "tiktok_subscriptions_stop"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "tiktok_subscriptions_resume",
+      "description": "Resume one stopped TikTok subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "tiktok_subscriptions_resume"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image_subscriptions_stop",
+      "description": "Stop one Image Archiver subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "image_subscriptions_stop"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "image_subscriptions_resume",
+      "description": "Resume one stopped Image Archiver subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "image_subscriptions_resume"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "description": "exact subscription ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscription_videos_page",
+      "description": "Read what a subscription lists that is not downloaded (excluded=false) or what was removed from downloads (excluded=true), with the event_id a restore needs. Served by POST /agent/command with the command fields inside `input`; listed under commands in /agent/capabilities.",
+      "read_only": true,
+      "effect": "read_only",
+      "input": {
+        "input.service": "youtube, instagram or tiktok",
+        "input.subscription_id": "exact subscription ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "subscription_videos_page"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "service",
+              "subscription_id"
+            ],
+            "properties": {
+              "service": {
+                "description": "youtube, instagram or tiktok",
+                "enum": [
+                  "youtube",
+                  "instagram",
+                  "tiktok"
+                ]
+              },
+              "subscription_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "query": {
+                "type": "string"
+              },
+              "excluded": {
+                "type": "boolean"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscription_videos_exclude",
+      "description": "Remove listed videos or posts of a subscription from downloads, across all subscriptions, until they are restored; files and records stay. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt gives an outcome per media ID and how many queued jobs were canceled.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.service": "youtube, instagram or tiktok",
+        "input.subscription_id": "exact subscription ID",
+        "input.media_ids": "1 to 500 media IDs"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "subscription_videos_exclude"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "service",
+              "subscription_id",
+              "media_ids"
+            ],
+            "properties": {
+              "service": {
+                "description": "youtube, instagram or tiktok",
+                "enum": [
+                  "youtube",
+                  "instagram",
+                  "tiktok"
+                ]
+              },
+              "subscription_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "media_ids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "subscription_videos_restore",
+      "description": "Restore and request the download of removed videos or posts; the removal ends when the download is saved. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode).",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.service": "youtube, instagram or tiktok",
+        "input.subscription_id": "exact subscription ID",
+        "input.selections": "media_id and event_id pairs"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "subscription_videos_restore"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "service",
+              "subscription_id",
+              "selections"
+            ],
+            "properties": {
+              "service": {
+                "description": "youtube, instagram or tiktok",
+                "enum": [
+                  "youtube",
+                  "instagram",
+                  "tiktok"
+                ]
+              },
+              "subscription_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "selections": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "media_id",
+                    "event_id"
+                  ],
+                  "properties": {
+                    "media_id": {
+                      "type": "string"
+                    },
+                    "event_id": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "downloads_allow_again",
+      "description": "Undo the removal of one video, post or image by its address, also one that came from Remove library record: it may be downloaded again. Nothing is downloaded by this. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns lifted.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.url": "exact address"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "downloads_allow_again"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "root_rebind_dry_run",
       "description": "Read-only count of what moving a library root would touch: feature root, video library roots, subscription folder overrides, queued and running download destinations, and stored library paths under the root. Served by POST /agent/command: {bridge_token, actor_id, operation_id, command:\"root_rebind_dry_run\", input:{from_root}}. Listed under commands in /agent/capabilities. It writes no receipt, backup or alias and never changes a stored path; preparing, applying and rolling back a root move stay in the application (Options).",
       "read_only": true,
@@ -2340,6 +3038,10 @@
     {
       "title": "File deletion and download destinations",
       "body": "File deletion keeps canonical metadata, identities, playlist/subscription memberships and no-redownload tombstones. In Video Archiver, open a subscription's Media tab. Downloaded supports selection across all matches. Deleted offers Restore and redownload for exact selected videos. Removal log shows completed file removals and successful restores, including files shared with that source. Permanent deletion reclaims file space immediately; Recycle Bin space remains occupied until emptied. Large selections execute in bounded batches with per-item outcomes. Queued transfers and retries refuse deleted media. Host Downloads is independent of executable/worktree location. If configured storage is unavailable before transfer, fallback records both requested and actual directories and reason in that job attempt; membership follows the saved item. File/folder lookup and opening run outside the UI with bounded admission. An OS request exceeding its deadline reports an unknown outcome rather than claiming it opened."
+    },
+    {
+      "title": "What waits, what is tried again, and what stays removed",
+      "body": "Everything that failed is tried again by itself, also after a restart. A failed subscription check is tried after 5 minutes, doubling to 6 hours (network, unknown, site changes, incomplete lists), to 1 hour (storage, local tools, the YouTube helper), from 6 to 24 hours (unavailable, private, not found, sign-in), from 1 to 24 hours (an Instagram or TikTok block) or from 24 to 72 hours (an Instagram security check). After a restart the first two groups are due within minutes, one subscription per minute. The subscription shows the reason and the next try; the operator can check earlier. A failed download is tried after 1, 6, 24 and 72 hours and then weekly (unavailable or private: 24 and 72 hours, then weekly), as the same job, at most one per provider and minute and 200 per day, after newer videos; Jobs shows the next try. A block by YouTube, Instagram or TikTok waits for its stored end: a restart, an update, Retry or an edit never shortens it, and then one test request runs. YouTube work waits after a start until the download tools were checked.\n\nNot tried again: a download the operator canceled, a removed video (Exclude from downloads, Remove library record, or a deleted file), and a video that already has a library record. A removal holds for every subscription, for single downloads and for images until it is restored or Allow downloads again is used.\n\nStop on a subscription (YouTube, Instagram, TikTok, Image Archiver) ends its checks and downloads until Resume; queued work waits with the reason and continues after Resume. Pausing, archiving or marking a subscription deleted holds its queued work too. The overall Stop on the subscriptions page pauses all recurring work until the next Update all; a restart does not resume it."
     }
   ]
 }

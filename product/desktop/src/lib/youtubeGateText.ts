@@ -65,15 +65,31 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
     return "Checking the YouTube download tools after the start. YouTube work continues when the check has ended.";
   }
 
-  if (gate.state === "waiting") {
+  if (gate.hold_reason === "worker_unavailable") {
+    return "Downloads do not run in this session (Safe Mode, or the queue is not started).";
+  }
+
+  if (gate.hold_reason === "youtube_auth_profile_unreadable") {
+    return "The saved YouTube sign-in could not be read. Save it again in Options → YouTube sign-in.";
+  }
+
+  if (gate.state === "waiting" || gate.hold_reason === "paced_after_youtube_start") {
     return gate.next_eligible_at_ms
       ? `Waiting for the safe-start window (next start ${formatClock(gate.next_eligible_at_ms, true)}).`
       : "Waiting for the safe-start window.";
   }
 
   if (gate.state === "held") {
-    return gate.hold_reason ? `Paused: ${gate.hold_reason}` : "Paused: new starts temporarily held.";
+    return "YouTube downloads wait for now.";
   }
 
-  return gate.hold_reason ? `Paused: ${gate.hold_reason}` : null;
+  return gate.hold_reason ? "YouTube downloads wait for now." : null;
+}
+
+// Why one selected download still waits, in the words the gate uses.
+export function youtubeHoldText(reason: string | null): string {
+  const text = youtubeGateText({
+    state: "held", next_eligible_at_ms: null, hold_reason: reason, mode: null, cooldown_attempt: 0, entered_at_ms: null,
+  });
+  return text ?? "YouTube downloads wait for now.";
 }

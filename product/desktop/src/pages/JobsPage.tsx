@@ -476,10 +476,22 @@ function plainTrackHoldReason(reason: string | null | undefined): string | null 
     return "YouTube refreshes will resume when the saved publication dates are ready.";
   }
   if (normalized === "copied_queue_waiting_on_source_or_session") {
-    return "Queued YouTube work is waiting for its source refresh, sign-in, or next retry time.";
+    return "Queued YouTube work is waiting for its source refresh, its subscription, sign-in, or next retry time.";
+  }
+  if (normalized === "worker_unavailable") {
+    return "Nothing runs on this track in this session (Safe Mode, or the queue is not started).";
+  }
+  if (normalized === "youtube_startup_verification") {
+    return "Checking the YouTube download tools after the start. YouTube work continues when the check has ended.";
+  }
+  if (normalized === "youtube_auth_profile_unreadable") {
+    return "The saved YouTube sign-in could not be read. Save it again in Options.";
+  }
+  if (normalized === "queued_jobs_require_native_enrollment") {
+    return "The queued jobs of this track wait: their subscription is stopped or paused, or they were queued before the database change.";
   }
   if (normalized === "recurring_paused") {
-    return "Recurring work is paused.";
+    return "Recurring work is paused until the next Update all. A restart does not resume it.";
   }
   if (normalized === "provider_cooldown") {
     return "The site refuses requests for now. After the wait one test request is sent.";

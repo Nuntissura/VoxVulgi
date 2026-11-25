@@ -3942,7 +3942,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       await invoke<boolean>("youtube_subscriptions_stop_recurring");
       setRecurringStopped(true);
       setNotice(
-        "Stopped subscription/playlist updating. In-progress single downloads keep running; queued items resume on the next 'Update all' or app restart.",
+        "Stopped subscription/playlist updating. In-progress single downloads keep running; queued items wait until the next 'Update all'. A restart does not resume them.",
       );
     } catch (e) {
       setError(String(e));
@@ -5304,7 +5304,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             type="button"
             disabled={busy}
             onClick={stopRecurringSubscriptions}
-            title="Pause recurring subscription syncing. One-off downloads keep running; paused work resumes on the next Update all or restart."
+            title="Pause recurring subscription syncing. One-off downloads keep running; paused work waits until the next Update all; a restart does not resume it."
           >
             {recurringStopped ? "Stopped — Stop again" : "Stop"}
           </button>

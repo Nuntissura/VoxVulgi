@@ -18,9 +18,9 @@ test("ordinary pacing does not ask to change pause scope, while explicit pause a
 });
 
 test("selection receipts preserve pause scope and never turn held into a download success", () => {
-  assert.match(selectedDownloadStartMessage({ rest_paused: true, held: true, hold_reason: "adaptive_youtube_cooldown" }), /other queued work stays paused.*still waiting: adaptive_youtube_cooldown/);
+  assert.match(selectedDownloadStartMessage({ rest_paused: true, held: true, hold_reason: "adaptive_youtube_cooldown" }), /other queued work stays paused.*still waiting\. YouTube blocked downloads/);
   assert.match(selectedDownloadStartMessage({ rest_paused: false, held: false, hold_reason: null }), /queue resumes with this selection first.*pacing still applies/);
-  assert.match(selectedDownloadStartMessage({ rest_paused: true, held: true, hold_reason: null, next_eligible_at_ms: 1791030621743 }), /still waiting: provider gate.*Next eligible check:/);
+  assert.match(selectedDownloadStartMessage({ rest_paused: true, held: true, hold_reason: null, next_eligible_at_ms: 1791030621743 }), /still waiting\. YouTube downloads wait for now\..*Next eligible check:/);
 });
 
 test("semantic UI and backend explicit selected decisions share hidden runner activation", () => {

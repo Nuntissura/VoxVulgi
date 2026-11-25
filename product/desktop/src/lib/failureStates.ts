@@ -188,7 +188,7 @@ const RULES: Rule[] = [
     label: "YouTube download helper problem",
     whatHappened: "VoxVulgi's YouTube download helper failed to start or verify correctly.",
     whoActs: "app",
-    appWillDo: "Rechecks and repairs the helper automatically before the next attempt.",
+    appWillDo: "Checks the helper again at every start and tries again by itself. It does not repair a damaged helper.",
     actions: ["check_again", "repair_helper"],
     tone: "warn",
   },

@@ -2943,7 +2943,7 @@ export function OptionsPage() {
       baseline ?? null,
       runtime?.effective_budget ?? null,
       overlayActive ? "scheduler runtime" : null,
-      overlayActive ? runtime?.hold_reason || "The effective budget differs from the saved configured budget." : null,
+      overlayActive ? (runtime?.hold_reason ? "This track waits right now. The Jobs page says why." : null) || "The effective budget differs from the saved configured budget." : null,
       hasBaseline,
       hasRuntime,
     );
@@ -5427,7 +5427,7 @@ export function OptionsPage() {
                   {projection.validationMessage ? <small id={`${descriptor.productId}-error`} className="error">{projection.validationMessage}</small> : null}
                   <small>
                     {jobsRuntimeRows?.[key]
-                      ? `Saved ${jobsRuntimeRows[key]!.configured_budget}; effective ${jobsRuntimeRows[key]!.effective_budget}${jobsRuntimeRows[key]!.paused ? "; paused" : ""}${jobsRuntimeRows[key]!.hold_reason ? `; ${jobsRuntimeRows[key]!.hold_reason}` : ""}`
+                      ? `Saved ${jobsRuntimeRows[key]!.configured_budget}; effective ${jobsRuntimeRows[key]!.effective_budget}${jobsRuntimeRows[key]!.paused ? "; paused" : ""}${jobsRuntimeRows[key]!.hold_reason ? "; waits right now (the Jobs page says why)" : ""}`
                       : "Saved and effective scheduler state unavailable."}
                   </small>
                 </label>

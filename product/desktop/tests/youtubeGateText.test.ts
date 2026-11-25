@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { youtubeGateText, type YoutubeGateSnapshot } from "../src/lib/youtubeGateText";
+import { youtubeGateText, youtubeHoldText, type YoutubeGateSnapshot } from "../src/lib/youtubeGateText";
 
 function gate(overrides: Partial<YoutubeGateSnapshot>): YoutubeGateSnapshot {
   return {
@@ -79,9 +79,20 @@ test("the overall queue pause is said in plain words, never as the raw reason co
   assert.match(cooldown ?? "", /^YouTube blocked downloads \(cooldown/);
 });
 
-test("other hold reasons fall back to a plain paused message", () => {
-  const text = youtubeGateText(gate({ state: "held", mode: null, hold_reason: "paced_after_youtube_start" }));
-  assert.equal(text, "Paused: paced_after_youtube_start");
+test("every hold reason is a sentence, never an engine code", () => {
+  const text = (hold_reason: string | null, state = "held") => youtubeGateText(gate({ state, mode: null, hold_reason })) ?? "";
+  assert.match(text("paced_after_youtube_start"), /safe-start window/);
+  assert.match(text("worker_unavailable"), /do not run in this session/);
+  assert.match(text("youtube_auth_profile_unreadable"), /sign-in could not be read/);
+  assert.match(text("youtube_startup_verification"), /after the start/);
+  assert.equal(text("some_new_code"), "YouTube downloads wait for now.");
+  assert.equal(text("some_new_code", "unknown"), "YouTube downloads wait for now.");
+  assert.equal(text(null), "YouTube downloads wait for now.");
+  for (const code of ["worker_unavailable", "youtube_auth_profile_unreadable", "paced_after_youtube_start", "queue_paused", "x_y_z"]) {
+    assert.ok(!text(code).includes("_"), code);
+    assert.ok(!youtubeHoldText(code).includes("_"), code);
+  }
+  assert.match(youtubeHoldText("adaptive_youtube_cooldown"), /^YouTube blocked downloads/);
 });
 
 test("ready state hides a stale hold reason once the policy pause clears", () => {
