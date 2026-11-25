@@ -3379,6 +3379,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         setBatchStage(`Rechecking ${unmatched.length} links without a queue receipt…`);
         const rechecked = await invoke<DownloadPreflightRow[]>("library_download_preflight", {
           urls: unmatched.map((row) => row.url),
+          requestId,
+          spanId: requestId,
         }).catch(() => undefined);
         if (rechecked) {
           results = reconcileSinglesBatchResults(preflight, { kind: "reported", jobs: queued, rechecked });

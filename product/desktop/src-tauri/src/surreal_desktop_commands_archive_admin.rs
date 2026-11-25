@@ -81,8 +81,12 @@ async fn subscription_projections_rebuild(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<serde_json::Value, String> {
     let paths = paths.inner().clone();
-    let _timer = super::InvokeTimer::start(paths.clone(), "subscription_projections_rebuild");
-    query_store(state, move |store| store.desktop_rebuild_subscription_projections(&paths)).await
+    let timer = super::InvokeTimer::start(paths.clone(), "subscription_projections_rebuild");
+    // Reads the archive files of every subscription, adds the members the store lacks and
+    // repairs the archive counts.
+    measured_store(&timer, state, "rebuild_reconciliation", move |store| {
+        store.desktop_rebuild_subscription_projections(&paths)
+    }).await
 }
 
 /// Run one bounded legacy-provenance backfill step. Callers can repeat while `has_more` is true.

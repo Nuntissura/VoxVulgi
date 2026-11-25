@@ -46,16 +46,18 @@ fn library_base64(bytes: Vec<u8>) -> String {
 
 #[tauri::command]
 async fn library_youtube_single_history(
-    state: State<'_, Arc<SurrealTrial>>, limit: usize, offset: usize,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, limit: usize, offset: usize,
     query: Option<String>, direction: Option<String>,
 ) -> Result<library::YoutubeSingleHistoryPage, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_youtube_single_history");
     query_store(state, move |store| {
         store.desktop_youtube_single_history(limit, offset, query.as_deref(), direction.as_deref())
     }).await
 }
 
 #[tauri::command]
-async fn library_youtube_single_unclassified_total(state: State<'_, Arc<SurrealTrial>>) -> Result<usize, String> {
+async fn library_youtube_single_unclassified_total(state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>) -> Result<usize, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_youtube_single_unclassified_total");
     query_store(state, SurrealTrial::desktop_youtube_single_unclassified_total).await
 }
 
@@ -122,15 +124,17 @@ async fn youtube_subscriptions_thumbnail_batch(
 
 #[tauri::command]
 async fn video_libraries_upsert(
-    state: State<'_, Arc<SurrealTrial>>, library: voxvulgi_engine::video_libraries::VideoLibraryUpsert,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, library: voxvulgi_engine::video_libraries::VideoLibraryUpsert,
 ) -> Result<VideoLibraryRow, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "video_libraries_upsert");
     query_store(state, move |store| store.desktop_upsert_video_library(library)).await
 }
 
 #[tauri::command]
 async fn video_libraries_set_active(
-    state: State<'_, Arc<SurrealTrial>>, id: String,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, id: String,
 ) -> Result<VideoLibraryRow, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "video_libraries_set_active");
     query_store(state, move |store| store.desktop_set_active_video_library(&id)).await
 }
 
@@ -169,14 +173,16 @@ async fn subscriptions_export_now(
 
 #[tauri::command]
 async fn youtube_subscription_videos(
-    state: State<'_, Arc<SurrealTrial>>, subscription_id: String, limit: usize,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, subscription_id: String, limit: usize,
 ) -> Result<subscriptions::YoutubeSubscriptionVideos, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "youtube_subscription_videos");
     query_store(state, move |store| store.desktop_youtube_subscription_videos(&subscription_id, limit)).await
 }
 
 #[tauri::command]
 async fn library_list_youtube_video_candidates(
-    state: State<'_, Arc<SurrealTrial>>, limit: usize, offset: usize,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, limit: usize, offset: usize,
 ) -> Result<Vec<library::LibraryItem>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_list_youtube_video_candidates");
     query_store(state, move |store| store.desktop_list_youtube_video_candidates(limit, offset)).await
 }

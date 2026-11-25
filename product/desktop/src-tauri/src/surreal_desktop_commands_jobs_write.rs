@@ -79,6 +79,7 @@ async fn jobs_purge_terminal_history(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     older_than_days: u32, include_succeeded: bool, dry_run: bool,
 ) -> Result<jobs::PurgeTerminalHistoryReceipt, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_purge_terminal_history");
     let paths = paths.inner().clone();
     query_store(state, move |store| {
         store.desktop_purge_terminal_job_history(&paths, older_than_days, include_succeeded, dry_run)
@@ -249,6 +250,7 @@ async fn jobs_recover_orphaned_running(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     expected_job_ids: Vec<String>, confirmation: String,
 ) -> Result<jobs::OrphanedRunningJobRecoveryReceipt, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_recover_orphaned_running");
     use sha2::{Digest, Sha256};
 
     let headless = super::agent_bridge_state().lock()

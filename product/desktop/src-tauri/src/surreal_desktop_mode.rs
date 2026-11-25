@@ -54,15 +54,17 @@ struct DesktopQueue {
 
 #[tauri::command]
 async fn jobs_list(
-    state: State<'_, Arc<SurrealTrial>>, limit: usize, offset: usize,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, limit: usize, offset: usize,
 ) -> Result<Vec<jobs::JobRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_list");
     let store = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || store.desktop_list_jobs(limit, offset))
         .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn jobs_list_live(state: State<'_, Arc<SurrealTrial>>) -> Result<Vec<jobs::JobRow>, String> {
+async fn jobs_list_live(state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>) -> Result<Vec<jobs::JobRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_list_live");
     let store = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || store.desktop_list_jobs_live(2_000, 2_000, 1_000))
         .await.map_err(|error| error.to_string())?
@@ -70,11 +72,13 @@ async fn jobs_list_live(state: State<'_, Arc<SurrealTrial>>) -> Result<Vec<jobs:
 
 #[tauri::command]
 async fn jobs_overview(
-    state: State<'_, Arc<SurrealTrial>>, view: Option<String>, track: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, view: Option<String>, track: Option<String>,
+    request_id: Option<String>, span_id: Option<String>,
 ) -> Result<jobs::JobsOverviewSnapshot, String> {
-    let store = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || store.desktop_jobs_overview(view.as_deref(), track.as_deref()))
-        .await.map_err(|error| error.to_string())?
+    let timer = super::InvokeTimer::start_with_context(paths.inner().clone(), "jobs_overview", request_id, span_id);
+    measured_store(&timer, state, "store_request", move |store| {
+        store.desktop_jobs_overview(view.as_deref(), track.as_deref())
+    }).await
 }
 
 #[tauri::command]
@@ -102,15 +106,17 @@ async fn jobs_group_members(
 
 #[tauri::command]
 async fn jobs_progress_many(
-    state: State<'_, Arc<SurrealTrial>>, job_ids: Vec<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, job_ids: Vec<String>,
 ) -> Result<Vec<jobs::JobRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_progress_many");
     query_store(state, move |store| store.desktop_jobs_progress_many(&job_ids)).await
 }
 
 #[tauri::command]
 async fn jobs_track_activity(
-    state: State<'_, Arc<SurrealTrial>>, track: String, limit: usize, offset: usize,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, track: String, limit: usize, offset: usize,
 ) -> Result<jobs::JobsTrackActivityPage, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_track_activity");
     let permit = super::JOB_ACTIVITY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     query_store(state, move |store| {
         let _permit = permit;
@@ -122,6 +128,7 @@ async fn jobs_track_activity(
 async fn jobs_track_runtime_get(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
 ) -> Result<jobs::JobTracksRuntimeSnapshot, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_track_runtime_get");
     let (providers, fixtures) = app.try_state::<DesktopQueue>().map_or((false, false), |queue| {
         (queue.workers.providers_enabled(), queue.workers.direct_video_enabled())
     });
@@ -141,6 +148,7 @@ async fn jobs_activity_page(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     source: String, view: String, offset: usize, limit: usize,
 ) -> Result<serde_json::Value, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_activity_page");
     let permit = super::JOB_ACTIVITY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     let paths = paths.inner().clone();
     query_store(state, move |store| {
@@ -163,8 +171,9 @@ async fn jobs_detail(
 
 #[tauri::command]
 async fn library_list(
-    state: State<'_, Arc<SurrealTrial>>, limit: usize, offset: usize, file_status: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, limit: usize, offset: usize, file_status: Option<String>,
 ) -> Result<Vec<library::LibraryItem>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_list");
     let store = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || store.desktop_list_library_items(limit, offset, file_status.as_deref()))
         .await.map_err(|error| error.to_string())?
@@ -176,17 +185,28 @@ fn library_ids(ids: Vec<String>) -> Vec<String> {
 
 #[tauri::command]
 async fn library_query_rows(
-    state: State<'_, Arc<SurrealTrial>>, item_ids: Vec<String>, search_query: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, item_ids: Vec<String>,
+    search_query: Option<String>, request_id: Option<String>, span_id: Option<String>,
 ) -> Result<Vec<library::HydratedLibraryItem>, String> {
-    query_store(state, move |store| store.desktop_library_query_rows(&item_ids, search_query.as_deref())).await
+    let timer = super::InvokeTimer::start_with_context(paths.inner().clone(), "library_query_rows", request_id, span_id);
+    measured_store(&timer, state, "store_request", move |store| {
+        store.desktop_library_query_rows(&item_ids, search_query.as_deref())
+    }).await
 }
 
 #[tauri::command]
 async fn library_collection_snapshot(
-    state: State<'_, Arc<SurrealTrial>>, options: library::LibraryQueryOptions, include_grouping: bool,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, options: library::LibraryQueryOptions,
+    include_grouping: bool, request_id: Option<String>, span_id: Option<String>,
 ) -> Result<library::LibraryCollectionSnapshot, String> {
+    let timer = super::InvokeTimer::start_with_context(
+        paths.inner().clone(), "library_collection_snapshot", request_id, span_id,
+    );
+    // One library projection runs at a time; a second one waits here, not on a blocking thread.
+    let permit_requested = std::time::Instant::now();
     let permit = super::library_query_rows::LIBRARY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
-    query_store(state, move |store| {
+    timer.phase("projection_permit_wait", permit_requested.elapsed());
+    measured_store(&timer, state, "store_request", move |store| {
         let _permit = permit;
         store.desktop_library_collection_snapshot(&options, include_grouping)
     }).await
@@ -256,6 +276,7 @@ async fn library_file_delete(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     item_ids: Vec<String>, mode: String,
 ) -> Result<library::LibraryFileDeleteReceipt, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_file_delete");
     let paths = paths.inner().clone();
     query_store(state, move |store| store.desktop_delete_library_files(&paths, &item_ids, &mode)).await
 }
@@ -265,6 +286,7 @@ async fn library_operator_deleted_redownload(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     item_ids: Vec<String>, subscription_id: Option<String>,
 ) -> Result<jobs::ManualDeletedRedownloadReceipt, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_operator_deleted_redownload");
     let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
     let paths = paths.inner().clone();
     let receipt = query_store(state, move |store| store.desktop_manual_deleted_redownload(
@@ -283,10 +305,41 @@ async fn query_store<T: Send + 'static>(
         .await.map_err(|error| error.to_string())?
 }
 
+/// `query_store` for a command whose time must be attributable when the window stalls. It
+/// records, as `command_phase` rows carrying the timer's invocation, request and span identity,
+/// the three places such a command can spend its time: the wait for a blocking thread
+/// (`dispatch_queue_wait`), the store work named by the caller (the HTTP round trips to the
+/// SurrealDB server and the mapping of their answers), and the serialization of the answer for
+/// the WebView (`serialization`).
+async fn measured_store<T: serde::Serialize + Send + 'static>(
+    timer: &super::InvokeTimer,
+    state: State<'_, Arc<SurrealTrial>>,
+    store_phase: &'static str,
+    query: impl FnOnce(&SurrealTrial) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let phase_recorder = timer.phase_recorder();
+    let store = Arc::clone(&state);
+    let queued_at = std::time::Instant::now();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        phase_recorder.phase("dispatch_queue_wait", queued_at.elapsed());
+        let store_started = std::time::Instant::now();
+        let result = query(&store);
+        phase_recorder.phase(store_phase, store_started.elapsed());
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let serialization_started = std::time::Instant::now();
+    let _ = serde_json::to_vec(&result);
+    timer.phase("serialization", serialization_started.elapsed());
+    result
+}
+
 #[tauri::command]
 async fn library_get(
-    state: State<'_, Arc<SurrealTrial>>, item_id: String,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, item_id: String,
 ) -> Result<library::LibraryItem, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_get");
     query_store(state, move |store| store.desktop_get_library_item(&item_id)).await
 }
 
@@ -946,7 +999,11 @@ async fn library_query(
     direction: Option<String>,
     favorite_item_ids: Option<Vec<String>>,
     source_subscription_id: Option<String>,
+    paths: State<'_, AppPaths>,
+    request_id: Option<String>,
+    span_id: Option<String>,
 ) -> Result<library::LibraryPage, String> {
+    let timer = super::InvokeTimer::start_with_context(paths.inner().clone(), "library_query", request_id, span_id);
     let options = library::LibraryQueryOptions {
         file_status,
         query,
@@ -959,9 +1016,9 @@ async fn library_query(
         source_subscription_id,
         ..Default::default()
     };
-    let store = Arc::clone(&state);
-    tauri::async_runtime::spawn_blocking(move || store.desktop_query_library_items(limit, offset, &options))
-        .await.map_err(|error| error.to_string())?
+    measured_store(&timer, state, "store_request", move |store| {
+        store.desktop_query_library_items(limit, offset, &options)
+    }).await
 }
 
 #[tauri::command]
@@ -982,13 +1039,19 @@ async fn safe_mode_status(
 #[tauri::command]
 async fn library_download_preflight(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, urls: Vec<String>,
+    request_id: Option<String>, span_id: Option<String>,
 ) -> Result<Vec<library::DownloadPreflightRow>, String> {
     let paths = paths.inner().clone();
-    query_store(state, move |store| store.desktop_download_preflight(&paths, &urls)).await
+    let timer = super::InvokeTimer::start_with_context(paths.clone(), "library_download_preflight", request_id, span_id);
+    // Store reads plus, for a path without a current stored observation, the bounded storage probe.
+    measured_store(&timer, state, "store_and_storage_observation", move |store| {
+        store.desktop_download_preflight(&paths, &urls)
+    }).await
 }
 
 #[tauri::command]
-async fn video_libraries_list(state: State<'_, Arc<SurrealTrial>>) -> Result<Vec<VideoLibraryRow>, String> {
+async fn video_libraries_list(state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>) -> Result<Vec<VideoLibraryRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "video_libraries_list");
     query_store(state, SurrealTrial::desktop_video_libraries).await
 }
 
@@ -1059,6 +1122,7 @@ fn config_batch_on_import_get(paths: State<'_, AppPaths>) -> Result<config::Batc
 async fn youtube_subscriptions_list(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<Vec<voxvulgi_engine::subscriptions::YoutubeSubscriptionRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "youtube_subscriptions_list");
     let paths = paths.inner().clone();
     query_store(state, move |store| store.desktop_youtube_subscriptions(&paths)).await
 }
@@ -1135,15 +1199,20 @@ async fn youtube_subscriptions_preview_output_dir(
 
 #[tauri::command]
 async fn youtube_subscriptions_archive_stats(
-    state: State<'_, Arc<SurrealTrial>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
+    request_id: Option<String>, span_id: Option<String>,
 ) -> Result<std::collections::HashMap<String, usize>, String> {
-    query_store(state, SurrealTrial::desktop_youtube_archive_stats).await
+    let timer = super::InvokeTimer::start_with_context(
+        paths.inner().clone(), "youtube_subscriptions_archive_stats", request_id, span_id,
+    );
+    measured_store(&timer, state, "store_request", SurrealTrial::desktop_youtube_archive_stats).await
 }
 
 #[tauri::command]
 async fn youtube_subscription_groups_list(
-    state: State<'_, Arc<SurrealTrial>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<Vec<voxvulgi_engine::subscriptions::YoutubeSubscriptionGroupRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "youtube_subscription_groups_list");
     query_store(state, SurrealTrial::desktop_youtube_subscription_groups).await
 }
 
@@ -1177,22 +1246,28 @@ async fn youtube_subscription_groups_clear_memberships(state: State<'_, Arc<Surr
 
 #[tauri::command]
 async fn youtube_subscriptions_activity(
-    state: State<'_, Arc<SurrealTrial>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<Vec<voxvulgi_engine::subscriptions::SubscriptionActivityRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "youtube_subscriptions_activity");
     query_store(state, SurrealTrial::desktop_youtube_subscriptions_activity).await
 }
 
 #[tauri::command]
 async fn subscription_download_activity(
-    state: State<'_, Arc<SurrealTrial>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
+    request_id: Option<String>, span_id: Option<String>,
 ) -> Result<Vec<voxvulgi_engine::subscriptions::SubscriptionDownloadActivityRow>, String> {
-    query_store(state, SurrealTrial::desktop_subscription_download_activity).await
+    let timer = super::InvokeTimer::start_with_context(
+        paths.inner().clone(), "subscription_download_activity", request_id, span_id,
+    );
+    measured_store(&timer, state, "store_request", SurrealTrial::desktop_subscription_download_activity).await
 }
 
 #[tauri::command]
 async fn youtube_subscriptions_active_refresh_ids(
-    state: State<'_, Arc<SurrealTrial>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<Vec<String>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "youtube_subscriptions_active_refresh_ids");
     query_store(state, SurrealTrial::desktop_youtube_subscriptions_active_refresh_ids).await
 }
 
@@ -1385,6 +1460,7 @@ async fn youtube_subscriptions_queue_group(
 async fn instagram_subscriptions_queue_all_active(
     app: tauri::AppHandle, state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<Vec<jobs::JobRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "instagram_subscriptions_queue_all_active");
     queue_provider_subscriptions_command(app, state, paths, "instagram", false, None).await
 }
 
@@ -1465,6 +1541,7 @@ async fn jobs_enqueue_download_batch(
     use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>, preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>,
 ) -> Result<Vec<jobs::JobRow>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_enqueue_download_batch");
     let paths = paths.inner().clone();
     if *startup.inner() == Startup::Installed {
         // Same folder, preset and browser settings as the SQLite desktop command.
@@ -1488,6 +1565,7 @@ async fn jobs_enqueue_selected_download_batch(
     browser_cookie_source: Option<String>, preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>, mode: String,
 ) -> Result<jobs::SelectedDownloadSubmissionReceipt, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_enqueue_selected_download_batch");
     let paths = paths.inner().clone();
     if *startup.inner() == Startup::Installed {
         let request = installed_download_request(
@@ -1639,8 +1717,9 @@ async fn jobs_enqueue_image_batch(
 
 #[tauri::command]
 async fn jobs_queue_control_get(
-    state: State<'_, Arc<SurrealTrial>>, app: tauri::AppHandle,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
 ) -> Result<jobs::JobQueueControlState, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_queue_control_get");
     if app.try_state::<DesktopQueue>().is_none() {
         return Ok(jobs::JobQueueControlState { paused: true });
     }
@@ -1649,8 +1728,9 @@ async fn jobs_queue_control_get(
 
 #[tauri::command]
 async fn jobs_queue_control_set(
-    state: State<'_, Arc<SurrealTrial>>, app: tauri::AppHandle, paused: bool,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle, paused: bool,
 ) -> Result<jobs::JobQueueControlState, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_queue_control_set");
     let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
     let result = query_store(state, move |store| store.desktop_set_queue_paused(paused)).await?;
     queue.workers.wake();
