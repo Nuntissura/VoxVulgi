@@ -170,12 +170,15 @@ SELECT job_id AS id, type::record('job', job_id).item_id AS item_id, batch_id,
     FROM job_attempt WHERE batch_id = $batch ORDER BY created_at_ms ASC, attempt_no ASC;
 "#;
 
+/// The age-based purge keeps a failed download that is tried again by itself.
 const PURGE_SELECTION: &str = r#"
 SELECT type AS job_type, status, count() AS count FROM job
     WHERE type IN $types AND status IN $statuses AND created_at_ms < $cutoff
+        AND (status != 'failed' OR (auto_retry_not_before_ms ?? NULL) = NULL)
     GROUP BY job_type, status ORDER BY job_type, status;
 SELECT vv_id AS id, logs_path FROM job
-    WHERE $select_rows AND type IN $types AND status IN $statuses AND created_at_ms < $cutoff ORDER BY id;
+    WHERE $select_rows AND type IN $types AND status IN $statuses AND created_at_ms < $cutoff
+        AND (status != 'failed' OR (auto_retry_not_before_ms ?? NULL) = NULL) ORDER BY id;
 "#;
 
 const PURGE_EXPORT: &str = r#"

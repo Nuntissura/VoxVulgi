@@ -52,7 +52,11 @@ WHERE auto_retry_provider = $provider AND auto_retry_not_before_ms > $after AND 
 pub(crate) const SUBSCRIPTION_FUNCTIONS: &str = r#"
 DEFINE FUNCTION OVERWRITE fn::vv_subscription_state($table: string, $id: any) {
     IF $id = NONE OR $id = NULL { RETURN 'unknown'; };
-    LET $source = type::record($table, $id);
+    LET $direct = type::record($table, $id);
+    -- A migrated row stores the ID as text; the subscription may be keyed by the UUID itself.
+    LET $source = IF $direct.vv_id = NONE AND type::is_string($id) AND string::is_uuid($id) {
+        type::record($table, <uuid>$id)
+    } ELSE { $direct };
     IF $source.vv_id = NONE { RETURN 'unknown'; };
     IF ($source.stopped_at_ms ?? NULL) != NULL { RETURN 'stopped'; };
     IF 'deleted' IN [$source.lifecycle_status, $source.manual_status, $source.subscription_status, $source.source_status] {

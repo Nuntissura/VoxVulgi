@@ -20,6 +20,11 @@ test("a failing or stopped subscription says why it waits and when it is tried a
   const waiting = subscriptionWaitText({ consecutive_failures: 2, attention_reason: "YouTube asks for a sign-in.", next_allowed_refresh_at_ms: now + 60_000 }, now);
   assert.match(waiting ?? "", /^YouTube asks for a sign-in\. Next automatic try: .+\.$/);
   assert.match(subscriptionWaitText({ consecutive_failures: 2, next_allowed_refresh_at_ms: now - 1 }, now) ?? "", /The next automatic try is due\.$/);
+  for (const code of ["repair_youtube_provider", "youtube_authentication_required", "some_unknown_code"]) {
+    const text = subscriptionWaitText({ ...sub, consecutive_failures: 1, attention_reason: code }, now) ?? "";
+    assert.ok(text.length > 10 && !text.includes("_"), text);
+  }
+  assert.equal(subscriptionWaitText({ ...sub, attention_reason: "Archive storage requires operator remediation" }, now), "Archive storage requires operator remediation.");
   assert.match(subscriptionWaitText({ ...sub, stopped_at_ms: now }, now) ?? "", /^Stopped on .+Videos and records are kept\.$/);
 });
 

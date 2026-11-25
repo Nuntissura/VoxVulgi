@@ -216,7 +216,9 @@ impl SurrealTrial {
         if let Some(failed) = statements.iter().rev().find(|s| s["status"] != "OK") {
             let reason = failed["result"].as_str().unwrap_or("");
             #[cfg(test)]
-            eprintln!("SurrealDB refused a statement: {reason}");
+            for refused in statements.iter().filter(|s| s["status"] != "OK") {
+                eprintln!("SurrealDB refused a statement: {}", refused["result"]);
+            }
             if reason.contains("Transaction conflict") {
                 return Err("SurrealDB transaction conflicted".into());
             }

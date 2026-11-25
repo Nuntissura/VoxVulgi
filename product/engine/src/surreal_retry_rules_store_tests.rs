@@ -690,6 +690,16 @@ fn k4_removed_canceled_stopped_and_saved_videos_are_never_reopened() {
         store.query("CREATE media_source_membership:one SET service='youtube', media_id=$media, source_subscription_id=$id RETURN NONE;",
             json!({"media":media(6),"id":second})).unwrap();
         assert!(wait().is_null());
+        // A migrated membership stores the subscription ID as text.
+        store.query("UPDATE media_source_membership:one SET source_subscription_id=string::concat(<string>source_subscription_id) RETURN NONE;",
+            json!({})).unwrap();
+        assert!(wait().is_null());
+        // The age-based purge of the job history keeps what is tried again by itself.
+        store.prepare_desktop_localization_runs().unwrap();
+        store.query("UPDATE job SET created_at_ms=1 RETURN NONE;", json!({})).unwrap();
+        store.desktop_purge_terminal_job_history(paths, 1, true, false).unwrap();
+        assert_eq!(job(store, stopped)["status"], "failed");
+        assert!(job(store, excluded).is_null(), "what is not tried again is purged as before");
         set_source(store, Provider::Youtube, &second, json!({"active":0}));
         assert_eq!(wait(), "stopped");
     });
