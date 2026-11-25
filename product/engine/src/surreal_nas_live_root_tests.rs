@@ -182,22 +182,33 @@ fn k11_installed_file_work_on_the_test_root() {
         let neighbour = created.file(&library, "neighbour.mkv");
         library_video(store, "k11first", "k11video002", &first);
         library_video(store, "k11neighbour", "k11video003", &neighbour);
-        let receipt = store.desktop_delete_library_files(paths, &["k11first".into()], "permanent").unwrap();
+        let receipt = store.desktop_delete_library_files(paths, &["k11first".into()], "permanent", false).unwrap();
         assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
         assert!(!first.exists() && neighbour.is_file());
         assert_eq!(item(store, "k11first")["file_status"], "operator_deleted");
         eprintln!("K11 permanent delete ok");
 
-        // 3. A Recycle Bin delete on network storage deletes nothing. On a local folder it is not
-        //    exercised here: it would put the test's file into the user's Recycle Bin.
+        // 3. On network storage a Recycle Bin request deletes nothing unless it was confirmed, and
+        //    then deletes exactly that file there. On a local folder it is not exercised here: it
+        //    would put the test's file into the user's Recycle Bin.
+        let plan = store.desktop_library_delete_plan(paths, &["k11neighbour".into()]).unwrap();
+        assert_eq!((plan.network, plan.local), if network { (1, 0) } else { (0, 1) }, "{plan:?}");
         if network {
-            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash").unwrap();
-            assert_eq!((receipt.deleted, receipt.results[0].outcome.as_str()), (0, "no_recycle_bin"), "{:?}", receipt.results);
+            let third = created.file(&library, "third.mkv");
+            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", false).unwrap();
+            assert_eq!((receipt.deleted, receipt.results[0].outcome.as_str()), (0, "network_delete_not_confirmed"), "{:?}", receipt.results);
             assert!(neighbour.is_file());
             assert_eq!(item(store, "k11neighbour")["file_status"], "available");
-            eprintln!("K11 Recycle Bin refusal ok");
+            let receipt = store.desktop_delete_library_files(paths, &["k11neighbour".into()], "trash", true).unwrap();
+            assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
+            assert!(!neighbour.exists() && third.is_file());
+            let row = item(store, "k11neighbour");
+            assert_eq!((row["file_status"].as_str(), row["file_delete_method"].as_str()), (Some("operator_deleted"), Some("permanent")));
+            assert_ne!(store.enqueue_desktop_video_urls(vec!["https://www.youtube.com/watch?v=k11video003".into()])
+                .unwrap()["results"][0]["status"], "queued");
+            eprintln!("K11 confirmed network delete ok");
         } else {
-            eprintln!("K11 Recycle Bin refusal not applicable: the root is local");
+            eprintln!("K11 confirmed network delete not applicable: the root is local");
         }
 
         // 4. A deleted video is downloaded again only on request, into the folder of its file.

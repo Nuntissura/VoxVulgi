@@ -1187,3 +1187,91 @@ fn k7_no_refresh_waits_silently_for_ever() {
         assert_eq!(claim_any(store, paths, Provider::Youtube, true).expect("the guest refresh is claimed").id, guest);
     });
 }
+
+fn library_file(store: &SurrealTrial, id: &str, url: &str, path: &Path) {
+    store.query(
+        "CREATE type::record('library_item',$id) SET vv_id=$id, title=$id, source_type='url_direct', source_uri=string::slice($url,1),
+            media_path=string::slice($path,1), duration_ms=1, width=1, height=1, container='mkv', video_codec='h264', audio_codec='aac',
+            thumbnail_path=NULL, file_status='available', created_at_ms=1 RETURN NONE;",
+        json!({"id":id,"url":format!("~{url}"),"path":format!("~{}", path.to_string_lossy())}),
+    ).unwrap();
+}
+
+fn status_of(store: &SurrealTrial, id: &str) -> String {
+    one(store, "SELECT VALUE file_status FROM ONLY type::record('library_item',$id);", json!({"id":id})).as_str().unwrap().to_owned()
+}
+
+/// Neither a single request, nor a refresh of a subscription that lists it, queues this video.
+fn never_downloaded(store: &SurrealTrial, paths: &AppPaths, subscription: &str, url: &str) {
+    assert_ne!(store.enqueue_desktop_video_urls(vec![url.into()]).unwrap()["results"][0]["status"], "queued", "{url}");
+    store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, subscription);
+    forget_pacing(store, paths, Provider::Youtube);
+    let work = store.claim_trial_work(&[Provider::Youtube.refresh_kind()], &["youtube_recurring"], Some(paths)).unwrap().unwrap();
+    let preset = crate::jobs::copied_youtube_refresh_preset(paths, work.legacy_youtube_refresh.as_ref().unwrap()).unwrap();
+    store.finish_provider_index(&work, Provider::Youtube, &[(url.into(), Some("video".into()), Some(now_ms()))], Some(&preset), paths).unwrap();
+    assert!(queued_downloads(store, Provider::Youtube).is_empty(), "{url}");
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k10_an_interrupted_delete_never_leads_to_a_redownload_or_a_false_record() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let media = root.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let subscription = subscription(store, paths, Provider::Youtube, "lists_them");
+        // Records known only by an address that is not the canonical one, as old records are.
+        let video = |id: &str| format!("https://youtu.be/{id}");
+        let canonical = |id: &str| format!("https://www.youtube.com/watch?v={id}");
+        let file = |name: &str| {
+            let path = media.join(name);
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
+        // 1. Stopped after the reservation, before the file was removed.
+        let kept = file("kept.mkv");
+        library_file(store, "kept", &video("k10video001"), &kept);
+        store.reserve_delete_for_crash_test("kept", &kept.to_string_lossy(), &video("k10video001"));
+        assert_eq!(status_of(store, "kept"), "delete_pending", "the record claims no deletion");
+        never_downloaded(store, paths, &subscription, &canonical("k10video001"));
+        // 2. Stopped after the file was removed, before the deletion was recorded.
+        let gone = file("gone.mkv");
+        library_file(store, "gone", &video("k10video002"), &gone);
+        store.reserve_delete_for_crash_test("gone", &gone.to_string_lossy(), &video("k10video002"));
+        std::fs::remove_file(&gone).unwrap();
+        never_downloaded(store, paths, &subscription, &canonical("k10video002"));
+        // 3. Storage that does not answer: an existing folder is required above the file.
+        library_file(store, "offline", &video("k10video003"), &root.join("offline_share").join("folder").join("video.mkv"));
+        store.reserve_delete_for_crash_test("offline", &root.join("offline_share").join("folder").join("video.mkv").to_string_lossy(), &video("k10video003"));
+
+        let settled = store.reconcile_pending_deletes(paths).unwrap();
+        assert_eq!((settled.recorded, settled.released, settled.waiting), (1, 1, 1), "{settled:?}");
+        assert_eq!((status_of(store, "kept"), status_of(store, "gone"), status_of(store, "offline")),
+            ("available".into(), "operator_deleted".into(), "delete_pending".into()));
+        assert!(kept.is_file(), "settling deletes nothing");
+        assert_eq!(one(store, "SELECT VALUE item_id FROM library_removal_history;", json!({})), json!(["gone"]));
+        for id in ["k10video001", "k10video002", "k10video003"] {
+            never_downloaded(store, paths, &subscription, &canonical(id));
+        }
+        assert_eq!(store.reconcile_pending_deletes(paths).unwrap().waiting, 1, "looked at again while storage is away");
+
+        // A whole permanent delete of such a record, and what it leaves behind.
+        let whole = file("whole.mkv");
+        let neighbour = file("neighbour.mkv");
+        library_file(store, "whole", &video("k10video004"), &whole);
+        let plan = store.desktop_library_delete_plan(paths, &["whole".into(), "missing".into()]).unwrap();
+        assert_eq!((plan.requested, plan.local, plan.network, plan.unknown), (2, 1, 0, 1));
+        let receipt = store.desktop_delete_library_files(paths, &["whole".into()], "permanent", false).unwrap();
+        assert_eq!((receipt.deleted, receipt.failed), (1, 0), "{:?}", receipt.results);
+        assert!(!whole.exists() && neighbour.is_file());
+        never_downloaded(store, paths, &subscription, &canonical("k10video004"));
+        // Also when its record is removed later: the removal stays.
+        assert!(store.desktop_remove_canonical_library_record("whole").unwrap());
+        never_downloaded(store, paths, &subscription, &canonical("k10video004"));
+        // Storage that does not answer: nothing is deleted and nothing is marked.
+        library_file(store, "away", &video("k10video005"), &root.join("offline_share").join("folder").join("other.mkv"));
+        let receipt = store.desktop_delete_library_files(paths, &["away".into()], "permanent", true).unwrap();
+        assert_eq!((receipt.deleted, receipt.failed, status_of(store, "away").as_str()), (0, 1, "available"), "{:?}", receipt.results);
+    });
+}

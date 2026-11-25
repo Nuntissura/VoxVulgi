@@ -24,7 +24,7 @@ function plainReason(reason: string): string {
 /** The sentence for a stopped or failing subscription; null when there is nothing to tell. */
 export function subscriptionWaitText(sub: SubscriptionWait, now = Date.now()): string | null {
   if (sub.stopped_at_ms) {
-    return `Stopped on ${new Date(sub.stopped_at_ms).toLocaleString()}. Nothing is checked or downloaded until you resume it; what is queued waits. Videos and records are kept.`;
+    return `Stopped on ${new Date(sub.stopped_at_ms).toLocaleString()}. Nothing is checked or downloaded until you restart it; what is queued waits. All files and metadata are kept.`;
   }
   if (!sub.attention_reason && sub.consecutive_failures <= 0) return null;
   const reason = sub.attention_reason ? plainReason(sub.attention_reason) : "The last check did not finish.";

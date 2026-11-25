@@ -8,6 +8,7 @@ import test from "node:test";
 import { subscriptionWaitText } from "../src/components/archiver/SubscriptionWaitLine";
 import { subscriptionStopNotice } from "../src/components/archiver/SubscriptionStopButton";
 import { jobWaitText } from "../src/lib/jobWaitText";
+import { libraryDeleteQuestion } from "../src/lib/libraryDeleteQuestion";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (...parts: string[]) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
@@ -25,7 +26,7 @@ test("a failing or stopped subscription says why it waits and when it is tried a
     assert.ok(text.length > 10 && !text.includes("_"), text);
   }
   assert.equal(subscriptionWaitText({ ...sub, attention_reason: "Archive storage requires operator remediation" }, now), "Archive storage requires operator remediation.");
-  assert.match(subscriptionWaitText({ ...sub, stopped_at_ms: now }, now) ?? "", /^Stopped on .+Videos and records are kept\.$/);
+  assert.match(subscriptionWaitText({ ...sub, stopped_at_ms: now }, now) ?? "", /^Stopped on .+All files and metadata are kept\.$/);
 });
 
 test("a queued or failed job says what it waits for, never a code", () => {
@@ -63,8 +64,8 @@ test("Stop and Resume are the same visible action on all four lanes", () => {
   assert.match(button, /data-agent-effect-class="reversible_state_change"/);
   assert.doesNotMatch(button + read("src", "components", "archiver", "SubscriptionWaitLine.tsx"), /className="card"/);
   assert.equal(subscriptionStopNotice("A", { stopped: true, waiting_jobs: 2, released_jobs: 0 }),
-    "Stopped A. 2 queued jobs wait until you resume it. What is running finishes. Videos and records are kept.");
-  assert.equal(subscriptionStopNotice("A", { stopped: false, waiting_jobs: 0, released_jobs: 1 }), "Resumed A. 1 waiting job continues.");
+    "Stopped A. 2 queued jobs wait until you restart it. What is running finishes. All files and metadata are kept.");
+  assert.equal(subscriptionStopNotice("A", { stopped: false, waiting_jobs: 0, released_jobs: 1 }), "Restarted A. 1 waiting job continues.");
 });
 
 test("the bridge stops and resumes every lane with the window's own action", () => {
@@ -103,13 +104,18 @@ test("removing videos from downloads works on the Instagram and TikTok lanes too
   }
 });
 
-test("a Recycle Bin delete on network storage deletes nothing and offers a permanent delete as a second choice", () => {
+test("a delete says how many files are on network storage and confirms that they are deleted there for good", () => {
+  assert.match(libraryDeleteQuestion(3, 0, false), /^Move 3 selected media files to the OS Recycle Bin\?/);
+  assert.match(libraryDeleteQuestion(1, 1, false), /^Permanently delete 1 selected media file\? It is on network storage, which has no Recycle Bin, and is deleted there for good\./);
+  assert.match(libraryDeleteQuestion(5, 2, false), /^Move 3 selected local files to the OS Recycle Bin and permanently delete 2 on network storage\?.*deleted there for good\./);
+  assert.match(libraryDeleteQuestion(5, 2, true), /^Permanently delete 5 selected media files\?.*2 of them are on network storage/);
+  for (const question of [libraryDeleteQuestion(2, 0, false), libraryDeleteQuestion(2, 1, false), libraryDeleteQuestion(2, 2, true)]) {
+    assert.match(question, /never downloads them again by itself\.$/);
+  }
   const library = read("src", "pages", "LibraryPage.tsx");
-  const results = read("src", "components", "archiver", "FileDeletionResults.tsx");
-  assert.ok(library.includes('modeForThisRequest: "trash" | "permanent" = libraryFileDeleteMode'));
-  assert.ok(library.includes('onDeletePermanently={(ids) => void deleteSelectedVideoFiles(ids, "media_library", "permanent")}'));
-  assert.ok(library.includes('invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: modeForThisRequest })'));
-  assert.ok(results.includes('outcome.outcome === "no_recycle_bin"'));
-  assert.match(results, /which has no Recycle Bin\. Nothing of/);
-  assert.doesNotMatch(results, /setLibraryFileDeleteMode/);
+  assert.ok(library.includes('invoke<{ network: number }>("library_file_delete_plan", { itemIds })'));
+  assert.ok(library.includes("mode: libraryFileDeleteMode, networkDeleteConfirmed: onNetwork > 0 });"));
+  assert.ok(read("src", "components", "archiver", "FileDeletionResults.tsx").includes('"network_delete_not_confirmed"'));
+  // No agent command deletes media files.
+  assert.doesNotMatch(read("src-tauri", "src", "surreal_desktop_bridge.rs"), /desktop_delete_library_files|library_file_delete/);
 });

@@ -9,7 +9,7 @@ export type WaitingJob = {
 };
 
 const QUEUED: Record<string, string> = {
-  subscription_stopped: "Waiting: its subscription is stopped. It runs when you resume the subscription.",
+  subscription_stopped: "Waiting: its subscription is stopped. It runs when you restart the subscription.",
   subscription_paused: "Waiting: its subscription is paused. It runs when the subscription is active again.",
   subscription_deleted: "Waiting: its subscription is marked deleted. It runs when the subscription is set back to normal.",
 };

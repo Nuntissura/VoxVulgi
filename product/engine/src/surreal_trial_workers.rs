@@ -974,6 +974,11 @@ fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerContr
     while !stopped() {
         if Instant::now() >= next_start_retries {
             next_start_retries = Instant::now() + MAINTENANCE_TICK;
+            match store.reconcile_pending_deletes(paths) {
+                Ok(settled) if settled != Default::default() => eprintln!("Interrupted deletions settled: {settled:?}"),
+                Ok(_) => {}
+                Err(error) => eprintln!("Could not settle interrupted deletions: {error}"),
+            }
             if let Err(error) = store.requeue_changed_refreshes(paths) {
                 eprintln!("Could not renew the checks of edited subscriptions: {error}");
             }

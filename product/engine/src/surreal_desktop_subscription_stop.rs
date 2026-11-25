@@ -16,6 +16,12 @@ use crate::surreal_desktop_jobs::exact_id_binding;
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::{now_ms, result_rows};
 
+/// What a start of the application does to stopped subscriptions. Operator, 2026-11-25: "stopping a
+/// subscription on any lane keeps the file and meta in db just doest update unless a restart
+/// happens". Read as the restart of that subscription, so the application's own start leaves every
+/// stopped subscription stopped. This is the only place that decides it.
+const APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS: bool = false;
+
 pub(crate) const HELD_QUEUE: &str = "subscription_held";
 const PAGE: usize = 200;
 
@@ -65,6 +71,22 @@ pub struct SubscriptionStopReceipt {
 }
 
 impl SurrealTrial {
+    /// Applies `APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS` once per start of the workers.
+    pub(crate) fn stopped_subscriptions_at_application_start(&self) -> Result<(), String> {
+        if !APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS {
+            return Ok(());
+        }
+        for provider in ["youtube", "instagram", "tiktok", "image"] {
+            let (table, _, _) = scope(provider)?;
+            let rows = self.query(&format!(
+                "SELECT VALUE <string>vv_id FROM {table} WHERE (stopped_at_ms ?? NULL) != NULL;"), json!({}))?;
+            for id in result_rows(&rows, 0)?.iter().filter_map(Value::as_str) {
+                self.desktop_set_subscription_stopped(provider, id, false, "operator")?;
+            }
+        }
+        Ok(())
+    }
+
     /// Stops or resumes one subscription. `actor` is `operator` or `assistant`.
     pub fn desktop_set_subscription_stopped(
         &self, provider: &str, id: &str, stopped: bool, actor: &str,

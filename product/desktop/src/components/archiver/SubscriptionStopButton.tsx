@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// The same Stop / Resume action on every subscription lane (WP-0354 K5). Stopping keeps videos,
-// records and queued work; resuming lets everything continue.
+// The same Stop / Restart action on every subscription lane (WP-0354 K5). Stopping ends updating
+// and keeps every file, record and queued job; restarting the subscription lets everything continue.
 
 export type SubscriptionLane = "youtube" | "instagram" | "tiktok" | "image";
 
@@ -10,14 +10,14 @@ type StopReceipt = { stopped: boolean; waiting_jobs: number; released_jobs: numb
 export function subscriptionStopNotice(title: string, receipt: StopReceipt): string {
   if (receipt.stopped) {
     const waiting = receipt.waiting_jobs
-      ? ` ${receipt.waiting_jobs} queued ${receipt.waiting_jobs === 1 ? "job waits" : "jobs wait"} until you resume it.`
+      ? ` ${receipt.waiting_jobs} queued ${receipt.waiting_jobs === 1 ? "job waits" : "jobs wait"} until you restart it.`
       : "";
-    return `Stopped ${title}.${waiting} What is running finishes. Videos and records are kept.`;
+    return `Stopped ${title}.${waiting} What is running finishes. All files and metadata are kept.`;
   }
   const released = receipt.released_jobs
     ? ` ${receipt.released_jobs} waiting ${receipt.released_jobs === 1 ? "job continues" : "jobs continue"}.`
     : "";
-  return `Resumed ${title}.${released}`;
+  return `Restarted ${title}.${released}`;
 }
 
 export function SubscriptionStopButton({ lane, id, title, stopped, busy, onDone, onError }: {
@@ -38,14 +38,14 @@ export function SubscriptionStopButton({ lane, id, title, stopped, busy, onDone,
       data-agent-effect-class="reversible_state_change"
       title={stopped
         ? "Check and download this subscription again. Waiting work continues."
-        : "Stop checking and downloading this subscription. Queued work waits; videos and records are kept."}
+        : "Stop checking and downloading this subscription. Queued work waits; all files and metadata are kept. Restarting the app does not restart it."}
       onClick={() => {
         void invoke<StopReceipt>("subscription_set_stopped", { provider: lane, id, stopped: !stopped })
           .then((receipt) => onDone(subscriptionStopNotice(title, receipt)))
           .catch((failure) => onError(String(failure)));
       }}
     >
-      {stopped ? "Resume" : "Stop"}
+      {stopped ? "Restart" : "Stop"}
     </button>
   );
 }

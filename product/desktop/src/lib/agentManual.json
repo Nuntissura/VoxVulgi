@@ -997,7 +997,7 @@
     },
     {
       "name": "youtube_subscriptions_stop",
-      "description": "Stop one YouTube subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Stop one YouTube subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, all files and metadata are kept, and restarting the app does not resume it. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1049,7 +1049,7 @@
     },
     {
       "name": "youtube_subscriptions_resume",
-      "description": "Resume one stopped YouTube subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Resume one stopped YouTube subscription, as Restart on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1101,7 +1101,7 @@
     },
     {
       "name": "instagram_subscriptions_stop",
-      "description": "Stop one Instagram subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Stop one Instagram subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, all files and metadata are kept, and restarting the app does not resume it. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1153,7 +1153,7 @@
     },
     {
       "name": "instagram_subscriptions_resume",
-      "description": "Resume one stopped Instagram subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Resume one stopped Instagram subscription, as Restart on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1205,7 +1205,7 @@
     },
     {
       "name": "tiktok_subscriptions_stop",
-      "description": "Stop one TikTok subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Stop one TikTok subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, all files and metadata are kept, and restarting the app does not resume it. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1257,7 +1257,7 @@
     },
     {
       "name": "tiktok_subscriptions_resume",
-      "description": "Resume one stopped TikTok subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Resume one stopped TikTok subscription, as Restart on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1309,7 +1309,7 @@
     },
     {
       "name": "image_subscriptions_stop",
-      "description": "Stop one Image Archiver subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, videos and records are kept. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Stop one Image Archiver subscription, as Stop on the subscription does: it is not checked and nothing of it is downloaded until it is resumed. Queued work waits with the reason, running work finishes, all files and metadata are kept, and restarting the app does not resume it. A download still runs when another running subscription lists the same video. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -1361,7 +1361,7 @@
     },
     {
       "name": "image_subscriptions_resume",
-      "description": "Resume one stopped Image Archiver subscription, as Resume on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
+      "description": "Resume one stopped Image Archiver subscription, as Restart on the subscription does: checks and waiting downloads continue. Served by POST /agent/command with the command fields inside `input`. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns provider, id, stopped, stopped_at_ms, stopped_by, changed, waiting_jobs and released_jobs.",
       "read_only": false,
       "effect": "reversible_state_change",
       "input": {
@@ -3041,7 +3041,7 @@
     },
     {
       "title": "What waits, what is tried again, and what stays removed",
-      "body": "Everything that failed is tried again by itself, also after a restart. A failed subscription check is tried after 5 minutes, doubling to 6 hours (network, unknown, site changes, incomplete lists), to 1 hour (storage, local tools, the YouTube helper), from 6 to 24 hours (unavailable, private, not found, sign-in), from 1 to 24 hours (an Instagram or TikTok block) or from 24 to 72 hours (an Instagram security check). After a restart the first two groups are due within minutes, one subscription per minute. The subscription shows the reason and the next try; the operator can check earlier. A failed download is tried after 1, 6, 24 and 72 hours and then weekly (unavailable or private: 24 and 72 hours, then weekly), as the same job, at most one per provider and minute and 200 per day, after newer videos; Jobs shows the next try. A block by YouTube, Instagram or TikTok waits for its stored end: a restart, an update, Retry or an edit never shortens it, and then one test request runs. YouTube work waits after a start until the download tools were checked.\n\nNot tried again: a download the operator canceled, a removed video (Exclude from downloads, Remove library record, or a deleted file), and a video that already has a library record. A removal holds for every subscription, for single downloads and for images until it is restored or Allow downloads again is used.\n\nStop on a subscription (YouTube, Instagram, TikTok, Image Archiver) ends its checks and downloads until Resume; queued work waits with the reason and continues after Resume. Pausing, archiving or marking a subscription deleted holds its queued work too. The overall Stop on the subscriptions page pauses all recurring work until the next Update all; a restart does not resume it."
+      "body": "Everything that failed is tried again by itself, also after a restart. A failed subscription check is tried after 5 minutes, doubling to 6 hours (network, unknown, site changes, incomplete lists), to 1 hour (storage, local tools, the YouTube helper), from 6 to 24 hours (unavailable, private, not found, sign-in), from 1 to 24 hours (an Instagram or TikTok block) or from 24 to 72 hours (an Instagram security check). After a restart the first two groups are due within minutes, one subscription per minute. The subscription shows the reason and the next try; the operator can check earlier. A failed download is tried after 1, 6, 24 and 72 hours and then weekly (unavailable or private: 24 and 72 hours, then weekly), as the same job, at most one per provider and minute and 200 per day, after newer videos; Jobs shows the next try. A block by YouTube, Instagram or TikTok waits for its stored end: a restart, an update, Retry or an edit never shortens it, and then one test request runs. YouTube work waits after a start until the download tools were checked.\n\nNot tried again: a download the operator canceled, a removed video (Exclude from downloads, Remove library record, or a deleted file), and a video that already has a library record. Deleting a file on network storage deletes it there for good, after a confirmation that says how many files that concerns; it is never downloaded again by itself. A removal holds for every subscription, for single downloads and for images until it is restored or Allow downloads again is used.\n\nStop on a subscription (YouTube, Instagram, TikTok, Image Archiver) ends its checks and downloads until Restart on that subscription; restarting the app does not restart it. All files and metadata are kept, queued work waits with the reason and continues after Restart. Pausing, archiving or marking a subscription deleted holds its queued work too. The overall Stop on the subscriptions page pauses all recurring work until the next Update all; a restart does not resume it."
     }
   ]
 }

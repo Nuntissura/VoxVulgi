@@ -283,6 +283,17 @@ pub struct LibraryRemovalPage {
     total: i64,
 }
 
+/// Where the files of a delete request are, before anything is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFileDeletePlan {
+    pub requested: usize,
+    pub local: usize,
+    /// On network storage, which has no Recycle Bin.
+    pub network: usize,
+    /// The location could not be resolved now.
+    pub unknown: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryFileDeleteReceipt {
     pub mode: String,

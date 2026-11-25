@@ -300,11 +300,22 @@ async fn library_subscription_removal_history(
 #[tauri::command]
 async fn library_file_delete(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
-    item_ids: Vec<String>, mode: String,
+    item_ids: Vec<String>, mode: String, network_delete_confirmed: Option<bool>,
 ) -> Result<library::LibraryFileDeleteReceipt, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_file_delete");
     let paths = paths.inner().clone();
-    query_store(state, move |store| store.desktop_delete_library_files(&paths, &item_ids, &mode)).await
+    query_store(state, move |store| store.desktop_delete_library_files(
+        &paths, &item_ids, &mode, network_delete_confirmed == Some(true),
+    )).await
+}
+
+/// Where the files of a delete request are. Read only.
+#[tauri::command]
+async fn library_file_delete_plan(
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, item_ids: Vec<String>,
+) -> Result<library::LibraryFileDeletePlan, String> {
+    let paths = paths.inner().clone();
+    query_store(state, move |store| store.desktop_library_delete_plan(&paths, &item_ids)).await
 }
 
 #[tauri::command]
@@ -2625,7 +2636,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::library_query_rows, self::library_collection_snapshot, self::library_selection_snapshot,
             self::subscription_set_stopped, self::downloads_allow_again, self::playlist_exclusion_page, self::playlist_exclusion_matching_ids,
             self::playlist_exclude_selected, self::playlist_restore_selected, self::library_subscription_removal_history,
-            self::library_file_delete, self::library_operator_deleted_redownload,
+            self::library_file_delete, self::library_file_delete_plan, self::library_operator_deleted_redownload,
             self::library_get, self::localization_workspace_query, self::localization_workspace_list,
             self::localization_home_item_outputs, self::item_outputs, self::item_artifacts_list_v1, self::media_asset_allow,
             self::item_qc_report_v1_load, self::jobs_enqueue_qc_report_v1, self::jobs_enqueue_export_pack_v1,

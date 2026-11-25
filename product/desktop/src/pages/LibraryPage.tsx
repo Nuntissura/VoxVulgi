@@ -18,6 +18,7 @@ import { MediaDestination } from "../components/archiver/MediaDestination";
 import { SubscriptionIndexStatus } from "../components/archiver/SubscriptionIndexStatus";
 import { SinglesBatchResults } from "../components/archiver/SinglesBatchResults";
 import { FileDeletionResults, type LibraryFileDeleteReceipt } from "../components/archiver/FileDeletionResults";
+import { libraryDeleteQuestion } from "../lib/libraryDeleteQuestion";
 import { ThumbnailPreview } from "../components/archiver/ThumbnailPreview";
 import { mediaLibraryMatchLabel, MediaLibraryRow } from "../components/archiver/MediaLibraryRow";
 import { MediaLibraryInspector } from "../components/archiver/MediaLibraryInspector";
@@ -2595,23 +2596,25 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   async function deleteSelectedVideoFiles(
     itemIds: string[],
     surface: "subscription" | "media_library",
-    // Network storage has no Recycle Bin: a permanent delete there is its own explicit request and
-    // leaves the chosen delete method as it is.
-    modeForThisRequest: "trash" | "permanent" = libraryFileDeleteMode,
   ) {
     if (!itemIds.length) return false;
-    const permanent = modeForThisRequest === "permanent";
+    const permanent = libraryFileDeleteMode === "permanent";
+    let onNetwork = 0;
+    try {
+      onNetwork = (await invoke<{ network: number }>("library_file_delete_plan", { itemIds })).network;
+    } catch (e) {
+      setError(`Could not check where the selected files are. Nothing was deleted. ${String(e)}`);
+      return false;
+    }
     const sharedFileWarning = surface === "subscription"
       ? " This removes the saved file across VoxVulgi, including from any other playlist that shares it. The upstream playlist is unchanged."
       : "";
     const accepted = await confirm(
-      permanent
-        ? `Permanently delete ${itemIds.length} selected media file${itemIds.length === 1 ? "" : "s"}? The files cannot be restored from the Recycle Bin. VoxVulgi keeps the metadata and blocks automatic redownload.${sharedFileWarning}`
-        : `Move ${itemIds.length} selected media file${itemIds.length === 1 ? "" : "s"} to the OS Recycle Bin? They keep using storage until the Recycle Bin is emptied. VoxVulgi keeps the metadata and blocks automatic redownload.${sharedFileWarning}`,
+      libraryDeleteQuestion(itemIds.length, onNetwork, permanent) + sharedFileWarning,
       {
-        title: permanent ? "Permanently delete selected media" : "Delete selected media",
+        title: permanent || onNetwork > 0 ? "Permanently delete selected media" : "Delete selected media",
         kind: "warning",
-        okLabel: permanent ? "Delete permanently" : "Move to Recycle Bin",
+        okLabel: permanent || onNetwork === itemIds.length ? "Delete permanently" : onNetwork > 0 ? "Recycle and delete permanently" : "Move to Recycle Bin",
         cancelLabel: "Cancel",
       },
     );
@@ -2628,7 +2631,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         const batch = itemIds.slice(offset, offset + 500);
         setNotice(`Deleting selected media: ${processed} of ${itemIds.length} processed…`);
         try {
-          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: modeForThisRequest });
+          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: libraryFileDeleteMode, networkDeleteConfirmed: onNetwork > 0 });
           setFileActionReceipts((previous) => [...previous, receipt]);
           totals.deleted += receipt.deleted;
           totals.already_deleted += receipt.already_deleted;
@@ -4760,7 +4763,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       ) : null}
       {error ? <div className="error">{error}</div> : null}
       {notice ? <p role="status" className="archiver-notice">{notice}</p> : null}
-      <FileDeletionResults receipts={fileActionReceipts} busy={busy} onDeletePermanently={(ids) => void deleteSelectedVideoFiles(ids, "media_library", "permanent")} />
+      <FileDeletionResults receipts={fileActionReceipts} />
 
       {showVideoBatchPanel ? (
         <div
