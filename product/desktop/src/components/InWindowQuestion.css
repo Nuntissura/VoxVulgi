@@ -1,9 +1,10 @@
 .in-window-question {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 18px;
   z-index: 60;
-  transform: translateX(-50%);
+  margin: 0 auto;
   width: min(640px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
   overflow: auto;
