@@ -1,7 +1,6 @@
-use super::{library_item_from_lifecycle_lineage_row, LibraryPage};
+use super::{library_item_from_lifecycle_lineage_row, CachedAvailabilityObservation, HydratedLibraryItem, LibraryCollectionSnapshot, LibraryGroupingItem, LibraryPage, LibraryQueryOptions, LibrarySelectionSnapshot};
 use crate::{db, paths::AppPaths, provider_metadata, Result};
 use std::collections::HashMap;
-pub use voxvulgi_library_query::{LibraryQueryOptions, LibrarySelectionSnapshot};
 
 pub(crate) fn register_search_functions(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     voxvulgi_library_query::configure_connection(
@@ -118,39 +117,6 @@ fn hydrate_items_by_ids(conn: &rusqlite::Connection, ids: &[String]) -> Result<V
     })).collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CachedAvailabilityObservation {
-    state: String,
-    observed_at_ms: i64,
-}
-
-#[derive(serde::Serialize)]
-pub struct HydratedLibraryItem {
-    #[serde(flatten)]
-    item: super::LibraryItem,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    search_match_reason: Option<voxvulgi_library_query::LibrarySearchMatchReason>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    availability_observation: Option<CachedAvailabilityObservation>,
-}
-
-impl HydratedLibraryItem {
-    pub(crate) fn from_context(
-        item: super::LibraryItem,
-        search_match_reason: Option<voxvulgi_library_query::LibrarySearchMatchReason>,
-        availability: Option<(String, i64)>,
-    ) -> Self {
-        Self {
-            item,
-            search_match_reason,
-            availability_observation: availability.map(|(state, observed_at_ms)| {
-                CachedAvailabilityObservation { state, observed_at_ms }
-            }),
-        }
-    }
-}
-
 pub fn query_items_by_ids_with_search(
     paths: &AppPaths,
     ids: &[String],
@@ -181,23 +147,6 @@ pub fn query_items_by_ids_with_search(
         let availability_observation = observations.get(&item.media_path).cloned();
         HydratedLibraryItem { item, search_match_reason, availability_observation }
     }).collect())
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct LibraryGroupingItem {
-    pub id: String,
-    pub media_path: String,
-    pub source_uri: Option<String>,
-    pub title: String,
-    pub source_type: String,
-    pub canonical_service: Option<String>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct LibraryCollectionSnapshot {
-    pub item_ids: Vec<String>,
-    pub filtered_total: usize,
-    pub grouping_items: Vec<LibraryGroupingItem>,
 }
 
 pub fn query_collection_snapshot(paths: &AppPaths, options: &LibraryQueryOptions, include_grouping: bool) -> Result<LibraryCollectionSnapshot> {
