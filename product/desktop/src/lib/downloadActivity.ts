@@ -8,6 +8,9 @@ export type ActivityJob = {
   retry_replacement_job_id?: string | null;
   attempt_no?: number;
   finished_at_ms?: number | null;
+  auto_retry_not_before_ms?: number | null;
+  auto_retry_class?: string | null;
+  wait_reason?: string | null;
 };
 export type LiveActivity = {
   updated_at_ms: number; phase: string; title: string | null;
@@ -129,8 +132,8 @@ export function downloadFailurePresentation(job: DownloadFailureJob): DownloadFa
       : `Automatic retry ${attempt} scheduled. Eligible after ${new Date(retry.notBeforeMs).toLocaleString()}.`;
   } else if (job.status === "failed" && retry?.kind === "stopped") {
     retryText = retry.outcome === "exhausted"
-      ? "Automatic retry limit reached"
-      : "Automatic retry stopped · Original media could not be verified";
+      ? "Quick automatic retries used up"
+      : "Quick automatic retries stopped · Original media could not be verified";
   }
   return { kind: "failure", failure: classifyDownloadFailure(reason, job.track), reason, retryText };
 }

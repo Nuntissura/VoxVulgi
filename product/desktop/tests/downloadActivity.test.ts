@@ -51,7 +51,7 @@ test("failed media shows a stopped retry reason and leaves generic errors provid
   assert.doesNotMatch(stopped.failure.whatHappened, /YouTube|deleted/);
   const exhausted = downloadFailurePresentation({ ...job, error: "[media-retry-stopped:exhausted] request timed out" });
   assert.equal(exhausted?.kind, "failure");
-  assert.equal(exhausted.retryText, "Automatic retry limit reached");
+  assert.equal(exhausted.retryText, "Quick automatic retries used up");
   const limited = downloadFailurePresentation({ ...job, error: "HTTP Error 429" });
   assert.equal(limited?.kind, "failure");
   assert.equal(limited.failure.label, "Request limited by the source");
@@ -81,7 +81,7 @@ test("the YouTube scheduler gate only applies to the canonical YouTube tracks", 
 test("the shared row displays the actual retry outcome and hides speculative recovery instructions", () => {
   const job = { ...row.job, status: "failed", error: "[media-retry-stopped:exhausted] network timeout" };
   const failed = renderToStaticMarkup(createElement(DownloadFailureStatus, { job }));
-  assert.match(failed, /Automatic retry limit reached/);
+  assert.match(failed, /Quick automatic retries used up/);
   assert.match(failed, /Connection problem/);
   assert.match(failed, /Technical details/);
   assert.doesNotMatch(failed, /The app handles this|Retries automatically|media-retry-stopped/);

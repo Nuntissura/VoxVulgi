@@ -47,6 +47,9 @@ test("a queued or failed job says what it waits for, never a code", () => {
   assert.equal(jobWaitText({ status: "canceled", auto_retry_not_before_ms: now }, now), null);
   const jobs = read("src", "pages", "JobsPage.tsx");
   assert.match(jobs, /data-testid=\{`job-wait-\$\{job\.id\}`\}/);
+  // The list the operator sees first, on Jobs and on every lane.
+  const activity = read("src", "components", "DownloadActivity.tsx");
+  assert.match(activity, /const waitText = jobWaitText\(job\);[\s\S]*data-testid=\{`activity-wait-\$\{job\.id\}`\}>\{waitText\}/);
 });
 
 test("Stop and Resume are the same visible action on all four lanes", () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { activityPhaseMessage, activityStage, activityTitle, formatBytes, isMediaDownloadJob, isYoutubeDownloadTrack, transferPercent, type ActivityRow } from "../lib/downloadActivity";
 import { jobDownloadDestination } from "../lib/archiverRuntime";
+import { jobWaitText } from "../lib/jobWaitText";
 import { classifyFailure } from "../lib/failureStates";
 import { FailureExplainer } from "./FailureExplainer";
 import { DownloadFailureStatus } from "./DownloadFailureStatus";
@@ -71,6 +72,7 @@ export function DownloadActivity({ source = "all", visible = true, compact = fal
       const destination = jobDownloadDestination(job);
       const percent = transferPercent(live);
       const transferQuietSeconds = live ? Math.max(0, Math.floor((Date.now() - (live.transfer_updated_at_ms || live.updated_at_ms)) / 1000)) : 0;
+      const waitText = jobWaitText(job);
       const rowGateText = isYoutubeDownloadTrack(job.track) ? gateText : null;
       return <article className="activity-row" key={job.id} data-testid={`activity-job-${job.id}`}>
         <div className="activity-description"><strong>{activityTitle(row)}</strong><span>{activityStage(row)}</span>
@@ -91,7 +93,8 @@ export function DownloadActivity({ source = "all", visible = true, compact = fal
           )}
           {phaseMessage && <small role="status">{phaseMessage}</small>}
           {destination?.hostDownloads && <small>Saving in Host Downloads{destination.fallback ? " · configured folder unavailable" : ""}</small>}
-          {job.status === "queued" && <small>{paused ? "Queue paused" : rowGateText ? `Queued. ${rowGateText}` : "Waiting for the scheduler; no transfer has started."}</small>}
+          {waitText ? <small data-testid={`activity-wait-${job.id}`}>{waitText}{job.status === "queued" && paused ? " Queue paused" : ""}</small>
+            : job.status === "queued" && <small>{paused ? "Queue paused" : rowGateText ? `Queued. ${rowGateText}` : "Waiting for the scheduler; no transfer has started."}</small>}
         </div>
         <div className="activity-progress">
           {job.status === "running" && <><div className={`activity-bar ${percent == null ? "is-indeterminate" : ""}`} role="progressbar" aria-label={`${activityTitle(row)} transfer`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><span style={{width:percent == null ? "35%" : `${percent}%`}}/></div>{percent != null && <span>{percent.toFixed(1)}% of this transfer</span>}</>}
