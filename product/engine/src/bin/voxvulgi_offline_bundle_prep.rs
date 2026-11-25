@@ -157,12 +157,16 @@ fn run() -> Result<()> {
             }
         };
         if !po_provider.installed {
-            // WP-0354: the provider installer recorded its ownership and committed lineage in the
-            // SQLite database, which no longer exists, and lineage has no SurrealDB home yet (seam S6).
-            return Err(EngineError::InstallFailed(
-                "YouTube PO provider is not installed and verified in this stage, and this build cannot install it: provider-install lineage has no store since the SQLite removal (WP-0354 seam S6)"
-                    .to_string(),
-            ));
+            // WP-0354 R5: the installer records its ownership and committed lineage in the JSON
+            // lineage file beside the stage runtime (tools_provider_lineage.rs), no database.
+            println!("installing pinned localhost YouTube PO provider...");
+            let next = tools::install_youtube_po_provider(&paths)?;
+            if !next.installed || !next.security_audit_passed {
+                return Err(EngineError::InstallFailed(
+                    "YouTube PO provider install did not pass pinned readiness and security gates"
+                        .to_string(),
+                ));
+            }
         } else {
             println!("YouTube PO provider already installed and verified.");
         }

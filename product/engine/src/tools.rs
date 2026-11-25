@@ -10,9 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-// WP-0354: provider-install lineage has no SurrealDB home yet (seam S6); these are its outcomes.
-#[path = "tools_retired.rs"]
-mod retired;
+// WP-0354 R5 (seam S6): provider-install lineage lives in one JSON file beside the runtime, and
+// the YouTube download helper installer is back on top of it.
+#[path = "tools_provider_lineage.rs"]
+mod lineage;
+#[path = "tools_provider_install.rs"]
+mod provider_install;
+pub use provider_install::install_youtube_po_provider;
 
 trait OwnedCommandOutputExt {
     fn owned_output(&mut self) -> std::io::Result<std::process::Output>;
@@ -1120,7 +1124,7 @@ fn begin_provider_verification_progress(paths: &AppPaths) {
         .as_ref()
         .map(|progress| progress.scan_count)
         .unwrap_or(0);
-    let installed_identity = retired::load_provider_installed_identity(paths).ok().flatten();
+    let installed_identity = lineage::load_provider_installed_identity(paths).ok().flatten();
     let source_identity = format!(
         "generation={}|root={}|directory={}|commit={}",
         provider_install_generation(),
@@ -1195,7 +1199,7 @@ fn update_provider_verification_progress(
 
 fn finish_provider_verification_progress(paths: &AppPaths, error: Option<String>) {
     let server_dir = paths.youtube_po_provider_server_dir();
-    let installed_identity = retired::load_provider_installed_identity(paths).ok().flatten();
+    let installed_identity = lineage::load_provider_installed_identity(paths).ok().flatten();
     let terminal_source_identity = format!(
         "generation={}|root={}|directory={}|commit={}",
         provider_install_generation(),
@@ -1544,7 +1548,7 @@ fn authenticate_stored_managed_provider_identity_at(
     node_root: &Path,
     provider_root: &Path,
 ) -> Result<()> {
-    retired::require_exact_committed_provider_identity_lineage(paths, identity)?;
+    lineage::require_exact_committed_provider_identity_lineage(paths, identity)?;
     verify_published_directory_lineage(
         node_root,
         &identity.node_directory_identity,
@@ -1565,12 +1569,12 @@ fn authenticate_authoritative_installed_provider_identity(
     paths: &AppPaths,
     progress_key: Option<&Path>,
 ) -> Result<()> {
-    let identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let identity = lineage::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "provider payload has no authoritative committed complete-tree identity".to_string(),
         )
     })?;
-    retired::require_exact_committed_provider_identity_lineage(paths, &identity)?;
+    lineage::require_exact_committed_provider_identity_lineage(paths, &identity)?;
     authenticate_committed_provider_trees(paths, &identity, progress_key)
 }
 
@@ -1766,11 +1770,11 @@ fn adopt_embedded_complete_provider_payload_with_progress(
 ) -> Result<()> {
     let verified =
         authenticate_embedded_complete_provider_payload_with_progress(paths, progress_key)?;
-    retired::commit_adopted_provider_identity(paths, verified)
+    lineage::commit_adopted_provider_identity(paths, verified)
 }
 
 fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()> {
-    if let Some(lineage) = retired::load_provider_install_lineage(paths)? {
+    if let Some(lineage) = lineage::load_provider_install_lineage(paths)? {
         let owner_is_live = provider_process_identity(lineage.owner_pid).as_deref()
             == Some(lineage.owner_process_identity.as_str());
         if owner_is_live {
@@ -1786,7 +1790,7 @@ fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()
         }
         reconcile_interrupted_provider_install(paths)?;
     }
-    if retired::load_provider_install_lineage(paths)?.is_some() {
+    if lineage::load_provider_install_lineage(paths)?.is_some() {
         return Err(EngineError::InstallFailed(
             "provider install lineage was not authoritatively cleared".to_string(),
         ));
@@ -1796,7 +1800,7 @@ fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()
         Ok(()) => Ok(()),
         Err(error) => {
             let legacy_or_absent =
-                retired::load_provider_installed_identity(paths)?.is_none_or(|identity| {
+                lineage::load_provider_installed_identity(paths)?.is_none_or(|identity| {
                     identity.lineage_attempt_id.is_empty() && identity.commit_nonce.is_empty()
                 });
             match adopt_embedded_complete_provider_payload_with_progress(paths, Some(&progress_key)) {
@@ -3385,7 +3389,7 @@ fn restore_governed_provider_replacement_if_present(
     }
     let archived_node = archive_root.join("node");
     let archived_provider = archive_root.join("provider");
-    let identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let identity = lineage::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "provider replacement recovery has no prior installed identity".to_string(),
         )
@@ -3647,7 +3651,7 @@ fn authenticate_committed_provider_install(
         canonical_provider_application_tree_sha256_hex,
         "provider",
     )?;
-    let installed_identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let installed_identity = lineage::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "committed provider lineage has no authoritative installed identity".to_string(),
         )
@@ -3696,7 +3700,7 @@ where
     C: Fn(&AppPaths, &ProviderInstallLineage) -> Result<()>,
 {
     let receipt_path = provider_install_attempt_receipt_path(paths);
-    let Some(lineage) = retired::load_provider_install_lineage(paths)? else {
+    let Some(lineage) = lineage::load_provider_install_lineage(paths)? else {
         if receipt_path.exists() {
             quarantine_or_remove_provider_install_receipt(paths);
         }
@@ -3736,7 +3740,7 @@ where
         if stage_root.exists() {
             std::fs::remove_dir_all(&stage_root)?;
         }
-        retired::release_provider_install_owner(paths, &lineage.attempt_id)?;
+        lineage::release_provider_install_owner(paths, &lineage.attempt_id)?;
         return Ok(());
     }
     let replacement_archive =
@@ -3751,7 +3755,7 @@ where
         // authenticated generation is moved into its replacement archive. In that exact state,
         // the managed finals still belong to the previously committed identity; authenticate
         // both trees before clearing only the never-started replacement attempt.
-        let installed_identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
+        let installed_identity = lineage::load_provider_installed_identity(paths)?.ok_or_else(|| {
             EngineError::InstallFailed(
                 "prepared provider recovery found managed finals without an installed identity"
                     .to_string(),
@@ -3766,7 +3770,7 @@ where
         if receipt_path.exists() {
             std::fs::remove_file(&receipt_path)?;
         }
-        retired::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
+        lineage::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
         return Ok(());
     }
     let node_authorized = matches!(
@@ -3850,7 +3854,7 @@ where
     if receipt_path.exists() {
         std::fs::remove_file(receipt_path)?;
     }
-    retired::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
+    lineage::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
     Ok(())
 }
 
