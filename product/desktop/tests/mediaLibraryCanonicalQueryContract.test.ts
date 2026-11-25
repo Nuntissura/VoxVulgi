@@ -53,7 +53,7 @@ test("WP-0286 sends every Media Library predicate to the same full-set snapshot 
   assert.match(page, /libraryCollectionReader\(collectionPredicates, groupingEnabled, showMediaLibrary\)/);
   assert.match(page, /loadPage: collection.loadPage/);
   assert.match(page, /await collection.selectAll\(\)/);
-  assert.match(collection, /"library_collection_snapshot", \{ options, includeGrouping \}/);
+  assert.match(collection, /"library_collection_snapshot", \{ options, includeGrouping, \.\.\.identity\("snapshot"\) \}/);
   assert.match(collection, /result.ids.slice\(offset, offset \+ Math.min\(1000, limit\)\)/);
   assert.match(page, /const filteredMediaItems = items;/);
   assert.doesNotMatch(page, /const filteredMediaItems = useMemo\(\(\) => \{[\s\S]*items\.filter/);

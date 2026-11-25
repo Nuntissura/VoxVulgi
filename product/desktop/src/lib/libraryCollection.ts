@@ -8,11 +8,16 @@ export type LibraryCollectionReader = {
   hydrate: (ids: string[]) => Promise<LibraryItem[]>;
 };
 
+let libraryCollectionSequence = 0;
+
 export function libraryCollectionReader(predicates: Record<string, unknown>, includeGrouping = false, explainSearch = false): LibraryCollectionReader {
   const options = Object.fromEntries(Object.entries(predicates).map(([key, value]) => [key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`), value]));
+  const requestId = `library-collection-${++libraryCollectionSequence}-${Date.now()}`;
+  let spans = 0;
+  const identity = (kind: string) => ({ requestId, spanId: `${requestId}-${kind}-${++spans}` });
   return {
-    snapshot: () => invoke<LibraryCollectionSnapshot>("library_collection_snapshot", { options, includeGrouping }),
-    hydrate: (itemIds) => invoke<LibraryItem[]>("library_query_rows", explainSearch ? { itemIds, searchQuery: options.query ?? null } : { itemIds }),
+    snapshot: () => invoke<LibraryCollectionSnapshot>("library_collection_snapshot", { options, includeGrouping, ...identity("snapshot") }),
+    hydrate: (itemIds) => invoke<LibraryItem[]>("library_query_rows", { itemIds, ...(explainSearch ? { searchQuery: options.query ?? null } : {}), ...identity("rows") }),
   };
 }
 

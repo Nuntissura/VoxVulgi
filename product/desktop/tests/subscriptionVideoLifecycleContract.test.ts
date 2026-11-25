@@ -62,7 +62,7 @@ test("WP-0284 keeps deleted media discoverable without mixing it into normal pag
   assert.match(page, /createLibraryCollection\(libraryCollectionReader\(collectionPredicates, groupingEnabled, showMediaLibrary\)/);
   assert.match(
     libraryCollection,
-    /const options = Object\.fromEntries\(Object\.entries\(predicates\)\.map\(\(\[key, value\]\) => \[key\.replace\(\/\[A-Z\]\/g, \(letter\) => `_\$\{letter\.toLowerCase\(\)\}`\), value\]\)\);[\s\S]{0,120}invoke<LibraryCollectionSnapshot>\("library_collection_snapshot", \{ options, includeGrouping \}\)/,
+    /const options = Object\.fromEntries\(Object\.entries\(predicates\)\.map\(\(\[key, value\]\) => \[key\.replace\(\/\[A-Z\]\/g, \(letter\) => `_\$\{letter\.toLowerCase\(\)\}`\), value\]\)\);[\s\S]{0,320}invoke<LibraryCollectionSnapshot>\("library_collection_snapshot", \{ options, includeGrouping, \.\.\.identity\("snapshot"\) \}\)/,
   );
   // WP-0354: the subscription's "Deleted videos" section is now the "Deleted files" lifecycle
   // view of SubscriptionMedia; the "Downloaded" view only ever reads available files.
