@@ -21,7 +21,7 @@ const BRIDGE_READS: &[&str] = &[
     "voice_templates_list", "voice_templates_get", "voice_cast_packs_list",
 ];
 const BRIDGE_QUEUE_WRITES: &[&str] = &[
-    "jobs_queue_control_set", "jobs_enqueue_download_batch", "jobs_enqueue_instagram_batch",
+    "jobs_queue_control_set", "jobs_cancel", "jobs_enqueue_download_batch", "jobs_enqueue_instagram_batch",
     "jobs_enqueue_tiktok_batch", "jobs_enqueue_image_batch", "jobs_start_selected_downloads",
     "youtube_subscriptions_queue_one", "instagram_subscriptions_queue_one", "tiktok_subscriptions_queue_one",
     "youtube_subscriptions_subscribe", "youtube_subscriptions_upsert",
@@ -101,7 +101,7 @@ fn resolve_route(method: &str, path: &str) -> Option<BridgeRoute> {
 
 pub(crate) fn bridge_route(method: &str, path: &str, body: &str) -> (&'static str, String) {
     let Some(route) = resolve_route(method, path) else {
-        return ("404 Not Found", json!({"error":"Command is unavailable in the migration rehearsal"}).to_string());
+        return ("404 Not Found", json!({"error":"This route is not served by this build; GET /agent/capabilities lists the served routes"}).to_string());
     };
     match route {
         BridgeRoute::Health => ("200 OK", json!({"status":"ok"}).to_string()),
@@ -456,9 +456,9 @@ fn bridge_command(body: &str) -> (&'static str, String) {
         return refusal;
     }
     let result = (|| -> Result<Value, String> {
-        let app = desktop::AGENT_APP_HANDLE.get().ok_or("Migration rehearsal is starting")?;
-        let store = app.try_state::<Arc<SurrealTrial>>().ok_or("Migration rehearsal is starting")?;
-        let paths = app.try_state::<AppPaths>().ok_or("Migration profile is starting")?;
+        let app = desktop::AGENT_APP_HANDLE.get().ok_or("VoxVulgi is still starting")?;
+        let store = app.try_state::<Arc<SurrealTrial>>().ok_or("VoxVulgi is still starting")?;
+        let paths = app.try_state::<AppPaths>().ok_or("VoxVulgi is still starting")?;
         let input = &request["input"];
         let output = match request["command"].as_str() {
             Some("jobs_list") => serde_json::to_value(store.desktop_list_jobs(
@@ -598,7 +598,7 @@ fn bridge_command(body: &str) -> (&'static str, String) {
                 let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
                 return bridge_queue_command(&store, &paths, &queue, command, input);
             }
-            _ => return Err("Unsupported migration rehearsal command".into()),
+            _ => return Err("Unsupported command; GET /agent/capabilities lists the served commands".into()),
         };
         output.map_err(|error| error.to_string())
     })();
@@ -704,6 +704,26 @@ fn bridge_queue_command(
         "tiktok_subscriptions_delete" => serde_json::to_value(
             store.desktop_archive_tiktok_subscription(input["id"].as_str().ok_or("Provide exact subscription ID")?)?,
         ),
+        // The same store decision as the window's Cancel button (`jobs_cancel` Tauri command):
+        // a queued or running job becomes canceled, its worker stops its child processes, and
+        // records and media stay. The receipt reads the canonical job back.
+        "jobs_cancel" => {
+            let id = input["job_id"].as_str().map(str::trim).filter(|id| !id.is_empty())
+                .ok_or("Provide an exact job ID")?;
+            let status = |store: &SurrealTrial| -> Result<Value, String> {
+                let detail = serde_json::to_value(store.desktop_job_detail(id)?).map_err(|error| error.to_string())?;
+                detail["attempts"].as_array().into_iter().flatten()
+                    .find(|attempt| attempt["job"]["id"] == id).map(|attempt| attempt["job"]["status"].clone())
+                    .ok_or_else(|| format!("job not found: {id}"))
+            };
+            let before = status(store)?;
+            store.desktop_cancel_job(paths, id)?;
+            let after = status(store)?;
+            serde_json::to_value(json!({
+                "job_id": id, "status_before": before, "status": after,
+                "canceled": matches!(before.as_str(), Some("queued" | "running")) && after == "canceled",
+            }))
+        }
         "jobs_start_selected_downloads" => serde_json::to_value(store.desktop_start_selected_downloads(
             paths, &bridge_strings(input, "job_ids")?, input["mode"].as_str().ok_or("Provide selection mode")?,
         )?),
@@ -743,7 +763,7 @@ fn bridge_queue_command(
             if command == "youtube_subscriptions_queue_all_active" { serde_json::to_value(()) }
             else { serde_json::to_value(jobs) }
         }
-        _ => return Err("Unsupported copied queue command".into()),
+        _ => return Err("Unsupported queue command; GET /agent/capabilities lists the served commands".into()),
     };
     queue.workers.wake();
     result.map_err(|error| error.to_string())
@@ -935,6 +955,7 @@ mod surreal_desktop_bridge_tests {
         assert!(!live_actions_enabled(false, false));
         let refusal = ("403 Forbidden",
             r#"{"error":"live actions explicitly disabled; inspection remains available"}"#.to_string());
+        assert!(BRIDGE_QUEUE_WRITES.contains(&"jobs_cancel"), "job cancel must stay agent-operable (WP-0354)");
         for command in BRIDGE_QUEUE_WRITES.iter().chain(BRIDGE_EXPORTS) {
             assert!(bridge_command_mutates(command), "{command}");
             assert_eq!(command_mutation_gate(command, false), Err(refusal.clone()), "{command}");

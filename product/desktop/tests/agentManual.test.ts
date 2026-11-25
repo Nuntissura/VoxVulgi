@@ -57,3 +57,33 @@ test("voice readiness is a bounded original read-only status command", () => {
 });
 
 test("private voice runtime paths expose no mutation inputs",()=>{const c=manual.commands.find((c:any)=>c.name==="tools.voice_runtime_paths");assert.equal(c.read_only,true);assert.equal(c.input_schema.additionalProperties,false);assert.deepEqual(Object.keys(c.input_schema.properties).sort(),["actor_id","bridge_token","command"]);});
+
+test("job cancel is served by the bridge, documented with its request shape, and declared on the Jobs page", () => {
+  const cancel = manual.commands.find((c: any) => c.name === "jobs_cancel");
+  assert.equal(cancel.read_only, false);
+  assert.equal(cancel.effect, "reversible_state_change");
+  assert.deepEqual(cancel.input_schema.required, ["bridge_token", "actor_id", "operation_id", "command", "input"]);
+  assert.deepEqual(cancel.input_schema.properties.input.required, ["job_id"]);
+  const bridge = readFileSync(new URL("../src-tauri/src/surreal_desktop_bridge.rs", import.meta.url), "utf8");
+  const probe = readFileSync(new URL("../src-tauri/src/surreal_desktop_provider_probe.rs", import.meta.url), "utf8");
+  assert.match(bridge, /BRIDGE_QUEUE_WRITES: &\[&str\] = &\[\s*"jobs_queue_control_set", "jobs_cancel",/);
+  assert.match(bridge, /"jobs_cancel" => \{[\s\S]{0,900}store\.desktop_cancel_job\(paths, id\)\?;[\s\S]{0,400}"status_before": before, "status": after,/);
+  for (const source of [bridge, probe]) assert.doesNotMatch(source, /json!\(\{"error":"[^"]*rehearsal|Err\("[^"]*rehearsal|ok_or\("[^"]*rehearsal/i);
+  const jobs = readFileSync(new URL("../src/pages/JobsPage.tsx", import.meta.url), "utf8");
+  assert.match(
+    jobs,
+    /disabled=\{busy \|\| !isActive\(job\.status\)\}\s*data-agent-action-id=\{`jobs\.cancel\.\$\{job\.id\}`\}\s*data-agent-effect-class="reversible_state_change"\s*onClick=\{\(\) => cancel\(job\.id\)\}/,
+  );
+  const activity = readFileSync(new URL("../src/components/DownloadActivity.tsx", import.meta.url), "utf8");
+  assert.match(
+    activity,
+    /data-agent-action-id=\{`activity\.stop\.\$\{job\.id\}`\} data-agent-effect-class="reversible_state_change" onClick=\{\(\) => void action\("jobs_cancel", \{ jobId: job\.id \}\)\}>Stop</,
+    "the Stop button of a running or queued download is the declared product action",
+  );
+  for (const id of ["jobs.cancel.job-1", "activity.stop.job-1"]) {
+    assert.deepEqual(
+      classifySafeAgentActions("button", "button", false, false, id, "reversible_state_change"),
+      ["scroll_into_view", "activate_product_action"],
+    );
+  }
+});

@@ -2262,6 +2262,8 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
             <button
               type="button"
               disabled={busy || !isActive(job.status)}
+              data-agent-action-id={`jobs.cancel.${job.id}`}
+              data-agent-effect-class="reversible_state_change"
               onClick={() => cancel(job.id)}
             >
               Cancel

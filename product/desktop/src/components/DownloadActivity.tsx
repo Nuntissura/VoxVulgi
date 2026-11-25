@@ -98,7 +98,7 @@ export function DownloadActivity({ source = "all", visible = true, compact = fal
           {live?.phase === "downloading" && <small>{live.downloaded_bytes != null ? formatBytes(live.downloaded_bytes) : ""}{live.total_bytes != null ? ` / ${formatBytes(live.total_bytes)}` : ""}{transferQuietSeconds >= 15 ? ` · No transfer update for ${transferQuietSeconds}s` : <>{live.speed != null ? ` · ${formatBytes(live.speed)}/s` : ""}{live.eta != null ? ` · about ${Math.ceil(live.eta)}s left` : ""}</>}</small>}
         </div>
         <div className="activity-actions"><button type="button" aria-expanded={expanded === job.id} data-agent-action-id={`activity.details.${job.id}`} data-agent-effect-class="read_only" onClick={() => setExpanded(expanded === job.id ? null : job.id)}>Details</button>
-          {(job.status === "running" || job.status === "queued") && <button type="button" disabled={busy} onClick={() => void action("jobs_cancel", { jobId: job.id })}>Stop</button>}
+          {(job.status === "running" || job.status === "queued") && <button type="button" disabled={busy} data-agent-action-id={`activity.stop.${job.id}`} data-agent-effect-class="reversible_state_change" onClick={() => void action("jobs_cancel", { jobId: job.id })}>Stop</button>}
           {/* WP-0321 S6: downloads reopen the same row on retry, so retry_replacement_job_id
               stays null and no longer gates this button; other job types were the only ones
               that ever populated it, and cannot reach this download-focused panel.

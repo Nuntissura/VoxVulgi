@@ -37,5 +37,5 @@ test("semantic UI and backend explicit selected decisions share hidden runner ac
   assert.doesNotMatch(body("jobs_enqueue_download_batch"), /desktop_start_selected_downloads|selected_videos/);
   assert.match(bridge, /"jobs_start_selected_downloads" => serde_json::to_value\(store\.desktop_start_selected_downloads\(/);
   const queueCommand = bridge.slice(bridge.indexOf("fn bridge_queue_command("));
-  assert.match(queueCommand, /_ => return Err\([\s\S]{0,80}\),\s*\};\s*queue\.workers\.wake\(\);/);
+  assert.match(queueCommand, /_ => return Err\([\s\S]{0,200}\),\s*\};\s*queue\.workers\.wake\(\);/);
 });

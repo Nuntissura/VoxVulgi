@@ -59,9 +59,9 @@ fn target() -> Result<(Arc<SurrealTrial>, AppPaths), Reply> {
         return Err(reply("403 Forbidden", json!({"error":"Provider verification is headless-only"})));
     }
     let app = desktop::AGENT_APP_HANDLE.get().ok_or_else(||
-        reply("503 Service Unavailable", json!({"error":"Migration rehearsal is starting"})))?;
+        reply("503 Service Unavailable", json!({"error":"VoxVulgi is still starting"})))?;
     if app.try_state::<super::DesktopQueue>().is_some() {
-        return Err(reply("409 Conflict", json!({"error":"Use the copied rehearsal with its job runner disabled"})));
+        return Err(reply("409 Conflict", json!({"error":"Provider verification needs a headless launch without queue workers (Safe Mode)"})));
     }
     let store = app.try_state::<Arc<SurrealTrial>>().ok_or_else(||
         reply("503 Service Unavailable", json!({"error":"Copied store unavailable"})))?;
@@ -89,7 +89,7 @@ pub(super) fn start(body: &str) -> Reply {
     };
     let mut flight = flight();
     if flight.closing {
-        return reply("409 Conflict", json!({"error":"Migration rehearsal is closing"}));
+        return reply("409 Conflict", json!({"error":"VoxVulgi is closing"}));
     }
     flight.collect_finished();
     flight.request_count = flight.request_count.saturating_add(1);
