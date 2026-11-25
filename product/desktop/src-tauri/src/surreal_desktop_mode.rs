@@ -270,8 +270,11 @@ async fn playlist_exclude_selected(
 
 /// Undoes the removal of one video, post or image: it may be downloaded again.
 #[tauri::command]
-async fn downloads_allow_again(state: State<'_, Arc<SurrealTrial>>, url: String) -> Result<bool, String> {
-    query_store(state, move |store| store.desktop_allow_downloads_again(&url)).await
+async fn downloads_allow_again(
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, url: String,
+) -> Result<bool, String> {
+    let paths = paths.inner().clone();
+    query_store(state, move |store| store.desktop_allow_downloads_again(&paths, &url)).await
 }
 
 #[tauri::command]

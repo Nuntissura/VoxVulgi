@@ -312,7 +312,7 @@ impl SurrealTrial {
             let Ok((table, _, _)) = scope(provider) else { continue };
             let (bound, uuid) = exact_id_binding(id);
             let (source, source_uuid) = exact_id_binding(subscription);
-            entries.push(json!({"bound":bound,"uuid":uuid,"table":table,"provider":provider,"source":source,"source_uuid":source_uuid}));
+            entries.push(json!({"id":format!("{id}"),"bound":bound,"uuid":uuid,"table":table,"provider":provider,"source":source,"source_uuid":source_uuid}));
         }
         if !entries.is_empty() {
             let jobs = self.query(
@@ -326,8 +326,8 @@ impl SurrealTrial {
                     .or_else(|| params["url"].as_str()).and_then(crate::library::canonical_media_source)).flatten()?;
                 Some((row["id"].as_str()?, format!("~{}", source.media_id)))
             }).collect();
-            for (entry, row) in entries.iter_mut().zip(held) {
-                entry["media"] = json!(row["id"].as_str().and_then(|id| media.get(id)));
+            for entry in &mut entries {
+                entry["media"] = json!(entry["id"].as_str().and_then(|id| media.get(id)));
             }
             let _guard = self.lock_trial_work()?;
             self.query(

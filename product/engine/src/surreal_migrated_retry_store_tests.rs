@@ -393,7 +393,7 @@ fn k12_a_failed_restore_is_asked_for_again_while_the_removal_is_its_own() {
             assert_eq!(job(store, &work.id)["auto_retry_class"], "ended:removed", "{name}");
             // Allowed again by the operator: it is an ordinary download.
             let url = serde_json::from_str::<Value>(job(store, &work.id)["params_json"].as_str().unwrap()).unwrap()["url"].as_str().unwrap().to_owned();
-            assert!(store.desktop_allow_downloads_again(&url).unwrap(), "{name}");
+            assert!(store.desktop_allow_downloads_again(paths, &url).unwrap(), "{name}");
             assert_eq!(serde_json::to_value(store.desktop_retry_job(paths, &work.id).unwrap().status).unwrap(), "queued", "{name}");
             let ordinary = claim_download(store, paths, provider).unwrap_or_else(|| panic!("{name}: ordinary"));
             assert_eq!(ordinary.id, work.id);

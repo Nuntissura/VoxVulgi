@@ -23,6 +23,8 @@ use crate::surreal_trial_work_store::{now_ms, ProviderOutcome, TrialWork};
 mod migrated;
 #[path = "surreal_delete_store_tests.rs"]
 mod delete;
+#[path = "surreal_retry_review_store_tests.rs"]
+mod review;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -30,28 +32,38 @@ const HOUR: i64 = 60 * MINUTE;
 /// Runs the scenario on a new store: the pinned server in memory, which answers within seconds,
 /// or with `VOXVULGI_STORE_TESTS_NATIVE` set the installed-layout profile on disk.
 pub(crate) fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path)) {
-    use std::os::windows::process::CommandExt;
     if std::env::var_os("VOXVULGI_STORE_TESTS_NATIVE").is_some() {
         return with_native_store(scenario);
-    }
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-    struct Server(std::process::Child);
-    impl Drop for Server {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
     }
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let profile = root.join("profile");
     std::fs::create_dir_all(profile.join("config")).unwrap();
     let paths = AppPaths::installed(profile, root.join("local").join("runtime"), "0.0.0").unwrap();
+    let (_server, store) = own_server(&root, "memory");
+    let seed = crate::surreal_desktop_bootstrap::NativeProfileSeed::for_paths(&paths).unwrap();
+    crate::surreal_desktop_bootstrap::apply(&store, &seed).unwrap();
+    scenario(&store, &paths, &root);
+}
+
+/// A server of this test only; it ends with it.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn own_server(root: &Path, engine: &str) -> (Server, SurrealTrial) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let _server = Server(std::process::Command::new(pinned_server())
-        .args(["start", "--user", "root", "--pass", "root", "--bind", &format!("127.0.0.1:{port}"), "memory"])
-        .current_dir(&root).creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
+    let server = Server(std::process::Command::new(pinned_server())
+        .args(["start", "--user", "root", "--pass", "root", "--bind", &format!("127.0.0.1:{port}"), engine])
+        .current_dir(root).creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .spawn().unwrap());
     let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None)
@@ -67,15 +79,13 @@ pub(crate) fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path))
     let token = loop {
         let answer = call("/signin", None, "application/json", json!({"user":"root","pass":"root"}).to_string());
         if let Some(token) = answer.and_then(|answer| answer["token"].as_str().map(str::to_owned)) { break token; }
-        assert!(std::time::Instant::now() < deadline, "the in-memory server did not answer");
+        assert!(std::time::Instant::now() < deadline, "the server did not answer");
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
     call("/sql", Some(&token), "text/plain",
-        "DEFINE NAMESPACE voxvulgi_trial; USE NS voxvulgi_trial; DEFINE DATABASE copy;".into()).unwrap();
+        "DEFINE NAMESPACE IF NOT EXISTS voxvulgi_trial; USE NS voxvulgi_trial; DEFINE DATABASE IF NOT EXISTS copy;".into()).unwrap();
     let store = SurrealTrial::connect_for_store_test(port, token, Uuid::new_v4().simple().to_string()).unwrap();
-    let seed = crate::surreal_desktop_bootstrap::NativeProfileSeed::for_paths(&paths).unwrap();
-    crate::surreal_desktop_bootstrap::apply(&store, &seed).unwrap();
-    scenario(&store, &paths, &root);
+    (server, store)
 }
 
 pub(crate) fn prepare_store(store: &SurrealTrial) {
@@ -473,7 +483,7 @@ fn k3_a_start_releases_holds_and_makes_local_failures_due_soon() {
         assert_eq!(row["attention_reason"], "repair_youtube_provider");
         let next = |id: &str| source(store, Provider::Youtube, id)["next_allowed_refresh_at_ms"].as_i64().unwrap();
         assert!((before + 2 * MINUTE..=now_ms() + 6 * MINUTE).contains(&next(&youtube)));
-        assert!((before + 2 * MINUTE..=now_ms() + 5 * MINUTE).contains(&next(&soon)));
+        assert!(next(&soon) > now_ms() + 4 * HOUR, "network failures wait for the yt-dlp check of the start");
         assert!(next(&blocked) >= before + 4 * HOUR, "its stored time is kept");
         assert!(one(store, "SELECT VALUE hold_reason FROM ONLY trial_provider_subscription:tiktok__x;", json!({})).is_null());
 
@@ -484,6 +494,10 @@ fn k3_a_start_releases_holds_and_makes_local_failures_due_soon() {
         start.tick(store, paths).unwrap();
         assert!(next(&local) > now_ms() + 50 * MINUTE);
         drop(ToolUpdateCheck::begin(paths));
+        let before = now_ms();
+        start.tick(store, paths).unwrap();
+        assert!((before + 2 * MINUTE..=now_ms() + 5 * MINUTE).contains(&next(&soon)), "after the yt-dlp check");
+        assert!(next(&local) > now_ms() + 50 * MINUTE, "local ones wait for the helper verification too");
         drop(HelperVerification::begin(paths));
         start.tick(store, paths).unwrap();
         assert!(next(&local) <= now_ms() + 5 * MINUTE);
@@ -541,7 +555,7 @@ fn set_job(store: &SurrealTrial, id: &str, fields: Value) {
 /// Waits for the indexes the retry scheduler reads, as it does itself.
 fn retries_ready(store: &SurrealTrial, paths: &AppPaths) {
     for _ in 0..600 {
-        let ready = ["idx_vv_job_auto_retry", "idx_vv_job_track_status"].iter().all(|index|
+        let ready = ["idx_vv_job_auto_retry_kind", "idx_vv_job_track_status"].iter().all(|index|
             one(store, &format!("INFO FOR INDEX {index} ON job;"), json!({}))["building"]["status"] == "ready");
         if ready { return; }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -749,16 +763,19 @@ fn k4_the_backlog_enters_over_a_week_and_local_failures_follow_a_start() {
         again.tick(store, paths, at).unwrap();
         again.tick(store, paths, at + std::time::Duration::from_secs(2)).unwrap();
         assert_eq!(again.wait(at), None);
-        let soon = one(store, "RETURN array::len(SELECT VALUE vv_id FROM job WHERE auto_retry_class='local' AND auto_retry_not_before_ms <= $until);",
-            json!({"until":now_ms() + 6 * MINUTE}));
-        assert_eq!(soon, 225, "every local failure is due minutes after a start");
+        let local: Vec<i64> = serde_json::from_value(one(store, "SELECT VALUE auto_retry_not_before_ms FROM job WHERE auto_retry_class='local' ORDER BY auto_retry_not_before_ms;",
+            json!({}))).unwrap();
+        let after_start: Vec<i64> = local.iter().copied().filter(|due| *due <= now_ms() + 206 * MINUTE).collect();
+        assert_eq!(after_start.len(), 200, "a day's worth of local failures is due after a start");
+        assert!(after_start[0] <= now_ms() + 3 * MINUTE && after_start.windows(2).all(|pair| pair[1] - pair[0] > 0 && pair[1] - pair[0] < 2 * MINUTE),
+            "one after the other, a minute apart");
     });
 }
 
 #[test]
 #[ignore = "starts the pinned SurrealDB server; 250,000 synthetic jobs"]
 fn k4_retry_reads_are_index_backed_at_library_scale() {
-    use crate::surreal_desktop_auto_retry::{DUE, LOCAL_LATER, QUEUED};
+    use crate::surreal_desktop_auto_retry::{DUE, LATER, QUEUED, QUEUED_SCAN};
     let total: usize = std::env::var("VOXVULGI_K4_JOBS").ok().and_then(|raw| raw.parse().ok()).unwrap_or(250_000);
     with_store(|store, paths, _| {
         prepare(store);
@@ -779,10 +796,10 @@ fn k4_retry_reads_are_index_backed_at_library_scale() {
             store.query("INSERT INTO job $rows RETURN NONE;", json!({"rows":rows})).unwrap();
         }
         for (name, sql, params, index) in [
-            ("due", DUE, json!({"provider":"youtube","now":now,"limit":25}), "idx_vv_job_auto_retry"),
-            ("queued", QUEUED, json!({"track":"youtube_single","status":"queued","limit":5}), "idx_vv_job_track_status"),
-            ("queued of another provider", QUEUED, json!({"track":"tiktok_single","status":"queued","limit":5}), "idx_vv_job_track_status"),
-            ("local", LOCAL_LATER, json!({"provider":"tiktok","after":now}), "idx_vv_job_auto_retry"),
+            ("due", DUE, json!({"provider":"youtube","class":"soon","now":now,"limit":25}), "idx_vv_job_auto_retry_kind"),
+            ("queued", QUEUED, json!({"track":"youtube_single","status":"queued","limit":5,"scan":QUEUED_SCAN}), "idx_vv_job_track_status"),
+            ("queued of another provider", QUEUED, json!({"track":"tiktok_single","status":"queued","limit":5,"scan":QUEUED_SCAN}), "idx_vv_job_track_status"),
+            ("later", LATER, json!({"provider":"youtube","class":"soon","after":now,"limit":200}), "idx_vv_job_auto_retry_kind"),
         ] {
             let plan = store.query(&format!("EXPLAIN {}", sql.trim()), params.clone()).unwrap().remove(0).to_string();
             let mut times: Vec<u128> = (0..5).map(|_| {
@@ -1055,8 +1072,8 @@ fn k6_a_removed_video_stays_removed_on_every_lane_until_it_is_restored() {
             assert_eq!(discovered(store, provider, &id, true)[0].1, removed[0].1, "still removed after a failed restore");
 
             // Allowing it again undoes the removal by address.
-            assert!(store.desktop_allow_downloads_again(&url).unwrap());
-            assert!(!store.desktop_allow_downloads_again(&url).unwrap());
+            assert!(store.desktop_allow_downloads_again(paths, &url).unwrap());
+            assert!(!store.desktop_allow_downloads_again(paths, &url).unwrap());
             let preflight = store.desktop_download_preflight(paths, std::slice::from_ref(&url)).unwrap();
             assert_ne!(serde_json::to_value(&preflight[0]).unwrap()["status"], "playlist_excluded");
         }
@@ -1101,7 +1118,7 @@ fn k6_removing_a_library_record_is_a_removal_until_it_is_undone() {
         assert_eq!(store.image_admission_for_test(&work, "https://example.org/pictures/two.jpg"), "Acquire");
         // Undone, each may be downloaded again.
         for url in [tiktok, youtube, image] {
-            assert!(store.desktop_allow_downloads_again(url).unwrap(), "{url}");
+            assert!(store.desktop_allow_downloads_again(paths, url).unwrap(), "{url}");
         }
         assert_eq!(store.enqueue_desktop_provider_urls(vec![tiktok.into()], "tiktok", false).unwrap()["results"][0]["status"], "queued");
         assert_eq!(store.enqueue_desktop_video_urls(vec![youtube.into()]).unwrap()["results"][0]["status"], "queued");

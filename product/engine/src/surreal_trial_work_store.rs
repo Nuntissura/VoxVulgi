@@ -111,8 +111,10 @@ WHERE target.type IN $kinds AND target.track IN $tracks AND target.status = 'que
         OR target.batch_id = NONE OR target.batch_id = NULL
         OR type::record('job', target.batch_id).type NOT IN ['youtube_subscription_refresh_v1', 'instagram_subscription_refresh_v1', 'tiktok_subscription_refresh_v1']
         OR type::record('job', target.batch_id).status = 'succeeded'
-        -- An installed profile runs migrated downloads whatever became of the check that queued them.
-        OR ($installed AND target.vv_sqlite_rowid != NONE))
+        -- An installed profile runs a download whatever became of the check that queued it, once
+        -- that has ended, and migrated downloads in any case.
+        OR ($installed AND (target.vv_sqlite_rowid != NONE
+            OR type::record('job', target.batch_id).status NOT IN ['queued', 'running'])))
     AND (target.media_retry_not_before_ms ?? 0) <= $now
     AND (target.trial_wait_until_ms ?? 0) <= $now
     AND ($desktop = false OR (
@@ -140,7 +142,8 @@ FROM (
         RETURN $target.type='download_direct_url' AND $target.track='youtube_recurring' AND $target.lane='recurring'
             AND $target.status='queued' AND $target.attempt_no=$this.attempt_no
             AND $target.batch_id=$this.copied_recurring.parent_id
-            AND ($refresh.status='succeeded' OR (($installed ?? false) AND $target.vv_sqlite_rowid != NONE))
+            AND ($refresh.status='succeeded' OR (($installed ?? false) AND ($target.vv_sqlite_rowid != NONE
+                OR ($refresh.status ?? '') NOT IN ['queued', 'running'])))
             AND (($this.copied_recurring.inherited_refresh_credential ?? NULL) = NULL
                 OR $refresh.attempt_no=$this.copied_recurring.inherited_refresh_credential.parent_attempt)
             AND ($target.media_retry_not_before_ms ?? 0) <= $now AND ($target.trial_wait_until_ms ?? 0) <= $now;
@@ -337,7 +340,10 @@ LET $excluded = IF $media_id != NULL {
 LET $allowed_restore = array::len($excluded) = 1 AND $restore_event != NULL
     AND $excluded[0].vv_id = $restore_event AND $excluded[0].restore_job_id = $id
     AND $excluded[0].restore_attempt_no = $attempt;
-LET $migrated_download =($installed ?? false) AND $kind = 'download_direct_url' AND $record.vv_sqlite_rowid != NONE;
+-- An installed profile runs a download whatever became of the check that queued it: it may be
+-- purged, and a migrated one may never have ended.
+LET $migrated_download = ($installed ?? false) AND $kind = 'download_direct_url'
+    AND ($record.vv_sqlite_rowid != NONE OR ($refresh_job.status ?? '') NOT IN ['queued', 'running']);
 LET $policy = IF $policy_provider != NULL {
     fn::vv_provider_policy($policy_provider, $operation, string::slice($fingerprint, 1), string::slice($epoch, 1))
 } ELSE { NONE };
@@ -590,14 +596,14 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
             RETURN NONE;
         IF $kind = 'download_image_batch' AND $image_source_id != NULL {
             LET $subscription = type::record('image_subscription', $image_source_id);
+            LET $image_failures = ($subscription.consecutive_failures ?? 0) + 1;
             IF $image_error != NULL {
                 UPDATE $subscription SET last_error_at_ms = $now, last_error = $image_error,
-                    consecutive_failures = (consecutive_failures ?? 0) + 1,
+                    consecutive_failures = $image_failures,
                     -- A check that failed as a whole is tried again by its failure; a check with
                     -- some failed images waits its interval.
                     next_allowed_refresh_at_ms = $now + IF $image_failure = NULL { refresh_interval_minutes * 60000 }
-                        ELSE { $image_failure.waits[math::min([(consecutive_failures ?? 0) + 1,
-                            array::len($image_failure.waits)]) - 1] },
+                        ELSE { $image_failure.waits[math::min([$image_failures, array::len($image_failure.waits)]) - 1] },
                     last_failure_class = $image_failure.class ?? NULL, retry_kind = $image_failure.kind ?? NULL,
                     attention_reason = $image_failure.attention ?? NULL, updated_at_ms = $now
                     WHERE last_job_id = $id RETURN NONE;
@@ -996,8 +1002,8 @@ impl SurrealTrial {
         if state["trial_paused"] == true || desktop.is_some() && state["desktop_held"] == true {
             return Ok(Claim::Nothing);
         }
-        if tracks.iter().any(|track| track.starts_with("youtube_"))
-            && desktop.is_some_and(crate::provider_start_gate::youtube_startup_pending)
+        if Provider::ALL.into_iter().any(|provider| tracks.iter().any(|track| track.starts_with(provider.name()))
+            && desktop.is_some_and(|paths| crate::provider_start_gate::provider_startup_pending(paths, provider)))
         {
             return Ok(Claim::Nothing);
         }

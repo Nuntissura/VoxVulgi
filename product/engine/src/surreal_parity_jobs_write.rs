@@ -74,7 +74,8 @@ LET $published = array::flatten([
     (SELECT VALUE source_job_id FROM localization_preview_active WHERE source_job_id IN $terminal)
 ]);
 LET $parents = SELECT VALUE batch_id FROM job WITH INDEX idx_vv_job_batch_created
-    WHERE batch_id IN $terminal AND status IN ['queued', 'running'];
+    WHERE batch_id IN $terminal AND (status IN ['queued', 'running']
+        OR (status = 'failed' AND (auto_retry_not_before_ms ?? NULL) != NULL));
 LET $runs = SELECT VALUE job_id FROM trial_localization_active_run WHERE job_id IN $terminal;
 LET $kept = array::distinct(array::flatten([$stateful, $published, $parents, $runs]));
 LET $removable = array::complement($terminal, $kept);

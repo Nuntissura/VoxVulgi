@@ -32,7 +32,7 @@ pub(crate) enum RetryKind {
 }
 
 impl RetryKind {
-    const ALL: [Self; 6] = [Self::Soon, Self::Local, Self::Unavailable, Self::Blocked, Self::SignIn, Self::Challenge];
+    pub(crate) const ALL: [Self; 6] = [Self::Soon, Self::Local, Self::Unavailable, Self::Blocked, Self::SignIn, Self::Challenge];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -77,11 +77,20 @@ impl RetryKind {
     pub(crate) fn download_waits_ms(self) -> &'static [i64] {
         match self {
             Self::Soon | Self::Local => &[HOUR_MS, 6 * HOUR_MS, DAY_MS, 3 * DAY_MS, WEEK_MS],
-            Self::Unavailable => &[DAY_MS, 3 * DAY_MS, WEEK_MS],
+            Self::Unavailable => &[DAY_MS, 3 * DAY_MS, WEEK_MS, 4 * WEEK_MS],
             Self::SignIn => &[6 * HOUR_MS, DAY_MS, 3 * DAY_MS, WEEK_MS],
             Self::Blocked => &[HOUR_MS],
             Self::Challenge => &[DAY_MS],
         }
+    }
+}
+
+impl RetryKind {
+    /// Beyond this a stored next try of a download is no real one. The backlog enters over a week,
+    /// and a refusal waits for the end of the provider wait.
+    pub(crate) fn longest_download_wait_ms(self) -> i64 {
+        let waits = self.download_waits_ms();
+        waits[waits.len() - 1].max(WEEK_MS) + HOUR_MS
     }
 }
 
@@ -219,6 +228,10 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
             return ProviderFailure::new("private_content", RetryKind::Unavailable,
                 Some("This Instagram profile is private. It needs a signed-in account that follows it."));
         }
+        // Said by VoxVulgi before any request.
+        if contains_any(&["login required: select authenticated access", "login required: provide a cookie header inside", "login required: reconnect this subscription"]) {
+            return ProviderFailure::new("authentication", RetryKind::SignIn, Some(INSTAGRAM_SIGN_IN));
+        }
         if status == Some(401) || contains_any(&[
             "loginrequiredexception", "instagram login required", "login required to", "login_required",
             "redirected to login page",
@@ -264,7 +277,7 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
     if service == "instagram" && contains_any(&["cookie database", "browser session could not be imported", "could not read the isolated instagram subscription session", "saved instagram session"]) {
         return ProviderFailure::new("authentication", RetryKind::SignIn, Some(INSTAGRAM_SIGN_IN));
     }
-    if service == "tiktok" && contains_any(&["cookie database", "cookies database", "could not copy chrome cookie", "failed to decrypt", "tiktok saved session"]) {
+    if service == "tiktok" && contains_any(&["cookie database", "cookies database", "could not copy chrome cookie", "failed to decrypt", "tiktok saved session", "tiktok login required for isolated trial"]) {
         return ProviderFailure::new("session", RetryKind::SignIn, Some(TIKTOK_SIGN_IN));
     }
     if names_storage(&text) {
@@ -304,7 +317,7 @@ pub(crate) fn kind_of_stored_class(class: &str) -> RetryKind {
         "challenge_checkpoint" => RetryKind::Challenge,
         "authentication" | "session" | "post_sign_in" | "authentication_required_or_invalid" => RetryKind::SignIn,
         "private_content" | "content_unavailable" | "content_unavailable_or_private" => RetryKind::Unavailable,
-        "storage" | "local_tool" | "storage_or_local_tool" | "youtube_po_provider_unavailable"
+        "storage" | "subscription_settings" | "local_tool" | "storage_or_local_tool" | "youtube_po_provider_unavailable"
         | "po_token_or_client_capability" => RetryKind::Local,
         _ => RetryKind::Soon,
     }
@@ -377,6 +390,9 @@ mod tests {
             (Provider::Instagram, "Redirected to login page. Use --login or --load-cookies.", "authentication", SignIn, true),
             (Provider::Instagram, "401 Unauthorized - \"fail\" status, message \"login_required\" when accessing https://x", "authentication", SignIn, true),
             (Provider::Instagram, "Source incomplete: Instagram capability enumeration failed: reels: LoginRequiredException: Login required to access reels from a private Instagram profile", "private_content", Unavailable, false),
+            (Provider::Instagram, "Instagram login required: reconnect this subscription in the isolated profile", "authentication", SignIn, false),
+            (Provider::Instagram, "LoginRequiredException: Instagram login required: supply a valid cookie header in the isolated trial profile", "authentication", SignIn, true),
+            (Provider::Tiktok, "TikTok login required for isolated trial: provide a valid TikTok cookie file in this trial profile", "session", SignIn, false),
             // A word in a name, an address or a path decides nothing.
             (Provider::Instagram, "ProfileNotExistsException: Profile challenge_accepted does not exist.", "content_unavailable", Unavailable, false),
             (Provider::Instagram, "Profile checkpoint_required does not exist.", "content_unavailable", Unavailable, false),
@@ -428,7 +444,7 @@ mod tests {
         let hours = |kind: RetryKind| kind.download_waits_ms().iter().map(|wait| wait / HOUR_MS).collect::<Vec<_>>();
         assert_eq!(hours(RetryKind::Soon), [1, 6, 24, 72, 168]);
         assert_eq!(hours(RetryKind::Local), [1, 6, 24, 72, 168]);
-        assert_eq!(hours(RetryKind::Unavailable), [24, 72, 168]);
+        assert_eq!(hours(RetryKind::Unavailable), [24, 72, 168, 672], "gone videos are asked about rarely");
         assert_eq!(hours(RetryKind::SignIn), [6, 24, 72, 168]);
     }
 

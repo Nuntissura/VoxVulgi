@@ -45,6 +45,7 @@ test("a queued or failed job says what it waits for, never a code", () => {
     assert.match(jobWaitText({ status: "failed", auto_retry_class: `ended:${ended}` }, now) ?? "", /^Not tried again/);
   }
   assert.match(jobWaitText({ status: "failed", auto_retry_class: "ended:source_check" }, now) ?? "", /^Tried again with the next check/);
+  assert.match(jobWaitText({ status: "failed", auto_retry_not_before_ms: now + 60_000, wait_reason: "sign_in_needed" }, now) ?? "", /^Needs a YouTube sign-in: connect YouTube in Options\. Next automatic try: /);
   // Every reason of the engine is a sentence of the window, word for word.
   const engine = read("..", "engine", "src", "surreal_desktop_migrated_retry.rs");
   const reasons = [...engine.matchAll(/^    \("([a-z_]+)", "([^"]+)"\),$/gm)];

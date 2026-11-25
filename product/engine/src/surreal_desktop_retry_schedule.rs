@@ -110,6 +110,36 @@ impl SurrealTrial {
         Ok(moved)
     }
 
+    /// A stored wait beyond the longest of its kind came from a wrong clock.
+    pub(crate) fn cap_stored_waits(&self, now: i64) -> Result<(), String> {
+        let settings: crate::youtube_protection::YoutubeCooldownSettings = self
+            .query("SELECT VALUE value FROM ONLY meta:youtube_cooldown_v1;", json!({}))?.first().and_then(Value::as_str)
+            .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default();
+        let youtube = settings.normalized().max_wait_ms();
+        let longest = |kind: RetryKind| kind.wait_bounds_ms().1.max(if kind == RetryKind::Blocked { youtube } else { 0 });
+        let limits: Vec<Value> = RetryKind::ALL.into_iter().map(|kind| json!({"kind":kind.name(),"latest":now.saturating_add(longest(kind))})).collect();
+        let _guard = self.lock_trial_work()?;
+        for (table, _) in TABLES {
+            for limit in &limits {
+                self.query(&format!(
+                    "UPDATE {table} SET next_allowed_refresh_at_ms = $latest
+                        WHERE (consecutive_failures ?? 0) > 0 AND retry_kind = $kind AND next_allowed_refresh_at_ms > $latest RETURN NONE;"
+                ), limit.clone())?;
+            }
+        }
+        let providers: Vec<Value> = Provider::ALL.into_iter().flat_map(|provider| RetryKind::ALL.map(|kind| json!({
+            "provider":provider.name(),"reason":kind.name(),
+            "latest":now.saturating_add(if provider == Provider::Youtube { youtube } else { kind.wait_bounds_ms().1 }),
+        }))).collect();
+        for limit in providers {
+            self.query(
+                "UPDATE downloader_policy_state SET next_eligible_probe_at_ms = $latest
+                    WHERE mode = 'cooldown' AND provider = $provider AND (reason_class = $reason OR $provider = 'youtube')
+                        AND next_eligible_probe_at_ms > $latest RETURN NONE;", limit)?;
+        }
+        Ok(())
+    }
+
     /// A changed sign-in makes what waited for a sign-in or a security check due: the provider
     /// wait ends for one canary, and the sources follow one per minute.
     pub(crate) fn notice_changed_credentials(&self, paths: &AppPaths, now: i64) -> Result<Vec<Provider>, String> {
@@ -227,7 +257,7 @@ impl StartRetries {
             store.release_refresh_holds(now)?;
             self.holds_released = true;
         }
-        if !self.soon_done {
+        if !self.soon_done && !crate::provider_start_gate::tool_check_pending(paths) {
             store.retry_soon_after_start(now, &[RetryKind::Soon])?;
             self.soon_done = true;
         }
@@ -235,6 +265,7 @@ impl StartRetries {
             store.retry_soon_after_start(now, &[RetryKind::Local])?;
             self.local_done = true;
         }
+        store.cap_stored_waits(now)?;
         store.notice_changed_credentials(paths, now).map(|_| ())
     }
 }

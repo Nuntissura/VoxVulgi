@@ -267,7 +267,7 @@ impl SurrealTrial {
         if gate.mode.as_deref() != Some("cooldown") {
             let hold = if dispatch_blocked {
                 Some("queue_paused")
-            } else if crate::provider_start_gate::youtube_startup_pending(paths) {
+            } else if crate::provider_start_gate::provider_startup_pending(paths, Provider::Youtube) {
                 Some("youtube_startup_verification")
             } else if !runtime.yt_dlp_available || !runtime.provider_installed {
                 Some("youtube_po_provider_unavailable")

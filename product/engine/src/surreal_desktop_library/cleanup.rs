@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::job_target_migration::download_target_key;
 use crate::jobs::{PlaylistRestoreReceipt, PlaylistRestoreResult, PlaylistRestoreSelection};
-use crate::library::{canonical_media_source, source_membership_kind, LibraryRemovalPage};
+use crate::library::{canonical_media_source, source_membership_kind, CanonicalMediaSource, LibraryRemovalPage};
 use crate::paths::AppPaths;
 use crate::playlist_exclusions::{PlaylistExclusionPage, PlaylistExclusionReceipt};
 use crate::surreal_trial::SurrealTrial;
@@ -295,16 +295,58 @@ RETURN { lifted: array::len($lifted) };
 COMMIT;
 "#;
 
+/// The ended job of a video a running subscription lists, when the library has no record of it.
+const LISTED_ENDED_JOB: &str = r#"
+LET $media_id = string::slice($media, 1);
+LET $lists = SELECT VALUE source_subscription_id FROM media_source_membership WITH INDEX idx_vv_search_membership_media
+    WHERE media_id = $media_id AND service = $service;
+LET $runs = $lists.any(|$id| fn::vv_subscription_state(string::concat($service, '_subscription'), $id) = 'runs');
+LET $identity = type::record('media_source_identity', string::concat($service, '__', $media_id));
+LET $jobs = SELECT <string>vv_id AS id, status, created_at_ms FROM job WITH INDEX idx_vv_job_target
+    WHERE target_key = string::slice($target, 1) ORDER BY created_at_ms DESC LIMIT 1;
+RETURN { job: IF $runs AND ($identity.library_item_id ?? '') = '' AND $jobs[0].status IN ['failed', 'canceled', 'succeeded'] {
+    $jobs[0].id
+} ELSE { NULL } };
+"#;
+
 impl SurrealTrial {
-    /// Undoes the removal of one video, post or image by its address: it may be downloaded again.
-    /// Returns whether a removal was lifted.
-    pub fn desktop_allow_downloads_again(&self, url: &str) -> Result<bool, String> {
+    /// Undoes the removal of one video, post or image by its address: it may be downloaded again,
+    /// and a running subscription that lists it downloads it. Returns whether a removal was lifted.
+    pub fn desktop_allow_downloads_again(&self, paths: &crate::paths::AppPaths, url: &str) -> Result<bool, String> {
         let source = canonical_media_source(url.trim()).ok_or("Provide the exact video, post or image address")?;
-        let _writer = self.lock_trial_work()?;
-        let result: Value = decode_projection(self.query(LIFT_EXCLUSION, json!({
-            "service": source.service, "media": format!("~{}", source.media_id), "now": now_ms(),
-        }))?, "lifted")?;
-        Ok(result["lifted"].as_u64().unwrap_or(0) > 0)
+        let result: Value = {
+            let _writer = self.lock_trial_work()?;
+            decode_projection(self.query(LIFT_EXCLUSION, json!({
+                "service": source.service, "media": format!("~{}", source.media_id), "now": now_ms(),
+            }))?, "lifted")?
+        };
+        let lifted = result["lifted"].as_u64().unwrap_or(0) > 0;
+        if lifted && Provider::parse(&source.service).is_ok() {
+            self.readmit_listed_download(paths, &source)?;
+        }
+        Ok(lifted)
+    }
+
+    /// A refresh never queues a video that already has a job, so the ended job of a video that a
+    /// running subscription lists is reopened. Without one the next refresh queues it.
+    fn readmit_listed_download(&self, paths: &crate::paths::AppPaths, source: &CanonicalMediaSource) -> Result<(), String> {
+        let Some(target) = download_target_key(&source.canonical_url, None) else { return Ok(()) };
+        let rows = self.query(LISTED_ENDED_JOB, json!({
+            "service": source.service, "media": format!("~{}", source.media_id), "target": format!("~{target}"),
+        }))?;
+        let Some(id) = rows.last().and_then(|row| row["job"].as_str()) else { return Ok(()) };
+        if let Err(error) = self.desktop_reopen_allowed_again(paths, id) {
+            // It cannot be queued now: it is tried like every failed download.
+            eprintln!("Download {id} was allowed again but could not be queued: {error}");
+            self.query(
+                "UPDATE type::record('job', IF $uuid { $bound } ELSE { string::slice($bound, 1) }) SET
+                    auto_retry_provider = $service, auto_retry_class = 'soon', auto_retry_not_before_ms = $now, auto_retry_count = 0
+                    WHERE status = 'failed' RETURN NONE;",
+                { let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+                  json!({"bound":bound,"uuid":uuid,"service":source.service,"now":now_ms()}) },
+            )?;
+        }
+        Ok(())
     }
 
     pub fn desktop_playlist_exclusion_page(

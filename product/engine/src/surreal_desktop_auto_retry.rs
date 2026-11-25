@@ -18,8 +18,16 @@ use crate::surreal_trial_work_store::{now_ms, result_rows, TrialWork};
 
 /// Reopened downloads of one provider per day.
 const DAILY_LIMIT: u64 = 200;
-/// Nothing is reopened while this many downloads of the provider are queued.
+/// Of those that are gone or private, which rarely come back, this many per day beside the others.
+const UNAVAILABLE_DAILY_LIMIT: u64 = 20;
+/// What can work again goes first; what is gone or private comes last.
+const KINDS: [RetryKind; 6] = [
+    RetryKind::Local, RetryKind::Soon, RetryKind::SignIn, RetryKind::Challenge, RetryKind::Blocked, RetryKind::Unavailable,
+];
+/// Nothing is reopened while this many downloads of the provider can run.
 const QUEUED_LIMIT: usize = 5;
+/// Queued jobs looked at for that; more jobs than this that cannot run hold nothing back.
+pub(crate) const QUEUED_SCAN: usize = 1_000;
 /// Due jobs looked at in one pass, and how far a job that may not run now is put back.
 const CANDIDATES: usize = 25;
 const PUT_BACK_MS: i64 = HOUR_MS;
@@ -29,24 +37,41 @@ const BACKLOG_PAGE: usize = 200;
 const BACKLOG_STEP: Duration = Duration::from_secs(2);
 
 pub(crate) const INDEXES: &str = "
-DEFINE INDEX IF NOT EXISTS idx_vv_job_auto_retry ON job FIELDS auto_retry_provider, auto_retry_not_before_ms CONCURRENTLY;
+DEFINE INDEX IF NOT EXISTS idx_vv_job_auto_retry_kind ON job FIELDS auto_retry_provider, auto_retry_class, auto_retry_not_before_ms CONCURRENTLY;
 DEFINE INDEX IF NOT EXISTS idx_vv_job_track_status ON job FIELDS track, status CONCURRENTLY;
 ";
 
+const INDEX_NAMES: [&str; 2] = ["idx_vv_job_auto_retry_kind", "idx_vv_job_track_status"];
+
+fn built_key(index: &str) -> String {
+    format!("index_built_{index}")
+}
+
 pub(crate) const DUE: &str = "
 SELECT <string>vv_id AS id, type, status, track, lane, params_json, attempt_no, auto_retry_class, auto_retry_count ?? 0 AS retries
-FROM job WITH INDEX idx_vv_job_auto_retry
-WHERE auto_retry_provider = $provider AND auto_retry_not_before_ms > 0 AND auto_retry_not_before_ms <= $now
+FROM job WITH INDEX idx_vv_job_auto_retry_kind
+WHERE auto_retry_provider = $provider AND auto_retry_class = $class AND auto_retry_not_before_ms > 0 AND auto_retry_not_before_ms <= $now
 ORDER BY auto_retry_not_before_ms LIMIT $limit;
 ";
 
+/// Queued or running jobs of a track that can run: with the ticket of their current attempt, and
+/// not waiting for their subscription. A bounded read of a queue of any size.
 pub(crate) const QUEUED: &str = "
-SELECT VALUE attempt_no FROM job WITH INDEX idx_vv_job_track_status WHERE track = $track AND status = $status LIMIT $limit;
+SELECT VALUE attempt_no FROM (
+    SELECT attempt_no, wait_reason, type::record('trial_worker_ticket', vv_id).* AS ticket
+    FROM job WITH INDEX idx_vv_job_track_status WHERE track = $track AND status = $status LIMIT $scan
+) WHERE ticket.attempt_no = attempt_no AND ticket.dispatch_queue != 'subscription_held' LIMIT $limit;
 ";
 
-pub(crate) const LOCAL_LATER: &str = "
-SELECT VALUE <string>vv_id FROM job WITH INDEX idx_vv_job_auto_retry
-WHERE auto_retry_provider = $provider AND auto_retry_not_before_ms > $after AND auto_retry_class = 'local' LIMIT 500;
+pub(crate) const LATER: &str = "
+SELECT VALUE <string>vv_id FROM job WITH INDEX idx_vv_job_auto_retry_kind
+WHERE auto_retry_provider = $provider AND auto_retry_class = $class AND auto_retry_not_before_ms > $after
+ORDER BY auto_retry_not_before_ms LIMIT $limit;
+";
+
+const CAP: &str = "
+UPDATE job WITH INDEX idx_vv_job_auto_retry_kind SET auto_retry_not_before_ms = $latest
+WHERE auto_retry_provider = $provider AND auto_retry_class = $class AND auto_retry_not_before_ms > $latest RETURN NONE;
 ";
 
 /// Whether a download may be tried again by itself. Also the claim's question for queued work.
@@ -163,11 +188,18 @@ pub(crate) struct AutoRetryPass {
 }
 
 impl SurrealTrial {
+    /// Defines the indexes the retries read. A build that the end of an earlier run cut off never
+    /// ends by itself: SurrealDB 4.0.1 goes on reporting it as `indexing`. An index without the mark
+    /// of a whole build, or that is not ready at a start, is built again.
     pub(crate) fn prepare_auto_retry(&self) -> Result<(), String> {
+        let before = self.query("INFO FOR TABLE job;", json!({}))?;
+        let known: Vec<&str> = INDEX_NAMES.into_iter()
+            .filter(|index| before.first().is_some_and(|table| table["indexes"][*index].is_string())).collect();
         self.query(INDEXES, json!({}))?;
-        // A build that a stop of the application cut off does not continue by itself.
         for (index, state) in self.auto_retry_index_states()? {
-            if !matches!(state.as_str(), "ready" | "started" | "cleaning" | "initial" | "indexing") {
+            if known.contains(&index) && (state != "ready" || !self.auto_retry_index_built(index)?) {
+                let _guard = self.lock_trial_work()?;
+                self.query("DELETE type::record('meta', $key) RETURN NONE;", json!({"key":built_key(index)}))?;
                 self.query(&format!("REBUILD INDEX IF EXISTS {index} ON job CONCURRENTLY;"), json!({}))?;
             }
         }
@@ -175,14 +207,29 @@ impl SurrealTrial {
     }
 
     fn auto_retry_index_states(&self) -> Result<Vec<(&'static str, String)>, String> {
-        ["idx_vv_job_auto_retry", "idx_vv_job_track_status"].into_iter().map(|index| {
+        INDEX_NAMES.into_iter().map(|index| {
             let rows = self.query(&format!("INFO FOR INDEX {index} ON job;"), json!({}))?;
             Ok((index, rows.first().and_then(|row| row["building"]["status"].as_str()).unwrap_or_default().to_owned()))
         }).collect()
     }
 
-    fn auto_retry_indexes_ready(&self) -> Result<bool, String> {
-        Ok(self.auto_retry_index_states()?.iter().all(|(_, state)| state == "ready"))
+    fn auto_retry_index_built(&self, index: &str) -> Result<bool, String> {
+        let mark = self.query("SELECT VALUE value FROM ONLY type::record('meta', $key);", json!({"key":built_key(index)}))?;
+        Ok(mark.first().and_then(Value::as_str) == Some("1"))
+    }
+
+    /// Whether both indexes were built whole. The mark is written once a build that this run of the
+    /// server started, or a whole one before it, was seen to be ready.
+    pub(crate) fn auto_retry_indexes_ready(&self) -> Result<bool, String> {
+        let states = self.auto_retry_index_states()?;
+        if states.iter().any(|(_, state)| state != "ready") { return Ok(false); }
+        for (index, _) in states {
+            if !self.auto_retry_index_built(index)? {
+                let _guard = self.lock_trial_work()?;
+                self.query("UPSERT type::record('meta', $key) SET key=$key, value='1' RETURN NONE;", json!({"key":built_key(index)}))?;
+            }
+        }
+        Ok(true)
     }
 
     /// One pass: at most one reopened download per provider.
@@ -211,24 +258,30 @@ impl SurrealTrial {
         &self, paths: &AppPaths, provider: RetryProvider, recurring: bool, now: i64,
     ) -> Result<Option<String>, String> {
         let last_key = format!("auto_retry_last_{}", provider.name());
-        let day_key = format!("auto_retry_day_{}", provider.name());
+        let day_keys = [format!("auto_retry_day_{}", provider.name()), format!("auto_retry_day_unavailable_{}", provider.name())];
         let saved = self.query(
-            "RETURN [type::record('meta', $last).value, type::record('meta', $day).value];",
-            json!({"last":last_key,"day":day_key}),
+            "RETURN [type::record('meta', $last).value, type::record('meta', $day).value, type::record('meta', $unavailable).value];",
+            json!({"last":last_key,"day":day_keys[0],"unavailable":day_keys[1]}),
         )?;
         let last = saved.first().and_then(|row| row[0].as_str()).and_then(|value| value.parse::<i64>().ok()).unwrap_or(0);
         if last <= now && now.saturating_sub(last) < MINUTE_MS {
             return Ok(None);
         }
         let today = now.div_euclid(DAY_MS);
-        let done = saved.first().and_then(|row| row[1].as_str()).and_then(|value| value.split_once(':'))
+        let done = [1, 2].map(|index| saved.first().and_then(|row| row[index].as_str()).and_then(|value| value.split_once(':'))
             .filter(|(day, _)| day.parse::<i64>() == Ok(today))
-            .and_then(|(_, count)| count.parse::<u64>().ok()).unwrap_or(0);
-        if done >= DAILY_LIMIT || !self.auto_retry_provider_open(paths, provider, now)? {
+            .and_then(|(_, count)| count.parse::<u64>().ok()).unwrap_or(0));
+        let left = |kind: RetryKind| if kind == RetryKind::Unavailable { done[1] < UNAVAILABLE_DAILY_LIMIT } else { done[0] < DAILY_LIMIT };
+        if !KINDS.into_iter().any(left) || !self.auto_retry_provider_open(paths, provider, now)? {
             return Ok(None);
         }
-        let due = self.query(DUE, json!({"provider":provider.name(),"now":now,"limit":CANDIDATES}))?;
-        for job in result_rows(&due, 0)? {
+        let mut due = Vec::new();
+        for kind in KINDS.into_iter().filter(|kind| left(*kind)) {
+            let rows = self.query(DUE, json!({"provider":provider.name(),"class":kind.name(),"now":now,"limit":CANDIDATES - due.len()}))?;
+            due.extend(result_rows(&rows, 0)?.iter().cloned());
+            if due.len() >= CANDIDATES { break; }
+        }
+        for job in &due {
             let id = job["id"].as_str().ok_or("Retry candidate has no job ID")?;
             if job["status"] != "failed" {
                 self.set_auto_retry(id, None, None)?;
@@ -250,6 +303,7 @@ impl SurrealTrial {
                 }
             }
             let kind = job["auto_retry_class"].as_str().and_then(RetryKind::parse).unwrap_or(RetryKind::Soon);
+            let budget = usize::from(kind == RetryKind::Unavailable);
             let retries = job["retries"].as_i64().unwrap_or(0).saturating_add(i64::from(counted(kind)));
             match self.desktop_auto_retry_job(paths, id, retries) {
                 Ok(()) => {
@@ -257,10 +311,14 @@ impl SurrealTrial {
                     self.query(
                         "UPSERT type::record('meta', $last) SET key=$last, value=$now RETURN NONE;
                          UPSERT type::record('meta', $day) SET key=$day, value=$count RETURN NONE;",
-                        json!({"last":last_key,"day":day_key,"now":now.to_string(),
-                            "count":format!("{today}:{}", done + 1)}),
+                        json!({"last":last_key,"day":day_keys[budget],"now":now.to_string(),
+                            "count":format!("{today}:{}", done[budget] + 1)}),
                     )?;
                     return Ok(Some(id.to_owned()));
+                }
+                Err(error) if error == crate::surreal_desktop_jobs::NEEDS_YOUTUBE_SIGN_IN => {
+                    self.set_auto_retry(id, Some(now.saturating_add(RetryKind::SignIn.refresh_wait_ms(1))), None)?;
+                    self.state_wait(id, "sign_in_needed")?;
                 }
                 Err(error) => {
                     let stored = self.inspect_job(id).and_then(|inspected| self.migrated_refusal(paths, &inspected["job"]))?;
@@ -284,7 +342,7 @@ impl SurrealTrial {
         let mut running = 0;
         for track in provider.tracks() {
             for (status, count) in [("queued", &mut queued), ("running", &mut running)] {
-                let rows = self.query(QUEUED, json!({"track":track,"status":status,"limit":QUEUED_LIMIT}))?;
+                let rows = self.query(QUEUED, json!({"track":track,"status":status,"limit":QUEUED_LIMIT,"scan":QUEUED_SCAN}))?;
                 *count += result_rows(&rows, 0)?.len();
             }
         }
@@ -293,12 +351,13 @@ impl SurrealTrial {
         }
         let due = match provider {
             RetryProvider::Site(Provider::Youtube) => {
-                if crate::provider_start_gate::youtube_startup_pending(paths) { return Ok(false); }
+                if crate::provider_start_gate::provider_startup_pending(paths, Provider::Youtube) { return Ok(false); }
                 let Ok(fingerprint) = crate::jobs::surreal_youtube_auth_fingerprint(paths) else { return Ok(false) };
                 self.provider_wait_end(
                     Provider::Youtube, crate::youtube_protection::POLICY_STATE_OPERATION, &fingerprint)?
             }
             RetryProvider::Site(provider) => {
+                if crate::provider_start_gate::provider_startup_pending(paths, provider) { return Ok(false); }
                 use crate::surreal_trial_work_store::{PROVIDER_GATE_OPERATION, PROVIDER_GATE_SCOPE};
                 self.provider_wait_end(provider, PROVIDER_GATE_OPERATION, PROVIDER_GATE_SCOPE)?
             }
@@ -368,18 +427,61 @@ impl SurrealTrial {
         self.set_auto_retry(id, None, Some(reason))
     }
 
-    /// Local failures are due again after the checks of a start; the per-minute limit still holds.
-    pub(crate) fn auto_retry_local_after_start(&self, now: i64) -> Result<usize, String> {
+    /// What a start of the application may have mended is due again, one per minute and provider,
+    /// at most a day's worth; what waits for a provider or is gone keeps its time.
+    pub(crate) fn auto_retry_after_start(&self, now: i64, kind: RetryKind) -> Result<usize, String> {
         let mut moved = 0;
         for provider in RetryProvider::ALL {
-            let rows = self.query(LOCAL_LATER, json!({"provider":provider.name(),"after":now.saturating_add(5 * MINUTE_MS)}))?;
+            let first = now.saturating_add(2 * MINUTE_MS);
+            let rows = self.query(LATER, json!({"provider":provider.name(),"class":kind.name(),"limit":DAILY_LIMIT,
+                "after":first.saturating_add(3 * MINUTE_MS)}))?;
             let ids: Vec<&str> = result_rows(&rows, 0)?.iter().filter_map(Value::as_str).collect();
-            for id in &ids {
-                self.set_auto_retry(id, Some(now.saturating_add(2 * MINUTE_MS).saturating_add(spread_ms(id, 3 * MINUTE_MS))), None)?;
+            for (order, id) in ids.iter().enumerate() {
+                let due = first.saturating_add((order as i64).saturating_mul(MINUTE_MS)).saturating_add(spread_ms(id, MINUTE_MS));
+                self.set_auto_retry_before(id, due)?;
             }
             moved += ids.len();
         }
         Ok(moved)
+    }
+
+    /// Moves a next look forward, never back.
+    fn set_auto_retry_before(&self, id: &str, due: i64) -> Result<(), String> {
+        let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+        let _guard = self.lock_trial_work()?;
+        self.query(
+            "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+             UPDATE type::record('job', $key) SET auto_retry_not_before_ms = $due
+                WHERE status = 'failed' AND auto_retry_not_before_ms > $due RETURN NONE;",
+            json!({"bound":bound,"uuid":uuid,"due":due}),
+        ).map(|_| ())
+    }
+
+    /// Why a failed job is not reopened now, beside its next look.
+    fn state_wait(&self, id: &str, reason: &str) -> Result<(), String> {
+        let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+        let _guard = self.lock_trial_work()?;
+        self.query(
+            "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+             UPDATE type::record('job', $key) SET wait_reason = $reason WHERE status = 'failed' RETURN NONE;",
+            json!({"bound":bound,"uuid":uuid,"reason":reason}),
+        ).map(|_| ())
+    }
+
+    /// A stored time beyond the longest wait of its kind came from a wrong clock.
+    pub(crate) fn cap_auto_retries(&self, now: i64) -> Result<(), String> {
+        if !self.auto_retry_indexes_ready()? { return Ok(()); }
+        for provider in RetryProvider::ALL {
+            for kind in KINDS {
+                let latest = now.saturating_add(kind.longest_download_wait_ms());
+                let rows = self.query(LATER, json!({"provider":provider.name(),"class":kind.name(),"after":latest,"limit":1}))?;
+                if !result_rows(&rows, 0)?.is_empty() {
+                    let _guard = self.lock_trial_work()?;
+                    self.query(CAP, json!({"provider":provider.name(),"class":kind.name(),"latest":latest}))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The failed downloads of earlier builds that have no next try yet.
@@ -444,6 +546,7 @@ impl SurrealTrial {
 pub(crate) struct AutoRetry {
     backlog: Option<Vec<String>>,
     backlog_done: bool,
+    soon_done: bool,
     local_done: bool,
     next_step: Instant,
     next_pass: Instant,
@@ -451,7 +554,7 @@ pub(crate) struct AutoRetry {
 
 impl AutoRetry {
     pub(crate) fn starting_at(now: Instant) -> Self {
-        Self { backlog: None, backlog_done: false, local_done: false, next_step: now, next_pass: now }
+        Self { backlog: None, backlog_done: false, soon_done: false, local_done: false, next_step: now, next_pass: now }
     }
 
     /// How long the maintenance thread may sleep while the backlog is still entering.
@@ -460,8 +563,8 @@ impl AutoRetry {
     }
 
     pub(crate) fn tick(&mut self, store: &SurrealTrial, paths: &AppPaths, now: Instant) -> Result<(), String> {
-        // The backlog enters after the local failures of this start were made due, so its own
-        // local failures keep their place in the week.
+        // The backlog enters after the failures of this start were made due, so its own keep their
+        // place in the week.
         if !self.backlog_done && self.local_done && now >= self.next_step {
             self.next_step = now + BACKLOG_STEP;
             if let Err(error) = self.backlog_step(store, paths) {
@@ -473,10 +576,15 @@ impl AutoRetry {
             return Ok(());
         }
         self.next_pass = now + Duration::from_secs(60);
-        if !self.local_done && !crate::provider_start_gate::startup_checks_pending(paths) && store.auto_retry_indexes_ready()? {
-            store.auto_retry_local_after_start(now_ms())?;
+        if !self.soon_done && !crate::provider_start_gate::tool_check_pending(paths) && store.auto_retry_indexes_ready()? {
+            store.auto_retry_after_start(now_ms(), RetryKind::Soon)?;
+            self.soon_done = true;
+        }
+        if self.soon_done && !self.local_done && !crate::provider_start_gate::startup_checks_pending(paths) {
+            store.auto_retry_after_start(now_ms(), RetryKind::Local)?;
             self.local_done = true;
         }
+        store.cap_auto_retries(now_ms())?;
         store.auto_retry_pass(paths, now_ms()).map(|_| ())
     }
 

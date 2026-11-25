@@ -800,7 +800,7 @@ fn bridge_queue_command(
                 .map_err(|_| "Provide the selections as media_id and event_id")?,
         )?),
         "downloads_allow_again" => serde_json::to_value(json!({
-            "lifted": store.desktop_allow_downloads_again(input["url"].as_str().ok_or("Provide the exact address")?)?,
+            "lifted": store.desktop_allow_downloads_again(paths, input["url"].as_str().ok_or("Provide the exact address")?)?,
         })),
         // The same action as Stop / Resume in the window; the receipt says how many queued jobs
         // wait or continue.

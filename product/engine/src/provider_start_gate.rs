@@ -2,7 +2,8 @@
 //!
 //! The desktop checks for a yt-dlp update and verifies the installed YouTube helper after every
 //! start. Until both have ended, successfully or not, YouTube work is not claimed and retries of
-//! local failures are not scheduled. Nothing is held in a launch that does not start that work
+//! local failures are not scheduled; TikTok work and the other retries of a start wait for the
+//! yt-dlp check. Nothing is held in a launch that does not start that work
 //! (Safe Mode, headless), and never longer than `MAX_STARTUP_HOLD`.
 
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::paths::AppPaths;
+use crate::surreal_trial_providers::Provider;
 
 /// A check that hangs must not hold the lanes for ever.
 const MAX_STARTUP_HOLD: Duration = Duration::from_secs(30 * 60);
@@ -77,9 +79,19 @@ fn pending(paths: &AppPaths, waits: impl Fn(&StartupChecks) -> bool) -> bool {
         .is_some_and(|checks| checks.since.elapsed() < MAX_STARTUP_HOLD && waits(checks)))
 }
 
-/// True while YouTube work waits for the helper verification of this start.
-pub(crate) fn youtube_startup_pending(paths: &AppPaths) -> bool {
-    pending(paths, |checks| checks.helper_verification)
+/// True while work of a provider waits for the startup checks of the tools it uses: YouTube for
+/// the yt-dlp check and the helper verification, TikTok for the yt-dlp check.
+pub(crate) fn provider_startup_pending(paths: &AppPaths, provider: Provider) -> bool {
+    match provider {
+        Provider::Youtube => startup_checks_pending(paths),
+        Provider::Tiktok => tool_check_pending(paths),
+        Provider::Instagram => false,
+    }
+}
+
+/// True while retries after a start wait for the yt-dlp check of this start.
+pub(crate) fn tool_check_pending(paths: &AppPaths) -> bool {
+    pending(paths, |checks| checks.tool_update)
 }
 
 /// True while retries of local failures wait for the startup checks of this start.
@@ -92,27 +104,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_checks_hold_until_both_have_ended() {
+    fn k13_m1_every_provider_waits_for_the_checks_of_the_tools_it_uses() {
+        let held = |paths: &AppPaths| Provider::ALL.map(|provider| provider_startup_pending(paths, provider));
         let temp = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(temp.path().join("profile"));
         let other = AppPaths::new(temp.path().join("other"));
-        assert!(!youtube_startup_pending(&paths) && !startup_checks_pending(&paths));
+        assert_eq!(held(&paths), [false; 3]);
         // A launch that runs no startup checks ends none.
         drop(ToolUpdateCheck::begin(&paths));
         assert!(!startup_checks_pending(&paths));
 
         expect_startup_checks(&paths);
-        assert!(youtube_startup_pending(&paths) && startup_checks_pending(&paths));
-        assert!(!youtube_startup_pending(&other));
+        assert_eq!((held(&paths), startup_checks_pending(&paths), tool_check_pending(&paths)), ([true, false, true], true, true));
+        assert_eq!(held(&other), [false; 3]);
         let verification = HelperVerification::begin(&paths);
         drop(verification);
-        assert!(!youtube_startup_pending(&paths) && startup_checks_pending(&paths));
+        assert_eq!((held(&paths), startup_checks_pending(&paths)), ([true, false, true], true), "YouTube waits for the yt-dlp check too");
         // A panicking update check ends it too.
         let update_paths = paths.clone();
         let _ = std::thread::spawn(move || {
             let _check = ToolUpdateCheck::begin(&update_paths);
             panic!("update check failed");
         }).join();
-        assert!(!startup_checks_pending(&paths));
+        assert_eq!((held(&paths), startup_checks_pending(&paths)), ([false; 3], false));
+        // The other way round.
+        expect_startup_checks(&paths);
+        drop(ToolUpdateCheck::begin(&paths));
+        assert_eq!((held(&paths), startup_checks_pending(&paths)), ([true, false, false], true), "and for the helper verification");
+        drop(HelperVerification::begin(&paths));
+        assert_eq!(held(&paths), [false; 3]);
     }
 }

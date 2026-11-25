@@ -181,6 +181,9 @@ RETURN {
 
 /// Only a refresh with a worker ticket of its attempt will ever run; `waits` marks one that waits
 /// for its stopped, paused or deleted subscription.
+const SKIPPED_ADDRESS: &str = "The saved address of this subscription cannot be checked. Edit the subscription.";
+const SKIPPED_FOLDER: &str = "The saved output folder of this subscription cannot be used. Edit the subscription.";
+
 const SCHEDULE_PENDING: &str = r#"
 SELECT params_json, type::record('trial_worker_ticket', vv_id).dispatch_queue = 'subscription_held' AS waits
     FROM job WITH INDEX idx_vv_provider_refresh_pending
@@ -578,17 +581,24 @@ impl SurrealTrial {
             for source in page {
                 if !scheduled_source_due(source, now, force) { continue; }
                 if source["vv_id"].as_str().is_none() { continue; }
-                let Some(raw) = source["source_url"].as_str() else { continue; };
+                let Some(raw) = source["source_url"].as_str() else {
+                    self.state_skipped_source(provider.table(), source, now, SKIPPED_ADDRESS)?;
+                    continue;
+                };
                 let url = if provider == Provider::Youtube {
                     crate::subscriptions::copied_youtube_refresh_url(raw)
                 } else {
                     provider.subscription_url(raw).ok()
                 };
-                let Some(url) = url else { continue; };
+                let Some(url) = url else {
+                    self.state_skipped_source(provider.table(), source, now, SKIPPED_ADDRESS)?;
+                    continue;
+                };
                 let destination = if provider == Provider::Youtube {
                     match self.scheduled_youtube_destination(paths, source) {
                         Ok(destination) => destination,
                         Err(_) => {
+                            self.state_skipped_source(provider.table(), source, now, SKIPPED_FOLDER)?;
                             rejected += 1;
                             continue;
                         }
@@ -622,6 +632,22 @@ impl SurrealTrial {
             eprintln!("Skipped {rejected} YouTube subscriptions with invalid saved output settings");
         }
         Ok(ids)
+    }
+
+    /// A source whose saved settings keep it from being checked says so, and is looked at again;
+    /// an edit of the subscription is seen at that look.
+    fn state_skipped_source(&self, table: &str, source: &Value, now: i64, reason: &str) -> Result<(), String> {
+        let Some(id) = source["vv_id"].as_str() else { return Ok(()) };
+        let kind = crate::provider_retry_rules::RetryKind::Local;
+        let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+        self.query(
+            "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+             UPDATE type::record($table, $key) SET attention_reason = $reason, retry_kind = $kind,
+                last_failure_class = 'subscription_settings', consecutive_failures = math::max([consecutive_failures ?? 0, 1]),
+                next_allowed_refresh_at_ms = $next WHERE vv_id != NONE RETURN NONE;",
+            json!({"table":table,"bound":bound,"uuid":uuid,"reason":reason,"kind":kind.name(),
+                "next":now.saturating_add(kind.refresh_wait_ms(1))}),
+        ).map(|_| ())
     }
 
     fn scheduled_youtube_destination(&self, paths: &AppPaths, source: &Value) -> Result<Option<String>, String> {

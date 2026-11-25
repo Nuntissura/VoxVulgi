@@ -234,11 +234,17 @@ impl SurrealTrial {
             return Err("This subscription is stopped. Restart it before checking it.".into());
         }
         if !image_source_allowed(origin, &source.source_url) {
-            if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }
+            if admission == ImageRefreshAdmission::Scheduled {
+                self.state_skipped_image_source(subscription_id, now, "The saved address of this source cannot be checked. Edit the source.")?;
+                return Ok(Vec::new());
+            }
             return Err("Image subscription source is outside the authorized request scope".into());
         }
         if !saved_destinations && source.output_dir_override.as_deref().is_some_and(|path| !path.trim().is_empty()) {
-            if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }
+            if admission == ImageRefreshAdmission::Scheduled {
+                self.state_skipped_image_source(subscription_id, now, "The saved output folder of this source cannot be used here. Edit the source.")?;
+                return Ok(Vec::new());
+            }
             return Err("Image subscription uses a saved destination outside the copied profile".into());
         }
         if matches!(source.last_job_status.as_deref(), Some("queued" | "running")) {
@@ -271,6 +277,18 @@ impl SurrealTrial {
             "source_url":format!("~{}",source.source_url), "expected_last_job_id":source.last_job_id,
         }))?;
         self.read_image_refresh_job(&id, subscription_id)
+    }
+
+    fn state_skipped_image_source(&self, id: &str, now: i64, reason: &str) -> std::result::Result<(), String> {
+        let kind = crate::provider_retry_rules::RetryKind::Local;
+        let (bound, uuid) = crate::surreal_desktop_jobs::exact_id_binding(id);
+        self.query(
+            "LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
+             UPDATE type::record('image_subscription', $key) SET attention_reason = $reason, retry_kind = $kind,
+                last_failure_class = 'subscription_settings', consecutive_failures = math::max([consecutive_failures ?? 0, 1]),
+                next_allowed_refresh_at_ms = $next WHERE vv_id != NONE RETURN NONE;",
+            json!({"bound":bound,"uuid":uuid,"reason":reason,"kind":kind.name(),"next":now.saturating_add(kind.refresh_wait_ms(1))}),
+        ).map(|_| ())
     }
 
     fn read_image_refresh_job(&self, id: &str, subscription_id: &str) -> std::result::Result<Vec<crate::jobs::JobRow>, String> {

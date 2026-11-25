@@ -18,6 +18,7 @@ mod queue;
 #[path = "surreal_desktop_queue_admission.rs"]
 mod queue_admission;
 pub(crate) use queue_admission::migrated_youtube_refusal;
+pub(crate) use queue::NEEDS_YOUTUBE_SIGN_IN;
 pub(crate) use queue_admission::CopiedRecurring;
 #[path = "surreal_desktop_job_runtime.rs"]
 mod runtime;

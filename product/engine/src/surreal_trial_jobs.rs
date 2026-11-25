@@ -75,7 +75,9 @@ FOR $change IN $reopens {
         } ELSE {
             LET $tickets = UPDATE $ticket SET attempt_no=$change.patch.attempt_no,
                 -- A job that waited for its subscription returns to its own queue.
-                dispatch_queue = IF dispatch_queue = 'subscription_held' { held_dispatch_queue ?? 'standard' } ELSE { dispatch_queue },
+                dispatch_queue = IF ($change.ticket_rebind ?? NULL) != NULL { 'copied_recurring' }
+                    ELSE IF dispatch_queue = 'subscription_held' { held_dispatch_queue ?? 'standard' } ELSE { dispatch_queue },
+                copied_recurring = IF ($change.ticket_rebind ?? NULL) != NULL { $change.ticket_rebind } ELSE { copied_recurring },
                 copied_destination_sha256 = IF ($change.ticket_destination ?? NULL) != NULL {
                     $change.ticket_destination
                 } ELSE IF $change.patch.params_json = $change.expected_params {
@@ -678,6 +680,10 @@ pub(crate) struct DesktopRetry<'a> {
     pub(crate) automatic: Option<i64>,
     /// The track a migrated download runs on in this build, when its ticket is created.
     pub(crate) track: Option<&'a str>,
+    /// The recurring projection of an existing ticket whose check or sign-in copy is gone.
+    pub(crate) ticket_rebind: Option<Value>,
+    /// The operator allowed the media again: its ended job is reopened, also one that succeeded.
+    pub(crate) allowed_again: bool,
 }
 
 impl WorkerAdmission<'_> {
@@ -1233,7 +1239,10 @@ impl SurrealTrial {
         if matches!(string_field(job, "status"), Some("queued" | "running")) {
             return Ok(inspected);
         }
-        if !matches!(string_field(job, "status"), Some("failed" | "canceled")) {
+        let allowed_again = desktop.as_ref().is_some_and(|desktop| desktop.allowed_again);
+        if !matches!(string_field(job, "status"), Some("failed" | "canceled"))
+            && !(allowed_again && string_field(job, "status") == Some("succeeded"))
+        {
             return Err("Trial retry requires a failed or canceled download".into());
         }
         let params =
@@ -1244,6 +1253,7 @@ impl SurrealTrial {
         let (ticket_destination, ticket_recurring) = desktop.as_ref().map_or((None, None), |desktop| {
             (desktop.ticket_destination.clone(), desktop.ticket_recurring.clone())
         });
+        let ticket_rebind = desktop.as_ref().and_then(|desktop| desktop.ticket_rebind.clone());
         let updated = desktop
             .and_then(|desktop| desktop.updated_params)
             .unwrap_or(params);
@@ -1251,6 +1261,7 @@ impl SurrealTrial {
         patch["worker_retry"] = json!(true);
         patch["enroll_worker"] = json!(native_enrollment);
         patch["requires_worker_ticket"] = json!(requires_worker_ticket);
+        patch["ticket_rebind"] = json!(ticket_rebind);
         if native_enrollment {
             patch["ticket_destination"] = json!(ticket_destination);
             patch["ticket_recurring"] = json!(ticket_recurring);

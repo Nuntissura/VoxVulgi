@@ -51,7 +51,8 @@ export function jobWaitText(job: WaitingJob, now = Date.now()): string | null {
   if (job.status !== "failed") return null;
   const next = job.auto_retry_not_before_ms;
   if (next) {
-    return next > now ? `Next automatic try: ${new Date(next).toLocaleString()}.` : "The next automatic try is due.";
+    const needs = job.wait_reason === "sign_in_needed" ? "Needs a YouTube sign-in: connect YouTube in Options. " : "";
+    return needs + (next > now ? `Next automatic try: ${new Date(next).toLocaleString()}.` : "The next automatic try is due.");
   }
   const ended = job.auto_retry_class?.startsWith("ended:") ? job.auto_retry_class.slice("ended:".length) : null;
   if (!ended) return null;

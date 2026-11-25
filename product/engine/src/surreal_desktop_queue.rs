@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::jobs::{
-    authorize_desktop_download_retry, remove_job_cookie_secret, surreal_installed_profile,
+    authorize_desktop_download_retry, remove_job_cookie_secret, surreal_installed_profile, surreal_youtube_saved_auth,
+    SurrealYoutubeJobCookies,
     youtube_selected_auth_fingerprint, JobQueueControlState, JobRow, SelectedDownloadStartReceipt,
 };
 use crate::paths::AppPaths;
@@ -16,8 +17,12 @@ use crate::surreal_desktop_restore_retry::RestoreState;
 use crate::surreal_trial_jobs::DesktopRetry;
 use crate::{surreal_trial::SurrealTrial, youtube_protection};
 
-use super::queue_admission::{installed_retry_ticket, legacy_youtube_source};
+use super::queue_admission::{installed_retry_ticket, legacy_youtube_source, CopiedRecurring};
 use super::{decode_job, exact_id_binding, now_ms};
+
+/// A subscription download that needs a sign-in which is not saved now.
+pub(crate) const NEEDS_YOUTUBE_SIGN_IN: &str =
+    "This download needs a YouTube sign-in. Connect YouTube in Options; then it is tried again.";
 
 const SELECTED_DOWNLOADS: &str = r#"
 BEGIN TRANSACTION;
@@ -301,7 +306,7 @@ impl SurrealTrial {
 
     /// A download that can never be reopened as it is stored says why: in the answer, and on the job.
     pub fn desktop_retry_job(&self, paths: &AppPaths, id: &str) -> Result<JobRow, String> {
-        self.retry_job(paths, id, None).inspect_err(|_| {
+        self.retry_job(paths, id, None, false).inspect_err(|_| {
             let stored = self.inspect_job(id.trim()).and_then(|inspected| self.migrated_refusal(paths, &inspected["job"]));
             if let Ok(Some(code)) = stored {
                 if let Err(error) = self.end_auto_retry(id.trim(), code) {
@@ -314,19 +319,26 @@ impl SurrealTrial {
     /// The same reopen without the operator: never a missing-file repair, and behind the videos
     /// that are already queued. Only a job that still failed is reopened.
     pub(crate) fn desktop_auto_retry_job(&self, paths: &AppPaths, id: &str, retries: i64) -> Result<(), String> {
-        let job = self.retry_job(paths, id, Some(retries))?;
+        let job = self.retry_job(paths, id, Some(retries), false)?;
         if job.status != crate::jobs::JobStatus::Queued {
             return Err("The job was not queued by the automatic retry".into());
         }
         Ok(())
     }
 
-    fn retry_job(&self, paths: &AppPaths, id: &str, automatic: Option<i64>) -> Result<JobRow, String> {
+    /// The ended job of media the operator allowed again: reopened like a retry, also one that
+    /// succeeded before its record was removed.
+    pub(crate) fn desktop_reopen_allowed_again(&self, paths: &AppPaths, id: &str) -> Result<JobRow, String> {
+        self.retry_job(paths, id, None, true)
+    }
+
+    fn retry_job(&self, paths: &AppPaths, id: &str, automatic: Option<i64>, allowed_again: bool) -> Result<JobRow, String> {
         let id = id.trim();
         let inspected = self.inspect_job(id)?;
         let expected = &inspected["job"];
         let terminal_download = expected["type"] == "download_direct_url"
-            && matches!(expected["status"].as_str(), Some("failed" | "canceled"));
+            && (matches!(expected["status"].as_str(), Some("failed" | "canceled"))
+                || allowed_again && expected["status"] == "succeeded");
         if automatic.is_some() && expected["status"] != "failed" {
             return Err("Only a failed download is tried again automatically".into());
         }
@@ -363,6 +375,7 @@ impl SurrealTrial {
         // Installed profiles only: the retried parameters and the ticket that binds them.
         let mut installed_retry: Option<(String, Option<String>, Option<Value>)> = None;
         let mut migrated_track = None;
+        let ticket_rebind = if terminal_download { self.recurring_rebind(paths, expected)? } else { None };
         let enroll_worker = if terminal_download || migrated_images {
             match self.desktop_worker_ticket(id)? {
                 Some((attempt, digest)) if expected["attempt_no"] == attempt => {
@@ -450,6 +463,8 @@ impl SurrealTrial {
             ticket_recurring,
             automatic,
             track: migrated_track.as_deref(),
+            ticket_rebind,
+            allowed_again,
         };
         let mut updated = match &repair {
             Some((item_id, media_path)) => self.desktop_retry_missing_file_repair(id, retry, item_id, media_path)?,
@@ -458,6 +473,47 @@ impl SurrealTrial {
         let mut job = decode_job(updated["job"].take())?;
         self.desktop_hydrate_job_titles(std::slice::from_mut(&mut job))?;
         Ok(job)
+    }
+
+    /// Installed profiles: what a reopened subscription download of this build runs on when the
+    /// check that queued it, or the sign-in copy it took from it, is gone: its own session needs.
+    /// `None` when its ticket can stay as it is.
+    fn recurring_rebind(&self, paths: &AppPaths, job: &Value) -> Result<Option<Value>, String> {
+        if !surreal_installed_profile(paths) { return Ok(None); }
+        let id = job["vv_id"].as_str().ok_or("Download has no stable job ID")?;
+        let (bound, uuid_reference) = exact_id_binding(id);
+        let rows = self.query(
+            "LET $key = IF $uuid_reference { $bound } ELSE { string::slice($bound, 1) };
+             LET $recurring = type::record('trial_worker_ticket', $key).copied_recurring ?? NULL;
+             LET $parent = IF $recurring = NULL { NONE } ELSE { type::record('job', $recurring.parent_id) };
+             RETURN { recurring: $recurring, parent_status: $parent.status ?? NULL, parent_attempt: $parent.attempt_no ?? NULL };",
+            json!({"bound":bound,"uuid_reference":uuid_reference}),
+        )?;
+        let ticket = rows.last().ok_or("Missing recurring download ticket")?;
+        if !ticket["recurring"].is_object() { return Ok(None); }
+        let mut recurring: CopiedRecurring = serde_json::from_value(ticket["recurring"].clone())
+            .map_err(|_| "Invalid copied recurring download ticket")?;
+        let auth = surreal_youtube_saved_auth(paths).map_err(|error| crate::jobs::redact_auth_credential_locators(&error.to_string()))?;
+        let params: Value = job["params_json"].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+        let mut rebound = false;
+        if let Some(credential) = &recurring.inherited_refresh_credential {
+            let copy = SurrealYoutubeJobCookies::open(paths).ok().flatten()
+                .and_then(|copies| copies.read_refresh(&recurring.parent_id, credential).ok().flatten());
+            if ticket["parent_status"] == "succeeded" && ticket["parent_attempt"].as_i64() == Some(credential.parent_attempt)
+                && (copy.is_some() || auth.cookie.is_some())
+            {
+                return Ok(None);
+            }
+            recurring.inherited_refresh_credential = None;
+            rebound = true;
+        }
+        if recurring.requires_session {
+            let session = auth.cookie.is_some() && !auth.browser_required
+                || auth.browser_for(params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str()).is_ok_and(|browser| browser.is_some())
+                || crate::surreal_parity_runtime_settings::installed_job_sign_in(paths, id, &params).is_some();
+            if !session { return Err(NEEDS_YOUTUBE_SIGN_IN.into()); }
+        }
+        Ok(rebound.then(|| json!(recurring)))
     }
 
     pub(crate) fn desktop_jobs_by_exact_ids<'a>(
