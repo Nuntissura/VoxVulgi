@@ -192,7 +192,15 @@ test("stale fast-release entrypoint stays deleted and the guide names only the p
   assert.equal(existsSync(stalePath), false);
   assert.match(guide, /invalid, unwanted stale artifact/i);
   assert.match(guide, /scripts\/package_offline_release\.ps1/i);
-  assert.match(guide, /only authorized qualification and packaging commands are the two explicit entrypoints/i);
+  // GUIDE.md (commit 80d4ad4) names the two entrypoints and one scoped continuation exception,
+  // [VV-OFFLINE-RESUME-001–007]; nothing else is an authorized qualification or packaging command.
+  assert.match(
+    guide,
+    /The authorized qualification and packaging commands are the two explicit entrypoints below, with only the scoped continuation exception \[VV-OFFLINE-RESUME-001–007\]/,
+  );
+  assert.match(guide, /\[VV-OFFLINE-RESUME-001\] For WP-0338 release `0\.1\.206` only/);
+  assert.match(guide, /pwsh -NoProfile -File offline-installer-runtime\/scripts\/qualify_offline_runtime\.ps1/);
+  assert.match(guide, /pwsh -NoProfile -File offline-installer-runtime\/scripts\/package_offline_release\.ps1/);
   assert.match(cleanupSource, /Get-BoundDirectoryIdentities/);
   assert.match(cleanupSource, /Current ownership marker SHA-256 mismatch/);
 });

@@ -80,6 +80,16 @@ test("package entrypoint consumes qualified bytes and cannot build or repair pro
   assert.match(source, /Assert-DisjointPaths \$output \$qualified/);
   assert.match(source, /Refusing to clean a replaced\/reparse package stage/);
   assert.match(source, /\$sevenZip l -slt/);
+  // WP-0354: the SurrealDB app starts its own bundled database server; a core setup without it is
+  // refused by a read-only listing before any packaging state is written.
+  const serverGate = source.indexOf("$setupListing = (& $sevenZip l -slt -- $setup 2>&1)");
+  assert.ok(serverGate >= 0 && serverGate < source.indexOf("state='PACKAGING'"));
+  assert.match(source, /\^Path = runtime\[\\\\\/\]surrealdb\[\\\\\/\]surreal\\\.exe\$/);
+  assert.match(source, /SetupExe does not carry the app database server runtime\\surrealdb\\surreal\.exe/);
+  assert.match(
+    read("product", "desktop", "src-tauri", "tauri.conf.json"),
+    /"runtime\/surrealdb\/surreal\.exe"/,
+  );
   assert.doesNotMatch(
     source,
     /(?:^|[;&|]\s*)(?:cargo|npm|npx|pnpm|yarn|pip|python|python3|git|hf|huggingface-cli|tauri)\b/im,

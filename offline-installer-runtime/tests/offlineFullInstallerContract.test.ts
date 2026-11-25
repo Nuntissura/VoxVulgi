@@ -327,7 +327,7 @@ test("publication requires exact hash-bound clean, offline, update, preservation
   assert.match(source, /Assert-CanonicalFirewallProof/);
   assert.match(source, /Assert-PayloadValidationReceipt/);
   assert.match(source, /Assert-IsoContents/);
-  assert.match(source, /protected file\/SQLite logical snapshots differ across update/);
+  assert.match(source, /protected file\/logical snapshots differ across update/);
   assert.match(source, /Get-SourceAudit[\s\S]*frozen payload source changed/i);
   assert.match(source, /Get-PublishPairDescriptor \$canonical 'published'/);
   assert.match(source, /Directory\]::Move\(\$publishStage,\s*\$canonical\)/);
@@ -496,32 +496,53 @@ test("fresh harness runs production ISS transaction recovery and real mutex reje
   assert.match(source, /latest_active=false latest_healthy=false final_healthy=true/);
 });
 
-test("runtime proof uses loopback-free installed one-shots and canonical firewall attestation", () => {
+// WP-0354: the SQLite app's bridge-free one-shot modes (--offline-localization-proof and
+// --offline-update-preservation-seed) were removed with the SQLite desktop (operator decision of
+// 2026-11-24: the app is SurrealDB-only). The SurrealDB app reaches its own database server over
+// loopback TCP, so a loopback-free proof flight no longer exists; the acceptance script now drives
+// the installed app's hidden installed-profile proof launch through its agent bridge.
+test("runtime proof drives the hidden installed-profile launch through the bridge under the canonical firewall attestation", () => {
   const source = runtime();
 
-  assert.match(source, /--agent-headless', '--offline-localization-proof'/);
-  assert.match(source, /--proof-media/);
-  assert.match(source, /--proof-root/);
-  assert.match(source, /--proof-asr-lang/);
+  assert.match(source, /ArgumentList\.Add\('--surreal-installed-profile-proof'\)/);
+  assert.match(source, /Environment\['VOXVULGI_AGENT_HEADLESS_BASE_DIR'\] = \$ProofRoot/);
+  assert.doesNotMatch(source, /--offline-localization-proof|--offline-update-preservation-seed|--agent-headless/);
+  // A hidden launch refuses the standard app-data folder: the proof profile must lie beside it.
+  assert.match(source, /function New-ProofProfile/);
+  assert.match(source, /Proof profile parent overlaps a standard VoxVulgi data folder/);
+  // The installed-profile proof accepts a managed runtime only inside its profile.
+  assert.match(source, /function Copy-InstalledRuntimeIntoProofProfile/);
+  assert.match(source, /Proof-profile runtime copy differs from the installed \$name tree at \$field/);
+  // The bridge is found only through the sidecar the owned process wrote, bound to its PID.
+  assert.match(source, /\[int\]\$sidecar\.pid -eq \$process\.Id/);
+  assert.match(source, /'\/agent\/health' \$null 3\b/);
+  assert.match(source, /Bridge reply to \$Path contains the bridge token/);
+  assert.match(source, /\[string\]\$capabilities\.profile -cne 'surrealdb_installed_profile_proof'/);
+  assert.match(source, /'POST' '\/agent\/localization_offline_proof'/);
+  assert.match(source, /'GET' '\/agent\/localization_offline_proof'/);
+  assert.match(source, /proof_run_id = \$proofRunId; proof_started_at_ms = \$proofStartedAtMs/);
+  assert.match(source, /Offline localization proof output must be absent or empty before the flight/);
   assert.match(source, /proof_summary\.json/);
-  assert.match(source, /terminal_status\.json/);
-  assert.match(source, /voxvulgi_offline_localization_proof_terminal/);
   assert.match(source, /schema_version\s*-ne\s*2/);
   assert.match(source, /Get-ProofDirectoryIdentity/);
   assert.match(source, /FILE_ID_INFO/);
-  assert.match(source, /One-shot proof output membership is not the exact canonical six files/);
+  assert.match(source, /Offline proof output membership is not the exact canonical five files/);
   assert.match(source, /producer_job_id/);
-  assert.match(source, /Independently ffprobe one-shot MKV/);
-  assert.match(source, /Integrity-test one-shot export ZIP/);
+  assert.match(source, /Independently ffprobe offline proof MKV/);
+  assert.match(source, /Integrity-test offline proof export ZIP/);
   assert.match(source, /observed_executables/);
   assert.match(source, /terminal_descendants/);
-  assert.doesNotMatch(source, /Invoke-RestMethod|Start-InstalledHeadless|Invoke-InstalledWorkflow|127\.0\.0\.1/);
+  assert.match(source, /Offline workflow spawned an executable outside the installed binary, the proof profile and the Windows console\/WebView2 hosts/);
+  // The normal close, not a kill: the app stops its workers and then its database server.
+  assert.match(source, /PostMessageW\(\$windows\[0\], 0x0010/);
+  assert.match(source, /left its bridge sidecar after a normal close/);
   assert.match(source, /codex_sandbox_offline_block_outbound/);
   assert.match(source, /codex_sandbox_offline_block_loopback_tcp/);
   assert.match(source, /codex_sandbox_offline_block_loopback_udp/);
   assert.match(source, /S-1-5-21-2370410842-3027139146-3066324494-1005/);
+  assert.match(source, /loopback_tcp_used_by_app_database_and_bridge = \$true/);
   assert.match(source, /function Get-OfflineWorkflowCanonicalState/);
-  assert.match(source, /independent_canonical_offline_workflow_v1/);
+  assert.match(source, /independent_canonical_offline_workflow_v2/);
   for (const jobType of [
     "import_local",
     "asr_local",
@@ -535,57 +556,92 @@ test("runtime proof uses loopback-free installed one-shots and canonical firewal
   ]) {
     assert.match(source, new RegExp(jobType));
   }
-  assert.match(source, /SELECT id,item_id,batch_id,type,status,created_at_ms,started_at_ms,finished_at_ms FROM job/);
-  assert.match(source, /SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track/);
-  assert.match(source, /Canonical translated subtitle document does not contain the summary speaker keys/);
+  // The canonical records are re-read through the running app; the script never opens the store.
+  assert.match(source, /Invoke-BridgeCommand \$Bridge 'library_get_many'/);
+  assert.match(source, /Get-BridgeRows \$Bridge 'jobs_list'/);
+  assert.doesNotMatch(source, /sqlite|app\.sqlite|surreal(\.exe)? (sql|export|import)\b/i);
   assert.match(source, /summary job rows do not contain the exact required job-type set/);
-  assert.match(source, /Canonical required job is not a current-flight durably succeeded row/);
+  assert.match(source, /Canonical required job is not a current-flight durably succeeded record/);
+  assert.match(source, /Summary\/canonical job mismatch for \$id at \$field/);
   assert.match(source, /if \(-not \$script:ProofPassed[\s\S]*Delete\(\$script:EvidenceRoot, \$true\)/);
 });
 
-test("publisher independently re-reads exact workflow jobs, tracks, and speakers", () => {
+// WP-0354: the legacy publisher re-read jobs, subtitle tracks and representative rows from
+// app.sqlite. That file no longer exists (operator decision of 2026-11-24), and GUIDE.md names this
+// driver a legacy nonconforming history artifact, so it now refuses instead of reading a database.
+test("legacy publisher refuses to re-read a database the SurrealDB app does not have", () => {
   const source = driver();
 
   assert.match(source, /function Assert-OfflineWorkflowCanonicalState/);
+  assert.match(source, /function Assert-UpdatePreservationProof/);
   assert.match(source, /Assert-ProofDirectoryIdentity/);
   assert.match(source, /Assert-ExactProofOutputAtPublish/);
   assert.match(source, /Assert-ProofArtifactSemanticsAtPublish/);
-  assert.match(source, /one-shot voice report run\/outcome\/producer contract changed/);
-  assert.match(source, /canonical SQLite lacks succeeded required job/);
-  assert.match(source, /summary\/canonical job mismatch/);
-  assert.match(source, /canonical translated subtitle document speaker mismatch/);
-  assert.match(source, /canonical offline-workflow state changed between runtime proof and publication/);
-  assert.match(source, /canonical SQLite rows do not contain the exact required job-type set/);
-  assert.match(source, /canonical required job is not a current-flight durably succeeded row/);
-  assert.match(source, /\$proof\.offline_workflow\.canonical_state/);
-  assert.match(source, /SELECT id,item_id,batch_id,type,status,created_at_ms,started_at_ms,finished_at_ms FROM job/);
-  assert.match(source, /SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track/);
+  assert.match(source, /legacy publication cannot re-read the offline workflow: the app database is SurrealDB, not app\.sqlite/);
+  assert.match(source, /legacy publication cannot re-read representative update rows: the app database is SurrealDB, not app\.sqlite/);
+  assert.doesNotMatch(source, /import json,sqlite3|sqlite3\.connect|db\\app\.sqlite/);
+  // It accepts only the SQLite-era proof schema, which the acceptance script no longer writes.
+  assert.match(source, /\$proof\.schema -ceq 'voxvulgi\.offline_full_runtime_proof\.v2'/);
+  assert.match(runtime(), /schema = 'voxvulgi\.offline_full_runtime_proof\.v3'/);
 });
 
-test("runtime proof seeds and independently snapshots every irreplaceable update class", () => {
+test("runtime proof seeds every irreplaceable class through the product and proves it retained across update", () => {
   const source = runtime();
 
-  assert.match(source, /--offline-update-preservation-seed/);
-  assert.match(source, /--seed-root/);
-  assert.match(source, /--seed-media/);
-  assert.match(source, /offline_update_preservation_seed\\seed_receipt\.json/);
-  assert.match(source, /Get-SeedSqliteSnapshot/);
-  assert.match(source, /Get-RepresentativeUpdateState/);
+  // Seeded only through the installed product's own bridge commands.
+  assert.match(source, /function Invoke-RetainedDataSeed/);
+  for (const command of [
+    "downloads.pacing",
+    "youtube_subscription_groups_upsert",
+    "youtube_subscriptions_upsert",
+    "jobs_enqueue_import_local",
+  ]) {
+    assert.match(source, new RegExp(`Invoke-BridgeCommand \\$Bridge '${command.replace(".", "\\.")}'`));
+  }
+  assert.match(source, /active = \$false; preset_id = \$defaultPresetId; group_ids = @\(\[string\]\$group\.id\); refresh_interval_minutes = 733/);
+  // Logical records, read back through the running app before and after Update.
+  assert.match(source, /function Get-RetainedDataSnapshot/);
+  for (const command of [
+    "downloads.presets",
+    "youtube_subscription_groups_list",
+    "youtube_subscriptions_list",
+  ]) {
+    assert.match(source, new RegExp(`Invoke-BridgeCommand \\$Bridge '${command.replace(".", "\\.")}'`));
+  }
+  assert.match(source, /Get-BridgeRows \$Bridge 'library_list' @\{ file_status = 'all' \}/);
   for (const value of [
     "preferences",
     "subscription_lists",
     "playlists",
-    "video_libraries",
+    "playlist_memberships",
     "library_items",
-    "offline-update-proof-subscription-list",
-    "offline-update-proof-playlist",
-    "offline-update-proof-library",
+    "Representative preference is absent or altered",
+    "Representative subscription list is absent or altered",
+    "Representative playlist is absent or altered",
+    "Representative playlist/subscription-list membership is absent or altered",
+    "Representative library metadata record is absent or altered",
   ]) {
     assert.match(source, new RegExp(value));
   }
-  assert.match(source, /Get-ProtectedSnapshot/);
-  assert.match(source, /Stable SQLite logical snapshot failed/);
-  assert.match(source, /Protected file hashes and\/or stable SQLite logical snapshot changed across update/);
+  // The SurrealDB store is a folder of files: hashed and copied only while no app owns it.
+  assert.match(source, /function Get-RetainedTreeIdentity/);
+  assert.match(source, /function Copy-RetainedTreeIntoStandardProfile/);
+  assert.match(source, /The retained-data tree may only be copied while no owned VoxVulgi process runs/);
+  const closeIndex = source.lastIndexOf("$firstClose = Stop-InstalledHiddenApp");
+  const twinIndex = source.lastIndexOf("$twinBefore = Get-RetainedTreeIdentity $proofRoot $retainedExclusions");
+  const copyIndex = source.lastIndexOf("Copy-RetainedTreeIntoStandardProfile $proofRoot $retainedExclusions");
+  const updateIndex = source.lastIndexOf("$update = Invoke-BoundedProcess $installer");
+  const afterIndex = source.lastIndexOf("$standardAfter = Get-RetainedTreeIdentity $script:UserDataRoot @('diagnostics/installer')");
+  const relaunchIndex = source.lastIndexOf("$secondLaunch = Start-InstalledHiddenApp $updatePost.binary_path $proofRoot $version");
+  assert.ok(closeIndex >= 0 && twinIndex > closeIndex && copyIndex > twinIndex, "the store is hashed and copied only after the normal close");
+  assert.ok(updateIndex > copyIndex && afterIndex > updateIndex && relaunchIndex > afterIndex, "retained files are re-hashed after Update and before the updated app runs");
+  for (const entry of ["surrealkv", "surreal_credentials.json", "surreal_activation.json", "config"]) {
+    assert.match(source, new RegExp(`'${entry.replace(".", "\\.")}'`));
+  }
+  assert.match(source, /Retained app data in the standard app-data folder changed across update at \$field/);
+  assert.match(source, /The stopped proof profile is no longer byte-identical to the retained app data at \$field/);
+  assert.match(source, /Protected file hashes and\/or SurrealDB logical records changed across update/);
+  assert.match(source, /voxvulgi\.surrealdb_retained_data_proof\.v1/);
 });
 
 test("update proof replaces all four managed payload roots and closes exact managed runtimes", () => {
@@ -606,6 +662,13 @@ test("update proof replaces all four managed payload roots and closes exact mana
   assert.match(runtimeSource, /Updated \$name tree versus exact clean candidate install/);
   assert.match(runtimeSource, /portable_python_helper/);
   assert.match(runtimeSource, /yt_dlp_downloader/);
+  // WP-0354: the app's own database server is a core-setup resource beside the main binary; the
+  // wrapper must close it at that exact path, and the update proof holds one open to show it.
+  assert.match(runtimeSource, /installed_surreal_server/);
+  assert.match(runtimeSource, /'runtime\\surrealdb\\surreal\.exe'/);
+  assert.match(runtimeSource, /'start', 'memory', '--bind=127\.0\.0\.1:0'/);
+  assert.match(iss(), /OwnedRuntimeCount = 16;/);
+  assert.match(iss(), /ExtractFileDir\(InstalledMainPath\)\) \+ 'runtime\\surrealdb\\surreal\.exe'/);
   assert.match(runtimeSource, /--batch-file', '-'/);
   assert.match(runtimeSource, /Installer did not close the managed update process/);
   assert.match(runtimeSource, /voxvulgi\.managed_runtime_update_shutdown\.v1/);
