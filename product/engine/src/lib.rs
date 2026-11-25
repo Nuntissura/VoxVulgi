@@ -68,6 +68,7 @@ pub mod surreal_desktop_legacy_queue;
 pub mod surreal_desktop_legacy_refresh;
 mod surreal_desktop_library;
 mod surreal_desktop_downloads;
+mod surreal_media_observation;
 pub mod surreal_desktop_localization;
 mod surreal_desktop_localization_run;
 mod surreal_desktop_voice_presets;

@@ -967,9 +967,7 @@ impl SurrealTrial {
         )?;
         let linked = state.first().and_then(Value::as_str);
         let item = state.get(1).cloned().unwrap_or(Value::Null);
-        let gate = repair_gate(item_id, linked, &item, |path| {
-            crate::surreal_trial_jobs::fresh_media_observation(paths, path)
-        });
+        let gate = repair_gate(item_id, linked, &item, |path| self.observe_media_path_fresh(paths, path));
         if matches!(gate, RepairGate::Deferred) {
             let _guard = self.lock_trial_work()?;
             self.query(

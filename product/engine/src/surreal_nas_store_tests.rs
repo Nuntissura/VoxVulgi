@@ -130,7 +130,7 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     ).unwrap();
     invalidate_media_path_observation_memory(observed_path);
     let started = Instant::now();
-    let preflight = store.desktop_download_preflight(&[youtube_url.to_owned()]).unwrap();
+    let preflight = store.desktop_download_preflight(paths, &[youtube_url.to_owned()]).unwrap();
     assert_eq!(preflight[0].library_item_id.as_deref(), Some("item-o"));
     assert_eq!(preflight[0].status, "present", "the stored observation must be found, not replaced by a probe");
     assert_eq!(preflight[0].observation_source.as_deref(), Some("fresh_probe"));
@@ -172,6 +172,16 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     assert_eq!((item_b.media_path.as_str(), item_b.container.as_deref(), item_b.file_status.as_str()),
         (stored_b.as_str(), Some("mp4"), "available"), "a historical MP4 stays a valid library item as stored");
 
+    // 5b. Download preflight probes through the active alias: the file exists only under the
+    //     current root, and the result is stored under the row's stored path.
+    fs::remove_file(old_root.join("Channel").join("b.mp4")).unwrap();
+    invalidate_media_path_observation_memory(&stored_b);
+    let preflight = store.desktop_download_preflight(paths, &["https://example.test/b".to_owned()]).unwrap();
+    assert_eq!(preflight[0].library_item_id.as_deref(), Some("item-b"));
+    assert_eq!(preflight[0].status, "present", "the preflight must probe the alias target, not the stored location");
+    let stored = observation(store, &stored_b);
+    assert_eq!((stored["path"].as_str(), stored["state"].as_str()), (Some(stored_b.as_str()), Some("present")));
+
     // 6. Delete through the alias: the file under the current root goes, the old tree and the
     //    row's stored path and container stay.
     let receipt = store.desktop_delete_library_files(paths, &["item-a".into()], "permanent").unwrap();
@@ -185,6 +195,13 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     // keeps showing the file as present.
     let invalidated = rows(store, "SELECT VALUE path FROM media_availability_observation WHERE invalidated_at_ms != NONE AND invalidated_at_ms != NULL;");
     assert!(invalidated.as_array().unwrap().contains(&json!(stored_a)), "{invalidated}");
+    // The delete stored its own probe result under the hashed key before it removed the file,
+    // and the invalidation marked that same row: one row for the path, keyed, invalidated.
+    let keyed = observation(store, &stored_a);
+    assert_eq!(keyed["path"].as_str(), Some(stored_a.as_str()));
+    assert!(keyed["invalidated_at_ms"].as_i64().is_some(), "{keyed}");
+    let all = rows(store, "SELECT VALUE path FROM media_availability_observation;");
+    assert_eq!(all.as_array().unwrap().iter().filter(|path| **path == json!(stored_a)).count(), 1, "{all}");
 
     // 7. The alias target stops answering: reads fall back to the stored path, a delete is refused.
     let parked = root.join("new_root_offline");
@@ -214,6 +231,125 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     assert_eq!(after_paths.iter().map(|row| row.3.as_str()).collect::<Vec<_>>(),
         ["operator_deleted", "available", "available", "available"]);
     assert_eq!(plain(&resolve_media_path(paths, &stored_b).unwrap()).to_lowercase(), stored_b[4..].to_lowercase());
+}
+
+/// The stored observation of `path`, read by its hashed key.
+fn observation(store: &SurrealTrial, path: &str) -> Value {
+    store.query(
+        "SELECT * FROM ONLY type::record('media_availability_observation', $key);",
+        json!({"key": crate::surreal_media_observation::media_observation_key(path)}),
+    ).unwrap().remove(0)
+}
+
+/// Drops only the 30 s in-process entry, leaving the stored row current.
+fn forget_in_process(path: &str) {
+    crate::library::media_path_observations().lock().unwrap().remove(path);
+}
+
+/// R2: probe results are stored like the SQLite library stored them.
+fn observation_scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
+    use crate::library::MediaPathObservation;
+    use crate::surreal_media_observation::{MediaProbeStart, ObservedMediaPath};
+    let library = root.join("library");
+    let present = plain(&library.join("Channel").join("present.mkv"));
+    let missing = plain(&library.join("Channel").join("missing.mkv"));
+    let unreachable = r"\\vv-unreachable.invalid\share\videos\gone.mkv".to_owned();
+    write(Path::new(&present), b"media");
+    insert_item(store, "item-p", &present, "mkv", "https://example.test/p");
+    insert_item(store, "item-m", &missing, "mkv", "https://example.test/m");
+    assert_eq!(rows(store, "SELECT VALUE path FROM media_availability_observation;"), json!([]));
+
+    // 1. A fresh probe stores what it observed with the SQLite refresh times.
+    assert_eq!(store.observe_media_path_fresh(paths, &present), MediaPathObservation::Present);
+    assert_eq!(store.observe_media_path_fresh(paths, &missing), MediaPathObservation::Missing);
+    let started = Instant::now();
+    let silent = store.observe_media_path_fresh(paths, &unreachable);
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    // A host name that does not resolve answers the existence check at once with "no such file"
+    // on Windows; a host that hangs gives slow, one that refuses gives unreachable.
+    assert_ne!(silent, MediaPathObservation::Present);
+    for (path, state, refresh) in [(&present, "present", 3_600_000), (&missing, "missing", 120_000)] {
+        let row = observation(store, path);
+        assert_eq!((row["path"].as_str(), row["state"].as_str(), row["source"].as_str()),
+            (Some(path.as_str()), Some(state), Some("fresh_probe")), "{row}");
+        assert_eq!(row["next_refresh_at_ms"].as_i64().unwrap() - row["observed_at_ms"].as_i64().unwrap(), refresh);
+        assert!(row["invalidated_at_ms"].is_null() && row["duration_ms"].as_i64().is_some(), "{row}");
+    }
+    let row = observation(store, &unreachable);
+    let (state, refresh) = match silent {
+        MediaPathObservation::Slow => ("slow", 15_000),
+        MediaPathObservation::Unreachable => ("unreachable", 30_000),
+        _ => ("missing", 120_000),
+    };
+    assert_eq!(row["state"].as_str(), Some(state), "{row}");
+    assert_eq!(row["next_refresh_at_ms"].as_i64().unwrap() - row["observed_at_ms"].as_i64().unwrap(), refresh);
+    let count = |store: &SurrealTrial| rows(store, "SELECT VALUE path FROM media_availability_observation;").as_array().unwrap().len();
+    assert_eq!(count(store), 3);
+
+    // 2. The file comes back out of band; the next trigger replaces the row in place.
+    write(Path::new(&missing), b"restored");
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(store.observe_media_path_fresh(paths, &missing), MediaPathObservation::Present);
+    assert_eq!(observation(store, &missing)["state"].as_str(), Some("present"));
+    assert_eq!(count(store), 3);
+
+    // 3. The download preflight stores what it probed and then answers from the stored row:
+    //    the file is removed out of band and the second preflight still reports the stored state.
+    let preflight_file = plain(&library.join("Channel").join("preflight.mkv"));
+    write(Path::new(&preflight_file), b"media");
+    insert_item(store, "item-f", &preflight_file, "mkv", "https://example.test/f");
+    let url = ["https://example.test/f".to_owned()];
+    let first = store.desktop_download_preflight(paths, &url).unwrap();
+    assert_eq!((first[0].library_item_id.as_deref(), first[0].status.as_str()), (Some("item-f"), "present"));
+    assert_eq!(observation(store, &preflight_file)["state"].as_str(), Some("present"));
+    fs::remove_file(&preflight_file).unwrap();
+    forget_in_process(&preflight_file);
+    let second = store.desktop_download_preflight(paths, &url).unwrap();
+    assert_eq!(second[0].status, "present", "a current stored observation is used without a new probe");
+    assert_eq!(second[0].observation_source.as_deref(), Some("fresh_probe"));
+
+    // 4. A probe that an invalidation overtook is not stored: by its generation in this process,
+    //    and by the row's invalidation time in the store.
+    let overtaken = MediaProbeStart::begin(&present);
+    store.query(
+        "UPDATE type::record('media_availability_observation', $key) SET invalidated_at_ms = $now, next_refresh_at_ms = 0 RETURN NONE;",
+        json!({"key": crate::surreal_media_observation::media_observation_key(&present), "now": crate::surreal_trial_work_store::now_ms()}),
+    ).unwrap();
+    invalidate_media_path_observation_memory(&present);
+    assert_eq!(store.commit_media_observations(&[ObservedMediaPath::finish(&present, MediaPathObservation::Present, overtaken)]), 0);
+    let stale_in_store = MediaProbeStart::begin(&present).backdated(60_000);
+    assert_eq!(store.commit_media_observations(&[ObservedMediaPath::finish(&present, MediaPathObservation::Present, stale_in_store)]), 0);
+    assert!(observation(store, &present)["invalidated_at_ms"].as_i64().is_some(), "an overtaken probe must not clear the invalidation");
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(store.observe_media_path_fresh(paths, &present), MediaPathObservation::Present);
+    let row = observation(store, &present);
+    assert!(row["invalidated_at_ms"].is_null() && row["state"] == "present", "{row}");
+
+    // 5. Stored library paths were never rewritten by any of this.
+    assert_eq!(library_paths(store).iter().map(|row| row.1.clone()).collect::<Vec<_>>(),
+        [preflight_file.clone(), missing.clone(), present.clone()]);
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn wp0354_probe_results_are_stored_on_the_surrealdb_store() {
+    let cli = pinned_server();
+    assert!(cli.is_file(), "pinned SurrealDB server missing: {}", cli.display());
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let profile = root.join("profile");
+    fs::create_dir_all(profile.join("config")).unwrap();
+    let paths = AppPaths::installed(profile.clone(), root.join("local").join("runtime"), "0.0.0").unwrap();
+    let mut runtime = DesktopSurrealRuntime::start_installed_with_migration(
+        &profile, &cli,
+        || NativeProfileSeed::for_paths(&paths),
+        |_, _| Err("a new profile must not run the SQLite migration".into()),
+    ).unwrap();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observation_scenario(runtime.store(), &paths, &root)));
+    runtime.shutdown().unwrap();
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[test]

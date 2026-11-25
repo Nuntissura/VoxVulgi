@@ -6,7 +6,6 @@
 //! history, library records and media files are never deleted.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -229,14 +228,6 @@ fn is_playlist_source_url(value: &str) -> bool {
     lower.contains("/playlist") || lower.contains("list=")
 }
 
-/// The SQLite fresh probe of a canonical media path (active drive alias, bounded probe).
-fn observe_fresh(paths: &AppPaths, media_path: &str) -> MediaPathObservation {
-    match crate::root_rebind::resolve_active_alias_path(paths, Path::new(media_path), false) {
-        Ok(candidate) => library::probe_media_path_read_only(candidate),
-        Err(_) => MediaPathObservation::Unreachable,
-    }
-}
-
 fn classify(page: Vec<ScanRow>, scan: &mut Scan) {
     for row in page {
         if row.track.as_deref().map(str::trim).unwrap_or_default().is_empty() {
@@ -370,7 +361,7 @@ impl SurrealTrial {
             let Some(state) = identity_states.get(media_id) else { continue };
             let (Some(item), Some(path)) = (state.library_item_id.as_ref(), state.media_path.as_ref()) else { continue };
             observations.insert(media_id.clone(), Observation {
-                library_item_id: item.clone(), media_path: path.clone(), state: observe_fresh(paths, path),
+                library_item_id: item.clone(), media_path: path.clone(), state: self.observe_media_path_fresh(paths, path),
             });
         }
         let source_url_of = |row: &YoutubeRow| -> String {
@@ -435,7 +426,7 @@ impl SurrealTrial {
             paths, &operation_id, &scan, identity_states.values().cloned().collect(),
         )?);
         for (media_id, expected) in &observations {
-            if observe_fresh(paths, &expected.media_path) != expected.state {
+            if self.observe_media_path_fresh(paths, &expected.media_path) != expected.state {
                 return Err(refused(format!(
                     "canonical media path state changed after backup for YouTube identity {media_id}; rerun the preview"
                 )));
@@ -511,7 +502,7 @@ impl SurrealTrial {
                 summary.claim_mismatches += 1;
             }
             if let Some(path) = state.and_then(|value| value.media_path.as_deref()) {
-                if observe_fresh(paths, path) == MediaPathObservation::Present {
+                if self.observe_media_path_fresh(paths, path) == MediaPathObservation::Present {
                     summary.remaining_present_jobs += rows.len();
                 }
             }

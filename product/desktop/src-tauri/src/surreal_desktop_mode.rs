@@ -981,9 +981,10 @@ async fn safe_mode_status(
 
 #[tauri::command]
 async fn library_download_preflight(
-    state: State<'_, Arc<SurrealTrial>>, urls: Vec<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, urls: Vec<String>,
 ) -> Result<Vec<library::DownloadPreflightRow>, String> {
-    query_store(state, move |store| store.desktop_download_preflight(&urls)).await
+    let paths = paths.inner().clone();
+    query_store(state, move |store| store.desktop_download_preflight(&paths, &urls)).await
 }
 
 #[tauri::command]

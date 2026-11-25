@@ -21,7 +21,7 @@ use crate::library::{canonical_media_source, MediaPathObservation};
 use crate::paths::AppPaths;
 use crate::surreal_desktop_jobs::exact_id_binding;
 use crate::surreal_trial::SurrealTrial;
-use crate::surreal_trial_jobs::{fresh_media_observation, reopen, DesktopRetry};
+use crate::surreal_trial_jobs::{reopen, DesktopRetry};
 use crate::surreal_trial_work_store::now_ms;
 
 /// SQLite `TERMINAL_HISTORY_RETENTION_INTERVAL_SECS`: at most one automatic purge per 24 hours.
@@ -429,7 +429,7 @@ impl SurrealTrial {
             return Err("operator-deleted media requires an explicit selected-item redownload".into());
         }
         let media_path = item["media_path"].as_str().unwrap_or_default().to_owned();
-        match fresh_media_observation(paths, &media_path) {
+        match self.observe_media_path_fresh(paths, &media_path) {
             MediaPathObservation::Missing => Ok(Some((item_id.to_owned(), media_path))),
             MediaPathObservation::Present => Err(format!(
                 "duplicate prevented: canonical media is already present in library item {item_id}"

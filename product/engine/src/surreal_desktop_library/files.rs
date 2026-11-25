@@ -10,9 +10,10 @@ use uuid::Uuid;
 
 use crate::jobs::{ManualDeletedRedownloadReceipt, ManualDeletedRedownloadResult};
 use crate::library::{
-    canonical_media_source, probe_media_path_read_only, LibraryFileDeleteReceipt, LibraryFileDeleteResult,
-    MediaPathObservation,
+    bounded_storage_inspection, canonical_media_source, probe_media_path_read_only, LibraryFileDeleteReceipt,
+    LibraryFileDeleteResult, MediaPathObservation,
 };
+use crate::surreal_media_observation::{MediaProbeStart, ObservedMediaPath};
 use crate::paths::AppPaths;
 use crate::root_rebind::{load_root_aliases, resolve_active_alias_path, resolve_alias_path};
 use crate::surreal_copy_destination::copied_destination_binding;
@@ -256,13 +257,40 @@ enum RowFile {
 /// `Present` is an ordinary file reached only through ordinary folders. `Absent` means its
 /// ordinary parent folder answered and holds no such entry. Every other state is refused.
 fn installed_row_file(paths: &AppPaths, row_media_path: &str) -> Result<RowFile, String> {
-    let target = installed_row_location(paths, row_media_path)?;
+    installed_row_file_observed(paths, row_media_path).0
+}
+
+/// `installed_row_file` together with what its bounded probe observed for the row's stored path,
+/// which the delete stores as the SQLite delete did (`observe_media_path_fresh`).
+fn installed_row_file_observed(
+    paths: &AppPaths, row_media_path: &str,
+) -> (Result<RowFile, String>, Option<ObservedMediaPath>) {
+    let target = match installed_row_location(paths, row_media_path) {
+        Ok(target) => target,
+        Err(error) => return (Err(error), None),
+    };
     // Same bounded probe as the SQLite desktop, so a silent NAS cannot pin this command.
-    match probe_media_path_read_only(target.clone()) {
-        MediaPathObservation::Unreachable => return Err("storage is unreachable; file was not marked deleted".into()),
-        MediaPathObservation::Slow => return Err("storage probe was too slow; file was not marked deleted".into()),
-        MediaPathObservation::Present | MediaPathObservation::Missing => {}
-    }
+    let start = MediaProbeStart::begin(row_media_path);
+    let observation = probe_media_path_read_only(target.clone());
+    let observed = Some(ObservedMediaPath::finish(row_media_path, observation, start));
+    let result = match observation {
+        MediaPathObservation::Unreachable => Err("storage is unreachable; file was not marked deleted".into()),
+        MediaPathObservation::Slow => Err("storage probe was too slow; file was not marked deleted".into()),
+        // The link and folder checks read storage again. They run on the probe pool under the
+        // probe's limits, so storage that stops answering after the probe cannot pin the command.
+        MediaPathObservation::Present | MediaPathObservation::Missing => {
+            match bounded_storage_inspection(move || inspect_row_file(target)) {
+                Ok(inspected) => inspected,
+                Err(_) => Err("storage stopped answering while the media folder was inspected; file was not marked deleted".into()),
+            }
+        }
+    };
+    (result, observed)
+}
+
+/// Read-only: the row's file is an ordinary file reached only through ordinary folders, or its
+/// ordinary parent folder holds no such entry.
+fn inspect_row_file(target: PathBuf) -> Result<RowFile, String> {
     let parent = target.parent().ok_or("media path has no parent folder; nothing was deleted")?;
     for folder in parent.ancestors().filter(|folder| folder.parent().is_some()) {
         let metadata = fs::symlink_metadata(folder).map_err(|error| format!(
@@ -379,7 +407,11 @@ impl SurrealTrial {
             // Installed profile: the row's own alias-resolved file, as the SQLite desktop deletes it.
             // Any copy: only this profile's worker output.
             let planned = if !self_contained_profile(paths) {
-                Some(match installed_row_file(paths, &item.media_path)? {
+                let (row_file, observed) = installed_row_file_observed(paths, &item.media_path);
+                if let Some(observed) = observed {
+                    self.commit_media_observations(&[observed]);
+                }
+                Some(match row_file? {
                     RowFile::Present(target) | RowFile::Absent(target) => target,
                 })
             } else {

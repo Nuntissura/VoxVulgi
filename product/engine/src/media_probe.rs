@@ -34,17 +34,15 @@ static MEDIA_PATH_OBSERVATIONS: OnceLock<Mutex<HashMap<String, (Instant, MediaPa
 static MEDIA_PATH_OBSERVATION_GENERATIONS: OnceLock<Mutex<HashMap<String, (u64, Instant)>>> =
     OnceLock::new();
 
-static MEDIA_PATH_PROBE_POOL: OnceLock<
-    mpsc::SyncSender<(PathBuf, mpsc::SyncSender<MediaPathObservation>)>,
-> = OnceLock::new();
+/// One bounded storage call: the probe itself, or a read-only inspection that follows it.
+type MediaPathProbeJob = Box<dyn FnOnce() + Send + 'static>;
 
-fn media_path_probe_pool(
-) -> &'static mpsc::SyncSender<(PathBuf, mpsc::SyncSender<MediaPathObservation>)> {
+static MEDIA_PATH_PROBE_POOL: OnceLock<mpsc::SyncSender<MediaPathProbeJob>> = OnceLock::new();
+
+fn media_path_probe_pool() -> &'static mpsc::SyncSender<MediaPathProbeJob> {
     MEDIA_PATH_PROBE_POOL.get_or_init(|| {
-        let (sender, receiver) = mpsc::sync_channel::<(
-            PathBuf,
-            mpsc::SyncSender<MediaPathObservation>,
-        )>(MEDIA_PATH_PROBE_QUEUE_CAPACITY);
+        let (sender, receiver) =
+            mpsc::sync_channel::<MediaPathProbeJob>(MEDIA_PATH_PROBE_QUEUE_CAPACITY);
         let receiver = std::sync::Arc::new(Mutex::new(receiver));
         for index in 0..MEDIA_PATH_PROBE_WORKERS {
             let receiver = receiver.clone();
@@ -52,15 +50,10 @@ fn media_path_probe_pool(
                 .name(format!("voxvulgi-media-probe-{index}"))
                 .spawn(move || loop {
                     let request = receiver.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    let Ok((candidate, reply)) = request else {
+                    let Ok(job) = request else {
                         break;
                     };
-                    let observation = match candidate.try_exists() {
-                        Ok(true) if candidate.is_file() => MediaPathObservation::Present,
-                        Ok(_) => MediaPathObservation::Missing,
-                        Err(_) => MediaPathObservation::Unreachable,
-                    };
-                    let _ = reply.try_send(observation);
+                    job();
                 })
                 .expect("media probe worker must start");
         }
@@ -137,12 +130,64 @@ pub(crate) fn probe_media_path_read_only(candidate: PathBuf) -> MediaPathObserva
     #[cfg(test)]
     MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT.with(|count| count.set(count.get() + 1));
     let (sender, receiver) = mpsc::sync_channel(1);
-    match media_path_probe_pool().try_send((candidate, sender)) {
+    let job: MediaPathProbeJob = Box::new(move || {
+        let observation = match candidate.try_exists() {
+            Ok(true) if candidate.is_file() => MediaPathObservation::Present,
+            Ok(_) => MediaPathObservation::Missing,
+            Err(_) => MediaPathObservation::Unreachable,
+        };
+        let _ = sender.try_send(observation);
+    });
+    match media_path_probe_pool().try_send(job) {
         Ok(()) => media_path_observation_from_probe_receive(
             receiver.recv_timeout(MEDIA_PATH_OBSERVATION_TIMEOUT),
         ),
         Err(mpsc::TrySendError::Full(_)) => MediaPathObservation::Slow,
         Err(mpsc::TrySendError::Disconnected(_)) => MediaPathObservation::Unreachable,
+    }
+}
+
+/// Runs a read-only storage inspection on the probe pool under the probe's own limits (same
+/// workers, same queue, same timeout), so a NAS that stops answering after a successful probe
+/// cannot pin the caller. `Err(Slow)` when the pool is full or the call did not answer in time,
+/// `Err(Unreachable)` when the pool is gone. The call must not change anything on storage: a
+/// timed-out call keeps running on its worker and its result is discarded.
+pub(crate) fn bounded_storage_inspection<T: Send + 'static>(
+    inspect: impl FnOnce() -> T + Send + 'static,
+) -> std::result::Result<T, MediaPathObservation> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let job: MediaPathProbeJob = Box::new(move || {
+        let _ = sender.try_send(inspect());
+    });
+    match media_path_probe_pool().try_send(job) {
+        Ok(()) => match receiver.recv_timeout(MEDIA_PATH_OBSERVATION_TIMEOUT) {
+            Ok(value) => Ok(value),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(MediaPathObservation::Slow),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(MediaPathObservation::Unreachable),
+        },
+        Err(mpsc::TrySendError::Full(_)) => Err(MediaPathObservation::Slow),
+        Err(mpsc::TrySendError::Disconnected(_)) => Err(MediaPathObservation::Unreachable),
+    }
+}
+
+/// How long a stored observation stays current before the next trigger probes again, as the
+/// SQLite library stored it (WP-0320: a present file is re-verified hourly; deletions and
+/// relocations inside the app invalidate explicitly).
+pub(crate) fn media_path_observation_refresh_after_ms(observation: MediaPathObservation) -> i64 {
+    match observation {
+        MediaPathObservation::Present => 60 * 60 * 1000,
+        MediaPathObservation::Missing => 2 * 60 * 1000,
+        MediaPathObservation::Unreachable => 30 * 1000,
+        MediaPathObservation::Slow => 15 * 1000,
+    }
+}
+
+pub(crate) fn media_path_observation_state(observation: MediaPathObservation) -> &'static str {
+    match observation {
+        MediaPathObservation::Present => "present",
+        MediaPathObservation::Missing => "missing",
+        MediaPathObservation::Unreachable => "unreachable",
+        MediaPathObservation::Slow => "slow",
     }
 }
 
@@ -244,6 +289,18 @@ pub(crate) fn media_path_observation_from_str(value: &str) -> MediaPathObservati
 #[cfg(test)]
 pub(crate) fn media_path_fresh_probe_dispatch_count() -> u64 {
     MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT.with(|count| count.get())
+}
+
+#[test]
+fn wp0354_bounded_storage_inspection_returns_the_result_or_gives_up_at_the_probe_timeout() {
+    assert_eq!(bounded_storage_inspection(|| 7), Ok(7));
+    let started = Instant::now();
+    let stalled = bounded_storage_inspection(|| std::thread::sleep(Duration::from_millis(2_200)));
+    assert_eq!(stalled, Err(MediaPathObservation::Slow));
+    let waited = started.elapsed();
+    assert!(waited >= MEDIA_PATH_OBSERVATION_TIMEOUT && waited < Duration::from_millis(2_100), "{waited:?}");
+    assert_eq!((MEDIA_PATH_PROBE_WORKERS, MEDIA_PATH_PROBE_QUEUE_CAPACITY, MEDIA_PATH_OBSERVATION_TIMEOUT, MEDIA_PATH_OBSERVATION_TTL),
+        (4, 64, Duration::from_millis(1_500), Duration::from_secs(30)));
 }
 
 #[test]

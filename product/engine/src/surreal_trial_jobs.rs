@@ -1,9 +1,8 @@
 use super::surreal_trial::SurrealTrial;
 use crate::jobs::SurrealInstalledSingleSettings;
-use crate::library::{probe_media_path_read_only, MediaPathObservation};
+use crate::library::MediaPathObservation;
 use crate::paths::AppPaths;
 use crate::surreal_copy_destination::copied_destination_binding;
-use std::path::Path;
 use crate::library::{
     canonical_media_source, classify_direct_download_execution, CanonicalMediaSource,
 };
@@ -408,14 +407,13 @@ fn existing_job_blocks_reopen(job: &Value, input: &Input, desktop: bool, install
     !desktop || (job["track"] != input.track && !(installed && job["type"] == "download_direct_url"))
 }
 
-/// The SQLite execution-boundary probe (`library::observe_media_path_fresh`) without its SQLite
-/// observation write: the active root alias is resolved first, a failed resolution counts as
-/// unreachable, and the bounded read-only probe decides present, missing, slow or unreachable.
+/// The probe half of the SQLite execution-boundary probe (`library::observe_media_path_fresh`):
+/// the active root alias is resolved first, a failed resolution counts as unreachable, and the
+/// bounded read-only probe decides present, missing, slow or unreachable. Production callers use
+/// `SurrealTrial::observe_media_path_fresh`, which also stores the result.
+#[cfg(test)]
 pub(crate) fn fresh_media_observation(paths: &AppPaths, media_path: &str) -> MediaPathObservation {
-    match crate::root_rebind::resolve_active_alias_path(paths, Path::new(media_path), false) {
-        Ok(candidate) => probe_media_path_read_only(candidate),
-        Err(_) => MediaPathObservation::Unreachable,
-    }
+    crate::surreal_media_observation::probe_stored_media_path(paths, media_path).observation
 }
 
 /// SQLite `claim_download_source_with_evidence` for a saved record: only an approved record
@@ -755,7 +753,7 @@ impl SurrealTrial {
             if matches!(string_field(row, "file_status"), Some("operator_deleted" | "delete_pending")) {
                 continue;
             }
-            repairs.observed.insert(id.to_owned(), (path.to_owned(), fresh_media_observation(paths, path)));
+            repairs.observed.insert(id.to_owned(), (path.to_owned(), self.observe_media_path_fresh(paths, path)));
         }
         Ok(repairs)
     }

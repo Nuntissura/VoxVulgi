@@ -547,7 +547,7 @@ fn bridge_command(body: &str) -> (&'static str, String) {
                 &bridge_strings(input, "item_ids")?, input["search_query"].as_str(),
             )?),
             Some("library_download_preflight") => serde_json::to_value(store.desktop_download_preflight(
-                &bridge_strings(input, "urls")?,
+                &paths, &bridge_strings(input, "urls")?,
             )?),
             Some("localization_workspace_query") => serde_json::to_value(store.desktop_localization_workspace(
                 input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,

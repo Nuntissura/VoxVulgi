@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -7,9 +7,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::library::{
-    cache_media_path_observation, canonical_media_source, media_path_observations, probe_media_path_read_only,
+    canonical_media_source, media_path_observations,
     DownloadPreflightRow, MediaPathObservation, MEDIA_PATH_OBSERVATION_TTL,
 };
+use crate::paths::AppPaths;
+use crate::surreal_media_observation::{probe_stored_media_path, ObservedMediaPath};
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::now_ms;
 use crate::video_libraries::VideoLibraryRow;
@@ -121,7 +123,9 @@ struct PreflightSnapshot {
 }
 
 impl SurrealTrial {
-    pub fn desktop_download_preflight(&self, urls: &[String]) -> Result<Vec<DownloadPreflightRow>, String> {
+    /// A library file without a current stored observation is probed once, bounded, through the
+    /// active root alias, and the result is stored (SQLite `observe_media_path_for_preflight`).
+    pub fn desktop_download_preflight(&self, paths: &AppPaths, urls: &[String]) -> Result<Vec<DownloadPreflightRow>, String> {
         if urls.len() > 1_500 {
             return Err("Provide at most 1500 video URLs".into());
         }
@@ -233,7 +237,8 @@ impl SurrealTrial {
             }
             rows.push(row);
         }
-        complete_copy_path_probes(&mut rows, pending_probes);
+        let observed = complete_copy_path_probes(paths, &mut rows, pending_probes);
+        self.commit_media_observations(&observed);
         Ok(rows)
     }
 
@@ -254,7 +259,12 @@ impl SurrealTrial {
     }
 }
 
-fn complete_copy_path_probes(rows: &mut [DownloadPreflightRow], pending: HashMap<&str, Vec<usize>>) {
+/// Probes each pending stored path once (active alias resolved for the probe only) on at most
+/// four callers of the bounded pool for at most three seconds, fills the rows, and returns what
+/// was observed for the store. A path not reached in time keeps `storage_slow` / `not_checked`.
+fn complete_copy_path_probes(
+    paths: &AppPaths, rows: &mut [DownloadPreflightRow], pending: HashMap<&str, Vec<usize>>,
+) -> Vec<ObservedMediaPath> {
     let mut pending: Vec<_> = pending.into_iter().collect();
     pending.sort_unstable_by_key(|(_, indexes)| indexes[0]);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -265,20 +275,21 @@ fn complete_copy_path_probes(rows: &mut [DownloadPreflightRow], pending: HashMap
             while Instant::now() < deadline {
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 let Some((path, _)) = pending.get(index) else { break };
-                results.push((index, probe_media_path_read_only(PathBuf::from(path))));
+                results.push((index, probe_stored_media_path(paths, path)));
             }
             results
         })).collect();
         workers.into_iter().filter_map(|worker| worker.join().ok()).flatten().collect::<Vec<_>>()
     });
-    for (index, result) in results {
-        let (status, state) = preflight_outcome(result);
-        cache_media_path_observation(pending[index].0, result);
-        for &row in &pending[index].1 {
+    for (index, observed) in &results {
+        let (status, state) = preflight_outcome(observed.observation);
+        crate::library::cache_media_path_observation(pending[*index].0, observed.observation);
+        for &row in &pending[*index].1 {
             rows[row].status = status.into();
             rows[row].observation_state = Some(state.into());
         }
     }
+    results.into_iter().map(|(_, observed)| observed).collect()
 }
 
 #[cfg(test)]
@@ -292,6 +303,7 @@ mod tests {
         let file = temp.path().join("clip.mp4");
         std::fs::write(&file, b"media").unwrap();
         let path = file.to_string_lossy().into_owned();
+        let paths = AppPaths::new(temp.path().join("profile"));
         assert_eq!(MEDIA_PATH_OBSERVATION_TTL, Duration::from_secs(30));
         assert_eq!(recent_preflight_observation(&path), None);
 
@@ -304,7 +316,7 @@ mod tests {
             observation_age_ms: None, observation_refresh_in_ms: None,
         };
         let mut rows = vec![row()];
-        complete_copy_path_probes(&mut rows, HashMap::from([(path.as_str(), vec![0])]));
+        complete_copy_path_probes(&paths, &mut rows, HashMap::from([(path.as_str(), vec![0])]));
         assert_eq!((rows[0].status.as_str(), rows[0].observation_state.as_deref()), ("present", Some("present")));
 
         // The file goes away; within the window the earlier result is reused without a probe.
@@ -316,7 +328,7 @@ mod tests {
         invalidate_media_path_observation_memory(&path);
         assert_eq!(recent_preflight_observation(&path), None);
         let mut rows = vec![row()];
-        complete_copy_path_probes(&mut rows, HashMap::from([(path.as_str(), vec![0])]));
+        complete_copy_path_probes(&paths, &mut rows, HashMap::from([(path.as_str(), vec![0])]));
         assert_eq!((rows[0].status.as_str(), rows[0].observation_state.as_deref()), ("missing", Some("missing")));
     }
 
