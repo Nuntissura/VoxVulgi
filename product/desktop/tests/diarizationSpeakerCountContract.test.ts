@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
 const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const editorSource = readFileSync(
@@ -11,10 +12,7 @@ const helperSource = readFileSync(
   new URL("../src/lib/diarizationSpeakerCount.ts", import.meta.url),
   "utf8",
 );
-const jobsSource = readFileSync(
-  new URL("../../engine/src/jobs.rs", import.meta.url),
-  "utf8",
-);
+const jobsSource = readEngineSource();
 
 test("WP-0215 serializes speaker-count intent from both Localization entry surfaces", () => {
   assert.match(helperSource, /exact_speakers: mode === "exact"/);

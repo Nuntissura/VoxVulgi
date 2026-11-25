@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SubscriptionMediaController, type SubscriptionMediaScope } from "../src/components/archiver/subscriptionMediaController";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -82,13 +82,16 @@ test("compact narrow shell preserves navigation, safe mode, and window-control o
 });
 
 test("subscription download activity aggregates only active drain batches", () => {
-  const source = readRepoFile("..", "engine", "src", "subscriptions.rs");
+  const source = readEngineSource();
 
-  assert.match(source, /WITH active_batches AS MATERIALIZED/);
-  assert.match(source, /status IN \('queued', 'running'\)/);
-  assert.match(source, /JOIN job d ON d\.batch_id = a\.batch_id/);
-  assert.match(source, /GROUP BY r\.id, d\.status/);
-  assert.match(source, /subscription_download_activity_scopes_to_active_drain_batches/);
+  // WP-0354: the SQLite statement (active_batches CTE) is gone; the SurrealDB statement keeps
+  // the same scope: only batches with a queued or running download, then counts per batch and
+  // status for the refresh jobs that own them.
+  const statement = source.slice(source.indexOf("const YOUTUBE_DOWNLOAD_ACTIVITY"), source.indexOf("struct RefreshActivity"));
+  assert.match(statement, /LET \$active = \(SELECT batch_id FROM job[\s\S]{0,160}status IN \['queued', 'running'\]/);
+  assert.match(statement, /LET \$refreshers = SELECT vv_id, params_json FROM \$active\.map\(/);
+  assert.match(statement, /batch_id IN \$refreshers\.vv_id AND type = 'download_direct_url' GROUP BY batch_id, status/);
+  assert.match(source, /pub fn desktop_subscription_download_activity/);
 });
 
 test("batch retry and repair use bounded background receipts without globally blocking Jobs", () => {
@@ -128,8 +131,8 @@ test("batch retry and repair use bounded background receipts without globally bl
 });
 
 test("Single videos renders before the full-library unclassified diagnostic count", () => {
-  const engine = readRepoFile("..", "engine", "src", "library.rs");
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const engine = readEngineSource();
+  const tauri = readDesktopBackendSource();
   const source = readRepoFile("src", "pages", "LibraryPage.tsx");
 
   assert.match(engine, /pub fn count_youtube_single_unclassified/);

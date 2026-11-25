@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
 const desktopRoot = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
-const jobsSource = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "jobs.rs"), "utf8");
+const jobsSource = readEngineSource();
 const jobsPageSource = fs.readFileSync(path.join(desktopRoot, "src", "pages", "JobsPage.tsx"), "utf8");
 const libraryPageSource = fs.readFileSync(path.join(desktopRoot, "src", "pages", "LibraryPage.tsx"), "utf8");
 const sharedSource = fs.readFileSync(path.join(desktopRoot, "src", "lib", "providerMetadata.ts"), "utf8");

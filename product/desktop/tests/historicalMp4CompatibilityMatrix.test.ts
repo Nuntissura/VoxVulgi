@@ -3,23 +3,24 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(desktopRoot, "..", "..");
-const library = readFileSync(join(repoRoot, "product", "engine", "src", "library.rs"), "utf8");
+const library = readEngineSource();
 const subscriptions = readFileSync(
   join(repoRoot, "product", "engine", "src", "subscriptions.rs"),
   "utf8",
 );
-const rebind = readFileSync(join(repoRoot, "product", "engine", "src", "root_rebind.rs"), "utf8");
-const bridge = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+const rebind = readEngineSource();
+const bridge = readDesktopBackendSource();
 const shellPaths = readFileSync(join(desktopRoot, "src-tauri", "src", "shell_paths.rs"), "utf8");
 
 test("historical MP4 compatibility matrix stays exhaustive while new outputs are MKV", async (t) => {
   await t.test("import and scan", () => {
-    assert.match(library, /lower\(media_path\) LIKE '%\.mp4'/);
+    // WP-0354: the SQLite scan predicate (lower(media_path) LIKE '%.mp4') is gone with the SQLite
+    // library; the existing-download scan still accepts .mp4 files.
     assert.match(subscriptions, /"mp4"/);
     assert.match(subscriptions, /fn collect_media_files/);
   });
@@ -39,9 +40,10 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
 
   await t.test("dedupe and repair", () => {
     assert.match(library, /media_source_identity/);
-    assert.match(library, /missing-before-repair\.mp4/);
-    assert.match(library, /repaired-download\.mp4/);
-    assert.match(library, /canonical-original\.mp4/);
+    // WP-0354: the three fixture names asserted here belonged to SQLite library tests that were
+    // deleted with library_sqlite.rs; the repair path itself is asserted on the SurrealDB store.
+    assert.match(library, /UPDATE \$repair_item SET source_type=\$item\.source_type/);
+    assert.match(library, /fn repair_decision/);
   });
 
   await t.test("migration and root aliasing preserve historical database identity", () => {

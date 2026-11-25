@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -52,7 +52,7 @@ test("global Instagram subscription heartbeat is gated to the Instagram page", (
 
 test("Jobs active polling refreshes only the lightweight job snapshot", () => {
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
-  const engineSource = readRepoFile("..", "engine", "src", "jobs.rs");
+  const engineSource = readEngineSource();
 
   assert.match(
     engineSource,
@@ -94,8 +94,8 @@ test("Jobs active polling refreshes only the lightweight job snapshot", () => {
 test("Jobs landing view is bounded, current-work-first, and receipt-linked", () => {
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
   const librarySource = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
-  const engineSource = readRepoFile("..", "engine", "src", "jobs.rs");
+  const tauriSource = readDesktopBackendSource();
+  const engineSource = readEngineSource();
   const refreshStart = jobsSource.indexOf("const refreshJobsSnapshot = useCallback");
   const refreshEnd = jobsSource.indexOf("const refreshQueueControls", refreshStart);
   const refreshBlock = jobsSource.slice(refreshStart, refreshEnd);
@@ -555,7 +555,7 @@ test("Jobs track runtime distinguishes loading, stale, error, and canonical stat
 
 test("Diagnostics app-state snapshot preserves and exports the canonical scheduler tracks", () => {
   const diagnosticsSource = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     diagnosticsSource,
@@ -588,7 +588,7 @@ test("Diagnostics app-state snapshot preserves and exports the canonical schedul
 
 test("visual debugger snapshots capture a bounded app viewport under load", () => {
   const appSource = readRepoFile("src", "App.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     appSource,
@@ -718,7 +718,7 @@ test("main window disables WebView2 native occlusion/background renderer freeze 
 test("freeze detector keeps one ping outstanding and exposes a reproducible self-test", () => {
   const workerSource = readRepoFile("src", "lib", "freezeDetector.worker.ts");
   const diagnosticsSource = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     workerSource,

@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
 const jobs = readFileSync(new URL("../src/pages/JobsPage.tsx", import.meta.url), "utf8");
 const library = readFileSync(new URL("../src/pages/LibraryPage.tsx", import.meta.url), "utf8");
 const options = readFileSync(new URL("../src/pages/OptionsPage.tsx", import.meta.url), "utf8");
-const engineLibrary = readFileSync(new URL("../../engine/src/library.rs", import.meta.url), "utf8");
+const engineLibrary = readEngineSource();
 
 test("WP-0298 touched Jobs polls preserve verified projections on errors and invalidate on exit", () => {
   assert.match(jobs, /jobsProjectionGenerationRef\.current\.lookups \+= 1/);
@@ -109,7 +110,8 @@ test("slow storage is preserved as a distinct operator-visible outcome", () => {
   assert.match(options, /slow_jobs: number/);
   assert.match(options, /slow_jobs: 0/);
   assert.match(options, /storage probe was slow/);
-  assert.match(engineLibrary, /MediaPathObservation::Slow => "storage_slow"/);
+  // WP-0354: the preflight outcome table of surreal_desktop_downloads.rs.
+  assert.match(engineLibrary, /MediaPathObservation::Slow => \("storage_slow", "slow"\)/);
   assert.match(engineLibrary, /"slow" => MediaPathObservation::Slow/);
   assert.match(library, /\| "storage_slow" \|/);
   assert.match(library, /row\.status === "storage_slow" \? "Storage slow"/);

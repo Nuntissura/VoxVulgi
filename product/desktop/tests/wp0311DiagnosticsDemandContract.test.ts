@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { DIAGNOSTICS_OPERATION_REGISTRY } from "../src/lib/diagnosticsDemandCoordinator.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(root, "..", "..");
@@ -111,8 +112,8 @@ test("ordinary protection projection crosses the Tauri boundary through one snap
   const helper = read("src", "lib", "youtubeProtectionSnapshot.ts");
   const diagnostics = read("src", "pages", "DiagnosticsPage.tsx");
   const options = read("src", "pages", "OptionsPage.tsx");
-  const tauri = read("src-tauri", "src", "lib.rs");
-  const jobs = readRepo("product", "engine", "src", "jobs.rs");
+  const tauri = readDesktopBackendSource();
+  const jobs = readEngineSource();
   const command = sliceBetween(
     tauri,
     "async fn youtube_protection_snapshot_get(",
@@ -154,7 +155,7 @@ test("ordinary protection projection crosses the Tauri boundary through one snap
 test("catalog and recommendation project one shared performance-tier result", () => {
   const tools = readRepo("product", "engine", "src", "tools.rs");
   const voiceBackends = readRepo("product", "engine", "src", "voice_backends.rs");
-  const tauri = read("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const catalogWithPerformance = sliceBetween(
     voiceBackends,
     "pub fn backend_catalog_with_performance(",

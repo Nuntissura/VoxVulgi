@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(desktopRoot, "..", "..");
-const bridge = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+const bridge = readDesktopBackendSource();
 const diagnostics = readFileSync(join(desktopRoot, "src", "pages", "DiagnosticsPage.tsx"), "utf8");
-const jobs = readFileSync(join(repoRoot, "product", "engine", "src", "jobs.rs"), "utf8");
+const jobs = readEngineSource();
 const tools = readFileSync(join(repoRoot, "product", "engine", "src", "tools.rs"), "utf8");
 
 function priorDoneCarryBlock() {

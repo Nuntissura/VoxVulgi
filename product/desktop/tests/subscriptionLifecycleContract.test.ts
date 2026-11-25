@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyFailure } from "../src/lib/failureStates.ts";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -48,7 +48,7 @@ test("assistant status endpoint is headless-only and actor-attributed", () => {
 });
 
 test("engine keeps deleted manual-only and unavailable exact-404-only", () => {
-  const source = readRepoFile("..", "engine", "src", "subscriptions.rs");
+  const source = readEngineSource();
   assert.match(source, /manual subscription status must be normal or deleted/);
   assert.match(source, /manual subscription status actor must be operator or assistant/);
   assert.match(source, /is_confirmed_http_404_refresh_error/);

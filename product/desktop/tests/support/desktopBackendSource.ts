@@ -30,3 +30,27 @@ export function desktopCommandBlock(name: string): string {
   }
   return "";
 }
+
+const engineDir = fileURLToPath(new URL("../../../engine/src", import.meta.url));
+
+/**
+ * The whole engine: every Rust source under product/engine/src, in path order. Since WP-0354 the
+ * job queue, library, subscription and root-rebind code that used to sit in jobs.rs, library.rs,
+ * subscriptions.rs, root_rebind.rs and db.rs lives in the surreal_*.rs files, so a contract about
+ * "the engine" reads all of them. Read once per process.
+ */
+let engineSource: string | undefined;
+export function readEngineSource(): string {
+  if (engineSource === undefined) {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isDirectory()) walk(join(dir, entry.name));
+        else if (entry.name.endsWith(".rs")) files.push(join(dir, entry.name));
+      }
+    };
+    walk(engineDir);
+    engineSource = files.map((file) => readFileSync(file, "utf8")).join("\n");
+  }
+  return engineSource;
+}

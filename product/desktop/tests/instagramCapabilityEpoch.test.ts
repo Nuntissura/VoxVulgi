@@ -1,3 +1,4 @@
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,8 +23,8 @@ function deferred<T>() {
 test("Instagram mutations carry canonical CAS revision and rehydrate conflicts", () => {
   const desktopRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const options = readFileSync(join(desktopRoot, "src", "pages", "OptionsPage.tsx"), "utf8");
-  const tauri = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
-  const jobs = readFileSync(join(desktopRoot, "..", "engine", "src", "jobs.rs"), "utf8");
+  const tauri = readDesktopBackendSource();
+  const jobs = readEngineSource();
   assert.match(options, /expectedCredentialGeneration: expected\.generation/);
   assert.match(options, /expectedCredentialFingerprint: expected\.fingerprint/);
   assert.match(options, /async function replaceInstagramAuth/);

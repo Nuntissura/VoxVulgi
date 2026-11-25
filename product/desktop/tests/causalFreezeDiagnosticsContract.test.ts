@@ -12,7 +12,7 @@ function readRepoFile(...parts: string[]): string {
 }
 
 test("diagnostics trace storage and writes are bounded", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
 
   assert.match(tauri, /DIAGNOSTICS_TRACE_NORMAL_MAX_BYTES:\s*u64\s*=\s*32\s*\*\s*1024\s*\*\s*1024/);
   assert.match(tauri, /DIAGNOSTICS_TRACE_INCIDENT_MAX_BYTES:\s*u64\s*=\s*64\s*\*\s*1024\s*\*\s*1024/);
@@ -77,7 +77,7 @@ test("frontend long tasks and watcher WebView correlation remain machine readabl
 });
 
 test("request span and invocation identity survive every measured command phase", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const library = readRepoFile("src", "pages", "LibraryPage.tsx");
   const jobs = readRepoFile("src", "pages", "JobsPage.tsx");
 

@@ -4,15 +4,16 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(here, "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
 const page = fs.readFileSync(path.join(desktopRoot, "src", "pages", "LibraryPage.tsx"), "utf8");
-const tauri = fs.readFileSync(path.join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
-const library = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "library.rs"), "utf8");
+const tauri = readDesktopBackendSource();
+const library = readEngineSource();
 
-const queryAdapter = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "library_query.rs"), "utf8");
+const queryAdapter = readEngineSource();
 const queryCore = fs.readFileSync(path.join(repoRoot, "product", "library-query", "src", "lib.rs"), "utf8");
 const querySql = fs.readFileSync(path.join(repoRoot, "product", "library-query", "src", "query.sql"), "utf8");
 const collection = fs.readFileSync(path.join(desktopRoot, "src", "lib", "libraryCollection.ts"), "utf8");

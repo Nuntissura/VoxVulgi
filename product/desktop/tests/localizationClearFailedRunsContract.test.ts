@@ -3,12 +3,13 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const app = readFileSync(join(desktopRoot, "src", "App.tsx"), "utf8");
 const styles = readFileSync(join(desktopRoot, "src", "App.css"), "utf8");
-const tauri = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
-const jobs = readFileSync(join(desktopRoot, "..", "engine", "src", "jobs.rs"), "utf8");
+const tauri = readDesktopBackendSource();
+const jobs = readEngineSource();
 
 test("WP-0206 keeps failed-run deletion item-scoped and conservative by default", () => {
   assert.match(jobs, /pub fn clear_failed_jobs_for_item/);

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -12,7 +13,7 @@ function readRepoFile(...parts: string[]): string {
 
 test("YouTube single history uses the canonical paged lineage command", () => {
   const source = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const engine = readRepoFile("..", "engine", "src", "jobs.rs");
+  const engine = readEngineSource();
 
   assert.match(source, /invoke<YoutubeSingleHistoryPage>\("library_youtube_single_history"/);
   assert.match(source, /filtered_total/);
@@ -22,7 +23,8 @@ test("YouTube single history uses the canonical paged lineage command", () => {
     /!backfill\?\.has_more\s*\|\|\s*youtubeLineageBackfillBusy/,
     "polling must not cancel itself when it raises its own busy state",
   );
-  assert.match(engine, /library::backfill_download_lineage_batch/);
+  // WP-0354: the lineage backfill step is the SurrealDB store function.
+  assert.match(engine, /pub fn desktop_backfill_download_lineage_batch/);
   assert.match(engine, /DOWNLOAD_LINEAGE_BACKFILL_INTERVAL_SECS/);
   assert.doesNotMatch(source, /library_list_youtube_video_candidates/);
   assert.doesNotMatch(source, /filterYoutubeSingleVideoItems/);

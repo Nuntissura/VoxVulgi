@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -14,8 +14,8 @@ const downloadEngines = readFileSync(
   join(repoRoot, "product", "engine", "src", "download_engines.rs"),
   "utf8",
 );
-const jobs = readFileSync(join(repoRoot, "product", "engine", "src", "jobs.rs"), "utf8");
-const desktop = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+const jobs = readEngineSource();
+const desktop = readDesktopBackendSource();
 const diagnostics = readFileSync(join(desktopRoot, "src", "pages", "DiagnosticsPage.tsx"), "utf8");
 const buildTarget = readFileSync(join(repoRoot, "governance", "scripts", "build_desktop_target.ps1"), "utf8");
 const packageJson = readFileSync(join(desktopRoot, "package.json"), "utf8");

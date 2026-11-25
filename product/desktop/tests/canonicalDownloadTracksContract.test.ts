@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -14,7 +14,7 @@ function readRepoFile(...parts: string[]): string {
 test("Jobs exposes a backend-filtered canonical source selector", () => {
   const page = readRepoFile("src", "pages", "JobsPage.tsx");
   const bridge = readDesktopBackendSource();
-  const engine = readRepoFile("..", "engine", "src", "jobs.rs");
+  const engine = readEngineSource();
 
   for (const track of [
     "youtube_single",
@@ -39,7 +39,7 @@ test("Jobs exposes a backend-filtered canonical source selector", () => {
 test("single-video queue and Jobs progress use bounded element-level projections", () => {
   const library = readRepoFile("src", "pages", "LibraryPage.tsx");
   const jobs = readRepoFile("src", "pages", "JobsPage.tsx");
-  const engine = readRepoFile("..", "engine", "src", "jobs.rs");
+  const engine = readEngineSource();
 
   assert.match(library, /invoke<JobsTrackActivityPage>\("jobs_track_activity"/);
   assert.match(library, /youtube-single-live-job-/);
@@ -54,10 +54,11 @@ test("single-video queue and Jobs progress use bounded element-level projections
 
 test("canonical duplicate and missing-media repair remains explicit and data-safe", () => {
   const libraryPage = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const libraryEngine = readRepoFile("..", "engine", "src", "library.rs");
-  const schema = readRepoFile("..", "engine", "src", "db.rs");
+  const libraryEngine = readEngineSource();
+  const schema = readEngineSource();
 
-  assert.match(schema, /CREATE TABLE IF NOT EXISTS media_source_identity/);
+  // WP-0354: the source identity is a SurrealDB record (no SQLite table definition exists).
+  assert.match(schema, /type::record\('media_source_identity'/);
   assert.match(libraryPage, /library_download_preflight/);
   assert.match(libraryPage, /Relocate/);
   assert.match(libraryPage, /Approve redownload/);
@@ -65,7 +66,8 @@ test("canonical duplicate and missing-media repair remains explicit and data-saf
   assert.match(libraryPage, /No media file was deleted/);
   assert.match(libraryEngine, /storage_unreachable/);
   assert.match(libraryEngine, /MEDIA_PATH_OBSERVATION_TIMEOUT/);
-  assert.match(libraryEngine, /UPDATE library_item SET\s+source_type=/s);
+  // WP-0354: the approved repair updates the existing library record in place on SurrealDB.
+  assert.match(libraryEngine, /UPDATE \$repair_item SET source_type=\$item\.source_type/);
 });
 
 test("subscription-only disk projections do not run on Single Videos", () => {

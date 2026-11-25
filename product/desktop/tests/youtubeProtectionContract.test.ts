@@ -1,3 +1,4 @@
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -120,8 +121,8 @@ test("Diagnostics exposes bounded history replay transition evidence and runtime
 // routes) and must be reconciled with groups A/B's actual implementation.
 test("engine/tauri surfaces implement the WP-0321 S4 backend contract (coordinate with groups A/B)", () => {
   const engine = readRepo("product", "engine", "src", "youtube_protection.rs");
-  const jobs = readRepo("product", "engine", "src", "jobs.rs");
-  const tauri = readDesktop("src-tauri", "src", "lib.rs");
+  const jobs = readEngineSource();
+  const tauri = readDesktopBackendSource();
   assert.match(engine, /claim_cooldown_canary|claim_youtube_controlled_canary/);
   assert.match(engine, /YoutubeCooldownSettings|YoutubeProtectionTuning/);
   assert.match(engine, /reset_policy_history/);

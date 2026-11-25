@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const app = readFileSync(join(desktopRoot, "src", "App.tsx"), "utf8");
 const editor = readFileSync(join(desktopRoot, "src", "pages", "SubtitleEditorPage.tsx"), "utf8");
-const jobs = readFileSync(join(desktopRoot, "..", "engine", "src", "jobs.rs"), "utf8");
+const jobs = readEngineSource();
 
 test("WP-0214 keeps the default Localization home setup-first and output-root linked", () => {
   assert.match(app, /safeLocalStorageGet\(LOCALIZATION_HOME_LEGACY_KEY\) !== "1"/);

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 test("active Phase2 progress refresh uses logical visibility and generation-owned demand in quiet sessions", () => {
   const source = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
@@ -141,7 +141,7 @@ test("voice-preserving lockfile keeps NumPy aligned with the Kokoro base pack", 
 });
 
 test("phase2 resume skips prior done steps only when current pack state is still satisfied", () => {
-  const jobsSource = readRepoFile("..", "engine", "src", "jobs.rs");
+  const jobsSource = readEngineSource();
   const block = functionBlock(jobsSource, "execute_job");
   assert.match(
     block,
@@ -204,7 +204,7 @@ test("python installer commands have a hard timeout and kill hung child processe
   const block = functionBlock(toolsSource, "run_python_checked_with_timeout");
   const ownedRunner = functionBlock(commandSource, "run_owned_output_with_pid");
   const ytDlpSpawner = functionBlock(commandSource, "spawn_yt_dlp_child_to_app_lifecycle");
-  const jobsSource = readRepoFile("..", "engine", "src", "jobs.rs");
+  const jobsSource = readEngineSource();
   const ytDlpRunner = functionBlock(jobsSource, "run_command_output_with_control_inner");
   const treeTerminator = functionBlock(commandSource, "terminate_child_process_tree");
 
@@ -313,7 +313,7 @@ test("Diagnostics voice package headline prefers current runtime readiness over 
 });
 
 test("agent bridge handles long visual-debug requests without starving health and state", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
   const bridgeBlock = functionBlock(tauriSource, "spawn_agent_bridge");
 
   assert.match(

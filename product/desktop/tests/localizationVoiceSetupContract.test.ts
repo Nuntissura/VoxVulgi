@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource, readEngineSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -53,7 +54,7 @@ test("Localization Studio entry checks voice-cloning pack readiness before dub r
 test("WP-0235 setup gate is explicit, session-scoped, keyboard dismissible, and manifest-estimated", () => {
   const appSource = readRepoFile("src", "App.tsx");
   const persistSource = readRepoFile("src", "lib", "persist.ts");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
   const manifestSource = readRepoFile(
     "..",
     "engine",
@@ -134,7 +135,7 @@ test("Localization item bootstrap establishes Jobs projection before read fan-ou
 
 test("Localization Studio does not render stale failed dub progress as active progress", () => {
   const appSource = readRepoFile("src", "App.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     appSource,
@@ -185,7 +186,7 @@ test("Localization Studio output actions open actual generated artifacts", () =>
 
 test("Localization home does not mark source-audio fallback dub mixes as ready", () => {
   const appSource = readRepoFile("src", "App.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     tauriSource,
@@ -211,8 +212,8 @@ test("Localization home does not mark source-audio fallback dub mixes as ready",
 
 test("Item voice plans select a native managed backend and preserve comparable manifests", () => {
   const editorSource = readRepoFile("src", "pages", "SubtitleEditorPage.tsx");
-  const jobsSource = readRepoFile("..", "engine", "src", "jobs.rs");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const jobsSource = readEngineSource();
+  const tauriSource = readDesktopBackendSource();
   const fullInstallerScript = readRepoFile(
     "..",
     "..",

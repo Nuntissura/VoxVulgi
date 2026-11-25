@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readEngineSource } from "./support/desktopBackendSource.ts";
 
-const jobsSource = readFileSync(
-  new URL("../../engine/src/jobs.rs", import.meta.url),
-  "utf8",
-);
+const jobsSource = readEngineSource();
 const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const editorSource = readFileSync(
   new URL("../src/pages/SubtitleEditorPage.tsx", import.meta.url),
