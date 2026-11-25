@@ -46,28 +46,30 @@ IF $paused = '0' {
 };
 LET $scope_fingerprint = string::slice($auth_bound, 1);
 LET $epoch = string::slice($epoch_bound, 1);
-LET $policies = IF $youtube {
-    SELECT id, mode, version, entered_at_ms, last_evidence_at_ms, next_eligible_probe_at_ms
+-- A running cooldown belongs to the scope in every runtime epoch, as in `fn::vv_provider_policy`.
+LET $rows = IF $youtube {
+    SELECT id, mode, version ?? 1 AS version, entered_at_ms, last_evidence_at_ms, next_eligible_probe_at_ms,
+            next_eligible_probe_at_ms ?? ((last_evidence_at_ms ?? entered_at_ms ?? 0) + 3600000) AS due
         FROM downloader_policy_state WHERE provider = 'youtube' AND operation = $operation
-        AND auth_fingerprint = $scope_fingerprint AND runtime_epoch = $epoch LIMIT 2
+        AND auth_fingerprint = $scope_fingerprint
 } ELSE { [] };
-IF array::len($policies) > 1 { THROW 'YouTube selection found conflicting policy records'; };
+LET $policies = SELECT * FROM $rows WHERE mode = 'cooldown' ORDER BY due DESC LIMIT 1;
 LET $policy = $policies[0];
 LET $held = $policy.mode = 'cooldown';
 LET $earliest = IF $held {
-    math::max([$now, ($policy.last_evidence_at_ms ?? $policy.entered_at_ms) + 300000])
+    math::max([$now, ($policy.last_evidence_at_ms ?? $policy.entered_at_ms ?? $now) + 300000])
 } ELSE { NONE };
-LET $reschedule = $held AND ($policy.next_eligible_probe_at_ms = NONE
-    OR $policy.next_eligible_probe_at_ms = NULL OR $policy.next_eligible_probe_at_ms > $earliest);
+LET $reschedule = $held AND $policy.due > $earliest;
 IF $reschedule {
-    UPDATE $policy.id SET next_eligible_probe_at_ms = $earliest, version = $policy.version + 1 RETURN NONE;
+    UPDATE $rows.filter(|$row| $row.mode = 'cooldown' AND $row.due > $earliest).map(|$row| $row.id)
+        SET next_eligible_probe_at_ms = $earliest, version = math::max($rows.map(|$row| $row.version)) + 1 RETURN NONE;
     CREATE type::record('downloader_policy_transition', $transition)
         SET vv_id = $transition, provider = 'youtube', operation = $operation,
             auth_fingerprint = $scope_fingerprint, runtime_epoch = $epoch, before_mode = 'cooldown',
             after_mode = 'cooldown', reason = 'operator_controlled_probe', evidence_ids_json = '[]',
             occurred_at_ms = $now RETURN NONE;
 };
-RETURN { held: $held, next: IF $reschedule { $earliest } ELSE { $policy.next_eligible_probe_at_ms } };
+RETURN { held: $held, next: IF $reschedule { $earliest } ELSE { $policy.due } };
 COMMIT TRANSACTION;
 "#;
 

@@ -89,8 +89,8 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
         };
     };
     IF $complete {
-        IF $youtube_outcome != NONE AND $youtube_outcome != NULL {
-            fn::vv_youtube_policy_finish($youtube_outcome,$id,$attempt,$nonce,$now);
+        IF $policy_outcome != NONE AND $policy_outcome != NULL {
+            fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$nonce,$now);
         };
         LET $queued = SELECT VALUE count() FROM job WHERE batch_id=$id GROUP ALL;
         LET $indexed = $indexed_count ?? array::len($children);

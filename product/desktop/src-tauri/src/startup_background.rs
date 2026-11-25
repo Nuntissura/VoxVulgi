@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tauri::Emitter;
-use voxvulgi_engine::{download_engines, paths::AppPaths, surreal_trial::SurrealTrial, tools};
+use voxvulgi_engine::{download_engines, paths::AppPaths, provider_start_gate, surreal_trial::SurrealTrial, tools};
 
 use super::{
     append_diagnostics_trace_row_best_effort, hydration_phase_label, now_epoch_ms_i64, redact_diagnostics_value,
@@ -223,7 +223,9 @@ fn publish_provider_verification_progress(
 }
 
 fn spawn_download_engine_startup_update(paths: AppPaths) {
+    let check = provider_start_gate::ToolUpdateCheck::begin(&paths);
     std::thread::spawn(move || {
+        let _check = check;
         let started = Instant::now();
         let result = download_engines::check_and_update_packaged_ytdlp(&paths, false);
         let update_ok = result.error.is_none();
@@ -879,6 +881,8 @@ pub(super) fn start(
     // predecessor, while an offline network or rejected candidate must never hold the UI or
     // change startup success.
     spawn_download_engine_startup_update(paths.clone());
+    // Ends when the hydration thread returns, on every path; YouTube work waits for it.
+    let verification = provider_start_gate::HelperVerification::begin(paths);
     let Some(resource_dir) = resource_dir else {
         hydration_step(startup, paths, "error", "error", Some("error"), Some("resource directory unavailable".to_string()));
         return;
@@ -887,6 +891,7 @@ pub(super) fn start(
     let startup_for_thread = Arc::clone(startup);
     let paths_for_bundle = paths.clone();
     std::thread::spawn(move || {
+        let _verification = verification;
         let (startup, paths) = (&startup_for_thread, &paths_for_bundle);
         hydration_step(startup, paths, "bundle_discovery", "running", Some("running"), None);
         hydration_step(startup, paths, "bundle_application", "running", None, None);

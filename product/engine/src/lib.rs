@@ -82,6 +82,7 @@ mod surreal_desktop_diarization;
 mod surreal_desktop_translation;
 mod surreal_desktop_subscriptions;
 mod surreal_trial_jobs;
+pub mod provider_start_gate;
 mod surreal_trial_library;
 mod surreal_trial_images;
 mod surreal_trial_work_store;
@@ -106,5 +107,7 @@ pub mod surreal_parity_installed_sources;
 mod surreal_nas_store_tests;
 #[cfg(all(test, windows))]
 mod surreal_lost_behaviour_store_tests;
+#[cfg(all(test, windows))]
+mod surreal_retry_rules_store_tests;
 #[cfg(all(test, windows))]
 mod surreal_flagged_reads_store_tests;

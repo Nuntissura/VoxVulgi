@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{btree_map::Entry, BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -20,9 +21,8 @@ const REFRESH_PAGE: usize = 64;
 
 /// The SQLite runner's subscription-enumeration pacing (`recurring_dispatch_interval_secs`):
 /// after a refresh is dispatched, the next one waits `antibot_recurring_min_interval_secs` plus a
-/// random `0..=antibot_recurring_jitter_secs` (at least the recurring lane's start interval). As in
-/// the SQLite runner, only refreshes dispatched by this process count, so a restart starts fresh.
-/// Every copied refresh claim is preceded by an offer from `copied_refresh_candidate`; an offered
+/// random `0..=antibot_recurring_jitter_secs` (at least the recurring lane's start interval). The
+/// claim records the last dispatched refresh, so the pause also holds across a restart. Every copied refresh claim is preceded by an offer from `copied_refresh_candidate`; an offered
 /// job that has since started is the dispatch the pause is measured from.
 struct RefreshPacing {
     since_ms: i64,
@@ -30,7 +30,7 @@ struct RefreshPacing {
     last: Option<(String, i64, u64)>,
 }
 
-static REFRESH_PACING: Mutex<Option<RefreshPacing>> = Mutex::new(None);
+static REFRESH_PACING: Mutex<BTreeMap<PathBuf, RefreshPacing>> = Mutex::new(BTreeMap::new());
 const REFRESH_PACING_OFFERS: usize = 16;
 
 const OFFERED_REFRESH_STARTS: &str = r#"
@@ -59,11 +59,13 @@ fn refresh_pacing_jitter(max_inclusive: u64, job_id: &str, started_at_ms: i64) -
 
 const COPIED_REFRESH_POLICY_HOLDS: &str = r#"
 SELECT VALUE auth_fingerprint FROM downloader_policy_state
-WHERE provider='youtube' AND operation=$operation AND runtime_epoch=string::slice($epoch, 1)
+WHERE provider='youtube' AND operation=$operation
     AND mode='cooldown' AND (
-        next_eligible_probe_at_ms = NONE OR next_eligible_probe_at_ms = NULL
-        OR next_eligible_probe_at_ms > $now
-        OR fn::vv_youtube_canary_active({trial_canary_job_id, trial_canary_attempt, trial_canary_nonce})
+        (next_eligible_probe_at_ms ?? ((last_evidence_at_ms ?? entered_at_ms ?? 0) + 3600000)) > $now
+        OR fn::vv_youtube_canary_active({
+            trial_canary_job_id: trial_canary_job_id, trial_canary_attempt: trial_canary_attempt,
+            trial_canary_nonce: trial_canary_nonce
+        })
     );
 "#;
 
@@ -161,8 +163,8 @@ IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$at
     AND $job.trial_claim_nonce=$nonce AND $ticket.legacy_youtube_refresh=$plan {
     LET $matches = crypto::sha256($job.params_json)=$plan.params_sha256
         AND fn::vv_legacy_youtube_refresh_matches($plan);
-    LET $policy_due = IF $matches AND $youtube_outcome != NONE AND $youtube_outcome != NULL {
-        fn::vv_youtube_policy_finish($youtube_outcome,$plan.job_id,$attempt,$nonce,$now)
+    LET $policy_due = IF $matches AND $policy_outcome != NONE AND $policy_outcome != NULL {
+        fn::vv_provider_policy_finish($policy_outcome,$plan.job_id,$attempt,$nonce,$now)
     } ELSE { NULL };
     LET $next = IF $limited { $policy_due ?? $due } ELSE { $due };
     UPDATE $job SET status='failed', finished_at_ms=$now, trial_claim_nonce=NULL,
@@ -301,7 +303,7 @@ impl SurrealTrial {
         let candidate = self.copied_refresh_candidate_unpaced(paths, now, auth, allow_ambient_guest)?;
         if let Some(job_id) = candidate.as_ref().and_then(|(row, _)| row["job_id"].as_str()) {
             let mut pacing = REFRESH_PACING.lock().map_err(|_| "The refresh pacing lock is poisoned")?;
-            if let Some(pacing) = pacing.as_mut() {
+            if let Some(pacing) = pacing.get_mut(&paths.base_dir) {
                 if !pacing.offered.iter().any(|offered| offered == job_id) {
                     if pacing.offered.len() == REFRESH_PACING_OFFERS {
                         pacing.offered.pop_front();
@@ -313,10 +315,46 @@ impl SurrealTrial {
         Ok(candidate)
     }
 
-    /// True while the pause after the last refresh this process dispatched is still running.
-    fn copied_refresh_paced(&self, paths: &AppPaths, now: i64) -> Result<bool, String> {
+    /// The pause after one dispatched refresh, drawn from that dispatch.
+    fn refresh_pacing_gap(&self, paths: &AppPaths, job_id: &str, started_at_ms: i64) -> u64 {
+        let settings = self.desktop_antibot_pacing().unwrap_or(crate::jobs::AntiBotPacingSettings {
+            recurring_min_interval_secs: crate::jobs::DEFAULT_RECURRING_MIN_INTERVAL_SECS,
+            recurring_jitter_secs: crate::jobs::DEFAULT_RECURRING_JITTER_SECS,
+            update_all_batch_size: crate::jobs::DEFAULT_UPDATE_ALL_BATCH,
+        });
+        let lane = crate::surreal_parity_protection::protection_baseline(paths, "youtube_recurring", &settings)
+            .map_or(0, |baseline| u64::from(baseline.sleep_interval_secs));
+        settings.recurring_min_interval_secs
+            .saturating_add(refresh_pacing_jitter(settings.recurring_jitter_secs, job_id, started_at_ms))
+            .max(lane)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_refresh_pacing_for_restart_test(paths: &AppPaths) {
+        REFRESH_PACING.lock().unwrap().remove(&paths.base_dir);
+    }
+
+    /// The refresh dispatched last, in this run or an earlier one, with its pause.
+    fn saved_refresh_start(&self, paths: &AppPaths, now: i64) -> Result<Option<(String, i64, u64)>, String> {
+        let saved = self.query("SELECT VALUE value FROM ONLY meta:youtube_last_refresh_start;", json!({}))?;
+        Ok(saved.first().and_then(Value::as_str).and_then(|value| value.split_once(':'))
+            .and_then(|(started, id)| Some((id.to_owned(), started.parse::<i64>().ok()?)))
+            .filter(|(_, started)| *started <= now)
+            .map(|(id, started)| {
+                let gap = self.refresh_pacing_gap(paths, &id, started);
+                (id, started, gap)
+            }))
+    }
+
+    /// True while the pause after the last dispatched refresh is still running.
+    pub(crate) fn copied_refresh_paced(&self, paths: &AppPaths, now: i64) -> Result<bool, String> {
         let mut guard = REFRESH_PACING.lock().map_err(|_| "The refresh pacing lock is poisoned")?;
-        let pacing = guard.get_or_insert_with(|| RefreshPacing { since_ms: now, offered: VecDeque::new(), last: None });
+        let pacing = match guard.entry(paths.base_dir.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(RefreshPacing {
+                since_ms: now, offered: VecDeque::new(), last: self.saved_refresh_start(paths, now)?,
+            }),
+        };
         if !pacing.offered.is_empty() {
             let jobs: Vec<Value> = pacing.offered.iter().map(|id| {
                 let (bound, uuid_reference) = crate::surreal_desktop_jobs::exact_id_binding(id);
@@ -328,16 +366,7 @@ impl SurrealTrial {
             pacing.offered.retain(|id| !starts.iter().any(|start| &start.id == id));
             if let Some(newest) = starts.into_iter().max_by_key(|start| start.started_at_ms) {
                 if pacing.last.as_ref().is_none_or(|(_, started, _)| newest.started_at_ms > *started) {
-                    let settings = self.desktop_antibot_pacing().unwrap_or(crate::jobs::AntiBotPacingSettings {
-                        recurring_min_interval_secs: crate::jobs::DEFAULT_RECURRING_MIN_INTERVAL_SECS,
-                        recurring_jitter_secs: crate::jobs::DEFAULT_RECURRING_JITTER_SECS,
-                        update_all_batch_size: crate::jobs::DEFAULT_UPDATE_ALL_BATCH,
-                    });
-                    let lane = crate::surreal_parity_protection::protection_baseline(paths, "youtube_recurring", &settings)
-                        .map_or(0, |baseline| u64::from(baseline.sleep_interval_secs));
-                    let gap = settings.recurring_min_interval_secs
-                        .saturating_add(refresh_pacing_jitter(settings.recurring_jitter_secs, &newest.id, newest.started_at_ms))
-                        .max(lane);
+                    let gap = self.refresh_pacing_gap(paths, &newest.id, newest.started_at_ms);
                     pacing.last = Some((newest.id, newest.started_at_ms, gap));
                 }
             }
@@ -362,7 +391,7 @@ impl SurrealTrial {
         let held_scopes = if sidecar_jobs.is_empty() && subscription_scopes.is_empty() && !has_session {
             HashSet::new()
         } else {
-            self.copied_youtube_policy_holds(paths, now)?
+            self.copied_youtube_policy_holds(now)?
         };
         let global_eligible = auth.cookie.as_ref()
             .is_some_and(|cookie| !held_scopes.contains(&youtube_auth_material_key_from_cookie(cookie)));
@@ -405,10 +434,9 @@ impl SurrealTrial {
         Ok(None)
     }
 
-    pub(crate) fn copied_youtube_policy_holds(&self, paths: &AppPaths, now: i64) -> Result<HashSet<String>, String> {
+    pub(crate) fn copied_youtube_policy_holds(&self, now: i64) -> Result<HashSet<String>, String> {
         let policies = self.query(COPIED_REFRESH_POLICY_HOLDS, json!({
             "operation":youtube_protection::POLICY_STATE_OPERATION,"now":now,
-            "epoch":format!("~{}",youtube_protection::runtime_epoch_for_paths(paths)),
         }))?;
         Ok(result_rows(&policies, 0)?.iter().filter_map(Value::as_str).map(str::to_owned).collect())
     }
@@ -481,13 +509,13 @@ impl SurrealTrial {
     ) -> Result<(), String> {
         let plan = work.legacy_youtube_refresh.as_ref().ok_or("Copied refresh has no source snapshot")?;
         let outcome = if class == "adaptive_youtube_cooldown" { "rate_limited" } else { "failure" };
-        let youtube_outcome = self.youtube_trial_outcome(work, outcome)?;
+        let policy_outcome = self.provider_policy_outcome(work, outcome)?;
         let now = now_ms();
         let _guard = self.lock_trial_work()?;
         self.query(FINISH_FAILURE, json!({
             "plan":plan,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
             "error":bounded_reason(error),"class":class,"due":delay.map(|delay| now.saturating_add(delay)),
-            "hold":hold,"youtube_outcome":youtube_outcome,
+            "hold":hold,"policy_outcome":policy_outcome,
             "confirmed_404":crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error)),
         })).map(|_| ())
     }

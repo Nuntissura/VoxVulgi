@@ -2226,6 +2226,10 @@ impl NativeDesktop {
             store.prepare_desktop_localization_runs()
                 .map_err(|error| format!("SurrealDB Localization runs failed to initialize: {error}"))?;
             if canceled() { return Err("Desktop startup was cancelled".into()); }
+            if !startup.hidden() {
+                // The startup checks `startup_background::start` runs after publication.
+                voxvulgi_engine::provider_start_gate::expect_startup_checks(paths);
+            }
             let workers = SurrealTrialWorkers::start_desktop(
                 &store, paths, origin, smb_output, startup == Startup::Installed,
             )?;
@@ -2739,6 +2743,8 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
         "let migration = store.verified_migration()?;",
         "store.prepare_desktop_worker_queue()",
         "store.desktop_prepare_legacy_queue_admission(paths)",
+        // K1: the startup checks are expected before a worker can claim anything.
+        "provider_start_gate::expect_startup_checks(paths);",
         "SurrealTrialWorkers::start_desktop(",
     ]);
     // Publication runs only after `db_schema` is ready; the bridge is the last surface it starts.

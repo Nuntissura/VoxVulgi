@@ -30,6 +30,8 @@ const IMAGE_SUBSCRIPTION_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 /// every tick, so a saved change applies to the next claim without a restart.
 const TRACK_BUDGET_REFRESH: Duration = Duration::from_secs(1);
 const MAINTENANCE_TICK: Duration = Duration::from_secs(60);
+/// A subscription refresh and a download never start within this time of each other.
+const YOUTUBE_REQUEST_GAP: Duration = Duration::from_secs(5);
 
 pub(crate) struct WorkerControl {
     stopped: AtomicBool,
@@ -207,7 +209,7 @@ impl SurrealTrialWorkers {
                 budgets: Mutex::new(None),
                 track_active: JobTrack::ALL.into_iter().map(|track| (track, Arc::new(AtomicUsize::new(0)))).collect(),
                 youtube_refresh_active: AtomicBool::new(false),
-                youtube_starts: Mutex::new(DesktopYoutubeStartGate::default()),
+                youtube_starts: Mutex::new(saved_youtube_start(store)),
                 executions: Mutex::new(Vec::new()),
             }),
             threads: Mutex::new(Vec::new()),
@@ -843,9 +845,14 @@ fn claim_within_budget(
         counter.fetch_add(1, Ordering::AcqRel);
         return Ok(Some((work, slot(Some(counter)))));
     }
-    if split_refresh && !control.youtube_refresh_active.load(Ordering::Acquire) {
+    if split_refresh && !control.youtube_refresh_active.load(Ordering::Acquire)
+        && control.youtube_starts.lock().is_ok_and(|gate| gate.other_request_ready(YOUTUBE_REQUEST_GAP, Instant::now()))
+    {
         return lane.claim(store, desktop, paths, &|kind| kind == refresh_kind, &|_| true).map(|work| work.map(|work| {
             control.youtube_refresh_active.store(true, Ordering::Release);
+            if let Ok(mut gate) = control.youtube_starts.lock() {
+                gate.note_other_request(YOUTUBE_REQUEST_GAP, Instant::now());
+            }
             (work, slot(None))
         }));
     }
@@ -925,7 +932,23 @@ fn wait_for_youtube_start(store: &SurrealTrial, work: &TrialWork, paths: &AppPat
     if let Ok(mut gate) = control.youtube_starts.lock() {
         gate.leave(recurring);
     }
+    if started {
+        // The pause after this start also counts in the next run of the application.
+        if let Err(error) = store.save_youtube_start(interval) {
+            eprintln!("Could not save the YouTube start time: {error}");
+        }
+    }
     started
+}
+
+/// The shared YouTube gate with the pause that the last start of an earlier run left.
+fn saved_youtube_start(store: &SurrealTrial) -> DesktopYoutubeStartGate {
+    let mut gate = DesktopYoutubeStartGate::default();
+    match store.saved_youtube_start_remaining() {
+        Ok(remaining) => gate.resume(remaining, Instant::now()),
+        Err(error) => eprintln!("Could not read the last YouTube start time: {error}"),
+    }
+    gate
 }
 
 /// Desktop housekeeping outside the lanes, as the SQLite runner's maintenance service: the

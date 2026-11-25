@@ -77,10 +77,13 @@ const SCOPE_STATE: &str = r#"
 BEGIN TRANSACTION;
 LET $scope_fingerprint = string::slice($fingerprint, 1);
 LET $scope_epoch = string::slice($epoch, 1);
+-- A running cooldown belongs to the scope in every runtime epoch, as in `fn::vv_provider_policy`.
 LET $policies = SELECT mode, corroboration_count, success_streak, entered_at_ms, last_evidence_at_ms,
-        next_eligible_probe_at_ms, version, cooldown_failed_probe_count
+        next_eligible_probe_at_ms, version, cooldown_failed_probe_count, mode = 'cooldown' AS cooling,
+        next_eligible_probe_at_ms ?? ((last_evidence_at_ms ?? entered_at_ms ?? 0) + 3600000) AS due
     FROM downloader_policy_state WHERE provider = 'youtube' AND operation = $operation
-        AND auth_fingerprint = $scope_fingerprint AND runtime_epoch = $scope_epoch LIMIT 2;
+        AND auth_fingerprint = $scope_fingerprint AND (mode = 'cooldown' OR runtime_epoch = $scope_epoch)
+    ORDER BY cooling DESC, due DESC LIMIT 1;
 LET $outcomes = IF $history {
     SELECT vv_id, target_fingerprint, occurred_at_ms, outcome_class, error_signature, incident_id,
             duration_ms, baseline_policy_json, effective_policy_json
@@ -146,20 +149,21 @@ const CONTROLLED_PROBE: &str = r#"
 BEGIN TRANSACTION;
 LET $scope_fingerprint = string::slice($fingerprint, 1);
 LET $scope_epoch = string::slice($epoch, 1);
-LET $policies = SELECT id, mode, corroboration_count, success_streak, entered_at_ms, last_evidence_at_ms,
-        next_eligible_probe_at_ms, version, cooldown_failed_probe_count
+LET $rows = SELECT id, mode, corroboration_count, success_streak, entered_at_ms, last_evidence_at_ms,
+        next_eligible_probe_at_ms, version, cooldown_failed_probe_count, next_eligible_probe_at_ms ?? ((last_evidence_at_ms ?? entered_at_ms ?? 0) + 3600000) AS due
     FROM downloader_policy_state WHERE provider = 'youtube' AND operation = $operation
-        AND auth_fingerprint = $scope_fingerprint AND runtime_epoch = $scope_epoch LIMIT 2;
+        AND auth_fingerprint = $scope_fingerprint;
+LET $policies = SELECT * FROM $rows WHERE mode = 'cooldown' ORDER BY due DESC LIMIT 1;
 LET $policy = $policies[0];
-LET $held = array::len($policies) = 1 AND $policy.mode = 'cooldown';
+LET $held = array::len($policies) = 1;
 LET $earliest = IF $held {
     math::max([$now, ($policy.last_evidence_at_ms ?? $policy.entered_at_ms ?? $now) + 300000])
 } ELSE { NONE };
-LET $reschedule = $held AND ($policy.next_eligible_probe_at_ms = NONE
-    OR $policy.next_eligible_probe_at_ms = NULL OR $policy.next_eligible_probe_at_ms > $earliest);
-LET $version = math::max([$policy.version ?? 1, 1]) + 1;
+LET $reschedule = $held AND $policy.due > $earliest;
+LET $version = math::max(array::concat([1], $rows.map(|$row| $row.version ?? 1))) + 1;
 IF $reschedule {
-    UPDATE $policy.id SET next_eligible_probe_at_ms = $earliest, version = $version RETURN NONE;
+    UPDATE $rows.filter(|$row| $row.mode = 'cooldown' AND $row.due > $earliest).map(|$row| $row.id)
+        SET next_eligible_probe_at_ms = $earliest, version = $version RETURN NONE;
     CREATE type::record('downloader_policy_transition', $transition)
         SET vv_id = $transition, provider = 'youtube', operation = $operation,
             auth_fingerprint = $scope_fingerprint, runtime_epoch = $scope_epoch, before_mode = 'cooldown',
@@ -179,14 +183,14 @@ const RETURN_TO_BASELINE: &str = r#"
 BEGIN TRANSACTION;
 LET $scope_fingerprint = string::slice($fingerprint, 1);
 LET $scope_epoch = string::slice($epoch, 1);
-LET $policies = SELECT id, mode, version FROM downloader_policy_state
-    WHERE provider = 'youtube' AND operation = $operation
-        AND auth_fingerprint = $scope_fingerprint AND runtime_epoch = $scope_epoch LIMIT 2;
-LET $conflict = array::len($policies) > 1;
-LET $policy = $policies[0];
-LET $previous_mode = IF $policy.mode = 'cooldown' { 'cooldown' } ELSE { 'normal' };
-LET $version = math::max([$policy.version ?? 1, 1]) + 1;
-LET $record = $policy.id ?? type::record('downloader_policy_state',
+LET $rows = SELECT id, mode, version, runtime_epoch FROM downloader_policy_state
+    WHERE provider = 'youtube' AND operation = $operation AND auth_fingerprint = $scope_fingerprint;
+LET $current = $rows.filter(|$row| $row.runtime_epoch = $scope_epoch);
+LET $cooling = $rows.filter(|$row| $row.mode = 'cooldown');
+LET $conflict = array::len($current) > 1;
+LET $previous_mode = IF array::len($cooling) > 0 { 'cooldown' } ELSE { 'normal' };
+LET $version = math::max(array::concat([1], $rows.map(|$row| $row.version ?? 1))) + 1;
+LET $record = $current[0].id ?? type::record('downloader_policy_state',
     string::concat('youtube__', $operation, '__', $scope_fingerprint, '__', $scope_epoch));
 IF $conflict = false {
     CREATE type::record('downloader_policy_transition', $transition)
@@ -200,6 +204,10 @@ IF $conflict = false {
         entered_at_ms = $now, last_evidence_at_ms = $now, next_eligible_probe_at_ms = NULL,
         version = $version, cooldown_failed_probe_count = 0, trial_canary_job_id = NONE,
         trial_canary_attempt = NONE, trial_canary_nonce = NONE RETURN NONE;
+    -- The wait of an earlier runtime epoch is the same wait; it ends here too.
+    UPDATE $cooling.map(|$row| $row.id) SET mode = 'normal', entered_at_ms = $now, last_evidence_at_ms = $now,
+        next_eligible_probe_at_ms = NULL, version = $version, cooldown_failed_probe_count = 0,
+        trial_canary_job_id = NONE, trial_canary_attempt = NONE, trial_canary_nonce = NONE RETURN NONE;
 };
 RETURN { baseline_conflict: $conflict, previous_mode: $previous_mode, version: $version };
 COMMIT TRANSACTION;
@@ -753,7 +761,7 @@ impl SavedSettings {
     }
 
     /// Same parse the SurrealDB worker applies before it enters or escalates a cooldown
-    /// (`surreal_trial_work_store.rs`, `youtube_trial_outcome`).
+    /// (`surreal_trial_work_store.rs`, `provider_policy_outcome`).
     fn cooldown(&self) -> YoutubeCooldownSettings {
         self.settings_cooldown
             .as_ref()

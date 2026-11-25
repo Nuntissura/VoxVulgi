@@ -327,6 +327,28 @@ pub(crate) struct DesktopYoutubeStartGate {
 }
 
 impl DesktopYoutubeStartGate {
+    /// The pause still running from the last start of an earlier run of the application.
+    pub(crate) fn resume(&mut self, remaining: Duration, now: Instant) {
+        if !remaining.is_zero() {
+            self.last_start = Some(now);
+            self.next_after = remaining;
+        }
+    }
+
+    /// Whether another kind of YouTube request may start now: never within `gap` of a download start.
+    pub(crate) fn other_request_ready(&self, gap: Duration, now: Instant) -> bool {
+        self.last_start.is_none_or(|last| now.saturating_duration_since(last) >= gap)
+    }
+
+    /// Another kind of YouTube request started; a download start keeps `gap` from it.
+    pub(crate) fn note_other_request(&mut self, gap: Duration, now: Instant) {
+        let running = self.last_start.map_or(Duration::ZERO, |last| {
+            self.next_after.saturating_sub(now.saturating_duration_since(last))
+        });
+        self.last_start = Some(now);
+        self.next_after = running.max(gap);
+    }
+
     pub(crate) fn enter(&mut self, recurring: bool) {
         self.pending[usize::from(recurring)] += 1;
     }
@@ -543,6 +565,26 @@ impl SurrealTrial {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn k1_the_start_pause_survives_a_restart_and_keeps_requests_apart() {
+        let start = Instant::now();
+        let gap = Duration::from_secs(5);
+        let mut gate = DesktopYoutubeStartGate::default();
+        gate.resume(Duration::from_secs(40), start);
+        assert!(!gate.try_start(false, 7, start + Duration::from_secs(39)));
+        assert!(gate.try_start(false, 7, start + Duration::from_secs(40)));
+        let started = start + Duration::from_secs(40);
+        assert!(!gate.other_request_ready(gap, started + Duration::from_secs(4)));
+        assert!(gate.other_request_ready(gap, started + gap));
+        // A refresh start never shortens the running pause and keeps the next download 5 s away.
+        gate.note_other_request(gap, started + gap);
+        assert!(!gate.try_start(true, 7, started + Duration::from_secs(9)));
+        assert!(gate.try_start(true, 7, started + Duration::from_secs(10)));
+        let mut idle = DesktopYoutubeStartGate::default();
+        idle.resume(Duration::ZERO, start);
+        assert!(idle.try_start(false, 7, start));
+    }
 
     #[test]
     fn youtube_start_gate_paces_and_alternates_like_sqlite() {

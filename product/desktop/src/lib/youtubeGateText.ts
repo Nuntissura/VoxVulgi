@@ -3,7 +3,7 @@
 // thing about a held/waiting gate instead of the raw engine `hold_reason`.
 //
 // Modes are "normal" | "cooldown" only. Hold reasons: adaptive_youtube_cooldown,
-// adaptive_youtube_canary_pending, youtube_auth_circuit_open (sign-in breaker;
+// youtube_startup_verification, adaptive_youtube_canary_pending, youtube_auth_circuit_open (sign-in breaker;
 // next_eligible_at_ms = expiry), paced_after_youtube_start, youtube_po_provider_unavailable,
 // queue_paused.
 
@@ -59,6 +59,10 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
   // The overall queue pause, in the words the Jobs queue strip and the Video Archiver use.
   if (gate.hold_reason === "queue_paused") {
     return "The queue is paused. Queued YouTube downloads wait until you resume it.";
+  }
+
+  if (gate.hold_reason === "youtube_startup_verification") {
+    return "Checking the YouTube download tools after the start. YouTube work continues when the check has ended.";
   }
 
   if (gate.state === "waiting") {

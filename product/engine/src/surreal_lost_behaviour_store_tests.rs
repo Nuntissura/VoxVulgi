@@ -25,7 +25,7 @@ use crate::surreal_provider_metadata::{
 use crate::surreal_trial::SurrealTrial;
 use crate::EngineError;
 
-fn pinned_server() -> PathBuf {
+pub(crate) fn pinned_server() -> PathBuf {
     std::env::var_os("VOXVULGI_SURREALDB_EXE").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../desktop/src-tauri/runtime/surrealdb/surreal.exe"),
         PathBuf::from,

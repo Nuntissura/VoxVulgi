@@ -36,11 +36,14 @@ RETURN {counts: $counts, meta: $meta, enrolled: $enrolled};
 COMMIT TRANSACTION;
 "#;
 
+/// The cooldown of this credential in any runtime epoch, else the state of the current epoch.
 const YOUTUBE_POLICY: &str = r#"
-SELECT mode, entered_at_ms, cooldown_failed_probe_count, next_eligible_probe_at_ms
+SELECT mode, entered_at_ms, cooldown_failed_probe_count, mode = 'cooldown' AS cooling,
+    next_eligible_probe_at_ms ?? ((last_evidence_at_ms ?? entered_at_ms ?? 0) + 3600000) AS due
 FROM downloader_policy_state WHERE provider = 'youtube' AND operation = $operation
     AND auth_fingerprint = string::slice($fingerprint, 1)
-    AND runtime_epoch = string::slice($epoch, 1) LIMIT 2;
+    AND (mode = 'cooldown' OR runtime_epoch = string::slice($epoch, 1))
+ORDER BY cooling DESC, due DESC LIMIT 1;
 "#;
 
 #[derive(Deserialize)]
@@ -75,7 +78,7 @@ struct YoutubePolicy {
     mode: String,
     entered_at_ms: Option<i64>,
     cooldown_failed_probe_count: Option<u32>,
-    next_eligible_probe_at_ms: Option<i64>,
+    due: Option<i64>,
 }
 
 impl SurrealTrial {
@@ -241,13 +244,10 @@ impl SurrealTrial {
             }),
         )?;
         let rows: Vec<YoutubePolicy> = super::decode_rows(rows, "native YouTube policies")?;
-        if rows.len() > 1 {
-            return Err("Native queue has conflicting YouTube policy records".into());
-        }
         if let Some(policy) = rows.into_iter().next() {
             if policy.mode == "cooldown" {
                 gate.hold_reason = Some("adaptive_youtube_cooldown".into());
-                gate.next_eligible_at_ms = policy.next_eligible_probe_at_ms;
+                gate.next_eligible_at_ms = policy.due;
                 gate.cooldown_attempt = policy
                     .cooldown_failed_probe_count
                     .unwrap_or(0)
@@ -259,6 +259,8 @@ impl SurrealTrial {
         if gate.mode.as_deref() != Some("cooldown") {
             let hold = if dispatch_blocked {
                 Some("queue_paused")
+            } else if crate::provider_start_gate::youtube_startup_pending(paths) {
+                Some("youtube_startup_verification")
             } else if !runtime.yt_dlp_available || !runtime.provider_installed {
                 Some("youtube_po_provider_unavailable")
             } else {

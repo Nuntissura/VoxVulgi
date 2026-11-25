@@ -99,6 +99,12 @@ impl SurrealTrial {
         Self::unverified(authentication.port(), Authentication::Owned(authentication), nonce)
     }
 
+    /// A store test's own in-memory server, before its profile identity exists.
+    #[cfg(test)]
+    pub(crate) fn connect_for_store_test(port: u16, token: String, nonce: String) -> Result<Self, String> {
+        Self::unverified(port, Authentication::Fixed(Arc::from(token)), nonce)
+    }
+
     fn connect_with_auth(port: u16, authentication: Authentication, nonce: String) -> Result<Self, String> {
         let trial = Self::unverified(port, authentication, nonce)?;
         trial.require_profile_identity()?;
@@ -209,6 +215,8 @@ impl SurrealTrial {
             .ok_or("SurrealDB refused the request")?;
         if let Some(failed) = statements.iter().rev().find(|s| s["status"] != "OK") {
             let reason = failed["result"].as_str().unwrap_or("");
+            #[cfg(test)]
+            eprintln!("SurrealDB refused a statement: {reason}");
             if reason.contains("Transaction conflict") {
                 return Err("SurrealDB transaction conflicted".into());
             }

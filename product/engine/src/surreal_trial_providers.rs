@@ -704,7 +704,7 @@ impl SurrealTrial {
             "source_kind":legacy.map_or("subscription", |plan| if plan.source_order == 1 { "playlist" } else { "channel" }),
             "enrollment_id":subscription.map(|id| format!("{}__{id}",provider.name())),
             "provider":provider.name(), "cursor":cursor, "legacy_refresh":legacy,
-            "youtube_outcome":self.youtube_trial_outcome(work, "success")?,
+            "policy_outcome":self.provider_policy_outcome(work, "success")?,
             "indexed_count":children.len(),"held_count":children.iter().filter(|child| child["held"] == true).count()
         });
         let index_receipt = subscription.map(|_| IndexReceiptCounts {
@@ -931,7 +931,7 @@ impl SurrealTrial {
             crate::jobs::trial_provider_failure(provider.name(), error, failures)
         };
         let outcome = if class == "adaptive_youtube_cooldown" { "rate_limited" } else { "failure" };
-        let youtube_outcome = self.youtube_trial_outcome(work, outcome)?;
+        let policy_outcome = self.provider_policy_outcome(work, outcome)?;
         let due = delay.map(|delay| now.saturating_add(delay));
         self.query(r#"
             BEGIN TRANSACTION;
@@ -940,8 +940,8 @@ impl SurrealTrial {
             LET $enrollment = type::record('trial_provider_subscription', $key);
             IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$attempt
                 AND $job.trial_claim_nonce=$nonce AND $enrollment.job_id=$id {
-                LET $policy_due = IF $youtube_outcome != NONE AND $youtube_outcome != NULL {
-                    fn::vv_youtube_policy_finish($youtube_outcome,$id,$attempt,$nonce,$now)
+                LET $policy_due = IF $policy_outcome != NONE AND $policy_outcome != NULL {
+                    fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$nonce,$now)
                 } ELSE { NULL };
                 LET $limited = $class = 'adaptive_youtube_cooldown' AND $policy_due != NULL;
                 LET $next = IF $limited { $policy_due } ELSE { $due };
@@ -966,7 +966,7 @@ impl SurrealTrial {
             "confirmed_404":youtube_refresh_confirmed_404(provider, error),
             "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,
             "key":key,"table":provider.table(),"source":id,"now":now,"error":bounded_reason(error),
-            "class":class,"failures":failures,"hold":hold,"due":due,"youtube_outcome":youtube_outcome,
+            "class":class,"failures":failures,"hold":hold,"due":due,"policy_outcome":policy_outcome,
         }))?;
         Ok(())
     }

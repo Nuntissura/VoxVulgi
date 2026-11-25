@@ -31,12 +31,22 @@ pub(crate) struct TrialWork {
     pub params: Value,
     pub copied_destination: Option<CopiedDestination>,
     pub youtube_session: Option<String>,
-    pub youtube_policy_scope: Option<(String, String)>,
+    pub policy_scope: Option<ProviderPolicyScope>,
     pub legacy_youtube_refresh: Option<LegacyYoutubeRefresh>,
     pub(crate) claim_nonce: String,
-    youtube_canary: bool,
-    youtube_policy_version: i64,
+    policy_canary: bool,
+    policy_version: i64,
     batch_id: Value,
+}
+
+/// The scope a provider wait is keyed by. `epoch` is recorded with the wait as evidence; the wait
+/// itself belongs to the provider, operation and credential.
+#[derive(Clone, Debug)]
+pub(crate) struct ProviderPolicyScope {
+    pub provider: Provider,
+    pub operation: &'static str,
+    pub fingerprint: String,
+    pub epoch: String,
 }
 
 const CANDIDATE: &str = r#"
@@ -269,13 +279,12 @@ LET $allowed_restore = array::len($excluded) = 1 AND $restore_event != NULL
     AND $excluded[0].vv_id = $restore_event AND $excluded[0].restore_job_id = $id
     AND $excluded[0].restore_attempt_no = $attempt;
 LET $migrated_download =($installed ?? false) AND $kind = 'download_direct_url' AND $record.vv_sqlite_rowid != NONE;
-LET $policy = IF $youtube {
-    fn::vv_youtube_policy($operation, string::slice($fingerprint, 1), string::slice($epoch, 1))
+LET $policy = IF $policy_provider != NULL {
+    fn::vv_provider_policy($policy_provider, $operation, string::slice($fingerprint, 1), string::slice($epoch, 1))
 } ELSE { NONE };
 LET $canary = $policy.mode = 'cooldown';
 LET $policy_hold = IF $canary {
-    $policy.next_eligible_probe_at_ms = NONE OR $policy.next_eligible_probe_at_ms = NULL
-        OR $policy.next_eligible_probe_at_ms > $now OR fn::vv_youtube_canary_active($policy)
+    $policy.due > $now OR fn::vv_youtube_canary_active($policy)
 } ELSE { false };
 IF meta:trial_worker_paused.value != '1'
     AND $ticket.job_id = $id AND $ticket.attempt_no = $attempt
@@ -340,6 +349,8 @@ IF meta:trial_worker_paused.value != '1'
                 ELSE { math::min([$streak + 1, 3]) };
             UPSERT meta:surreal_legacy_youtube_manual_streak SET key = 'surreal_legacy_youtube_manual_streak',
                 value = <string>$next RETURN NONE;
+            UPSERT meta:youtube_last_refresh_start SET key = 'youtube_last_refresh_start',
+                value = string::concat(<string>$now, ':', <string>$id) RETURN NONE;
         };
     };
 };
@@ -357,8 +368,8 @@ LET $source = type::record('media_source_identity', string::slice($identity_id, 
 LET $replacement = IF $replacement_id != NULL { type::record('library_item', $replacement_id) } ELSE { NONE };
 IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
     AND $record.status = 'running' AND $record.type = $kind AND $record.trial_claim_nonce = $claim_nonce {
-    IF $youtube_outcome != NONE AND $youtube_outcome != NULL {
-        fn::vv_youtube_policy_finish($youtube_outcome,$id,$attempt,$claim_nonce,$now);
+    IF $policy_outcome != NONE AND $policy_outcome != NULL {
+        fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$claim_nonce,$now);
     };
     LET $excluded = IF $media_id != NULL {
         SELECT id, vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service='youtube'
@@ -479,7 +490,7 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
         };
         UPDATE $record SET status = $status, finished_at_ms = $now, trial_claim_nonce = NULL,
             progress = IF $status = 'succeeded' { 1.0 } ELSE { progress },
-            trial_failure_class = IF $youtube_outcome.result = 'rate_limited' {
+            trial_failure_class = IF $policy_outcome.result = 'rate_limited' {
                 'adaptive_youtube_cooldown'
             } ELSE { trial_failure_class },
             item_id = IF $authorized_repair AND $item != NULL { $repair_id }
@@ -596,9 +607,9 @@ impl TrialWork {
     pub(crate) fn for_test(id: &str, kind: &str, params: Value, claim_nonce: &str) -> Self {
         Self {
             id: id.into(), attempt: 1, kind: kind.into(), track: String::new(), params,
-            copied_destination: None, youtube_session: None, youtube_policy_scope: None,
-            legacy_youtube_refresh: None, claim_nonce: claim_nonce.into(), youtube_canary: false,
-            youtube_policy_version: 0, batch_id: Value::Null,
+            copied_destination: None, youtube_session: None, policy_scope: None,
+            legacy_youtube_refresh: None, claim_nonce: claim_nonce.into(), policy_canary: false,
+            policy_version: 0, batch_id: Value::Null,
         }
     }
     fn source_url(&self) -> &str {
@@ -647,6 +658,28 @@ impl SurrealTrial {
         }
         self.recover()?;
         Ok(())
+    }
+
+    /// Records the YouTube download that just started and the pause after it.
+    pub(crate) fn save_youtube_start(&self, interval_secs: u64) -> Result<(), String> {
+        let _guard = self.lock_trial_work()?;
+        self.query(
+            "UPSERT meta:youtube_last_download_start SET key='youtube_last_download_start', value=$value RETURN NONE;",
+            json!({"value":format!("{}:{interval_secs}", now_ms())}),
+        ).map(|_| ())
+    }
+
+    /// What is left of the pause after the last recorded YouTube download start. A start recorded
+    /// in the future (a changed clock) leaves nothing.
+    pub(crate) fn saved_youtube_start_remaining(&self) -> Result<std::time::Duration, String> {
+        let saved = self.query("SELECT VALUE value FROM ONLY meta:youtube_last_download_start;", json!({}))?;
+        let remaining = saved.first().and_then(Value::as_str).and_then(|value| value.split_once(':'))
+            .and_then(|(started, interval)| Some((started.parse::<i64>().ok()?, interval.parse::<i64>().ok()?)))
+            .map_or(0, |(started, interval)| {
+                let elapsed = now_ms().saturating_sub(started);
+                if elapsed < 0 { 0 } else { interval.saturating_mul(1000).saturating_sub(elapsed).max(0) }
+            });
+        Ok(std::time::Duration::from_millis(remaining.unsigned_abs()))
     }
 
     pub(crate) fn lock_trial_work(&self) -> Result<MutexGuard<'_, ()>, String> {
@@ -722,7 +755,7 @@ impl SurrealTrial {
         let credentials = directory.as_ref().and_then(|directory| directory.refresh_credentials().ok())
             .unwrap_or_default();
         let held_scopes = if !credentials.is_empty() || auth.browser_required && global.is_some() {
-            self.copied_youtube_policy_holds(paths, now)?
+            self.copied_youtube_policy_holds(now)?
         } else {
             std::collections::HashSet::new()
         };
@@ -789,6 +822,11 @@ impl SurrealTrial {
         };"#, json!({}))?;
         let state = state.first().ok_or("Missing copied queue state")?;
         if state["trial_paused"] == true || desktop.is_some() && state["desktop_held"] == true {
+            return Ok(None);
+        }
+        if tracks.iter().any(|track| track.starts_with("youtube_"))
+            && desktop.is_some_and(crate::provider_start_gate::youtube_startup_pending)
+        {
             return Ok(None);
         }
         let now = now_ms();
@@ -907,12 +945,14 @@ impl SurrealTrial {
         // and fails with an actionable message, so it never stalls the lane behind it. Recurring
         // session downloads are not offered by the candidate query in that state.
         let has_session = youtube_session.is_some() || youtube_browser.is_some();
-        let youtube_policy_scope = youtube_paths.map(|paths| (
-            youtube_session.as_deref().map(youtube_auth_material_key_from_cookie)
+        let policy_scope = youtube_paths.map(|paths| ProviderPolicyScope {
+            provider: Provider::Youtube,
+            operation: crate::youtube_protection::POLICY_STATE_OPERATION,
+            fingerprint: youtube_session.as_deref().map(youtube_auth_material_key_from_cookie)
                 .or_else(|| youtube_browser.as_deref().map(|source| format!("browser:{source}")))
                 .unwrap_or_else(|| crate::youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_owned()),
-            crate::youtube_protection::runtime_epoch_for_paths(paths),
-        ));
+            epoch: crate::youtube_protection::runtime_epoch_for_paths(paths),
+        });
         let mut work = TrialWork {
             id,
             attempt,
@@ -921,11 +961,11 @@ impl SurrealTrial {
             params,
             copied_destination,
             youtube_session,
-            youtube_policy_scope,
+            policy_scope,
             legacy_youtube_refresh,
             claim_nonce: Uuid::new_v4().simple().to_string(),
-            youtube_canary: false,
-            youtube_policy_version: 0,
+            policy_canary: false,
+            policy_version: 0,
             batch_id: row["batch_id"].clone(),
         };
         // Installed missing-file repair (SQLite execution gate): the approved record's file is
@@ -942,8 +982,8 @@ impl SurrealTrial {
             }
             _ => Value::Null,
         };
-        let (fingerprint, epoch) = work.youtube_policy_scope.as_ref()
-            .map_or(("", ""), |(fingerprint, epoch)| (fingerprint.as_str(), epoch.as_str()));
+        let (fingerprint, epoch) = work.policy_scope.as_ref()
+            .map_or(("", ""), |scope| (scope.fingerprint.as_str(), scope.epoch.as_str()));
         let _guard = self.lock_trial_work()?;
         let result = self.query(
             CLAIM,
@@ -957,14 +997,15 @@ impl SurrealTrial {
                 "installed":installed,
                 "media_id":work.youtube_media_id(), "restore_event":work.restore_event(),
                 "replacement_id":work.replacement_id(), "repair":repair,
-                "youtube":youtube_paths.is_some(), "fingerprint":format!("~{fingerprint}"),
-                "epoch":format!("~{epoch}"), "operation":crate::youtube_protection::POLICY_STATE_OPERATION
+                "policy_provider":work.policy_scope.as_ref().map(|scope| scope.provider.name()),
+                "fingerprint":format!("~{fingerprint}"), "epoch":format!("~{epoch}"),
+                "operation":work.policy_scope.as_ref().map(|scope| scope.operation)
             }),
         )?;
         let claimed = result.last().and_then(Value::as_array).ok_or("Missing worker claim result")?;
         if let [claim] = claimed.as_slice() {
-            work.youtube_canary = claim["canary"] == true;
-            work.youtube_policy_version = claim["policy_version"].as_i64().unwrap_or_default();
+            work.policy_canary = claim["canary"] == true;
+            work.policy_version = claim["policy_version"].as_i64().unwrap_or_default();
             // A claimed subscription refresh starts its `subscription_index.json` receipt, as the
             // SQLite refresh does; the claim stored `now` as the job's start.
             if let Some(paths) = desktop {
@@ -1059,11 +1100,11 @@ impl SurrealTrial {
                 .map_err(|_| "Invalid worker parameters")?,
             copied_destination: None,
             youtube_session: None,
-            youtube_policy_scope: None,
+            policy_scope: None,
             legacy_youtube_refresh: None,
             claim_nonce: String::new(),
-            youtube_canary: false,
-            youtube_policy_version: 0,
+            policy_canary: false,
+            policy_version: 0,
             batch_id: Value::Null,
         };
         let canceled = self.query(r#"
@@ -1095,9 +1136,9 @@ impl SurrealTrial {
         verified_transient: bool,
     ) -> Result<(), String> {
         use crate::youtube_protection::{classify_youtube_outcome, DownloaderOutcomeClass};
-        let rate_limited = work.youtube_policy_scope.is_some()
+        let rate_limited = work.policy_scope.is_some()
             && classify_youtube_outcome(Some(error)) == DownloaderOutcomeClass::RateLimited;
-        let youtube_outcome = self.youtube_trial_outcome(work, if rate_limited { "rate_limited" } else { "failure" })?;
+        let policy_outcome = self.provider_policy_outcome(work, if rate_limited { "rate_limited" } else { "failure" })?;
         let error = bounded_reason(error);
         let _guard = self.lock_trial_work()?;
         self.query(FINISH, json!({
@@ -1110,7 +1151,7 @@ impl SurrealTrial {
             "verified_transient":verified_transient, "error":error, "item":null,
             "lineage":null, "provenance":null, "image_error":error,
             "archive_key":null, "provider_subscription":null,"video_id":null,
-            "image_source_id":work.params["source_subscription_id"],"youtube_outcome":youtube_outcome,
+            "image_source_id":work.params["source_subscription_id"],"policy_outcome":policy_outcome,
         }))?;
         Ok(())
     }
@@ -1192,16 +1233,16 @@ impl SurrealTrial {
             "archive_key":archive_key,"provider_subscription":subscription,"video_id":video_id,
             "image_source_id":work.params["source_subscription_id"],
             "image_error":note.and_then(|note|note.split_once(']').map(|(_, reason)|bounded_reason(reason.trim()))),
-            "youtube_outcome":self.youtube_trial_outcome(work, "success")?,
+            "policy_outcome":self.provider_policy_outcome(work, "success")?,
         }))
     }
 
-    pub(crate) fn youtube_trial_outcome(&self, work: &TrialWork, result: &str) -> Result<Option<Value>, String> {
-        let Some((fingerprint, epoch)) = &work.youtube_policy_scope else { return Ok(None) };
-        if !work.youtube_canary && result != "rate_limited" {
+    pub(crate) fn provider_policy_outcome(&self, work: &TrialWork, result: &str) -> Result<Option<Value>, String> {
+        let Some(scope) = &work.policy_scope else { return Ok(None) };
+        if !work.policy_canary && result != "rate_limited" {
             return Ok(None);
         }
-        use crate::youtube_protection::{YoutubeCooldownSettings, POLICY_STATE_OPERATION};
+        use crate::youtube_protection::YoutubeCooldownSettings;
         let settings = if result == "success" {
             YoutubeCooldownSettings::default()
         } else {
@@ -1210,9 +1251,9 @@ impl SurrealTrial {
                 .and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default()
         }.normalized();
         Ok(Some(json!({
-            "fingerprint":format!("~{fingerprint}"), "epoch":format!("~{epoch}"),
-            "operation":POLICY_STATE_OPERATION, "result":result, "canary":work.youtube_canary,
-            "version":work.youtube_policy_version, "base_wait_ms":settings.base_wait_ms(),
+            "provider":scope.provider.name(), "fingerprint":format!("~{}", scope.fingerprint),
+            "epoch":format!("~{}", scope.epoch), "operation":scope.operation, "result":result,
+            "canary":work.policy_canary, "version":work.policy_version, "base_wait_ms":settings.base_wait_ms(),
             "max_wait_ms":settings.max_wait_ms(), "transition":Uuid::new_v4().to_string(),
         })))
     }
