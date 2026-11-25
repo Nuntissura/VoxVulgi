@@ -1971,10 +1971,21 @@ fn startup_failure_exit_code(startup: Startup) -> Option<i32> {
     startup.hidden().then_some(1)
 }
 
+/// The exit code a failed hidden startup asked for. The Tauri event loop ends with code 0
+/// whatever `AppHandle::exit` was given, so the `RunEvent::Exit` arm ends the process with this
+/// code itself after the normal shutdown work.
+static FAILED_STARTUP_EXIT_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 fn exit_failed_hidden_startup(app: &tauri::AppHandle, startup: Startup) {
     if let Some(code) = startup_failure_exit_code(startup) {
+        FAILED_STARTUP_EXIT_CODE.store(code, std::sync::atomic::Ordering::SeqCst);
         app.exit(code);
     }
+}
+
+/// The code the process must end with once shutdown work is done; `None` after a normal run.
+fn failed_startup_exit_code() -> Option<i32> {
+    Some(FAILED_STARTUP_EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst)).filter(|code| *code != 0)
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
@@ -2305,6 +2316,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                 let native = match outcome {
                     Ok(native) => native,
                     Err(error) => {
+                        eprintln!("VoxVulgi startup failed: {error}");
                         super::set_startup_phase(&tracker, &paths, "db_schema", "error", Some(error.clone()));
                         let _ = super::flush_diagnostics_trace_queue(&paths, Duration::from_secs(5));
                         bootstrap.fail(format!("SurrealDB startup failed: {error}"));
@@ -2557,6 +2569,9 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     let _ = super::flush_diagnostics_trace_queue(&paths, Duration::from_secs(5));
                 }
                 super::cleanup_agent_bridge_files();
+                if let Some(code) = failed_startup_exit_code() {
+                    std::process::exit(code);
+                }
             }
         });
     Ok(())
@@ -2641,4 +2656,13 @@ fn wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window() {
     // Every terminal failure of the startup worker is followed by the hidden-launch exit.
     assert_eq!(run.matches(".fail(").count(), 4);
     assert_eq!(run.matches("exit_failed_hidden_startup(").count(), 4);
+    // The event loop loses the requested code, so the code is remembered and the Exit arm ends
+    // the process with it after the shutdown work; the database failure also reaches stderr.
+    assert_eq!(failed_startup_exit_code(), None);
+    let exit_arm = &source[source.find("if matches!(event, tauri::RunEvent::Exit) {").unwrap()..];
+    let cleanup = exit_arm.find("super::cleanup_agent_bridge_files();").unwrap();
+    let exit = exit_arm.find("std::process::exit(code);").unwrap();
+    assert!(cleanup < exit, "the process exit must follow the shutdown work");
+    let failure = &run[run.find("let native = match outcome {").unwrap()..];
+    assert!(failure.find("eprintln!(\"VoxVulgi startup failed: {error}\");").unwrap() < failure.find("\"db_schema\", \"error\"").unwrap());
 }

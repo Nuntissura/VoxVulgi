@@ -1205,7 +1205,7 @@ function LocalizationStudioHome({
 
   // WP-0245: detect a paused job queue so a user who clicked "Pause all"
   // earlier (or whose queue stayed paused after a prior session) cannot be
-  // silently blocked — the Hearin and Miyeon dub jobs both sat in `queued`
+  // silently blocked — two dub jobs both sat in `queued`
   // forever in field evidence because the queue was paused and the lag on
   // the Jobs page hid the banner that would have surfaced it.
   const [queuePaused, setQueuePaused] = useState(false);
@@ -2045,8 +2045,8 @@ function LocalizationStudioHome({
           >
             <div>
               <strong>Job queue is paused.</strong> Any "Start" you click here
-              will sit in the queue until you resume — including the
-              Hearin/Miyeon dub run and the voice-pack install.
+              will sit in the queue until you resume, including dub runs and
+              voice-pack installs.
             </div>
             <button
               type="button"

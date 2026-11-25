@@ -969,6 +969,24 @@ try {
   }
   Write-Host "Reusable compiler cache: $cargoCacheDir"
   Write-Host "Published app output: $publishedReleaseDir"
+  # WP-0354: the app starts the pinned SurrealDB server from runtime\surrealdb\surreal.exe beside
+  # desktop.exe. Publish it there so the Current folder is launchable, and accept only a copy whose
+  # SHA-256 equals the pin compiled into the engine (the same check as stage_surrealdb_runtime.ps1).
+  $surrealPinSource = Join-Path $repoRoot 'product\engine\src\surreal_desktop_runtime.rs'
+  $surrealPinLine = Select-String -LiteralPath $surrealPinSource -Pattern '^const PIN_SHA256: &str = "([0-9a-f]{64})";' | Select-Object -First 1
+  if (-not $surrealPinLine) { throw "SurrealDB hash pin not found in $surrealPinSource" }
+  $surrealPin = $surrealPinLine.Matches[0].Groups[1].Value
+  $stagedSurrealExe = Join-Path $repoRoot 'product\desktop\src-tauri\runtime\surrealdb\surreal.exe'
+  if (-not (Test-Path -LiteralPath $stagedSurrealExe -PathType Leaf)) { throw "The pinned SurrealDB server is not staged: $stagedSurrealExe" }
+  $stagedSurrealHash = (Get-FileHash -LiteralPath $stagedSurrealExe -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($stagedSurrealHash -ne $surrealPin) { throw "Staged SurrealDB server hash mismatch. expected=$surrealPin actual=$stagedSurrealHash" }
+  $publishedSurrealDir = Join-Path $publishedReleaseDir 'runtime\surrealdb'
+  New-Item -ItemType Directory -Force -Path $publishedSurrealDir | Out-Null
+  $publishedSurrealExe = Join-Path $publishedSurrealDir 'surreal.exe'
+  Copy-Item -LiteralPath $stagedSurrealExe -Destination $publishedSurrealExe -Force
+  $publishedSurrealHash = (Get-FileHash -LiteralPath $publishedSurrealExe -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($publishedSurrealHash -ne $surrealPin) { throw "Published SurrealDB server failed its hash re-read: $publishedSurrealExe" }
+  Write-Host "Published SurrealDB server: $publishedSurrealExe (sha256 $surrealPin)"
 
   if (-not [string]::IsNullOrWhiteSpace($resolvedCurrentOwnershipMarker)) {
     Step "Binding published Current generation to release ownership marker"

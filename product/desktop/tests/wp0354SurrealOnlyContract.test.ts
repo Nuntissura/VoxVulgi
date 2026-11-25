@@ -56,6 +56,12 @@ test("WP-0354: the governed build needs no flavour flag and checks the staged Su
   assert.match(build, /stage_surrealdb_runtime\.ps1/);
   assert.doesNotMatch(build, /surreal_desktop_build|tauri\.surreal\.conf/);
   assert.match(build, /Actual desktop builds require -ExpectedVersion/);
+  // The published folder is launchable: the pinned server is copied beside desktop.exe and its
+  // hash is read back against the pin compiled into the engine.
+  const publish = build.slice(build.indexOf("Publishing app deliverables from the reusable compiler cache"));
+  assert.match(publish, /Join-Path \$publishedReleaseDir 'runtime\\surrealdb'/);
+  assert.match(publish, /\$publishedSurrealHash -ne \$surrealPin/);
+  assert.match(publish, /const PIN_SHA256/);
 });
 
 test("WP-0354: Diagnostics shows the SurrealDB store folder and no SQLite runtime panel", () => {
