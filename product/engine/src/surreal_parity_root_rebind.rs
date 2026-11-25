@@ -1750,3 +1750,7 @@ fn sqlite_era_alias_matches(paths: &AppPaths, receipt: &RootRebindReceipt) -> Re
             && alias.verified_at_ms == receipt.target_verified_at_ms
             && same_path(&alias.receipt_path, &expected_receipt_path)))
 }
+
+#[cfg(all(test, windows))]
+#[path = "surreal_root_rebind_store_tests.rs"]
+mod root_rebind_store_tests;

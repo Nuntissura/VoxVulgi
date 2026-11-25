@@ -1285,7 +1285,7 @@ pub(crate) fn trusted_identity_evidence_from_selection(
     verify_identity_evidence(target, &trusted, cancellation)
 }
 
-fn sampled_content_sha256(path: &Path) -> Result<String> {
+pub(crate) fn sampled_content_sha256(path: &Path) -> Result<String> {
     const SAMPLE_BYTES: u64 = 64 * 1024;
     let metadata = std::fs::metadata(path)?;
     let bytes = metadata.len();
@@ -1897,6 +1897,28 @@ mod tests {
             status: "active".to_string(),
             receipt_path: "receipt.json".to_string(),
         }
+    }
+
+    /// WP-0354 R3: the SQLite `six_figure_identity_selection_caps_filesystem_probes`. The
+    /// SurrealDB prepare feeds this selection its sorted library paths; with 140,000 rows under
+    /// the old root it touches storage for at most the capped number of candidates.
+    #[test]
+    fn wp0354_six_figure_identity_selection_caps_filesystem_probes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_root = dir.path().join("old");
+        std::fs::create_dir_all(&old_root).unwrap();
+        for index in 0..MAX_CANONICAL_IDENTITY_CANDIDATE_PROBES {
+            std::fs::write(old_root.join(format!("item-{index:06}.mkv")), b"identity").unwrap();
+        }
+        let cancellation = AtomicBool::new(false);
+        let canonical_old_root = canonical_identity_old_root(&old_root, &cancellation).unwrap();
+        let stored = (0..140_000_u32)
+            .map(|index| Ok(old_root.join(format!("item-{index:06}.mkv")).to_string_lossy().to_string()));
+        let (selected, probe_count) =
+            select_identity_evidence_candidates(&old_root, &canonical_old_root, stored, &cancellation).unwrap();
+        assert_eq!(selected.len(), CANONICAL_IDENTITY_SAMPLE_COUNT);
+        assert_eq!(probe_count, MAX_CANONICAL_IDENTITY_CANDIDATE_PROBES);
+        assert_eq!(MAX_CANONICAL_IDENTITY_CANDIDATE_PROBES, 48);
     }
 
     #[test]
