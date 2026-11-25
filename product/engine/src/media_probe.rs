@@ -357,4 +357,39 @@ mod tests {
             MediaPathObservation::Missing
         );
     }
+
+    // WP-0354: the SQLite library tests (invalidation forces refresh, late probe commit, relocate
+    // invalidation) reached these two functions through the database. Their in-memory contract:
+    #[test]
+    fn media_probe_invalidation_drops_the_cached_observation_and_advances_the_generation() {
+        let path = format!("wp0354-invalidate-{}", std::process::id());
+        cache_media_path_observation(&path, MediaPathObservation::Present);
+        assert!(media_path_observations().lock().unwrap().contains_key(&path));
+        let before = media_path_observation_generation(&path);
+        invalidate_media_path_observation_memory(&path);
+        assert!(!media_path_observations().lock().unwrap().contains_key(&path));
+        assert_eq!(media_path_observation_generation(&path), before + 1);
+    }
+
+    #[test]
+    fn media_probe_rewrite_invalidation_covers_the_old_and_the_new_path_once_each() {
+        let old = format!("wp0354-rewrite-old-{}", std::process::id());
+        let new = format!("wp0354-rewrite-new-{}", std::process::id());
+        for path in [&old, &new] {
+            cache_media_path_observation(path, MediaPathObservation::Present);
+        }
+        let (old_before, new_before) = (media_path_observation_generation(&old), media_path_observation_generation(&new));
+        invalidate_media_path_observation_rewrite_memory(&old, &new);
+        assert_eq!(media_path_observation_generation(&old), old_before + 1);
+        assert_eq!(media_path_observation_generation(&new), new_before + 1);
+        let cache = media_path_observations().lock().unwrap();
+        assert!(!cache.contains_key(&old) && !cache.contains_key(&new));
+        drop(cache);
+        // A rewrite that only changes letter case is one path and is invalidated once.
+        let same = old.to_uppercase();
+        let before = media_path_observation_generation(&old);
+        invalidate_media_path_observation_rewrite_memory(&old, &same);
+        assert_eq!(media_path_observation_generation(&old), before + 1);
+        assert_eq!(media_path_observation_generation(&same), 0);
+    }
 }

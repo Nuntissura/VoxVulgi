@@ -19,7 +19,7 @@ pub enum EngineError {
     UnsupportedModelSource,
 
     #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    Database(String),
 
     #[error("database runtime error: {0}")]
     DatabaseRuntime(String),

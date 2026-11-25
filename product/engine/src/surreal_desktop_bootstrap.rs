@@ -374,20 +374,6 @@ pub(crate) mod tests {
     /// Stands for the creation time of the default video library in the frozen snapshot.
     const CREATED_PLACEHOLDER: &str = "<created_at_ms>";
 
-    /// Compares a regenerated snapshot with the checked-in file; with
-    /// `VOXVULGI_WP0354_WRITE_FIXTURES` set it rewrites the file instead.
-    /// WP-0354: DELETE IN MT-05 together with the two tests that call it.
-    pub(crate) fn check_frozen_snapshot(name: &str, checked_in: &str, regenerated: &Value) {
-        let regenerated = format!("{}\n", serde_json::to_string_pretty(regenerated).unwrap());
-        if std::env::var_os("VOXVULGI_WP0354_WRITE_FIXTURES").is_some() {
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/surreal_desktop_bootstrap_fixture").join(name);
-            std::fs::write(file, regenerated).unwrap();
-            return;
-        }
-        assert!(checked_in.replace("\r\n", "\n") == regenerated,
-            "{name} no longer equals what SQLite and the migration produce; the schema or the migration drifted");
-    }
-
     pub(crate) fn index_names() -> Vec<(&'static str, &'static str)> {
         INDEXES.iter().map(|(name, table, _)| (*name, *table)).collect()
     }

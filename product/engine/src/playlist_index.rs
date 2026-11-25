@@ -293,3 +293,67 @@ fn metadata_is_unavailable(error: &str) -> bool {
     .any(|needle| error.contains(needle))
 }
 
+// WP-0354: the parts of the three non-SQLite index tests (playlist_index_tests.rs, deleted with
+// the SQLite index) that cover code which still exists.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp0341_subscription_flat_index_is_unlimited_without_a_limit_and_bounded_with_one() {
+        let full = flat_metadata_args("https://www.youtube.com/playlist?list=fixture", None);
+        assert!(!full.iter().any(|arg| arg == "--playlist-end"));
+        assert!(full.iter().any(|arg| arg == "--skip-download"));
+        assert!(full.iter().any(|arg| arg == "--no-lazy-playlist"));
+        let partial = flat_metadata_args("https://www.youtube.com/playlist?list=fixture", Some(1800));
+        let end = partial.iter().position(|arg| arg == "--playlist-end").expect("explicit limit");
+        assert_eq!(partial[end + 1], "1800");
+    }
+
+    #[test]
+    fn wp0341_metadata_unavailable_is_exact_and_never_a_sign_in_or_rate_limit() {
+        assert!(!metadata_is_unavailable("sign in to confirm you're not a bot"));
+        assert!(!metadata_is_unavailable("HTTP Error429: Too Many Requests"));
+        assert!(metadata_is_unavailable("Private video"));
+        assert!(!metadata_is_unavailable("Private video: sign in to confirm your account"));
+    }
+
+    #[test]
+    fn wp0341_source_title_and_metadata_coverage_come_from_structured_provider_values() {
+        let stdout=b"{\"id\":\"idx00000001\",\"url\":\"https://youtu.be/idx00000001\",\"playlist_title\":\"Actual playlist\",\"title\":\"Video title\"}\n";
+        assert_eq!(
+            observed_source_title("https://www.youtube.com/playlist?list=fixture", stdout).as_deref(),
+            Some("Actual playlist")
+        );
+        assert_eq!(unreadable_index_entries(stdout), 0);
+        assert_eq!(unreadable_index_entries(b"not-json\n"), 1);
+        assert_eq!(unreadable_index_entries(b"{\"id\":\"missing-url\"}\n"), 1);
+    }
+
+    #[test]
+    fn wp0341_source_index_errors_retain_classification_and_only_exact_unavailable_can_be_partial() {
+        assert!(check_source_index_output(b"malformed-json", b"")
+            .unwrap_err()
+            .to_string()
+            .contains("malformed structured metadata"));
+        assert!(source_coverage_error(b"WARNING: ordinary warning")
+            .unwrap()
+            .is_none());
+        let unavailable = source_coverage_error(b"ERROR: [youtube] idx00000001: Private video")
+            .unwrap()
+            .unwrap();
+        assert!(unavailable.contains("idx00000001: Private video"));
+        for error in [
+            "ERROR: [youtube] idx00000001: Private video: sign in to confirm your account",
+            "ERROR: [youtube] idx00000001: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] idx00000001: connection reset",
+            "ERROR: malformed extractor response",
+            "ERROR: [youtube] unknown: Private video",
+        ] {
+            let result = source_coverage_error(error.as_bytes())
+                .unwrap_err()
+                .to_string();
+            assert!(result.contains(error), "{result}");
+        }
+    }
+}

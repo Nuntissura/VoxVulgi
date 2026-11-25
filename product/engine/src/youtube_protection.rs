@@ -1073,4 +1073,85 @@ mod tests {
         let effective = effective_policy(&baseline, &state, 0);
         assert_eq!(effective.max_sleep_interval_secs, 5);
     }
+
+    #[test]
+    fn runtime_epoch_excludes_health_and_caches_hash_work_until_install_metadata_changes() {
+        let payload = immutable_runtime_epoch_payload(
+            true,
+            Some("2026.07.04"),
+            Some("YT_HASH"),
+            Some("v24.19.0"),
+            Some("11.17.0"),
+            Some("NODE_HASH"),
+            Some("NPM_HASH"),
+            "1.3.1",
+            true,
+            Some("PLUGIN_HASH"),
+            Some("SERVER_HASH"),
+            Some("LOCK_HASH"),
+            Some("NODE_MODULES_HASH"),
+        );
+        assert!(payload.get("provider_running").is_none());
+        assert!(payload.get("provider_healthy").is_none());
+        let restart_epoch = fingerprint(&serde_json::to_string(&payload).unwrap());
+        let health_flap_epoch = fingerprint(&serde_json::to_string(&payload).unwrap());
+        assert_eq!(restart_epoch, health_flap_epoch);
+
+        // WP-0354: moved from the SQLite test module; the profile needs no database.
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().join("app_data"));
+        let cache_misses = || {
+            runtime_identity_cache_misses()
+                .lock()
+                .unwrap()
+                .get(&paths.base_dir)
+                .copied()
+                .unwrap_or(0)
+        };
+        let before = cache_misses();
+        let first = runtime_epoch_for_paths(&paths);
+        let after_first = cache_misses();
+        let second = runtime_epoch_for_paths(&paths);
+        let after_second = cache_misses();
+        assert_eq!(first, second);
+        assert_eq!(after_first, before + 1);
+        assert_eq!(
+            after_second, after_first,
+            "unchanged identity must not rehash"
+        );
+
+        let yt_dlp_dir = paths.tools_dir().join("yt-dlp");
+        std::fs::create_dir_all(&yt_dlp_dir).unwrap();
+        let mut yt_dlp = yt_dlp_dir.join("yt-dlp");
+        if cfg!(windows) {
+            yt_dlp.set_extension("exe");
+        }
+        std::fs::write(yt_dlp, b"changed install bytes").unwrap();
+        let _ = runtime_epoch_for_paths(&paths);
+        assert_eq!(
+            cache_misses(),
+            after_second + 1,
+            "install metadata changes must invalidate the immutable identity cache"
+        );
+
+        // Simulate an attacker restoring the file length and mtime after a
+        // same-size byte replacement: the cached metadata stamps appear
+        // current, but the bounded integrity TTL has elapsed. The next read
+        // must perform a fresh byte verification instead of trusting stamps
+        // for the process lifetime.
+        {
+            let current_stamps = capability_file_stamps(&paths);
+            let mut cache = runtime_identity_cache().lock().unwrap();
+            let cached = cache.get_mut(&paths.base_dir).expect("cached identity");
+            cached.stamps = current_stamps;
+            cached.verified_at = std::time::Instant::now() - std::time::Duration::from_secs(6);
+        }
+        let after_metadata_change = cache_misses();
+        let _ = runtime_epoch_for_paths(&paths);
+        assert_eq!(
+            cache_misses(),
+            after_metadata_change + 1,
+            "same-size/restored-mtime replacement must be reverified after the bounded TTL"
+        );
+    }
 }

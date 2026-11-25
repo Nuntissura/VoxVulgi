@@ -1939,7 +1939,6 @@ fn diagnostics_capture_panel_transition_cancel(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Startup {
-    Rehearsal,
     NormalCopy,
     Installed,
     InstalledProof,
@@ -1956,7 +1955,6 @@ impl Startup {
 
     fn profile(self) -> &'static str {
         match self {
-            Self::Rehearsal => "surrealdb_migration_rehearsal",
             Self::NormalCopy => "surrealdb_normal_start_copy",
             Self::Installed => "surrealdb_installed",
             Self::InstalledProof => "surrealdb_installed_profile_proof",
@@ -1975,6 +1973,13 @@ fn exit_failed_hidden_startup(app: &tauri::AppHandle, startup: Startup) {
     if let Some(code) = startup_failure_exit_code(startup) {
         app.exit(code);
     }
+}
+
+fn overlaps(a: &Path, b: &Path) -> bool {
+    let a = a.to_string_lossy().to_lowercase();
+    let b = b.to_string_lossy().to_lowercase();
+    a == b || a.strip_prefix(&b).is_some_and(|s| s.starts_with(std::path::MAIN_SEPARATOR))
+        || b.strip_prefix(&a).is_some_and(|s| s.starts_with(std::path::MAIN_SEPARATOR))
 }
 
 fn resolve_startup_dirs(
@@ -2004,7 +2009,7 @@ fn resolve_startup_dirs(
             }
             Err(error) => return Err(error.into()),
         };
-        if super::surreal_trial_mode::overlaps(&profile, &protected) {
+        if overlaps(&profile, &protected) {
             return Err("Migration profile overlaps installed application data".into());
         }
     }
@@ -2080,10 +2085,10 @@ impl NativeDesktop {
                 paths, cli.ok_or("Bundled SurrealDB resource is unavailable")?, &canceled,
             )?),
             Startup::NormalCopy => Some(first_launch::start(paths)?),
-            Startup::Rehearsal => cli.map(|cli| DesktopSurrealRuntime::start(&paths.base_dir, cli)).transpose()?,
         };
         #[cfg(not(windows))]
-        if startup != Startup::Rehearsal || cli.is_some() {
+        {
+            let _ = cli;
             return Err("The owned SurrealDB desktop requires Windows".into());
         }
         let store = {
@@ -2212,7 +2217,6 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
         return Err("Installed SurrealDB startup does not accept test-profile options".into());
     }
     let cli_safe_mode = args.iter().any(|arg| arg == "--safe-mode");
-    let run_queue = startup != Startup::Rehearsal || args.iter().any(|arg| arg == "--surreal-run-queue");
     let worker_origin = args.iter().find_map(|arg| arg.strip_prefix("--surreal-worker-origin=")).map(str::to_owned);
     let smb_outputs: Vec<_> = args.iter().filter_map(|arg| arg.strip_prefix("--surreal-smb-test-output=")).collect();
     let smb_output = match smb_outputs.as_slice() {
@@ -2220,8 +2224,6 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
         [path] if startup == Startup::NormalCopy && worker_origin.is_some() => Some(std::path::PathBuf::from(path)),
         _ => return Err("SMB output proof requires the normal isolated desktop and an owned media fixture".into()),
     };
-    let owned_cli = args.iter().find_map(|arg| arg.strip_prefix("--surreal-owned-cli="))
-        .map(PathBuf::from);
     let mut context = tauri::generate_context!();
     let window = context.config().app.windows.first().ok_or("Missing main window")?.clone();
     context.config_mut().app.windows.clear();
@@ -2255,7 +2257,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             let version = app.package_info().version.to_string();
             let cli = if startup.installed() {
                 Some(app.path().resolve("runtime/surrealdb/surreal.exe", tauri::path::BaseDirectory::Resource)?)
-            } else { owned_cli.clone() };
+            } else { None };
             let worker_origin = worker_origin.clone();
             let smb_output = smb_output.clone();
             let worker = std::thread::Builder::new().name("desktop-surrealdb-startup".into()).spawn(move || {
@@ -2290,8 +2292,8 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                         return;
                     }
                 }
-                let run_queue = run_queue && (!startup.installed() || (!cli_safe_mode
-                    && !config::load_safe_mode_config(&paths).is_ok_and(|settings| settings.enabled)));
+                let run_queue = !startup.installed() || (!cli_safe_mode
+                    && !config::load_safe_mode_config(&paths).is_ok_and(|settings| settings.enabled));
                 if !bootstrap.begin_database_initialization() { return; }
                 super::set_startup_phase(&tracker, &paths, "db_schema", "running", None);
                 let outcome = NativeDesktop::initialize(
@@ -2629,7 +2631,7 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
 #[test]
 fn wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window() {
     assert_eq!(startup_failure_exit_code(Startup::Installed), None);
-    for hidden in [Startup::InstalledProof, Startup::NormalCopy, Startup::Rehearsal] {
+    for hidden in [Startup::InstalledProof, Startup::NormalCopy] {
         assert_eq!(startup_failure_exit_code(hidden), Some(1));
     }
     let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");

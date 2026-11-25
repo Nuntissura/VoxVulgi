@@ -1143,4 +1143,26 @@ mod tests {
         assert!(fresh.exists(), "newest file should remain");
     }
 
+    // WP-0354: image_library `wp0341_physical_output_guard_excludes_competing_finalize_until_release`
+    // drove this guard through the SQLite image finalize. The guard itself is tested here.
+    #[test]
+    fn wp0341_physical_output_guard_excludes_a_competing_owner_until_release() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("shared.jpg");
+        std::fs::write(&output, b"owned bytes").unwrap();
+        let guard = PhysicalOutputGuard::acquire(&output).unwrap();
+        let refused = PhysicalOutputGuard::acquire(&output).err().expect("second owner must be refused");
+        assert!(refused.to_string().contains("another transfer"), "{refused}");
+        // The same file through a different spelling is the same physical output.
+        let respelled = directory.path().join(".").join("SHARED.jpg");
+        assert_eq!(PhysicalOutputGuard::acquire(&respelled).is_err(), cfg!(windows));
+        // An output that does not exist yet is owned through its parent folder.
+        let pending = directory.path().join("pending.jpg");
+        let pending_guard = PhysicalOutputGuard::acquire(&pending).unwrap();
+        assert!(PhysicalOutputGuard::acquire(&pending).is_err());
+        drop(pending_guard);
+        drop(guard);
+        drop(PhysicalOutputGuard::acquire(&output).unwrap());
+        assert_eq!(std::fs::read(&output).unwrap(), b"owned bytes");
+    }
 }

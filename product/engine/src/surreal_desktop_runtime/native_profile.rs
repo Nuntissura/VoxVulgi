@@ -204,26 +204,6 @@ pub(super) mod tests {
         profile
     }
 
-    /// Runs the unchanged first-launch migration program the desktop embeds.
-    fn migrate_with_python(profile: &Path, cli: &Path) -> Result<(), String> {
-        let program = tempfile::tempdir().map_err(|error| error.to_string())?;
-        for name in ["surreal_first_launch.py", "voxvulgi_surreal_full_transfer.py",
-            "voxvulgi_surreal_transfer_schema.py", "voxvulgi_surreal_migration_server.py"]
-        {
-            fs::copy(tooling().join(name), program.path().join(name)).map_err(|error| error.to_string())?;
-        }
-        let mut command = cmd::command(python());
-        command.args(["-I", "-B", "-u"]).arg(program.path().join("surreal_first_launch.py"))
-            .arg("--profile").arg(profile).arg("--surreal-cli").arg(cli).arg("--installed-migration")
-            .current_dir(profile).stdin(std::process::Stdio::null());
-        let output = cmd::run_owned_output(&mut command, Duration::from_secs(900), || false)
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-        }
-        Ok(())
-    }
-
     /// Every table definition, index definition and row of the store, with rows in key order.
     fn store_state(runtime: &DesktopSurrealRuntime) -> Value {
         let store = runtime.store();

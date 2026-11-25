@@ -3370,32 +3370,20 @@ impl SurrealTrial {
     }
 }
 
-/// WP-0354 MT-03 group C, temporary: DELETE IN MT-05 together with `rusqlite`. Pins the two
-/// literals above to the text `EngineError::Database(rusqlite::Error)` renders today.
+/// The two refusal texts above were the wording of the SQLite errors the retired cleanup
+/// returned (pinned against `rusqlite` 0.40.2 until it was removed in WP-0354). Operators and
+/// receipts have seen these strings, so they stay as they are.
 #[cfg(test)]
-mod wp0354_sqlite_error_text_pin_delete_in_mt05 {
+mod wp0354_no_rows_text_tests {
     use super::*;
 
     #[test]
-    fn media_cleanup_no_rows_literal_equals_the_rusqlite_error_text() {
+    fn media_cleanup_no_rows_texts_keep_their_wording() {
+        assert_eq!(media_cleanup_no_rows(), "database error: Query returned no rows");
         assert_eq!(
-            media_cleanup_no_rows(),
-            EngineError::Database(rusqlite::Error::QueryReturnedNoRows).to_string()
+            media_cleanup_null_column(1, "physical_path"),
+            "database error: Invalid column type Null at index: 1, name: physical_path"
         );
-    }
-
-    #[test]
-    fn media_cleanup_no_rows_null_column_literal_equals_the_rusqlite_error_text() {
-        for (index, name) in [(1usize, "physical_path"), (2, "library_item_id"), (0, ""), (17, "a b")] {
-            assert_eq!(
-                media_cleanup_null_column(index, name),
-                EngineError::Database(rusqlite::Error::InvalidColumnType(
-                    index,
-                    name.to_string(),
-                    rusqlite::types::Type::Null,
-                ))
-                .to_string()
-            );
-        }
+        assert_eq!(EngineError::Database("Query returned no rows".into()).to_string(), media_cleanup_no_rows());
     }
 }

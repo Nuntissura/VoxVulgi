@@ -8,6 +8,14 @@
 use crate::subscriptions::{youtube_video_id_from_url, FourkvdDownloadEvidence, Legacy4kvdpStateRow};
 use crate::Result;
 use rusqlite::OpenFlags;
+
+/// The only conversion from a SQLite error: the error text, as `EngineError::Database` showed it
+/// when it carried the SQLite error itself.
+impl From<rusqlite::Error> for crate::EngineError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error.to_string())
+    }
+}
 use std::path::Path;
 
 /// An open, read-only 4KVDP app-state database.

@@ -16728,5 +16728,47 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         assert_eq!(plan[0].stream_index, 1);
         assert_eq!(plan[0].language, "ko");
     }
-}
 
+    // WP-0354: two tests of kept code that lived in the SQLite test module, moved verbatim.
+    #[test]
+    fn wp0340_flat_metadata_url_boundary_preserves_tabs_and_rejects_video_or_ambiguous_urls() {
+        for url in [
+            "https://www.youtube.com/@mayninxtxxn/videos", "https://www.youtube.com/@mayninxtxxn/shorts",
+            "https://www.youtube.com/@CHORI04/videos", "https://www.youtube.com/@CHORI04/shorts",
+            "https://youtube.com/@creator", "https://m.youtube.com/channel/UC123/streams",
+            "https://www.youtube.com/c/creator/videos", "https://www.youtube.com/user/creator/",
+            "https://www.youtube.com/playlist?list=PL123",
+        ] { assert!(is_youtube_flat_metadata_url(url), "{url}"); }
+        for url in [
+            "https://youtu.be/abc", "https://www.youtube.com/watch?v=abc", "https://www.youtube.com/shorts/abc",
+            "https://www.youtube.com/live/abc", "https://www.youtube.com/@creator/live",
+            "https://www.youtube.com/@creator/videos?v=abc", "https://www.youtube.com/@creator/shorts#video",
+            "https://www.youtube.com/playlist?list=PL123&v=abc", "https://www.youtube.com/playlist?list=",
+            "https://www.youtube.com/playlist?list=one&list=two", "https://www.youtube.com/@creator//videos",
+            "https://www.youtube.com/@creator%2Fwatch/videos", "https://user@www.youtube.com/@creator/videos",
+            "https://www.youtube.com:444/@creator/videos", "https://www.youtube.com.evil/@creator/videos",
+            "https://evil.youtube.com/@creator/videos", "file:///youtube.com/@creator/videos", "not-a-url",
+        ] { assert!(!is_youtube_flat_metadata_url(url), "{url}"); }
+    }
+
+    #[test]
+    fn wp0340_flat_metadata_args_keep_auth_pacing_and_do_not_request_player_provider() {
+        let baseline = vec!["--flat-playlist", "--skip-download", "--sleep-requests", "2", "--cookies", "owned-cookie-path"]
+            .into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let mut args = baseline.clone();
+        let js = append_flat_playlist_runtime_args(&mut args, "https://www.youtube.com/@CHORI04/shorts", |_| {
+            panic!("flat metadata must not enter unavailable player-provider gate")
+        }).unwrap();
+        assert!(!js);
+        assert_eq!(&args[..baseline.len()], &baseline);
+        assert_eq!(args.last().unwrap(), "--no-plugin-dirs");
+        for url in ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://www.youtube.com/shorts/abc", "https://www.youtube.com/@creator/videos?v=abc"] {
+            let mut args = baseline.clone();
+            let error = append_flat_playlist_runtime_args(&mut args, url, |_| {
+                Err(EngineError::InstallFailed("provider unavailable".into()))
+            }).unwrap_err();
+            assert!(error.to_string().contains("provider unavailable"));
+            assert_eq!(args, baseline);
+        }
+    }
+}

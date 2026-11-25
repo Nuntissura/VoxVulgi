@@ -9044,8 +9044,6 @@ fn desktop_bootstrap_status(state: State<'_, Arc<desktop_bootstrap::DesktopBoots
     state.snapshot()
 }
 
-mod surreal_trial_mode;
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let args = std::env::args().collect::<Vec<_>>();
@@ -9060,13 +9058,7 @@ pub fn run() {
         }
         return;
     }
-    let wants_trial = args.iter().any(|argument| argument == "--surreal-trial");
-    let wants_rehearsal = args.iter().any(|argument| argument == "--surreal-rehearsal");
     let wants_installed_proof = args.iter().any(|argument| argument == surreal_desktop_mode::INSTALLED_PROOF_FLAG);
-    if wants_trial || wants_rehearsal {
-        eprintln!("This VoxVulgi build uses the normal SurrealDB startup path");
-        std::process::exit(1);
-    }
     let startup = if wants_installed_proof {
         surreal_desktop_mode::Startup::InstalledProof
     } else if args.iter().any(|argument| argument == "--agent-headless") {
