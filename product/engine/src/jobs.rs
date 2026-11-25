@@ -1190,14 +1190,14 @@ pub(crate) struct DiarizeLocalV1Output {
     pub(crate) observed_speakers: Vec<String>,
     pub(crate) segments: Vec<DiarizeLocalV1Segment>,
     #[serde(default)]
-    exclusive_segments: Vec<DiarizeLocalV1Segment>,
+    pub(crate) exclusive_segments: Vec<DiarizeLocalV1Segment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct DiarizeLocalV1Segment {
     start_ms: i64,
     end_ms: i64,
-    speaker: String,
+    pub(crate) speaker: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
