@@ -127,7 +127,7 @@ const
   ArchiveVoiceBackendsName = 'payload_voice_backends.7z';
   RuntimeManifestName = 'runtime_manifest.json';
   ManagedRootCount = 4;
-  OwnedRuntimeCount = 15;
+  OwnedRuntimeCount = 16;
   ErrorAlreadyExists = 183;
   MoveFileReplaceExisting = 1;
   MoveFileWriteThrough = 8;
@@ -1870,6 +1870,13 @@ begin
     12: Result := AddBackslash(SelectedGenerationRoot) + 'tools\instagram_profile_provider\instaloader.exe';
     13: Result := AddBackslash(SelectedGenerationRoot) + 'tools\instagram_profile_provider\python.exe';
     14: Result := AddBackslash(SelectedGenerationRoot) + 'tools\youtube_provider\node.exe';
+    15:
+      begin
+        { The app's own database server: a core-setup resource beside the main binary. }
+        Result := '';
+        if InstalledMainPath <> '' then
+          Result := AddBackslash(ExtractFileDir(InstalledMainPath)) + 'runtime\surrealdb\surreal.exe';
+      end;
   else
     RaiseException('Invalid owned runtime index.');
   end;

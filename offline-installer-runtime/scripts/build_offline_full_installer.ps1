@@ -1085,31 +1085,14 @@ function Assert-UpdatePreservationProof([object]$UpdateProof, [string]$Reference
 
   $beforePath = Assert-ProofArtifact $UpdateProof.before 'Update protected-state before snapshot'
   $afterPath = Assert-ProofArtifact $UpdateProof.after 'Update protected-state after snapshot'
-  Require-Proof ((Get-Sha256 $beforePath) -eq (Get-Sha256 $afterPath)) 'protected file/SQLite logical snapshots differ across update'
+  Require-Proof ((Get-Sha256 $beforePath) -eq (Get-Sha256 $afterPath)) 'protected file/logical snapshots differ across update'
   $after = Get-Content -Raw -LiteralPath $afterPath | ConvertFrom-Json
   foreach ($field in @('preferences','subscription_lists','playlists','video_libraries','library_items')) { Require-Proof ($after.required_classes.$field -eq $true) "update snapshot lacks required representative class: $field" }
   Require-Proof ([string]$after.representative_sqlite.subscription_list.id -ceq 'offline-update-proof-subscription-list' -and [string]$after.representative_sqlite.playlist.id -ceq 'offline-update-proof-playlist' -and [string]$after.representative_sqlite.video_library.id -ceq 'offline-update-proof-library' -and [string]$after.representative_sqlite.library_item.id -ceq [string]$receipt.library_item.id) 'update snapshot representative SQLite rows differ from seed receipt'
 
-  $python = (Assert-Leaf (Join-Path $dataRoot 'tools\python\portable\python.exe') 'Current installed portable Python for independent publication query').FullName
-  $database = (Assert-Leaf (Join-Path $dataRoot 'db\app.sqlite') 'Current canonical app database at publication').FullName
-  $code = @'
-import json,sqlite3,sys
-p,item_id=sys.argv[1:3]
-c=sqlite3.connect('file:'+p.replace('\\','/')+'?mode=ro',uri=True)
-c.execute('PRAGMA query_only=ON')
-def count(sql,args): return c.execute(sql,args).fetchone()[0]
-result={
- 'subscription_lists':count('SELECT COUNT(*) FROM youtube_subscription_group WHERE id=? AND name=?',('offline-update-proof-subscription-list','Offline update preservation subscriptions')),
- 'playlists':count('SELECT COUNT(*) FROM youtube_subscription WHERE id=? AND source_url=? AND library_id=? AND active=1 AND refresh_interval_minutes=733',('offline-update-proof-playlist','https://www.youtube.com/playlist?list=PLVOXVULGIOFFLINEUPDATE','offline-update-proof-library')),
- 'memberships':count('SELECT COUNT(*) FROM youtube_subscription_group_member WHERE subscription_id=? AND group_id=?',('offline-update-proof-playlist','offline-update-proof-subscription-list')),
- 'video_libraries':count('SELECT COUNT(*) FROM video_library WHERE id=? AND active=1',('offline-update-proof-library',)),
- 'library_items':count('SELECT COUNT(*) FROM library_item WHERE id=? AND source_type=?',(item_id,'local_file')),
-}
-print(json.dumps(result,separators=(',',':'),sort_keys=True))
-'@
-  $queryOutput = Invoke-Checked $python @('-c', $code, $database, [string]$receipt.library_item.id) 'Independently re-read representative update rows at publication' $script:RepoRoot
-  $query = $queryOutput | ConvertFrom-Json
-  foreach ($field in @('subscription_lists','playlists','memberships','video_libraries','library_items')) { Require-Proof ([int]$query.$field -eq 1) "current canonical SQLite representative row mismatch: $field" }
+  # WP-0354: the representative rows were re-read from app.sqlite. The app database is now a
+  # SurrealDB store owned by the running app, so this legacy publisher has nothing to re-read.
+  Require-Proof $false 'legacy publication cannot re-read representative update rows: the app database is SurrealDB, not app.sqlite; use GUIDE.md Phase B and Phase C'
 }
 
 function Assert-ManagedPayloadUpdateProof([object]$UpdateProof) {
@@ -1240,55 +1223,11 @@ function Assert-OfflineWorkflowCanonicalState([object]$Summary, [object]$Expecte
   Require-Proof ($summarySpeakers.Count -gt 0 -and @($summarySpeakers | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -eq 0 -and @($summarySpeakers | Sort-Object -Unique).Count -eq $summarySpeakers.Count) 'offline workflow speaker keys are empty or duplicated'
   foreach ($jobType in $required) { Require-Proof (@($summaryJobs | Where-Object { [string]$_.job_type -ceq $jobType -and [string]$_.status -ceq 'succeeded' }).Count -gt 0) "offline workflow lacks succeeded required job: $jobType" }
 
-  $dataRoot = Get-FullPath (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.voxvulgi.voxvulgi')
-  $python = (Assert-Leaf (Join-Path $dataRoot 'tools\python\portable\python.exe') 'Installed portable Python for workflow publication query').FullName
-  $database = (Assert-Leaf (Join-Path $dataRoot 'db\app.sqlite') 'Canonical app database for workflow publication query').FullName
-  $code = @'
-import json,sqlite3,sys
-db,item_id,source_id,translated_id=sys.argv[1:5]; job_ids=sys.argv[5:]
-c=sqlite3.connect('file:'+db.replace('\\','/')+'?mode=ro',uri=True);c.execute('PRAGMA query_only=ON')
-def one(sql,args,label):
- cur=c.execute(sql,args); names=[d[0] for d in cur.description]; rows=cur.fetchall()
- if len(rows)!=1: raise RuntimeError(f'{label} row count was {len(rows)}, expected 1')
- return dict(zip(names,rows[0]))
-item=one('SELECT id,source_type,source_uri,media_path FROM library_item WHERE id=?',(item_id,),'library item')
-source=one('SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track WHERE id=?',(source_id,),'source track')
-translated=one('SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track WHERE id=?',(translated_id,),'translated track')
-with open(translated['path'],'r',encoding='utf-8-sig') as f: doc=json.load(f)
-speakers=sorted({str(row.get('speaker','')).strip() for row in doc.get('segments',[]) if str(row.get('speaker','')).strip()})
-placeholders=','.join('?' for _ in job_ids)
-jobs=[dict(zip(('id','item_id','batch_id','job_type','status','created_at_ms','started_at_ms','finished_at_ms'),row)) for row in c.execute(f'SELECT id,item_id,batch_id,type,status,created_at_ms,started_at_ms,finished_at_ms FROM job WHERE id IN ({placeholders}) ORDER BY type,id',job_ids)]
-print(json.dumps({'item':item,'source_track':source,'translated_track':translated,'translated_document':{'schema_version':doc.get('schema_version'),'kind':doc.get('kind'),'lang':doc.get('lang'),'speaker_keys':speakers},'jobs':jobs},ensure_ascii=False,separators=(',',':'),sort_keys=True))
-'@
-  $queryArgs = @('-c', $code, $database, [string]$Summary.item_id, [string]$Summary.source_track_id, [string]$Summary.translated_track_id) + @($jobIds)
-  $queryOutput = Invoke-Checked $python $queryArgs 'Independently re-read canonical offline workflow at publication' $script:RepoRoot
-  $canonical = $queryOutput | ConvertFrom-Json
-  Require-Proof ([string]$canonical.item.id -ceq [string]$Summary.item_id -and [string]$canonical.item.source_type -ceq 'local_file') 'canonical workflow library item mismatch'
-  Require-Proof ((Get-FullPath ([string]$canonical.item.source_uri)).Equals((Get-FullPath $ReferenceMediaPath), [StringComparison]::OrdinalIgnoreCase)) 'canonical workflow library item media mismatch'
-  Require-Proof ([string]$canonical.source_track.id -ceq [string]$Summary.source_track_id -and [string]$canonical.source_track.item_id -ceq [string]$Summary.item_id -and [string]$canonical.source_track.kind -ceq 'source') 'canonical source subtitle-track mismatch'
-  Require-Proof ([string]$canonical.translated_track.id -ceq [string]$Summary.translated_track_id -and [string]$canonical.translated_track.item_id -ceq [string]$Summary.item_id -and [string]$canonical.translated_track.kind -ceq 'translated' -and [string]$canonical.translated_track.lang -ceq 'en') 'canonical translated subtitle-track mismatch'
-  Require-Proof ([int]$canonical.translated_document.schema_version -eq 1 -and [string]$canonical.translated_document.kind -ceq 'translated' -and [string]$canonical.translated_document.lang -ceq 'en' -and (@($canonical.translated_document.speaker_keys) -join "`n") -ceq (@($summarySpeakers | Sort-Object) -join "`n")) 'canonical translated subtitle document speaker mismatch'
-  foreach ($trackName in @('source_track','translated_track')) {
-    $trackPath = Get-FullPath ([string]$canonical.$trackName.path)
-    Require-Proof ($trackPath.StartsWith($dataRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) "canonical $trackName escaped app-data"
-    $trackItem = Assert-Leaf $trackPath "Canonical $trackName artifact"
-    $canonical.$trackName | Add-Member -NotePropertyName sha256 -NotePropertyValue (Get-Sha256 $trackPath) -Force
-    $canonical.$trackName | Add-Member -NotePropertyName bytes -NotePropertyValue ([int64]$trackItem.Length) -Force
-  }
-  $canonicalJobs = @($canonical.jobs)
-  $canonicalJobIds = @($canonicalJobs | ForEach-Object { [string]$_.id })
-  Require-Proof ($canonicalJobs.Count -eq $summaryJobs.Count -and @($canonicalJobIds | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -eq 0 -and @($canonicalJobIds | Sort-Object -Unique).Count -eq $canonicalJobs.Count) 'canonical SQLite job set is omitted, duplicated, or differs in count from the proof summary'
-  $canonicalRequiredJobs = @($canonicalJobs | Where-Object { $required -ccontains [string]$_.job_type })
-  $canonicalRequiredTypes = @($canonicalRequiredJobs | ForEach-Object { [string]$_.job_type } | Sort-Object -Unique)
-  Require-Proof (($canonicalRequiredTypes -join "`n") -ceq (@($required | Sort-Object) -join "`n")) 'canonical SQLite rows do not contain the exact required job-type set'
-  foreach ($row in $canonicalRequiredJobs) { Require-Proof ([string]$row.status -ceq 'succeeded' -and $null -ne $row.created_at_ms -and $null -ne $row.started_at_ms -and $null -ne $row.finished_at_ms -and [int64]$row.created_at_ms -ge [int64]$Summary.proof_started_at_ms -and [int64]$row.started_at_ms -ge [int64]$row.created_at_ms -and [int64]$row.finished_at_ms -ge [int64]$row.started_at_ms) "canonical required job is not a current-flight durably succeeded row: $($row.id)" }
-  $canonicalById = @{}; foreach ($row in $canonicalJobs) { $canonicalById[[string]$row.id] = $row }
-  foreach ($row in $summaryJobs) {
-    $id = [string]$row.id; Require-Proof ($canonicalById.ContainsKey($id)) "summary job is absent from canonical SQLite: $id"
-    $dbRow = $canonicalById[$id]
-    foreach ($field in @('job_type','status','batch_id','created_at_ms','started_at_ms','finished_at_ms')) { Require-Proof ([string]$dbRow.$field -ceq [string]$row.$field) "summary/canonical job mismatch for $id at $field" }
-  }
-  foreach ($jobType in $required) { Require-Proof (@($canonical.jobs | Where-Object { [string]$_.job_type -ceq $jobType -and [string]$_.status -ceq 'succeeded' }).Count -gt 0) "canonical SQLite lacks succeeded required job: $jobType" }
+  # WP-0354: the workflow jobs and subtitle tracks were re-read from app.sqlite. The app
+  # database is now a SurrealDB store owned by the running app; the Phase B acceptance script
+  # re-reads those records through the installed app instead.
+  Require-Proof $false 'legacy publication cannot re-read the offline workflow: the app database is SurrealDB, not app.sqlite; use GUIDE.md Phase B and Phase C'
+  $canonical = $null
   $actualState = [ordered]@{ contract = 'independent_canonical_offline_workflow_v1'; required_job_types = $required; item = $canonical.item; source_track = $canonical.source_track; translated_track = $canonical.translated_track; translated_document = $canonical.translated_document; jobs = @($canonical.jobs); verified = $true }
   Require-Proof (($actualState | ConvertTo-Json -Depth 30 -Compress) -ceq ($ExpectedState | ConvertTo-Json -Depth 30 -Compress)) 'canonical offline-workflow state changed between runtime proof and publication'
   return $actualState

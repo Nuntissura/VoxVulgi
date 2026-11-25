@@ -101,6 +101,11 @@ $existingCandidates = @(Get-ChildItem -LiteralPath $output -Directory -Force -Er
 $iscc = Resolve-File $IsccPath 'IsccPath'
 $sevenZip = Resolve-File $SevenZipPath 'SevenZipPath'
 $oscdimg = Resolve-File $OscdimgPath 'OscdimgPath'
+# The app keeps its data in SurrealDB and starts the bundled server itself; a core setup without it cannot run.
+$setupListing = (& $sevenZip l -slt -- $setup 2>&1) -join "`n"
+if ($LASTEXITCODE -ne 0 -or $setupListing -notmatch '(?im)^Path = runtime[\\/]surrealdb[\\/]surreal\.exe$') {
+  throw "SetupExe does not carry the app database server runtime\surrealdb\surreal.exe: $setup"
+}
 $installerSource = Resolve-File $script:InstallerSource 'Inno installer source'
 $receiptPath = Resolve-File (Join-Path $qualified 'qualification_receipt.json') 'qualification receipt'
 $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json

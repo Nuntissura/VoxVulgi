@@ -17,6 +17,8 @@ param(
   [string]$ProofAsrLang,
   [int]$InstallTimeoutSeconds = 1800,
   [int]$WorkflowTimeoutSeconds = 7200,
+  [int]$AppStartTimeoutSeconds = 900,
+  [string]$ProofProfileParent,
   [switch]$SentinelCleanupSelfTest
 )
 
@@ -31,6 +33,9 @@ $script:RuntimeRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationD
 $script:DataRoot = $script:UserDataRoot
 $script:MountedImage = $null
 $script:OwnedAppProcess = $null
+$script:OwnedBridge = $null
+$script:OwnedProofProfiles = [Collections.Generic.List[string]]::new()
+$script:ProofProfileParent = if ([string]::IsNullOrWhiteSpace($ProofProfileParent)) { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'voxvulgi_offline_acceptance' } else { [IO.Path]::GetFullPath($ProofProfileParent) }
 $script:OwnedUpdateProcesses = [Collections.Generic.List[Diagnostics.Process]]::new()
 $script:OwnedManagedSentinels = [Collections.Generic.List[object]]::new()
 $script:ProofPassed = $false
@@ -61,6 +66,31 @@ namespace VoxVulgi {
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetFileInformationByHandleEx(
       SafeFileHandle file, int fileInformationClass, out FILE_ID_INFO fileInformation, uint bufferSize);
+    public delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder text, int capacity);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    public static IntPtr[] FindProcessWindows(uint processId, string title) {
+      var found = new System.Collections.Generic.List<IntPtr>();
+      EnumWindows((window, parameter) => {
+        uint owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner == processId) {
+          var text = new System.Text.StringBuilder(256);
+          GetWindowTextW(window, text, text.Capacity);
+          if (text.ToString() == title) { found.Add(window); }
+        }
+        return true;
+      }, IntPtr.Zero);
+      return found.ToArray();
+    }
   }
 }
 '@
@@ -240,41 +270,38 @@ function Get-TreeIdentity([string[]]$Roots, [string[]]$Prefixes) {
   return [ordered]@{ sha256 = Hash-Text (($lines | Sort-Object) -join "`n"); file_count = $files; directory_count = $directories; bytes = $bytes }
 }
 
-function Get-SqliteLogicalSnapshot([string]$PythonExe, [string]$DatabasePath) {
-  if (-not (Test-Path -LiteralPath $DatabasePath -PathType Leaf)) { return [ordered]@{ exists = $false } }
-  $code = @'
-import hashlib,json,sqlite3,sys
-p=sys.argv[1]
-c=sqlite3.connect('file:'+p.replace('\\','/')+'?mode=ro',uri=True)
-c.execute('PRAGMA query_only=ON')
-tables=[]
-for name,sql in c.execute("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
-    q='"'+name.replace('"','""')+'"'
-    cols=[r[1] for r in c.execute('PRAGMA table_info('+q+')')]
-    order='' if not cols else ' ORDER BY '+','.join('"'+x.replace('"','""')+'"' for x in cols)
-    h=hashlib.sha256(); count=0
-    for row in c.execute('SELECT * FROM '+q+order):
-        norm=[]
-        for value in row:
-            if isinstance(value,bytes): norm.append({'bytes':value.hex()})
-            else: norm.append(value)
-        h.update((json.dumps(norm,ensure_ascii=False,separators=(',',':'))+'\n').encode())
-        count+=1
-    tables.append({'name':name,'schema':sql,'row_count':count,'rows_sha256':h.hexdigest().upper()})
-print(json.dumps({'exists':True,'tables':tables},ensure_ascii=False,separators=(',',':')))
-'@
-  $output = @(& $PythonExe -c $code $DatabasePath 2>&1)
-  if ($LASTEXITCODE -ne 0) { throw "Stable SQLite logical snapshot failed: $($output -join ' ')" }
-  return (($output -join "`n") | ConvertFrom-Json)
-}
-
-function Get-ProtectedSnapshot([string]$PythonExe) {
-  $roots = @('config', 'db', 'library', 'voice_templates', 'voice_library')
-  $paths = @($roots | ForEach-Object { Join-Path $script:DataRoot $_ })
-  return [ordered]@{
-    tree = Get-TreeIdentity $paths $roots
-    sqlite = Get-SqliteLogicalSnapshot $PythonExe (Join-Path $script:DataRoot 'db\app.sqlite')
+function Get-RetainedTreeIdentity([string]$Root, [string[]]$ExcludedRelativeRoots = @()) {
+  # Relative path, size and SHA-256 of every file, plus every directory, below $Root. The
+  # SurrealDB store is a folder of files: it is hashed here only while no VoxVulgi process owns
+  # it, and it is never opened as a database by this script.
+  $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+  $rootItem = Get-Item -LiteralPath $rootFull -Force -ErrorAction SilentlyContinue
+  if (-not $rootItem -or -not $rootItem.PSIsContainer -or (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw "Retained-data tree root is missing or linked: $rootFull" }
+  $excluded = @($ExcludedRelativeRoots | ForEach-Object { $_.Replace('\', '/').Trim('/').ToLowerInvariant() } | Sort-Object -Unique)
+  $records = [Collections.Generic.List[string]]::new()
+  [int64]$bytes = 0
+  [int]$files = 0
+  [int]$directories = 0
+  $pending = [Collections.Generic.Stack[string]]::new()
+  $pending.Push($rootFull)
+  while ($pending.Count -gt 0) {
+    $directory = $pending.Pop()
+    foreach ($item in @(Get-ChildItem -LiteralPath $directory -Force)) {
+      $relative = $item.FullName.Substring($rootFull.Length).TrimStart('\').Replace('\', '/')
+      if ($excluded -ccontains $relative.ToLowerInvariant()) { continue }
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Retained-data tree contains a linked/reparse entry: $($item.FullName)" }
+      if ($item.PSIsContainer) {
+        $records.Add("D`t$relative`n"); $directories++
+        $pending.Push($item.FullName)
+      } else {
+        $records.Add("F`t$relative`t$($item.Length)`t$((Sha256 $item.FullName).ToLowerInvariant())`n")
+        $files++; $bytes += [int64]$item.Length
+      }
+    }
   }
+  $array = $records.ToArray()
+  [Array]::Sort($array, [StringComparer]::Ordinal)
+  return [ordered]@{ excluded_relative_roots = $excluded; file_count = $files; directory_count = $directories; byte_count = $bytes; tree_sha256 = (Hash-Text ($array -join '')).ToLowerInvariant(); identity_contract = 'sha256_records_v1' }
 }
 
 function Get-ManagedPayloadRoots {
@@ -384,7 +411,7 @@ function Assert-ManagedPayloadRefresh([object]$CleanBaseline, [object]$BeforeUpd
   }
 }
 
-function Start-ManagedUpdateProcessProbes {
+function Start-ManagedUpdateProcessProbes([string]$InstalledBinary) {
   $managed = Get-ManagedPayloadRoots
   $definitions = @(
     [ordered]@{
@@ -398,6 +425,15 @@ function Start-ManagedUpdateProcessProbes {
       path = Join-Path $managed.tools 'yt-dlp\yt-dlp.exe'
       arguments = @('--ignore-config', '--batch-file', '-')
       keep_stdin_open = $true
+    },
+    [ordered]@{
+      # The app's own database server, started the way no profile is touched: an in-memory
+      # store on an ephemeral loopback port. The installer must close it at its exact
+      # installed path before the core setup replaces that file.
+      name = 'installed_surreal_server'
+      path = Join-Path (Split-Path -Parent $InstalledBinary) 'runtime\surrealdb\surreal.exe'
+      arguments = @('start', 'memory', '--bind=127.0.0.1:0', '--unauthenticated', '--deny-net', '--log=error')
+      keep_stdin_open = $false
     }
   )
   $rows = [Collections.Generic.List[object]]::new()
@@ -575,59 +611,58 @@ function Assert-ProofIdentity([object]$Expected, [object]$Actual, [string]$Label
 }
 
 function Assert-ExactProofOutput([string]$ProofDir) {
-  $expected = @('localization_export.zip','localized_dub.mkv','localized_dub.wav','proof_summary.json','terminal_status.json','voice_report.json') | Sort-Object
+  $expected = @('localization_export.zip','localized_dub.mkv','localized_dub.wav','proof_summary.json','voice_report.json') | Sort-Object
   $items = @(Get-ChildItem -LiteralPath $ProofDir -Force)
   $names = @($items | ForEach-Object { $_.Name } | Sort-Object)
-  if (($names -join "`n") -cne ($expected -join "`n")) { throw "One-shot proof output membership is not the exact canonical six files: $($names -join ', ')" }
+  if (($names -join "`n") -cne ($expected -join "`n")) { throw "Offline proof output membership is not the exact canonical five files: $($names -join ', ')" }
   foreach ($item in $items) {
-    if ($item.PSIsContainer -or $item.Length -le 0 -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw "One-shot proof output is not a nonempty regular non-reparse file: $($item.FullName)" }
-    if (-not (Normalize-CanonicalPath $item.DirectoryName).Equals((Normalize-CanonicalPath $ProofDir), [StringComparison]::OrdinalIgnoreCase)) { throw "One-shot proof output is not a direct child of the bound output directory: $($item.FullName)" }
+    if ($item.PSIsContainer -or $item.Length -le 0 -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw "Offline proof output is not a nonempty regular non-reparse file: $($item.FullName)" }
+    if (-not (Normalize-CanonicalPath $item.DirectoryName).Equals((Normalize-CanonicalPath $ProofDir), [StringComparison]::OrdinalIgnoreCase)) { throw "Offline proof output is not a direct child of the bound output directory: $($item.FullName)" }
   }
   return $names
 }
 
-function Assert-ProofArtifactSemantics([object]$Summary, [string]$ProofDir) {
+function Assert-ProofArtifactSemantics([object]$Summary, [string]$ProofDir, [object]$ManagedRoots) {
   $jobsByType = @{}; foreach ($row in @($Summary.jobs)) { $jobsByType[[string]$row.job_type] = $row }
   $bindings = [ordered]@{ mix = 'mix_dub_preview_v1'; mux = 'mux_dub_preview_v1'; export_pack = 'export_pack_v1'; voice_report = 'dub_voice_preserving_v1' }
   $fileNames = [ordered]@{ mix = 'localized_dub.wav'; mux = 'localized_dub.mkv'; export_pack = 'localization_export.zip'; voice_report = 'voice_report.json' }
   foreach ($name in $bindings.Keys) {
     $artifact = $Summary.$name
     $job = $jobsByType[[string]$bindings[$name]]
-    if ($null -eq $job -or [string]$artifact.producer_job_id -cne [string]$job.id) { throw "One-shot $name producer_job_id is not bound to its exact succeeded proof job." }
+    if ($null -eq $job -or [string]$artifact.producer_job_id -cne [string]$job.id) { throw "Offline proof $name producer_job_id is not bound to its exact succeeded proof job." }
     $artifactPath = Normalize-CanonicalPath ([string]$artifact.path)
-    if (-not (Normalize-CanonicalPath (Split-Path -Parent $artifactPath)).Equals((Normalize-CanonicalPath $ProofDir), [StringComparison]::OrdinalIgnoreCase)) { throw "One-shot $name artifact is not a direct child of the bound proof output." }
-    if ([IO.Path]::GetFileName($artifactPath) -cne [string]$fileNames[$name]) { throw "One-shot $name artifact filename is not canonical." }
+    if (-not (Normalize-CanonicalPath (Split-Path -Parent $artifactPath)).Equals((Normalize-CanonicalPath $ProofDir), [StringComparison]::OrdinalIgnoreCase)) { throw "Offline proof $name artifact is not a direct child of the bound proof output." }
+    if ([IO.Path]::GetFileName($artifactPath) -cne [string]$fileNames[$name]) { throw "Offline proof $name artifact filename is not canonical." }
   }
 
-  $managed = Get-ManagedPayloadRoots
   $ffprobeCandidates = @(
-    (Join-Path $managed.tools 'ffmpeg\ffprobe.exe'),
-    (Join-Path $managed.tools 'ffmpeg\bin\ffprobe.exe')
+    (Join-Path $ManagedRoots.tools 'ffmpeg\ffprobe.exe'),
+    (Join-Path $ManagedRoots.tools 'ffmpeg\bin\ffprobe.exe')
   )
   $ffprobe = @($ffprobeCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) | Select-Object -First 1
-  if (-not $ffprobe) { throw 'Independent one-shot MKV semantic validation requires installed ffprobe.exe.' }
-  Assert-Leaf $ffprobe 'Installed ffprobe for one-shot proof validation' | Out-Null
-  $probeText = Invoke-Checked $ffprobe @('-v','error','-show_entries','stream=index,codec_type,codec_name:stream_tags=language,title','-show_entries','format=format_name','-of','json',[string]$Summary.mux.path) 'Independently ffprobe one-shot MKV' $script:EvidenceRoot
+  if (-not $ffprobe) { throw 'Independent offline proof MKV semantic validation requires installed ffprobe.exe.' }
+  Assert-Leaf $ffprobe 'Installed ffprobe for offline proof validation' | Out-Null
+  $probeText = Invoke-Checked $ffprobe @('-v','error','-show_entries','stream=index,codec_type,codec_name:stream_tags=language,title','-show_entries','format=format_name','-of','json',[string]$Summary.mux.path) 'Independently ffprobe offline proof MKV' $script:EvidenceRoot
   $probe = $probeText | ConvertFrom-Json
-  if (-not @(([string]$probe.format.format_name).Split(',') | Where-Object { $_ -ceq 'matroska' }).Count) { throw 'One-shot mux is not independently recognized as Matroska.' }
-  foreach ($type in @('video','audio','subtitle')) { if (@($probe.streams | Where-Object { [string]$_.codec_type -ceq $type }).Count -eq 0) { throw "One-shot mux lacks required $type stream." } }
+  if (-not @(([string]$probe.format.format_name).Split(',') | Where-Object { $_ -ceq 'matroska' }).Count) { throw 'Offline proof mux is not independently recognized as Matroska.' }
+  foreach ($type in @('video','audio','subtitle')) { if (@($probe.streams | Where-Object { [string]$_.codec_type -ceq $type }).Count -eq 0) { throw "Offline proof mux lacks required $type stream." } }
   foreach ($stream in @($probe.streams | Where-Object { [string]$_.codec_type -in @('audio','subtitle') })) {
-    if ([string]::IsNullOrWhiteSpace([string]$stream.tags.language) -or [string]::IsNullOrWhiteSpace([string]$stream.tags.title)) { throw "One-shot mux $($stream.codec_type) stream lacks truthful language/title metadata." }
+    if ([string]::IsNullOrWhiteSpace([string]$stream.tags.language) -or [string]::IsNullOrWhiteSpace([string]$stream.tags.title)) { throw "Offline proof mux $($stream.codec_type) stream lacks truthful language/title metadata." }
   }
 
-  Invoke-Checked $SevenZipPath @('t','-y',[string]$Summary.export_pack.path) 'Integrity-test one-shot export ZIP' $script:EvidenceRoot | Out-Null
-  $zipListing = Invoke-Checked $SevenZipPath @('l','-slt',[string]$Summary.export_pack.path) 'List one-shot export ZIP' $script:EvidenceRoot
+  Invoke-Checked $SevenZipPath @('t','-y',[string]$Summary.export_pack.path) 'Integrity-test offline proof export ZIP' $script:EvidenceRoot | Out-Null
+  $zipListing = Invoke-Checked $SevenZipPath @('l','-slt',[string]$Summary.export_pack.path) 'List offline proof export ZIP' $script:EvidenceRoot
   $zipMembers = @([regex]::Matches($zipListing, '(?im)^Path = (?<path>.+)$') | ForEach-Object { $_.Groups['path'].Value.Trim().Replace('\','/') })
-  foreach ($required in @('dub_preview/mix_dub_preview_v1.wav','dub_preview/mux_dub_preview_v1.mkv','provenance/manifest.json')) { if ($zipMembers -cnotcontains $required) { throw "One-shot export ZIP lacks required member $required" } }
-  if (-not @($zipMembers | Where-Object { $_.StartsWith('subtitles/source.', [StringComparison]::Ordinal) }).Count -or -not @($zipMembers | Where-Object { $_.StartsWith('subtitles/translated.', [StringComparison]::Ordinal) }).Count) { throw 'One-shot export ZIP lacks source or translated captions.' }
-  foreach ($member in $zipMembers) { if ($member.StartsWith('/') -or $member.Contains(':') -or $member.Split('/') -contains '..') { throw "One-shot export ZIP contains unsafe member $member" } }
+  foreach ($required in @('dub_preview/mix_dub_preview_v1.wav','dub_preview/mux_dub_preview_v1.mkv','provenance/manifest.json')) { if ($zipMembers -cnotcontains $required) { throw "Offline proof export ZIP lacks required member $required" } }
+  if (-not @($zipMembers | Where-Object { $_.StartsWith('subtitles/source.', [StringComparison]::Ordinal) }).Count -or -not @($zipMembers | Where-Object { $_.StartsWith('subtitles/translated.', [StringComparison]::Ordinal) }).Count) { throw 'Offline proof export ZIP lacks source or translated captions.' }
+  foreach ($member in $zipMembers) { if ($member.StartsWith('/') -or $member.Contains(':') -or $member.Split('/') -contains '..') { throw "Offline proof export ZIP contains unsafe member $member" } }
 
   $voice = Get-Content -Raw -LiteralPath ([string]$Summary.voice_report.path) | ConvertFrom-Json
-  if ([int]$voice.schema_version -ne 2 -or [string]$voice.outcome -cne 'succeeded' -or [string]$voice.proof_run_id -cne [string]$Summary.proof_run_id -or [string]$voice.producer_job_id -cne [string]$Summary.voice_report.producer_job_id) { throw 'One-shot voice report run/outcome/producer contract is invalid.' }
-  foreach ($field in @('backend_id','voice_clone_outcome','source_report_sha256')) { if ([string]::IsNullOrWhiteSpace([string]$voice.$field)) { throw "One-shot voice report field is empty: $field" } }
-  foreach ($field in @('kokoro_version','openvoice_version','cosyvoice_version','openvoice_models_dir')) { if ([string]::IsNullOrWhiteSpace([string]$voice.model_identity.$field)) { throw "One-shot governed voice model identity is incomplete: $field" } }
-  if ($voice.model_identity.openvoice_models_installed -ne $true -or [string]$voice.cache_identity.expected_lockfile_sha256 -notmatch '^[0-9a-fA-F]{64}$' -or [string]$voice.cache_identity.installed_lockfile_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'One-shot governed voice model/cache identity is incomplete.' }
-  if (-not (Normalize-CanonicalPath ([string]$voice.cache_identity.huggingface_cache_dir)).Equals((Normalize-CanonicalPath $managed.huggingface), [StringComparison]::OrdinalIgnoreCase)) { throw 'One-shot voice report Hugging Face cache identity escaped the installed payload.' }
+  if ([int]$voice.schema_version -ne 2 -or [string]$voice.outcome -cne 'succeeded' -or [string]$voice.proof_run_id -cne [string]$Summary.proof_run_id -or [string]$voice.producer_job_id -cne [string]$Summary.voice_report.producer_job_id) { throw 'Offline proof voice report run/outcome/producer contract is invalid.' }
+  foreach ($field in @('backend_id','voice_clone_outcome','source_report_sha256')) { if ([string]::IsNullOrWhiteSpace([string]$voice.$field)) { throw "Offline proof voice report field is empty: $field" } }
+  foreach ($field in @('kokoro_version','openvoice_version','cosyvoice_version','openvoice_models_dir')) { if ([string]::IsNullOrWhiteSpace([string]$voice.model_identity.$field)) { throw "Offline proof governed voice model identity is incomplete: $field" } }
+  if ($voice.model_identity.openvoice_models_installed -ne $true -or [string]$voice.cache_identity.expected_lockfile_sha256 -notmatch '^[0-9a-fA-F]{64}$' -or [string]$voice.cache_identity.installed_lockfile_sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Offline proof governed voice model/cache identity is incomplete.' }
+  if (-not (Normalize-CanonicalPath ([string]$voice.cache_identity.huggingface_cache_dir)).Equals((Normalize-CanonicalPath $ManagedRoots.huggingface), [StringComparison]::OrdinalIgnoreCase)) { throw 'Offline proof voice report Hugging Face cache identity escaped the installed payload copy.' }
   return [ordered]@{ mkv = $probe; zip_members = @($zipMembers | Sort-Object -Unique); voice = $voice; producer_bindings = $bindings }
 }
 
@@ -647,17 +682,21 @@ function Update-OwnedProcessObservation([int]$RootPid, [hashtable]$Observed) {
   }
 }
 
-function Assert-OwnedProcessObservationTerminal([hashtable]$Observed, [string]$InstalledBinary) {
+function Assert-OwnedProcessObservationTerminal([hashtable]$Observed, [string]$InstalledBinary, [string]$ProofRoot) {
   $installedRoot = Normalize-CanonicalPath (Split-Path -Parent $InstalledBinary)
-  $dataRoot = Normalize-CanonicalPath $script:DataRoot
-  $runtimeRoot = Normalize-CanonicalPath $script:RuntimeRoot
+  $proofRootFull = Normalize-CanonicalPath $ProofRoot
+  $consoleHost = Normalize-CanonicalPath (Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe')
   foreach ($row in $Observed.Values) {
     $path = Normalize-CanonicalPath ([string]$row.executable_path)
+    # The hidden app owns a WebView2 host and the console host of its database server; both
+    # are Windows components outside the installed product.
+    $isWebViewHost = [IO.Path]::GetFileName($path) -ieq 'msedgewebview2.exe' -and $path -match '(?i)\\Microsoft\\EdgeWebView\\Application\\'
     $allowed = $path.Equals((Normalize-CanonicalPath $InstalledBinary), [StringComparison]::OrdinalIgnoreCase) -or
       $path.StartsWith($installedRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
-      $path.StartsWith($dataRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
-      $path.StartsWith($runtimeRoot + '\', [StringComparison]::OrdinalIgnoreCase)
-    if (-not $allowed) { throw "Offline workflow spawned an executable outside the installed binary/payload roots: $path" }
+      $path.StartsWith($proofRootFull + '\', [StringComparison]::OrdinalIgnoreCase) -or
+      $path.Equals($consoleHost, [StringComparison]::OrdinalIgnoreCase) -or
+      $isWebViewHost
+    if (-not $allowed) { throw "Offline workflow spawned an executable outside the installed binary, the proof profile and the Windows console/WebView2 hosts: $path" }
     $live = Get-Process -Id ([int]$row.pid) -ErrorAction SilentlyContinue
     if ($live) {
       $livePath = try { Normalize-CanonicalPath $live.Path } catch { '' }
@@ -667,7 +706,218 @@ function Assert-OwnedProcessObservationTerminal([hashtable]$Observed, [string]$I
   return @($Observed.Values | Sort-Object pid)
 }
 
-function Get-OfflineWorkflowCanonicalState([string]$PythonExe, [object]$Summary, [string]$MediaPath) {
+function New-ProofProfile([string]$Label) {
+  # A hidden launch refuses the standard app-data folder, so every proof launch gets its own
+  # folder beside it. Nothing here is ever the operator's data.
+  $parent = [IO.Path]::GetFullPath($script:ProofProfileParent).TrimEnd('\')
+  foreach ($standard in @($script:UserDataRoot, (Split-Path -Parent $script:RuntimeRoot))) {
+    $standardFull = [IO.Path]::GetFullPath($standard).TrimEnd('\')
+    if ($parent.Equals($standardFull, [StringComparison]::OrdinalIgnoreCase) -or
+        $parent.StartsWith($standardFull + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $standardFull.StartsWith($parent + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Proof profile parent overlaps a standard VoxVulgi data folder: $standardFull" }
+  }
+  $proofRoot = Join-Path $parent ("{0}_{1}" -f $Label, [Guid]::NewGuid().ToString('N'))
+  if (Test-Path -LiteralPath $proofRoot) { throw "Proof profile already exists: $proofRoot" }
+  [IO.Directory]::CreateDirectory($proofRoot) | Out-Null
+  Assert-NoReparsePathChain $proofRoot 'Proof profile'
+  $script:OwnedProofProfiles.Add($proofRoot)
+  return $proofRoot
+}
+
+function Remove-OwnedProofProfiles {
+  $parent = [IO.Path]::GetFullPath($script:ProofProfileParent).TrimEnd('\')
+  foreach ($proofRoot in @($script:OwnedProofProfiles)) {
+    $full = [IO.Path]::GetFullPath([string]$proofRoot).TrimEnd('\')
+    if (-not (Test-Path -LiteralPath $full)) { continue }
+    if (-not $script:ProofPassed) { Step "Proof profile kept for diagnosis: $full"; continue }
+    if (-not (Split-Path -Parent $full).Equals($parent, [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $full) -notmatch '^[a-z_]+_[0-9a-f]{32}$') { throw "Refusing to remove an unowned proof profile path: $full" }
+    Assert-NoReparsePathChain $full 'Proof profile cleanup'
+    [IO.Directory]::Delete($full, $true)
+  }
+  $script:OwnedProofProfiles.Clear()
+}
+
+function Get-ProofManagedPayloadRoots([string]$ProofRoot) {
+  $runtime = Join-Path $ProofRoot 'installed_local_app_data\runtime'
+  $pointer = Get-Content -Raw -LiteralPath (Assert-Leaf (Join-Path $runtime 'current.json') 'Proof-profile runtime pointer').FullName | ConvertFrom-Json
+  $generation = Join-Path $runtime ("generations\" + [string]$pointer.runtime_id)
+  return [ordered]@{
+    tools = Join-Path $generation 'tools'
+    models = Join-Path $generation 'models'
+    huggingface = Join-Path $generation 'cache\huggingface'
+    voice_backends = Join-Path $generation 'voice_backends'
+  }
+}
+
+function Copy-InstalledRuntimeIntoProofProfile([string]$ProofRoot, [object]$InstalledPayload) {
+  # The installed-profile proof launch accepts a managed runtime only inside its own profile,
+  # so the selected installed generation is copied there and proven byte-identical.
+  $generation = Get-SelectedRuntimeGenerationRoot
+  $target = Join-Path $ProofRoot 'installed_local_app_data\runtime'
+  if (Test-Path -LiteralPath $target) { throw 'Proof-profile runtime copy target is not fresh.' }
+  $targetGeneration = Join-Path $target ("generations\" + (Split-Path -Leaf $generation))
+  [IO.Directory]::CreateDirectory($targetGeneration) | Out-Null
+  & robocopy.exe $generation $targetGeneration /E /COPY:DAT /A-:R /DCOPY:DAT /R:1 /W:1 /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "Copying the installed runtime generation into the proof profile failed with robocopy exit $LASTEXITCODE." }
+  [IO.File]::Copy((Join-Path $script:RuntimeRoot 'current.json'), (Join-Path $target 'current.json'), $false)
+  if ((Sha256 (Join-Path $targetGeneration 'runtime_manifest.json')) -cne (Sha256 (Join-Path $generation 'runtime_manifest.json'))) { throw 'Proof-profile runtime manifest differs from the installed generation.' }
+  $copied = Get-ProofManagedPayloadRoots $ProofRoot
+  $trees = [ordered]@{}
+  foreach ($name in @('tools', 'models', 'huggingface', 'voice_backends')) {
+    $identity = Get-ManagedPayloadTreeIdentity ([string]$copied.$name)
+    foreach ($field in @('file_count', 'directory_count', 'byte_count', 'empty_file_count', 'tree_sha256', 'identity_contract')) {
+      if ([string]$identity.$field -cne [string]$InstalledPayload.$name.tree_identity.$field) { throw "Proof-profile runtime copy differs from the installed $name tree at $field." }
+    }
+    $trees[$name] = $identity
+  }
+  return [ordered]@{ contract = 'voxvulgi.proof_profile_runtime_copy.v1'; source_generation = $generation; copy_generation = $targetGeneration; trees = $trees; byte_identical_to_installed_generation = $true }
+}
+
+function Invoke-Bridge([object]$Bridge, [string]$Method, [string]$Path, [object]$Body = $null, [int]$TimeoutSeconds = 30) {
+  # The app serves its agent bridge on a loopback port of its own; the port and token come
+  # from the sidecar the owned process wrote into its proof profile.
+  $request = @{ Uri = ('http://127.0.0.1:{0}{1}' -f [int]$Bridge.port, $Path); Method = $Method; TimeoutSec = $TimeoutSeconds; NoProxy = $true; SkipHttpErrorCheck = $true; ErrorAction = 'Stop' }
+  if ($null -ne $Body) {
+    $request['Body'] = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 30 -Compress))
+    $request['ContentType'] = 'application/json'
+  }
+  $response = Invoke-WebRequest @request
+  $text = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
+  if (-not [string]::IsNullOrEmpty([string]$Bridge.token) -and $text.Contains([string]$Bridge.token)) { throw "Bridge reply to $Path contains the bridge token." }
+  $value = if ([string]::IsNullOrWhiteSpace($text)) { $null } else { $text | ConvertFrom-Json }
+  return [pscustomobject]@{ status = [int]$response.StatusCode; body = $value; text = $text }
+}
+
+function Invoke-BridgeCommand([object]$Bridge, [string]$Command, [hashtable]$CommandInput = @{}, [int]$TimeoutSeconds = 180) {
+  $body = [ordered]@{ bridge_token = [string]$Bridge.token; actor_id = 'voxvulgi.offline-acceptance'; operation_id = [Guid]::NewGuid().ToString(); command = $Command; input = $CommandInput }
+  $reply = Invoke-Bridge $Bridge 'POST' '/agent/command' $body $TimeoutSeconds
+  if ($reply.status -ne 200 -or $null -eq $reply.body) { throw "Bridge command $Command failed with HTTP $($reply.status): $($reply.text)" }
+  if ($null -ne $reply.body.PSObject.Properties['status'] -and [string]$reply.body.status -cne 'completed') { throw "Bridge command $Command did not complete: $($reply.text)" }
+  if ($null -eq $reply.body.PSObject.Properties['result']) { throw "Bridge command $Command returned no result: $($reply.text)" }
+  return $reply.body.result
+}
+
+function Get-BridgeRows([object]$Bridge, [string]$Command, [hashtable]$CommandInput = @{}) {
+  # Every page of a paged listing; 500 rows is the largest page the bridge serves.
+  $rows = [Collections.Generic.List[object]]::new()
+  for ($offset = 0; $offset -le 1000000; $offset += 500) {
+    $page = @(Invoke-BridgeCommand $Bridge $Command (@{ limit = 500; offset = $offset } + $CommandInput))
+    foreach ($row in $page) { $rows.Add($row) }
+    if ($page.Count -lt 500) { return $rows.ToArray() }
+  }
+  throw "Bridge listing $Command did not end within its bounded page count."
+}
+
+function Start-InstalledHiddenApp([string]$Binary, [string]$ProofRoot, [string]$ExpectedVersion) {
+  if ($null -ne $script:OwnedAppProcess) { throw 'An owned hidden VoxVulgi process is already tracked.' }
+  $sidecarPath = Join-Path $ProofRoot 'agent_bridge.json'
+  foreach ($stale in @($sidecarPath, (Join-Path $ProofRoot 'agent_bridge_port.txt'))) { if (Test-Path -LiteralPath $stale) { throw "Proof profile holds a stale bridge sidecar before launch: $stale" } }
+  $startInfo = [Diagnostics.ProcessStartInfo]::new($Binary)
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.WorkingDirectory = Split-Path -Parent $Binary
+  # The only hidden launch of the installed layout: its sole argument, on a profile that is
+  # not the standard app-data folder. The app refuses anything else.
+  $startInfo.ArgumentList.Add('--surreal-installed-profile-proof')
+  $startInfo.Environment['VOXVULGI_AGENT_HEADLESS_BASE_DIR'] = $ProofRoot
+  $startInfo.Environment.Remove('WEBVIEW2_USER_DATA_FOLDER') | Out-Null
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $script:OwnedAppProcess = [Diagnostics.Process]::Start($startInfo)
+  $script:OwnedAppProfile = $ProofRoot
+  $process = $script:OwnedAppProcess
+  $deadline = [DateTime]::UtcNow.AddSeconds($AppStartTimeoutSeconds)
+  $bridge = $null
+  while ($null -eq $bridge -and [DateTime]::UtcNow -lt $deadline) {
+    if ($process.HasExited) { throw "Installed hidden VoxVulgi exited with code $($process.ExitCode) before publishing its bridge; see diagnostics\traces in $ProofRoot." }
+    if (Test-Path -LiteralPath $sidecarPath -PathType Leaf) {
+      $sidecar = try { Get-Content -Raw -LiteralPath $sidecarPath | ConvertFrom-Json } catch { $null }
+      if ($null -ne $sidecar -and [int]$sidecar.pid -eq $process.Id -and [int]$sidecar.port -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$sidecar.bridge_token)) {
+        $candidate = [pscustomobject]@{ port = [int]$sidecar.port; pid = [int]$sidecar.pid; token = [string]$sidecar.bridge_token }
+        $health = try { Invoke-Bridge $candidate 'GET' '/agent/health' $null 3 } catch { $null }
+        if ($null -ne $health -and $health.status -eq 200 -and [string]$health.body.status -ceq 'ok') { $bridge = $candidate }
+      }
+    }
+    if ($null -eq $bridge) { Start-Sleep -Milliseconds 500 }
+  }
+  if ($null -eq $bridge) { throw "Installed hidden VoxVulgi did not publish a live bridge within $AppStartTimeoutSeconds seconds." }
+  $watch.Stop()
+  $state = (Invoke-Bridge $bridge 'GET' '/agent/state' $null 30).body
+  if ($state.agent_headless -ne $true -or [string]$state.app_version -cne $ExpectedVersion) { throw "Installed hidden VoxVulgi state is not the expected hidden $ExpectedVersion app: $($state | ConvertTo-Json -Compress)" }
+  $capabilities = (Invoke-Bridge $bridge 'GET' '/agent/capabilities' $null 60).body
+  if ([string]$capabilities.profile -cne 'surrealdb_installed_profile_proof' -or $capabilities.actions_enabled -ne $true) { throw 'Installed hidden VoxVulgi is not the SurrealDB installed-profile proof with live actions.' }
+  if (-not (Normalize-CanonicalPath ([string]$capabilities.profile_root)).Equals((Normalize-CanonicalPath $ProofRoot), [StringComparison]::OrdinalIgnoreCase)) { throw 'Installed hidden VoxVulgi runs on a different profile than the proof profile.' }
+  if (@($capabilities.queue_commands).Count -eq 0) { throw 'Installed hidden VoxVulgi started without queue workers (Safe Mode); the acceptance flow needs them.' }
+  $script:OwnedBridge = $bridge
+  return [ordered]@{
+    pid = $process.Id; bridge_live_seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 1)
+    profile = [string]$capabilities.profile; profile_root = [string]$capabilities.profile_root
+    app_version = [string]$state.app_version; agent_headless = $true
+    runtime = $capabilities.runtime; migration = $capabilities.migration; queue_paused_at_start = $capabilities.queue_paused
+    served = [ordered]@{ commands = @($capabilities.commands).Count; queue_commands = @($capabilities.queue_commands).Count; endpoints = @($capabilities.endpoints).Count }
+  }
+}
+
+function Assert-HiddenAppUsesProofRuntime([object]$Launch, [string]$ProofRoot) {
+  # The hidden app must run on the managed generation copied into its proof profile, with no
+  # developer fallback, exactly as an installed app runs on its selected generation.
+  $runtime = Join-Path $ProofRoot 'installed_local_app_data\runtime'
+  $pointer = Get-Content -Raw -LiteralPath (Join-Path $runtime 'current.json') | ConvertFrom-Json
+  $generation = Normalize-CanonicalPath (Join-Path $runtime ("generations\" + [string]$pointer.runtime_id))
+  if ([string]$Launch.runtime.fallback_policy -cne 'managed_generation_only' -or [string]$Launch.runtime.runtime_id -cne [string]$pointer.runtime_id -or
+      -not ([string]$Launch.runtime.manifest_sha256).Equals([string]$pointer.manifest_sha256, [StringComparison]::OrdinalIgnoreCase) -or
+      -not (Normalize-CanonicalPath ([string]$Launch.runtime.generation_root)).Equals($generation, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Installed hidden VoxVulgi does not run on the managed runtime generation of its proof profile: $($Launch.runtime | ConvertTo-Json -Compress)"
+  }
+}
+
+function Stop-InstalledHiddenApp([int]$TimeoutSeconds = 240) {
+  # The normal close: WM_CLOSE to the owned process's own hidden main window, so the app
+  # stops its queue workers and then its database server, as a user's window close does.
+  $process = $script:OwnedAppProcess
+  if ($null -eq $process -or $process.HasExited) { throw 'No live owned hidden VoxVulgi process to close.' }
+  $observed = @{}
+  Update-OwnedProcessObservation $process.Id $observed
+  $windows = @([VoxVulgi.OfflineProofNative]::FindProcessWindows([uint32]$process.Id, 'VoxVulgi'))
+  if ($windows.Count -ne 1) { throw "Expected exactly one main window of the owned hidden VoxVulgi process, found $($windows.Count)." }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  if (-not [VoxVulgi.OfflineProofNative]::PostMessageW($windows[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'The close request to the owned hidden VoxVulgi window was not accepted.' }
+  if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { throw "Installed hidden VoxVulgi did not exit within $TimeoutSeconds seconds of its normal close." }
+  $exitCode = $process.ExitCode
+  $descendantDeadline = [DateTime]::UtcNow.AddSeconds(60)
+  do {
+    $live = [Collections.Generic.List[object]]::new()
+    foreach ($row in $observed.Values) {
+      $candidate = Get-Process -Id ([int]$row.pid) -ErrorAction SilentlyContinue
+      if ($null -eq $candidate) { continue }
+      $candidatePath = try { Normalize-CanonicalPath $candidate.Path } catch { '' }
+      if ($candidatePath.Equals([string]$row.executable_path, [StringComparison]::OrdinalIgnoreCase)) { $live.Add($row) }
+    }
+    if ($live.Count -gt 0) { Start-Sleep -Milliseconds 250 }
+  } while ($live.Count -gt 0 -and [DateTime]::UtcNow -lt $descendantDeadline)
+  $watch.Stop()
+  $profileRoot = [string]$script:OwnedAppProfile
+  $script:OwnedAppProcess = $null
+  $script:OwnedBridge = $null
+  if ($exitCode -ne 0) { throw "Installed hidden VoxVulgi exited with code $exitCode after its normal close." }
+  if ($live.Count -gt 0) { throw "Installed hidden VoxVulgi left $($live.Count) live child process(es) after its normal close." }
+  foreach ($sidecar in @('agent_bridge.json', 'agent_bridge_port.txt')) { if (Test-Path -LiteralPath (Join-Path $profileRoot $sidecar)) { throw "Installed hidden VoxVulgi left its bridge sidecar after a normal close: $sidecar" } }
+  return [ordered]@{ exit_code = $exitCode; close_seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 1); observed_executables = @($observed.Values | Sort-Object pid); live_children_after_close = 0; bridge_sidecars_removed = $true }
+}
+
+function Wait-BridgeJob([object]$Bridge, [string]$JobId, [int]$TimeoutSeconds) {
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $row = @(Get-BridgeRows $Bridge 'jobs_list' | Where-Object { [string]$_.id -ceq $JobId })
+    if ($row.Count -eq 1 -and [string]$row[0].status -in @('succeeded', 'failed', 'canceled')) {
+      if ([string]$row[0].status -cne 'succeeded') { throw "Job $JobId ended as $($row[0].status): $($row[0].error)" }
+      return $row[0]
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  throw "Job $JobId did not finish within $TimeoutSeconds seconds."
+}
+
+function Get-OfflineWorkflowCanonicalState([object]$Bridge, [object]$Summary, [string]$MediaPath, [string]$ProofRoot) {
   $required = @('import_local','asr_local','translate_local','diarize_local_v1','separate_audio_demucs_v1','dub_voice_preserving_v1','mix_dub_preview_v1','mux_dub_preview_v1','export_pack_v1')
   foreach ($field in @('item_id','first_stage','final_stage','source_track_id','translated_track_id')) {
     if ([string]::IsNullOrWhiteSpace([string]$Summary.$field)) { throw "Offline workflow summary field is empty: $field" }
@@ -695,225 +945,127 @@ function Get-OfflineWorkflowCanonicalState([string]$PythonExe, [object]$Summary,
     if ($successful.Count -eq 0) { throw "Offline workflow summary lacks a succeeded required job row: $jobType" }
   }
 
-  $database = Join-Path $script:DataRoot 'db\app.sqlite'
-  Assert-Leaf $database 'Canonical offline-workflow SQLite database' | Out-Null
-  $code = @'
-import json,sqlite3,sys
-db,item_id,source_id,translated_id=sys.argv[1:5]; job_ids=sys.argv[5:]
-c=sqlite3.connect('file:'+db.replace('\\','/')+'?mode=ro',uri=True)
-c.execute('PRAGMA query_only=ON')
-def one(sql,args,label):
-    cur=c.execute(sql,args); names=[d[0] for d in cur.description]; rows=cur.fetchall()
-    if len(rows)!=1: raise RuntimeError(f'{label} row count was {len(rows)}, expected 1')
-    return dict(zip(names,rows[0]))
-item=one('SELECT id,source_type,source_uri,media_path FROM library_item WHERE id=?',(item_id,),'library item')
-source=one('SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track WHERE id=?',(source_id,),'source track')
-translated=one('SELECT id,item_id,kind,lang,format,path,created_by,version FROM subtitle_track WHERE id=?',(translated_id,),'translated track')
-with open(translated['path'],'r',encoding='utf-8-sig') as f: doc=json.load(f)
-speakers=sorted({str(row.get('speaker','')).strip() for row in doc.get('segments',[]) if str(row.get('speaker','')).strip()})
-placeholders=','.join('?' for _ in job_ids)
-jobs=[]
-for row in c.execute(f'SELECT id,item_id,batch_id,type,status,created_at_ms,started_at_ms,finished_at_ms FROM job WHERE id IN ({placeholders}) ORDER BY type,id',job_ids):
-    jobs.append(dict(zip(('id','item_id','batch_id','job_type','status','created_at_ms','started_at_ms','finished_at_ms'),row)))
-print(json.dumps({'item':item,'source_track':source,'translated_track':translated,'translated_document':{'schema_version':doc.get('schema_version'),'kind':doc.get('kind'),'lang':doc.get('lang'),'speaker_keys':speakers},'jobs':jobs},ensure_ascii=False,separators=(',',':'),sort_keys=True))
-'@
-  $output = @(& $PythonExe -c $code $database ([string]$Summary.item_id) ([string]$Summary.source_track_id) ([string]$Summary.translated_track_id) @jobIds 2>&1)
-  if ($LASTEXITCODE -ne 0) { throw "Independent offline-workflow SQLite/subtitle query failed: $($output -join ' ')" }
-  $canonical = (($output -join "`n") | ConvertFrom-Json)
-  if ([string]$canonical.item.id -cne [string]$Summary.item_id -or [string]$canonical.item.source_type -cne 'local_file' -or [string]::IsNullOrWhiteSpace([string]$canonical.item.source_uri) -or [string]::IsNullOrWhiteSpace([string]$canonical.item.media_path)) { throw 'Canonical proof library item is missing or invalid.' }
-  if (-not (Normalize-CanonicalPath ([string]$canonical.item.source_uri)).Equals((Normalize-CanonicalPath $MediaPath), [StringComparison]::OrdinalIgnoreCase)) { throw 'Canonical proof library item does not bind the explicit source media.' }
-  if ([string]$canonical.source_track.id -cne [string]$Summary.source_track_id -or [string]$canonical.source_track.item_id -cne [string]$Summary.item_id -or [string]$canonical.source_track.kind -cne 'source') { throw 'Canonical source subtitle-track postcondition differs from the summary.' }
-  if ([string]$canonical.translated_track.id -cne [string]$Summary.translated_track_id -or [string]$canonical.translated_track.item_id -cne [string]$Summary.item_id -or [string]$canonical.translated_track.kind -cne 'translated' -or [string]$canonical.translated_track.lang -cne 'en') { throw 'Canonical translated subtitle-track postcondition differs from the summary.' }
-  if ([int]$canonical.translated_document.schema_version -ne 1 -or [string]$canonical.translated_document.kind -cne 'translated' -or [string]$canonical.translated_document.lang -cne 'en' -or (@($canonical.translated_document.speaker_keys) -join "`n") -cne (@($speakerKeys | Sort-Object) -join "`n")) { throw 'Canonical translated subtitle document does not contain the summary speaker keys.' }
-  foreach ($trackName in @('source_track','translated_track')) {
-    $trackPath = [IO.Path]::GetFullPath([string]$canonical.$trackName.path)
-    if (-not (Normalize-CanonicalPath $trackPath).StartsWith((Normalize-CanonicalPath $script:DataRoot) + '\\', [StringComparison]::OrdinalIgnoreCase)) { throw "Canonical $trackName path escaped app-data." }
+  # Independent re-read of the canonical SurrealDB records through the running app's own read
+  # commands. The app owns the store while it runs, so this script never opens it.
+  $items = @(Invoke-BridgeCommand $Bridge 'library_get_many' @{ item_ids = @([string]$Summary.item_id) })
+  if ($items.Count -ne 1 -or [string]$items[0].id -cne [string]$Summary.item_id -or [string]$items[0].source_type -cne 'local_file' -or [string]::IsNullOrWhiteSpace([string]$items[0].source_uri) -or [string]::IsNullOrWhiteSpace([string]$items[0].media_path)) { throw 'Canonical proof library item is missing or invalid.' }
+  if (-not (Normalize-CanonicalPath ([string]$items[0].source_uri)).Equals((Normalize-CanonicalPath $MediaPath), [StringComparison]::OrdinalIgnoreCase)) { throw 'Canonical proof library item does not bind the explicit source media.' }
+  $item = [ordered]@{ id = [string]$items[0].id; source_type = [string]$items[0].source_type; source_uri = [string]$items[0].source_uri; media_path = [string]$items[0].media_path }
+  $outputs = Invoke-BridgeCommand $Bridge 'item_outputs' @{ item_id = [string]$Summary.item_id }
+  $tracks = [ordered]@{}
+  foreach ($trackName in @('latest_source_track_path', 'latest_translated_en_track_path')) {
+    $trackPath = [IO.Path]::GetFullPath((Normalize-CanonicalPath ([string]$outputs.$trackName)))
+    if (-not $trackPath.StartsWith((Normalize-CanonicalPath $ProofRoot) + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Canonical $trackName escaped the proof profile." }
     Assert-Leaf $trackPath "Canonical $trackName artifact" | Out-Null
-    $canonical.$trackName | Add-Member -NotePropertyName sha256 -NotePropertyValue (Sha256 $trackPath) -Force
-    $canonical.$trackName | Add-Member -NotePropertyName bytes -NotePropertyValue ([int64](Get-Item -LiteralPath $trackPath).Length) -Force
+    $tracks[$trackName] = [ordered]@{ path = $trackPath; sha256 = Sha256 $trackPath; bytes = [int64](Get-Item -LiteralPath $trackPath).Length }
   }
-  $canonicalJobs = @($canonical.jobs)
+  $translatedDocument = Get-Content -Raw -LiteralPath ([string]$tracks.latest_translated_en_track_path.path) | ConvertFrom-Json
+  $documentSpeakers = @($translatedDocument.segments | ForEach-Object { ([string]$_.speaker).Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+  if (($documentSpeakers -join "`n") -cne (@($speakerKeys | Sort-Object) -join "`n")) { throw 'Canonical translated subtitle document does not contain the summary speaker keys.' }
+  $canonicalJobs = @(Get-BridgeRows $Bridge 'jobs_list' | Where-Object { $jobIds -ccontains [string]$_.id } | ForEach-Object {
+    [ordered]@{ id = [string]$_.id; item_id = [string]$_.item_id; batch_id = $_.batch_id; job_type = [string]$_.job_type; status = [string]$_.status; created_at_ms = $_.created_at_ms; started_at_ms = $_.started_at_ms; finished_at_ms = $_.finished_at_ms }
+  } | Sort-Object { [string]$_.job_type }, { [string]$_.id })
   $canonicalJobIds = @($canonicalJobs | ForEach-Object { [string]$_.id })
-  if ($canonicalJobs.Count -ne $summaryJobs.Count -or @($canonicalJobIds | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -ne 0 -or @($canonicalJobIds | Sort-Object -Unique).Count -ne $canonicalJobs.Count) { throw 'Canonical SQLite job set is omitted, duplicated, or differs in count from the proof summary.' }
-  $canonicalRequiredJobs = @($canonicalJobs | Where-Object { $required -ccontains [string]$_.job_type })
-  $canonicalRequiredTypes = @($canonicalRequiredJobs | ForEach-Object { [string]$_.job_type } | Sort-Object -Unique)
-  if (($canonicalRequiredTypes -join "`n") -cne (@($required | Sort-Object) -join "`n")) { throw 'Canonical SQLite job rows do not contain the exact required job-type set.' }
-  foreach ($row in $canonicalRequiredJobs) {
-    if ([string]$row.status -cne 'succeeded' -or $null -eq $row.created_at_ms -or $null -eq $row.started_at_ms -or $null -eq $row.finished_at_ms -or [int64]$row.created_at_ms -lt [int64]$Summary.proof_started_at_ms -or [int64]$row.started_at_ms -lt [int64]$row.created_at_ms -or [int64]$row.finished_at_ms -lt [int64]$row.started_at_ms) { throw "Canonical required job is not a current-flight durably succeeded row: $($row.id)" }
-  }
+  if ($canonicalJobs.Count -ne $summaryJobs.Count -or @($canonicalJobIds | Sort-Object -Unique).Count -ne $canonicalJobs.Count) { throw 'Canonical SurrealDB job set is omitted, duplicated, or differs in count from the proof summary.' }
+  $canonicalRequiredTypes = @($canonicalJobs | Where-Object { $required -ccontains [string]$_.job_type } | ForEach-Object { [string]$_.job_type } | Sort-Object -Unique)
+  if (($canonicalRequiredTypes -join "`n") -cne (@($required | Sort-Object) -join "`n")) { throw 'Canonical SurrealDB job records do not contain the exact required job-type set.' }
   $canonicalById = @{}; foreach ($row in $canonicalJobs) { $canonicalById[[string]$row.id] = $row }
   foreach ($row in $summaryJobs) {
     $id = [string]$row.id
-    if (-not $canonicalById.ContainsKey($id)) { throw "Summary job is absent from canonical SQLite: $id" }
-    $dbRow = $canonicalById[$id]
+    $record = $canonicalById[$id]
+    if ([string]$record.status -cne 'succeeded' -or $null -eq $record.created_at_ms -or $null -eq $record.started_at_ms -or $null -eq $record.finished_at_ms -or [int64]$record.created_at_ms -lt [int64]$Summary.proof_started_at_ms -or [int64]$record.started_at_ms -lt [int64]$record.created_at_ms -or [int64]$record.finished_at_ms -lt [int64]$record.started_at_ms) { throw "Canonical required job is not a current-flight durably succeeded record: $id" }
+    if ([string]$record.item_id -cne [string]$Summary.item_id) { throw "Canonical job belongs to another library item: $id" }
     foreach ($field in @('job_type','status','batch_id','created_at_ms','started_at_ms','finished_at_ms')) {
-      if ([string]$dbRow.$field -cne [string]$row.$field) { throw "Summary/canonical job mismatch for $id at $field" }
+      if ([string]$record.$field -cne [string]$row.$field) { throw "Summary/canonical job mismatch for $id at $field" }
     }
   }
-  foreach ($jobType in $required) {
-    if (@($canonical.jobs | Where-Object { [string]$_.job_type -ceq $jobType -and [string]$_.status -ceq 'succeeded' }).Count -eq 0) { throw "Canonical SQLite lacks a succeeded required job row: $jobType" }
-  }
-  return [ordered]@{ contract = 'independent_canonical_offline_workflow_v1'; required_job_types = $required; item = $canonical.item; source_track = $canonical.source_track; translated_track = $canonical.translated_track; translated_document = $canonical.translated_document; jobs = @($canonical.jobs); verified = $true }
+  return [ordered]@{ contract = 'independent_canonical_offline_workflow_v2'; source = 'installed app read commands over its SurrealDB store'; required_job_types = $required; item = $item; tracks = $tracks; translated_document = [ordered]@{ speaker_keys = $documentSpeakers }; jobs = @($canonicalJobs); verified = $true }
 }
 
-function Get-SeedSqliteSnapshot([string]$PythonExe, [string]$DatabasePath, [string]$LibraryItemId) {
-  Assert-Leaf $DatabasePath 'Canonical app SQLite database for update-preservation proof' | Out-Null
-  $code = @'
-import json,sqlite3,sys
-p,library_item_id=sys.argv[1:3]
-c=sqlite3.connect('file:'+p.replace('\\','/')+'?mode=ro',uri=True)
-c.execute('PRAGMA query_only=ON')
-def one(table,where,args):
-    cur=c.execute('SELECT * FROM "'+table.replace('"','""')+'" WHERE '+where,args)
-    names=[d[0] for d in cur.description]
-    rows=cur.fetchall()
-    if len(rows)!=1:
-        raise RuntimeError(f'{table} representative row count was {len(rows)}, expected 1')
-    value={}
-    for name,item in zip(names,rows[0]):
-        value[name]={'bytes':item.hex()} if isinstance(item,bytes) else item
-    return value
-result={
-  'subscription_list':one('youtube_subscription_group','id=?',('offline-update-proof-subscription-list',)),
-  'playlist':one('youtube_subscription','id=?',('offline-update-proof-playlist',)),
-  'video_library':one('video_library','id=?',('offline-update-proof-library',)),
-  'library_item':one('library_item','id=?',(library_item_id,)),
-  'membership':one('youtube_subscription_group_member','subscription_id=? AND group_id=?',('offline-update-proof-playlist','offline-update-proof-subscription-list')),
-}
-print(json.dumps(result,ensure_ascii=False,separators=(',',':'),sort_keys=True))
-'@
-  $output = @(& $PythonExe -c $code $DatabasePath $LibraryItemId 2>&1)
-  if ($LASTEXITCODE -ne 0) { throw "Independent representative SQLite snapshot failed: $($output -join ' ')" }
-  return (($output -join "`n") | ConvertFrom-Json)
-}
-
-function Get-RepresentativeUpdateState([string]$PythonExe, [object]$SeedReceipt, [string]$MediaPath) {
-  $preferencePath = [IO.Path]::GetFullPath([string]$SeedReceipt.preference_config_path)
-  Assert-Leaf $preferencePath 'Canonical representative preference config' | Out-Null
-  if (-not (Normalize-CanonicalPath $preferencePath).StartsWith((Normalize-CanonicalPath $script:DataRoot) + '\\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Representative preference config escaped the isolated app-data root.' }
-  $preference = Get-Content -Raw -LiteralPath $preferencePath | ConvertFrom-Json
-  $defaultId = [string]$preference.default_preset_id
-  $defaults = @($preference.presets | Where-Object { [string]$_.id -ceq $defaultId })
-  if ($defaultId -cne [string]$SeedReceipt.preference_default_preset_id -or $defaults.Count -ne 1) { throw 'Representative default preference does not have one exact canonical preset.' }
-  $default = $defaults[0]
-  if ([string]$default.title -cne 'Offline update preservation preset' -or [int]$default.yt_dlp_concurrent_fragments -ne 3 -or [string]$default.yt_dlp_limit_rate -cne '17M' -or [int]$default.yt_dlp_sleep_requests -ne 2) { throw 'Representative preference marker/settings are absent from the canonical config.' }
-  if ((Sha256 $preferencePath) -cne ([string]$SeedReceipt.logical_sha256.preferences).ToUpperInvariant()) { throw 'Representative preference receipt hash differs from canonical config bytes.' }
-
-  $databasePath = Join-Path $script:DataRoot 'db\app.sqlite'
-  $rows = Get-SeedSqliteSnapshot $PythonExe $databasePath ([string]$SeedReceipt.library_item.id)
-  if ([string]$rows.subscription_list.id -cne 'offline-update-proof-subscription-list' -or [string]$rows.subscription_list.name -cne 'Offline update preservation subscriptions') { throw 'Representative subscription-list row is absent or altered.' }
-  if ([string]$rows.playlist.id -cne 'offline-update-proof-playlist' -or [string]$rows.playlist.title -cne 'Offline update preservation playlist' -or [string]$rows.playlist.source_url -cne 'https://www.youtube.com/playlist?list=PLVOXVULGIOFFLINEUPDATE' -or [string]$rows.playlist.folder_map -cne 'offline_update_playlist' -or [string]$rows.playlist.library_id -cne 'offline-update-proof-library' -or [int]$rows.playlist.active -ne 1 -or [int]$rows.playlist.refresh_interval_minutes -ne 733 -or [string]$rows.playlist.preset_id -cne $defaultId) { throw 'Representative playlist row is absent or altered.' }
-  if ([string]$rows.membership.subscription_id -cne 'offline-update-proof-playlist' -or [string]$rows.membership.group_id -cne 'offline-update-proof-subscription-list') { throw 'Representative playlist/subscription-list membership is absent or altered.' }
-  $expectedLibraryRoot = Normalize-CanonicalPath (Join-Path $script:DataRoot 'offline_update_proof_library')
-  if ([string]$rows.video_library.id -cne 'offline-update-proof-library' -or [string]$rows.video_library.name -cne 'Offline update preservation library' -or -not (Normalize-CanonicalPath ([string]$rows.video_library.root_path)).Equals($expectedLibraryRoot, [StringComparison]::OrdinalIgnoreCase) -or [int]$rows.video_library.active -ne 1) { throw 'Representative video-library row is absent or altered.' }
-  $canonicalMedia = Normalize-CanonicalPath $MediaPath
-  if ([string]$rows.library_item.id -cne [string]$SeedReceipt.library_item.id -or [string]$rows.library_item.source_type -cne 'local_file' -or -not (Normalize-CanonicalPath ([string]$rows.library_item.source_uri)).Equals($canonicalMedia, [StringComparison]::OrdinalIgnoreCase)) { throw 'Representative library metadata row is absent or altered.' }
-
-  $protected = Get-ProtectedSnapshot $PythonExe
-  return [ordered]@{
-    protected = $protected
-    preferences = [ordered]@{ path = $preferencePath; sha256 = Sha256 $preferencePath; default_preset_id = $defaultId; default_preset = $default }
-    representative_sqlite = $rows
-    required_classes = [ordered]@{ preferences = $true; subscription_lists = $true; playlists = $true; video_libraries = $true; library_items = $true }
-  }
-}
-
-function Invoke-InstalledUpdatePreservationSeed([string]$Binary, [string]$MediaPath, [string]$ExpectedVersion, [string]$PythonExe) {
-  $seedRoot = [IO.Path]::GetFullPath($script:DataRoot)
-  $mediaFull = [IO.Path]::GetFullPath($MediaPath)
-  $receiptPath = Join-Path $seedRoot 'diagnostics\offline_update_preservation_seed\seed_receipt.json'
-  if (Test-Path -LiteralPath $receiptPath) { throw 'Update-preservation seed receipt path is not fresh.' }
-  $process = Invoke-BoundedProcess $Binary @('--agent-headless', '--offline-update-preservation-seed', '--seed-root', $seedRoot, '--seed-media', $mediaFull) $WorkflowTimeoutSeconds 'Seed representative update-preservation state through installed product APIs' @{ VOXVULGI_AGENT_HEADLESS_BASE_DIR = $seedRoot }
-  if ($process.exit_code -ne 0) { throw "Installed update-preservation seed exited $($process.exit_code)." }
-  Assert-Leaf $receiptPath 'Installed product update-preservation seed receipt' | Out-Null
-  $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
-  if ([int]$receipt.schema_version -ne 1 -or [string]$receipt.kind -cne 'voxvulgi_offline_update_preservation_seed' -or [string]$receipt.outcome -cne 'seeded' -or [int64]$receipt.generated_at_ms -le 0 -or [string]::IsNullOrWhiteSpace([string]$receipt.engine_version)) { throw 'Installed product update-preservation seed receipt contract is invalid.' }
-  if (-not (Normalize-CanonicalPath ([string]$receipt.app_base_dir)).Equals((Normalize-CanonicalPath $seedRoot), [StringComparison]::OrdinalIgnoreCase) -or -not (Normalize-CanonicalPath ([string]$receipt.receipt_path)).Equals((Normalize-CanonicalPath $receiptPath), [StringComparison]::OrdinalIgnoreCase)) { throw 'Update-preservation seed receipt root/path binding is invalid.' }
-  if (-not (Normalize-CanonicalPath ([string]$receipt.seed_media_path)).Equals((Normalize-CanonicalPath $mediaFull), [StringComparison]::OrdinalIgnoreCase) -or ([string]$receipt.seed_media_sha256).ToUpperInvariant() -cne (Sha256 $mediaFull)) { throw 'Update-preservation seed media path/hash binding is invalid.' }
-  if ([string]$receipt.preference_marker -cne 'Offline update preservation preset' -or [string]::IsNullOrWhiteSpace([string]$receipt.preference_default_preset_id)) { throw 'Update-preservation preference receipt is incomplete.' }
-  foreach ($field in @('preferences', 'subscription_lists', 'playlists', 'video_libraries', 'library_items')) { if ([int]$receipt.counts.$field -ne 1) { throw "Update-preservation receipt did not seed exactly one representative $field class." } }
-  if ([string]$receipt.subscription_list.id -cne 'offline-update-proof-subscription-list' -or [string]$receipt.playlist.id -cne 'offline-update-proof-playlist' -or [string]$receipt.video_library.id -cne 'offline-update-proof-library' -or [string]::IsNullOrWhiteSpace([string]$receipt.library_item.id)) { throw 'Update-preservation receipt representative IDs are invalid.' }
-  foreach ($field in @('preferences', 'subscription_list', 'playlist', 'video_library', 'library_item')) { if ([string]$receipt.logical_sha256.$field -notmatch '^[0-9a-f]{64}$') { throw "Update-preservation receipt logical hash is invalid for $field." } }
-  $canonical = Get-RepresentativeUpdateState $PythonExe $receipt $mediaFull
-  $snapshotPath = Join-Path $script:EvidenceRoot 'update_preservation_seed_receipt_snapshot.json'
-  if (Test-Path -LiteralPath $snapshotPath) { throw 'Update-preservation seed evidence target is not fresh.' }
-  [IO.File]::Copy($receiptPath, $snapshotPath, $false)
-  return [ordered]@{ process = $process; canonical_receipt = [ordered]@{ path = $receiptPath; sha256 = Sha256 $receiptPath }; receipt_snapshot = [ordered]@{ path = $snapshotPath; sha256 = Sha256 $snapshotPath }; receipt = $receipt; canonical_state = $canonical }
-}
-
-function Invoke-InstalledOneShotWorkflow([string]$Binary, [string]$MediaPath, [string]$ExpectedVersion, [string]$PythonExe) {
-  $proofDir = Join-Path $script:DataRoot 'diagnostics\offline_localization_proof'
-  $summaryPath = Join-Path $proofDir 'proof_summary.json'
-  $terminalPath = Join-Path $proofDir 'terminal_status.json'
-  $databasePath = Join-Path $script:DataRoot 'db\app.sqlite'
-  if (Test-Path -LiteralPath $databasePath) { throw 'One-shot proof requires app.sqlite to be absent before launch; historical proof state is forbidden.' }
-  if (Test-Path -LiteralPath $proofDir) {
-    Assert-NoReparsePathChain $proofDir 'One-shot proof output directory'
-    if (@(Get-ChildItem -LiteralPath $proofDir -Force).Count -ne 0) { throw 'One-shot proof output directory must be absent or empty before launch; stale outputs are forbidden.' }
-  }
-  $mediaFull = [IO.Path]::GetFullPath($MediaPath)
+function Invoke-InstalledOfflineWorkflow([object]$Bridge, [string]$Binary, [string]$ProofRoot, [string]$MediaPath, [string]$ExpectedVersion) {
+  # The proof media must live inside the profile the hidden app runs on.
+  $mediaDir = Join-Path $ProofRoot 'proof_media'
+  if (Test-Path -LiteralPath $mediaDir) { throw 'Proof media folder is not fresh.' }
+  [IO.Directory]::CreateDirectory($mediaDir) | Out-Null
+  $mediaFull = Join-Path $mediaDir ([IO.Path]::GetFileName($MediaPath))
+  [IO.File]::Copy($MediaPath, $mediaFull, $false)
   $mediaHash = Sha256 $mediaFull
-  $proofRoot = [IO.Path]::GetFullPath($script:DataRoot)
-  $rootIdentityBefore = Get-ProofDirectoryIdentity $proofRoot 'Installed one-shot proof root before launch'
-  $startInfo = [Diagnostics.ProcessStartInfo]::new($Binary)
-  $startInfo.UseShellExecute = $false
-  $startInfo.CreateNoWindow = $true
-  foreach ($argument in @('--agent-headless', '--offline-localization-proof', '--proof-media', $mediaFull, '--proof-root', $proofRoot, '--proof-asr-lang', $ProofAsrLang)) { $startInfo.ArgumentList.Add($argument) }
-  $startInfo.Environment['VOXVULGI_AGENT_HEADLESS_BASE_DIR'] = $proofRoot
-  $script:OwnedAppProcess = [Diagnostics.Process]::Start($startInfo)
-  $pid = $script:OwnedAppProcess.Id
+  if ($mediaHash -cne (Sha256 $MediaPath)) { throw 'Proof media copy differs from the explicit reference media.' }
+  $proofParent = Join-Path $ProofRoot 'diagnostics\offline_localization_proof'
+  if ((Test-Path -LiteralPath $proofParent) -and @(Get-ChildItem -LiteralPath $proofParent -Force).Count -ne 0) { throw 'Offline localization proof output must be absent or empty before the flight; stale outputs are forbidden.' }
+  $rootIdentityBefore = Get-ProofDirectoryIdentity $ProofRoot 'Proof profile before the offline workflow'
+  # A new data folder starts with its queue paused; the flight needs running queue workers.
+  Invoke-BridgeCommand $Bridge 'jobs_queue_control_set' @{ paused = $false } | Out-Null
+  if ((Invoke-BridgeCommand $Bridge 'jobs_queue_control_get').paused -ne $false) { throw 'The installed app job queue did not resume for the offline workflow.' }
+
+  $proofRunId = [Guid]::NewGuid().ToString('N')
+  $proofStartedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $accepted = Invoke-Bridge $Bridge 'POST' '/agent/localization_offline_proof' ([ordered]@{ media_path = $mediaFull; asr_lang = $ProofAsrLang; proof_run_id = $proofRunId; proof_started_at_ms = $proofStartedAtMs }) 120
+  if ($accepted.status -ne 202 -or [string]$accepted.body.state -cne 'running' -or [string]::IsNullOrWhiteSpace([string]$accepted.body.run_id)) { throw "Installed offline localization proof was not accepted (HTTP $($accepted.status)): $($accepted.text)" }
+  $flightId = [string]$accepted.body.run_id
+  $appPid = $script:OwnedAppProcess.Id
   $observedProcesses = @{}
-  Update-OwnedProcessObservation $pid $observedProcesses
+  Update-OwnedProcessObservation $appPid $observedProcesses
   $deadline = [DateTime]::UtcNow.AddSeconds($WorkflowTimeoutSeconds)
-  $nextProcessSample = [DateTime]::UtcNow
-  while (-not $script:OwnedAppProcess.HasExited -and [DateTime]::UtcNow -lt $deadline) {
-    if ([DateTime]::UtcNow -ge $nextProcessSample) { Update-OwnedProcessObservation $pid $observedProcesses; $nextProcessSample = [DateTime]::UtcNow.AddSeconds(1) }
-    Start-Sleep -Milliseconds 250
+  $status = $null
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if ($script:OwnedAppProcess.HasExited) { throw "Installed hidden VoxVulgi exited with code $($script:OwnedAppProcess.ExitCode) during the offline workflow." }
+    Update-OwnedProcessObservation $appPid $observedProcesses
+    $reply = Invoke-Bridge $Bridge 'GET' '/agent/localization_offline_proof' $null 30
+    if ($reply.status -ne 200) { throw "Installed offline localization proof status failed with HTTP $($reply.status): $($reply.text)" }
+    if ([string]$reply.body.state -cne 'running') { $status = $reply.body; break }
+    Start-Sleep -Milliseconds 1000
   }
-  if (-not $script:OwnedAppProcess.HasExited) { try { $script:OwnedAppProcess.Kill($true) } catch { }; throw "Installed one-shot localization proof exceeded $WorkflowTimeoutSeconds seconds." }
-  $exit = $script:OwnedAppProcess.ExitCode
-  if ($exit -ne 0) { throw "Installed one-shot localization proof exited $exit." }
-  $processObservation = Assert-OwnedProcessObservationTerminal $observedProcesses $Binary
-  $rootIdentityAfter = Get-ProofDirectoryIdentity $proofRoot 'Installed one-shot proof root after exit'
-  Assert-ProofIdentity $rootIdentityBefore $rootIdentityAfter 'Installed one-shot proof root'
-  $outputIdentity = Get-ProofDirectoryIdentity $proofDir 'Installed one-shot proof output after exit'
-  $outputMembers = Assert-ExactProofOutput $proofDir
-  Assert-Leaf $databasePath 'New one-shot proof SQLite database' | Out-Null
-  Assert-Leaf $terminalPath 'One-shot localization proof terminal status' | Out-Null
-  $terminal = Get-Content -Raw -LiteralPath $terminalPath | ConvertFrom-Json
-  if ([int]$terminal.schema_version -ne 2 -or [string]$terminal.kind -cne 'voxvulgi_offline_localization_proof_terminal' -or [string]$terminal.outcome -cne 'succeeded' -or [int]$terminal.exit_code -ne 0 -or $null -ne $terminal.error) { throw 'One-shot localization proof terminal contract did not attest schema-v2 success.' }
-  if ([string]$terminal.proof_run_id -notmatch '^[0-9a-f]{32}$' -or [int]$terminal.owner_pid -ne $pid) { throw 'One-shot terminal owner run/PID contract is invalid.' }
-  if (-not (Normalize-CanonicalPath ([string]$terminal.proof_root)).Equals((Normalize-CanonicalPath $proofRoot), [StringComparison]::OrdinalIgnoreCase) -or -not (Normalize-CanonicalPath ([string]$terminal.proof_root_canonical_path)).Equals((Normalize-CanonicalPath $proofRoot), [StringComparison]::OrdinalIgnoreCase)) { throw 'One-shot terminal proof_root mismatch.' }
-  Assert-ProofIdentity ([ordered]@{ canonical_path = [string]$terminal.proof_root_canonical_path; volume_serial = [string]$terminal.proof_root_volume_serial; file_id = [string]$terminal.proof_root_file_id }) $rootIdentityAfter 'One-shot terminal proof root'
-  Assert-ProofIdentity ([ordered]@{ canonical_path = [string]$terminal.proof_output_dir_canonical_path; volume_serial = [string]$terminal.proof_output_dir_volume_serial; file_id = [string]$terminal.proof_output_dir_file_id }) $outputIdentity 'One-shot terminal proof output'
-  if (-not (Normalize-CanonicalPath ([string]$terminal.proof_media_path)).Equals((Normalize-CanonicalPath $mediaFull), [StringComparison]::OrdinalIgnoreCase) -or [string]$terminal.proof_media_sha256 -cne $mediaHash) { throw 'One-shot terminal media path/hash mismatch.' }
-  if ([string]$terminal.app_version -cne $ExpectedVersion -or [string]::IsNullOrWhiteSpace([string]$terminal.engine_version) -or [int64]$terminal.started_at_ms -le 0 -or [int64]$terminal.finished_at_ms -lt [int64]$terminal.started_at_ms) { throw 'One-shot terminal version/timestamp contract is invalid.' }
-  if (-not (Normalize-CanonicalPath ([string]$terminal.proof_summary_path)).Equals((Normalize-CanonicalPath $summaryPath), [StringComparison]::OrdinalIgnoreCase)) { throw 'One-shot terminal summary path mismatch.' }
-  Assert-Leaf $summaryPath 'Installed one-shot localization proof summary' | Out-Null
-  if ((Sha256 $summaryPath) -cne [string]$terminal.proof_summary_sha256) { throw 'One-shot terminal summary hash mismatch.' }
-  $summary = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
-  if ([int]$summary.schema_version -ne 2 -or [string]$summary.outcome -cne 'succeeded' -or [string]$summary.engine_version -cne [string]$terminal.engine_version -or [string]$summary.proof_run_id -cne [string]$terminal.proof_run_id -or [int64]$summary.proof_started_at_ms -ne [int64]$terminal.started_at_ms) { throw 'One-shot localization proof summary contract did not attest the same schema-v2 run.' }
-  if (-not (Normalize-CanonicalPath ([string]$summary.media_path)).Equals((Normalize-CanonicalPath $mediaFull), [StringComparison]::OrdinalIgnoreCase) -or [string]$summary.media_sha256 -cne $mediaHash) { throw 'One-shot summary media path/hash mismatch.' }
+  if ($null -eq $status) { throw "Installed offline localization proof exceeded $WorkflowTimeoutSeconds seconds." }
+  if ([string]$status.run_id -cne $flightId -or [string]$status.state -cne 'succeeded' -or $null -ne $status.error -or $null -eq $status.summary) { throw "Installed offline localization proof ended as '$($status.state)': $($status.error)" }
+  $summary = $status.summary
+  if ([int]$summary.schema_version -ne 2 -or [string]$summary.outcome -cne 'succeeded' -or [string]::IsNullOrWhiteSpace([string]$summary.engine_version) -or [string]$summary.proof_run_id -cne $proofRunId -or [int64]$summary.proof_started_at_ms -ne $proofStartedAtMs) { throw 'Offline localization proof summary does not attest this schema-v2 flight.' }
+  if (-not (Normalize-CanonicalPath ([string]$summary.app_base_dir)).Equals((Normalize-CanonicalPath $ProofRoot), [StringComparison]::OrdinalIgnoreCase)) { throw 'Offline localization proof ran on a different data folder than the proof profile.' }
+  if (-not (Normalize-CanonicalPath ([string]$summary.media_path)).Equals((Normalize-CanonicalPath $mediaFull), [StringComparison]::OrdinalIgnoreCase) -or -not ([string]$summary.media_sha256).Equals($mediaHash, [StringComparison]::OrdinalIgnoreCase)) { throw 'Offline localization proof summary media path/hash mismatch.' }
   $requiredNetworkPolicy = @('HF_HUB_OFFLINE=1', 'TRANSFORMERS_OFFLINE=1', 'HF_DATASETS_OFFLINE=1', 'PIP_NO_INDEX=1', 'remote HTTP/HTTPS/ALL proxy forced to closed loopback port')
   foreach ($policy in $requiredNetworkPolicy) { if (-not @($summary.network_policy | Where-Object { [string]$_ -ceq $policy }).Count) { throw "Installed localization proof summary is missing network policy '$policy'." } }
+
+  $summaryPath = [IO.Path]::GetFullPath([string]$summary.proof_summary_path)
+  $proofDir = Split-Path -Parent $summaryPath
+  if (-not (Normalize-CanonicalPath (Split-Path -Parent $proofDir)).Equals((Normalize-CanonicalPath $proofParent), [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $proofDir) -notmatch '^run_\d+$') { throw 'Offline localization proof output is not one run folder of the proof profile.' }
+  if (@(Get-ChildItem -LiteralPath $proofParent -Force).Count -ne 1) { throw 'Offline localization proof left more than its one run folder.' }
+  $rootIdentityAfter = Get-ProofDirectoryIdentity $ProofRoot 'Proof profile after the offline workflow'
+  Assert-ProofIdentity $rootIdentityBefore $rootIdentityAfter 'Proof profile'
+  $outputIdentity = Get-ProofDirectoryIdentity $proofDir 'Offline proof output after the flight'
+  $outputMembers = Assert-ExactProofOutput $proofDir
+  Assert-Leaf $summaryPath 'Installed offline localization proof summary' | Out-Null
+  $onDisk = Get-Content -Raw -LiteralPath $summaryPath | ConvertFrom-Json
+  if ([string]$onDisk.proof_run_id -cne $proofRunId -or [string]$onDisk.item_id -cne [string]$summary.item_id -or [string]$onDisk.mux.sha256 -cne [string]$summary.mux.sha256) { throw 'Published proof_summary.json is not the summary of this flight.' }
   $artifacts = [ordered]@{}
   foreach ($name in @('mux', 'mix', 'export_pack', 'voice_report')) {
     $artifact = $summary.$name
     Assert-Leaf ([string]$artifact.path) "Installed workflow $name artifact" | Out-Null
     if ((Sha256 ([string]$artifact.path)) -cne ([string]$artifact.sha256).ToUpperInvariant() -or [int64](Get-Item -LiteralPath ([string]$artifact.path)).Length -ne [int64]$artifact.bytes) { throw "Installed workflow $name artifact hash/size mismatch." }
-    $artifacts[$name] = [ordered]@{ path = [IO.Path]::GetFullPath([string]$artifact.path); bytes = [int64]$artifact.bytes; sha256 = ([string]$artifact.sha256).ToUpperInvariant() }
+    $artifacts[$name] = [ordered]@{ file = [IO.Path]::GetFileName([string]$artifact.path); bytes = [int64]$artifact.bytes; sha256 = ([string]$artifact.sha256).ToUpperInvariant() }
   }
-  $semanticValidation = Assert-ProofArtifactSemantics $summary $proofDir
-  $canonicalState = Get-OfflineWorkflowCanonicalState $PythonExe $summary $mediaFull
+  $semanticValidation = Assert-ProofArtifactSemantics $summary $proofDir (Get-ProofManagedPayloadRoots $ProofRoot)
+  $canonicalState = Get-OfflineWorkflowCanonicalState $Bridge $summary $mediaFull $ProofRoot
+  # The proof profile is removed after a passing run; keep the exact outputs with the evidence.
+  $evidenceCopy = Join-Path $script:EvidenceRoot 'offline_localization_proof'
+  if (Test-Path -LiteralPath $evidenceCopy) { throw 'Offline localization proof evidence target is not fresh.' }
+  [IO.Directory]::CreateDirectory($evidenceCopy) | Out-Null
+  $evidenceFiles = [ordered]@{}
+  foreach ($name in $outputMembers) {
+    [IO.File]::Copy((Join-Path $proofDir $name), (Join-Path $evidenceCopy $name), $false)
+    if ((Sha256 (Join-Path $evidenceCopy $name)) -cne (Sha256 (Join-Path $proofDir $name))) { throw "Offline proof evidence copy differs: $name" }
+    $evidenceFiles[$name] = [ordered]@{ path = Join-Path $evidenceCopy $name; sha256 = Sha256 (Join-Path $evidenceCopy $name) }
+  }
   return [ordered]@{
-    mode = 'installed_one_shot_file_contract_v2'
-    process = [ordered]@{ pid = $pid; exit_code = $exit; observed_executables = $processObservation; terminal_descendants = 0 }
+    mode = 'installed_profile_proof_bridge_flight_v1'
+    flight = [ordered]@{ run_id = $flightId; proof_run_id = $proofRunId; proof_started_at_ms = $proofStartedAtMs; started_at_ms = $status.started_at_ms; finished_at_ms = $status.finished_at_ms }
+    process = [ordered]@{ pid = $appPid; observed = $observedProcesses }
     root_identity = $rootIdentityAfter
     output_identity = $outputIdentity
     output_members = $outputMembers
-    fresh_state = [ordered]@{ database_absent_before = $true; database_created_after = $true; output_absent_or_empty_before = $true }
-    terminal_status = [ordered]@{ path = $terminalPath; sha256 = Sha256 $terminalPath }
+    fresh_state = [ordered]@{ new_proof_profile = $true; output_absent_or_empty_before = $true }
+    reference_media = [ordered]@{ profile_copy = $mediaFull; sha256 = $mediaHash }
     proof_summary = [ordered]@{ path = $summaryPath; sha256 = Sha256 $summaryPath }
+    evidence_copy = $evidenceFiles
     summary = $summary
     artifacts = $artifacts
     semantic_validation = $semanticValidation
@@ -921,12 +1073,95 @@ function Invoke-InstalledOneShotWorkflow([string]$Binary, [string]$MediaPath, [s
   }
 }
 
+function Invoke-RetainedDataSeed([object]$Bridge, [string]$ProofRoot, [string]$MediaPath) {
+  # Representative retained data, written only through the installed product's own commands:
+  # a preference, a subscription list, a playlist in that list, and a library item.
+  $presets = Invoke-BridgeCommand $Bridge 'downloads.presets'
+  $defaultPresetId = [string]$presets.default_preset_id
+  if ([string]::IsNullOrWhiteSpace($defaultPresetId)) { throw 'The installed app has no default download preset to seed a preference on.' }
+  Invoke-BridgeCommand $Bridge 'downloads.pacing' @{ preset_id = $defaultPresetId; request_sleep_secs = 2; download_sleep_secs = 17 } | Out-Null
+  $group = Invoke-BridgeCommand $Bridge 'youtube_subscription_groups_upsert' @{ group = [ordered]@{ id = $null; name = 'Offline update preservation subscriptions' } }
+  if ([string]::IsNullOrWhiteSpace([string]$group.id)) { throw 'Seeding the representative subscription list returned no ID.' }
+  # Saved inactive, so no refresh is ever queued for this placeholder address.
+  $subscription = Invoke-BridgeCommand $Bridge 'youtube_subscriptions_upsert' @{ subscription = [ordered]@{
+    id = $null; title = 'Offline update preservation playlist'; source_url = 'https://www.youtube.com/playlist?list=PLVOXVULGIOFFLINEUPDATE'
+    folder_map = 'offline_update_playlist'; output_dir_override = $null; library_id = $null; use_browser_cookies = $false
+    active = $false; preset_id = $defaultPresetId; group_ids = @([string]$group.id); refresh_interval_minutes = 733
+  } }
+  if ([string]::IsNullOrWhiteSpace([string]$subscription.id)) { throw 'Seeding the representative playlist returned no ID.' }
+  $seedDir = Join-Path $ProofRoot 'retained_seed_media'
+  if (Test-Path -LiteralPath $seedDir) { throw 'Retained-data seed media folder is not fresh.' }
+  [IO.Directory]::CreateDirectory($seedDir) | Out-Null
+  $seedMedia = Join-Path $seedDir ([IO.Path]::GetFileName($MediaPath))
+  [IO.File]::Copy($MediaPath, $seedMedia, $false)
+  $importJob = Invoke-BridgeCommand $Bridge 'jobs_enqueue_import_local' @{ path = $seedMedia; add_to_localization_workspace = $false; apply_batch_on_import = $false }
+  $finished = Wait-BridgeJob $Bridge ([string]$importJob.id) 1200
+  if ([string]::IsNullOrWhiteSpace([string]$finished.item_id)) { throw 'The representative import job names no library item.' }
+  return [ordered]@{
+    contract = 'voxvulgi.retained_data_seed.v1'
+    preference = [ordered]@{ default_preset_id = $defaultPresetId; yt_dlp_sleep_requests = 2; yt_dlp_sleep_interval = 17 }
+    subscription_list = [ordered]@{ id = [string]$group.id; name = 'Offline update preservation subscriptions' }
+    playlist = [ordered]@{ id = [string]$subscription.id; title = 'Offline update preservation playlist'; source_url = 'https://www.youtube.com/playlist?list=PLVOXVULGIOFFLINEUPDATE'; folder_map = 'offline_update_playlist'; refresh_interval_minutes = 733; active = $false }
+    library_item = [ordered]@{ id = [string]$finished.item_id; import_job_id = [string]$finished.id; media_path = $seedMedia; media_sha256 = Sha256 $seedMedia }
+  }
+}
+
+function Get-RetainedDataSnapshot([object]$Bridge, [object]$Seed) {
+  # What the running app returns for every retained record class, reduced to the stored
+  # fields and put in a fixed order, so two snapshots are equal exactly when the data is.
+  $presets = Invoke-BridgeCommand $Bridge 'downloads.presets'
+  $defaultPreset = @($presets.presets | Where-Object { [string]$_.id -ceq [string]$presets.default_preset_id })
+  if ($defaultPreset.Count -ne 1 -or [string]$presets.default_preset_id -cne [string]$Seed.preference.default_preset_id -or [int]$defaultPreset[0].yt_dlp_sleep_requests -ne [int]$Seed.preference.yt_dlp_sleep_requests -or [int]$defaultPreset[0].yt_dlp_sleep_interval -ne [int]$Seed.preference.yt_dlp_sleep_interval) { throw 'Representative preference is absent or altered.' }
+  $groups = @(Invoke-BridgeCommand $Bridge 'youtube_subscription_groups_list' | ForEach-Object { [ordered]@{ id = [string]$_.id; name = [string]$_.name; created_at_ms = $_.created_at_ms; updated_at_ms = $_.updated_at_ms } } | Sort-Object { [string]$_.id })
+  $seedGroup = @($groups | Where-Object { [string]$_.id -ceq [string]$Seed.subscription_list.id })
+  if ($seedGroup.Count -ne 1 -or [string]$seedGroup[0].name -cne [string]$Seed.subscription_list.name) { throw 'Representative subscription list is absent or altered.' }
+  $subscriptions = @(Invoke-BridgeCommand $Bridge 'youtube_subscriptions_list' | ForEach-Object {
+    [ordered]@{ id = [string]$_.id; title = [string]$_.title; source_url = [string]$_.source_url; folder_map = [string]$_.folder_map; output_dir_override = $_.output_dir_override; library_id = $_.library_id; active = $_.active; source_status = [string]$_.source_status; preset_id = $_.preset_id; refresh_interval_minutes = $_.refresh_interval_minutes; group_ids = @($_.group_ids | ForEach-Object { [string]$_ } | Sort-Object); created_at_ms = $_.created_at_ms; updated_at_ms = $_.updated_at_ms }
+  } | Sort-Object { [string]$_.id })
+  $seedPlaylist = @($subscriptions | Where-Object { [string]$_.id -ceq [string]$Seed.playlist.id })
+  if ($seedPlaylist.Count -ne 1 -or [string]$seedPlaylist[0].title -cne [string]$Seed.playlist.title -or [string]$seedPlaylist[0].source_url -cne [string]$Seed.playlist.source_url -or [string]$seedPlaylist[0].folder_map -cne [string]$Seed.playlist.folder_map -or [int]$seedPlaylist[0].refresh_interval_minutes -ne 733 -or $seedPlaylist[0].active -ne $false -or [string]$seedPlaylist[0].preset_id -cne [string]$Seed.preference.default_preset_id) { throw 'Representative playlist is absent or altered.' }
+  if (@($seedPlaylist[0].group_ids) -cnotcontains [string]$Seed.subscription_list.id) { throw 'Representative playlist/subscription-list membership is absent or altered.' }
+  $items = @(Get-BridgeRows $Bridge 'library_list' @{ file_status = 'all' } | ForEach-Object {
+    [ordered]@{ id = [string]$_.id; created_at_ms = $_.created_at_ms; source_type = [string]$_.source_type; source_uri = [string]$_.source_uri; title = [string]$_.title; media_path = [string]$_.media_path; duration_ms = $_.duration_ms; container = $_.container; file_status = [string]$_.file_status }
+  } | Sort-Object { [string]$_.id })
+  $seedItem = @($items | Where-Object { [string]$_.id -ceq [string]$Seed.library_item.id })
+  if ($seedItem.Count -ne 1 -or [string]$seedItem[0].source_type -cne 'local_file' -or -not (Normalize-CanonicalPath ([string]$seedItem[0].source_uri)).Equals((Normalize-CanonicalPath ([string]$Seed.library_item.media_path)), [StringComparison]::OrdinalIgnoreCase)) { throw 'Representative library metadata record is absent or altered.' }
+  $jobs = @(Get-BridgeRows $Bridge 'jobs_list' | ForEach-Object {
+    [ordered]@{ id = [string]$_.id; item_id = $_.item_id; batch_id = $_.batch_id; job_type = [string]$_.job_type; status = [string]$_.status; created_at_ms = $_.created_at_ms; started_at_ms = $_.started_at_ms; finished_at_ms = $_.finished_at_ms; attempt_no = $_.attempt_no }
+  } | Sort-Object { [string]$_.id })
+  $unfinished = @($jobs | Where-Object { [string]$_.status -notin @('succeeded', 'failed', 'canceled') })
+  if ($unfinished.Count -ne 0) { throw "Retained-data snapshot requires every job to be finished; $($unfinished.Count) are not." }
+  return [ordered]@{
+    contract = 'voxvulgi.retained_data_logical_snapshot.v1'
+    source = 'installed app read commands over its SurrealDB store'
+    preferences = [ordered]@{ default_preset_id = [string]$presets.default_preset_id; presets = @($presets.presets) }
+    subscription_lists = $groups
+    playlists = $subscriptions
+    library_items = $items
+    jobs = $jobs
+    counts = [ordered]@{ subscription_lists = $groups.Count; playlists = $subscriptions.Count; library_items = $items.Count; jobs = $jobs.Count }
+    required_classes = [ordered]@{ preferences = $true; subscription_lists = $true; playlists = $true; playlist_memberships = $true; library_items = $true }
+  }
+}
+
+function Copy-RetainedTreeIntoStandardProfile([string]$ProofRoot, [string[]]$ExcludedRelativeRoots) {
+  # The hidden app may never run on the standard app-data folder, so the stopped proof
+  # profile's data (settings, database store, library metadata) is placed there as the
+  # retained data the installer's Update must leave untouched.
+  if ($null -ne $script:OwnedAppProcess) { throw 'The retained-data tree may only be copied while no owned VoxVulgi process runs.' }
+  $excludedDirectories = @($ExcludedRelativeRoots | ForEach-Object { Join-Path $ProofRoot $_.Replace('/', '\') })
+  & robocopy.exe $ProofRoot $script:UserDataRoot /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /XJ /XD @excludedDirectories /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "Copying the retained-data tree into the standard app-data folder failed with robocopy exit $LASTEXITCODE." }
+}
+
 function Stop-OwnedApp {
+  # Cleanup only. A still-running owned app here means the proof stopped before its normal
+  # close, so the owned process and the children it started are ended.
   if ($null -ne $script:OwnedAppProcess -and -not $script:OwnedAppProcess.HasExited) {
-    try { $script:OwnedAppProcess.CloseMainWindow() | Out-Null } catch { }
-    if (-not $script:OwnedAppProcess.WaitForExit(10000)) { try { $script:OwnedAppProcess.Kill($true); $script:OwnedAppProcess.WaitForExit(5000) | Out-Null } catch { } }
+    try { $script:OwnedAppProcess.Kill($true); $script:OwnedAppProcess.WaitForExit(15000) | Out-Null } catch { }
   }
   $script:OwnedAppProcess = $null
+  $script:OwnedBridge = $null
 }
 
 function Stop-OwnedUpdateProcesses {
@@ -1112,21 +1347,41 @@ try {
   $binaryManifest = Assert-AsInvokerManifest $cleanPost.binary_path 'installed core binary'
   $cleanDurable = Assert-InstallerDurability $version 'clean install'
   $cleanManagedPayload = Get-ManagedPayloadSnapshot 'exact clean candidate install'
-  $python = Join-Path (Get-SelectedRuntimeGenerationRoot) 'tools\python\runtime_main\python.exe'
-  Assert-Leaf $python 'Installed self-contained primary Python for SQLite logical snapshot' | Out-Null
-  $workflow = Invoke-InstalledOneShotWorkflow $cleanPost.binary_path ([IO.Path]::GetFullPath($ReferenceMedia)) $version $python
-  Stop-OwnedApp
+  $surrealServer = Assert-Leaf (Join-Path (Split-Path -Parent $cleanPost.binary_path) 'runtime\surrealdb\surreal.exe') 'Installed SurrealDB server beside the main binary'
+  $surrealServerClean = [ordered]@{ path = $surrealServer.FullName; bytes = [int64]$surrealServer.Length; sha256 = Sha256 $surrealServer.FullName }
+  $referenceMediaFull = [IO.Path]::GetFullPath($ReferenceMedia)
 
-  $seed = Invoke-InstalledUpdatePreservationSeed $cleanPost.binary_path ([IO.Path]::GetFullPath($ReferenceMedia)) $version $python
-  $beforeUpdate = Get-RepresentativeUpdateState $python $seed.receipt ([IO.Path]::GetFullPath($ReferenceMedia))
+  # Every app launch below is hidden and runs on a new proof profile beside the standard
+  # app-data folder, with a byte-identical copy of the installed runtime generation inside it.
+  $proofRoot = New-ProofProfile 'profile'
+  $runtimeCopy = Copy-InstalledRuntimeIntoProofProfile $proofRoot $cleanManagedPayload
+  $firstLaunch = Start-InstalledHiddenApp $cleanPost.binary_path $proofRoot $version
+  Assert-HiddenAppUsesProofRuntime $firstLaunch $proofRoot
+  $workflow = Invoke-InstalledOfflineWorkflow $script:OwnedBridge $cleanPost.binary_path $proofRoot $referenceMediaFull $version
+  $seed = Invoke-RetainedDataSeed $script:OwnedBridge $proofRoot $referenceMediaFull
+  $logicalBefore = Get-RetainedDataSnapshot $script:OwnedBridge $seed
+  $firstClose = Stop-InstalledHiddenApp
+  $observedFirstRun = $workflow.process.observed
+  foreach ($row in @($firstClose.observed_executables)) { $observedFirstRun[[string]$row.pid] = $row }
+  $workflow.process = [ordered]@{ pid = $workflow.process.pid; observed_executables = @(Assert-OwnedProcessObservationTerminal $observedFirstRun $cleanPost.binary_path $proofRoot); terminal_descendants = 0 }
+
+  # The stopped proof profile becomes the retained data of this account. Its SurrealDB store
+  # is copied and hashed as plain files; nothing opens it while no app owns it.
+  $retainedExclusions = @('installed_local_app_data', 'webview')
+  $twinBefore = Get-RetainedTreeIdentity $proofRoot $retainedExclusions
+  Copy-RetainedTreeIntoStandardProfile $proofRoot $retainedExclusions
+  $standardBefore = Get-RetainedTreeIdentity $script:UserDataRoot @('diagnostics/installer')
+  foreach ($field in @('file_count', 'directory_count', 'byte_count', 'tree_sha256')) { if ([string]$standardBefore.$field -cne [string]$twinBefore.$field) { throw "Retained data placed in the standard app-data folder differs from the stopped proof profile at $field." } }
+  foreach ($retainedEntry in @('surrealkv', 'surreal_credentials.json', 'surreal_activation.json', 'config')) { if (-not (Test-Path -LiteralPath (Join-Path $script:UserDataRoot $retainedEntry))) { throw "Retained data in the standard app-data folder lacks $retainedEntry." } }
   $beforePath = Join-Path $script:EvidenceRoot 'update_state_before.json'
-  Write-Json $beforePath $beforeUpdate
+  Write-Json $beforePath ([ordered]@{ protected_tree = $standardBefore; logical = $logicalBefore })
+
   $managedSentinels = Add-ManagedPayloadRefreshSentinels
   $managedBeforeUpdate = Get-ManagedPayloadSnapshot 'pre-update stale fixture'
   foreach ($name in @('tools', 'models', 'huggingface', 'voice_backends')) {
     if ([string]$cleanManagedPayload.$name.tree_identity.tree_sha256 -ceq [string]$managedBeforeUpdate.$name.tree_identity.tree_sha256) { throw "Managed-root sentinel did not alter the pre-update tree identity for $name." }
   }
-  $managedProcessRows = Start-ManagedUpdateProcessProbes
+  $managedProcessRows = Start-ManagedUpdateProcessProbes $cleanPost.binary_path
   $managedLaunchBoundary = Assert-ManagedUpdateProcessProbesActiveAtLaunch $managedProcessRows
   $updateInnoLog = Join-Path $script:EvidenceRoot 'update_install_inno.log'
   $updateStartedAtUtc = [DateTime]::UtcNow
@@ -1141,33 +1396,55 @@ try {
   $managedRuntimeShutdown['durable_log_binding'] = Assert-ManagedRuntimeDurableClosure $updateDurable.final_snapshot.path $managedRuntimeShutdown.processes
   $managedAfterUpdate = Get-ManagedPayloadSnapshot 'post-update installed payload'
   $managedPayloadRefresh = Assert-ManagedPayloadRefresh $cleanManagedPayload $managedBeforeUpdate $managedSentinels $managedAfterUpdate
-  $pythonAfter = Join-Path (Get-SelectedRuntimeGenerationRoot) 'tools\python\runtime_main\python.exe'
-  Assert-Leaf $seed.canonical_receipt.path 'Canonical update-preservation seed receipt after update' | Out-Null
-  if ((Sha256 $seed.canonical_receipt.path) -cne [string]$seed.canonical_receipt.sha256) { throw 'Canonical update-preservation seed receipt changed across update.' }
-  $afterUpdate = Get-RepresentativeUpdateState $pythonAfter $seed.receipt ([IO.Path]::GetFullPath($ReferenceMedia))
+  $surrealServerAfter = Assert-Leaf (Join-Path (Split-Path -Parent $updatePost.binary_path) 'runtime\surrealdb\surreal.exe') 'Installed SurrealDB server after update'
+  if ((Sha256 $surrealServerAfter.FullName) -cne [string]$surrealServerClean.sha256) { throw 'Installed SurrealDB server differs after update of the same candidate.' }
+
+  # Retained-data proof, part 1: Update left every retained file byte-for-byte unchanged.
+  $standardAfter = Get-RetainedTreeIdentity $script:UserDataRoot @('diagnostics/installer')
+  $twinAfter = Get-RetainedTreeIdentity $proofRoot $retainedExclusions
+  foreach ($field in @('file_count', 'directory_count', 'byte_count', 'tree_sha256')) {
+    if ([string]$standardAfter.$field -cne [string]$standardBefore.$field) { throw "Retained app data in the standard app-data folder changed across update at $field." }
+    if ([string]$twinAfter.$field -cne [string]$standardAfter.$field) { throw "The stopped proof profile is no longer byte-identical to the retained app data at $field." }
+  }
+  # Part 2: the updated app opens those same bytes and returns the same records. It opens the
+  # proof profile, proven byte-identical to the retained folder just above, because a hidden
+  # launch refuses the standard app-data folder. The runtime copy inside the proof profile
+  # was taken from the clean install; Assert-ManagedPayloadRefresh proved the updated
+  # generation equal to it.
+  $secondLaunch = Start-InstalledHiddenApp $updatePost.binary_path $proofRoot $version
+  Assert-HiddenAppUsesProofRuntime $secondLaunch $proofRoot
+  $logicalAfter = Get-RetainedDataSnapshot $script:OwnedBridge $seed
+  $secondClose = Stop-InstalledHiddenApp
+  $observedSecondRun = @{}
+  foreach ($row in @($secondClose.observed_executables)) { $observedSecondRun[[string]$row.pid] = $row }
+  $secondClose['observed_executables'] = @(Assert-OwnedProcessObservationTerminal $observedSecondRun $updatePost.binary_path $proofRoot)
   $afterPath = Join-Path $script:EvidenceRoot 'update_state_after.json'
-  Write-Json $afterPath $afterUpdate
-  if ((Sha256 $beforePath) -ne (Sha256 $afterPath)) { throw 'Protected file hashes and/or stable SQLite logical snapshot changed across update.' }
+  Write-Json $afterPath ([ordered]@{ protected_tree = $standardAfter; logical = $logicalAfter })
+  if ((Sha256 $beforePath) -ne (Sha256 $afterPath)) { throw 'Protected file hashes and/or SurrealDB logical records changed across update.' }
   if ($cleanPost.generation -eq $updatePost.generation) { throw 'Update did not produce a fresh install generation.' }
   $firewallAfter = Get-CanonicalFirewallAttestation
   if (($firewallBefore | ConvertTo-Json -Depth 20 -Compress) -cne ($firewallAfter | ConvertTo-Json -Depth 20 -Compress)) { throw 'Canonical outbound+loopback firewall attestation changed during runtime proof.' }
   $networkPath = Join-Path $script:EvidenceRoot 'os_network_isolation.json'
-  Write-Json $networkPath ([ordered]@{ policy = 'canonical_sid_bound_outbound_and_loopback_firewall_block'; before = $firewallBefore; after = $firewallAfter; covered_executables = @($workflow.process.observed_executables); terminal_descendants = [int]$workflow.process.terminal_descendants })
+  # The app reaches its own database server and serves its agent bridge on loopback TCP, so a
+  # passing run shows loopback TCP inside this account worked; the outbound block is the
+  # zero-download control.
+  Write-Json $networkPath ([ordered]@{ policy = 'canonical_sid_bound_outbound_and_loopback_firewall_block'; before = $firewallBefore; after = $firewallAfter; loopback_tcp_used_by_app_database_and_bridge = $true; covered_executables = @($workflow.process.observed_executables); terminal_descendants = [int]$workflow.process.terminal_descendants })
 
   $receipt = [ordered]@{
-    schema = 'voxvulgi.offline_full_runtime_proof.v2'; outcome = 'passed'; generated_at_utc = [DateTime]::UtcNow.ToString('o')
+    schema = 'voxvulgi.offline_full_runtime_proof.v3'; outcome = 'passed'; generated_at_utc = [DateTime]::UtcNow.ToString('o')
     producer = [ordered]@{ path = $script:ProducerPath; sha256 = $producerHash }
     app_version = $version
-    reference_media = [ordered]@{ path = [IO.Path]::GetFullPath($ReferenceMedia); sha256 = Sha256 $ReferenceMedia; bytes = [int64](Get-Item -LiteralPath $ReferenceMedia).Length }
+    reference_media = [ordered]@{ path = $referenceMediaFull; sha256 = Sha256 $ReferenceMedia; bytes = [int64](Get-Item -LiteralPath $ReferenceMedia).Length }
     candidate = [ordered]@{ receipt_path = $candidatePath; receipt_sha256 = Sha256 $candidatePath; candidate_root = $candidateRoot; iso_path = $iso; iso_sha256 = $isoHash; iso_rehash_sha256 = Sha256 $iso; iso_listing = [ordered]@{ path = $listingPath; sha256 = Sha256 $listingPath; filesystem = 'UDF'; required_paths = $required; bin_slices = 0 } }
     qualification_binding = [ordered]@{ runtime_id = [string]$candidate.runtime_id; qualified_runtime_receipt_sha256 = [string]$candidate.qualified_runtime_receipt_sha256 }
     release_manifest = [ordered]@{ path = $releaseManifestPath; sha256 = Sha256 $releaseManifestPath }
     standard_user_session = $session
     no_uac = [ordered]@{ wrapper_manifest = $wrapperManifest; installed_binary_manifest = $binaryManifest; standard_user_non_admin = $true }
-    clean_install = [ordered]@{ exit_code = $clean.exit_code; elapsed_seconds = $clean.elapsed_seconds; inno_log = [ordered]@{ path = $cleanInnoLog; sha256 = Sha256 $cleanInnoLog }; postcondition = $cleanPost; durable = $cleanDurable }
+    clean_install = [ordered]@{ exit_code = $clean.exit_code; elapsed_seconds = $clean.elapsed_seconds; inno_log = [ordered]@{ path = $cleanInnoLog; sha256 = Sha256 $cleanInnoLog }; postcondition = $cleanPost; durable = $cleanDurable; surreal_server = $surrealServerClean }
+    hidden_app = [ordered]@{ launch_flag = '--surreal-installed-profile-proof'; proof_profile_parent = $script:ProofProfileParent; runtime_copy = $runtimeCopy; first_launch = $firstLaunch; first_close = $firstClose; second_launch = $secondLaunch; second_close = $secondClose }
     offline_workflow = $workflow
-    network_isolation = [ordered]@{ path = $networkPath; sha256 = Sha256 $networkPath; firewall_schema = 'voxvulgi.offline_firewall_attestation.v1'; download_count = 0; covered_executables = @($workflow.process.observed_executables); terminal_descendants = [int]$workflow.process.terminal_descendants }
-    update = [ordered]@{ exit_code = $update.exit_code; elapsed_seconds = $update.elapsed_seconds; inno_log = [ordered]@{ path = $updateInnoLog; sha256 = Sha256 $updateInnoLog }; postcondition = $updatePost; durable = $updateDurable; seed = $seed; before = [ordered]@{ path = $beforePath; sha256 = Sha256 $beforePath }; after = [ordered]@{ path = $afterPath; sha256 = Sha256 $afterPath }; protected_state_unchanged = $true; representative_classes = @('preferences','subscription_lists','playlists','video_libraries','library_items'); generation_changed = $true; managed_payload_refresh = $managedPayloadRefresh; managed_runtime_shutdown = $managedRuntimeShutdown }
+    network_isolation = [ordered]@{ path = $networkPath; sha256 = Sha256 $networkPath; firewall_schema = 'voxvulgi.offline_firewall_attestation.v1'; download_count = 0; loopback_tcp_used_by_app_database_and_bridge = $true; covered_executables = @($workflow.process.observed_executables); terminal_descendants = [int]$workflow.process.terminal_descendants }
+    update = [ordered]@{ exit_code = $update.exit_code; elapsed_seconds = $update.elapsed_seconds; inno_log = [ordered]@{ path = $updateInnoLog; sha256 = Sha256 $updateInnoLog }; postcondition = $updatePost; durable = $updateDurable; seed = $seed; before = [ordered]@{ path = $beforePath; sha256 = Sha256 $beforePath }; after = [ordered]@{ path = $afterPath; sha256 = Sha256 $afterPath }; protected_state_unchanged = $true; retained_data = [ordered]@{ contract = 'voxvulgi.surrealdb_retained_data_proof.v1'; standard_app_data_root = $script:UserDataRoot; excluded_from_standard_tree = @('diagnostics/installer'); excluded_from_proof_profile = $retainedExclusions; standard_tree_before = $standardBefore; standard_tree_after = $standardAfter; proof_profile_tree_before = $twinBefore; proof_profile_tree_after = $twinAfter; retained_files_byte_identical_across_update = $true; updated_app_opened_byte_identical_twin = $true; logical_records_identical_across_update = $true }; representative_classes = @('preferences','subscription_lists','playlists','playlist_memberships','library_items'); generation_changed = $true; managed_payload_refresh = $managedPayloadRefresh; managed_runtime_shutdown = $managedRuntimeShutdown }
   }
   $receiptPath = Join-Path $script:EvidenceRoot 'offline_full_runtime_proof.json'
   Write-Json $receiptPath $receipt
@@ -1178,6 +1455,7 @@ try {
     [ordered]@{ name = 'owned_app'; action = { Stop-OwnedApp } },
     [ordered]@{ name = 'owned_update_processes'; action = { Stop-OwnedUpdateProcesses } },
     [ordered]@{ name = 'owned_managed_sentinels'; action = { Remove-OwnedManagedSentinels } },
+    [ordered]@{ name = 'owned_proof_profiles'; action = { Remove-OwnedProofProfiles } },
     [ordered]@{ name = 'mounted_iso'; action = { if ($null -ne $script:MountedImage) { Dismount-DiskImage -ImagePath $script:MountedImage.ImagePath -ErrorAction Stop } } },
     [ordered]@{ name = 'transcript'; action = { if ($script:TranscriptStarted) { Stop-Transcript | Out-Null; $script:TranscriptStarted = $false } } }
   )
