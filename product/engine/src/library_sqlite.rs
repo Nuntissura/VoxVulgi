@@ -3689,571 +3689,6 @@ INSERT INTO library_item (
     Ok(())
 }
 
-#[test]
-fn media_availability_observation_persists_and_invalidation_forces_refresh() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let media = dir.path().join("observation_fixture.mkv");
-    std::fs::write(&media, b"fixture").expect("write fixture");
-    let media_text = media.to_string_lossy().to_string();
-
-    assert_eq!(
-        observe_media_path_fresh(&paths, &media_text),
-        MediaPathObservation::Present
-    );
-    media_path_observations()
-        .lock()
-        .expect("cache lock")
-        .remove(&media_text);
-    std::fs::remove_file(&media).expect("remove fixture");
-    assert_eq!(
-        observe_media_path(&paths, &media_text),
-        MediaPathObservation::Present,
-        "fresh persisted observation should survive an in-memory cache reset"
-    );
-
-    invalidate_media_path_observation(&paths, &media_text).expect("invalidate observation");
-    assert_eq!(
-        observe_media_path_fresh(&paths, &media_text),
-        MediaPathObservation::Missing,
-        "an invalidated correctness boundary must perform a fresh probe"
-    );
-    let conn = db::open_readonly(&paths).expect("readonly db");
-    let row: (String, String, i64, Option<i64>) = conn
-            .query_row(
-                "SELECT state,source,duration_ms,invalidated_at_ms FROM media_availability_observation WHERE path=?1",
-                [&media_text],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .expect("persistent observation");
-    assert_eq!(row.0, "missing");
-    assert_eq!(row.1, "fresh_probe");
-    assert!(row.2 >= 0);
-    assert!(row.3.is_none());
-}
-
-#[cfg(test)]
-#[test]
-fn fresh_probe_is_never_cached_and_observes_a_deletion_immediately() {
-    // WP-0320: the fresh probe is the execution-boundary and safety-check truth source, so it
-    // must dispatch a real probe on every call and see a file removed a moment ago.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let media = dir.path().join("fresh_present.mkv");
-    std::fs::write(&media, b"fixture").expect("write fixture");
-    let media_text = media.to_string_lossy().to_string();
-
-    let before = media_path_fresh_probe_dispatch_count();
-    assert_eq!(
-        observe_media_path_fresh(&paths, &media_text),
-        MediaPathObservation::Present
-    );
-    assert_eq!(
-        media_path_fresh_probe_dispatch_count(),
-        before + 1,
-        "first call must dispatch a probe"
-    );
-    assert_eq!(
-        observe_media_path_fresh(&paths, &media_text),
-        MediaPathObservation::Present
-    );
-    assert_eq!(
-        media_path_fresh_probe_dispatch_count(),
-        before + 2,
-        "a fresh probe must never be served from a cache"
-    );
-
-    std::fs::remove_file(&media).expect("remove fixture");
-    assert_eq!(
-        observe_media_path_fresh(&paths, &media_text),
-        MediaPathObservation::Missing,
-        "a deletion must be observed by the very next fresh probe"
-    );
-}
-
-#[test]
-fn media_observation_invalidation_failure_is_truthful_and_keeps_memory_generation() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let media_text = dir
-        .path()
-        .join("durable-invalidation.mkv")
-        .to_string_lossy()
-        .to_string();
-    let conn = db::open(&paths).expect("observation db");
-    conn.execute(
-        "INSERT INTO media_availability_observation(path,state,observed_at_ms,source,duration_ms,next_refresh_at_ms,invalidated_at_ms) VALUES(?1,'present',1,'fixture',1,9999999999999,NULL) ON CONFLICT(path) DO UPDATE SET state='present',observed_at_ms=1,source='fixture',duration_ms=1,next_refresh_at_ms=9999999999999,invalidated_at_ms=NULL",
-        [&media_text],
-    )
-    .expect("seed observation");
-    drop(conn);
-    cache_media_path_observation(&media_text, MediaPathObservation::Present);
-    let generation_before = media_path_observation_generation(&media_text);
-    let conn = db::open(&paths).expect("db");
-    conn.execute("DROP TABLE media_availability_observation", [])
-        .expect("inject durable invalidation failure");
-    drop(conn);
-
-    assert!(invalidate_media_path_observation(&paths, &media_text).is_err());
-    assert_eq!(
-        media_path_observation_generation(&media_text),
-        generation_before,
-        "memory invalidation must not claim success before durable invalidation commits"
-    );
-    assert_eq!(
-        media_path_observations()
-            .lock()
-            .expect("cache")
-            .get(&media_text)
-            .map(|entry| entry.1),
-        Some(MediaPathObservation::Present)
-    );
-}
-
-#[test]
-fn bounded_probe_timeout_persists_as_slow_not_unreachable() {
-    assert_eq!(
-        media_path_observation_from_probe_receive(Err(mpsc::RecvTimeoutError::Timeout)),
-        MediaPathObservation::Slow
-    );
-    assert_eq!(
-        media_path_observation_from_probe_receive(Err(mpsc::RecvTimeoutError::Disconnected)),
-        MediaPathObservation::Unreachable
-    );
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    commit_media_path_observation_if_current(
-        &paths,
-        "slow-fixture",
-        MediaPathObservation::Slow,
-        "bounded_timeout",
-        MEDIA_PATH_OBSERVATION_TIMEOUT,
-        now_ms(),
-        media_path_observation_generation("slow-fixture"),
-    );
-    assert_eq!(
-        db::open_readonly(&paths)
-            .expect("readonly")
-            .query_row(
-                "SELECT state FROM media_availability_observation WHERE path='slow-fixture'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .expect("slow row"),
-        "slow"
-    );
-}
-
-#[test]
-fn invalidation_generation_rejects_late_probe_commit() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app"));
-    db::ensure_schema(&paths).expect("schema");
-    let path = dir
-        .path()
-        .join("late-probe.mkv")
-        .to_string_lossy()
-        .to_string();
-    let initial_generation = media_path_observation_generation(&path);
-    commit_media_path_observation_if_current(
-        &paths,
-        &path,
-        MediaPathObservation::Missing,
-        "initial_fixture",
-        Duration::from_millis(1),
-        now_ms(),
-        initial_generation,
-    );
-    let stale_generation = media_path_observation_generation(&path);
-    let probe_started_at_ms = now_ms();
-    invalidate_media_path_observation(&paths, &path).expect("invalidate observation");
-    commit_media_path_observation_if_current(
-        &paths,
-        &path,
-        MediaPathObservation::Present,
-        "late_probe_fixture",
-        Duration::from_millis(1),
-        probe_started_at_ms,
-        stale_generation,
-    );
-    assert!(!media_path_observations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains_key(&path));
-    let conn = db::open_readonly(&paths).expect("readonly");
-    let invalidated: Option<i64> = conn
-        .query_row(
-            "SELECT invalidated_at_ms FROM media_availability_observation WHERE path=?1",
-            [&path],
-            |row| row.get(0),
-        )
-        .optional()
-        .expect("query")
-        .flatten();
-    assert!(
-        invalidated.is_some(),
-        "late probe must not clear invalidation"
-    );
-}
-
-#[test]
-fn canonical_mp4_dedupe_resolves_verified_root_alias_without_rewriting_identity() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let target_root = dir.path().join("direct_archive");
-    std::fs::create_dir_all(&target_root).expect("target root");
-    let current_mp4 = target_root.join("legacy.mp4");
-    std::fs::write(&current_mp4, b"historical mp4").expect("historical file");
-    let stored_mp4 = r"C:\old_archive\legacy.mp4";
-    let conn = db::open(&paths).expect("db");
-    conn.execute(
-        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('legacy-item',1,'local_file',?1,'Legacy MP4',?1)",
-        [stored_mp4],
-    )
-    .expect("stored historical identity");
-    drop(conn);
-    let aliases = crate::root_rebind::RootAliasesConfig {
-        schema_version: 1,
-        aliases: vec![crate::root_rebind::RootAliasRecord {
-            id: "test-alias".to_string(),
-            from_root: r"C:\old_archive".to_string(),
-            to_root: target_root
-                .canonicalize()
-                .expect("canonical alias target")
-                .to_string_lossy()
-                .to_string(),
-            verified_at_ms: 1,
-            status: "active".to_string(),
-            receipt_path: "test-receipt.json".to_string(),
-        }],
-    };
-    crate::persistence::atomic_write_text(
-        &paths.root_aliases_config_path(),
-        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
-    )
-    .expect("alias config");
-
-    let found = get_item_by_canonical_media_path(&paths, &current_mp4)
-        .expect("alias-aware dedupe")
-        .expect("historical item found");
-    assert_eq!(found.id, "legacy-item");
-    assert_eq!(
-        found.media_path, stored_mp4,
-        "database identity stays historical"
-    );
-}
-
-#[test]
-fn historical_mp4_behavior_matrix_covers_alias_availability_dedupe_delete_retry_membership_and_nonconversion(
-) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let target_root = dir.path().join("direct_archive");
-    std::fs::create_dir_all(&target_root).expect("target root");
-    let current_mp4 = target_root.join("legacy-delete.mp4");
-    std::fs::write(&current_mp4, b"historical mp4 delete fixture").expect("historical file");
-    let canonical_target_root = target_root.canonicalize().expect("canonical alias target");
-    let stored_mp4 = r"C:\old_archive\legacy-delete.mp4";
-    let conn = db::open(&paths).expect("db");
-    conn.execute(
-        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,container) VALUES('legacy-delete-item',1,'url_direct','https://www.youtube.com/watch?v=legacydelete','Legacy MP4 delete',?1,'mp4')",
-        [stored_mp4],
-    )
-    .expect("stored historical identity");
-    conn.execute(
-        "INSERT INTO media_source_identity(service,media_id,canonical_url,library_item_id,repair_state,created_at_ms,updated_at_ms) VALUES('youtube','legacydelete','https://www.youtube.com/watch?v=legacydelete','legacy-delete-item','ready',1,1)",
-        [],
-    )
-    .expect("canonical identity");
-    conn.execute(
-        "INSERT INTO media_source_membership(service,media_id,source_subscription_id,source_kind,source_url_snapshot,source_title_snapshot,evidence_kind,created_at_ms,updated_at_ms) VALUES('youtube','legacydelete','legacy-subscription','subscription','https://www.youtube.com/@legacy','Legacy subscription','runtime',1,1)",
-        [],
-    )
-    .expect("historical subscription membership");
-    drop(conn);
-    let aliases = crate::root_rebind::RootAliasesConfig {
-        schema_version: 1,
-        aliases: vec![crate::root_rebind::RootAliasRecord {
-            id: "test-delete-alias".to_string(),
-            from_root: r"C:\old_archive".to_string(),
-            to_root: canonical_target_root.to_string_lossy().to_string(),
-            verified_at_ms: 1,
-            status: "active".to_string(),
-            receipt_path: "test-receipt.json".to_string(),
-        }],
-    };
-    crate::persistence::atomic_write_text(
-        &paths.root_aliases_config_path(),
-        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
-    )
-    .expect("alias config");
-
-    assert_eq!(
-        observe_media_path_fresh(&paths, stored_mp4),
-        MediaPathObservation::Present,
-        "historical stored identity must resolve to an available physical MP4"
-    );
-    let deduped = get_item_by_canonical_media_path(&paths, &current_mp4)
-        .expect("alias-aware canonical lookup")
-        .expect("dedupe identity");
-    assert_eq!(deduped.id, "legacy-delete-item");
-    assert_eq!(deduped.media_path, stored_mp4);
-
-    let receipt = delete_library_item_files(
-        &paths,
-        &["legacy-delete-item".to_string()],
-        "permanent",
-        "operator",
-    )
-    .expect("delete receipt");
-    assert_eq!(receipt.deleted, 1);
-    assert_eq!(receipt.failed, 0);
-    assert!(
-        !current_mp4.exists(),
-        "resolved physical MP4 must be deleted"
-    );
-    let item = get_item_by_id(&paths, "legacy-delete-item").expect("preserved item");
-    assert_eq!(
-        item.media_path, stored_mp4,
-        "historical DB identity stays unchanged"
-    );
-    assert_eq!(item.container.as_deref(), Some("mp4"));
-    assert_eq!(item.file_status, LIBRARY_FILE_STATUS_OPERATOR_DELETED);
-    let conn = db::open_readonly(&paths).expect("matrix state");
-    let membership_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM media_source_membership WHERE service='youtube' AND media_id='legacydelete' AND source_subscription_id='legacy-subscription'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("membership count");
-    assert_eq!(
-        membership_count, 1,
-        "file action must preserve source membership"
-    );
-    drop(conn);
-    let redownload = operator_deleted_redownload_target(&paths, "legacy-delete-item")
-        .expect("alias-aware retry target");
-    assert_eq!(
-        PathBuf::from(redownload.output_dir),
-        canonical_target_root,
-        "retry destination follows the verified physical root while lineage remains historical"
-    );
-    assert!(
-        !target_root.join("legacy-delete.mkv").exists(),
-        "historical compatibility must not silently convert the MP4"
-    );
-}
-
-#[test]
-fn disconnected_alias_restores_historical_mp4_read_open_reveal_availability_and_dedupe() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let old_root = dir.path().join("restored_old_root");
-    let target_root = dir.path().join("disconnected_direct_root");
-    std::fs::create_dir_all(old_root.join("channel")).expect("old root");
-    std::fs::create_dir_all(target_root.join("channel")).expect("initial target root");
-    let old_mp4 = old_root.join("channel").join("legacy-restored.mp4");
-    let canonical_target_root = target_root.canonicalize().expect("canonical alias target");
-    let target_mp4 = canonical_target_root
-        .join("channel")
-        .join("legacy-restored.mp4");
-    std::fs::write(&old_mp4, b"historical restored mp4").expect("historical file");
-    std::fs::write(&target_mp4, b"direct target mp4").expect("target file");
-    let stored_mp4 = old_mp4.to_string_lossy().to_string();
-    let conn = db::open(&paths).expect("db");
-    conn.execute(
-        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,container) VALUES('legacy-restored-item',1,'local_file','https://www.youtube.com/watch?v=legacyrestored','Restored Legacy MP4',?1,'mp4')",
-        [&stored_mp4],
-    )
-    .expect("historical row");
-    drop(conn);
-    let aliases = crate::root_rebind::RootAliasesConfig {
-        schema_version: 1,
-        aliases: vec![crate::root_rebind::RootAliasRecord {
-            id: "disconnected-alias".to_string(),
-            from_root: old_root.to_string_lossy().to_string(),
-            to_root: canonical_target_root.to_string_lossy().to_string(),
-            verified_at_ms: 1,
-            status: "active".to_string(),
-            receipt_path: "test-receipt.json".to_string(),
-        }],
-    };
-    crate::persistence::atomic_write_text(
-        &paths.root_aliases_config_path(),
-        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
-    )
-    .expect("alias config");
-
-    assert_eq!(
-        resolve_media_path(&paths, &stored_mp4).expect("connected alias resolver"),
-        target_mp4,
-        "connected target remains the active physical read location"
-    );
-    std::fs::remove_dir_all(&target_root).expect("simulate direct target disconnect");
-    std::thread::sleep(crate::root_rebind::ALIAS_TARGET_CACHE_TTL + Duration::from_millis(25));
-
-    let resolved = resolve_media_path(&paths, &stored_mp4).expect("historical read resolver");
-    assert_eq!(
-        resolved, old_mp4,
-        "open/reveal source must fall back to restored old root"
-    );
-    assert_eq!(
-        observe_media_path_fresh(&paths, &stored_mp4),
-        MediaPathObservation::Present,
-        "availability must observe the restored historical file"
-    );
-    let deduped = get_item_by_canonical_media_path(&paths, &old_mp4)
-        .expect("canonical lookup")
-        .expect("historical row");
-    assert_eq!(deduped.id, "legacy-restored-item");
-    assert_eq!(deduped.container.as_deref(), Some("mp4"));
-    assert_eq!(deduped.media_path, stored_mp4);
-
-    let search = query_items_page(
-        &paths,
-        20,
-        0,
-        Some("available"),
-        Some("restored legacy"),
-        Some("video"),
-        Some("all"),
-        false,
-        Some("title"),
-        Some("asc"),
-    )
-    .expect("historical MP4 search");
-    assert_eq!(search.filtered_total, 1);
-    assert_eq!(search.items[0].id, "legacy-restored-item");
-    let scan = list_youtube_video_candidates(&paths, 20, 0).expect("legacy candidate scan");
-    assert!(scan.iter().any(|item| item.id == "legacy-restored-item"));
-
-    let imported_path = old_root.join("imported-legacy.mp4");
-    std::fs::write(&imported_path, b"legacy import fixture").expect("import fixture");
-    let imported = import_local_file(&paths, &imported_path).expect("historical MP4 import");
-    assert!(imported.media_path.to_ascii_lowercase().ends_with(".mp4"));
-    assert!(
-        imported_path.exists(),
-        "import must not convert historical MP4"
-    );
-
-    let conn = db::open(&paths).expect("migration connection");
-    db::migrate(&conn).expect("schema migration preserves legacy rows");
-    drop(conn);
-    assert_eq!(
-        get_item_by_id(&paths, "legacy-restored-item")
-            .expect("post-migration item")
-            .media_path,
-        stored_mp4,
-        "schema migration must not rewrite historical MP4 identity"
-    );
-
-    let repaired_path = old_root.join("channel").join("legacy-repaired.mp4");
-    std::fs::write(&repaired_path, b"historical repaired mp4").expect("repair target");
-    let repaired = relocate_canonical_media(&paths, "legacy-restored-item", &repaired_path)
-        .expect("repair relocation accepts MP4");
-    assert!(repaired.media_path.to_ascii_lowercase().ends_with(".mp4"));
-    assert!(
-        repaired_path.exists(),
-        "repair must not convert historical MP4"
-    );
-}
-
-#[test]
-fn alias_aware_dedupe_uses_indexed_bounded_candidates_without_library_scan() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let paths = AppPaths::new(dir.path().join("app_data"));
-    db::ensure_schema(&paths).expect("schema");
-    let target_root = dir.path().join("target");
-    std::fs::create_dir_all(&target_root).expect("target");
-    let current = target_root.join("wanted.mp4");
-    std::fs::write(&current, b"historical").expect("media");
-    let conn = db::open(&paths).expect("db");
-    let tx = conn.unchecked_transaction().expect("transaction");
-    for index in 0..2_000 {
-        tx.execute(
-            "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES(?1,?2,'local_file',?3,?4,?5)",
-            rusqlite::params![
-                format!("unrelated-{index}"),
-                index as i64,
-                format!("file://unrelated/{index}"),
-                format!("Unrelated {index}"),
-                format!(r"Q:\offline\unrelated-{index}.mp4")
-            ],
-        )
-        .expect("unrelated row");
-    }
-    tx.execute(
-        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('wanted',3000,'local_file','file://wanted','Wanted',?1)",
-        [r"C:\old\wanted.mp4"],
-    )
-    .expect("wanted row");
-    tx.commit().expect("commit");
-    let plan = conn
-        .prepare(
-            "EXPLAIN QUERY PLAN SELECT id FROM library_item WHERE media_path=?1 COLLATE NOCASE ORDER BY created_at_ms DESC LIMIT 1",
-        )
-        .expect("plan")
-        .query_map([r"C:\old\wanted.mp4"], |row| row.get::<_, String>(3))
-        .expect("plan rows")
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .expect("plan details")
-        .join(" ");
-    assert!(
-        plan.contains("idx_library_item_media_path"),
-        "exact alias candidate lookup must use the NOCASE media-path index: {plan}"
-    );
-    drop(conn);
-    let aliases = crate::root_rebind::RootAliasesConfig {
-        schema_version: 1,
-        aliases: vec![crate::root_rebind::RootAliasRecord {
-            id: "bounded-candidate".to_string(),
-            from_root: r"C:\old".to_string(),
-            to_root: target_root
-                .canonicalize()
-                .expect("canonical alias target")
-                .to_string_lossy()
-                .to_string(),
-            verified_at_ms: 1,
-            status: "active".to_string(),
-            receipt_path: "test.json".to_string(),
-        }],
-    };
-    crate::persistence::atomic_write_text(
-        &paths.root_aliases_config_path(),
-        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
-    )
-    .expect("aliases");
-    let candidates = crate::root_rebind::historical_alias_candidates(
-        &aliases.aliases,
-        &current
-            .canonicalize()
-            .expect("canonical current")
-            .to_string_lossy(),
-    )
-    .expect("historical candidates");
-    assert_eq!(
-        candidates,
-        vec![r"C:\old\wanted.mp4".to_string()],
-        "target={} canonical={}",
-        target_root.to_string_lossy(),
-        current.canonicalize().unwrap().to_string_lossy()
-    );
-    let found = get_item_by_canonical_media_path(&paths, &current)
-        .expect("indexed lookup")
-        .expect("wanted row");
-    assert_eq!(found.id, "wanted");
-
-
-}
-
 impl DownloadClaimMissEvidence {
     /// Claim an unlinked source inside the transaction that will publish its new job.
     pub(crate) fn claim_unlinked_single_conn(
@@ -6693,4 +6128,569 @@ INSERT INTO media_source_identity (
         assert_observation_invalidated(&paths, &source_text);
         assert_observation_invalidated(&paths, &destination_text);
     }
+}
+
+#[test]
+fn media_availability_observation_persists_and_invalidation_forces_refresh() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let media = dir.path().join("observation_fixture.mkv");
+    std::fs::write(&media, b"fixture").expect("write fixture");
+    let media_text = media.to_string_lossy().to_string();
+
+    assert_eq!(
+        observe_media_path_fresh(&paths, &media_text),
+        MediaPathObservation::Present
+    );
+    media_path_observations()
+        .lock()
+        .expect("cache lock")
+        .remove(&media_text);
+    std::fs::remove_file(&media).expect("remove fixture");
+    assert_eq!(
+        observe_media_path(&paths, &media_text),
+        MediaPathObservation::Present,
+        "fresh persisted observation should survive an in-memory cache reset"
+    );
+
+    invalidate_media_path_observation(&paths, &media_text).expect("invalidate observation");
+    assert_eq!(
+        observe_media_path_fresh(&paths, &media_text),
+        MediaPathObservation::Missing,
+        "an invalidated correctness boundary must perform a fresh probe"
+    );
+    let conn = db::open_readonly(&paths).expect("readonly db");
+    let row: (String, String, i64, Option<i64>) = conn
+            .query_row(
+                "SELECT state,source,duration_ms,invalidated_at_ms FROM media_availability_observation WHERE path=?1",
+                [&media_text],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("persistent observation");
+    assert_eq!(row.0, "missing");
+    assert_eq!(row.1, "fresh_probe");
+    assert!(row.2 >= 0);
+    assert!(row.3.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn fresh_probe_is_never_cached_and_observes_a_deletion_immediately() {
+    // WP-0320: the fresh probe is the execution-boundary and safety-check truth source, so it
+    // must dispatch a real probe on every call and see a file removed a moment ago.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let media = dir.path().join("fresh_present.mkv");
+    std::fs::write(&media, b"fixture").expect("write fixture");
+    let media_text = media.to_string_lossy().to_string();
+
+    let before = media_path_fresh_probe_dispatch_count();
+    assert_eq!(
+        observe_media_path_fresh(&paths, &media_text),
+        MediaPathObservation::Present
+    );
+    assert_eq!(
+        media_path_fresh_probe_dispatch_count(),
+        before + 1,
+        "first call must dispatch a probe"
+    );
+    assert_eq!(
+        observe_media_path_fresh(&paths, &media_text),
+        MediaPathObservation::Present
+    );
+    assert_eq!(
+        media_path_fresh_probe_dispatch_count(),
+        before + 2,
+        "a fresh probe must never be served from a cache"
+    );
+
+    std::fs::remove_file(&media).expect("remove fixture");
+    assert_eq!(
+        observe_media_path_fresh(&paths, &media_text),
+        MediaPathObservation::Missing,
+        "a deletion must be observed by the very next fresh probe"
+    );
+}
+
+#[test]
+fn media_observation_invalidation_failure_is_truthful_and_keeps_memory_generation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let media_text = dir
+        .path()
+        .join("durable-invalidation.mkv")
+        .to_string_lossy()
+        .to_string();
+    let conn = db::open(&paths).expect("observation db");
+    conn.execute(
+        "INSERT INTO media_availability_observation(path,state,observed_at_ms,source,duration_ms,next_refresh_at_ms,invalidated_at_ms) VALUES(?1,'present',1,'fixture',1,9999999999999,NULL) ON CONFLICT(path) DO UPDATE SET state='present',observed_at_ms=1,source='fixture',duration_ms=1,next_refresh_at_ms=9999999999999,invalidated_at_ms=NULL",
+        [&media_text],
+    )
+    .expect("seed observation");
+    drop(conn);
+    cache_media_path_observation(&media_text, MediaPathObservation::Present);
+    let generation_before = media_path_observation_generation(&media_text);
+    let conn = db::open(&paths).expect("db");
+    conn.execute("DROP TABLE media_availability_observation", [])
+        .expect("inject durable invalidation failure");
+    drop(conn);
+
+    assert!(invalidate_media_path_observation(&paths, &media_text).is_err());
+    assert_eq!(
+        media_path_observation_generation(&media_text),
+        generation_before,
+        "memory invalidation must not claim success before durable invalidation commits"
+    );
+    assert_eq!(
+        media_path_observations()
+            .lock()
+            .expect("cache")
+            .get(&media_text)
+            .map(|entry| entry.1),
+        Some(MediaPathObservation::Present)
+    );
+}
+
+#[test]
+fn bounded_probe_timeout_persists_as_slow_not_unreachable() {
+    assert_eq!(
+        media_path_observation_from_probe_receive(Err(mpsc::RecvTimeoutError::Timeout)),
+        MediaPathObservation::Slow
+    );
+    assert_eq!(
+        media_path_observation_from_probe_receive(Err(mpsc::RecvTimeoutError::Disconnected)),
+        MediaPathObservation::Unreachable
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    commit_media_path_observation_if_current(
+        &paths,
+        "slow-fixture",
+        MediaPathObservation::Slow,
+        "bounded_timeout",
+        MEDIA_PATH_OBSERVATION_TIMEOUT,
+        now_ms(),
+        media_path_observation_generation("slow-fixture"),
+    );
+    assert_eq!(
+        db::open_readonly(&paths)
+            .expect("readonly")
+            .query_row(
+                "SELECT state FROM media_availability_observation WHERE path='slow-fixture'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .expect("slow row"),
+        "slow"
+    );
+}
+
+#[test]
+fn invalidation_generation_rejects_late_probe_commit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app"));
+    db::ensure_schema(&paths).expect("schema");
+    let path = dir
+        .path()
+        .join("late-probe.mkv")
+        .to_string_lossy()
+        .to_string();
+    let initial_generation = media_path_observation_generation(&path);
+    commit_media_path_observation_if_current(
+        &paths,
+        &path,
+        MediaPathObservation::Missing,
+        "initial_fixture",
+        Duration::from_millis(1),
+        now_ms(),
+        initial_generation,
+    );
+    let stale_generation = media_path_observation_generation(&path);
+    let probe_started_at_ms = now_ms();
+    invalidate_media_path_observation(&paths, &path).expect("invalidate observation");
+    commit_media_path_observation_if_current(
+        &paths,
+        &path,
+        MediaPathObservation::Present,
+        "late_probe_fixture",
+        Duration::from_millis(1),
+        probe_started_at_ms,
+        stale_generation,
+    );
+    assert!(!media_path_observations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(&path));
+    let conn = db::open_readonly(&paths).expect("readonly");
+    let invalidated: Option<i64> = conn
+        .query_row(
+            "SELECT invalidated_at_ms FROM media_availability_observation WHERE path=?1",
+            [&path],
+            |row| row.get(0),
+        )
+        .optional()
+        .expect("query")
+        .flatten();
+    assert!(
+        invalidated.is_some(),
+        "late probe must not clear invalidation"
+    );
+}
+
+#[test]
+fn canonical_mp4_dedupe_resolves_verified_root_alias_without_rewriting_identity() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let target_root = dir.path().join("direct_archive");
+    std::fs::create_dir_all(&target_root).expect("target root");
+    let current_mp4 = target_root.join("legacy.mp4");
+    std::fs::write(&current_mp4, b"historical mp4").expect("historical file");
+    let stored_mp4 = r"C:\old_archive\legacy.mp4";
+    let conn = db::open(&paths).expect("db");
+    conn.execute(
+        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('legacy-item',1,'local_file',?1,'Legacy MP4',?1)",
+        [stored_mp4],
+    )
+    .expect("stored historical identity");
+    drop(conn);
+    let aliases = crate::root_rebind::RootAliasesConfig {
+        schema_version: 1,
+        aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "test-alias".to_string(),
+            from_root: r"C:\old_archive".to_string(),
+            to_root: target_root
+                .canonicalize()
+                .expect("canonical alias target")
+                .to_string_lossy()
+                .to_string(),
+            verified_at_ms: 1,
+            status: "active".to_string(),
+            receipt_path: "test-receipt.json".to_string(),
+        }],
+    };
+    crate::persistence::atomic_write_text(
+        &paths.root_aliases_config_path(),
+        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
+    )
+    .expect("alias config");
+
+    let found = get_item_by_canonical_media_path(&paths, &current_mp4)
+        .expect("alias-aware dedupe")
+        .expect("historical item found");
+    assert_eq!(found.id, "legacy-item");
+    assert_eq!(
+        found.media_path, stored_mp4,
+        "database identity stays historical"
+    );
+}
+
+#[test]
+fn historical_mp4_behavior_matrix_covers_alias_availability_dedupe_delete_retry_membership_and_nonconversion(
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let target_root = dir.path().join("direct_archive");
+    std::fs::create_dir_all(&target_root).expect("target root");
+    let current_mp4 = target_root.join("legacy-delete.mp4");
+    std::fs::write(&current_mp4, b"historical mp4 delete fixture").expect("historical file");
+    let canonical_target_root = target_root.canonicalize().expect("canonical alias target");
+    let stored_mp4 = r"C:\old_archive\legacy-delete.mp4";
+    let conn = db::open(&paths).expect("db");
+    conn.execute(
+        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,container) VALUES('legacy-delete-item',1,'url_direct','https://www.youtube.com/watch?v=legacydelete','Legacy MP4 delete',?1,'mp4')",
+        [stored_mp4],
+    )
+    .expect("stored historical identity");
+    conn.execute(
+        "INSERT INTO media_source_identity(service,media_id,canonical_url,library_item_id,repair_state,created_at_ms,updated_at_ms) VALUES('youtube','legacydelete','https://www.youtube.com/watch?v=legacydelete','legacy-delete-item','ready',1,1)",
+        [],
+    )
+    .expect("canonical identity");
+    conn.execute(
+        "INSERT INTO media_source_membership(service,media_id,source_subscription_id,source_kind,source_url_snapshot,source_title_snapshot,evidence_kind,created_at_ms,updated_at_ms) VALUES('youtube','legacydelete','legacy-subscription','subscription','https://www.youtube.com/@legacy','Legacy subscription','runtime',1,1)",
+        [],
+    )
+    .expect("historical subscription membership");
+    drop(conn);
+    let aliases = crate::root_rebind::RootAliasesConfig {
+        schema_version: 1,
+        aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "test-delete-alias".to_string(),
+            from_root: r"C:\old_archive".to_string(),
+            to_root: canonical_target_root.to_string_lossy().to_string(),
+            verified_at_ms: 1,
+            status: "active".to_string(),
+            receipt_path: "test-receipt.json".to_string(),
+        }],
+    };
+    crate::persistence::atomic_write_text(
+        &paths.root_aliases_config_path(),
+        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
+    )
+    .expect("alias config");
+
+    assert_eq!(
+        observe_media_path_fresh(&paths, stored_mp4),
+        MediaPathObservation::Present,
+        "historical stored identity must resolve to an available physical MP4"
+    );
+    let deduped = get_item_by_canonical_media_path(&paths, &current_mp4)
+        .expect("alias-aware canonical lookup")
+        .expect("dedupe identity");
+    assert_eq!(deduped.id, "legacy-delete-item");
+    assert_eq!(deduped.media_path, stored_mp4);
+
+    let receipt = delete_library_item_files(
+        &paths,
+        &["legacy-delete-item".to_string()],
+        "permanent",
+        "operator",
+    )
+    .expect("delete receipt");
+    assert_eq!(receipt.deleted, 1);
+    assert_eq!(receipt.failed, 0);
+    assert!(
+        !current_mp4.exists(),
+        "resolved physical MP4 must be deleted"
+    );
+    let item = get_item_by_id(&paths, "legacy-delete-item").expect("preserved item");
+    assert_eq!(
+        item.media_path, stored_mp4,
+        "historical DB identity stays unchanged"
+    );
+    assert_eq!(item.container.as_deref(), Some("mp4"));
+    assert_eq!(item.file_status, LIBRARY_FILE_STATUS_OPERATOR_DELETED);
+    let conn = db::open_readonly(&paths).expect("matrix state");
+    let membership_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM media_source_membership WHERE service='youtube' AND media_id='legacydelete' AND source_subscription_id='legacy-subscription'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("membership count");
+    assert_eq!(
+        membership_count, 1,
+        "file action must preserve source membership"
+    );
+    drop(conn);
+    let redownload = operator_deleted_redownload_target(&paths, "legacy-delete-item")
+        .expect("alias-aware retry target");
+    assert_eq!(
+        PathBuf::from(redownload.output_dir),
+        canonical_target_root,
+        "retry destination follows the verified physical root while lineage remains historical"
+    );
+    assert!(
+        !target_root.join("legacy-delete.mkv").exists(),
+        "historical compatibility must not silently convert the MP4"
+    );
+}
+
+#[test]
+fn disconnected_alias_restores_historical_mp4_read_open_reveal_availability_and_dedupe() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let old_root = dir.path().join("restored_old_root");
+    let target_root = dir.path().join("disconnected_direct_root");
+    std::fs::create_dir_all(old_root.join("channel")).expect("old root");
+    std::fs::create_dir_all(target_root.join("channel")).expect("initial target root");
+    let old_mp4 = old_root.join("channel").join("legacy-restored.mp4");
+    let canonical_target_root = target_root.canonicalize().expect("canonical alias target");
+    let target_mp4 = canonical_target_root
+        .join("channel")
+        .join("legacy-restored.mp4");
+    std::fs::write(&old_mp4, b"historical restored mp4").expect("historical file");
+    std::fs::write(&target_mp4, b"direct target mp4").expect("target file");
+    let stored_mp4 = old_mp4.to_string_lossy().to_string();
+    let conn = db::open(&paths).expect("db");
+    conn.execute(
+        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path,container) VALUES('legacy-restored-item',1,'local_file','https://www.youtube.com/watch?v=legacyrestored','Restored Legacy MP4',?1,'mp4')",
+        [&stored_mp4],
+    )
+    .expect("historical row");
+    drop(conn);
+    let aliases = crate::root_rebind::RootAliasesConfig {
+        schema_version: 1,
+        aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "disconnected-alias".to_string(),
+            from_root: old_root.to_string_lossy().to_string(),
+            to_root: canonical_target_root.to_string_lossy().to_string(),
+            verified_at_ms: 1,
+            status: "active".to_string(),
+            receipt_path: "test-receipt.json".to_string(),
+        }],
+    };
+    crate::persistence::atomic_write_text(
+        &paths.root_aliases_config_path(),
+        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
+    )
+    .expect("alias config");
+
+    assert_eq!(
+        resolve_media_path(&paths, &stored_mp4).expect("connected alias resolver"),
+        target_mp4,
+        "connected target remains the active physical read location"
+    );
+    std::fs::remove_dir_all(&target_root).expect("simulate direct target disconnect");
+    std::thread::sleep(crate::root_rebind::ALIAS_TARGET_CACHE_TTL + Duration::from_millis(25));
+
+    let resolved = resolve_media_path(&paths, &stored_mp4).expect("historical read resolver");
+    assert_eq!(
+        resolved, old_mp4,
+        "open/reveal source must fall back to restored old root"
+    );
+    assert_eq!(
+        observe_media_path_fresh(&paths, &stored_mp4),
+        MediaPathObservation::Present,
+        "availability must observe the restored historical file"
+    );
+    let deduped = get_item_by_canonical_media_path(&paths, &old_mp4)
+        .expect("canonical lookup")
+        .expect("historical row");
+    assert_eq!(deduped.id, "legacy-restored-item");
+    assert_eq!(deduped.container.as_deref(), Some("mp4"));
+    assert_eq!(deduped.media_path, stored_mp4);
+
+    let search = query_items_page(
+        &paths,
+        20,
+        0,
+        Some("available"),
+        Some("restored legacy"),
+        Some("video"),
+        Some("all"),
+        false,
+        Some("title"),
+        Some("asc"),
+    )
+    .expect("historical MP4 search");
+    assert_eq!(search.filtered_total, 1);
+    assert_eq!(search.items[0].id, "legacy-restored-item");
+    let scan = list_youtube_video_candidates(&paths, 20, 0).expect("legacy candidate scan");
+    assert!(scan.iter().any(|item| item.id == "legacy-restored-item"));
+
+    let imported_path = old_root.join("imported-legacy.mp4");
+    std::fs::write(&imported_path, b"legacy import fixture").expect("import fixture");
+    let imported = import_local_file(&paths, &imported_path).expect("historical MP4 import");
+    assert!(imported.media_path.to_ascii_lowercase().ends_with(".mp4"));
+    assert!(
+        imported_path.exists(),
+        "import must not convert historical MP4"
+    );
+
+    let conn = db::open(&paths).expect("migration connection");
+    db::migrate(&conn).expect("schema migration preserves legacy rows");
+    drop(conn);
+    assert_eq!(
+        get_item_by_id(&paths, "legacy-restored-item")
+            .expect("post-migration item")
+            .media_path,
+        stored_mp4,
+        "schema migration must not rewrite historical MP4 identity"
+    );
+
+    let repaired_path = old_root.join("channel").join("legacy-repaired.mp4");
+    std::fs::write(&repaired_path, b"historical repaired mp4").expect("repair target");
+    let repaired = relocate_canonical_media(&paths, "legacy-restored-item", &repaired_path)
+        .expect("repair relocation accepts MP4");
+    assert!(repaired.media_path.to_ascii_lowercase().ends_with(".mp4"));
+    assert!(
+        repaired_path.exists(),
+        "repair must not convert historical MP4"
+    );
+}
+
+#[test]
+fn alias_aware_dedupe_uses_indexed_bounded_candidates_without_library_scan() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::new(dir.path().join("app_data"));
+    db::ensure_schema(&paths).expect("schema");
+    let target_root = dir.path().join("target");
+    std::fs::create_dir_all(&target_root).expect("target");
+    let current = target_root.join("wanted.mp4");
+    std::fs::write(&current, b"historical").expect("media");
+    let conn = db::open(&paths).expect("db");
+    let tx = conn.unchecked_transaction().expect("transaction");
+    for index in 0..2_000 {
+        tx.execute(
+            "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES(?1,?2,'local_file',?3,?4,?5)",
+            rusqlite::params![
+                format!("unrelated-{index}"),
+                index as i64,
+                format!("file://unrelated/{index}"),
+                format!("Unrelated {index}"),
+                format!(r"Q:\offline\unrelated-{index}.mp4")
+            ],
+        )
+        .expect("unrelated row");
+    }
+    tx.execute(
+        "INSERT INTO library_item(id,created_at_ms,source_type,source_uri,title,media_path) VALUES('wanted',3000,'local_file','file://wanted','Wanted',?1)",
+        [r"C:\old\wanted.mp4"],
+    )
+    .expect("wanted row");
+    tx.commit().expect("commit");
+    let plan = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT id FROM library_item WHERE media_path=?1 COLLATE NOCASE ORDER BY created_at_ms DESC LIMIT 1",
+        )
+        .expect("plan")
+        .query_map([r"C:\old\wanted.mp4"], |row| row.get::<_, String>(3))
+        .expect("plan rows")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("plan details")
+        .join(" ");
+    assert!(
+        plan.contains("idx_library_item_media_path"),
+        "exact alias candidate lookup must use the NOCASE media-path index: {plan}"
+    );
+    drop(conn);
+    let aliases = crate::root_rebind::RootAliasesConfig {
+        schema_version: 1,
+        aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "bounded-candidate".to_string(),
+            from_root: r"C:\old".to_string(),
+            to_root: target_root
+                .canonicalize()
+                .expect("canonical alias target")
+                .to_string_lossy()
+                .to_string(),
+            verified_at_ms: 1,
+            status: "active".to_string(),
+            receipt_path: "test.json".to_string(),
+        }],
+    };
+    crate::persistence::atomic_write_text(
+        &paths.root_aliases_config_path(),
+        &format!("{}\n", serde_json::to_string_pretty(&aliases).unwrap()),
+    )
+    .expect("aliases");
+    let candidates = crate::root_rebind::historical_alias_candidates(
+        &aliases.aliases,
+        &current
+            .canonicalize()
+            .expect("canonical current")
+            .to_string_lossy(),
+    )
+    .expect("historical candidates");
+    assert_eq!(
+        candidates,
+        vec![r"C:\old\wanted.mp4".to_string()],
+        "target={} canonical={}",
+        target_root.to_string_lossy(),
+        current.canonicalize().unwrap().to_string_lossy()
+    );
+    let found = get_item_by_canonical_media_path(&paths, &current)
+        .expect("indexed lookup")
+        .expect("wanted row");
+    assert_eq!(found.id, "wanted");
+
+
 }
