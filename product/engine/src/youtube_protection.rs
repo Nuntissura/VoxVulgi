@@ -650,7 +650,7 @@ pub fn classify_youtube_outcome_with_cookie_rejection(
     {
         return DownloaderOutcomeClass::PoTokenOrClientCapability;
     }
-    if lower.contains("sign in to confirm") && lower.contains("bot") {
+    if lower.contains("sign in to confirm") && lower.contains("not a bot") {
         return if is_saved_cookie_rejection {
             DownloaderOutcomeClass::AuthenticationRequiredOrInvalid
         } else {
@@ -683,7 +683,7 @@ pub fn classify_youtube_outcome_with_cookie_rejection(
         || lower.contains("permission denied")
         || lower.contains("ffmpeg")
         || lower.contains("ffprobe")
-        || lower.contains("not found") && lower.contains("yt-dlp")
+        || ["yt-dlp not found", "yt-dlp was not found", "yt-dlp executable"].iter().any(|text| lower.contains(text))
     {
         return DownloaderOutcomeClass::StorageOrLocalTool;
     }

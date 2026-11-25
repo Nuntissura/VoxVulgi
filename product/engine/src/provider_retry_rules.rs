@@ -2,6 +2,10 @@
 //! again, at the latest after a restart; only what the operator removed, canceled or stopped is
 //! not). Pure rules: nothing here reads a store or the network.
 
+use std::sync::OnceLock;
+
+use regex::Regex;
+
 use crate::surreal_trial_providers::Provider;
 use crate::youtube_protection::{classify_youtube_outcome, DownloaderOutcomeClass};
 
@@ -131,49 +135,125 @@ fn classify_youtube_failure(error: &str) -> ProviderFailure {
             class.as_str(), RetryKind::Local, Some("A folder could not be written, or a download tool is missing or damaged.")),
         _ if crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error)) => ProviderFailure::new(
             class.as_str(), RetryKind::Unavailable, Some("YouTube could not find this source (404).")),
+        DownloaderOutcomeClass::Unknown if names_storage(&plain_text(error)) => ProviderFailure::new(
+            DownloaderOutcomeClass::StorageOrLocalTool.as_str(), RetryKind::Local,
+            Some("A folder could not be written, or a download tool is missing or damaged.")),
+        // yt-dlp's words for a video that is gone or that this account and country never get.
+        DownloaderOutcomeClass::Unknown if !error.contains("index is incomplete") && [
+            "this video is not available", "not made this video available in your country", "has been removed by the uploader",
+            "has been removed for violating", "associated with this video has been terminated", "available to this channel's members",
+            "requires payment", "no longer available because",
+        ].iter().any(|needle| plain_text(error).contains(needle)) => ProviderFailure::new(
+            DownloaderOutcomeClass::ContentUnavailableOrPrivate.as_str(), RetryKind::Unavailable,
+            Some("YouTube says this is unavailable or private.")),
         _ => ProviderFailure::new(class.as_str(), RetryKind::Soon, None),
     }
 }
 
+/// What the tools say, without what the text only quotes: addresses, file paths of a traceback and
+/// account names can contain any word.
+fn plain_text(error: &str) -> String {
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    let quoted = QUOTED.get_or_init(|| Regex::new(concat!(
+        r#"https?://[^\s"']+|file "[^"]*", line \d+|[a-z]:\\[^\s"']+|\\\\[^\s"']+"#,
+        r#"|\bprofile [a-z0-9_.]+ (?:does not exist|seems to exist)|@[a-z0-9_.]+"#,
+    )).expect("fixed pattern"));
+    quoted.replace_all(&error.to_ascii_lowercase(), |found: &regex::Captures| {
+        if found[0].ends_with("does not exist") { " profile does not exist" } else { " " }
+    }).into_owned()
+}
+
+/// The HTTP status a text reports, not any number in it.
+fn http_status(text: &str) -> Option<u16> {
+    static STATUS: OnceLock<Regex> = OnceLock::new();
+    let status = STATUS.get_or_init(|| Regex::new(concat!(
+        r"\bhttp(?: error| response error| status(?: code)?)?[ :=]+([45]\d\d)\b|\bstatus(?: code)?[ :=]+([45]\d\d)\b",
+        r"|\b([45]\d\d) (?:bad request|unauthorized|forbidden|not found|gone|too many requests|internal server error|bad gateway|service unavailable|gateway time)",
+        r"|\b(429)(?:: | please wait)",
+    )).expect("fixed pattern"));
+    let found = status.captures(text)?;
+    (1..=4).find_map(|group| found.get(group)).and_then(|status| status.as_str().parse().ok())
+}
+
+/// A folder that could not be written or reached.
+fn names_storage(text: &str) -> bool {
+    [
+        "no space left", "not enough space", "disk full", "access is denied", "permission denied", "failed writing",
+        "storage is unreachable", "storage probe was too slow", "storage stopped answering", "download folder is not responding",
+        "download folder unreachable", "root alias target is currently unavailable", "network path was not found",
+        "network name cannot be found", "network name is no longer available", "cannot find the path specified",
+        "cannot find the drive", "device is not ready",
+    ].iter().any(|needle| text.contains(needle))
+}
+
+/// A tool of VoxVulgi that is missing or damaged.
+fn names_local_tool(text: &str) -> bool {
+    static TOOL: OnceLock<Regex> = OnceLock::new();
+    TOOL.get_or_init(|| Regex::new(concat!(
+        r"\bexternal tool (?:is )?missing\b|\bis not installed\b|\bprovider version drift\b|\bpython was not found\b|\bpython runtime is missing\b",
+        r"|\bfailed with all available executables\b|\byt-dlp executable\b|\byt-dlp (?:was )?not found\b|\b(?:ffmpeg|ffprobe)\b",
+    )).expect("fixed pattern")).is_match(text)
+}
+
 pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderFailure {
-    let text = error.to_ascii_lowercase();
+    let text = plain_text(error);
+    let status = http_status(&text);
     let contains_any = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
     const INSTAGRAM_SIGN_IN: &str = "Instagram asks for a sign-in. Reconnect Instagram in Options.";
     const TIKTOK_SIGN_IN: &str = "TikTok asks for a sign-in. Choose a signed-in browser for this subscription.";
     // The provider's own refusal comes first: a source that could not be listed completely often
-    // stopped at one.
+    // stopped at one. What the provider says about one post or one profile is no refusal.
     if service == "instagram" {
-        if contains_any(&["challenge", "checkpoint", "consent_required"]) {
+        // instaloader 4.15.3: `400 Bad Request - "fail" status, message "challenge_required" ...`.
+        if contains_any(&["challenge_required", "checkpoint_required", "consent_required", "checkpoint required", "requires a checkpoint"]) {
             return ProviderFailure::refusal("challenge_checkpoint", RetryKind::Challenge,
                 "Instagram asks for a security check. Open Instagram in your browser and finish the check.");
         }
-        if contains_any(&[
-            "loginrequiredexception", "login required", "login_required", "session expired", "http 401", "unauthorized",
-        ]) {
-            return ProviderFailure::refusal("authentication", RetryKind::SignIn, INSTAGRAM_SIGN_IN);
-        }
-        if names_status_429(&text)
-            || contains_any(&["please wait", "rate limit", "too many requests", "temporarily blocked"])
+        // `401 Unauthorized - "fail" status, message "Please wait a few minutes ..."` is a block.
+        if status == Some(429)
+            || contains_any(&["please wait a few minutes", "too many requests", "feedback_required", "was rate limited"])
         {
             return ProviderFailure::refusal("rate_limit", RetryKind::Blocked, "Instagram refuses requests for now.");
         }
+        if contains_any(&["from a private instagram profile", "private but not followed"]) {
+            return ProviderFailure::new("private_content", RetryKind::Unavailable,
+                Some("This Instagram profile is private. It needs a signed-in account that follows it."));
+        }
+        if status == Some(401) || contains_any(&[
+            "loginrequiredexception", "instagram login required", "login required to", "login_required",
+            "redirected to login page",
+        ]) {
+            return ProviderFailure::refusal("authentication", RetryKind::SignIn, INSTAGRAM_SIGN_IN);
+        }
     } else if service == "tiktok" {
-        if contains_any(&["private account", "private profile", "this account is private"]) {
+        // yt-dlp 2026.10.26, what it says about one profile or one post.
+        if contains_any(&[
+            "account is private", "account is likely either private", "account is either private",
+        ]) {
             return ProviderFailure::new("private_content", RetryKind::Unavailable,
                 Some("This TikTok profile is private. It needs a signed-in browser that can see it."));
         }
-        if contains_any(&[
-            "login required", "is requiring login", "log in for access", "log into an account that has access",
-            "session expired", "sign in", "http 401", "unauthorized",
-        ]) {
+        if contains_any(&["do not have permission to view this post", "log into an account that has access"]) {
+            return ProviderFailure::new("private_content", RetryKind::Unavailable,
+                Some("This TikTok post is private. It needs a signed-in browser that can see it."));
+        }
+        if contains_any(&["may not be comfortable for some audiences", "log in for access"]) {
+            return ProviderFailure::new("post_sign_in", RetryKind::SignIn,
+                Some("TikTok shows this post only to a signed-in account."));
+        }
+        if text.contains("ip address is blocked from accessing this post") {
+            return ProviderFailure::new("content_unavailable", RetryKind::Unavailable,
+                Some("TikTok does not give this post out here. It may be gone."));
+        }
+        if status == Some(401) || text.contains("is requiring login for access") {
             return ProviderFailure::refusal("session", RetryKind::SignIn, TIKTOK_SIGN_IN);
         }
-        if contains_any(&["device_id", "app_info", "api_hostname", "api host", "device/app", "invalid api"]) {
+        if status == Some(429) || text.contains("too many requests") {
+            return ProviderFailure::refusal("ip_rate_block", RetryKind::Blocked, "TikTok refuses requests for now.");
+        }
+        if contains_any(&["different device_id", "no working app info is available", "keeps sending the same page"]) {
             return ProviderFailure::new("device_app_api", RetryKind::Soon,
                 Some("TikTok did not accept how VoxVulgi asks for videos. A newer yt-dlp usually fixes this."));
-        }
-        if names_status_429(&text) || contains_any(&["rate limit", "too many requests", "ip block", "blocked your ip"]) {
-            return ProviderFailure::refusal("ip_rate_block", RetryKind::Blocked, "TikTok refuses requests for now.");
         }
     }
     if error.contains("Source incomplete") || error.contains("Publication dates unresolved") {
@@ -181,47 +261,40 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
             Some("Not every post of this source could be listed yet."));
     }
     // A cookie problem found before any request says nothing about the provider.
-    if text.contains("cookie") && matches!(service, "instagram" | "tiktok") {
-        return if service == "instagram" {
-            ProviderFailure::new("authentication", RetryKind::SignIn, Some(INSTAGRAM_SIGN_IN))
-        } else {
-            ProviderFailure::new("session", RetryKind::SignIn, Some(TIKTOK_SIGN_IN))
-        };
+    if service == "instagram" && contains_any(&["cookie database", "browser session could not be imported", "could not read the isolated instagram subscription session", "saved instagram session"]) {
+        return ProviderFailure::new("authentication", RetryKind::SignIn, Some(INSTAGRAM_SIGN_IN));
     }
-    if contains_any(&["no space", "disk full", "access denied", "access is denied", "permission denied", "failed writing", "storage"]) {
+    if service == "tiktok" && contains_any(&["cookie database", "cookies database", "could not copy chrome cookie", "failed to decrypt", "tiktok saved session"]) {
+        return ProviderFailure::new("session", RetryKind::SignIn, Some(TIKTOK_SIGN_IN));
+    }
+    if names_storage(&text) {
         return ProviderFailure::new("storage", RetryKind::Local,
             Some("The folder could not be written. Check the drive or network folder."));
     }
-    if contains_any(&[
-        "timed out", "timeout", "dns", "connection reset", "connection refused", "network", "http 500", "http 502",
-        "http 503", "http 504",
+    if status.is_some_and(|status| status >= 500 || status == 408) || contains_any(&[
+        "timed out", "timeout", "name resolution", "getaddrinfo", "failed to resolve", "connection reset", "connection refused",
+        "connection aborted", "connection was forcibly closed", "network is unreachable", "network error", "temporarily unavailable",
+        "incomplete read", "more expected",
     ]) {
         return ProviderFailure::new("network", RetryKind::Soon, None);
     }
-    if contains_any(&[
-        "not found", "unavailable", "not available", "deleted", "does not exist", "unsupported url", "private video",
-        "video is private", "post is private", "http error 404", "http 404",
+    if names_local_tool(&text) {
+        return ProviderFailure::new("local_tool", RetryKind::Local,
+            Some("A download tool of VoxVulgi is missing or damaged. See Diagnostics."));
+    }
+    if matches!(status, Some(404 | 410)) || contains_any(&[
+        "does not exist", "not available", "unsupported url", "private video", "video is private", "post is private",
+        "profile not found", "post not found", "video unavailable", "returned none", "has been deleted", "was deleted", "has been removed",
     ]) {
         return ProviderFailure::new("content_unavailable", RetryKind::Unavailable,
             Some("The profile or file could not be found. It may be gone or private."));
     }
-    if contains_any(&["external tool missing", "provider is not installed", "python", "yt-dlp executable", "version drift"]) {
-        return ProviderFailure::new("local_tool", RetryKind::Local,
-            Some("A download tool of VoxVulgi is missing or damaged. See Diagnostics."));
-    }
-    if contains_any(&["unable to extract", "extractor", "graphql", "invalid structured output", "no structured output"]) {
+    if contains_any(&["unable to extract", "unable to solve js challenge", "unexpected response from webpage request",
+        "graphql response did not contain", "invalid structured output", "no structured output"]) {
         return ProviderFailure::new("extractor_regression", RetryKind::Soon,
             Some("The site could not be read. A newer download tool usually fixes this."));
     }
     ProviderFailure::new("unknown", RetryKind::Soon, None)
-}
-
-/// `429` as a status of its own, not as part of a media identifier.
-fn names_status_429(text: &str) -> bool {
-    text.match_indices("429").any(|(at, found)| {
-        !text[..at].ends_with(|ch: char| ch.is_ascii_alphanumeric())
-            && !text[at + found.len()..].starts_with(|ch: char| ch.is_ascii_alphanumeric())
-    })
 }
 
 /// The kind of a stored failure class, for rows that failed before the kind was stored.
@@ -229,7 +302,7 @@ pub(crate) fn kind_of_stored_class(class: &str) -> RetryKind {
     match class {
         "adaptive_youtube_cooldown" | "rate_limited" | "rate_limit" | "ip_rate_block" => RetryKind::Blocked,
         "challenge_checkpoint" => RetryKind::Challenge,
-        "authentication" | "session" | "authentication_required_or_invalid" => RetryKind::SignIn,
+        "authentication" | "session" | "post_sign_in" | "authentication_required_or_invalid" => RetryKind::SignIn,
         "private_content" | "content_unavailable" | "content_unavailable_or_private" => RetryKind::Unavailable,
         "storage" | "local_tool" | "storage_or_local_tool" | "youtube_po_provider_unavailable"
         | "po_token_or_client_capability" => RetryKind::Local,
@@ -294,10 +367,46 @@ mod tests {
             (Provider::Tiktok, "Source incomplete: TikTok page of video 74295429 was empty", "index_incomplete", Soon, false),
             (Provider::Tiktok, "Source incomplete: TikTok HTTP Error 429: Too Many Requests", "ip_rate_block", Blocked, true),
             (Provider::Instagram, "Unable to extract data", "extractor_regression", Soon, false),
+            // instaloader 4.15.3 and its enumerator, word for word.
+            (Provider::Instagram, "Instagram provider failed: {\"error\": \"400 Bad Request - \\\"fail\\\" status, message \\\"challenge_required\\\" when accessing https://i.instagram.com/api/v1/feed/\", \"type\": \"AbortDownloadException\"}", "challenge_checkpoint", Challenge, true),
+            (Provider::Instagram, "Login: Checkpoint required. Point your browser to https://www.instagram.com/challenge/ - follow the instructions, then retry.", "challenge_checkpoint", Challenge, true),
+            (Provider::Instagram, "Instagram requires a checkpoint in the supplied trial session", "challenge_checkpoint", Challenge, true),
+            (Provider::Instagram, "401 Unauthorized - \"fail\" status, message \"Please wait a few minutes before you try again.\" when accessing https://www.instagram.com/graphql/query", "rate_limit", Blocked, true),
+            (Provider::Instagram, "429 Too Many Requests when accessing https://www.instagram.com/api/v1/users/web_profile_info/?username=x", "rate_limit", Blocked, true),
+            (Provider::Instagram, "400 Bad Request - \"fail\" status, message \"feedback_required\" when accessing https://x", "rate_limit", Blocked, true),
+            (Provider::Instagram, "Redirected to login page. Use --login or --load-cookies.", "authentication", SignIn, true),
+            (Provider::Instagram, "401 Unauthorized - \"fail\" status, message \"login_required\" when accessing https://x", "authentication", SignIn, true),
+            (Provider::Instagram, "Source incomplete: Instagram capability enumeration failed: reels: LoginRequiredException: Login required to access reels from a private Instagram profile", "private_content", Unavailable, false),
+            // A word in a name, an address or a path decides nothing.
+            (Provider::Instagram, "ProfileNotExistsException: Profile challenge_accepted does not exist.", "content_unavailable", Unavailable, false),
+            (Provider::Instagram, "Profile checkpoint_required does not exist.", "content_unavailable", Unavailable, false),
+            (Provider::Instagram, "404 Not Found when accessing https://www.instagram.com/challenge_required/?x=429", "content_unavailable", Unavailable, false),
+            (Provider::Instagram, "Traceback: File \"C:\\VoxVulgi\\python\\instaloader\\instaloadercontext.py\", line 429, in get_json", "unknown", Soon, false),
+            (Provider::Instagram, "503 Service Unavailable when accessing https://www.instagram.com/", "network", Soon, false),
+            (Provider::Instagram, "10 bytes read, 429 more expected", "network", Soon, false),
+            // yt-dlp 2026.10.26, word for word.
+            (Provider::Tiktok, "ERROR: [TikTok] 7: This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.", "post_sign_in", SignIn, false),
+            (Provider::Tiktok, "ERROR: [TikTok] 7: You do not have permission to view this post. Log into an account that has access. Use --cookies-from-browser or --cookies for the authentication.", "private_content", Unavailable, false),
+            (Provider::Tiktok, "ERROR: [tiktok:user] someone: This user's account is private. Log into an account that has access", "private_content", Unavailable, false),
+            (Provider::Tiktok, "This user's account is likely either private or all of their videos are private. Log into an account that has access", "private_content", Unavailable, false),
+            (Provider::Tiktok, "Your IP address is blocked from accessing this post", "content_unavailable", Unavailable, false),
+            (Provider::Tiktok, "Video not available, status code 10204", "content_unavailable", Unavailable, false),
+            (Provider::Tiktok, "ERROR: [TikTok] 7: TikTok is requiring login for access to this content", "session", SignIn, true),
+            (Provider::Tiktok, "Unable to download webpage: HTTP Error 429: Too Many Requests", "ip_rate_block", Blocked, true),
+            (Provider::Tiktok, "@sign_in_please: Unable to extract universal data for rehydration", "extractor_regression", Soon, false),
+            (Provider::Tiktok, "https://www.tiktok.com/@pythonprogramming/video/7: something new", "unknown", Soon, false),
+            (Provider::Tiktok, "Unable to download webpage: HTTP Error 503: Service Unavailable", "network", Soon, false),
+            (Provider::Tiktok, "storage is unreachable while checking canonical media: Z:\\x", "storage", Local, false),
+            (Provider::Tiktok, "io error: The network path was not found. (os error 53)", "storage", Local, false),
+            (Provider::Tiktok, "external tool is missing: ffmpeg", "local_tool", Local, false),
+            (Provider::Youtube, "external tool is missing: ffmpeg", "storage_or_local_tool", Local, false),
+            (Provider::Youtube, "download folder is not responding", "storage_or_local_tool", Local, false),
+            (Provider::Youtube, "Sign in to confirm your age. This video may be inappropriate for some users. #robots", "authentication_required_or_invalid", SignIn, false),
+            (Provider::Youtube, "ERROR: [youtube] a: HTTP Error 404: Not Found; please report this issue on https://github.com/yt-dlp/yt-dlp/issues", "unknown", Unavailable, false),
+            (Provider::Youtube, "ERROR: [youtube] a: The uploader has not made this video available in your country", "content_unavailable_or_private", Unavailable, false),
             (Provider::Tiktok, "This account is private", "private_content", Unavailable, false),
             (Provider::Tiktok, "TikTok is requiring login for access", "session", SignIn, true),
-            (Provider::Tiktok, "Your IP address: blocked your IP", "ip_rate_block", Blocked, true),
-            (Provider::Tiktok, "invalid device_id", "device_app_api", Soon, false),
+            (Provider::Tiktok, "TikTok API keeps sending the same page. Try again with a different device_id", "device_app_api", Soon, false),
             (Provider::Tiktok, "failed writing the file", "storage", Local, false),
             (Provider::Tiktok, "yt-dlp executable is missing", "local_tool", Local, false),
             (Provider::Tiktok, "profile not found", "content_unavailable", Unavailable, false),
@@ -330,8 +439,8 @@ mod tests {
             assert_eq!(kind_of_stored_class(failure.class), failure.kind, "{error}");
         }
         for (service, error) in [
-            ("instagram", "checkpoint"), ("instagram", "unauthorized"), ("tiktok", "ip block"),
-            ("tiktok", "private profile"), ("tiktok", "disk full"), ("instagram", "graphql error"),
+            ("instagram", "checkpoint_required"), ("instagram", "401 Unauthorized"), ("tiktok", "HTTP Error 429"),
+            ("tiktok", "this account is private"), ("tiktok", "Log in for access"), ("tiktok", "disk full"), ("instagram", "graphql error"),
         ] {
             let failure = classify_provider_failure(service, error);
             assert_eq!(kind_of_stored_class(failure.class), failure.kind, "{error}");
