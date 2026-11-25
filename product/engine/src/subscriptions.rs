@@ -80,6 +80,11 @@ pub struct YoutubeSubscriptionRow {
     pub last_error_message: Option<String>,
     pub consecutive_failures: i64,
     pub next_allowed_refresh_at_ms: Option<i64>,
+    /// What the operator could do or should know after a failed refresh. Display only.
+    #[serde(default)]
+    pub attention_reason: Option<String>,
+    #[serde(default)]
+    pub last_failure_class: Option<String>,
     // WP-0322 B3: derived (not stored) next scheduled refresh time, so the UI can show "next
     // automatic try" without recomputing the due/backoff formula itself. See
     // `compute_next_check_at_ms` for the exact formula. `None` means the subscription is due for
@@ -258,12 +263,16 @@ pub(crate) struct YoutubeSubscriptionsExportEntry {
 /// - `backoff_at_ms` = `next_allowed_refresh_at_ms` (the exponential-backoff timestamp written by
 ///   `record_subscription_refresh_failure_with_error`), or `None` when not backed off.
 /// - `next_check_at_ms` = the later of the two present timestamps; `None` (due now) only when
-///   both are `None`.
+///   both are `None`. A failed source is checked at its own next try.
 pub(crate) fn compute_next_check_at_ms(
     last_queued_at_ms: Option<i64>,
     refresh_interval_minutes: i64,
     next_allowed_refresh_at_ms: Option<i64>,
+    consecutive_failures: i64,
 ) -> Option<i64> {
+    if consecutive_failures > 0 && next_allowed_refresh_at_ms.is_some() {
+        return next_allowed_refresh_at_ms;
+    }
     let interval_ms = refresh_interval_minutes
         .max(1)
         .saturating_mul(60)

@@ -11,6 +11,7 @@ import { useCollectionColumns } from "../lib/useCollectionColumns";
 import { usePagedRows } from "../lib/usePagedRows";
 import { createLibraryCollection, libraryCollectionReader, type LibraryGroupingItem } from "../lib/libraryCollection";
 import { ImageSubscriptions } from "../components/archiver/ImageSubscriptions";
+import { SubscriptionWaitLine } from "../components/archiver/SubscriptionWaitLine";
 import { SubscriptionMedia } from "../components/archiver/SubscriptionMedia";
 import { MediaDestination } from "../components/archiver/MediaDestination";
 import { SubscriptionIndexStatus } from "../components/archiver/SubscriptionIndexStatus";
@@ -672,6 +673,8 @@ type YoutubeSubscriptionRow = {
   refresh_interval_minutes: number;
   last_queued_at_ms: number | null;
   last_error_at_ms: number | null;
+  attention_reason?: string | null;
+  stopped_at_ms?: number | null;
   consecutive_failures: number;
   next_allowed_refresh_at_ms: number | null;
   created_at_ms: number;
@@ -830,6 +833,8 @@ type InstagramSubscriptionRow = {
   last_failure_class: string | null;
   last_failure_message_hash: string | null;
   hold_reason: string | null;
+  attention_reason?: string | null;
+  stopped_at_ms?: number | null;
   consecutive_successes: number;
   last_canonical_discovery_count: number;
   cursor_json: string | null;
@@ -877,6 +882,8 @@ type TiktokSubscriptionRow = {
   last_failure_class: string | null;
   last_failure_message_hash: string | null;
   hold_reason: string | null;
+  attention_reason?: string | null;
+  stopped_at_ms?: number | null;
   consecutive_successes: number;
   last_canonical_discovery_count: number;
   next_allowed_refresh_at_ms: number | null;
@@ -5582,6 +5589,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                   {/* TAB 1: OVERVIEW */}
                   {subscriptionDetailTab === "overview" ? (
                     <div>
+                      <SubscriptionWaitLine sub={sub} testId={`subscription-wait-${sub.id}`} />
                       {showDetailFailure && detailFailure ? (
                         <div className="sub-detail-progress">
                           <FailureExplainer
@@ -6274,9 +6282,9 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                               Checking now
                             </span>
                           ) : null}
-                          {sub.hold_reason ? (
-                            <span className="sub-status-badge" style={whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).pillStyle}>
-                              {whoActsPillPresentation(classifyFailure(sub.hold_reason ?? sub.last_error ?? null)?.whoActs).label}
+                          {sub.attention_reason ? (
+                            <span className="sub-status-badge" style={whoActsPillPresentation(classifyFailure(sub.last_error ?? sub.attention_reason)?.whoActs).pillStyle}>
+                              {whoActsPillPresentation(classifyFailure(sub.last_error ?? sub.attention_reason)?.whoActs).label}
                             </span>
                           ) : null}
                           {sub.auth_session_configured ? (
@@ -6330,11 +6338,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                           <dd><code>{sub.canonical_profile_id || "Not resolved yet"}</code></dd>
                         </div>
                       </dl>
-                      {sub.hold_reason ? (
-                        <div className="error-inline" role="alert">
-                          <strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}
-                        </div>
-                      ) : null}
+                      <SubscriptionWaitLine sub={sub} testId={`subscription-wait-${sub.id}`} />
                       {sub.last_error ? (
                         <FailureExplainer
                           failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}
@@ -6563,7 +6567,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                       <strong>{sub.title}</strong>
                       <div style={{ color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.source_url}</div>
                       <small>{sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
-                      {sub.hold_reason ? <div className="error-inline" role="alert"><strong>{sub.last_failure_class || "provider failure"}:</strong> {sub.hold_reason}</div> : null}
+                      <SubscriptionWaitLine sub={sub} testId={`subscription-wait-${sub.id}`} />
                       {sub.last_error ? (
                         <FailureExplainer
                           failure={classifyFailure(sub.last_error, { consecutiveFailures: sub.consecutive_failures })}

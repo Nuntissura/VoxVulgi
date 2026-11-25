@@ -958,8 +958,12 @@ fn saved_youtube_start(store: &SurrealTrial) -> DesktopYoutubeStartGate {
 fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerControl) {
     let mut retention = DesktopTerminalRetention::starting_at(Instant::now());
     let mut lineage = crate::surreal_desktop_lineage_backfill::DownloadLineageBackfill::starting_at(Instant::now());
+    let mut start_retries = crate::surreal_desktop_retry_schedule::StartRetries::new();
     let stopped = || control.stopped.load(Ordering::Acquire);
     while !stopped() {
+        if let Err(error) = start_retries.tick(store, paths) {
+            eprintln!("Could not schedule the retries of this start: {error}");
+        }
         if let Some(Err(error)) = retention.tick(store, paths, Instant::now(), &stopped) {
             eprintln!("Terminal job retention purge failed: {error}");
         }

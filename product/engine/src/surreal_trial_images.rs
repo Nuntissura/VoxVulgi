@@ -285,8 +285,8 @@ impl SurrealTrial {
 fn image_subscription_due(source: &ImageSubscriptionRow, now: i64) -> bool {
     source.active && !matches!(source.last_job_status.as_deref(), Some("queued" | "running"))
         && source.next_allowed_refresh_at_ms.is_none_or(|next| next <= now)
-        && source.last_queued_at_ms.is_none_or(|last|
-            last <= now.saturating_sub(source.refresh_interval_minutes.saturating_mul(60_000)))
+        && (source.retry_kind.is_some() || source.last_queued_at_ms.is_none_or(|last|
+            last <= now.saturating_sub(source.refresh_interval_minutes.saturating_mul(60_000))))
 }
 
 fn subscription_request(source: &ImageSubscriptionRow) -> std::result::Result<String, String> {

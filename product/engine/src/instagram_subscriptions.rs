@@ -38,6 +38,9 @@ pub struct InstagramSubscriptionRow {
     pub last_failure_class: Option<String>,
     pub last_failure_message_hash: Option<String>,
     pub hold_reason: Option<String>,
+    /// What the operator could do or should know after a failed refresh. Display only.
+    #[serde(default)]
+    pub attention_reason: Option<String>,
     pub consecutive_successes: i64,
     pub last_canonical_discovery_count: i64,
     pub cursor_json: Option<String>,

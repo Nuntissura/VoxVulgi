@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::paths::AppPaths;
+use crate::provider_retry_rules::RetryKind;
 use crate::surreal_lost_behaviour_store_tests::{pinned_server, with_native_store};
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_providers::Provider;
@@ -339,5 +340,175 @@ fn k2_a_refusal_waits_for_the_whole_provider_and_ends_with_one_canary() {
         assert!(store.provider_waits(now_ms()).unwrap().is_empty());
         forget_start(store, "tiktok");
         assert!(claim_any(store, paths, Provider::Tiktok, false).is_some());
+    });
+}
+
+fn set_source(store: &SurrealTrial, provider: Provider, id: &str, fields: Value) {
+    store.query("UPDATE type::record($table,$id) MERGE $fields RETURN NONE;",
+        json!({"table":provider.table(),"id":id,"fields":fields})).unwrap();
+}
+
+/// As if the pauses after the last starts had passed.
+fn forget_pacing(store: &SurrealTrial, paths: &AppPaths, provider: Provider) {
+    store.query("DELETE meta:youtube_last_refresh_start RETURN NONE;", json!({})).unwrap();
+    SurrealTrial::forget_refresh_pacing_for_restart_test(paths);
+    forget_start(store, provider.name());
+}
+
+fn fail_refresh(store: &SurrealTrial, paths: &AppPaths, provider: Provider, id: &str, error: &str) -> Value {
+    let job = store.enqueue_provider_refresh_for_test(paths, provider, id);
+    forget_pacing(store, paths, provider);
+    let work = claim_any(store, paths, provider, true).unwrap_or_else(|| panic!("{id} could not be claimed"));
+    assert_eq!(work.id, job);
+    store.finish_provider_refresh_failure(paths, &work, provider, error).unwrap();
+    source(store, provider, id)
+}
+
+fn pending_refreshes(store: &SurrealTrial, provider: Provider) -> usize {
+    one(store, "SELECT VALUE vv_id FROM job WHERE type=$kind AND status='queued';", json!({"kind":provider.refresh_kind()}))
+        .as_array().unwrap().len()
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k3_every_refresh_failure_gets_a_next_try_and_counts_consecutive_failures() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        for (provider, handle, error, kind, first_wait, second_wait) in [
+            (Provider::Youtube, "network", "connection reset", "soon", 5 * MINUTE, 10 * MINUTE),
+            (Provider::Youtube, "helper", "PO Token is required", "local", 5 * MINUTE, 10 * MINUTE),
+            (Provider::Youtube, "signin", "login required to view this playlist", "sign_in", 6 * HOUR, 12 * HOUR),
+            (Provider::Youtube, "private", "Private video", "unavailable", 6 * HOUR, 12 * HOUR),
+            (Provider::Instagram, "index", "Source incomplete: reels: repeated cursor", "soon", 5 * MINUTE, 10 * MINUTE),
+            (Provider::Instagram, "storage", "no space left on device", "local", 5 * MINUTE, 10 * MINUTE),
+            (Provider::Tiktok, "gone", "profile not found", "unavailable", 6 * HOUR, 12 * HOUR),
+            (Provider::Tiktok, "api", "invalid device_id", "soon", 5 * MINUTE, 10 * MINUTE),
+        ] {
+            let id = subscription(store, paths, provider, handle);
+            for (failures, wait) in [(1, first_wait), (2, second_wait)] {
+                let before = now_ms();
+                let row = fail_refresh(store, paths, provider, &id, error);
+                assert!(row["hold_reason"].is_null(), "{row}");
+                assert_eq!((row["retry_kind"].as_str(), row["consecutive_failures"].as_i64()), (Some(kind), Some(failures)), "{handle}");
+                let next = row["next_allowed_refresh_at_ms"].as_i64().unwrap();
+                assert!((before + wait..=now_ms() + wait).contains(&next), "{handle} {failures}");
+            }
+            // The scheduler takes it at that time, not only once per interval; the operator may check earlier.
+            set_source(store, provider, &id, json!({"next_allowed_refresh_at_ms":now_ms() - 1,"last_queued_at_ms":now_ms()}));
+            meta(store, "antibot_instagram_last_enum_dispatch_ms", "0");
+            store.queue_due_provider_refresh(provider, Some(paths)).unwrap();
+            assert_eq!(pending_refreshes(store, provider), 1, "{handle}");
+            store.query("UPDATE job SET status='canceled' WHERE status='queued' RETURN NONE;", json!({})).unwrap();
+            set_source(store, provider, &id, json!({"next_allowed_refresh_at_ms":now_ms() + HOUR}));
+            store.queue_due_provider_refresh(provider, Some(paths)).unwrap();
+            assert_eq!(pending_refreshes(store, provider), 0, "{handle} waits");
+            store.enqueue_provider_refresh_for_test(paths, provider, &id);
+            forget_pacing(store, paths, provider);
+            assert!(claim_any(store, paths, provider, true).is_some(), "{handle}: the operator's check runs");
+            store.query("UPDATE job SET status='canceled' WHERE status='running' RETURN NONE;", json!({})).unwrap();
+            store.query("UPDATE type::record($table,$id) SET active=0 RETURN NONE;", json!({"table":provider.table(),"id":id})).unwrap();
+        }
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k3_a_start_releases_holds_and_makes_local_failures_due_soon() {
+    use crate::provider_start_gate::{expect_startup_checks, HelperVerification, ToolUpdateCheck};
+    with_store(|store, paths, _| {
+        prepare(store);
+        let held: Vec<String> = (0..4).map(|index| subscription(store, paths, Provider::Tiktok, &format!("held{index}"))).collect();
+        for id in &held {
+            set_source(store, Provider::Tiktok, id, json!({"hold_reason":"TikTok session must be reconnected",
+                "last_failure_class":"session","consecutive_failures":1,"next_allowed_refresh_at_ms":null}));
+        }
+        let archived = subscription(store, paths, Provider::Tiktok, "archived");
+        store.desktop_archive_tiktok_subscription(&archived).unwrap();
+        let youtube = subscription(store, paths, Provider::Youtube, "repair");
+        set_source(store, Provider::Youtube, &youtube, json!({"hold_reason":"repair_youtube_provider",
+            "last_failure_class":"youtube_po_provider_unavailable","consecutive_failures":3}));
+        let soon = subscription(store, paths, Provider::Youtube, "soon");
+        let blocked = subscription(store, paths, Provider::Youtube, "blocked");
+        for (id, class) in [(&soon, "network_transient"), (&blocked, "content_unavailable_or_private")] {
+            set_source(store, Provider::Youtube, id, json!({"last_failure_class":class,"consecutive_failures":2,
+                "next_allowed_refresh_at_ms":now_ms() + 5 * HOUR}));
+        }
+        store.query("UPSERT trial_provider_subscription:tiktok__x SET provider='tiktok', hold_reason='held', failures=3 RETURN NONE;", json!({})).unwrap();
+        store.notice_changed_credentials(paths, now_ms()).unwrap();
+
+        // A start whose checks still run.
+        expect_startup_checks(paths);
+        let mut start = crate::surreal_desktop_retry_schedule::StartRetries::new();
+        let before = now_ms();
+        start.tick(store, paths).unwrap();
+        let mut due: Vec<i64> = held.iter().map(|id| {
+            let row = source(store, Provider::Tiktok, id);
+            assert!(row["hold_reason"].is_null());
+            assert_eq!(row["attention_reason"], "TikTok session must be reconnected");
+            assert_eq!(row["active"], 1);
+            row["next_allowed_refresh_at_ms"].as_i64().unwrap()
+        }).collect();
+        due.sort_unstable();
+        assert!(due[0] >= before + 6 * HOUR, "a sign-in wait of six hours");
+        assert!(due.windows(2).all(|pair| pair[1] - pair[0] >= MINUTE), "one per minute: {due:?}");
+        assert_eq!(source(store, Provider::Tiktok, &archived)["hold_reason"], "Archived by operator");
+        let row = source(store, Provider::Youtube, &youtube);
+        assert_eq!(row["attention_reason"], "repair_youtube_provider");
+        let next = |id: &str| source(store, Provider::Youtube, id)["next_allowed_refresh_at_ms"].as_i64().unwrap();
+        assert!((before + 2 * MINUTE..=now_ms() + 6 * MINUTE).contains(&next(&youtube)));
+        assert!((before + 2 * MINUTE..=now_ms() + 5 * MINUTE).contains(&next(&soon)));
+        assert!(next(&blocked) >= before + 4 * HOUR, "its stored time is kept");
+        assert!(one(store, "SELECT VALUE hold_reason FROM ONLY trial_provider_subscription:tiktok__x;", json!({})).is_null());
+
+        // Local failures wait for the end of the checks.
+        let local = subscription(store, paths, Provider::Youtube, "local");
+        set_source(store, Provider::Youtube, &local, json!({"retry_kind":"local","consecutive_failures":4,
+            "next_allowed_refresh_at_ms":now_ms() + HOUR}));
+        start.tick(store, paths).unwrap();
+        assert!(next(&local) > now_ms() + 50 * MINUTE);
+        drop(ToolUpdateCheck::begin(paths));
+        drop(HelperVerification::begin(paths));
+        start.tick(store, paths).unwrap();
+        assert!(next(&local) <= now_ms() + 5 * MINUTE);
+        // Once per start.
+        set_source(store, Provider::Youtube, &soon, json!({"next_allowed_refresh_at_ms":now_ms() + HOUR}));
+        start.tick(store, paths).unwrap();
+        assert!(next(&soon) > now_ms() + 50 * MINUTE);
+
+        // A changed sign-in makes what waited for it due; nothing else.
+        store.query(
+            "UPSERT downloader_policy_state:gate SET provider='instagram', operation='provider_gate', auth_fingerprint='provider',
+                runtime_epoch='provider', mode='cooldown', reason_class='sign_in', next_eligible_probe_at_ms=$due, version=1 RETURN NONE;",
+            json!({"due":now_ms() + 20 * HOUR})).unwrap();
+        let secret = paths.instagram_global_auth_cookie_secret_path();
+        std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+        std::fs::write(&secret, "synthetic").unwrap();
+        assert_eq!(store.notice_changed_credentials(paths, now_ms()).unwrap(), [Provider::Instagram]);
+        assert!(store.provider_waits(now_ms()).unwrap().is_empty());
+        assert!(store.notice_changed_credentials(paths, now_ms()).unwrap().is_empty());
+        assert!(source(store, Provider::Tiktok, &held[0])["next_allowed_refresh_at_ms"].as_i64().unwrap() > now_ms() + 5 * HOUR);
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k3_fifty_due_sources_enter_the_queue_one_per_scheduler_pass() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        for index in 0..50 {
+            let id = subscription(store, paths, Provider::Youtube, &format!("due{index}"));
+            set_source(store, Provider::Youtube, &id, json!({"retry_kind":"soon","last_failure_class":"network_transient",
+                "consecutive_failures":2,"next_allowed_refresh_at_ms":now_ms() - 1,"last_queued_at_ms":now_ms() - 1}));
+        }
+        assert_eq!(RetryKind::parse("soon"), Some(RetryKind::Soon));
+        for pass in 1..=3 {
+            // The lane runs this once per minute.
+            store.queue_due_provider_refresh(Provider::Youtube, Some(paths)).unwrap();
+            assert_eq!(pending_refreshes(store, Provider::Youtube), pass);
+        }
+        // With the queue paused nothing enters, as in a new profile.
+        meta(store, "jobs_queue_paused", "1");
+        store.queue_due_provider_refresh(Provider::Youtube, Some(paths)).unwrap();
+        assert_eq!(pending_refreshes(store, Provider::Youtube), 3);
     });
 }

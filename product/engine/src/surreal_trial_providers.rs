@@ -188,8 +188,9 @@ const SCHEDULE_CANDIDATES: &str = r#"
 SELECT *, last_queued_at_ms ?? 0 AS schedule_order
 FROM {table}
 WHERE active IN [1,true] AND (source_status ?? 'normal') != 'deleted'
-    AND (hold_reason ?? NULL) = NULL AND (next_allowed_refresh_at_ms ?? 0) <= $now
-    AND ($force OR (last_queued_at_ms ?? 0) = 0
+    AND (next_allowed_refresh_at_ms ?? 0) <= $now
+    -- A failed source is due at its own next try, not only once per interval.
+    AND ($force OR (last_queued_at_ms ?? 0) = 0 OR (consecutive_failures ?? 0) > 0
          OR last_queued_at_ms <= $now - math::max([1, refresh_interval_minutes ?? 60]) * 60000)
     AND string::concat('~', <string>vv_id) NOT IN $pending
     AND ($group = NULL OR string::concat('~', <string>vv_id) IN $group)
@@ -357,9 +358,6 @@ impl SurrealTrial {
         if matches!(job["job"]["status"].as_str(), Some("queued" | "running")) {
             return Ok(Some(json!({"status":"active","job_id":enrollment["job_id"]})));
         }
-        if enrollment["hold_reason"].as_str().is_some() {
-            return Err("The source is held after a provider failure".into());
-        }
         Ok(None)
     }
 
@@ -450,7 +448,7 @@ impl SurrealTrial {
         if self.trial_worker_is_paused()? { return Ok(()); }
         let due = self.query(
             "SELECT source_id, source_url, auth_required FROM trial_provider_subscription
-             WHERE provider=$provider AND hold_reason = NULL AND due_at_ms != NULL
+             WHERE provider=$provider AND due_at_ms != NULL
                 AND due_at_ms <= $now ORDER BY due_at_ms LIMIT 1;",
             json!({"provider":provider.name(),"now":now_ms()}),
         )?;
@@ -1057,10 +1055,9 @@ fn check_refresh_source(source: &Value, allow_paused: bool, hold_browser_session
     if !hold_browser_session && flag(browser) {
         return Err("The copied subscription requires its original browser session. Enroll a separate test source.".into());
     }
-    if let Some(reason) = source["hold_reason"].as_str() {
-        return Err(format!("The copied subscription is held: {}", bounded_reason(reason)));
-    }
-    if source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now_ms()) {
+    // The operator's own check goes ahead of this source's wait. A wait of the whole provider still
+    // holds the queued refresh at its claim.
+    if !hold_browser_session && source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now_ms()) {
         return Err("The copied subscription is in its provider waiting period".into());
     }
     Ok(())
@@ -1077,16 +1074,16 @@ fn saved_number(value: &Value) -> Option<i64> {
 fn scheduled_source_due(source: &Value, now: i64, force: bool) -> bool {
     if ["lifecycle_status", "manual_status", "subscription_status", "source_status"]
         .iter().any(|field| source[*field] == "deleted")
-        || source["hold_reason"].as_str().is_some()
         || source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now)
     {
         return false;
     }
-    force || crate::subscriptions::compute_next_check_at_ms(
-        source["last_queued_at_ms"].as_i64(),
-        source["refresh_interval_minutes"].as_i64().unwrap_or(60),
-        None,
-    ).is_none_or(|due| due <= now)
+    force || source["consecutive_failures"].as_i64().unwrap_or(0) > 0
+        || crate::subscriptions::compute_next_check_at_ms(
+            source["last_queued_at_ms"].as_i64(),
+            source["refresh_interval_minutes"].as_i64().unwrap_or(60),
+            None, 0,
+        ).is_none_or(|due| due <= now)
 }
 
 #[cfg(test)]
@@ -1119,7 +1116,8 @@ mod desktop_refresh_tests {
             (Provider::Instagram, "instagram_next", "https://www.instagram.com/example_next/", json!({"last_queued_at_ms":now-86_400_000})),
             (Provider::Tiktok, "tiktok_due", "https://www.tiktok.com/@example", json!({})),
             (Provider::Tiktok, "tiktok_archived", "https://www.tiktok.com/@archived", json!({"active":0})),
-            (Provider::Tiktok, "tiktok_held", "https://www.tiktok.com/@held", json!({"hold_reason":"provider requires action"})),
+            (Provider::Tiktok, "tiktok_waiting", "https://www.tiktok.com/@held",
+                json!({"attention_reason":"provider asks for something","next_allowed_refresh_at_ms":now+86_400_000})),
         ];
         for (provider, id, url, settings) in seeds {
             let mut row = json!({"vv_id":id,"source_url":url,"title":id,"active":1,"refresh_interval_minutes":73});
@@ -1179,9 +1177,12 @@ mod desktop_refresh_tests {
         assert!(check_refresh_source(&json!({"active":1,"source_status":"deleted"}), true, true).is_err());
         assert!(check_refresh_source(&json!({"active":1,"use_browser_cookies":true}), true, false).is_err());
         assert!(check_refresh_source(&json!({"active":1,"use_browser_cookies":true}), true, true).is_ok());
-        assert!(check_refresh_source(&json!({
-            "active":1,"next_allowed_refresh_at_ms":now_ms().saturating_add(60_000),
-        }), true, true).is_err());
+        // K3: the operator's own check overrides the wait of one source and an old hold.
+        let waiting = json!({
+            "active":1,"next_allowed_refresh_at_ms":now_ms().saturating_add(60_000),"hold_reason":"old hold",
+        });
+        assert!(check_refresh_source(&waiting, true, true).is_ok());
+        assert!(check_refresh_source(&waiting, false, false).is_err());
     }
 }
 

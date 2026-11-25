@@ -36,6 +36,12 @@ pub struct ImageSubscriptionRow {
     pub last_error: Option<String>,
     pub next_allowed_refresh_at_ms: Option<i64>,
     pub consecutive_failures: i64,
+    /// What the operator could do or should know after a failed check. Display only.
+    #[serde(default)]
+    pub attention_reason: Option<String>,
+    /// Set after a check that failed as a whole: its next try is then the stored time.
+    #[serde(default)]
+    pub retry_kind: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }

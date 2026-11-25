@@ -21,7 +21,7 @@ const YOUTUBE_FIELDS: &str = "
 vv_id AS id, title, source_url, folder_map, output_dir_override, library_id,
 browser_cookie_source, use_browser_cookies, active, preset_id, refresh_interval_minutes,
 last_queued_at_ms, last_error_at_ms, consecutive_failures, next_allowed_refresh_at_ms,
-created_at_ms, updated_at_ms, source_status, source_status_changed_at_ms,
+attention_reason, last_failure_class, created_at_ms, updated_at_ms, source_status, source_status_changed_at_ms,
 source_status_change_source, last_checked_at_ms, upstream_total, last_new_found,
 last_refresh_queued, last_error_message, false AS auth_session_configured";
 
@@ -31,7 +31,7 @@ use_browser_cookies, browser_cookie_source, active, refresh_interval_minutes,
 max_items_per_refresh, include_posts, include_reels, include_stories, last_attempt_at_ms,
 last_success_at_ms, last_error_at_ms, last_error, consecutive_failures, next_allowed_refresh_at_ms,
 provider_name, provider_version, capability_epoch, last_failure_class, last_failure_message_hash,
-hold_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
+hold_reason, attention_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
 last_queued_at_ms, created_at_ms, updated_at_ms, false AS auth_session_configured";
 
 const TIKTOK_FIELDS: &str = "
@@ -40,7 +40,7 @@ use_browser_cookies, browser_cookie_source, active, refresh_interval_minutes,
 max_items_per_refresh, last_queued_at_ms, last_attempt_at_ms, last_success_at_ms,
 last_error_at_ms, last_error, consecutive_failures, next_allowed_refresh_at_ms, provider_name,
 provider_version, capability_epoch, last_failure_class, last_failure_message_hash,
-hold_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
+hold_reason, attention_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
 created_at_ms, updated_at_ms";
 
 const IMAGE_FIELDS: &str = "
@@ -48,7 +48,7 @@ vv_id AS id, title, source_url, source_kind, output_dir_override, active,
 refresh_interval_minutes, max_pages, delay_ms, allow_cross_domain, follow_content_links,
 skip_url_keywords_json, last_job_id, last_queued_at_ms, last_attempt_at_ms, last_success_at_ms,
 last_error_at_ms, last_error, next_allowed_refresh_at_ms, consecutive_failures,
-created_at_ms, updated_at_ms";
+attention_reason, retry_kind, created_at_ms, updated_at_ms";
 
 const RETURN_ROWS: &str = "RETURN $rows;";
 const YOUTUBE_WITH_GROUPS: &str = r#"
@@ -96,7 +96,8 @@ LET $saved = IF $edit_bound != NULL {
     IF $matching != NONE AND $matching != $record { THROW 'An image subscription already uses this source URL'; };
     LET $reset = IF $record.source_url = $source_url { {} } ELSE { {
         last_job_id: NULL, last_queued_at_ms: NULL, last_attempt_at_ms: NULL, last_success_at_ms: NULL,
-        last_error_at_ms: NULL, last_error: NULL, next_allowed_refresh_at_ms: NULL, consecutive_failures: 0
+        last_error_at_ms: NULL, last_error: NULL, next_allowed_refresh_at_ms: NULL, consecutive_failures: 0,
+        attention_reason: NULL, retry_kind: NULL
     } };
     UPDATE $record MERGE object::extend($settings, $reset) RETURN NONE;
     $record
@@ -146,11 +147,12 @@ IF $target.vv_id = NONE {
             last_error_at_ms: IF $changed { NULL } ELSE { $target.last_error_at_ms },
             last_error_message: IF $changed { NULL } ELSE { $target.last_error_message },
             next_allowed_refresh_at_ms: IF $changed { NULL } ELSE { $target.next_allowed_refresh_at_ms },
+            attention_reason: IF $changed { NULL } ELSE { $target.attention_reason },
             updated_at_ms: $now
         }) RETURN NONE;
     } ELSE {
         UPDATE $target MERGE object::extend($settings, {
-            hold_reason: NULL, next_allowed_refresh_at_ms: NULL, updated_at_ms: $now
+            hold_reason: NULL, attention_reason: NULL, next_allowed_refresh_at_ms: NULL, updated_at_ms: $now
         }) RETURN NONE;
     };
 };
@@ -197,6 +199,7 @@ IF $found {
         last_error_message=IF $status='normal' { NULL } ELSE { last_error_message },
         next_allowed_refresh_at_ms=IF $status='normal' { NULL } ELSE { next_allowed_refresh_at_ms },
         hold_reason=IF $status='normal' { NULL } ELSE { hold_reason },
+        attention_reason=IF $status='normal' { NULL } ELSE { attention_reason },
         updated_at_ms=$now RETURN NONE;
 };
 RETURN { found: $found, cancelled: array::len($cancelled) };
@@ -456,6 +459,7 @@ impl SurrealTrial {
             row.group_ids.sort_unstable();
             row.next_check_at_ms = compute_next_check_at_ms(
                 row.last_queued_at_ms, row.refresh_interval_minutes, row.next_allowed_refresh_at_ms,
+                row.consecutive_failures,
             );
         }
         Ok(rows)

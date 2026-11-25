@@ -19,8 +19,6 @@ use crate::{
 };
 
 const REFRESH_PAGE: usize = 64;
-/// Every refresh wait has reached its longest value by this many consecutive failures.
-const WAIT_STEPS: i64 = 12;
 
 /// The SQLite runner's subscription-enumeration pacing (`recurring_dispatch_interval_secs`):
 /// after a refresh is dispatched, the next one waits `antibot_recurring_min_interval_secs` plus a
@@ -84,7 +82,7 @@ SELECT VALUE value FROM ONLY type::record('meta', 'youtube_refresh_v1:manual_que
 "#;
 
 const SOURCE_FUNCTIONS: &str = r#"
-DEFINE FUNCTION IF NOT EXISTS fn::vv_legacy_youtube_refresh_source($source: record) {
+DEFINE FUNCTION OVERWRITE fn::vv_legacy_youtube_refresh_source($source: record) {
     RETURN {
         source_url: $source.source_url,
         title: $source.title,
@@ -108,12 +106,12 @@ DEFINE FUNCTION OVERWRITE fn::vv_legacy_youtube_refresh_matches($plan: object) {
         AND ($intent.value ?? NULL) = $plan.intent_json
         AND ($secret.value ?? NULL) = $plan.secret_marker_json;
 };
-DEFINE FUNCTION IF NOT EXISTS fn::vv_legacy_youtube_refresh_ready($plan: object, $now: int, $has_session: bool) {
+DEFINE FUNCTION OVERWRITE fn::vv_legacy_youtube_refresh_ready($plan: object, $now: int, $has_session: bool) {
     LET $source = type::record('youtube_subscription', $plan.source_id);
     RETURN fn::vv_legacy_youtube_refresh_matches($plan)
         AND ($plan.manual_order != NULL OR $source.active IN [1, true])
-        AND ($source.hold_reason ?? NULL) = NULL
-        AND ($source.next_allowed_refresh_at_ms ?? 0) <= $now
+        -- The operator's own check goes ahead of this source's wait.
+        AND ($plan.manual_order != NULL OR ($source.next_allowed_refresh_at_ms ?? 0) <= $now)
         AND (!$plan.requires_session OR $has_session);
 };
 "#;
@@ -512,7 +510,7 @@ impl SurrealTrial {
         let plan = work.legacy_youtube_refresh.as_ref().ok_or("Copied refresh has no source snapshot")?;
         let policy_outcome = self.provider_policy_outcome(work, ProviderOutcome::of(failure))?;
         // One wait per consecutive failure; the stored count picks it.
-        let waits: Vec<i64> = (1..=WAIT_STEPS).map(|failures| failure.kind.refresh_wait_ms(failures)).collect();
+        let waits = failure.kind.refresh_waits_ms();
         let now = now_ms();
         let _guard = self.lock_trial_work()?;
         self.query(FINISH_FAILURE, json!({

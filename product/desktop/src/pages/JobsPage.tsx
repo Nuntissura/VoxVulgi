@@ -464,7 +464,7 @@ function canonicalTrackRows(snapshot: JobsTrackRuntimeSnapshot | null): JobTrack
   return rows.every((row): row is JobTrackRuntimeRow => Boolean(row)) ? rows : [];
 }
 
-function plainTrackHoldReason(reason: string | null | undefined, nextEligibleAtMs?: number | null): string | null {
+function plainTrackHoldReason(reason: string | null | undefined): string | null {
   if (!reason) return null;
   const normalized = reason.trim().toLowerCase();
   if (normalized === "youtube_publication_index_preparing") {
@@ -477,8 +477,7 @@ function plainTrackHoldReason(reason: string | null | undefined, nextEligibleAtM
     return "Recurring work is paused.";
   }
   if (normalized === "provider_cooldown") {
-    const until = nextEligibleAtMs ? ` until ${new Date(nextEligibleAtMs).toLocaleString()}` : "";
-    return `The site refuses requests for now. This lane waits${until}, then sends one test request.`;
+    return "The site refuses requests for now. After the wait one test request is sent.";
   }
   if (normalized.includes("queue") && normalized.includes("pause")) {
     return "The overall queue is paused, so this track cannot start new work.";
@@ -2544,7 +2543,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                         ? `Direct transfers ${track.effective_budget}/${track.configured_budget}`
                         : `Budget ${track.effective_budget}/${track.configured_budget}`}
                   </span>
-                  {track.hold_reason ? <small>{plainTrackHoldReason(track.hold_reason, track.next_eligible_at_ms)}</small> : null}
+                  {track.hold_reason ? <small>{plainTrackHoldReason(track.hold_reason)}{track.next_eligible_at_ms ? ` Next try: ${new Date(track.next_eligible_at_ms).toLocaleString()}.` : ""}</small> : null}
                 </div>
               ))}
               {unclassifiedTrackTotals && unclassifiedTrackTotals.total > 0 ? (

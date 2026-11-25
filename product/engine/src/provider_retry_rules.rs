@@ -63,6 +63,11 @@ impl RetryKind {
         (first << doublings).min(longest)
     }
 
+    /// `refresh_wait_ms` of the first, second, ... consecutive failure, up to the longest wait.
+    pub(crate) fn refresh_waits_ms(self) -> Vec<i64> {
+        (1..=12).map(|failures| self.refresh_wait_ms(failures)).collect()
+    }
+
     /// The waits of a failed download by the number of automatic retries already made; the last
     /// one repeats. A refusal is not counted: it waits for the end of the provider wait.
     pub(crate) fn download_waits_ms(self) -> &'static [i64] {

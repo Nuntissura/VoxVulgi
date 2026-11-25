@@ -553,12 +553,18 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
             IF $image_error != NULL {
                 UPDATE $subscription SET last_error_at_ms = $now, last_error = $image_error,
                     consecutive_failures = (consecutive_failures ?? 0) + 1,
-                    next_allowed_refresh_at_ms = $now + refresh_interval_minutes * 60000, updated_at_ms = $now
+                    -- A check that failed as a whole is tried again by its failure; a check with
+                    -- some failed images waits its interval.
+                    next_allowed_refresh_at_ms = $now + IF $image_failure = NULL { refresh_interval_minutes * 60000 }
+                        ELSE { $image_failure.waits[math::min([(consecutive_failures ?? 0) + 1,
+                            array::len($image_failure.waits)]) - 1] },
+                    last_failure_class = $image_failure.class ?? NULL, retry_kind = $image_failure.kind ?? NULL,
+                    attention_reason = $image_failure.attention ?? NULL, updated_at_ms = $now
                     WHERE last_job_id = $id RETURN NONE;
             } ELSE {
                 UPDATE $subscription SET last_success_at_ms = $now, last_error_at_ms = NULL, last_error = NULL,
                     consecutive_failures = 0, next_allowed_refresh_at_ms = $now + refresh_interval_minutes * 60000,
-                    updated_at_ms = $now WHERE last_job_id = $id RETURN NONE;
+                    last_failure_class = NULL, retry_kind = NULL, attention_reason = NULL, updated_at_ms = $now WHERE last_job_id = $id RETURN NONE;
             };
         };
     };
@@ -1301,6 +1307,8 @@ impl SurrealTrial {
             "lineage":null, "provenance":null, "image_error":error,
             "archive_key":null, "provider_subscription":null,"video_id":null,
             "image_source_id":work.params["source_subscription_id"],"policy_outcome":policy_outcome,
+            "image_failure":json!({"class":failure.class,"kind":failure.kind.name(),"attention":failure.attention,
+                "waits":failure.kind.refresh_waits_ms()}),
         }))?;
         Ok(())
     }
@@ -1380,7 +1388,7 @@ impl SurrealTrial {
             "verified_transient":false,"error":note.map(bounded_reason),"item":item,
             "lineage":lineage,"provenance":provenance,
             "archive_key":archive_key,"provider_subscription":subscription,"video_id":video_id,
-            "image_source_id":work.params["source_subscription_id"],
+            "image_source_id":work.params["source_subscription_id"], "image_failure":null,
             "image_error":note.and_then(|note|note.split_once(']').map(|(_, reason)|bounded_reason(reason.trim()))),
             "policy_outcome":self.provider_policy_outcome(work, ProviderOutcome::Success)?,
         }))

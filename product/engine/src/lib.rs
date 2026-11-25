@@ -84,6 +84,7 @@ mod surreal_desktop_subscriptions;
 mod surreal_trial_jobs;
 pub mod provider_start_gate;
 mod provider_retry_rules;
+mod surreal_desktop_retry_schedule;
 mod surreal_trial_library;
 mod surreal_trial_images;
 mod surreal_trial_work_store;
