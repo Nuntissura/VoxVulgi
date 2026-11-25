@@ -31,7 +31,7 @@ impl DesktopBootstrap {
     }
 
     // WP-0354 MT-04: only the SQLite startup asks this; the state-machine tests below use it in both flavours.
-    #[cfg(any(test, not(feature = "surreal_desktop_build")))]
+    #[cfg(test)]
     pub fn may_continue(&self) -> bool {
         self.snapshot().phase == DesktopBootstrapPhase::VerifyingRuntime
     }

@@ -2,12 +2,6 @@ use crate::{image_batch, EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "image_subscriptions_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageSubscriptionSourceKind {
@@ -17,12 +11,6 @@ pub enum ImageSubscriptionSourceKind {
 }
 
 impl ImageSubscriptionSourceKind {
-    fn database_value(self) -> &'static str {
-        match self {
-            Self::Web => "web",
-            Self::Pinterest => "pinterest",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,8 +75,6 @@ pub(crate) struct ValidatedImageSubscription {
     explicit_title: bool,
 }
 
-const SELECT_FIELDS: &str = "s.id,s.title,s.source_url,s.source_kind,s.output_dir_override,s.active,s.refresh_interval_minutes,s.max_pages,s.delay_ms,s.allow_cross_domain,s.follow_content_links,s.skip_url_keywords_json,s.last_job_id,j.status,s.last_queued_at_ms,s.last_attempt_at_ms,s.last_success_at_ms,s.last_error_at_ms,s.last_error,s.next_allowed_refresh_at_ms,s.consecutive_failures,s.created_at_ms,s.updated_at_ms";
-
 pub(crate) fn validate_image_subscription(req: ImageSubscriptionUpsert) -> Result<ValidatedImageSubscription> {
     let parsed = url::Url::parse(req.source_url.trim()).map_err(|_| EngineError::InstallFailed("Enter a valid HTTP or HTTPS image source URL".to_string()))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -117,8 +103,4 @@ pub(crate) fn validate_image_subscription(req: ImageSubscriptionUpsert) -> Resul
         follow_content_links: request.follow_content_links, keywords_json: serde_json::to_string(&request.skip_url_keywords)?,
         explicit_title,
     })
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|duration| duration.as_millis() as i64).unwrap_or(0)
 }

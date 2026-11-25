@@ -2,11 +2,10 @@ use crate::paths::AppPaths;
 use crate::{root_rebind, EngineError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
@@ -14,12 +13,6 @@ use std::os::windows::io::AsRawHandle;
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
 };
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "media_cleanup_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 const HASH_WINDOW_BYTES: usize = 64 * 1024;
 
@@ -144,41 +137,6 @@ pub(crate) struct CleanupFileRow {
     pub(crate) file_identity: Option<String>,
     pub(crate) library_item_id: Option<String>,
     pub(crate) media_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct InventoriedFile {
-    path: String,
-    size_bytes: i64,
-    modified_ms: i64,
-    file_identity: Option<String>,
-    library_item_id: Option<String>,
-    media_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct CleanupDatabaseSnapshot {
-    size_bytes: i64,
-    modified_ms: i64,
-    file_identity: Option<String>,
-    state: String,
-}
-
-struct PreparedReconciliationCandidate {
-    candidate_id: String,
-    kind: String,
-    physical_path: Option<String>,
-    library_item_id: Option<String>,
-    library_path: Option<String>,
-    evidence_kind: String,
-    evidence_value: Option<String>,
-    disposition: String,
-}
-
-#[derive(Default)]
-struct PreparedReconciliation {
-    media_ids: Vec<(String, String)>,
-    candidates: Vec<PreparedReconciliationCandidate>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -308,21 +266,6 @@ pub(crate) fn native_file_identity(path: &Path) -> Result<String> {
         metadata.len(),
         modified_ms(&metadata)
     ))
-}
-
-fn restore_source_after_failed_cleanup_apply(
-    quarantine: &Path,
-    source: &Path,
-    expected_size: i64,
-    expected_sha256: &str,
-) -> Result<()> {
-    #[cfg(test)]
-    if FORCE_CLEANUP_APPLY_COMPENSATION_FAILURE.with(|flag| flag.get()) {
-        return Err(EngineError::InstallFailed(
-            "forced cleanup apply compensation failure".to_string(),
-        ));
-    }
-    move_verified(quarantine, source, expected_size, expected_sha256)
 }
 
 pub(crate) fn parse_cleanup_relink_journal(value: &str) -> Result<CleanupRelinkJournal> {
@@ -499,14 +442,6 @@ pub(crate) fn staged_hashes_with_snapshot_cache(
     )
 }
 
-type DigestCacheSnapshot = HashMap<String, (Option<String>, Option<String>, Option<String>)>;
-
-fn hash_snapshot_changed(path: &str) -> EngineError {
-    EngineError::InstallFailed(format!(
-        "cleanup hash snapshot changed before publication: {path}; retry"
-    ))
-}
-
 fn hash_window(file: &mut File, offset: u64, size: u64) -> Result<String> {
     file.seek(SeekFrom::Start(offset))?;
     let count = size.saturating_sub(offset).min(HASH_WINDOW_BYTES as u64) as usize;
@@ -603,13 +538,6 @@ pub(crate) fn modified_ms(metadata: &std::fs::Metadata) -> i64 {
         .modified()
         .ok()
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-        .map(|value| i64::try_from(value.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
         .map(|value| i64::try_from(value.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
 }

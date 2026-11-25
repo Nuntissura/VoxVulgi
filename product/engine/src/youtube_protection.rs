@@ -2,15 +2,9 @@ use crate::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "youtube_protection_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
+use std::time::UNIX_EPOCH;
 
 pub const PROVIDER_YOUTUBE: &str = "youtube";
 pub const OPERATION_DOWNLOAD: &str = "download";
@@ -23,21 +17,7 @@ pub const ANONYMOUS_AUTH_FINGERPRINT: &str = "anonymous";
 /// and rollups still keep the caller's own `operation` for per-surface history/diagnostics.
 pub const POLICY_STATE_OPERATION: &str = OPERATION_DOWNLOAD;
 
-const RAW_RETENTION_MS: i64 = 90 * 24 * 60 * 60_000;
-const RAW_RETENTION_BATCH_SIZE: usize = 1_000;
-const CANARY_LEASE_MS: i64 = 15 * 60_000;
 pub(crate) const COOLDOWN_META_KEY: &str = "youtube_cooldown_v1";
-const LEGACY_TUNING_META_KEY: &str = "youtube_protection_tuning_v1";
-const LEGACY_ANTIBOT_RECURRING_MIN_SLEEP_META_KEY: &str =
-    "antibot_recurring_download_min_sleep_secs";
-const LEGACY_ANTIBOT_RECURRING_MAX_SLEEP_META_KEY: &str =
-    "antibot_recurring_download_max_sleep_secs";
-const LEGACY_ANTIBOT_ENUMERATION_SLEEP_REQUESTS_META_KEY: &str =
-    "antibot_enumeration_sleep_requests";
-const LEGACY_ANTIBOT_ADAPTIVE_PROTECTION_ENABLED_META_KEY: &str =
-    "antibot_adaptive_protection_enabled";
-static COOLDOWN_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-static HISTORY_RESET_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 /// WP-0321 S4: replaces the five-tier tuning/ladder model. A YouTube block enters cooldown for
 /// `base_wait_secs`; each further failed controlled canary doubles the wait, capped at
@@ -75,16 +55,6 @@ impl YoutubeCooldownSettings {
         self.max_wait_secs.saturating_mul(1_000).min(i64::MAX as u64) as i64
     }
 
-    /// `base * 2^failed_probe_count`, capped at `max_wait_secs`. `failed_probe_count` is clamped
-    /// before shifting so an unbounded count can never overflow or panic.
-    fn escalating_wait_ms(&self, failed_probe_count: u32) -> i64 {
-        let base_ms = self.base_wait_ms();
-        let cap_ms = self.max_wait_ms();
-        let multiplier = 1_i64
-            .checked_shl(failed_probe_count.min(61))
-            .unwrap_or(i64::MAX);
-        base_ms.saturating_mul(multiplier).min(cap_ms)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,13 +105,6 @@ impl DownloaderPolicyMode {
             Self::Cooldown => "cooldown",
             // Never produced; a defensive projection for a value that should not exist.
             Self::Legacy => "normal",
-        }
-    }
-
-    fn parse(value: &str) -> Self {
-        match value {
-            "cooldown" => Self::Cooldown,
-            _ => Self::Normal,
         }
     }
 
@@ -387,20 +350,6 @@ pub struct DownloaderRuntimeIdentity {
     pub provider_server_sha256_hex: Option<String>,
     pub provider_lock_sha256_hex: Option<String>,
     pub provider_node_modules_sha256_hex: Option<String>,
-}
-
-fn sha256_path(path: &Path) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = std::io::Read::read(&mut file, &mut buffer).ok()?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Some(hex::encode_upper(hasher.finalize()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -860,29 +809,6 @@ fn fingerprint(value: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(value.trim().as_bytes());
     hex::encode(hasher.finalize())
-}
-
-fn redacted_error_signature(value: &str) -> String {
-    let normalized = value
-        .split_whitespace()
-        .take(24)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    fingerprint(&normalized)
-}
-
-fn utc_day(timestamp_ms: i64) -> String {
-    // Day number is locale-independent and sufficient as a compact rollup key. The `utc-`
-    // prefix prevents consumers from mistaking it for local calendar time.
-    format!("utc-{}", timestamp_ms.div_euclid(86_400_000))
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
-        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

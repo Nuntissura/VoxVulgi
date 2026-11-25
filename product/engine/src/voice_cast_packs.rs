@@ -1,13 +1,6 @@
 use crate::voice_plans;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_cast_packs_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoiceCastPack {
@@ -46,22 +39,6 @@ pub struct VoiceCastPackDetail {
 pub struct VoiceCastPackApplyMapping {
     pub item_speaker_key: String,
     pub pack_role_key: String,
-}
-
-fn map_reusable_voice_plan_default(
-    goal: Option<String>,
-    preferred_backend_id: Option<String>,
-    fallback_backend_id: Option<String>,
-    selected_variant_label: Option<String>,
-    notes: Option<String>,
-) -> Option<voice_plans::ReusableVoicePlanDefault> {
-    voice_plans::reusable_voice_plan_default_from_parts(
-        goal,
-        preferred_backend_id,
-        fallback_backend_id,
-        selected_variant_label,
-        notes,
-    )
 }
 
 pub(crate) fn unique_role_key(used: &mut HashSet<String>, raw: &str) -> String {
@@ -104,20 +81,4 @@ fn sanitize_role_key(raw: &str) -> String {
     } else {
         out.to_string()
     }
-}
-
-fn normalize_non_empty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }

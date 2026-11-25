@@ -2,16 +2,9 @@ use crate::paths::AppPaths;
 use crate::{
     cmd, config, ffmpeg, job_target_migration, library, persistence, provider_metadata,
     root_rebind, speakers, subscriptions, subtitle_tracks, subtitles, tools, translate,
-    voice_backend_adapters, voice_backends, voice_cast_packs, voice_plans,
-    voice_reference_candidates, voice_templates, youtube_protection, EngineError, Result,
+    voice_backend_adapters, voice_plans, youtube_protection, EngineError, Result,
 };
 use regex::Regex;
-// rusqlite names stay imported here only for the SQLite child modules that glob-import this
-// module (refresh_requests, image_recurring, subscription_publication, playlist_index, ...).
-#[cfg(not(feature = "surreal_only"))]
-use crate::db;
-#[cfg(not(feature = "surreal_only"))]
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,15 +19,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "jobs_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-// WP-0354 MT-04: a SurrealDB desktop gets the retired outcomes of the shared seam functions instead.
-#[cfg(feature = "surreal_only")]
+// WP-0354: what the shared command runner gets where it used to read or write the SQLite job row.
 #[path = "jobs_retired.rs"]
-mod sqlite;
+mod retired;
 
 /// `download_direct_url` job-target identity key: `"download_direct_url:<service>:<media_id>"`,
 /// 1:1 with `media_source_identity(service, media_id)`. Prefers `canonical_source_url` (the
@@ -57,26 +44,11 @@ pub fn download_target_key(url: &str, canonical_source_url: Option<&str>) -> Opt
 #[path = "download_destination.rs"]
 mod download_destination;
 pub use download_destination::DownloadDestination;
-#[cfg(not(feature = "surreal_only"))]
-#[path = "image_recurring.rs"]
-mod image_recurring;
-#[cfg(not(feature = "surreal_only"))]
-pub use image_recurring::enqueue_image_subscription_refresh;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "refresh_requests.rs"]
-mod refresh_requests;
 #[path = "job_shutdown_diagnostics.rs"]
 mod job_shutdown_diagnostics;
-#[cfg(not(feature = "surreal_only"))]
-#[path = "jobs_search.rs"]
-mod canonical_search;
-#[cfg(not(feature = "surreal_only"))]
-pub use canonical_search::{search_jobs_page, search_jobs_page_with_status, search_jobs_page_with_filters};
 #[path = "jobs_search_groups.rs"]
 mod search_groups;
-#[cfg(not(feature = "surreal_only"))]
-pub use search_groups::{search_job_groups_page, search_job_group_members};
 pub use search_groups::{JobGroupMember, JobSearchPage, JobGroupPage};
 pub(crate) use search_groups::{job_group_key, BlankJobGroups};
 #[path = "playlist_index.rs"]
@@ -94,23 +66,8 @@ pub(crate) mod dub_media;
 pub(crate) use surreal_instagram::{
     trial_instagram_download, trial_instagram_refresh_capabilities, trial_instagram_single_sources,
 };
-#[cfg(all(test, not(feature = "surreal_only")))]
-#[path = "direct_http_progress_tests.rs"]
-mod direct_http_progress_tests;
-#[cfg(not(feature = "surreal_only"))]
-#[path = "subscription_publication.rs"]
-mod subscription_publication;
-#[cfg(not(feature = "surreal_only"))]
-pub use playlist_index::{latest_subscription_index_status, subscription_index_status};
 pub use playlist_index::{HeldIndexItem, SubscriptionIndexReceipt};
 pub(crate) use playlist_index::TrialIndexProgress;
-
-#[cfg(all(test, not(feature = "surreal_only")))]
-#[path = "jobs_search_tests.rs"]
-mod jobs_search_tests;
-#[cfg(all(test, not(feature = "surreal_only")))]
-#[path = "subscription_scheduler_tests.rs"]
-mod subscription_scheduler_tests;
 
 static JOB_RUNNER_SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static JOB_RUNNER_SAFE_MODE: AtomicBool = AtomicBool::new(false);
@@ -138,18 +95,6 @@ thread_local! {
 pub(crate) struct CurrentJobExecutionGuard;
 
 impl CurrentJobExecutionGuard {
-    fn enter(paths: AppPaths, job_id: String) -> Self {
-        CURRENT_JOB_EXECUTION.with(|slot| {
-            *slot.borrow_mut() = Some(CurrentJobExecutionContext {
-                paths,
-                job_id,
-                last_checked: Instant::now() - Duration::from_secs(1),
-                canceled: false,
-                probe: None,
-            });
-        });
-        Self
-    }
 
     /// WP-0353: the SurrealDB worker's attempt scope. External commands started on this thread
     /// through `external_command_cancel_requested` stop when `probe` reports the attempt canceled.
@@ -194,7 +139,7 @@ pub(crate) fn external_command_cancel_requested() -> bool {
         if context.last_checked.elapsed() >= Duration::from_millis(250) {
             context.canceled = match &context.probe {
                 Some(probe) => probe(),
-                None => sqlite::is_canceled(&context.paths, &context.job_id).unwrap_or(false),
+                None => retired::is_canceled(&context.paths, &context.job_id).unwrap_or(false),
             };
             context.last_checked = Instant::now();
         }
@@ -209,28 +154,16 @@ const JOB_LOG_ROTATE_BYTES: u64 = 50 * 1024 * 1024;
 const JOB_LOG_MAX_BACKUPS: usize = 3;
 const JOB_LOG_MAX_AGE_DAYS: u64 = 30;
 const JOB_LOG_TOTAL_CAP_BYTES: u64 = 1 * 1024 * 1024 * 1024;
-const MAX_DOWNLOAD_BATCH_URLS: usize = 1500;
 const DOWNLOAD_PROVIDER_DIRECT_HTTP: &str = "direct_http_v1";
 const DOWNLOAD_PROVIDER_YOUTUBE_YT_DLP: &str = "youtube_yt_dlp_v1";
-const DOWNLOAD_RIGHTS_NOTE_UNSPECIFIED: &str = "not_collected";
-const DEFAULT_VIDEO_OUTPUT_SUBDIR: &str = "video";
-const DEFAULT_INSTAGRAM_OUTPUT_SUBDIR: &str = "instagram";
 const DEFAULT_IMAGES_OUTPUT_SUBDIR: &str = "images";
-const DEFAULT_LOCALIZATION_OUTPUT_SUBDIR: &str = "localization";
 const MANAGED_VIDEO_CONTAINER: &str = "mkv";
 const MANAGED_VIDEO_EXTENSION: &str = "mkv";
 const EMBED_CRAWL_MAX_PAGES: usize = 8;
 const EMBED_CRAWL_MAX_CANDIDATES: usize = 40;
 const EMBED_FETCH_MAX_BODY_BYTES: u64 = 2 * 1024 * 1024;
 const DIRECT_DOWNLOAD_SNIFF_BYTES: usize = 8192;
-const INSTAGRAM_API_APP_ID: &str = "936619743392459";
 const DEFAULT_HTTP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-const META_KEY_JOBS_QUEUE_PAUSED: &str = "jobs_queue_paused";
-// WP-0254: recurring-lane "Stop" flag. Independent of the global pause so the operator
-// can stop playlist/channel/subscription syncing without halting single one-off
-// downloads or localization. Transient — cleared at startup so a restart resumes the
-// re-queued recurring work (see `requeue_orphaned_running_jobs` + `start_runner`).
-const META_KEY_JOBS_RECURRING_PAUSED: &str = "jobs_recurring_paused";
 pub(crate) const META_KEY_JOBS_MAX_CONCURRENCY: &str = "jobs_max_concurrency";
 /// WP-0321 S6: bounded archived-attempt history kept in `job_attempt` per surviving `job` row
 /// once it is superseded by a later attempt for the same video (`job.target_key`). Older
@@ -238,16 +171,6 @@ pub(crate) const META_KEY_JOBS_MAX_CONCURRENCY: &str = "jobs_max_concurrency";
 /// do not get a `job_attempt` record. Shared with `jobs.rs`'s reopen/archive path.
 pub const JOB_ATTEMPT_HISTORY_LIMIT: u32 = 5;
 
-// WP-0258 (2d): batch retry is a write-path op that was observed blocking the UI ~197 s while
-// it re-enqueued thousands of failed children (each `retry_job` opens its own short write conn).
-// To stop it starving the read-only `jobs_list` / `jobs_batch_detail` queries, we process the
-// canonical retryable set in bounded chunks and yield the DB briefly between chunks so a WAL
-// writer never hogs the lock for minutes. This does NOT change WHICH jobs are retried, the
-// canonical batch scope, retry lineage, or the returned summary counts (WP-0248 / VV-SOT) — it
-// only paces the identical work. A chunk of 25 keeps each burst small; the yield lets a pending
-// read grab the lock between bursts.
-const BATCH_RETRY_CHUNK_SIZE: usize = 25;
-const BATCH_RETRY_CHUNK_YIELD_MS: u64 = 15;
 // WP-0269: canonical product tracks. Keep the legacy lane values above readable for existing
 // installations, but scheduling now uses these provider/workflow-specific budgets.
 const META_KEY_TRACK_LIMIT_YOUTUBE_SINGLE: &str = "jobs_track_limit_youtube_single";
@@ -268,14 +191,6 @@ const DEFAULT_TRACK_LIMIT_TIKTOK_RECURRING: usize = 1;
 const DEFAULT_TRACK_LIMIT_OTHER_VIDEO: usize = 2;
 const DEFAULT_TRACK_LIMIT_IMAGE_ARCHIVE: usize = 1;
 const DEFAULT_TRACK_LIMIT_LOCALIZATION: usize = 1;
-// Keep legacy normalization bounded, but make it finish in minutes rather than hours on the
-// operator's 60k-plus active recurring backlog. Each batch is committed in one transaction.
-const LEGACY_TRACK_BACKFILL_BATCH: usize = 500;
-const LEGACY_TRACK_BACKFILL_INTERVAL_SECS: u64 = 2;
-const DOWNLOAD_LINEAGE_BACKFILL_BATCH: usize = 200;
-const DOWNLOAD_LINEAGE_BACKFILL_INTERVAL_SECS: u64 = 2;
-const LEGACY_TRACK_FETCH_SCAN_MULTIPLIER: usize = 16;
-const LEGACY_TRACK_CURSOR_SCAN_BATCH: usize = 4_096;
 const UNCLASSIFIED_JOB_TRACK: &str = "unclassified";
 // WP-0320: job-history retention purge. Localization job types are excluded by construction (an
 // explicit allow-list of purgeable types, not a deny-list) because `ON DELETE RESTRICT` foreign
@@ -287,18 +202,6 @@ pub(crate) const PURGEABLE_TERMINAL_JOB_TYPES: [JobType; 5] = [
     JobType::TiktokSubscriptionRefreshV1,
     JobType::ImportLocal,
 ];
-// Small chunks keep each delete's hold on the single writer lane short (WP-0321 S2).
-const PURGE_TERMINAL_HISTORY_CHUNK_SIZE: usize = 1_000;
-const PURGE_TERMINAL_HISTORY_CHUNK_RETRIES: u32 = 30;
-const TERMINAL_HISTORY_RETENTION_INTERVAL_SECS: u64 = 24 * 60 * 60;
-/// True while a runner-scheduled retention purge is still running on its own thread.
-static TERMINAL_HISTORY_RETENTION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-// WP-0322 A: daily automatic subscription export. First run no earlier than one hour after the
-// runner starts (never at startup), then once every 24h.
-const SUBSCRIPTIONS_EXPORT_FIRST_DELAY_SECS: u64 = 60 * 60;
-const SUBSCRIPTIONS_EXPORT_INTERVAL_SECS: u64 = 24 * 60 * 60;
-/// True while a runner-scheduled subscription export is still running on its own thread.
-static SUBSCRIPTIONS_EXPORT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 pub(crate) const META_KEY_TERMINAL_JOB_RETENTION_DAYS: &str = "terminal_job_retention_days";
 // Off by default: automatic history deletion is opt-in through Options (WP-0320); the manual
 // backup-first purge remains available for an immediate, previewed cleanup.
@@ -311,24 +214,10 @@ pub(crate) const MAX_TERMINAL_JOB_RETENTION_DAYS: u32 = 3_650;
 pub(crate) const META_KEY_RECURRING_MIN_INTERVAL_SECS: &str = "antibot_recurring_min_interval_secs";
 pub(crate) const META_KEY_RECURRING_JITTER_SECS: &str = "antibot_recurring_jitter_secs";
 pub(crate) const META_KEY_UPDATE_ALL_BATCH: &str = "antibot_update_all_batch_size";
-static ANTIBOT_PACING_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-// Subtitle artifact publication is a two-resource operation: select the next database version,
-// publish three filesystem artifacts, then insert the track row. The database writer permit must
-// never span filesystem I/O, so a process-local publication lock preserves version selection
-// across parallel localization workers while each DB admission remains short and non-nested.
-static SUBTITLE_TRACK_PUBLICATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 pub(crate) const DEFAULT_RECURRING_MIN_INTERVAL_SECS: u64 = 60;
 pub(crate) const MAX_RECURRING_MIN_INTERVAL_SECS: u64 = 3600;
 pub(crate) const DEFAULT_RECURRING_JITTER_SECS: u64 = 60;
 pub(crate) const MAX_RECURRING_JITTER_SECS: u64 = 3600;
-// WP-0263: Instagram/Meta anti-bot is materially stricter than YouTube. Instagram
-// subscription ENUMERATION (profile feed expansion) gets its own, far more conservative
-// recurring inter-dispatch cooldown so a profile refresh never bursts. Default 900s (15 min)
-// vs. YouTube's 45s; operator-tunable via the meta key. 0 = no extra cooldown (not advised).
-const META_KEY_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: &str =
-    "antibot_instagram_recurring_min_interval_secs";
-const DEFAULT_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: u64 = 900;
-const MAX_INSTAGRAM_RECURRING_MIN_INTERVAL_SECS: u64 = 86_400;
 pub(crate) const DEFAULT_UPDATE_ALL_BATCH: usize = 25;
 pub(crate) const MAX_UPDATE_ALL_BATCH: usize = 5000;
 pub(crate) const YT_DLP_EXPAND_TIMEOUT_SECS: u64 = 900;
@@ -347,10 +236,6 @@ const YT_DLP_RATE_LIMIT_MIN_DELAY_SECS: u64 = 20;
 const YT_DLP_RATE_LIMIT_MAX_DELAY_SECS: u64 = 60;
 const EXTERNAL_CMD_POLL_INTERVAL_MS: u64 = 200;
 pub(crate) const EXPERIMENTAL_VOICE_BACKEND_TIMEOUT_SECS: u64 = 7200;
-// Spleeter loads only up to 600s of audio (separate_to_file duration default)
-// and, with multiprocess disabled, runs single-process TF inference. 30 min is
-// a generous ceiling that still guarantees the job cannot hang indefinitely.
-const SPLEETER_SEPARATE_TIMEOUT_SECS: u64 = 1800;
 // Safety ceiling for Python model jobs (diarization, neural/voice-preserving
 // TTS, demucs). These spawn heavy Python processes that on first run may also
 // pull model weights; 1h is generous for our clip lengths while still
@@ -359,25 +244,7 @@ pub(crate) const PYTHON_MODEL_JOB_TIMEOUT_SECS: u64 = 3600;
 // ffmpeg filter/transcode passes (e.g. vocal cleanup). Short single-pass work;
 // 30 min is purely a deadlock/stall ceiling.
 pub(crate) const FFMPEG_FILTER_TIMEOUT_SECS: u64 = 1800;
-// Stuck-job watchdog. A job is "stalled" when it stays Running with no change
-// to its progress value. WARN only logs (observability); FAIL auto-fails the
-// job as a last-resort backstop. FAIL must stay ABOVE the longest single
-// command timeout (PYTHON_MODEL_JOB_TIMEOUT_SECS = 3600) so a legitimately
-// long command's own timeout always fires first and the watchdog never kills
-// a healthy job — it only catches stalls that occur OUTSIDE a timed command
-// (Rust-side deadlock, DB-lock starvation, a child that escaped its timeout).
-const JOB_WATCHDOG_SCAN_INTERVAL_SECS: u64 = 30;
-const JOB_STALL_WARN_SECS: u64 = 600;
-const JOB_STALL_FAIL_SECS: u64 = 7200;
 const DIARIZATION_SPEAKER_COUNT_MAX: u32 = 16;
-// WP-0270: the runner owns the live shared-YouTube-gate state, while UI/bridge/diagnostics
-// readers need the same state without touching the scheduler thread. Key this small in-process
-// registry by the app data root so tests and multiple app roots cannot leak gate state between
-// one another. Canonical queue totals remain in SQLite; only inherently process-local gate truth
-// belongs here.
-static JOB_TRACK_RUNTIME_STATES: OnceLock<
-    Mutex<HashMap<PathBuf, Arc<Mutex<JobTrackRunnerRuntimeState>>>>,
-> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JobLogRetentionPolicy {
@@ -428,19 +295,6 @@ struct YoutubeAuthBlockState {
     backoff_count: u32,
 }
 
-// WP-0257: corroboration tracker so ONE channel's cookie rejection can't block the whole
-// fleet. A rejection only arms the global block once several DISTINCT subscriptions reject
-// under the same cookie key within a window (proving the cookie is broadly dead, not one bad
-// channel). A single rejection just backs off that one subscription.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct YoutubeAuthSuspectState {
-    auth_key: String,
-    targets: Vec<String>,
-    first_ms: i64,
-}
-
-const YOUTUBE_AUTH_SUSPECT_THRESHOLD: usize = 3;
-const YOUTUBE_AUTH_SUSPECT_WINDOW_MS: i64 = 15 * 60_000;
 // WP-0321 S4: one fixed auto-clear wait for a recorded auth block (was an escalating ladder).
 const YOUTUBE_AUTH_BLOCK_WAIT_MS: i64 = 60 * 60_000;
 
@@ -624,16 +478,6 @@ impl JobStatus {
         }
     }
 
-    fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "queued" => Some(JobStatus::Queued),
-            "running" => Some(JobStatus::Running),
-            "succeeded" => Some(JobStatus::Succeeded),
-            "failed" => Some(JobStatus::Failed),
-            "canceled" => Some(JobStatus::Canceled),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -675,13 +519,6 @@ enum JobLane {
 }
 
 impl JobLane {
-    fn as_str(self) -> &'static str {
-        match self {
-            JobLane::Single => "single",
-            JobLane::Recurring => "recurring",
-            JobLane::Localization => "localization",
-        }
-    }
 }
 
 /// Canonical WP-0269 scheduling vocabulary. Tracks express the product workflow and provider
@@ -832,44 +669,6 @@ pub fn durable_job_track_label(persisted_track: Option<&str>) -> String {
         .to_string()
 }
 
-/// Compatibility classifier for rows written before WP-0269 added `job.track`. It never uses an
-/// output path, UI grouping, or media-library projection. Well-formed direct-download params are
-/// classified by the same canonical execution classifier used at enqueue; malformed historical
-/// params keep a conservative type/legacy-lane fallback instead of disappearing from scheduling.
-fn legacy_job_track(job_type: &str, params_json: &str, legacy_lane: Option<&str>) -> JobTrack {
-    let Some(job_type) = JobType::from_str(job_type) else {
-        return JobTrack::OtherVideo;
-    };
-    match job_type {
-        JobType::ImportLocal => serde_json::from_str::<ImportLocalParams>(params_json)
-            .ok()
-            .map(|params| {
-                if params.add_to_localization_workspace {
-                    JobTrack::Localization
-                } else {
-                    JobTrack::OtherVideo
-                }
-            })
-            .unwrap_or(JobTrack::OtherVideo),
-        JobType::DownloadDirectUrl => serde_json::from_str::<DownloadDirectUrlParams>(params_json)
-            .ok()
-            .map(|params| {
-                JobTrack::for_direct_download(
-                    params
-                        .canonical_source_url
-                        .as_deref()
-                        .unwrap_or(&params.url),
-                    params.subscription_id.as_deref(),
-                )
-            })
-            .unwrap_or_else(|| match legacy_lane {
-                Some("recurring") => JobTrack::YoutubeRecurring,
-                _ => JobTrack::OtherVideo,
-            }),
-        _ => JobTrack::for_type(&job_type),
-    }
-}
-
 impl JobType {
     fn as_str(&self) -> &'static str {
         match self {
@@ -898,35 +697,6 @@ impl JobType {
         }
     }
 
-    fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "import_local" => Some(JobType::ImportLocal),
-            "download_direct_url" => Some(JobType::DownloadDirectUrl),
-            "youtube_subscription_refresh_v1" => Some(JobType::YoutubeSubscriptionRefreshV1),
-            "instagram_subscription_refresh_v1" => Some(JobType::InstagramSubscriptionRefreshV1),
-            "tiktok_subscription_refresh_v1" => Some(JobType::TiktokSubscriptionRefreshV1),
-            "download_image_batch" => Some(JobType::DownloadImageBatch),
-            "asr_local" => Some(JobType::AsrLocal),
-            "translate_local" => Some(JobType::TranslateLocal),
-            "diarize_local_v1" => Some(JobType::DiarizeLocalV1),
-            "dub_voice_preserving_v1" => Some(JobType::DubVoicePreservingV1),
-            "experimental_voice_backend_render_v1" => {
-                Some(JobType::ExperimentalVoiceBackendRenderV1)
-            }
-            "tts_preview_pyttsx3_v1" => Some(JobType::TtsPreviewPyttsx3V1),
-            "tts_neural_local_v1" => Some(JobType::TtsNeuralLocalV1),
-            "mix_dub_preview_v1" => Some(JobType::MixDubPreviewV1),
-            "mux_dub_preview_v1" => Some(JobType::MuxDubPreviewV1),
-            "separate_audio_spleeter" => Some(JobType::SeparateAudioSpleeter),
-            "separate_audio_demucs_v1" => Some(JobType::SeparateAudioDemucsV1),
-            "clean_vocals_v1" => Some(JobType::CleanVocalsV1),
-            "qc_report_v1" => Some(JobType::QcReportV1),
-            "export_pack_v1" => Some(JobType::ExportPackV1),
-            "install_phase2_packs_v1" => Some(JobType::InstallPhase2PacksV1),
-            "dummy_sleep" => Some(JobType::DummySleep),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1136,16 +906,6 @@ pub(crate) struct ImportLocalParams {
     pub(crate) duplicate_of_item_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct InstallPhase2PacksV1Params {
-    #[serde(default)]
-    resume_localization_run: Option<LocalizationRunRequest>,
-    /// WP-0229: bypass installed-status and prior-done short-circuits only for
-    /// an explicit operator repair request. Old queued rows deserialize false.
-    #[serde(default)]
-    force: bool,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AsrLocalParams {
     pub(crate) item_id: String,
@@ -1242,121 +1002,6 @@ impl DiarizeLocalV1Params {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TtsPreviewPyttsx3V1Params {
-    item_id: String,
-    source_track_id: String,
-    #[serde(default)]
-    batch_on_import: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TtsNeuralLocalV1Params {
-    item_id: String,
-    source_track_id: String,
-    #[serde(default)]
-    batch_on_import: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DubVoicePreservingV1Params {
-    item_id: String,
-    source_track_id: String,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ExperimentalVoiceBackendRenderV1Params {
-    item_id: String,
-    source_track_id: String,
-    backend_id: String,
-    #[serde(default)]
-    variant_label: Option<String>,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct MixDubPreviewV1Params {
-    item_id: String,
-    #[serde(default)]
-    ducking_strength: Option<f32>,
-    #[serde(default)]
-    loudness_target_lufs: Option<f32>,
-    #[serde(default)]
-    timing_fit_enabled: Option<bool>,
-    #[serde(default)]
-    timing_fit_min_factor: Option<f32>,
-    #[serde(default)]
-    timing_fit_max_factor: Option<f32>,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct MuxDubPreviewV1Params {
-    item_id: String,
-    #[serde(default)]
-    output_container: Option<String>,
-    #[serde(default)]
-    keep_original_audio: Option<bool>,
-    #[serde(default)]
-    dubbed_audio_lang: Option<String>,
-    #[serde(default)]
-    original_audio_lang: Option<String>,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SeparateAudioSpleeterParams {
-    item_id: String,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SeparateAudioDemucsV1Params {
-    item_id: String,
-    #[serde(default)]
-    batch_on_import: bool,
-    #[serde(default)]
-    pipeline: Option<LocalizationPipelineOptions>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CleanVocalsV1Params {
-    item_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct QcReportV1Params {
-    item_id: String,
-    track_id: String,
-    #[serde(default)]
-    variant_label: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct ExportPackV1Params {
-    item_id: String,
-    #[serde(default)]
-    include_alternates: bool,
-    #[serde(default)]
-    variant_label: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SpeakerRenderOverride {
     pub speaker_key: String,
@@ -1384,16 +1029,6 @@ pub struct DiarizationSpeakerCountRequest {
 }
 
 impl DiarizationSpeakerCountRequest {
-    fn has_operator_value(&self) -> bool {
-        self.mode
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_some()
-            || self.exact_speakers.is_some()
-            || self.min_speakers.is_some()
-            || self.max_speakers.is_some()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1482,27 +1117,6 @@ pub struct LocalizationRunQueueSummary {
     pub translated_track_id: Option<String>,
     pub queued_jobs: Vec<JobRow>,
     pub notes: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct LocalizationContinuationOutcome {
-    stage: String,
-    source_track_id: Option<String>,
-    translated_track_id: Option<String>,
-    queued_jobs: Vec<JobRow>,
-    notes: Vec<String>,
-    // WP-0262: set true only for the terminal case where the localization pipeline could not
-    // build a per-speaker voice reference for multi-speaker audio and therefore queued nothing.
-    // Consumers turn this into a VISIBLE terminal job/item state instead of a silent stall.
-    voice_reference_blocked: bool,
-}
-
-#[derive(Debug, Clone)]
-enum LocalizationNextStageDecision {
-    Translate,
-    Diarize,
-    VoicePlanBlocked { missing_speakers: Vec<String> },
-    Dub,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1893,11 +1507,6 @@ pub(crate) struct QcReportV1 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct DummySleepParams {
-    seconds: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 struct DownloadDirectUrlParams {
     url: String,
     /// Stable provider page/asset identity when `url` is an expiring direct media URL.
@@ -2124,92 +1733,11 @@ pub struct JobTracksRuntimeSnapshot {
     pub provider_file_identity_diagnostics: Option<tools::ProviderFileIdentityDiagnostics>,
 }
 
-fn canonical_import_path(path: &str) -> Result<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(EngineError::InstallFailed(
-            "import path is required".to_string(),
-        ));
-    }
-    Ok(Path::new(trimmed)
-        .canonicalize()?
-        .to_string_lossy()
-        .to_string())
-}
-
 pub(crate) fn import_path_match_key(path: &str) -> String {
     path.trim()
         .replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase()
-}
-
-#[cfg(not(feature = "surreal_only"))]
-pub fn enqueue_import_local(
-    paths: &AppPaths,
-    path: String,
-    add_to_localization_workspace: bool,
-    apply_batch_on_import: bool,
-) -> Result<JobRow> {
-    let canonical_path = canonical_import_path(&path)?;
-
-    if add_to_localization_workspace {
-        if let Some(existing_job) = sqlite::active_localization_import_for_path(paths, &canonical_path)? {
-            return Ok(existing_job);
-        }
-
-        if let Some(item) =
-            library::get_item_by_canonical_media_path(paths, Path::new(&canonical_path))?
-        {
-            library::add_item_to_localization_workspace(
-                paths,
-                &item.id,
-                "localization_import_reuse",
-                Some(&item.media_path),
-            )?;
-            return sqlite::enqueue_completed_import_reuse_job(
-                paths,
-                canonical_path,
-                item,
-                add_to_localization_workspace,
-                apply_batch_on_import,
-            );
-        }
-    }
-
-    let params_json = serde_json::to_string(&ImportLocalParams {
-        path: canonical_path.clone(),
-        add_to_localization_workspace,
-        apply_batch_on_import,
-        reuse_existing_item: false,
-        duplicate_of_item_id: None,
-    })?;
-    let batch_id = if apply_batch_on_import {
-        Some(Uuid::new_v4().to_string())
-    } else {
-        None
-    };
-    let track = if add_to_localization_workspace {
-        JobTrack::Localization
-    } else {
-        JobTrack::OtherVideo
-    };
-    sqlite::enqueue_new_localization_import_atomically(paths, &canonical_path, params_json, batch_id, track)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn track_speaker_keys(paths: &AppPaths, track_id: &str) -> Result<Vec<String>> {
-    let doc = subtitle_tracks::load_document(paths, track_id)?;
-    let mut speakers = doc
-        .segments
-        .iter()
-        .filter_map(|segment| segment.speaker.as_ref())
-        .map(|speaker| speaker.trim().to_string())
-        .filter(|speaker| !speaker.is_empty())
-        .collect::<Vec<_>>();
-    speakers.sort();
-    speakers.dedup();
-    Ok(speakers)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2247,126 +1775,6 @@ pub(crate) fn empty_transcript_error_message(
     format!(
         "{stage_label} produced no usable subtitle segments ({reason}; raw segments: {raw_segment_count}; usable segments: {usable_segment_count}; media: {media_path}). No downstream localization stages were queued."
     )
-}
-
-// WP-0262: plain operator-facing message used when the multi-speaker localization pipeline could
-// not build a per-speaker voice reference and therefore queued nothing. Surfaced as a VISIBLE
-// terminal job failure so the operator is not left staring at a silently stalled item.
-const VOICE_REFERENCE_BLOCKED_MESSAGE: &str =
-    "Couldn't build a voice reference for one or more speakers - try single-speaker or add a reference";
-
-// WP-0262: build the operator-facing message for a voice-reference-blocked continuation outcome,
-// appending the pipeline notes (which name the affected speakers) when available.
-fn voice_reference_blocked_message(notes: &[String]) -> String {
-    let mut message = VOICE_REFERENCE_BLOCKED_MESSAGE.to_string();
-    let detail = notes
-        .iter()
-        .map(|note| note.trim())
-        .filter(|note| !note.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !detail.is_empty() {
-        message.push_str(" (");
-        message.push_str(&detail);
-        message.push(')');
-    }
-    message
-}
-
-fn empty_track_stage(track: &subtitle_tracks::SubtitleTrackRow) -> String {
-    match track.kind.as_str() {
-        "source" => "empty_source_track".to_string(),
-        "translated" => "empty_translation_track".to_string(),
-        other => format!("empty_{other}_track"),
-    }
-}
-
-fn empty_track_continuation_outcome(
-    track: &subtitle_tracks::SubtitleTrackRow,
-    stats: SubtitleDocumentSegmentStats,
-) -> LocalizationContinuationOutcome {
-    let stage = empty_track_stage(track);
-    LocalizationContinuationOutcome {
-        stage,
-        source_track_id: if track.kind == "source" {
-            Some(track.id.clone())
-        } else {
-            None
-        },
-        translated_track_id: if track.kind == "translated" {
-            Some(track.id.clone())
-        } else {
-            None
-        },
-        queued_jobs: Vec::new(),
-        notes: vec![format!(
-            "The {} track contains no usable subtitle segments ({}; raw segments: {}; usable segments: {}). Re-run the failed prerequisite stage before continuing localization.",
-            track.kind,
-            empty_transcript_reason(stats.raw_segment_count, stats.usable_segment_count),
-            stats.raw_segment_count,
-            stats.usable_segment_count
-        )],
-        ..Default::default()
-    }
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn missing_voice_plan_speakers(
-    paths: &AppPaths,
-    item_id: &str,
-    track_id: &str,
-) -> Result<Vec<String>> {
-    let speakers = track_speaker_keys(paths, track_id)?;
-    if speakers.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let settings = speaker_render_settings_by_key(paths, item_id)?;
-    let mut missing = Vec::new();
-    for speaker_key in speakers {
-        let setting = settings.get(&speaker_key).cloned().unwrap_or_default();
-        if setting.render_mode.as_deref() == Some("standard_tts") {
-            continue;
-        }
-        let has_profile = !setting.profile_paths.is_empty()
-            || setting
-                .primary_profile_path
-                .as_deref()
-                .map(str::trim)
-                .is_some_and(|value| !value.is_empty());
-        if !has_profile {
-            missing.push(speaker_key);
-        }
-    }
-    Ok(missing)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn decide_localization_next_stage(
-    paths: &AppPaths,
-    item_id: &str,
-    track: &subtitle_tracks::SubtitleTrackRow,
-) -> Result<LocalizationNextStageDecision> {
-    if track.kind == "source" {
-        return Ok(LocalizationNextStageDecision::Translate);
-    }
-
-    if track.kind == "translated" && normalize_lang_tag(Some(&track.lang)).as_deref() == Some("eng")
-    {
-        let speakers = track_speaker_keys(paths, &track.id)?;
-        if speakers.is_empty() {
-            return Ok(LocalizationNextStageDecision::Diarize);
-        }
-        let missing = missing_voice_plan_speakers(paths, item_id, &track.id)?;
-        if !missing.is_empty() {
-            return Ok(LocalizationNextStageDecision::VoicePlanBlocked {
-                missing_speakers: missing,
-            });
-        }
-        return Ok(LocalizationNextStageDecision::Dub);
-    }
-
-    Ok(LocalizationNextStageDecision::Translate)
 }
 
 pub(crate) fn localization_output_mode(raw: Option<&str>) -> Result<String> {
@@ -2452,542 +1860,6 @@ pub(crate) fn assign_diarization_speakers(
         seg.speaker = best_speaker.map(str::to_owned);
     }
     labeled
-}
-
-fn diarization_speaker_count_filename_suffix(
-    speaker_count: &NormalizedDiarizationSpeakerCount,
-) -> String {
-    match speaker_count.mode.as_str() {
-        "exact" => speaker_count
-            .exact_speakers
-            .map(|value| format!(".exact-{value}"))
-            .unwrap_or_default(),
-        "range" => match (speaker_count.min_speakers, speaker_count.max_speakers) {
-            (Some(min_speakers), Some(max_speakers)) => {
-                format!(".range-{min_speakers}-{max_speakers}")
-            }
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
-}
-
-fn effective_diarization_speaker_count_request(
-    params: &DiarizeLocalV1Params,
-) -> DiarizationSpeakerCountRequest {
-    if params.speaker_count.has_operator_value() {
-        return params.speaker_count.clone();
-    }
-    params
-        .pipeline
-        .as_ref()
-        .map(|pipeline| pipeline.speaker_count.clone())
-        .unwrap_or_default()
-}
-
-#[derive(Debug, Clone, Default)]
-struct AutoVoiceReferenceOutcome {
-    applied_speakers: Vec<String>,
-    failed_speakers: Vec<String>,
-    notes: Vec<String>,
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn auto_apply_source_voice_references_for_missing_speakers(
-    paths: &AppPaths,
-    item_id: &str,
-    track_id: &str,
-    missing_speakers: &[String],
-) -> AutoVoiceReferenceOutcome {
-    let mut outcome = AutoVoiceReferenceOutcome::default();
-    for speaker_key in missing_speakers {
-        let speaker_key = speaker_key.trim();
-        if speaker_key.is_empty() {
-            continue;
-        }
-        match voice_reference_candidates::generate_reference_candidates(
-            paths,
-            voice_reference_candidates::VoiceReferenceCandidateGenerationRequest {
-                item_id: item_id.to_string(),
-                track_id: Some(track_id.to_string()),
-                speaker_key: Some(speaker_key.to_string()),
-                missing_only: true,
-            },
-        ) {
-            Ok(report) => {
-                let bundle = report
-                    .bundles
-                    .iter()
-                    .find(|bundle| bundle.speaker_key == speaker_key);
-                if !bundle
-                    .map(|bundle| bundle.candidate_exists)
-                    .unwrap_or(false)
-                {
-                    outcome.failed_speakers.push(speaker_key.to_string());
-                    outcome.notes.push(format!(
-                        "Source voice-reference generation did not produce a usable sample for {speaker_key}."
-                    ));
-                    continue;
-                }
-                match voice_reference_candidates::apply_reference_candidate(
-                    paths,
-                    item_id,
-                    speaker_key,
-                    "append",
-                ) {
-                    Ok(_) => {
-                        outcome.applied_speakers.push(speaker_key.to_string());
-                        if let Some(bundle) = bundle {
-                            outcome.notes.push(format!(
-                                "Generated and attached a source voice sample for {speaker_key} ({} clip(s), {} ms).",
-                                bundle.clip_count, bundle.total_duration_ms
-                            ));
-                        } else {
-                            outcome.notes.push(format!(
-                                "Generated and attached a source voice sample for {speaker_key}."
-                            ));
-                        }
-                    }
-                    Err(err) => {
-                        outcome.failed_speakers.push(speaker_key.to_string());
-                        outcome.notes.push(format!(
-                            "Generated a source voice sample for {speaker_key}, but applying it failed: {err}."
-                        ));
-                    }
-                }
-            }
-            Err(err) => {
-                outcome.failed_speakers.push(speaker_key.to_string());
-                outcome.notes.push(format!(
-                    "Source voice-reference generation failed for {speaker_key}: {err}."
-                ));
-            }
-        }
-    }
-    outcome
-}
-
-fn localization_resume_request_for_dub(
-    item_id: &str,
-    pipeline: &LocalizationPipelineOptions,
-) -> LocalizationRunRequest {
-    LocalizationRunRequest {
-        item_id: item_id.to_string(),
-        asr_lang: None,
-        separation_backend: pipeline.separation_backend.clone(),
-        output_mode: Some("dub".to_string()),
-        queue_export_pack: pipeline.queue_export_pack,
-        queue_qc: pipeline.queue_qc,
-        speaker_count: pipeline.speaker_count.clone(),
-    }
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn queue_voice_setup_for_localization(
-    paths: &AppPaths,
-    item: &library::LibraryItem,
-    track: &subtitle_tracks::SubtitleTrackRow,
-    pipeline: &LocalizationPipelineOptions,
-    batch_id: Option<String>,
-    source_track_id: Option<String>,
-    translated_track_id: Option<String>,
-    mut notes: Vec<String>,
-) -> Result<LocalizationContinuationOutcome> {
-    let params_json = serde_json::to_string(&InstallPhase2PacksV1Params {
-        resume_localization_run: Some(localization_resume_request_for_dub(&item.id, pipeline)),
-        force: false,
-    })?;
-    let queued_job = enqueue_with_type_item_and_batch_id(
-        paths,
-        JobType::InstallPhase2PacksV1,
-        params_json,
-        Some(item.id.clone()),
-        batch_id,
-    )?;
-    notes.push(
-        "Voice cloning needs a one-time setup. VoxVulgi queued it and will continue this localization run automatically when setup finishes."
-            .to_string(),
-    );
-    Ok(LocalizationContinuationOutcome {
-        stage: "voice_setup".to_string(),
-        source_track_id,
-        translated_track_id: translated_track_id.or_else(|| Some(track.id.clone())),
-        queued_jobs: vec![queued_job],
-        notes,
-        ..Default::default()
-    })
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn queue_dub_or_voice_setup_for_localization(
-    paths: &AppPaths,
-    item: &library::LibraryItem,
-    track: &subtitle_tracks::SubtitleTrackRow,
-    mut pipeline: LocalizationPipelineOptions,
-    batch_id: Option<String>,
-    source_track_id: Option<String>,
-    translated_track_id: Option<String>,
-    mut notes: Vec<String>,
-) -> Result<LocalizationContinuationOutcome> {
-    let dub_backend_id = resolve_managed_dub_backend_id(paths, &item.id, Some(&pipeline))?;
-    pipeline.tts_backend_id = Some(dub_backend_id.clone());
-    let backend_ready = if dub_backend_id == "cosyvoice" {
-        tools::cosyvoice_pack_status(paths).installed
-    } else {
-        tools::tts_voice_preserving_local_v1_pack_status(paths).installed
-            && tools::tts_neural_local_v1_pack_status(paths).installed
-    };
-    if !backend_ready {
-        return queue_voice_setup_for_localization(
-            paths,
-            item,
-            track,
-            &pipeline,
-            batch_id,
-            source_track_id,
-            translated_track_id,
-            notes,
-        );
-    }
-
-    let params_json = serde_json::to_string(&DubVoicePreservingV1Params {
-        item_id: item.id.clone(),
-        source_track_id: track.id.clone(),
-        batch_on_import: false,
-        pipeline: Some(LocalizationPipelineOptions {
-            source_track_id: Some(track.id.clone()),
-            ..pipeline
-        }),
-    })?;
-    let queued_job = enqueue_with_type_item_and_batch_id(
-        paths,
-        JobType::DubVoicePreservingV1,
-        params_json,
-        Some(item.id.clone()),
-        batch_id,
-    )?;
-    notes.push(format!(
-        "VoxVulgi queued the dubbing pipeline with {dub_backend_id}."
-    ));
-    Ok(LocalizationContinuationOutcome {
-        stage: "dub".to_string(),
-        source_track_id,
-        translated_track_id: translated_track_id.or_else(|| Some(track.id.clone())),
-        queued_jobs: vec![queued_job],
-        notes,
-        ..Default::default()
-    })
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn queue_localization_continuation_from_track(
-    paths: &AppPaths,
-    item: &library::LibraryItem,
-    track: &subtitle_tracks::SubtitleTrackRow,
-    pipeline: LocalizationPipelineOptions,
-    batch_id: Option<String>,
-) -> Result<LocalizationContinuationOutcome> {
-    let source_track_id = if track.kind == "source" {
-        Some(track.id.clone())
-    } else {
-        latest_source_track(paths, &item.id)?.map(|value| value.id)
-    };
-    let translated_track_id = if track.kind == "translated"
-        && normalize_lang_tag(Some(&track.lang)).as_deref() == Some("eng")
-    {
-        Some(track.id.clone())
-    } else {
-        latest_translated_english_track(paths, &item.id)?.map(|value| value.id)
-    };
-    let track_doc = subtitle_tracks::load_document(paths, &track.id)?;
-    let track_stats = subtitle_document_segment_stats(&track_doc);
-    if track_stats.usable_segment_count == 0 {
-        return Ok(empty_track_continuation_outcome(track, track_stats));
-    }
-
-    let output_mode = localization_output_mode(pipeline.output_mode.as_deref())?;
-    if output_mode == "subtitles"
-        && track.kind == "translated"
-        && normalize_lang_tag(Some(&track.lang)).as_deref() == Some("eng")
-    {
-        return Ok(LocalizationContinuationOutcome {
-            stage: "subtitles".to_string(),
-            source_track_id,
-            translated_track_id: Some(track.id.clone()),
-            queued_jobs: Vec::new(),
-            notes: vec![
-                "English subtitles are ready; no dubbing stages were requested.".to_string(),
-            ],
-            ..Default::default()
-        });
-    }
-
-    let preset_voice_notes = if output_mode == "dub"
-        && track.kind == "translated"
-        && normalize_lang_tag(Some(&track.lang)).as_deref() == Some("eng")
-    {
-        apply_item_pipeline_preset_voice_defaults(paths, &item.id, &track_doc)?
-    } else {
-        Vec::new()
-    };
-
-    match decide_localization_next_stage(paths, &item.id, track)? {
-        LocalizationNextStageDecision::Translate => {
-            let params_json = serde_json::to_string(&TranslateLocalParams {
-                item_id: item.id.clone(),
-                source_track_id: track.id.clone(),
-                model_id: paths.effective_asr_model_id(),
-                glossary_entries: Some(
-                    translate::glossary_bundle(paths, Some(&item.id))?.effective_entries,
-                ),
-                translation_style: Some(
-                    translate::translation_style_load(paths, &item.id)?.unwrap_or_default(),
-                ),
-                batch_on_import: false,
-                pipeline: Some(LocalizationPipelineOptions {
-                    source_track_id: Some(track.id.clone()),
-                    ..pipeline
-                }),
-            })?;
-            let queued_job = enqueue_with_type_item_and_batch_id(
-                paths,
-                JobType::TranslateLocal,
-                params_json,
-                Some(item.id.clone()),
-                batch_id,
-            )?;
-            Ok(LocalizationContinuationOutcome {
-                stage: "translate".to_string(),
-                source_track_id: Some(track.id.clone()),
-                translated_track_id,
-                queued_jobs: vec![queued_job],
-                notes: vec![
-                    "No translated English track was available, so VoxVulgi queued translation first."
-                        .to_string(),
-                ],
-                ..Default::default()
-            })
-        }
-        LocalizationNextStageDecision::Diarize => {
-            let params_json = serde_json::to_string(&DiarizeLocalV1Params {
-                item_id: item.id.clone(),
-                source_track_id: track.id.clone(),
-                backend: None,
-                speaker_count: pipeline.speaker_count.clone(),
-                batch_on_import: false,
-                pipeline: Some(LocalizationPipelineOptions {
-                    source_track_id: Some(track.id.clone()),
-                    ..pipeline
-                }),
-            })?;
-            let queued_job = enqueue_with_type_item_and_batch_id(
-                paths,
-                JobType::DiarizeLocalV1,
-                params_json,
-                Some(item.id.clone()),
-                batch_id,
-            )?;
-            Ok(LocalizationContinuationOutcome {
-                stage: "diarize".to_string(),
-                source_track_id,
-                translated_track_id: Some(track.id.clone()),
-                queued_jobs: vec![queued_job],
-                notes: vec![
-                    "The translated English track has no speaker labels yet, so VoxVulgi queued diarization before voice planning."
-                        .to_string(),
-                ],
-                ..Default::default()
-            })
-        }
-        LocalizationNextStageDecision::VoicePlanBlocked { missing_speakers } => {
-            let mut notes = preset_voice_notes;
-            // WP-0262: when the auto dubbing pipeline exhausts its automatic attempt to build a
-            // per-speaker voice reference and still cannot proceed, this is a terminal blocked
-            // state (nothing was queued). Flag it so the job consumers surface a VISIBLE terminal
-            // job/item state instead of silently doing nothing.
-            let mut voice_reference_blocked = false;
-            if pipeline.auto_pipeline && output_mode == "dub" {
-                let auto_refs = auto_apply_source_voice_references_for_missing_speakers(
-                    paths,
-                    &item.id,
-                    &track.id,
-                    &missing_speakers,
-                );
-                notes.extend(auto_refs.notes);
-                let still_missing = missing_voice_plan_speakers(paths, &item.id, &track.id)?;
-                if still_missing.is_empty() {
-                    if auto_refs.applied_speakers.is_empty() {
-                        notes.push(
-                            "Voice references are ready, so VoxVulgi can start the dubbing pipeline."
-                                .to_string(),
-                        );
-                    } else {
-                        notes.push(format!(
-                            "Source voice samples are ready for {}; VoxVulgi can start the dubbing pipeline.",
-                            auto_refs.applied_speakers.join(", ")
-                        ));
-                    }
-                    return queue_dub_or_voice_setup_for_localization(
-                        paths,
-                        item,
-                        track,
-                        pipeline,
-                        batch_id,
-                        source_track_id,
-                        Some(track.id.clone()),
-                        notes,
-                    );
-                }
-                // Auto attempt could not build usable per-speaker references -> terminal blocked.
-                voice_reference_blocked = true;
-                notes.push(format!(
-                    "Voice-preserving dubbing still needs usable source voice samples for: {}.",
-                    still_missing.join(", ")
-                ));
-                if !auto_refs.failed_speakers.is_empty() {
-                    notes.push(format!(
-                        "Automatic source-reference generation failed for: {}.",
-                        auto_refs.failed_speakers.join(", ")
-                    ));
-                }
-            } else {
-                notes.push(format!(
-                    "Voice-preserving dubbing is waiting for speaker references or Standard TTS routing for: {}.",
-                    missing_speakers.join(", ")
-                ));
-            }
-            Ok(LocalizationContinuationOutcome {
-                stage: "voice_plan".to_string(),
-                source_track_id,
-                translated_track_id: Some(track.id.clone()),
-                queued_jobs: Vec::new(),
-                notes,
-                voice_reference_blocked,
-            })
-        }
-        LocalizationNextStageDecision::Dub => {
-            let mut notes = preset_voice_notes;
-            notes.extend([
-                "Translated English track and speaker voice plan are ready for dubbing."
-                    .to_string(),
-                "Mix will use a separated background when available, otherwise it will fall back to the source-audio review path."
-                    .to_string(),
-            ]);
-            queue_dub_or_voice_setup_for_localization(
-                paths,
-                item,
-                track,
-                pipeline,
-                batch_id,
-                source_track_id,
-                Some(track.id.clone()),
-                notes,
-            )
-        }
-    }
-}
-
-#[cfg(not(feature = "surreal_only"))]
-pub fn enqueue_localization_run_v1(
-    paths: &AppPaths,
-    request: LocalizationRunRequest,
-) -> Result<LocalizationRunQueueSummary> {
-    let item_id = request.item_id.trim().to_string();
-    if item_id.is_empty() {
-        return Err(EngineError::InstallFailed(
-            "item_id is required".to_string(),
-        ));
-    }
-    let item = library::get_item_by_id(paths, &item_id)?;
-    let batch_id = Uuid::new_v4().to_string();
-    let source_track = latest_source_track(paths, &item_id)?;
-    let translated_track = latest_translated_english_track(paths, &item_id)?;
-    let lang = request
-        .asr_lang
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && *value != "auto")
-        .map(|value| value.to_string());
-    let pipeline = LocalizationPipelineOptions {
-        auto_pipeline: true,
-        output_mode: Some(localization_output_mode(request.output_mode.as_deref())?),
-        source_track_id: translated_track
-            .as_ref()
-            .map(|track| track.id.clone())
-            .or_else(|| source_track.as_ref().map(|track| track.id.clone())),
-        separation_backend: normalize_separation_backend(request.separation_backend.as_deref()),
-        queue_export_pack: request.queue_export_pack,
-        queue_qc: request.queue_qc,
-        variant_label: None,
-        tts_backend_id: None,
-        speaker_overrides: Vec::new(),
-        speaker_count: request.speaker_count.clone(),
-    };
-
-    if let Some(track) = translated_track.clone() {
-        let outcome = queue_localization_continuation_from_track(
-            paths,
-            &item,
-            &track,
-            pipeline.clone(),
-            Some(batch_id.clone()),
-        )?;
-        return Ok(LocalizationRunQueueSummary {
-            batch_id,
-            item_id,
-            title: item.title,
-            stage: outcome.stage,
-            source_track_id: outcome.source_track_id,
-            translated_track_id: outcome.translated_track_id,
-            queued_jobs: outcome.queued_jobs,
-            notes: outcome.notes,
-        });
-    }
-
-    if let Some(track) = source_track.clone() {
-        let outcome = queue_localization_continuation_from_track(
-            paths,
-            &item,
-            &track,
-            pipeline.clone(),
-            Some(batch_id.clone()),
-        )?;
-        return Ok(LocalizationRunQueueSummary {
-            batch_id,
-            item_id,
-            title: item.title,
-            stage: outcome.stage,
-            source_track_id: outcome.source_track_id,
-            translated_track_id: outcome.translated_track_id,
-            queued_jobs: outcome.queued_jobs,
-            notes: outcome.notes,
-        });
-    }
-
-    let params_json = serde_json::to_string(&AsrLocalParams {
-        item_id: item_id.clone(),
-        lang,
-        model_id: paths.effective_asr_model_id(),
-        batch_on_import: false,
-        pipeline: Some(pipeline),
-    })?;
-    let queued_job = enqueue_with_type_item_and_batch_id(
-        paths,
-        JobType::AsrLocal,
-        params_json,
-        Some(item_id.clone()),
-        Some(batch_id.clone()),
-    )?;
-    Ok(LocalizationRunQueueSummary {
-        batch_id,
-        item_id,
-        title: item.title,
-        stage: "asr".to_string(),
-        source_track_id: None,
-        translated_track_id: None,
-        queued_jobs: vec![queued_job],
-        notes: vec!["No subtitle track was available, so VoxVulgi queued ASR first.".to_string()],
-    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3143,49 +2015,6 @@ pub(crate) const DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL: &str = "https://www.insta
 
 fn youtube_auth_block_path(paths: &AppPaths) -> PathBuf {
     paths.config_dir().join("youtube_auth_block.json")
-}
-
-fn youtube_auth_suspect_path(paths: &AppPaths) -> PathBuf {
-    paths.config_dir().join("youtube_auth_suspect.json")
-}
-
-fn clear_youtube_auth_suspect(paths: &AppPaths) {
-    let path = youtube_auth_suspect_path(paths);
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-// WP-0257: record one cookie-rejection "suspicion" for a distinct target and report whether
-// enough DISTINCT targets have now rejected under this cookie key within the window to justify
-// arming a global block. Best-effort: any read/write error returns false, so a single rejection
-// only backs off its own subscription instead of poisoning the whole fleet.
-fn register_youtube_auth_suspicion(paths: &AppPaths, auth_key: &str, target: &str) -> bool {
-    let now = now_ms();
-    let mut state = std::fs::read(youtube_auth_suspect_path(paths))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<YoutubeAuthSuspectState>(&bytes).ok())
-        .unwrap_or_default();
-    if state.auth_key != auth_key
-        || now.saturating_sub(state.first_ms) > YOUTUBE_AUTH_SUSPECT_WINDOW_MS
-    {
-        state = YoutubeAuthSuspectState {
-            auth_key: auth_key.to_string(),
-            targets: Vec::new(),
-            first_ms: now,
-        };
-    }
-    if !state.targets.iter().any(|t| t == target) {
-        state.targets.push(target.to_string());
-    }
-    let armed = state.targets.len() >= YOUTUBE_AUTH_SUSPECT_THRESHOLD;
-    if let Some(parent) = youtube_auth_suspect_path(paths).parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(&state) {
-        let _ = persistence::atomic_write_text(&youtube_auth_suspect_path(paths), &text);
-    }
-    armed
 }
 
 pub(crate) fn youtube_auth_material_key_from_cookie(cookie: &str) -> String {
@@ -3718,24 +2547,6 @@ fn active_youtube_auth_block(
     Ok(Some(state))
 }
 
-fn youtube_auth_circuit_open(paths: &AppPaths) -> bool {
-    let Ok(Some(state)) = load_youtube_auth_block(paths) else {
-        return false;
-    };
-    if now_ms() >= state.expires_at_ms {
-        let _ = clear_youtube_auth_block(paths);
-        return false;
-    }
-    true
-}
-
-/// WP-0321 S4: expiry of the currently open YouTube auth circuit, for the gate snapshot's
-/// `next_eligible_at_ms` projection. `None` when the circuit is not open.
-fn youtube_auth_circuit_expires_at_ms(paths: &AppPaths) -> Option<i64> {
-    let state = load_youtube_auth_block(paths).ok().flatten()?;
-    (now_ms() < state.expires_at_ms).then_some(state.expires_at_ms)
-}
-
 fn youtube_auth_block_message(state: &YoutubeAuthBlockState) -> String {
     format!(
         "YouTube auth is blocked for the current saved/browser session because YouTube rejected it at {}. {} Open Options > YouTube sign-in, run Connect and test (or import fresh YouTube-only cookies), then retry.",
@@ -3792,12 +2603,6 @@ fn is_youtube_saved_cookie_rejection(url: &str, message: &str) -> bool {
             || lower.contains("cookies-from-browser"))
 }
 
-#[derive(Clone, Copy)]
-struct SubscriptionOrder {
-    first_ordinal: u64,
-    batch_created_at_ms: i64,
-}
-
 #[derive(Deserialize)]
 pub struct PlaylistRestoreSelection {
     pub(crate) media_id: String,
@@ -3814,72 +2619,6 @@ pub struct PlaylistRestoreResult {
 #[derive(Serialize)]
 pub struct PlaylistRestoreReceipt {
     pub(crate) results: Vec<PlaylistRestoreResult>,
-}
-
-const FRESH_SINGLES_PUBLICATION_CHUNK: usize = 32;
-
-struct FreshYoutubeSingle<'a> {
-    url: &'a str,
-    media: library::CanonicalMediaSource,
-    target_key: String,
-    params_json: String,
-    evidence: &'a library::DownloadClaimMissEvidence,
-}
-
-fn collect_direct_url_labels_for_single_jobs(
-    targets: &[DownloadTarget],
-) -> HashMap<String, String> {
-    let mut title_by_url = HashMap::new();
-    let mut seen_urls = HashSet::new();
-
-    for target in targets {
-        if !seen_urls.insert(target.url.clone()) {
-            continue;
-        }
-        // Queueing must remain immediate. A prior implementation ran yt-dlp metadata extraction
-        // synchronously here to obtain the title, so a slow YouTube response made the button look
-        // dead before the durable job row existed. Persist a deterministic tracking label from the
-        // URL instead; the real title replaces it after the worker imports the downloaded item.
-        if let Some(video_id) = subscriptions::youtube_video_id_from_url(&target.url) {
-            title_by_url.insert(target.url.clone(), format!("YouTube video {video_id}"));
-        }
-    }
-
-    title_by_url
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct InstagramSubscriptionRefreshV1Params {
-    subscription_id: String,
-    source_display_name: String,
-    source_page_url: String,
-    output_dir: String,
-    max_items: usize,
-    include_posts: bool,
-    include_reels: bool,
-    include_stories: bool,
-    #[serde(default)]
-    browser_cookie_source: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TiktokSubscriptionRefreshV1Params {
-    subscription_id: String,
-    source_display_name: String,
-    source_page_url: String,
-    output_dir: String,
-    max_items: usize,
-    #[serde(default)]
-    browser_cookie_source: Option<String>,
-}
-
-// Each disjoint status contributes at most offset + limit ordered candidates.
-// A row outside its status prefix cannot occur in the global requested prefix.
-fn operator_activity_candidate_page_sql(tracks: &str, statuses: &str, branches: &[&str]) -> String {
-    let candidates = branches.iter().map(|status| format!(
-        "SELECT * FROM (SELECT rowid AS selected_rowid,status,created_at_ms,id FROM job WHERE {tracks} AND {statuses} AND status='{status}' ORDER BY created_at_ms DESC,id DESC LIMIT (?1+?2))"
-    )).collect::<Vec<_>>().join(" UNION ALL ");
-    format!("SELECT selected_rowid AS rowid FROM ({candidates}) ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END,created_at_ms DESC,id DESC LIMIT ?1 OFFSET ?2")
 }
 
 pub(crate) fn direct_download_url_from_params_json(params_json: &str) -> Option<String> {
@@ -3902,51 +2641,6 @@ pub(crate) fn direct_download_url_from_params_json(params_json: &str) -> Option<
                 .find(|value| !value.is_empty())
         })
         .map(str::to_string)
-}
-
-const YOUTUBE_QUEUE_RECONCILE_SCAN_PAGE: usize = 2_000;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct QueuedYoutubeIdentityJob {
-    id: String,
-    created_at_ms: i64,
-    params_json: String,
-    track: Option<String>,
-    source_url: String,
-    media_id: String,
-    subscription_id: Option<String>,
-    source_page_url: Option<String>,
-    source_display_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct QueuedDirectScan {
-    all_rows: Vec<(String, i64, String, Option<String>)>,
-    youtube_rows: Vec<QueuedYoutubeIdentityJob>,
-    invalid_jobs: usize,
-    non_youtube_jobs: usize,
-    legacy_track_jobs: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct QueueIdentityDbState {
-    active_job_id: Option<String>,
-    library_item_id: Option<String>,
-    media_path: Option<String>,
-    file_status: Option<String>,
-    file_redownload_authorized_job_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct QueueIdentityObservation {
-    library_item_id: String,
-    media_path: String,
-    state: library::MediaPathObservation,
-}
-
-fn is_playlist_source_url(value: &str) -> bool {
-    let lower = value.trim().to_ascii_lowercase();
-    lower.contains("/playlist") || lower.contains("list=")
 }
 
 pub(crate) type JobTitleCandidate = (Option<String>, Option<String>, Option<String>);
@@ -4081,14 +2775,6 @@ pub struct SelectedDownloadStartReceipt {
     pub next_eligible_at_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone)]
-struct TerminalJobCleanupRecord {
-    job_id: String,
-    job_type: String,
-    params_json: String,
-    logs_path: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CleanupOutputDirClass {
     Managed,
@@ -4100,16 +2786,6 @@ pub(crate) struct CleanupOutputDirTargetInternal {
     pub(crate) path: PathBuf,
     pub(crate) class_name: CleanupOutputDirClass,
     source_job_ids: HashSet<String>,
-}
-
-#[derive(Debug, Clone)]
-struct JobCleanupPlan {
-    terminal_jobs: Vec<TerminalJobCleanupRecord>,
-    log_file_count: usize,
-    artifact_dir_count: usize,
-    cache_entry_count: usize,
-    managed_output_dirs: Vec<CleanupOutputDirTargetInternal>,
-    external_output_dirs: Vec<CleanupOutputDirTargetInternal>,
 }
 
 pub fn item_artifact_retention_policy() -> ItemArtifactRetentionPolicy {
@@ -4260,21 +2936,6 @@ fn civil_date_from_days_since_epoch(days: i64) -> (i64, i64, i64) {
 }
 
 
-static ACTIVE_DOWNLOAD_EXECUTIONS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-static DOWNLOAD_RESTART_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-struct DownloadExecutionGuard(String);
-impl Drop for DownloadExecutionGuard {
-    fn drop(&mut self) {
-        if let Ok(mut active) = ACTIVE_DOWNLOAD_EXECUTIONS.get_or_init(Default::default).lock() {
-            active.remove(&self.0);
-        }
-    }
-}
-fn download_execution_key(paths: &AppPaths, job_id: &str) -> String {
-    format!("{}:{job_id}", paths.base_dir.display())
-}
-
 fn merge_download_pacing(value: &mut serde_json::Value, preset: &config::DownloadPreset) {
     value["format_preference"] = "bv*+ba/b".into();
     value["quality_preference"] = "best".into();
@@ -4295,50 +2956,6 @@ pub fn current_download_pacing_params(paths: &AppPaths, params: &str) -> Result<
     let preset = resolve_download_preset(paths, value.get("preset_id").and_then(|v| v.as_str()))?;
     merge_download_pacing(&mut value, &preset);
     Ok(serde_json::to_string(&value)?)
-}
-
-// WP-0258 (2d): idempotency guard for batch retry/repair. A double-click (the operator or a
-// slow UI firing `jobs_retry_batch_failed` twice) must not double-enqueue the same canonical
-// batch. This process-global set holds the canonical `batch_id`s that currently have a retry in
-// flight; the second concurrent caller for the same batch returns a fast no-op summary instead of
-// re-running the whole re-enqueue. This is a coordination marker only — it does NOT change retry
-// lineage or canonical scope (VV-SOT / WP-0248); it just prevents a redundant second pass.
-static BATCH_RETRY_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
-fn batch_retry_inflight() -> &'static Mutex<HashSet<String>> {
-    BATCH_RETRY_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-/// RAII marker: inserts `batch_id` into the in-flight set on `acquire` (returning `None` if it was
-/// already present) and removes it on drop, so a panic or early return never leaks a stuck marker.
-struct BatchRetryInflightGuard {
-    batch_id: String,
-}
-
-impl BatchRetryInflightGuard {
-    fn acquire(batch_id: &str) -> Option<Self> {
-        let mut set = batch_retry_inflight()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if set.contains(batch_id) {
-            return None;
-        }
-        set.insert(batch_id.to_string());
-        Some(Self {
-            batch_id: batch_id.to_string(),
-        })
-    }
-}
-
-impl Drop for BatchRetryInflightGuard {
-    fn drop(&mut self) {
-        // Recover from a poisoned lock so a panic elsewhere never permanently wedges this batch's
-        // retry marker.
-        let mut set = batch_retry_inflight()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        set.remove(&self.batch_id);
-    }
 }
 
 fn direct_download_retry_key_from_params(params_json: &str) -> Option<String> {
@@ -4372,20 +2989,6 @@ pub(crate) fn authorize_desktop_download_retry(paths: &AppPaths, params: &str) -
         ensure_youtube_auth_not_blocked(paths, Some(&key))?;
     }
     current_download_pacing_params(paths, params)
-}
-
-/// The auth circuit is shared across every YouTube direct download, independent of whether the
-/// source was a foreground paste, playlist/channel expansion, or a saved subscription. A
-/// rejected browser/cookie session is not a recurring-only condition.
-fn youtube_direct_download_is_held(paths: &AppPaths, params_json: &str) -> bool {
-    if !youtube_auth_circuit_open(paths) {
-        return false;
-    }
-    serde_json::from_str::<DownloadDirectUrlParams>(params_json)
-        .ok()
-        .and_then(|params| normalize_direct_url(&params.url).ok())
-        .map(|url| is_youtube_url(&url))
-        .unwrap_or(false)
 }
 
 pub(crate) fn job_canonical_key(job: &JobRow) -> String {
@@ -4974,131 +3577,11 @@ pub(crate) fn phase2_hf_archive_sink(paths:AppPaths,guard:Option<InstallProofDis
     })
 }
 
-#[cfg(not(feature = "surreal_only"))]
-pub fn start_runner(paths: AppPaths) -> Result<JobRunnerHandle> {
-    sqlite::start_runner_inner(paths, None)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn enqueue_with_type_item_and_batch_id(
-    paths: &AppPaths,
-    job_type: JobType,
-    params_json: String,
-    item_id: Option<String>,
-    batch_id: Option<String>,
-) -> Result<JobRow> {
-    let track = JobTrack::for_type(&job_type);
-    enqueue_with_type_item_batch_and_track(paths, job_type, params_json, item_id, batch_id, track)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-// WP-0269: track-aware enqueue. The old `lane` is still written as a compatibility projection,
-// while `track` is the canonical scheduler/UI/diagnostic vocabulary. Direct-download callers
-// supply an explicit source-derived track; all other job types use the centralized map above.
-fn enqueue_with_type_item_batch_and_track(
-    paths: &AppPaths,
-    job_type: JobType,
-    params_json: String,
-    item_id: Option<String>,
-    batch_id: Option<String>,
-    track: JobTrack,
-) -> Result<JobRow> {
-    sqlite::enqueue_with_type_item_batch_track_and_id(
-        paths,
-        job_type,
-        params_json,
-        item_id,
-        batch_id,
-        track,
-        Uuid::new_v4().to_string(),
-    )
-}
-
-fn separation_background_path_best_effort(paths: &AppPaths, item_id: &str) -> Option<PathBuf> {
-    let item_dir = paths.derived_item_dir(item_id);
-    let demucs = item_dir
-        .join("separation")
-        .join("demucs_two_stems_v1")
-        .join("background.wav");
-    if demucs.exists() {
-        return Some(demucs);
-    }
-
-    let spleeter = item_dir
-        .join("separation")
-        .join("spleeter_2stems")
-        .join("background.wav");
-    if spleeter.exists() {
-        return Some(spleeter);
-    }
-
-    None
-}
-
-fn separation_vocals_path_best_effort(paths: &AppPaths, item_id: &str) -> Option<PathBuf> {
-    let item_dir = paths.derived_item_dir(item_id);
-    let demucs = item_dir
-        .join("separation")
-        .join("demucs_two_stems_v1")
-        .join("vocals.wav");
-    if demucs.exists() {
-        return Some(demucs);
-    }
-
-    let spleeter = item_dir
-        .join("separation")
-        .join("spleeter_2stems")
-        .join("vocals.wav");
-    if spleeter.exists() {
-        return Some(spleeter);
-    }
-
-    None
-}
-
-fn separation_background_exists(paths: &AppPaths, item_id: &str) -> bool {
-    separation_background_path_best_effort(paths, item_id).is_some()
-}
-
-fn mix_background_audio_source(
-    paths: &AppPaths,
-    item: &library::LibraryItem,
-) -> Option<(PathBuf, bool)> {
-    if let Some(background) = separation_background_path_best_effort(paths, &item.id) {
-        return Some((background, false));
-    }
-    let media_path = library::resolve_media_path(paths, &item.media_path).ok()?;
-    if media_path.exists() {
-        return Some((media_path, true));
-    }
-    None
-}
-
-fn tts_manifest_exists(paths: &AppPaths, item_id: &str) -> bool {
-    let item_dir = paths.derived_item_dir(item_id);
-    list_tts_manifest_candidate_refs(&item_dir)
-        .into_iter()
-        .any(|candidate| candidate.manifest_path.exists())
-}
-
-fn mix_output_exists(paths: &AppPaths, item_id: &str) -> bool {
-    paths
-        .derived_item_dir(item_id)
-        .join("dub_preview")
-        .join("mix_dub_preview_v1.wav")
-        .exists()
-}
-
 fn localization_pipeline_wants_clean_dub(pipeline: &LocalizationPipelineOptions) -> bool {
     pipeline.auto_pipeline
         && localization_output_mode(pipeline.output_mode.as_deref())
             .map(|mode| mode == "dub")
             .unwrap_or(true)
-}
-
-fn preferred_clean_dub_separation_backend(pipeline: &LocalizationPipelineOptions) -> String {
-    normalize_separation_backend(pipeline.separation_backend.as_deref())
-        .unwrap_or_else(|| "spleeter".to_string())
 }
 
 fn remove_generated_file_if_exists(path: &Path) -> Result<()> {
@@ -5125,15 +3608,6 @@ fn clear_generated_dub_preview_outputs_for_remix(
     Ok(())
 }
 
-/// Tracks, per Running job, the last observed progress value and the instant it
-/// last changed. Used by the stuck-job watchdog to distinguish a job that is
-/// making (coarse) progress from one that is wedged.
-struct JobProgressMark {
-    progress: f32,
-    changed_at: std::time::Instant,
-    warned: bool,
-}
-
 #[derive(Debug, Clone)]
 struct YoutubeGateRuntimeState {
     state: &'static str,
@@ -5156,18 +3630,6 @@ struct JobTrackRunnerRuntimeState {
     youtube_gate: YoutubeGateRuntimeState,
 }
 
-fn job_track_runtime_state(paths: &AppPaths) -> Arc<Mutex<JobTrackRunnerRuntimeState>> {
-    let states = JOB_TRACK_RUNTIME_STATES.get_or_init(|| Mutex::new(HashMap::new()));
-    let key = paths.base_dir.clone();
-    let mut states = states
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    states
-        .entry(key)
-        .or_insert_with(|| Arc::new(Mutex::new(JobTrackRunnerRuntimeState::default())))
-        .clone()
-}
-
 fn update_youtube_gate_runtime(
     runtime_state: &Arc<Mutex<JobTrackRunnerRuntimeState>>,
     state: &'static str,
@@ -5182,103 +3644,6 @@ fn update_youtube_gate_runtime(
         next_eligible_at_ms,
         hold_reason,
     };
-}
-
-/// Read-only projection of the durable download-operation policy state for the Jobs/bridge gate
-/// snapshot (WP-0320). Loads the same state the scheduler and worker consult through the
-/// existing `load_policy_state` helper; it never writes and never guesses a mode the runtime has
-/// not actually observed, so adaptive protection disabled or a lookup failure both surface as
-/// `mode: None` rather than a fabricated value.
-/// Durable download-policy facts the gate snapshot needs: mode, cooldown attempt, entry time,
-/// and the next probe time (so a cooldown is visible even when the runner has not tried to
-/// dispatch anything yet).
-#[derive(Clone)]
-struct YoutubePolicyGateFields {
-    mode: Option<String>,
-    cooldown_attempt: u32,
-    entered_at_ms: Option<i64>,
-    next_eligible_probe_at_ms: Option<i64>,
-}
-
-/// Several surfaces poll the gate snapshot; the policy epoch hashes runtime files, so the
-/// projected fields are reused for a short window. Protection transitions still surface within
-/// this window plus the UI poll interval.
-const YOUTUBE_POLICY_GATE_FIELDS_TTL: Duration = Duration::from_secs(15);
-
-type YoutubePolicyGateFieldsCache =
-    Mutex<HashMap<PathBuf, (std::time::Instant, YoutubePolicyGateFields)>>;
-
-fn youtube_policy_gate_fields_cache() -> &'static YoutubePolicyGateFieldsCache {
-    static CACHE: OnceLock<YoutubePolicyGateFieldsCache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Operator actions that change protection state must be visible on the very next poll.
-fn invalidate_youtube_policy_gate_fields(paths: &AppPaths) {
-    youtube_policy_gate_fields_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(&paths.base_dir);
-}
-
-/// A start gate, not a worker permit: it only spaces the moment a direct YouTube command is
-/// launched. Once a job has started, its worker runs independently and never monopolizes a
-/// scheduler-wide lock. The preferred track flips after each start, yielding foreground-first
-/// service with bounded recurring fairness whenever both tracks have queued work.
-#[derive(Debug)]
-struct YoutubeStartGate {
-    last_start: Option<std::time::Instant>,
-    next_after_secs: u64,
-    next_eligible_at_ms: Option<i64>,
-    preferred_track: JobTrack,
-}
-
-impl YoutubeStartGate {
-    fn new() -> Self {
-        Self {
-            last_start: None,
-            next_after_secs: 0,
-            next_eligible_at_ms: None,
-            preferred_track: JobTrack::YoutubeSingle,
-        }
-    }
-
-    fn ready(&self) -> bool {
-        self.next_after_secs == 0
-            || self.last_start.map_or(true, |last| {
-                last.elapsed() >= Duration::from_secs(self.next_after_secs)
-            })
-    }
-
-    fn candidate_order(&self) -> [JobTrack; 2] {
-        match self.preferred_track {
-            JobTrack::YoutubeRecurring => [JobTrack::YoutubeRecurring, JobTrack::YoutubeSingle],
-            _ => [JobTrack::YoutubeSingle, JobTrack::YoutubeRecurring],
-        }
-    }
-
-    fn record_start(&mut self, paths: &AppPaths, job_id: &str, track: JobTrack) -> u64 {
-        let interval = youtube_lane_start_interval_secs(paths, track, job_id);
-        self.record_interval(interval, track)
-    }
-
-    fn record_interval(&mut self, interval: u64, track: JobTrack) -> u64 {
-        self.last_start = Some(std::time::Instant::now());
-        self.next_after_secs = interval;
-        self.next_eligible_at_ms = Some(
-            now_ms().saturating_add(
-                self.next_after_secs
-                    .saturating_mul(1_000)
-                    .min(i64::MAX as u64) as i64,
-            ),
-        );
-        self.preferred_track = match track {
-            JobTrack::YoutubeSingle => JobTrack::YoutubeRecurring,
-            JobTrack::YoutubeRecurring => JobTrack::YoutubeSingle,
-            _ => JobTrack::YoutubeSingle,
-        };
-        self.next_after_secs
-    }
 }
 
 /// Deduplicates gate-state traces. The runner observes its pacing state every short scheduler
@@ -5306,225 +3671,6 @@ impl YoutubeGateTraceGate {
             false
         }
     }
-}
-
-fn observe_youtube_gate(
-    paths: &AppPaths,
-    runtime_state: &Arc<Mutex<JobTrackRunnerRuntimeState>>,
-    trace_gate: &mut YoutubeGateTraceGate,
-    state: &'static str,
-    next_eligible_at_ms: Option<i64>,
-    hold_reason: Option<&'static str>,
-) {
-    update_youtube_gate_runtime(runtime_state, state, next_eligible_at_ms, hold_reason);
-    if trace_gate.should_emit(state, hold_reason) {
-        let event = match state {
-            "ready" => "youtube_shared_gate_open",
-            "waiting" => "youtube_shared_gate_wait",
-            "held" => "youtube_shared_gate_held",
-            _ => return,
-        };
-        append_engine_diagnostics_trace_row_best_effort(
-            paths,
-            event,
-            if state == "held" { "warn" } else { "info" },
-            serde_json::json!({
-                "state": state,
-                "next_eligible_at_ms": next_eligible_at_ms,
-                "hold_reason": hold_reason,
-                "dedupe_interval_secs": 30,
-            }),
-        );
-    }
-}
-
-/// A per-track/type keyset cursor for bounded discovery of rows that predate persisted `track`.
-/// Every scheduler track advances independently through its own legacy slice, so a large prefix
-/// classified to another service cannot indefinitely hide a later eligible target. These cursors
-/// are process-local scheduling hints only: they never alter public job truth or database rows.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct LegacyTrackFetchKey {
-    track: JobTrack,
-    job_type: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct LegacyTrackCursor {
-    created_at_ms: i64,
-    id: String,
-}
-
-#[derive(Default)]
-struct LegacyTrackFallbackCursors {
-    by_key: HashMap<LegacyTrackFetchKey, LegacyTrackCursor>,
-}
-
-impl LegacyTrackFallbackCursors {
-    fn key(track: JobTrack, job_type: Option<&str>) -> LegacyTrackFetchKey {
-        LegacyTrackFetchKey {
-            track,
-            job_type: job_type.map(str::to_string),
-        }
-    }
-
-    fn cursor(&self, track: JobTrack, job_type: Option<&str>) -> Option<&LegacyTrackCursor> {
-        self.by_key.get(&Self::key(track, job_type))
-    }
-
-    fn advance(&mut self, track: JobTrack, job_type: Option<&str>, cursor: LegacyTrackCursor) {
-        self.by_key.insert(Self::key(track, job_type), cursor);
-    }
-
-    fn reset(&mut self, track: JobTrack, job_type: Option<&str>) {
-        self.by_key.remove(&Self::key(track, job_type));
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RunnerService {
-    Maintenance,
-    YoutubeRefresh,
-    Track(JobTrack),
-}
-
-impl RunnerService {
-    const ALL: [Self; 11] = [
-        Self::Maintenance, Self::YoutubeRefresh,
-        Self::Track(JobTrack::YoutubeSingle), Self::Track(JobTrack::YoutubeRecurring),
-        Self::Track(JobTrack::InstagramSingle), Self::Track(JobTrack::InstagramRecurring),
-        Self::Track(JobTrack::TiktokSingle), Self::Track(JobTrack::TiktokRecurring),
-        Self::Track(JobTrack::OtherVideo), Self::Track(JobTrack::ImageArchive),
-        Self::Track(JobTrack::Localization),
-    ];
-}
-
-fn spawn_runner_service(
-    service: RunnerService,
-    run: impl FnOnce() + Send + 'static,
-) -> std::io::Result<thread::JoinHandle<()>> {
-    thread::Builder::new().name(format!("vv-scheduler-{service:?}")).spawn(run)
-}
-
-#[derive(Debug)]
-struct YoutubeWorkerStartGate {
-    pacing: YoutubeStartGate,
-    pending: [usize; 2],
-}
-
-impl Default for YoutubeWorkerStartGate {
-    fn default() -> Self {
-        Self { pacing: YoutubeStartGate::new(), pending: [0, 0] }
-    }
-}
-
-struct YoutubeStartWaiter {
-    gate: Arc<Mutex<YoutubeWorkerStartGate>>,
-    track: JobTrack,
-}
-
-impl YoutubeStartWaiter {
-    fn new(gate: Arc<Mutex<YoutubeWorkerStartGate>>, track: JobTrack) -> Self {
-        gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pending[Self::index(track)] += 1;
-        Self { gate, track }
-    }
-
-    fn index(track: JobTrack) -> usize { usize::from(track == JobTrack::YoutubeRecurring) }
-
-    fn try_start(&self, interval: u64) -> bool {
-        let mut gate = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let preferred = gate.pacing.candidate_order()[0];
-        if !gate.pacing.ready()
-            || (self.track != preferred && gate.pending[Self::index(preferred)] > 0) {
-            return false;
-        }
-        gate.pacing.record_interval(interval, self.track);
-        true
-    }
-
-    fn wait(&self, paths: &AppPaths, job_id: &str) -> bool {
-        // Config and cancellation reads never run under the pacing lock or writer admission.
-        let interval = youtube_lane_start_interval_secs(paths, self.track, job_id);
-        let runtime = job_track_runtime_state(paths);
-        loop {
-            if job_runner_shutdown_requested() || external_command_cancel_requested() {
-                return false;
-            }
-            if self.try_start(interval) {
-                let next = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pacing.next_eligible_at_ms;
-                update_youtube_gate_runtime(&runtime, "waiting", next, Some("paced_after_youtube_start"));
-                return true;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-
-impl Drop for YoutubeStartWaiter {
-    fn drop(&mut self) {
-        let mut gate = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        gate.pending[Self::index(self.track)] = gate.pending[Self::index(self.track)].saturating_sub(1);
-    }
-}
-
-// Select sparse attempt-bound grants and the ordered IDs before retrieving payloads.
-const PAUSED_SELECTED_QUEUE_SQL: &str = "SELECT j.id,j.type,j.params_json FROM (
-    SELECT j.rowid,s.ordinal,j.created_at_ms,j.id FROM job_selected_download s CROSS JOIN job j
-      ON j.id=s.job_id AND j.attempt_no=s.attempt_no
-    WHERE j.status='queued' AND j.track=?1 AND (?2 IS NULL OR j.type=?2)
-      AND COALESCE(j.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
-    ORDER BY s.ordinal,j.created_at_ms,j.id LIMIT ?3
-  ) AS selected CROSS JOIN job j ON j.rowid=selected.rowid
-  ORDER BY selected.ordinal,selected.created_at_ms,selected.id";
-
-const BACKGROUND_REFRESH_QUEUE_SQL: &str = "SELECT j.id,j.type,j.params_json FROM (SELECT * FROM (\
-             SELECT j.rowid AS selected_rowid,j.id,j.created_at_ms, \
-                    MIN(j.created_at_ms) OVER (\
-                      PARTITION BY COALESCE(NULLIF(j.batch_id, ''), j.id)\
-                    ) AS cohort_created_at_ms, \
-                    CASE WHEN INSTR(LOWER(COALESCE(s.source_url, '')), '/playlist') > 0 \
-                           OR INSTR(LOWER(COALESCE(s.source_url, '')), 'list=') > 0 \
-                         THEN 1 ELSE 0 END AS source_priority \
-             FROM job j \
-             LEFT JOIN youtube_subscription s \
-               ON s.id = CASE WHEN json_valid(j.params_json) THEN json_extract(j.params_json, '$.subscription_id') END \
-             WHERE j.status=?1 AND j.track=?2 AND j.type=?3 \
-               AND COALESCE(s.source_status, 'normal') <> 'deleted'\
-             ) queued_refreshes \
-             WHERE NOT EXISTS(SELECT 1 FROM meta mi WHERE mi.key='youtube_refresh_v1:intent:'||queued_refreshes.id AND CASE WHEN json_valid(mi.value) THEN json_extract(mi.value,'$.manual') ELSE 1 END=1) \
-             ORDER BY cohort_created_at_ms ASC, source_priority ASC, created_at_ms ASC, id ASC \
-             LIMIT ?4 OFFSET ?5\
-             ) AS selected CROSS JOIN job j ON j.rowid=selected.selected_rowid \
-             ORDER BY selected.cohort_created_at_ms ASC,selected.source_priority ASC,selected.created_at_ms ASC,selected.id ASC";
-
-const ORDERED_SUBSCRIPTION_DOWNLOAD_SQL: &str = "SELECT j.id,j.type,j.params_json,selected.cohort,selected.ordinal,selected.created_at_ms FROM (
-    SELECT candidate.rowid AS selected_rowid,
-      COALESCE(CASE WHEN json_valid(candidate.params_json) THEN CAST(json_extract(candidate.params_json,'$.subscription_batch_created_at_ms') AS INTEGER) END,candidate.created_at_ms) AS cohort,
-      COALESCE(CASE WHEN json_valid(candidate.params_json) THEN CAST(json_extract(candidate.params_json,'$.subscription_order') AS INTEGER) END,0) AS ordinal,
-      candidate.created_at_ms,candidate.id
-    FROM job candidate INDEXED BY idx_job_subscription_publication_order
-    WHERE candidate.track IN ('youtube_recurring','instagram_recurring','tiktok_recurring') AND candidate.track=?2 AND candidate.status='queued' AND candidate.type='download_direct_url'
-      AND COALESCE(candidate.media_retry_not_before_ms,0)<=CAST(strftime('%s','now') AS INTEGER)*1000
-      AND (COALESCE(candidate.error,'') NOT LIKE '[destination-wait:%' OR CAST(substr(candidate.error,19,instr(candidate.error,']')-19) AS INTEGER)<=CAST(strftime('%s','now') AS INTEGER)*1000)
-      AND NOT EXISTS (SELECT 1 FROM job parent WHERE parent.id=candidate.batch_id
-        AND parent.type IN ('youtube_subscription_refresh_v1','instagram_subscription_refresh_v1','tiktok_subscription_refresh_v1') AND parent.status<>'succeeded')
-    ORDER BY cohort,ordinal,candidate.created_at_ms,candidate.id LIMIT ?1
-  ) selected CROSS JOIN job j ON j.rowid=selected.selected_rowid
-  ORDER BY selected.cohort,selected.ordinal,selected.created_at_ms,selected.id";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DispatchClaimOutcome {
-    Claimed {
-        job_type: String,
-        params_json: String,
-        attempt_no: u32,
-    },
-    SkippedPresent,
-    SkippedActive,
-    SkippedOperatorDeleted,
-    DeferredStorage,
-    DeferredRetry,
-    DeferredChanged,
-    NotQueued,
 }
 
 #[derive(Debug, Clone)]
@@ -5582,14 +3728,6 @@ fn job_causal_envelopes() -> &'static Mutex<HashMap<String, JobCausalEnvelope>> 
     JOB_CAUSAL_ENVELOPES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn job_incident_id(job_id: &str) -> Option<String> {
-    job_causal_envelopes()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(job_id)
-        .and_then(|envelope| envelope.incident_id.clone())
-}
-
 struct JobCausalEnvelopeGuard {
     job_id: String,
 }
@@ -5607,32 +3745,6 @@ impl Drop for JobCausalEnvelopeGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.job_id);
     }
-}
-
-fn instagram_profile_username(source_url: &str) -> Result<String> {
-    let parsed = Url::parse(source_url)
-        .map_err(|_| EngineError::InstallFailed("invalid Instagram profile URL".to_string()))?;
-    parsed
-        .path_segments()
-        .and_then(|segments| segments.filter(|segment| !segment.is_empty()).next())
-        .filter(|segment| !matches!(*segment, "p" | "reel" | "reels" | "stories" | "tv"))
-        .map(str::to_string)
-        .ok_or_else(|| {
-            EngineError::InstallFailed(
-                "Instagram recurring refresh requires a profile URL".to_string(),
-            )
-        })
-}
-
-fn direct_download_identity_url_from_params_json(params_json: &str) -> Option<String> {
-    let parsed: serde_json::Value = serde_json::from_str(params_json).ok()?;
-    parsed
-        .get("canonical_source_url")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| direct_download_url_from_params_json(params_json))
 }
 
 fn instagram_asset_source_url(
@@ -5691,15 +3803,6 @@ struct InstagramEnumeratedAsset {
     asset_index: usize,
     media_kind: String,
     download_url: String,
-}
-
-#[derive(Debug, Clone)]
-struct InstagramRefreshOutcome {
-    enumerated: usize,
-    queued: usize,
-    canonical_profile_id: String,
-    cursor_json: String,
-    capability_warning: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -5907,10 +4010,6 @@ pub(crate) fn trial_provider_failure(
     (disposition.class, disposition.retry_delay_ms, disposition.hold_reason)
 }
 
-fn provider_failure_message_hash(error: &str) -> String {
-    hex::encode(Sha256::digest(error.trim().as_bytes()))
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct TiktokEmbedVideoTarget {
     pub(crate) target: DownloadTarget,
@@ -5923,32 +4022,6 @@ pub(crate) struct TiktokEmbedVideoTarget {
 }
 
 impl TiktokEmbedVideoTarget {
-    fn metadata_observation(
-        &self,
-        source_job_id: Option<&str>,
-        source_subscription_id: Option<&str>,
-        source_operation: &str,
-    ) -> provider_metadata::ProviderMetadataObservation {
-        provider_metadata::ProviderMetadataObservation {
-            service: "tiktok".to_string(),
-            media_id: format!("video:{}", self.media_id),
-            raw_title: self.title.clone(),
-            uploader_id: self.uploader_id.clone(),
-            uploader_name: self.uploader_name.clone(),
-            canonical_url: self.target.canonical_source_url.clone(),
-            source_url: self.target.canonical_source_url.clone(),
-            published_at_ms: self.published_at_ms,
-            thumbnail_url: self.thumbnail_url.clone(),
-            provider_name: "tiktok-embed".to_string(),
-            provider_version: Some("v2".to_string()),
-            capability_epoch: 1,
-            quality: provider_metadata::ProviderMetadataQuality::RemoteCanonical,
-            source_operation: source_operation.to_string(),
-            source_job_id: source_job_id.map(str::to_string),
-            source_subscription_id: source_subscription_id.map(str::to_string),
-            observed_at_ms: now_ms(),
-        }
-    }
 }
 
 fn tiktok_video_id_from_url(source_url: &str) -> Option<String> {
@@ -6069,13 +4142,6 @@ pub(crate) fn resolve_tiktok_embed_video_target(
             })
             .map(|seconds| seconds.saturating_mul(1000)),
     })
-}
-
-#[derive(Debug)]
-struct PublishedSubtitleTrack {
-    track_id: String,
-    version: i64,
-    json_path: PathBuf,
 }
 
 pub(crate) fn write_localization_export_archive(
@@ -6202,55 +4268,6 @@ fn resolve_download_target_alias(paths: &AppPaths, input: &Path) -> Result<PathB
     }
 }
 
-pub(crate) fn destination_wait_pending(error: Option<&str>, now: i64) -> bool {
-    error.and_then(|error| error.strip_prefix("[destination-wait:"))
-        .and_then(|error| error.split_once(']'))
-        .and_then(|(timestamp, _)| timestamp.parse::<i64>().ok())
-        .is_some_and(|timestamp| timestamp > now)
-}
-
-/// WP-0322 B1: bounded number of silent app-busy requeues before the job is recorded as a real
-/// (`app busy: ...`) failure.
-const APP_BUSY_MAX_ATTEMPTS: i64 = 5;
-/// WP-0322 B1: short delay before an app-busy-requeued job becomes eligible for dispatch again,
-/// so it does not immediately re-contend with whatever is currently holding the writer/reader
-/// lane. Sleeping happens on this job's own dedicated worker thread, never the runner loop.
-const APP_BUSY_REQUEUE_DELAY_SECS: u64 = 15;
-
-const MEDIA_RETRY_DELAYS_MS: [i64; 2] = [30_000, 120_000];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MediaRetryDisposition {
-    Requeued,
-    Exhausted,
-    Ineligible,
-    Stale,
-}
-
-fn handle_subscription_refresh_error(
-    paths: &AppPaths,
-    job_id: &str,
-    error: EngineError,
-    bookkeeping: impl FnOnce(EngineError) -> Result<()>,
-) -> Result<()> {
-    if preserve_shutdown_interrupted_download(paths, job_id, &error) { return Ok(()); }
-    bookkeeping(error)
-}
-
-fn preserve_shutdown_interrupted_download(paths: &AppPaths, job_id: &str, error: &EngineError) -> bool {
-    if !matches!(error, EngineError::JobInterruptedByShutdown) {
-        return false;
-    }
-    // Keep the original running row for the existing canonical startup recovery. Do not
-    // publish a provider failure or manufacture a replacement attempt during shutdown.
-    let _ = log_line(paths, job_id, "info", "job_shutdown_interrupted", serde_json::json!({
-        "recovery": "original_running_job_on_startup"
-    }));
-    append_engine_diagnostics_trace_row_best_effort(paths, "job_shutdown_interrupted", "info",
-        serde_json::json!({"job_id":job_id,"recovery":"original_running_job_on_startup"}));
-    true
-}
-
 fn direct_download_cancellation_error(shutdown_requested: bool) -> EngineError {
     if shutdown_requested {
         EngineError::JobInterruptedByShutdown
@@ -6343,11 +4360,6 @@ pub struct YoutubeProtectionHistoryExportReceipt {
     pub full_export: bool,
 }
 
-fn current_youtube_protection_auth_fingerprint(paths: &AppPaths) -> Result<String> {
-    Ok(youtube_auth_material_key(paths, None, false, None)?
-        .unwrap_or_else(|| youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string()))
-}
-
 fn bounded_runtime_jitter(max_inclusive: u64, salt: &str) -> u64 {
     if max_inclusive == 0 {
         return 0;
@@ -6371,74 +4383,6 @@ pub(crate) fn youtube_lane_start_interval_secs(paths: &AppPaths, track: JobTrack
         .map(|policy| (policy.sleep_interval_secs as u64, policy.sleep_jitter_secs as u64))
         .unwrap_or((0, 0));
     base.saturating_add(bounded_runtime_jitter(jitter, salt))
-}
-
-/// Per-lane transfer profile for one direct-download execution.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DirectDownloadProfile {
-    sleep_interval_secs: u32,
-    sleep_jitter_secs: u32,
-    concurrent_fragments: u32,
-    sleep_requests_secs: u32,
-    limit_rate: Option<String>,
-}
-
-/// WP-0321 S4: the operator's saved `youtube_single` / `youtube_recurring` lane policy for this
-/// job's track is authoritative for every YouTube download (no floor merge with the download
-/// preset's pacing fields). Non-YouTube sites keep using their requested preset values verbatim.
-fn effective_direct_download_profile(
-    paths: &AppPaths,
-    url: &str,
-    track: JobTrack,
-    requested_sleep_interval: u32,
-    requested_concurrent_fragments: u32,
-    requested_sleep_requests: u32,
-    requested_limit_rate: Option<String>,
-) -> DirectDownloadProfile {
-    if !is_youtube_url(url) {
-        return DirectDownloadProfile {
-            sleep_interval_secs: requested_sleep_interval,
-            sleep_jitter_secs: 0,
-            concurrent_fragments: requested_concurrent_fragments,
-            sleep_requests_secs: requested_sleep_requests,
-            limit_rate: requested_limit_rate,
-        };
-    }
-    let lane_policy = config::load_provider_transfer_settings(paths)
-        .ok()
-        .and_then(|settings| settings.policy_for_track(track.as_str()).cloned());
-    match lane_policy {
-        Some(policy) => DirectDownloadProfile {
-            sleep_interval_secs: policy.sleep_interval_secs,
-            sleep_jitter_secs: policy.sleep_jitter_secs,
-            concurrent_fragments: policy.concurrent_fragments.max(1),
-            sleep_requests_secs: policy.sleep_requests_secs,
-            limit_rate: policy.limit_rate,
-        },
-        // No configured lane for this track (should not happen for a YouTube URL): keep the
-        // historical single-fragment safety floor rather than trusting an unfloored preset.
-        None => DirectDownloadProfile {
-            sleep_interval_secs: requested_sleep_interval,
-            sleep_jitter_secs: 0,
-            concurrent_fragments: 1,
-            sleep_requests_secs: requested_sleep_requests,
-            limit_rate: requested_limit_rate,
-        },
-    }
-}
-
-/// Resolve the adaptive shared-start floor from the same canonical auth identity and saved
-/// downloader baseline that the worker will use. This runs before spawning the worker so the
-/// existing cross-track gate closes for the effective interval instead of allowing a burst while
-/// each worker independently sleeps. Failures deliberately fall back to the saved gate interval;
-/// the worker remains authoritative and will surface the underlying configuration/auth error.
-#[derive(Debug, Clone)]
-struct YoutubeSchedulerPolicy {
-    effective: youtube_protection::DownloaderEffectivePolicy,
-    next_eligible_probe_at_ms: Option<i64>,
-    operation: &'static str,
-    auth_fingerprint: String,
-    runtime_epoch: String,
 }
 
 fn youtube_scheduler_auth_fingerprint(
@@ -6473,50 +4417,6 @@ pub(crate) fn youtube_selected_auth_fingerprint(
         .then(|| youtube_scheduler_auth_fingerprint(paths, job_id, &params))
         .transpose()
 }
-
-fn record_youtube_effective_command_receipt(
-    paths: &AppPaths,
-    job_id: &str,
-    operation: &str,
-    runtime_epoch: &str,
-    effective: &youtube_protection::DownloaderEffectivePolicy,
-) -> Result<()> {
-    let details = serde_json::json!({
-        "job_id": job_id,
-        "operation": operation,
-        "runtime_epoch": runtime_epoch,
-        "mode": effective.mode.as_str(),
-        "concurrent_fragments": effective.concurrent_fragments,
-        "sleep_interval_secs": effective.sleep_interval_secs,
-        "max_sleep_interval_secs": effective.max_sleep_interval_secs,
-        "sleep_requests_secs": effective.sleep_requests_secs,
-        "aggregate_start_interval_secs": effective.aggregate_start_interval_secs,
-        "update_tranche_size": effective.update_tranche_size,
-        "limit_rate": effective.limit_rate,
-        "throttled_rate": effective.throttled_rate,
-        "eligible": effective.eligible,
-        "canary_only": effective.canary_only,
-    });
-    log_line(
-        paths,
-        job_id,
-        "info",
-        "youtube_effective_command_receipt",
-        details.clone(),
-    )?;
-    append_engine_diagnostics_trace_row_best_effort(
-        paths,
-        "youtube_effective_command_receipt",
-        "info",
-        details,
-    );
-    Ok(())
-}
-
-// WP-0263: last-Instagram-enumeration-dispatch timestamp (ms). Gates how often a new Instagram
-// profile enumeration is enqueued so Meta's stricter anti-bot never sees a burst — at most one
-// profile refresh per `instagram_recurring_min_interval_secs`, one profile at a time.
-const META_KEY_INSTAGRAM_LAST_ENUM_DISPATCH_MS: &str = "antibot_instagram_last_enum_dispatch_ms";
 
 pub(crate) fn cleanup_output_targets_for_ui(
     targets: &[CleanupOutputDirTargetInternal],
@@ -6616,47 +4516,6 @@ pub(crate) fn clear_dir_entries_detailed(
         }
     }
     Ok(removed)
-}
-
-fn remove_output_dir_targets(
-    targets: &[CleanupOutputDirTargetInternal],
-    scope: &str,
-    failures: &mut Vec<JobCleanupFailure>,
-    failed_job_ids: &mut HashSet<String>,
-) -> usize {
-    let mut removed = 0_usize;
-    for target in targets {
-        if !target.path.exists() {
-            continue;
-        }
-        let meta = match std::fs::symlink_metadata(&target.path) {
-            Ok(value) => value,
-            Err(err) => {
-                failures.push(JobCleanupFailure {
-                    scope: scope.to_string(),
-                    path: target.path.to_string_lossy().to_string(),
-                    message: err.to_string(),
-                });
-                failed_job_ids.extend(target.source_job_ids.iter().cloned());
-                continue;
-            }
-        };
-        if !meta.is_dir() {
-            failures.push(JobCleanupFailure {
-                scope: scope.to_string(),
-                path: target.path.to_string_lossy().to_string(),
-                message: "expected an output directory but found a file".to_string(),
-            });
-            failed_job_ids.extend(target.source_job_ids.iter().cloned());
-            continue;
-        }
-        if remove_path_recursively(&target.path, scope, failures).is_ok() {
-            removed += 1;
-        } else {
-            failed_job_ids.extend(target.source_job_ids.iter().cloned());
-        }
-    }
-    removed
 }
 
 pub(crate) fn remove_path_recursively(
@@ -7414,20 +5273,6 @@ fn netscape_cookie_text_to_header(raw_text: &str) -> Option<String> {
     cookie_pairs_to_header(&pairs)
 }
 
-fn normalize_output_subdir(value: Option<String>) -> Option<String> {
-    let raw = value.unwrap_or_default();
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let safe = sanitize_filename_component(trimmed);
-    if safe.is_empty() {
-        None
-    } else {
-        Some(safe)
-    }
-}
-
 pub(crate) fn normalize_output_dir(value: Option<String>) -> Option<String> {
     let raw = value.unwrap_or_default();
     let trimmed = raw.trim();
@@ -8007,24 +5852,6 @@ pub(crate) fn is_instagram_url(url: &str) -> bool {
     host == "instagram.com" || host == "www.instagram.com" || host.ends_with(".instagram.com")
 }
 
-fn is_instagram_media_asset_url(url: &str) -> bool {
-    let parsed = match url.parse::<ureq::http::Uri>() {
-        Ok(value) => value,
-        Err(_) => return false,
-    };
-    let host = parsed
-        .authority()
-        .map(|authority| authority.host().to_ascii_lowercase())
-        .unwrap_or_default();
-    if host.contains("instagram") {
-        return true;
-    }
-    if !host.ends_with("fbcdn.net") {
-        return false;
-    }
-    parsed.path().to_ascii_lowercase().contains("instagram")
-}
-
 pub(crate) fn instagram_username_from_url(url: &str) -> Option<String> {
     if !is_instagram_url(url) {
         return None;
@@ -8054,10 +5881,6 @@ pub(crate) fn instagram_username_from_url(url: &str) -> Option<String> {
         return None;
     }
     Some(first)
-}
-
-fn is_instagram_user_profile_url(url: &str) -> bool {
-    instagram_username_from_url(url).is_some()
 }
 
 fn is_instagram_post_like_url(url: &str) -> bool {
@@ -8722,7 +6545,7 @@ fn read_command_pipe_with_progress<R: Read>(
         let enough_change = (mapped - last_written).abs() >= 0.005 || fraction >= 1.0;
         let enough_time = last_write_at.elapsed() >= Duration::from_millis(350);
         if enough_change && enough_time {
-            let _ = sqlite::set_progress(&paths, id, mapped);
+            let _ = retired::set_progress(&paths, id, mapped);
             last_written = mapped;
             last_write_at = Instant::now();
         }
@@ -8831,7 +6654,7 @@ pub(crate) fn run_command_output_with_control_inner(
 
     loop {
         if abort_reason.is_none() && trial_canceled.map_or_else(
-            || job_id.is_some_and(|id| sqlite::is_canceled(paths, id).unwrap_or(false)),
+            || job_id.is_some_and(|id| retired::is_canceled(paths, id).unwrap_or(false)),
             |canceled| canceled(),
         ) {
             diagnostic.phase("terminate_or_reap");
@@ -8991,31 +6814,6 @@ struct YoutubeLaunchPolicyContext {
 fn youtube_launch_policy_contexts() -> &'static Mutex<HashMap<String, YoutubeLaunchPolicyContext>> {
     static CONTEXTS: OnceLock<Mutex<HashMap<String, YoutubeLaunchPolicyContext>>> = OnceLock::new();
     CONTEXTS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-struct YoutubeLaunchPolicyContextGuard {
-    job_id: String,
-}
-
-impl YoutubeLaunchPolicyContextGuard {
-    fn install(job_id: &str, context: YoutubeLaunchPolicyContext) -> Self {
-        youtube_launch_policy_contexts()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(job_id.to_string(), context);
-        Self {
-            job_id: job_id.to_string(),
-        }
-    }
-}
-
-impl Drop for YoutubeLaunchPolicyContextGuard {
-    fn drop(&mut self) {
-        youtube_launch_policy_contexts()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.job_id);
-    }
 }
 
 fn redacted_ytdlp_argv(args: &[String]) -> Vec<String> {
@@ -9678,16 +7476,6 @@ fn yt_dlp_failure_should_stop(message: &str) -> bool {
 }
 
 #[derive(Debug, Clone)]
-struct FlatPlaylistExpansion {
-    entries: Vec<(String, Option<String>)>,
-    items: Vec<FlatPlaylistItem>,
-    source_title: Option<String>,
-    source_complete: bool,
-    unreadable_entries: usize,
-    coverage_error: Option<String>,
-}
-
-#[derive(Debug, Clone)]
 struct FlatPlaylistItem {
     source_url: String,
     media_id: Option<String>,
@@ -9942,36 +7730,6 @@ fn ytdlp_provider_metadata_observation(
     })
 }
 
-fn record_provider_metadata_item_rejection(
-    paths: &AppPaths,
-    job_id: Option<&str>,
-    line_number: usize,
-    error: &str,
-    raw_bytes: usize,
-) {
-    let payload = serde_json::json!({
-        "line_number": line_number,
-        "error": error,
-        "raw_bytes": raw_bytes,
-    });
-    if let Some(job_id) = job_id {
-        let _ = log_line(
-            paths,
-            job_id,
-            "error",
-            "provider_metadata_json_item_rejected",
-            payload,
-        );
-    } else {
-        append_engine_diagnostics_trace_row_best_effort(
-            paths,
-            "provider_metadata_json_item_rejected",
-            "error",
-            payload,
-        );
-    }
-}
-
 fn ingest_ytdlp_download_metadata(
     paths: &AppPaths,
     stdout: &[u8],
@@ -10026,7 +7784,7 @@ fn ingest_ytdlp_download_metadata(
     let entry_url = json_non_empty(&value, "webpage_url")
         .or_else(|| json_non_empty(&value, "original_url"))
         .unwrap_or_else(|| requested_url.to_string());
-    let source_subscription_id = sqlite::source_subscription_id_for_job(paths, job_id);
+    let source_subscription_id = retired::source_subscription_id_for_job(paths, job_id);
     let Some(observation) = ytdlp_provider_metadata_observation(
         &value,
         &entry_url,
@@ -10045,170 +7803,6 @@ fn ingest_ytdlp_download_metadata(
     };
     provider_metadata::upsert_provider_metadata(paths, observation)?;
     Ok(true)
-}
-
-// WP-0256: stamp the enumerated video title onto each freshly-queued child download job so
-// Jobs shows the real title immediately (not only after a successful download). Best-effort:
-// only fills an empty target_title, matched by the job's download URL.
-const JOB_TARGET_TITLE_CHUNK_SIZE: usize = 32;
-
-fn prepare_job_target_titles<'a>(
-    jobs: impl Iterator<Item = (&'a str, &'a str)>,
-    title_by_url: &std::collections::HashMap<String, String>,
-) -> Vec<(String, String)> {
-    jobs.filter_map(|(id, raw)| {
-        let params = serde_json::from_str::<DownloadDirectUrlParams>(raw).ok()?;
-        let title = title_by_url.get(params.canonical_source_url.as_deref().unwrap_or(&params.url))?;
-        Some((id.to_owned(), title.clone()))
-    }).collect()
-}
-
-fn stamp_job_target_title_chunks(
-    titles: &[(String, String)],
-    mut apply: impl FnMut(&[(String, String)]) -> bool,
-) {
-    for chunk in titles.chunks(JOB_TARGET_TITLE_CHUNK_SIZE) {
-        if !apply(chunk) { break; }
-    }
-}
-
-fn expand_instagram_profile_media_targets(
-    profile_url: &str,
-    limit: usize,
-    auth_cookie: Option<&str>,
-) -> Result<Vec<DownloadTarget>> {
-    let username = instagram_username_from_url(profile_url).ok_or_else(|| {
-        EngineError::InstallFailed(format!(
-            "invalid instagram profile URL: {}",
-            redact_url_for_log(profile_url)
-        ))
-    })?;
-    let profile_page_url = format!("https://www.instagram.com/{username}/");
-    let profile_info_url =
-        format!("https://i.instagram.com/api/v1/users/web_profile_info/?username={username}");
-
-    let profile_info =
-        download_instagram_json(&profile_info_url, auth_cookie, Some(&profile_page_url))?;
-    let user_id = profile_info
-        .get("data")
-        .and_then(|v| v.get("user"))
-        .and_then(|v| v.get("id"))
-        .and_then(|v| v.as_str())
-        .filter(|v| !v.trim().is_empty())
-        .ok_or_else(|| {
-            EngineError::InstallFailed(format!(
-                "instagram profile metadata missing user id for {}",
-                redact_url_for_log(profile_url)
-            ))
-        })?;
-
-    let target_limit = limit.max(1).min(MAX_DOWNLOAD_BATCH_URLS);
-    let mut out: Vec<DownloadTarget> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut next_max_id: Option<String> = None;
-
-    while out.len() < target_limit {
-        let mut feed_url = format!("https://i.instagram.com/api/v1/feed/user/{user_id}/?count=12");
-        if let Some(cursor) = next_max_id.as_deref() {
-            if !cursor.trim().is_empty() {
-                feed_url.push_str("&max_id=");
-                feed_url.push_str(cursor.trim());
-            }
-        }
-
-        let feed_json = download_instagram_json(&feed_url, auth_cookie, Some(&profile_page_url))?;
-        let items = feed_json
-            .get("items")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        if items.is_empty() {
-            break;
-        }
-
-        for item in items {
-            for media_url in extract_instagram_item_media_urls(&item) {
-                let normalized = normalize_direct_url(&media_url)?;
-                if seen.insert(normalized.clone()) {
-                    out.push(DownloadTarget {
-                        url: normalized,
-                        provider: DOWNLOAD_PROVIDER_DIRECT_HTTP,
-                        canonical_source_url: None,
-                    });
-                    if out.len() >= target_limit {
-                        break;
-                    }
-                }
-            }
-            if out.len() >= target_limit {
-                break;
-            }
-        }
-
-        if out.len() >= target_limit {
-            break;
-        }
-
-        let more_available = feed_json
-            .get("more_available")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        next_max_id = feed_json
-            .get("next_max_id")
-            .and_then(|v| v.as_str())
-            .map(|v| v.to_string());
-        if !more_available || next_max_id.as_deref().unwrap_or("").trim().is_empty() {
-            break;
-        }
-    }
-
-    Ok(out)
-}
-
-fn expand_instagram_post_media_targets(
-    post_url: &str,
-    auth_cookie: Option<&str>,
-) -> Result<Vec<DownloadTarget>> {
-    let shortcode = instagram_shortcode_from_url(post_url).ok_or_else(|| {
-        EngineError::InstallFailed(format!(
-            "invalid instagram post URL: {}",
-            redact_url_for_log(post_url)
-        ))
-    })?;
-    let media_id = instagram_shortcode_to_media_id(&shortcode).ok_or_else(|| {
-        EngineError::InstallFailed(format!(
-            "unable to decode instagram shortcode for {}",
-            redact_url_for_log(post_url)
-        ))
-    })?;
-    let info_url = format!("https://i.instagram.com/api/v1/media/{media_id}/info/");
-    let payload = download_instagram_json(&info_url, auth_cookie, Some(post_url))?;
-
-    let items = payload
-        .get("items")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if items.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut out: Vec<DownloadTarget> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for item in items {
-        for media_url in extract_instagram_item_media_urls(&item) {
-            let normalized = normalize_direct_url(&media_url)?;
-            if seen.insert(normalized.clone()) {
-                out.push(DownloadTarget {
-                    url: normalized,
-                    provider: DOWNLOAD_PROVIDER_DIRECT_HTTP,
-                    canonical_source_url: None,
-                });
-            }
-        }
-    }
-
-    Ok(out)
 }
 
 fn extract_instagram_item_media_urls(item: &serde_json::Value) -> Vec<String> {
@@ -10277,75 +7871,6 @@ fn instagram_candidate_score(candidate: &serde_json::Value) -> i64 {
     width.saturating_mul(height)
 }
 
-fn download_instagram_json(
-    url: &str,
-    auth_cookie: Option<&str>,
-    referer: Option<&str>,
-) -> Result<serde_json::Value> {
-    let agent = build_http_agent(25);
-    let mut request = agent
-        .get(url)
-        .header("X-IG-App-ID", INSTAGRAM_API_APP_ID)
-        .header("X-Requested-With", "XMLHttpRequest")
-        .header("Accept", "application/json");
-    if let Some(ref_url) = referer {
-        let trimmed = ref_url.trim();
-        if !trimmed.is_empty() {
-            request = request.header("Referer", trimmed);
-        }
-    }
-    if let Some(cookie) = auth_cookie {
-        let trimmed = cookie.trim();
-        if !trimmed.is_empty() {
-            request = request.header("Cookie", trimmed);
-        }
-    }
-
-    let mut response = request.call().map_err(|err| {
-        EngineError::InstallFailed(format!(
-            "instagram api request failed for {}: {err}",
-            redact_url_for_log(url)
-        ))
-    })?;
-    let status = response.status().as_u16();
-    if status >= 400 {
-        return Err(EngineError::InstallFailed(format!(
-            "instagram api http {status} for {}",
-            redact_url_for_log(url)
-        )));
-    }
-
-    let mut body = String::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(4 * 1024 * 1024)
-        .read_to_string(&mut body)?;
-    if body.trim().is_empty() {
-        return Err(EngineError::InstallFailed(format!(
-            "instagram api returned empty body for {}",
-            redact_url_for_log(url)
-        )));
-    }
-
-    serde_json::from_str(&body).map_err(|err| {
-        EngineError::InstallFailed(format!(
-            "instagram api returned invalid json for {}: {err}",
-            redact_url_for_log(url)
-        ))
-    })
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn resolve_downloads_dir_for_job(
-    paths: &AppPaths,
-    job_id: &str,
-    output_dir: Option<&str>,
-    output_subdir: Option<&str>,
-) -> Result<PathBuf> {
-    download_destination::resolve(paths, Some(job_id), output_dir, output_subdir)
-}
-
 fn ensure_download_destination(dir: &Path) -> Result<()> {
     match crate::paths::probe_path_bounded(dir, Duration::from_secs(3)) {
         crate::paths::BoundedPathKind::Directory => return Ok(()),
@@ -10363,23 +7888,6 @@ fn ensure_download_destination(dir: &Path) -> Result<()> {
     })
 }
 
-fn ensure_default_download_subdirs(base_dir: &Path) -> Result<()> {
-    for subdir in [
-        DEFAULT_VIDEO_OUTPUT_SUBDIR,
-        DEFAULT_INSTAGRAM_OUTPUT_SUBDIR,
-        DEFAULT_IMAGES_OUTPUT_SUBDIR,
-        DEFAULT_LOCALIZATION_OUTPUT_SUBDIR,
-    ] {
-        std::fs::create_dir_all(base_dir.join(subdir))?;
-    }
-    Ok(())
-}
-
-fn default_job_folder_name(job_id: &str) -> String {
-    let suffix = &job_id[..job_id.len().min(12)];
-    format!("job_{}_{}", now_ms(), suffix)
-}
-
 fn normalize_non_empty(value: Option<&str>) -> Option<String> {
     value
         .map(|v| v.trim().to_string())
@@ -10392,19 +7900,6 @@ fn normalize_positive_u32(value: u32, fallback: u32) -> u32 {
     } else {
         value
     }
-}
-
-fn parse_quality_limit(value: &str) -> Option<u32> {
-    let lowered = value.to_ascii_lowercase();
-    let parsed = if let Some(rest) = lowered.strip_suffix('p') {
-        rest.trim().parse::<u32>().ok()
-    } else {
-        lowered.trim().parse::<u32>().ok()
-    }?;
-    if parsed < 144 || parsed > 4320 {
-        return None;
-    }
-    Some(parsed)
 }
 
 fn replace_template_var(template: &str, var: &str, replacement: &str) -> String {
@@ -10839,7 +8334,7 @@ impl DirectMediaControl<'_> {
 
     fn canceled(&self, paths: &AppPaths, job_id: &str) -> Result<bool> {
         match self {
-            Self::Job => sqlite::is_canceled(paths, job_id),
+            Self::Job => retired::is_canceled(paths, job_id),
             Self::Trial(cancel, _) => Ok(cancel()),
         }
     }
@@ -11620,9 +9115,6 @@ impl AttemptDirectoryGuard {
         let _ = std::fs::remove_dir_all(&self.path);
     }
 
-    fn preserve_for_publication_reconciliation(&mut self) {
-        self.cleanup_on_drop = false;
-    }
 }
 
 impl Drop for AttemptDirectoryGuard {
@@ -11630,7 +9122,7 @@ impl Drop for AttemptDirectoryGuard {
         let canceled = self
             .retained_failure
             .as_ref()
-            .is_some_and(|context| sqlite::is_canceled(&context.paths, &context.job_id).unwrap_or(false));
+            .is_some_and(|context| retired::is_canceled(&context.paths, &context.job_id).unwrap_or(false));
         if self.cleanup_on_drop || canceled {
             let _ = std::fs::remove_dir_all(&self.path);
             return;
@@ -12068,15 +9560,6 @@ fn is_likely_embed_page_url(url: &str) -> bool {
         || lower.contains("dailymotion.com/embed/")
 }
 
-fn should_try_yt_dlp_candidate(url: &str) -> bool {
-    is_likely_embed_page_url(url) || is_stream_manifest_url(url) || !is_likely_direct_media_url(url)
-}
-
-fn is_stream_manifest_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.contains(".m3u8") || lower.contains(".mpd") || lower.contains(".m4s")
-}
-
 fn looks_like_stream_manifest(content_type: &str, sniff_prefix: &[u8]) -> bool {
     let ctype = content_type.to_ascii_lowercase();
     if ctype.contains("x-mpegurl")
@@ -12117,11 +9600,6 @@ fn header_string(response: &ureq::http::Response<ureq::Body>, key: &str) -> Stri
 
 pub(crate) enum YtDlpDestination<'a> {
     // WP-0354 MT-04: only the SQLite runner builds this variant; a SurrealDB desktop has none.
-    #[cfg(not(feature = "surreal_only"))]
-    Sqlite {
-        output_dir: Option<&'a str>,
-        output_subdir: Option<&'a str>,
-    },
     Trial {
         output_dir: &'a Path,
         canceled: &'a dyn Fn() -> bool,
@@ -12471,10 +9949,6 @@ pub(crate) fn download_yt_dlp_url_to_library(
     let yt_dlp_limit_rate = normalize_non_empty(yt_dlp_limit_rate);
 
     let (downloads_dir, trial_canceled, trial_youtube, trial_cookie_file, trial_isolated) = match destination {
-        #[cfg(not(feature = "surreal_only"))]
-        YtDlpDestination::Sqlite { output_dir, output_subdir } => {
-            (resolve_downloads_dir_for_job(paths, job_id, output_dir, output_subdir)?, None, None, None, false)
-        }
         YtDlpDestination::Trial { output_dir, canceled, youtube, cookie_file, isolated } => {
             if canceled() {
                 return Err(yt_dlp_cancellation_error(job_runner_shutdown_requested()));
@@ -13224,16 +10698,6 @@ fn reconcile_instagram_auth_hold(
     )
 }
 
-/// Resolve the app-global Instagram auth cookie pasted once in Options.
-/// Returns `None` if unset or empty. Stored as a normalized cookie-header secret file
-/// (mirrors the per-subscription Instagram cookie storage) rather than a JSON config struct,
-/// because the Instagram auth material is a session cookie header, not a browser-extension
-/// cookie JSON array.
-pub(crate) fn resolve_global_instagram_auth_cookie(paths: &AppPaths) -> Option<String> {
-    let _guard = instagram_auth_writer_lock().lock().ok()?;
-    load_instagram_auth_disk_unlocked(paths).ok()?.cookie
-}
-
 pub(crate) fn resolve_global_instagram_browser_source(paths: &AppPaths) -> Option<String> {
     let _guard = instagram_auth_writer_lock().lock().ok()?;
     normalize_browser_cookie_source(
@@ -13244,26 +10708,6 @@ pub(crate) fn resolve_global_instagram_browser_source(paths: &AppPaths) -> Optio
     )
     .ok()
     .flatten()
-}
-
-pub(crate) fn effective_instagram_browser_source(
-    paths: &AppPaths,
-    auth_cookie_present: bool,
-    requested: bool,
-    requested_source: Option<&str>,
-) -> Result<Option<String>> {
-    if auth_cookie_present {
-        return Ok(None);
-    }
-    if let Some(explicit) = normalize_browser_cookie_source(requested_source)? {
-        if requested {
-            return Ok(Some(explicit));
-        }
-    }
-    if let Some(global_source) = resolve_global_instagram_browser_source(paths) {
-        return Ok(Some(global_source));
-    }
-    browser_cookie_source_for_request(requested, requested_source)
 }
 
 pub(crate) fn instagram_auth_snapshot_with(
@@ -13344,23 +10788,6 @@ pub(crate) fn replace_global_instagram_auth_cookie_with(
         credential_fingerprint: rev.credential_fingerprint,
         cleanup_warning: rev.cleanup_warning,
     })
-}
-
-/// WP-0263 auth precedence for every Instagram operation:
-/// explicit per-job / per-subscription cookie -> global Instagram cookie (Options) ->
-/// browser-cookie fallback (handled downstream by yt-dlp when no cookie header resolves).
-/// Returns the resolved cookie header, or `None` to signal "fall back to browser cookies".
-pub(crate) fn resolve_instagram_auth_cookie(
-    paths: &AppPaths,
-    explicit_auth_cookie: Option<&str>,
-) -> Result<Option<String>> {
-    if let Some(explicit) = normalize_auth_cookie(explicit_auth_cookie.map(str::to_string))? {
-        return Ok(Some(explicit));
-    }
-    if let Some(global) = resolve_global_instagram_auth_cookie(paths) {
-        return Ok(Some(global));
-    }
-    Ok(None)
 }
 
 fn instagram_auth_block_path(paths: &AppPaths) -> PathBuf {
@@ -13800,32 +11227,6 @@ static ACTIVE_ARTIFACT_VERIFICATION_CACHE: OnceLock<
     Mutex<HashMap<PathBuf, ActiveArtifactVerification>>,
 > = OnceLock::new();
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct LocalizationPreviewContinuationIntent {
-    job_id: String,
-    job_type: String,
-    params_json: String,
-    batch_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct LocalizationPreviewPublication {
-    generation_id: String,
-    item_id: String,
-    variant_key: String,
-    input_fingerprint_sha256: String,
-    input_fingerprint_json: String,
-    artifact_path: PathBuf,
-    artifact: PublishedFileIdentity,
-    staging_path: PathBuf,
-    source_job_id: String,
-    phase: String,
-    qc_intent: Option<LocalizationPreviewContinuationIntent>,
-    export_intent: Option<LocalizationPreviewContinuationIntent>,
-    qc_job_id: Option<String>,
-    export_job_id: Option<String>,
-}
-
 fn published_file_identity(path: &Path) -> Result<PublishedFileIdentity> {
     let metadata = std::fs::metadata(path)?;
     if !metadata.is_file() {
@@ -14005,108 +11406,6 @@ fn localization_preview_artifact_path(out_dir: &Path, generation_id: &str) -> Re
             EngineError::InstallFailed("invalid localization preview generation id".to_string())
         })?;
     Ok(out_dir.join(format!("mux_dub_preview_v1.gen-{hash}.mkv")))
-}
-
-fn validate_localization_preview_staging_path(out_dir: &Path, staging_path: &Path) -> Result<()> {
-    let Some(attempt_dir) = staging_path.parent() else {
-        return Err(EngineError::InstallFailed(
-            "localization staging path has no attempt directory".to_string(),
-        ));
-    };
-    let attempt_name = attempt_dir
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    let marker = attempt_name
-        .strip_prefix(".vv-attempt-")
-        .unwrap_or_default();
-    if attempt_dir.parent() != Some(out_dir)
-        || marker.len() != 32
-        || !marker.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || staging_path.file_name().and_then(|value| value.to_str())
-            != Some("mux_dub_preview_v1.muxing.mkv")
-    {
-        return Err(EngineError::InstallFailed(
-            "localization staging path escaped its owned attempt directory".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-const LOCALIZATION_STAGING_MARKER: &str = "localization_preview_staging.json";
-const LOCALIZATION_STAGING_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
-const LOCALIZATION_STAGING_SCAN_LIMIT: usize = 256;
-const LOCALIZATION_STAGING_DELETE_LIMIT: usize = 64;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct LocalizationPreviewStagingMarker {
-    schema_version: u32,
-    generation_id: String,
-    item_id: String,
-    variant_key: String,
-    created_at_ms: i64,
-}
-
-fn write_localization_preview_staging_marker(
-    attempt_dir: &Path,
-    marker: &LocalizationPreviewStagingMarker,
-) -> Result<()> {
-    persistence::atomic_write_text(
-        &attempt_dir.join(LOCALIZATION_STAGING_MARKER),
-        &serde_json::to_string(marker)?,
-    )?;
-    Ok(())
-}
-
-fn continuation_intent_json(
-    value: Option<&LocalizationPreviewContinuationIntent>,
-) -> Result<Option<String>> {
-    value
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(EngineError::Json)
-}
-
-fn decode_continuation_intent(
-    value: Option<String>,
-) -> Result<Option<LocalizationPreviewContinuationIntent>> {
-    value
-        .map(|json| serde_json::from_str(&json))
-        .transpose()
-        .map_err(EngineError::Json)
-}
-
-fn validate_localization_preview_publication_lineage(
-    row: &LocalizationPreviewPublication,
-    item_id: &str,
-    variant_key: &str,
-    input_sha256: &str,
-    input_json: &str,
-    artifact_path: &Path,
-    qc_intent: Option<&LocalizationPreviewContinuationIntent>,
-    export_intent: Option<&LocalizationPreviewContinuationIntent>,
-) -> Result<()> {
-    let expected_dir = artifact_path.parent().ok_or_else(|| {
-        EngineError::InstallFailed(
-            "localization artifact path has no derived directory".to_string(),
-        )
-    })?;
-    validate_localization_preview_staging_path(expected_dir, &row.staging_path)?;
-    if row.item_id != item_id
-        || row.variant_key != variant_key
-        || row.input_fingerprint_sha256 != input_sha256
-        || row.input_fingerprint_json != input_json
-        || row.artifact_path != artifact_path
-        || row.qc_intent.as_ref() != qc_intent
-        || row.export_intent.as_ref() != export_intent
-        || !matches!(row.phase.as_str(), "prepared" | "published" | "committed")
-    {
-        return Err(EngineError::InstallFailed(
-            "trusted localization publication lineage did not match the requested generation"
-                .to_string(),
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn verify_localization_preview_artifact_for_consumer(
@@ -15026,25 +12325,6 @@ fn dub_variant_dir(item_dir: &Path, variant_label: Option<&str>) -> PathBuf {
     dir
 }
 
-fn tts_manifest_path(item_dir: &Path, backend_dir: &str, variant_label: Option<&str>) -> PathBuf {
-    tts_variant_dir(item_dir, backend_dir, variant_label).join("manifest.json")
-}
-
-#[derive(Debug, Clone)]
-struct TtsManifestCandidateRef {
-    backend_id: String,
-    variant_label: Option<String>,
-    manifest_path: PathBuf,
-}
-
-#[derive(Debug, Clone)]
-struct LoadedTtsManifestCandidate {
-    backend_id: String,
-    variant_label: Option<String>,
-    manifest_path: PathBuf,
-    meta: TtsManifestMeta,
-}
-
 pub(crate) fn canonical_tts_backend_id(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "openvoice_v2" | "voice_preserving_local_v1" | "dub_voice_preserving_v1" => {
@@ -15064,10 +12344,6 @@ pub(crate) fn tts_backend_dir_name(raw: &str) -> String {
         "pyttsx3_v1" => "pyttsx3_v1".to_string(),
         _ => raw.trim().to_ascii_lowercase(),
     }
-}
-
-fn tts_backend_ids_match(left: &str, right: &str) -> bool {
-    canonical_tts_backend_id(left) == canonical_tts_backend_id(right)
 }
 
 /// Neural TTS script arguments naming the product-pinned Kokoro snapshot files (config, weights
@@ -15127,202 +12403,6 @@ fn canonical_managed_dub_backend_id(raw: &str) -> Option<String> {
         "cosyvoice" => Some("cosyvoice".to_string()),
         _ => None,
     }
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn resolve_managed_dub_backend_id(
-    paths: &AppPaths,
-    item_id: &str,
-    pipeline: Option<&LocalizationPipelineOptions>,
-) -> Result<String> {
-    if let Some(raw) = pipeline.and_then(|value| value.tts_backend_id.as_deref()) {
-        return canonical_managed_dub_backend_id(raw).ok_or_else(|| {
-            EngineError::InstallFailed(format!(
-                "unsupported managed dub backend `{}`; choose openvoice_v2 or cosyvoice",
-                raw.trim()
-            ))
-        });
-    }
-
-    if let Some(plan) = voice_plans::get_item_voice_plan(paths, item_id)? {
-        if let Some(id) = plan
-            .preferred_backend_id
-            .as_deref()
-            .and_then(canonical_managed_dub_backend_id)
-        {
-            return Ok(id);
-        }
-        if let Some(id) = plan
-            .fallback_backend_id
-            .as_deref()
-            .and_then(canonical_managed_dub_backend_id)
-        {
-            return Ok(id);
-        }
-    }
-
-    Ok(voice_backends::managed_default_backend_id(paths))
-}
-
-fn list_tts_manifest_candidate_refs(item_dir: &Path) -> Vec<TtsManifestCandidateRef> {
-    let tts_root = item_dir.join("tts_preview");
-    let mut out: Vec<TtsManifestCandidateRef> = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&tts_root) else {
-        return out;
-    };
-
-    for entry in entries.flatten() {
-        let backend_dir = entry.path();
-        if !backend_dir.is_dir() {
-            continue;
-        }
-        let Some(backend_id) = backend_dir.file_name().and_then(|value| value.to_str()) else {
-            continue;
-        };
-        out.push(TtsManifestCandidateRef {
-            backend_id: backend_id.to_string(),
-            variant_label: None,
-            manifest_path: backend_dir.join("manifest.json"),
-        });
-
-        let variants_dir = backend_dir.join("variants");
-        let Ok(variant_entries) = std::fs::read_dir(&variants_dir) else {
-            continue;
-        };
-        for variant_entry in variant_entries.flatten() {
-            let variant_dir = variant_entry.path();
-            if !variant_dir.is_dir() {
-                continue;
-            }
-            let Some(label) = variant_dir.file_name().and_then(|value| value.to_str()) else {
-                continue;
-            };
-            out.push(TtsManifestCandidateRef {
-                backend_id: backend_id.to_string(),
-                variant_label: normalize_variant_label(Some(label)),
-                manifest_path: variant_dir.join("manifest.json"),
-            });
-        }
-    }
-
-    out.sort_by(|a, b| {
-        a.backend_id
-            .cmp(&b.backend_id)
-            .then_with(|| a.variant_label.cmp(&b.variant_label))
-    });
-    out
-}
-
-fn load_tts_manifest_candidate(
-    candidate: &TtsManifestCandidateRef,
-) -> Option<LoadedTtsManifestCandidate> {
-    if !candidate.manifest_path.exists() {
-        return None;
-    }
-    let bytes = std::fs::read(&candidate.manifest_path).ok()?;
-    let mut meta = serde_json::from_slice::<TtsManifestMeta>(&bytes).ok()?;
-    if meta
-        .backend
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .is_none()
-    {
-        meta.backend = Some(candidate.backend_id.clone());
-    }
-    Some(LoadedTtsManifestCandidate {
-        backend_id: meta
-            .backend
-            .as_deref()
-            .map(canonical_tts_backend_id)
-            .unwrap_or_else(|| canonical_tts_backend_id(&candidate.backend_id)),
-        variant_label: candidate.variant_label.clone(),
-        manifest_path: candidate.manifest_path.clone(),
-        meta,
-    })
-}
-
-fn select_tts_manifest_candidate(
-    paths: &AppPaths,
-    item_id: &str,
-    track_id: Option<&str>,
-    variant_label: Option<&str>,
-    preferred_backend_id: Option<&str>,
-) -> Result<Option<LoadedTtsManifestCandidate>> {
-    let item_dir = paths.derived_item_dir(item_id);
-    let requested_track_id = normalize_non_empty(track_id).map(|value| value.to_string());
-    let requested_variant = normalize_variant_label(variant_label);
-    let preferred_backend_id = normalize_backend_id(preferred_backend_id);
-    let mut best: Option<(i32, LoadedTtsManifestCandidate)> = None;
-
-    for candidate_ref in list_tts_manifest_candidate_refs(&item_dir) {
-        if requested_variant.is_some()
-            && candidate_ref.variant_label.is_some()
-            && candidate_ref.variant_label != requested_variant
-        {
-            continue;
-        }
-        let Some(candidate) = load_tts_manifest_candidate(&candidate_ref) else {
-            continue;
-        };
-        if candidate
-            .meta
-            .item_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_some_and(|value| value != item_id)
-        {
-            continue;
-        }
-        if let Some(track_id) = requested_track_id.as_deref() {
-            let Some(meta_track_id) = candidate
-                .meta
-                .track_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            else {
-                continue;
-            };
-            if meta_track_id != track_id {
-                continue;
-            }
-        }
-
-        let mut score = if requested_variant.is_some() {
-            if candidate.variant_label == requested_variant {
-                200
-            } else if candidate.variant_label.is_none() {
-                60
-            } else {
-                0
-            }
-        } else if candidate.variant_label.is_none() {
-            120
-        } else {
-            20
-        };
-        if let Some(preferred_backend_id) = preferred_backend_id.as_deref() {
-            if tts_backend_ids_match(&candidate.backend_id, preferred_backend_id) {
-                score += 1000;
-            } else {
-                score -= 100;
-            }
-        } else {
-            score += tts_backend_priority(&candidate.backend_id);
-        }
-
-        match &best {
-            Some((best_score, best_candidate))
-                if *best_score > score
-                    || (*best_score == score
-                        && best_candidate.manifest_path <= candidate.manifest_path) => {}
-            _ => best = Some((score, candidate)),
-        }
-    }
-
-    Ok(best.map(|(_, candidate)| candidate))
 }
 
 pub(crate) fn normalize_localization_batch_item_ids(item_ids: Vec<String>) -> Result<Vec<String>> {
@@ -15431,250 +12511,6 @@ fn experimental_batch_variant_label(raw: Option<&str>, batch_id: &str) -> Option
     })
 }
 
-#[cfg(not(feature = "surreal_only"))]
-fn apply_item_pipeline_preset_voice_defaults(
-    paths: &AppPaths,
-    item_id: &str,
-    track_doc: &subtitles::SubtitleDocument,
-) -> Result<Vec<String>> {
-    let Some(applied) = config::load_item_localization_pipeline_preset(paths, item_id)? else {
-        return Ok(Vec::new());
-    };
-    if applied.voice_defaults_applied
-        || (applied.preset.default_voice_template_id.is_none()
-            && applied.preset.default_voice_cast_pack_id.is_none())
-    {
-        return Ok(Vec::new());
-    }
-    let current_speakers = track_doc
-        .segments
-        .iter()
-        .filter_map(|segment| segment.speaker.as_deref())
-        .map(str::trim)
-        .filter(|speaker| !speaker.is_empty())
-        .map(str::to_string)
-        .collect::<HashSet<_>>();
-    if current_speakers.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut notes = Vec::new();
-    if let Some(template_id) = applied.preset.default_voice_template_id.as_deref() {
-        let mappings =
-            auto_match_template_speakers(paths, template_id, item_id, &current_speakers)?;
-        if mappings.is_empty() {
-            notes.push(format!(
-                "Pipeline preset '{}' selected voice template {template_id}, but no speakers auto-matched.",
-                applied.preset.name
-            ));
-        } else {
-            let count = mappings.len();
-            voice_templates::apply_voice_template_to_item(
-                paths,
-                item_id,
-                template_id,
-                &mappings,
-                applied.preset.default_voice_cast_pack_id.is_none(),
-            )?;
-            notes.push(format!(
-                "Pipeline preset '{}' applied voice template {template_id} to {count} speaker(s).",
-                applied.preset.name
-            ));
-        }
-    }
-    if let Some(pack_id) = applied.preset.default_voice_cast_pack_id.as_deref() {
-        let mappings = auto_match_cast_pack_roles(paths, pack_id, item_id, &current_speakers)?;
-        if mappings.is_empty() {
-            notes.push(format!(
-                "Pipeline preset '{}' selected voice cast pack {pack_id}, but no roles auto-matched.",
-                applied.preset.name
-            ));
-        } else {
-            let count = mappings.len();
-            voice_cast_packs::apply_voice_cast_pack_to_item(
-                paths, item_id, pack_id, &mappings, true,
-            )?;
-            notes.push(format!(
-                "Pipeline preset '{}' applied voice cast pack {pack_id} to {count} speaker(s).",
-                applied.preset.name
-            ));
-        }
-    }
-    config::mark_item_localization_pipeline_voice_defaults_applied(paths, item_id)?;
-    Ok(notes)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn latest_source_track(
-    paths: &AppPaths,
-    item_id: &str,
-) -> Result<Option<subtitle_tracks::SubtitleTrackRow>> {
-    let tracks = subtitle_tracks::list_tracks(paths, item_id)?;
-    Ok(tracks
-        .into_iter()
-        .filter(|track| track.kind == "source")
-        .max_by_key(|track| track.version))
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn latest_translated_english_track(
-    paths: &AppPaths,
-    item_id: &str,
-) -> Result<Option<subtitle_tracks::SubtitleTrackRow>> {
-    let tracks = subtitle_tracks::list_tracks(paths, item_id)?;
-    Ok(tracks
-        .into_iter()
-        .filter(|track| {
-            track.kind == "translated"
-                && normalize_lang_tag(Some(&track.lang)).as_deref() == Some("eng")
-        })
-        .max_by_key(|track| track.version))
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn auto_match_template_speakers(
-    paths: &AppPaths,
-    template_id: &str,
-    item_id: &str,
-    current_speakers: &HashSet<String>,
-) -> Result<Vec<voice_templates::VoiceTemplateApplyMapping>> {
-    let detail = voice_templates::get_voice_template(paths, template_id)?;
-    let existing_by_key: HashMap<String, speakers::ItemSpeakerSetting> =
-        speakers::list_item_speaker_settings(paths, item_id)?
-            .into_iter()
-            .map(|setting| (setting.speaker_key.clone(), setting))
-            .collect();
-    let mut template_display_map: HashMap<String, String> = HashMap::new();
-    for speaker in &detail.speakers {
-        let key = speaker
-            .display_name
-            .as_deref()
-            .map(normalize_match_token)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default();
-        if !key.is_empty() {
-            template_display_map
-                .entry(key)
-                .or_insert_with(|| speaker.speaker_key.clone());
-        }
-    }
-    let mut used_template_keys: HashSet<String> = HashSet::new();
-    let mut mappings: Vec<voice_templates::VoiceTemplateApplyMapping> = Vec::new();
-    let only_template_key = if detail.speakers.len() == 1 {
-        detail
-            .speakers
-            .first()
-            .map(|speaker| speaker.speaker_key.clone())
-    } else {
-        None
-    };
-
-    let mut current = current_speakers.iter().cloned().collect::<Vec<_>>();
-    current.sort();
-    for item_speaker_key in current {
-        let current_label = existing_by_key
-            .get(&item_speaker_key)
-            .and_then(|setting| setting.display_name.clone())
-            .unwrap_or_else(|| item_speaker_key.clone());
-        let direct = detail
-            .speakers
-            .iter()
-            .find(|speaker| speaker.speaker_key == item_speaker_key)
-            .map(|speaker| speaker.speaker_key.clone());
-        let by_name = template_display_map
-            .get(&normalize_match_token(&current_label))
-            .cloned();
-        let mapped = direct.or(by_name).or_else(|| {
-            if current_speakers.len() == 1 {
-                only_template_key.clone()
-            } else {
-                None
-            }
-        });
-        let Some(template_speaker_key) = mapped else {
-            continue;
-        };
-        if !used_template_keys.insert(template_speaker_key.clone()) {
-            continue;
-        }
-        mappings.push(voice_templates::VoiceTemplateApplyMapping {
-            item_speaker_key,
-            template_speaker_key,
-        });
-    }
-    Ok(mappings)
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn auto_match_cast_pack_roles(
-    paths: &AppPaths,
-    pack_id: &str,
-    item_id: &str,
-    current_speakers: &HashSet<String>,
-) -> Result<Vec<voice_cast_packs::VoiceCastPackApplyMapping>> {
-    let detail = voice_cast_packs::get_voice_cast_pack(paths, pack_id)?;
-    let existing_by_key: HashMap<String, speakers::ItemSpeakerSetting> =
-        speakers::list_item_speaker_settings(paths, item_id)?
-            .into_iter()
-            .map(|setting| (setting.speaker_key.clone(), setting))
-            .collect();
-    let mut role_display_map: HashMap<String, String> = HashMap::new();
-    for role in &detail.roles {
-        let key = role
-            .display_name
-            .as_deref()
-            .map(normalize_match_token)
-            .filter(|value| !value.is_empty())
-            .unwrap_or_default();
-        if !key.is_empty() {
-            role_display_map
-                .entry(key)
-                .or_insert_with(|| role.role_key.clone());
-        }
-    }
-    let only_role_key = if detail.roles.len() == 1 {
-        detail.roles.first().map(|role| role.role_key.clone())
-    } else {
-        None
-    };
-    let mut used_roles: HashSet<String> = HashSet::new();
-    let mut current = current_speakers.iter().cloned().collect::<Vec<_>>();
-    current.sort();
-    let mut mappings: Vec<voice_cast_packs::VoiceCastPackApplyMapping> = Vec::new();
-    for item_speaker_key in current {
-        let current_label = existing_by_key
-            .get(&item_speaker_key)
-            .and_then(|setting| setting.display_name.clone())
-            .unwrap_or_else(|| item_speaker_key.clone());
-        let direct = detail
-            .roles
-            .iter()
-            .find(|role| role.role_key == item_speaker_key)
-            .map(|role| role.role_key.clone());
-        let by_name = role_display_map
-            .get(&normalize_match_token(&current_label))
-            .cloned();
-        let mapped = direct.or(by_name).or_else(|| {
-            if current_speakers.len() == 1 {
-                only_role_key.clone()
-            } else {
-                None
-            }
-        });
-        let Some(pack_role_key) = mapped else {
-            continue;
-        };
-        if !used_roles.insert(pack_role_key.clone()) {
-            continue;
-        }
-        mappings.push(voice_cast_packs::VoiceCastPackApplyMapping {
-            item_speaker_key,
-            pack_role_key,
-        });
-    }
-    Ok(mappings)
-}
-
 pub(crate) fn normalize_match_token(value: &str) -> String {
     let mut out = String::new();
     for ch in value.trim().chars() {
@@ -15695,30 +12531,6 @@ pub(crate) struct SpeakerRenderSettings {
     pub(crate) pronunciation_overrides: Option<String>,
     pub(crate) render_mode: Option<String>,
     pub(crate) subtitle_prosody_mode: Option<String>,
-}
-
-#[cfg(not(feature = "surreal_only"))]
-fn speaker_render_settings_by_key(
-    paths: &AppPaths,
-    item_id: &str,
-) -> Result<HashMap<String, SpeakerRenderSettings>> {
-    let mut map = HashMap::new();
-    for setting in speakers::list_item_speaker_settings(paths, item_id)? {
-        map.insert(
-            setting.speaker_key,
-            SpeakerRenderSettings {
-                voice_id: setting.tts_voice_id,
-                primary_profile_path: setting.tts_voice_profile_path,
-                profile_paths: setting.tts_voice_profile_paths,
-                style_preset: setting.style_preset,
-                prosody_preset: setting.prosody_preset,
-                pronunciation_overrides: setting.pronunciation_overrides,
-                render_mode: setting.render_mode,
-                subtitle_prosody_mode: setting.subtitle_prosody_mode,
-            },
-        );
-    }
-    Ok(map)
 }
 
 pub(crate) fn apply_speaker_overrides(

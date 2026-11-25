@@ -2,17 +2,9 @@ use crate::paths::AppPaths;
 use crate::{config, library, subscriptions, EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::path_identity::normalize_library_root;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "video_libraries_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
-const ACTIVE_VIDEO_LIBRARY_META_KEY: &str = "active_video_library_id";
 pub(crate) const VIDEO_LIBRARY_BUNDLE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,11 +91,4 @@ pub(crate) fn normalize_library_name(raw: String) -> Result<String> {
         ));
     }
     Ok(name.chars().take(120).collect())
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }

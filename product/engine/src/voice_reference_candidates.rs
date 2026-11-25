@@ -6,12 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_reference_candidates_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 pub(crate) const CANDIDATE_SCHEMA_VERSION: u32 = 1;
 const TARGET_DURATION_MS: i64 = 8_000;
 const MIN_CLIP_DURATION_MS: i64 = 900;
@@ -318,10 +312,6 @@ fn candidates_root(paths: &AppPaths, item_id: &str) -> PathBuf {
     paths
         .derived_item_voice_dir(item_id)
         .join("reference_candidates")
-}
-
-fn candidate_speaker_root(paths: &AppPaths, item_id: &str, speaker_key: &str) -> PathBuf {
-    candidates_root(paths, item_id).join(candidate_speaker_directory_name(speaker_key))
 }
 
 pub(crate) fn candidate_speaker_directory_name(speaker_key: &str) -> String {

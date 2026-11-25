@@ -1,12 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "speakers_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemSpeakerSetting {
@@ -99,11 +92,4 @@ pub(crate) fn decode_profile_paths(
         .filter(|value| !value.is_empty())
         .map(|value| vec![value])
         .unwrap_or_default()
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }

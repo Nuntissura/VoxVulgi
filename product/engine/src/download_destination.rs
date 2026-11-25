@@ -1,11 +1,5 @@
 use super::*;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "download_destination_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub(super) use sqlite::*;
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DownloadDestination {
     pub requested_dir: String,
@@ -137,33 +131,4 @@ mod tests {
         assert_eq!(paths.default_download_dir(), host);
     }
 
-    #[cfg(not(feature = "surreal_only"))]
-    #[test]
-    fn wp0341_recorded_destination_uses_and_persists_the_validated_alias_projection() {
-        let root = tempfile::tempdir().unwrap();
-        let paths = AppPaths::new(root.path().join("app"));
-        db::ensure_schema(&paths).unwrap();
-        let original = root.path().join("old_archive");
-        let moved = root.path().join("new_archive");
-        std::fs::create_dir_all(&original).unwrap();
-        std::fs::create_dir_all(&moved).unwrap();
-        let previous = DownloadDestination {
-            requested_dir: original.to_string_lossy().into_owned(), actual_dir: original.to_string_lossy().into_owned(),
-            host_downloads: false, fallback_reason: None, attempt_no: 1,
-        };
-        {
-            let conn = db::write_context(&paths).unwrap();
-            conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,attempt_no) VALUES('alias-job','download_direct_url','running',0,?1,1,'',1)",
-                [serde_json::json!({"url":"https://example.com/video","output_dir":previous.requested_dir,"destination_resolution":previous}).to_string()]).unwrap();
-        }
-        let aliases = root_rebind::RootAliasesConfig { schema_version: 1, aliases: vec![root_rebind::RootAliasRecord {
-            id: "fixture".into(), from_root: original.to_string_lossy().into_owned(), to_root: moved.to_string_lossy().into_owned(),
-            verified_at_ms: 1, status: "active".into(), receipt_path: "fixture.json".into(),
-        }] };
-        persistence::atomic_write_text(&paths.root_aliases_config_path(), &serde_json::to_string(&aliases).unwrap()).unwrap();
-        assert_eq!(resolve(&paths,Some("alias-job"),Some(&original.to_string_lossy()),None).unwrap(),moved);
-        let conn = db::open_readonly(&paths).unwrap();
-        let actual: String = conn.query_row("SELECT json_extract(params_json,'$.destination_resolution.actual_dir') FROM job WHERE id='alias-job'",[],|row|row.get(0)).unwrap();
-        assert_eq!(actual,moved.to_string_lossy());
-    }
 }

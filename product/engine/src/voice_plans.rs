@@ -1,13 +1,6 @@
 use crate::paths::AppPaths;
 use crate::{voice_benchmarks, EngineError, Result};
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_plans_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ItemVoicePlan {
@@ -151,11 +144,4 @@ pub(crate) fn combine_note_parts(first: Option<&str>, second: Option<&str>) -> O
     } else {
         Some(parts.join(" "))
     }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }

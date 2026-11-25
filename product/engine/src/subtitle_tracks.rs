@@ -4,12 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "subtitle_tracks_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 // Version selection and three-file publication are one logical operation, but filesystem I/O
 // must not run under AppDatabase writer admission. Serialize this narrow publication surface so
 // concurrent editor saves cannot choose the same version while keeping DB permits short.

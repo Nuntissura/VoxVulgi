@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use voxvulgi_engine::models::ModelStore;
 use voxvulgi_engine::paths::AppPaths;
-use voxvulgi_engine::{db, tools};
+use voxvulgi_engine::tools;
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
@@ -89,7 +89,6 @@ fn main() -> Result<(), String> {
 
     let paths = AppPaths::new(base_dir);
     paths.ensure_dirs().map_err(|e| e.to_string())?;
-    db::ensure_schema(&paths).map_err(|e| e.to_string())?;
 
     // Ensure glossary exists for translation WPs.
     let glossary = paths.glossary_path();

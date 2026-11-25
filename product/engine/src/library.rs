@@ -3,9 +3,8 @@ use crate::paths::AppPaths;
 use crate::root_rebind;
 use crate::{provider_metadata, EngineError, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
@@ -14,22 +13,7 @@ pub(crate) use crate::media_probe::*;
 pub use crate::media_probe::MediaProbeCausalEnvelope;
 pub(crate) use crate::path_identity::{path_is_under_root, replace_root_prefix};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "library_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "library_query.rs"]
-mod canonical_query;
-#[cfg(not(feature = "surreal_only"))]
-pub use canonical_query::{query_collection_snapshot, query_item_ids_snapshot, query_items_by_ids, query_items_page_with_options};
-#[cfg(not(feature = "surreal_only"))]
-pub use canonical_query::query_items_by_ids_with_search;
 pub use voxvulgi_library_query::{LibraryQueryOptions, LibrarySelectionSnapshot};
-#[cfg(not(feature = "surreal_only"))]
-pub(crate) use canonical_query::register_search_functions;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,12 +101,6 @@ pub enum DownloadSourceClaim {
     Missing(String),
     OperatorDeleted(String),
 }
-
-const MEDIA_PATH_RECONCILE_QUEUE_CAPACITY: usize = 128;
-static MEDIA_PATH_RECONCILER: OnceLock<
-    mpsc::SyncSender<(AppPaths, String, Option<MediaProbeCausalEnvelope>)>,
-> = OnceLock::new();
-static MEDIA_PATH_RECONCILE_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 /// Resolve a historical stored media identity to its verified active filesystem location.
 /// The stored DB value remains unchanged so identity/dedupe and rollback stay stable.
@@ -256,20 +234,6 @@ pub fn canonical_media_source(raw_url: &str) -> Option<CanonicalMediaSource> {
     })
 }
 
-const LEGACY_SOURCE_CANDIDATES_SQL: &str = r#"
-WITH candidates AS MATERIALIZED (
-  SELECT rowid AS source_rowid, source_uri, created_at_ms
-  FROM library_item INDEXED BY idx_library_item_source_uri_created
-  WHERE source_uri=?1 OR source_uri LIKE ?2 ESCAPE '\'
-  ORDER BY created_at_ms DESC, rowid DESC
-  LIMIT 50
-)
-SELECT li.id, c.source_uri
-FROM candidates c
-JOIN library_item li ON li.rowid=c.source_rowid
-ORDER BY c.created_at_ms DESC, c.source_rowid DESC
-"#;
-
 pub(crate) fn source_membership_kind(source_url: &str, source: &CanonicalMediaSource) -> &'static str {
     let lower = source_url.trim().to_ascii_lowercase();
     if matches!(source.service.as_str(), "instagram" | "tiktok") {
@@ -287,101 +251,6 @@ pub(crate) fn source_membership_kind(source_url: &str, source: &CanonicalMediaSo
         "direct_video"
     } else {
         "channel_page"
-    }
-}
-
-// Owned only by one in-process preflight batch; never serialized or constructed by callers.
-pub(crate) struct DownloadClaimMissEvidence {
-    database: PathBuf,
-    sqlite_path: String,
-    source: CanonicalMediaSource,
-    source_url: String,
-    version: (i64, i64),
-}
-
-const PREFLIGHT_IDENTITY_CHUNK: usize = 64;
-type PreflightIdentityRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool);
-type PreflightIdentitySnapshot = (Option<String>, PreflightIdentityRow);
-
-// Patterns are compiled before admission. Unsupported IDs retain the single-source oracle.
-fn preflight_legacy_patterns(sources: &[(usize, CanonicalMediaSource, String)]) -> Option<(Vec<usize>, regex::bytes::RegexSet)> {
-    let indices = sources.iter().enumerate().filter_map(|(index, (_, source, _))| {
-        (source.service == "youtube" && !source.media_id.is_empty() && source.media_id.len() <= 256
-            && source.media_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).then_some(index)
-    }).collect::<Vec<_>>();
-    if indices.is_empty() { return None; }
-    let patterns = indices.iter().map(|&index| regex::escape(&sources[index].1.media_id)).collect::<Vec<_>>();
-    regex::bytes::RegexSetBuilder::new(patterns).case_insensitive(true).unicode(false).build().ok().map(|set| (indices, set))
-}
-
-// Outer None means skipped because already linked; Some(None) is a proven miss in this snapshot.
-type PreparedLegacyCandidates = Vec<Option<Option<String>>>;
-
-// One rebuild per canonical source generation, not one disk scan per unseen video.
-// This cache is candidate acceleration only: SQLite still applies the exact raw50
-// predicate and decodes every selected ID/URI before canonical identity validation.
-const LEGACY_LOOKUP_MAX_BYTES: usize = 384 * 1024 * 1024;
-struct LegacyLookupIndex {
-    rowids: Vec<i64>,
-    triples: HashMap<u32, Vec<u32>>,
-    exact: HashMap<u64, Vec<u32>>,
-}
-struct LegacyLookupCache {
-    path: String,
-    version: (i64, i64),
-    index: Option<Arc<LegacyLookupIndex>>,
-}
-fn legacy_lookup_cache() -> &'static Mutex<Option<LegacyLookupCache>> {
-    static CACHE: OnceLock<Mutex<Option<LegacyLookupCache>>> = OnceLock::new();
-    CACHE.get_or_init(||Mutex::new(None))
-}
-fn legacy_lookup_hash(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash=std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hash);hash.finish()
-}
-fn legacy_lookup_triple(bytes: &[u8]) -> u32 {
-    ((bytes[0].to_ascii_lowercase() as u32)<<16)
-        | ((bytes[1].to_ascii_lowercase() as u32)<<8) | bytes[2].to_ascii_lowercase() as u32
-}
-fn legacy_lookup_supported(source: &CanonicalMediaSource) -> bool {
-    source.media_id.len()>=3 && source.media_id.len()<=256
-        && source.media_id.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'_' || b==b'-')
-}
-
-struct PreparedPreflightChunk {
-    version:(i64,i64),
-    initial_links:Vec<Option<String>>,
-    // Retain raw-data errors until snapshot freshness has been validated, too.
-    candidates:Result<PreparedLegacyCandidates>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SourceIdentityProjection {
-    pub library_item_id: Option<String>,
-    pub media_path: Option<String>,
-    pub file_status: Option<String>,
-    pub file_redownload_authorized_job_id: Option<String>,
-}
-
-struct PreparedSourceResolution {
-    candidate: Option<Option<String>>,
-    projection: Option<SourceIdentityProjection>,
-}
-
-// One readonly snapshot only; this authority is never serialized or cached across requests.
-pub(crate) struct PreparedSourceIdentity {
-    database: PathBuf,
-    sqlite_path: String,
-    source: CanonicalMediaSource,
-    source_url: String,
-    version: (i64, i64),
-    initial_link: Option<String>,
-    resolved: Result<PreparedSourceResolution>,
-}
-impl PreparedSourceIdentity {
-    pub(crate) fn projection(&self) -> Option<&SourceIdentityProjection> {
-        self.resolved.as_ref().ok().and_then(|value| value.projection.as_ref())
     }
 }
 
@@ -431,8 +300,6 @@ pub struct OperatorDeletedRedownloadTarget {
     pub source_url: String,
     pub output_dir: String,
 }
-
-const MAX_LIBRARY_FILE_ACTION_ITEMS: usize = 500;
 
 const THUMB_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 const THUMB_CACHE_MAX_AGE_DAYS: i64 = 45;
@@ -577,120 +444,6 @@ pub(crate) fn thumbnail_timestamp_seconds(duration_ms: Option<i64>) -> f64 {
         }
         _ => 0.0,
     }
-}
-
-#[cfg(not(feature = "surreal_only"))]
-pub fn list_items(paths: &AppPaths, limit: usize, offset: usize) -> Result<Vec<LibraryItem>> {
-    sqlite::list_items_by_file_status(paths, limit, offset, Some("available"))
-}
-
-fn library_list_by_file_status_sql(normalized_status: &str) -> String {
-    let (predicate, order_by) = match normalized_status {
-        "available" => (
-            "library_item.file_status = 'available'",
-            "library_item.created_at_ms DESC",
-        ),
-        "operator_deleted" => (
-            "library_item.file_status IN ('operator_deleted', 'delete_pending')",
-            "library_item.created_at_ms DESC",
-        ),
-        "all" => (
-            "1 = 1",
-            "CASE WHEN library_item.file_status = 'available' THEN 0 ELSE 1 END ASC, \
-             library_item.created_at_ms DESC",
-        ),
-        _ => unreachable!("library status is normalized before SQL selection"),
-    };
-    format!(
-        r#"
-SELECT
-  library_item.id,
-  library_item.created_at_ms,
-  library_item.source_type,
-  library_item.source_uri,
-  library_item.title,
-  library_item.media_path,
-  library_item.duration_ms,
-  library_item.width,
-  library_item.height,
-  library_item.container,
-  library_item.video_codec,
-  library_item.audio_codec,
-  library_item.thumbnail_path,
-  library_download_lineage.service,
-  library_download_lineage.origin_kind,
-  library_download_lineage.work_track,
-  library_item.file_status,
-  library_item.file_status_changed_at_ms,
-  library_item.file_status_change_source,
-  library_item.file_delete_method,
-  library_item.file_redownload_authorized_job_id
-FROM library_item
-LEFT JOIN library_download_lineage ON library_download_lineage.item_id = library_item.id
-WHERE {predicate}
-ORDER BY {order_by}
-LIMIT ?1 OFFSET ?2
-"#,
-    )
-}
-
-/// Build SQLite `LIKE ... ESCAPE '|'` prefix patterns matching every equivalent stored form of
-/// `dir` followed by a path separator. See [`list_items_under_dir_bounded`] for why each form is
-/// needed. The prefix is escaped for LIKE wildcards; the trailing separator is intentionally NOT
-/// escaped (it must match a real separator character in the stored path).
-fn like_prefix_patterns(dir: &str) -> Vec<String> {
-    let base = dir.trim_end_matches(|c| c == '\\' || c == '/');
-    if base.is_empty() {
-        return Vec::new();
-    }
-
-    let backslash = base.replace('/', "\\");
-    let forward = base.replace('\\', "/");
-
-    let mut forms: Vec<String> = vec![backslash.clone(), forward];
-    // Windows verbatim (extended-length) forms produced by `std::fs::canonicalize`.
-    if !backslash.starts_with("\\\\?\\") {
-        if let Some(unc_tail) = backslash.strip_prefix("\\\\") {
-            // UNC share `\\server\share\...` canonicalizes to `\\?\UNC\server\share\...`.
-            forms.push(format!("\\\\?\\UNC\\{unc_tail}"));
-        } else {
-            // Drive path `C:\...` canonicalizes to `\\?\C:\...`.
-            forms.push(format!("\\\\?\\{backslash}"));
-        }
-    }
-
-    let mut patterns: Vec<String> = Vec::new();
-    for form in &forms {
-        for sep in ['\\', '/'] {
-            let pattern = format!("{}{}%", escape_like_pipe(form), sep);
-            if !patterns.contains(&pattern) {
-                patterns.push(pattern);
-            }
-        }
-    }
-    patterns
-}
-
-const DOWNLOAD_LINEAGE_BACKFILL_CURSOR_KEY: &str =
-    "library_download_lineage_backfill_v1_last_job_rowid";
-const MAX_DOWNLOAD_LINEAGE_BACKFILL_BATCH: usize = 500;
-const MAX_YOUTUBE_SINGLE_HISTORY_PAGE: usize = 500;
-
-#[derive(Debug)]
-struct DownloadLineageBackfillCandidate {
-    rowid: i64,
-    job_id: String,
-    item_id: String,
-    batch_id: Option<String>,
-    params_json: String,
-    item_created_at_ms: i64,
-}
-
-#[derive(Debug, Deserialize)]
-struct StoredDownloadDirectUrlParams {
-    url: String,
-    #[serde(default)]
-    subscription_id: Option<String>,
 }
 
 /// Classify a direct-download input from its execution context. This deliberately does not look
@@ -846,15 +599,6 @@ pub(crate) fn sha256_of_file(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// Escape a literal string for use in a SQLite `LIKE ... ESCAPE '|'` pattern. `|` is a
-/// reserved Windows path char so it can never appear in a real media path.
-fn escape_like_pipe(value: &str) -> String {
-    value
-        .replace('|', "||")
-        .replace('%', "|%")
-        .replace('_', "|_")
-}
-
 /// Import a completed direct download and publish every database-side identity/provenance row as
 /// one atomic handoff. A crash or SQLite error cannot leave a visible library item without the
 /// canonical lineage required by single-video history and scheduler-track consumers.
@@ -890,12 +634,6 @@ impl PhysicalOutputGuard {
         Ok(Self { key })
     }
 
-    fn verify(&self, path: &Path) -> Result<()> {
-        if self.key != physical_output_key(path)? {
-            return Err(EngineError::InstallFailed("output publication guard does not match path".into()));
-        }
-        Ok(())
-    }
 }
 
 impl Drop for PhysicalOutputGuard {

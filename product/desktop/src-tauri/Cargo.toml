@@ -14,11 +14,6 @@ edition = "2021"
 name = "desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-[features]
-surreal_trial_build = []
-# WP-0354 MT-04: the SurrealDB desktop compiles the engine without its SQLite runtime modules.
-surreal_desktop_build = ["voxvulgi_engine/surreal_only"]
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

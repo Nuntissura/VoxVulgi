@@ -69,7 +69,7 @@ impl JobScan {
     }
 }
 
-/// The exact job search rules of `jobs_search.sql`, evaluated on decoded rows.
+/// The job search rules of the retired SQLite query `jobs_search.sql` (removed in WP-0354), evaluated on decoded rows.
 struct JobMatch<'a> {
     query: String,
     track: &'a str,

@@ -1,15 +1,13 @@
-//! WP-0354 MT-04: what the `tools_sqlite.rs` provider-lineage functions return in a SurrealDB desktop.
+//! WP-0354: the outcomes of the provider-install lineage functions now that their SQLite store is gone.
 //!
-//! Compiled only with feature `surreal_only`, in place of `tools_sqlite.rs`. Before this file the
-//! SurrealDB desktop linked the SQLite functions and each one failed at its first database open
-//! with the retired-SQLite error (`AppDatabase::retired`). The bodies below are that outcome with
-//! the SQLite code removed; nothing here opens, creates or reads a database file.
-//! Provider-install lineage has no SurrealDB home yet (plan seam S6); MT-05 decides it and deletes
-//! this file together with `tools_sqlite.rs`.
+//! Until MT-04 a SurrealDB desktop linked the SQLite functions and each one failed at its first
+//! database open with the retired-SQLite error. The bodies below are that outcome; nothing here
+//! opens, creates or reads a database file. Provider-install lineage has no SurrealDB home yet
+//! (plan seam S6): that is an open design decision, not something this file settles.
 use super::*;
 use crate::database_status::retired_sqlite_error;
 
-/// `tools_sqlite::require_exact_committed_provider_identity_lineage`: the unbound-identity refusal
+/// `require_exact_committed_provider_identity_lineage`: the unbound-identity refusal
 /// comes first and is kept; the lineage read is retired.
 pub(super) fn require_exact_committed_provider_identity_lineage(
     _paths: &AppPaths,
@@ -23,7 +21,7 @@ pub(super) fn require_exact_committed_provider_identity_lineage(
     Err(retired_sqlite_error())
 }
 
-/// `tools_sqlite::commit_adopted_provider_identity`: it reads the installed identity first.
+/// `commit_adopted_provider_identity`: it reads the installed identity first.
 pub(super) fn commit_adopted_provider_identity(
     _paths: &AppPaths,
     _verified: ProviderInstalledIdentity,

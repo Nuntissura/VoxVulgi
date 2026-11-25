@@ -775,6 +775,15 @@ try {
     Write-Warning "Could not start transcript log at ${logFile}: $($_.Exception.Message)"
   }
 
+  # WP-0354: the desktop is the SurrealDB app in every build, and tauri.conf.json bundles the pinned
+  # server as runtime/surrealdb/surreal.exe. This check copies and downloads nothing; it fails with
+  # the staging instruction when the server is absent or does not match the pin compiled into the engine.
+  Step "Verifying the staged SurrealDB server against the engine pin"
+  & (Join-Path $PSScriptRoot 'stage_surrealdb_runtime.ps1')
+  if ($LASTEXITCODE -ne 0) {
+    throw "The pinned SurrealDB server is not staged. Run governance/scripts/stage_surrealdb_runtime.ps1 -SourcePath <surreal.exe> first."
+  }
+
   # WP-0252 Item 2a: keep the bundled watcher in sync with the governance source of truth
   # (governance/scripts/vv_watch.ps1) so the operator's manual vvwatch.cmd and the installed
   # copy never drift. The supervisor + WATCHER_VERSION are authored under src-tauri/watcher/.

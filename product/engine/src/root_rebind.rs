@@ -16,12 +16,6 @@ use std::sync::{
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "root_rebind_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 pub(crate) const ROOT_ALIAS_SCHEMA_VERSION: u32 = 1;
 pub(crate) const ROOT_REBIND_RECEIPT_SCHEMA_VERSION: u32 = 4;
 pub(crate) const MAX_IDENTITY_EVIDENCE: usize = 64;

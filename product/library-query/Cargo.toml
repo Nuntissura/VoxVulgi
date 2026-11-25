@@ -4,12 +4,5 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-[features]
-default = []
-# Read-only queries over the canonical SQLite library schema.
-sqlite = ["dep:rusqlite", "dep:serde_json"]
-
 [dependencies]
-rusqlite = { version = "=0.40.2", features = ["bundled", "functions"], optional = true }
 serde = { version = "1.0.219", features = ["derive"] }
-serde_json = { version = "1.0.143", optional = true }

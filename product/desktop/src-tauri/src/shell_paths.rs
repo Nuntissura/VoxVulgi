@@ -20,12 +20,6 @@ pub(super) enum ShellAction {
     OpenParent,
 }
 
-#[cfg(not(feature = "surreal_desktop_build"))]
-pub(super) enum SubscriptionKind {
-    Youtube,
-    Instagram,
-}
-
 struct WorkerBudget {
     active: AtomicUsize,
     maximum: usize,
@@ -328,45 +322,6 @@ pub(super) async fn statuses(
 ) -> Result<Vec<ShellPathStatus>, String> {
     shell_work(worker_budget(), SHELL_DEADLINE, move |gate| {
         inspect_paths(Some(&paths), requested_paths, Some(gate))
-    })
-    .await
-}
-
-#[cfg(not(feature = "surreal_desktop_build"))]
-pub(super) async fn subscription_folder(
-    paths: AppPaths,
-    id: String,
-    kind: SubscriptionKind,
-) -> Result<String, String> {
-    shell_work(worker_budget(), SHELL_DEADLINE, move |gate| {
-        let directory = match kind {
-            SubscriptionKind::Youtube => {
-                let subscription =
-                    voxvulgi_engine::subscriptions::get_youtube_subscription_by_id(&paths, &id)
-                        .map_err(|error| error.to_string())?
-                        .ok_or_else(|| format!("subscription not found: {id}"))?;
-                voxvulgi_engine::subscriptions::youtube_subscription_output_dir(
-                    &paths,
-                    &subscription,
-                )
-                .map_err(|error| error.to_string())?
-            }
-            SubscriptionKind::Instagram => {
-                let subscription =
-                    voxvulgi_engine::instagram_subscriptions::list_instagram_subscriptions(&paths)
-                        .map_err(|error| error.to_string())?
-                        .into_iter()
-                        .find(|subscription| subscription.id == id)
-                        .ok_or_else(|| format!("instagram subscription not found: {id}"))?;
-                voxvulgi_engine::instagram_subscriptions::instagram_subscription_output_dir(
-                    &paths,
-                    &subscription,
-                )
-                .map_err(|error| error.to_string())?
-            }
-        };
-        gate.check_pending()?;
-        Ok(directory.to_string_lossy().to_string())
     })
     .await
 }

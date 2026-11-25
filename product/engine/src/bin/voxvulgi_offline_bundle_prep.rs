@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use voxvulgi_engine::models::ModelStore;
 use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_engine::pinned_dependency_manifest;
-use voxvulgi_engine::{db, tools, EngineError, Result};
+use voxvulgi_engine::{tools, EngineError, Result};
 
 fn main() -> std::result::Result<(), String> {
     run().map_err(|e| e.to_string())
@@ -67,7 +67,6 @@ fn run() -> Result<()> {
 
     let paths = AppPaths::new(stage_base_dir.clone());
     paths.ensure_dirs()?;
-    db::ensure_schema(&paths)?;
 
     if force {
         let _ = std::fs::remove_dir_all(paths.tools_dir());
@@ -158,14 +157,12 @@ fn run() -> Result<()> {
             }
         };
         if !po_provider.installed {
-            println!("installing pinned localhost YouTube PO provider...");
-            let next = tools::install_youtube_po_provider(&paths)?;
-            if !next.installed || !next.security_audit_passed {
-                return Err(EngineError::InstallFailed(
-                    "YouTube PO provider install did not pass pinned readiness and security gates"
-                        .to_string(),
-                ));
-            }
+            // WP-0354: the provider installer recorded its ownership and committed lineage in the
+            // SQLite database, which no longer exists, and lineage has no SurrealDB home yet (seam S6).
+            return Err(EngineError::InstallFailed(
+                "YouTube PO provider is not installed and verified in this stage, and this build cannot install it: provider-install lineage has no store since the SQLite removal (WP-0354 seam S6)"
+                    .to_string(),
+            ));
         } else {
             println!("YouTube PO provider already installed and verified.");
         }

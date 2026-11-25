@@ -32,12 +32,3 @@ async fn library_resync_local_fallback(
     let paths = paths.inner().clone();
     query_store(state, move |store| store.desktop_resync_local_fallback_downloads(&paths)).await
 }
-
-/// Not a SQLite command and not called by the frontend: restores what one import or metadata
-/// transfer run wrote (see `desktop_library_transfer_undo`). Registration is optional.
-#[tauri::command]
-async fn library_transfer_undo_run(
-    state: State<'_, Arc<SurrealTrial>>, run_id: String,
-) -> Result<voxvulgi_engine::surreal_parity_library_transfer::LibraryTransferUndoReport, String> {
-    query_store(state, move |store| store.desktop_library_transfer_undo(&run_id)).await
-}

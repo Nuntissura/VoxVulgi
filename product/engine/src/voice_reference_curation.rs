@@ -3,13 +3,6 @@ use crate::paths::AppPaths;
 use crate::{EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_reference_curation_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VoiceReferenceCurationScoreTerm {
@@ -454,13 +447,6 @@ pub(crate) fn normalize_mode(raw: &str) -> Result<&'static str> {
             "unsupported reference curation mode: {other}"
         ))),
     }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
 }
 
 #[derive(Debug, Clone)]

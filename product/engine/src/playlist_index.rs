@@ -2,11 +2,6 @@ use super::*;
 
 #[path = "playlist_metadata.rs"]
 mod metadata;
-#[cfg(not(feature = "surreal_only"))]
-#[path = "playlist_index_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeldIndexItem {
@@ -42,98 +37,7 @@ pub struct SubscriptionIndexReceipt {
 }
 
 impl SubscriptionIndexReceipt {
-    #[cfg(not(feature = "surreal_only"))]
-    pub(super) fn begin(
-        paths: &AppPaths,
-        job_id: &str,
-        subscription_id: &str,
-        requested_limit: Option<usize>,
-        canary_only: bool,
-    ) -> Result<Self> {
-        let (attempt_no, started_at_ms) =
-            super::subscription_publication::begin_index(paths, job_id)?;
-        let mut receipt = Self {
-            job_id: job_id.into(),
-            subscription_id: subscription_id.into(),
-            source_title: None,
-            attempt_no,
-            started_at_ms,
-            phase: "indexing".into(),
-            source_complete: false,
-            ordering_complete: false,
-            partial_reason: if canary_only {
-                Some(
-                    "Safety probe only; full source indexing is still required before downloads"
-                        .into(),
-                )
-            } else {
-                requested_limit.map(|_| "Caller-limited index; full source indexing is still required before downloads".into())
-            },
-            requested_limit,
-            effective_limit: effective_limit(requested_limit, canary_only),
-            canary_only,
-            followup_job_id: None,
-            discovered: 0,
-            eligible: 0,
-            resolved_dates: 0,
-            queued: 0,
-            held: 0,
-            held_items: Vec::new(),
-            last_error: None,
-            updated_at_ms: now_ms(),
-        };
-        let key = index_key(paths, job_id);
-        let mut counters = INDEX_COUNTS
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if counters.len() >= 256 {
-            counters.clear();
-        }
-        counters.insert(key, (0, Instant::now() - Duration::from_secs(1)));
-        drop(counters);
-        receipt.publish(
-            paths,
-            "indexing",
-            if canary_only || requested_limit.is_some() {
-                "Indexing a partial source sample; downloads require a full source index"
-            } else {
-                "Indexing the complete source before any downloads start"
-            },
-        )?;
-        Ok(receipt)
-    }
 
-    pub(super) fn publish(&mut self, paths: &AppPaths, phase: &str, message: &str) -> Result<()> {
-        self.phase = phase.to_string();
-        self.held = self.held_items.len();
-        self.updated_at_ms = now_ms();
-        let folder = paths.job_artifacts_dir(&self.job_id);
-        std::fs::create_dir_all(&folder)?;
-        persistence::atomic_write_bytes(
-            &folder.join("subscription_index.json"),
-            &serde_json::to_vec(self)?,
-        )?;
-        crate::job_activity::observe(paths, &self.job_id, phase, message, None, None);
-        Ok(())
-    }
-
-    #[cfg(not(feature = "surreal_only"))]
-    pub(super) fn fail(&mut self, paths: &AppPaths, error: &EngineError) {
-        self.last_error = Some(redact_auth_credential_locators(&error.to_string()));
-        let phase = if matches!(error, EngineError::JobInterruptedByShutdown)
-            || is_canceled(paths, &self.job_id).unwrap_or(false)
-        {
-            "canceled"
-        } else {
-            "failed"
-        };
-        let _ = self.publish(
-            paths,
-            phase,
-            "Indexing did not finish; see the source error before retrying",
-        );
-    }
 }
 
 static INDEX_COUNTS: OnceLock<Mutex<HashMap<String, (usize, Instant)>>> = OnceLock::new();
@@ -180,14 +84,6 @@ pub(super) fn observe_index_line(paths: &AppPaths, id: &str, line: &[u8]) {
             value.get("title").and_then(serde_json::Value::as_str),
         );
         *last_update = Instant::now();
-    }
-}
-
-pub(super) fn effective_limit(requested: Option<usize>, canary: bool) -> Option<usize> {
-    if canary {
-        Some(1)
-    } else {
-        requested.map(|limit| limit.max(1))
     }
 }
 
@@ -300,12 +196,6 @@ struct IndexedVideo {
     published_at_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug)]
-struct DatedVideo {
-    video: IndexedVideo,
-    published_at_ms: i64,
-}
-
 enum DateResolution {
     Known(i64),
     Held(String),
@@ -323,14 +213,6 @@ pub(super) struct IndexContext<'a> {
     pub output_dir: &'a Path,
     pub archived: &'a HashSet<String>,
     pub sleep_requests_secs: u32,
-}
-
-pub(super) struct IndexOutcome {
-    pub upstream: i64,
-    pub new_found: i64,
-    pub queued: i64,
-    pub complete: bool,
-    pub canary_followup: bool,
 }
 
 /// What the SurrealDB refresh reports to its `subscription_index.json` receipt while it resolves
@@ -394,42 +276,6 @@ pub(super) fn resolve_trial_youtube_dates(
     }).collect())
 }
 
-fn resolve_dates(
-    videos: Vec<IndexedVideo>,
-    mut resolve: impl FnMut(&IndexedVideo) -> Result<DateResolution>,
-    mut progress: impl FnMut(usize, &[HeldIndexItem]) -> Result<()>,
-) -> Result<(Vec<DatedVideo>, Vec<HeldIndexItem>)> {
-    let mut dated = Vec::new();
-    let mut held = Vec::new();
-    for video in videos {
-        match video
-            .published_at_ms
-            .map(DateResolution::Known)
-            .map(Ok)
-            .unwrap_or_else(|| resolve(&video))?
-        {
-            DateResolution::Known(date) => dated.push(DatedVideo {
-                video,
-                published_at_ms: date,
-            }),
-            DateResolution::Held(reason) => held.push(HeldIndexItem {
-                media_id: video.source.media_id,
-                url: video.url,
-                title: video.title,
-                reason,
-            }),
-        }
-        progress(dated.len(), &held)?;
-    }
-    dated.sort_by(|left, right| {
-        right
-            .published_at_ms
-            .cmp(&left.published_at_ms)
-            .then_with(|| left.video.source.media_id.cmp(&right.video.source.media_id))
-    });
-    Ok((dated, held))
-}
-
 fn metadata_is_unavailable(error: &str) -> bool {
     match youtube_protection::classify_youtube_outcome(Some(error)) {
         youtube_protection::DownloaderOutcomeClass::ContentUnavailableOrPrivate => return true,
@@ -447,6 +293,3 @@ fn metadata_is_unavailable(error: &str) -> bool {
     .any(|needle| error.contains(needle))
 }
 
-#[cfg(all(test, not(feature = "surreal_only")))]
-#[path = "playlist_index_tests.rs"]
-mod tests;

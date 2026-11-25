@@ -1,18 +1,10 @@
 use crate::{EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "provider_metadata_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-// WP-0354 MT-04: a SurrealDB desktop gets the retired outcome of the shared upsert instead.
-#[cfg(feature = "surreal_only")]
+// WP-0354: the outcome of the shared upsert now that its SQLite store is gone.
 #[path = "provider_metadata_retired.rs"]
 mod retired;
-#[cfg(feature = "surreal_only")]
 pub use retired::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,15 +157,6 @@ pub(crate) struct RepairCandidate {
     pub(crate) imported_title: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct RepairRequest {
-    job_id: String,
-    service: String,
-    media_id: String,
-    source_url: String,
-    current_title: Option<String>,
-}
-
 pub(crate) fn valid_candidate_title(value: Option<String>, service: &str, media_id: &str) -> Option<String> {
     normalized_optional(value).filter(|title| {
         !title_contains_encoding_damage(title)
@@ -219,14 +202,6 @@ fn required_trimmed(value: &str, label: &str) -> Result<String> {
         )));
     }
     Ok(trimmed.to_string())
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(i64::MAX as u128) as i64
 }
 
 fn normalized_optional(value: Option<String>) -> Option<String> {
@@ -338,8 +313,6 @@ fn provider_metadata_batch_phase_details(
         "processed_count_scope": "Successful loop receipts; failed transaction commits none",
     })
 }
-
-const ENUMERATION_METADATA_CHUNK_SIZE: usize = 16;
 
 pub(crate) fn resolve_display_title_values(
     service: &str,

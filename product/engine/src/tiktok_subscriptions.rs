@@ -4,12 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use url::Url;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "tiktok_subscriptions_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 60;
 const MIN_REFRESH_INTERVAL_MINUTES: i64 = 5;
 const MAX_REFRESH_INTERVAL_MINUTES: i64 = 10080;
@@ -65,8 +59,6 @@ pub struct TiktokSubscriptionUpsert {
     pub max_items_per_refresh: Option<i64>,
 }
 
-const SELECT_FIELDS: &str = "id,title,source_url,canonical_profile_id,folder_map,output_dir_override,use_browser_cookies,browser_cookie_source,active,refresh_interval_minutes,max_items_per_refresh,last_queued_at_ms,last_attempt_at_ms,last_success_at_ms,last_error_at_ms,last_error,consecutive_failures,next_allowed_refresh_at_ms,provider_name,provider_version,capability_epoch,last_failure_class,last_failure_message_hash,hold_reason,consecutive_successes,last_canonical_discovery_count,cursor_json,created_at_ms,updated_at_ms";
-
 pub fn tiktok_subscription_output_dir(
     paths: &AppPaths,
     row: &TiktokSubscriptionRow,
@@ -85,12 +77,6 @@ pub fn tiktok_subscription_output_dir(
         .map(PathBuf::from)
         .unwrap_or(paths.effective_download_dir()?.join("tiktok"));
     Ok(base_dir.join("subscriptions").join(&row.folder_map))
-}
-
-fn is_due(row: &TiktokSubscriptionRow, now: i64) -> bool {
-    row.last_queued_at_ms.is_none_or(|last| {
-        now.saturating_sub(last) >= row.refresh_interval_minutes.saturating_mul(60_000)
-    })
 }
 
 pub(crate) struct NormalizedTiktokSubscriptionInput {
@@ -187,11 +173,4 @@ fn sanitize_folder_map(value: &str) -> String {
         })
         .collect();
     value.trim_matches(['_', '.']).chars().take(80).collect()
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }

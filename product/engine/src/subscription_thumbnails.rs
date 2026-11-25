@@ -6,12 +6,6 @@ use crate::paths::AppPaths;
 use crate::{EngineError, Result};
 use serde::Serialize;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "subscription_thumbnails_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 pub const MAX_PROJECTION_IDS: usize = 100;
 pub const MAX_THUMBNAIL_BYTES: usize = 256 * 1024;
 pub const MAX_BATCH_BYTES: usize = 2 * 1024 * 1024;

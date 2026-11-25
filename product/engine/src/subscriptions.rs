@@ -6,17 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
+#[cfg(test)]
+use std::sync::Mutex;
 use url::Url;
-use uuid::Uuid;
 
 use crate::fourkvdp_reader::Legacy4kvdpStateDb;
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "subscriptions_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 pub(crate) const EXPORT_SCHEMA_VERSION: u32 = 2;
 pub(crate) const MIN_SUPPORTED_EXPORT_SCHEMA_VERSION: u32 = 1;
@@ -35,11 +30,6 @@ const MAX_REFRESH_INTERVAL_MINUTES: i64 = 10080;
 pub(crate) const FOURKVDP_SUBSCRIPTIONS_JSON_FILENAME: &str = "subscriptions.json";
 pub(crate) const FOURKVDP_SUBSCRIPTION_ENTRIES_CSV_FILENAME: &str = "subscription_entries.csv";
 pub(crate) const YT_DLP_ARCHIVE_FILENAME: &str = "voxvulgi_youtube_archive.txt";
-const YT_DLP_ARCHIVE_MERGE_JOURNAL_FILENAME: &str = "voxvulgi_youtube_archive.merge-journal";
-const YOUTUBE_ARCHIVE_JOURNAL_REPLAY_LIMIT: usize = 128;
-const YOUTUBE_ARCHIVE_CARRIER_CLEANUP_RETRY_LIMIT: usize = 16;
-const YOUTUBE_ARCHIVE_CARRIER_CLEANUP_ERROR_PREFIX: &str = "archive carrier cleanup:";
-static YOUTUBE_ARCHIVE_MUTATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[cfg(test)]
 type ArchiveSnapshotTestHook = std::sync::Arc<dyn Fn(&AppPaths) + Send + Sync>;
@@ -59,39 +49,6 @@ fn run_archive_snapshot_test_hook(paths: &AppPaths) {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ArchiveCarrierCleanupReport {
-    removed: usize,
-    failed: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct YoutubeArchiveMergeCarrier {
-    schema_version: u32,
-    intent_id: String,
-}
-
-#[derive(Debug, Clone)]
-struct YoutubeArchiveMergeIntent {
-    intent_id: String,
-    subscription_id: String,
-    target_archive_path: String,
-    source_archive_sha256: String,
-    intended_archive_sha256: String,
-    intended_video_ids: Vec<String>,
-    phase: String,
-}
-
-#[derive(Debug, Clone)]
-struct YoutubeArchiveMergeIntentRow {
-    intent_id: String,
-    subscription_id: String,
-    target_archive_path: String,
-    source_archive_sha256: String,
-    intended_archive_sha256: String,
-    intended_video_ids_json: String,
-    phase: String,
-}
 const DEFAULT_LEGACY_ANALYSIS_MAX_DEPTH: usize = 4;
 const DEFAULT_LEGACY_ANALYSIS_MAX_FILES: usize = 2500;
 pub(crate) const DEFAULT_LEGACY_IMPORT_MAX_DEPTH: usize = 8;
@@ -394,41 +351,6 @@ pub(crate) struct YoutubeSubscriptionsExportEntry {
     pub(crate) refresh_interval_minutes: Option<i64>,
 }
 
-fn finish_saved_youtube_subscription(
-    paths: &AppPaths,
-    normalized: NormalizedSubscriptionInput,
-    mut row: YoutubeSubscriptionRow,
-) -> Result<YoutubeSubscriptionRow> {
-    sync_auth_session_secret(
-        paths,
-        row.id.as_str(),
-        normalized.auth_session_input.as_deref(),
-        normalized.clear_auth_session,
-    )?;
-    row.group_ids = normalized.group_ids;
-    row.auth_session_configured = youtube_subscription_has_auth_session(paths, &row.id);
-    Ok(row)
-}
-
-fn is_subscription_due(sub: &YoutubeSubscriptionRow, now_ms_value: i64) -> bool {
-    let Some(last_queued) = sub.last_queued_at_ms else {
-        return true;
-    };
-    let interval_ms = sub
-        .refresh_interval_minutes
-        .max(1)
-        .saturating_mul(60)
-        .saturating_mul(1000);
-    now_ms_value.saturating_sub(last_queued) >= interval_ms
-}
-
-fn is_subscription_backoff_ready(sub: &YoutubeSubscriptionRow, now_ms_value: i64) -> bool {
-    match sub.next_allowed_refresh_at_ms {
-        Some(next_allowed) => now_ms_value >= next_allowed,
-        None => true,
-    }
-}
-
 /// WP-0322 B3: `next_check_at_ms` formula, mirroring the same two gates `is_subscription_due`/
 /// `is_subscription_backoff_ready` apply at dispatch time:
 /// - `due_at_ms` = `last_queued_at_ms + refresh_interval_minutes` (minutes clamped to >=1, same
@@ -454,34 +376,6 @@ pub(crate) fn compute_next_check_at_ms(
         (None, Some(backoff)) => Some(backoff),
         (Some(due), Some(backoff)) => Some(due.max(backoff)),
     }
-}
-
-// WP-0264: max stored length for the raw error text. ~500 chars is enough for the FE
-// `classifyFailure` to match the decisive HTTP status / phrase, while bounding the row size
-// (yt-dlp tracebacks can be multi-KB). Truncation is on a char boundary, not a byte boundary.
-const MAX_LAST_ERROR_MESSAGE_CHARS: usize = 500;
-
-fn truncate_error_message(error_message: Option<&str>) -> Option<String> {
-    error_message.map(|raw| {
-        if raw.chars().count() > MAX_LAST_ERROR_MESSAGE_CHARS {
-            raw.chars().take(MAX_LAST_ERROR_MESSAGE_CHARS).collect()
-        } else {
-            raw.to_string()
-        }
-    })
-}
-
-fn is_confirmed_http_404_refresh_error(error_message: Option<&str>) -> bool {
-    let Some(raw) = error_message else {
-        return false;
-    };
-    let lower = raw.to_ascii_lowercase();
-    lower.contains("http error 404")
-        || lower.contains("http response error 404")
-        || lower.contains("404: not found")
-        || lower.contains("status code 404")
-        || lower.contains("status=404")
-        || lower.contains("status: 404")
 }
 
 pub fn analyze_legacy_archive_root(
@@ -1181,16 +1075,6 @@ pub(crate) fn youtube_source_membership_kind(source_url: &str) -> &'static str {
     }
 }
 
-/// Channel, `/videos`, and `/shorts` sources are the preferred discovery paths for a refresh
-/// cohort. A playlist still records its membership and can recover a video if no canonical item
-/// is present or actively claimed; this ranking only avoids its becoming the first owner.
-fn subscription_refresh_source_priority(source_url: &str) -> u8 {
-    match youtube_source_membership_kind(source_url) {
-        "playlist" => 1,
-        _ => 0,
-    }
-}
-
 pub(crate) fn normalize_import_match_path(path: &str) -> String {
     let mut value = path.trim().replace('/', "\\");
     if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
@@ -1265,213 +1149,6 @@ pub(crate) fn resolve_legacy_output_dir(root_dir: &Path, legacy_dirname: &str) -
     }
 }
 
-fn lock_youtube_archive_mutation() -> Result<MutexGuard<'static, ()>> {
-    YOUTUBE_ARCHIVE_MUTATION_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| EngineError::InstallFailed("youtube archive mutation lock is poisoned".into()))
-}
-
-fn archive_merge_journal_path(path: &Path) -> PathBuf {
-    path.with_file_name(YT_DLP_ARCHIVE_MERGE_JOURNAL_FILENAME)
-}
-
-fn archive_subscription_id_from_path(paths: &AppPaths, path: &Path) -> Result<String> {
-    let subscription_id = path
-        .parent()
-        .and_then(Path::file_name)
-        .map(|value| value.to_string_lossy().to_string())
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            EngineError::InstallFailed("canonical archive path has no subscription identity".into())
-        })?;
-    if paths.youtube_subscription_archive_state_path(&subscription_id) != path {
-        return Err(EngineError::InstallFailed(
-            "youtube archive merge target is not the canonical subscription archive".into(),
-        ));
-    }
-    Ok(subscription_id)
-}
-
-fn canonical_archive_body(video_ids: &[String]) -> String {
-    video_ids
-        .iter()
-        .map(|id| format!("youtube {id}\n"))
-        .collect::<String>()
-}
-
-fn archive_body_sha256(body: &str) -> String {
-    use sha2::{Digest as _, Sha256};
-    format!("{:X}", Sha256::digest(body.as_bytes()))
-}
-
-fn archive_file_sha256(path: &Path) -> Result<String> {
-    use sha2::{Digest as _, Sha256};
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error.into()),
-    };
-    Ok(format!("{:X}", Sha256::digest(bytes)))
-}
-
-fn write_archive_merge_journal(path: &Path, intent_id: &str) -> Result<()> {
-    let carrier = YoutubeArchiveMergeCarrier {
-        schema_version: 2,
-        intent_id: intent_id.to_string(),
-    };
-    persistence::atomic_write_text(path, &serde_json::to_string(&carrier)?)?;
-    Ok(())
-}
-
-fn read_archive_merge_carrier(path: &Path) -> Result<YoutubeArchiveMergeCarrier> {
-    let raw = std::fs::read_to_string(path)?;
-    let carrier: YoutubeArchiveMergeCarrier = serde_json::from_str(&raw).map_err(|_| {
-        EngineError::InstallFailed(
-            "youtube archive merge carrier is legacy, unreadable, or untrusted".to_string(),
-        )
-    })?;
-    if carrier.schema_version != 2
-        || Uuid::parse_str(&carrier.intent_id)
-            .map(|value| value.to_string() != carrier.intent_id)
-            .unwrap_or(true)
-    {
-        return Err(EngineError::InstallFailed(
-            "youtube archive merge carrier identity is invalid".to_string(),
-        ));
-    }
-    Ok(carrier)
-}
-
-fn parse_archive_merge_intent_row(
-    row: YoutubeArchiveMergeIntentRow,
-) -> Result<YoutubeArchiveMergeIntent> {
-    let intended_video_ids = serde_json::from_str::<Vec<String>>(&row.intended_video_ids_json)
-        .map_err(|error| {
-            EngineError::InstallFailed(format!(
-                "trusted archive intent members are invalid: {error}"
-            ))
-        })?;
-    Ok(YoutubeArchiveMergeIntent {
-        intent_id: row.intent_id,
-        subscription_id: row.subscription_id,
-        target_archive_path: row.target_archive_path,
-        source_archive_sha256: row.source_archive_sha256,
-        intended_archive_sha256: row.intended_archive_sha256,
-        intended_video_ids,
-        phase: row.phase,
-    })
-}
-
-fn validate_archive_merge_intent(
-    paths: &AppPaths,
-    intent: &YoutubeArchiveMergeIntent,
-) -> Result<PathBuf> {
-    if Uuid::parse_str(&intent.intent_id)
-        .map(|value| value.to_string() != intent.intent_id)
-        .unwrap_or(true)
-        || !matches!(intent.phase.as_str(), "prepared" | "published")
-        || intent.intended_video_ids.iter().any(|id| {
-            id.trim().is_empty() || id.trim() != id || id.chars().any(char::is_whitespace)
-        })
-    {
-        return Err(EngineError::InstallFailed(
-            "trusted archive intent binding is invalid".into(),
-        ));
-    }
-    let mut canonical_ids = intent.intended_video_ids.clone();
-    canonical_ids.sort();
-    canonical_ids.dedup();
-    if canonical_ids != intent.intended_video_ids
-        || archive_body_sha256(&canonical_archive_body(&canonical_ids))
-            != intent.intended_archive_sha256
-    {
-        return Err(EngineError::InstallFailed(
-            "trusted archive intent content is invalid".into(),
-        ));
-    }
-    let expected_path = paths.youtube_subscription_archive_state_path(&intent.subscription_id);
-    if expected_path.to_string_lossy() != intent.target_archive_path {
-        return Err(EngineError::InstallFailed(
-            "trusted archive intent target is invalid".into(),
-        ));
-    }
-    Ok(expected_path)
-}
-
-fn remove_archive_merge_carrier_if_owned(path: &Path, intent_id: &str) -> Result<bool> {
-    let carrier = match read_archive_merge_carrier(path) {
-        Ok(carrier) => carrier,
-        Err(_) => return Ok(false),
-    };
-    if carrier.intent_id != intent_id {
-        return Ok(false);
-    }
-    std::fs::remove_file(path)?;
-    Ok(true)
-}
-
-fn cleanup_committed_archive_merge_carrier<F>(
-    paths: &AppPaths,
-    intent_id: &str,
-    subscription_id: &str,
-    remove_file: &mut F,
-) -> Result<bool>
-where
-    F: FnMut(&Path) -> std::io::Result<()>,
-{
-    let journal_path = validated_archive_merge_carrier_path(paths, subscription_id)?;
-    let Some(journal_path) = journal_path else {
-        return Ok(false);
-    };
-    let carrier = read_archive_merge_carrier(&journal_path)?;
-    if carrier.intent_id != intent_id {
-        return Err(EngineError::InstallFailed(
-            "youtube archive carrier intent binding does not match its committed database row"
-                .into(),
-        ));
-    }
-    remove_file(&journal_path)?;
-    Ok(true)
-}
-
-fn validated_archive_merge_carrier_path(
-    paths: &AppPaths,
-    subscription_id: &str,
-) -> Result<Option<PathBuf>> {
-    let mut components = Path::new(subscription_id).components();
-    let safe_component = matches!(components.next(), Some(std::path::Component::Normal(_)))
-        && components.next().is_none()
-        && !subscription_id.trim().is_empty()
-        && !subscription_id.contains('/')
-        && !subscription_id.contains('\\');
-    if !safe_component {
-        return Err(EngineError::InstallFailed(
-            "youtube archive carrier cleanup refused an unsafe subscription identifier".into(),
-        ));
-    }
-
-    let state_root = paths.youtube_subscription_state_dir();
-    let journal_path =
-        archive_merge_journal_path(&paths.youtube_subscription_archive_state_path(subscription_id));
-    if !journal_path.starts_with(&state_root) {
-        return Err(EngineError::InstallFailed(
-            "youtube archive carrier cleanup path escaped the managed state root".into(),
-        ));
-    }
-    if !journal_path.try_exists()? {
-        return Ok(None);
-    }
-    let canonical_root = std::fs::canonicalize(&state_root)?;
-    let canonical_journal = std::fs::canonicalize(&journal_path)?;
-    if !canonical_journal.starts_with(&canonical_root) {
-        return Err(EngineError::InstallFailed(
-            "youtube archive carrier cleanup canonical path escaped the managed state root".into(),
-        ));
-    }
-    Ok(Some(canonical_journal))
-}
-
 pub(crate) fn read_archive_file_ids(path: &Path) -> std::io::Result<HashSet<String>> {
     let mut out: HashSet<String> = HashSet::new();
     if !path.exists() {
@@ -1511,10 +1188,6 @@ pub struct YoutubeSubscriptionVideos {
     pub pending: Vec<PendingVideo>,
 }
 
-/// Max rows returned per projection (downloaded / deleted / pending). The caller-supplied `limit` is clamped
-/// into `[1, MAX]` so a bad value can never turn this into an unbounded scan.
-const MAX_SUBSCRIPTION_VIDEOS_LIMIT: usize = 500;
-
 pub(crate) fn parse_pending_subscription_video_rows(
     rows: Vec<(Option<String>, String)>,
     subscription_id: &str,
@@ -1545,15 +1218,6 @@ pub(crate) fn parse_pending_subscription_video_rows(
         });
     }
     pending
-}
-
-/// Escape SQLite `LIKE` wildcards (`|`, `%`, `_`) using `|` as the ESCAPE character, matching the
-/// convention used by the library-side prefix queries.
-fn escape_like_pipe(value: &str) -> String {
-    value
-        .replace('|', "||")
-        .replace('%', "|%")
-        .replace('_', "|_")
 }
 
 pub fn youtube_subscription_archive_path(
@@ -1722,27 +1386,6 @@ pub struct SubscriptionActivityRow {
     pub current_progress: Option<f32>,
 }
 
-// Materialize the indexed batch before filtering type/status so the planner cannot scan
-// every direct-download payload to count one refresh's children (WP-0338).
-const REFRESH_ACTIVITY_COUNTS_SQL: &str = "WITH batch AS MATERIALIZED (
-    SELECT type,status FROM job WHERE batch_id=?1
-) SELECT status,COUNT(*) FROM batch WHERE type='download_direct_url' GROUP BY status";
-const REFRESH_ACTIVITY_CURRENT_SQL: &str = "WITH batch AS MATERIALIZED (
-    SELECT type,status,target_title,progress,started_at_ms FROM job WHERE batch_id=?1
-) SELECT target_title,progress FROM batch WHERE type='download_direct_url' AND status='running'
-  ORDER BY started_at_ms DESC LIMIT 1";
-
-/// Parse the `subscription_id` carried in a `youtube_subscription_refresh_v1` job's params.
-fn subscription_id_from_refresh_params(params_json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(params_json)
-        .ok()
-        .and_then(|v| {
-            v.get("subscription_id")
-                .and_then(|s| s.as_str())
-                .map(String::from)
-        })
-}
-
 /// WP-0257 pacing follow-up: READ-ONLY per-subscription DOWNLOAD activity.
 ///
 /// `youtube_subscriptions_activity` is keyed off *running refresh* jobs, so it goes blank the
@@ -1857,62 +1500,6 @@ pub(crate) fn youtube_video_id_from_url(url: &str) -> Option<String> {
     None
 }
 
-fn ensure_subscription_is_not_deleted(sub: &YoutubeSubscriptionRow) -> Result<()> {
-    if sub.source_status == YOUTUBE_SUBSCRIPTION_STATUS_DELETED {
-        return Err(EngineError::InstallFailed(format!(
-            "subscription is marked deleted and cannot be queued: {}",
-            sub.id
-        )));
-    }
-    Ok(())
-}
-
-fn hydrate_auth_session_flags(
-    paths: &AppPaths,
-    mut rows: Vec<YoutubeSubscriptionRow>,
-) -> Vec<YoutubeSubscriptionRow> {
-    // WP-0252 Item 2b: read the cookie-secrets directory ONCE into a set instead of one
-    // filesystem stat per subscription (was 255 syscalls on the subscription-list command
-    // path, a measured contributor to list latency).
-    let cookie_files: std::collections::HashSet<String> =
-        std::fs::read_dir(paths.youtube_subscription_secrets_dir())
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .filter_map(|entry| entry.file_name().into_string().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-    for row in rows.iter_mut() {
-        row.auth_session_configured = cookie_files.contains(&format!("{}.cookie.txt", row.id));
-    }
-    rows
-}
-
-fn youtube_subscription_has_auth_session(paths: &AppPaths, subscription_id: &str) -> bool {
-    paths
-        .youtube_subscription_cookie_secret_path(subscription_id)
-        .exists()
-}
-
-fn sync_auth_session_secret(
-    paths: &AppPaths,
-    subscription_id: &str,
-    auth_session_input: Option<&str>,
-    clear_auth_session: bool,
-) -> Result<()> {
-    let secret_path = paths.youtube_subscription_cookie_secret_path(subscription_id);
-    if let Some(value) = auth_session_input
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        jobs::write_auth_cookie_secret_path(&secret_path, value)?;
-    } else if clear_auth_session {
-        jobs::remove_auth_cookie_secret_path(&secret_path);
-    }
-    Ok(())
-}
-
 pub(crate) fn infer_youtube_ids_from_dir(scan_dir: &Path) -> HashSet<String> {
     static YT_ID_RE: OnceLock<Regex> = OnceLock::new();
     let regex = YT_ID_RE.get_or_init(|| {
@@ -2020,10 +1607,6 @@ fn is_media_file_ext(path: &Path) -> bool {
             | "ogg"
             | "opus"
     )
-}
-
-fn normalize_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscriptionInput> {
-    normalize_subscription_upsert(req, jobs::normalize_auth_cookie)
 }
 
 pub(crate) fn normalize_copied_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscriptionInput> {
@@ -2355,18 +1938,6 @@ pub(crate) fn normalize_output_dir(value: Option<String>) -> Option<String> {
 
 fn default_youtube_subscription_source_status() -> String {
     YOUTUBE_SUBSCRIPTION_STATUS_NORMAL.to_string()
-}
-
-fn bool_to_i64(value: bool) -> i64 {
-    if value {
-        1
-    } else {
-        0
-    }
-}
-
-fn i64_to_bool(value: i64) -> bool {
-    value != 0
 }
 
 fn now_ms() -> i64 {

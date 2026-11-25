@@ -6,7 +6,7 @@ param(
 )
 
 # WP-0353: stages the pinned SurrealDB server beside the desktop sources so
-# `tauri.surreal.conf.json` can bundle it as `runtime/surrealdb/surreal.exe`.
+# `tauri.conf.json` bundles it as `runtime/surrealdb/surreal.exe`.
 # The script never downloads: the operator supplies an existing executable, and it is
 # accepted only when its SHA-256 equals the pin compiled into the engine.
 

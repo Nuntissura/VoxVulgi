@@ -15,7 +15,7 @@ use super::{desktop_bootstrap::DesktopBootstrap, ui_preferences};
 #[cfg(windows)]
 use voxvulgi_engine::surreal_desktop_runtime::DesktopSurrealRuntime;
 
-#[cfg(all(windows, feature = "surreal_desktop_build"))]
+#[cfg(windows)]
 #[path = "surreal_desktop_first_launch.rs"]
 mod first_launch;
 
@@ -50,10 +50,6 @@ struct DesktopStartupWorker(Mutex<Option<JoinHandle<()>>>);
 struct DesktopQueue {
     workers: SurrealTrialWorkers,
     _ownership: std::fs::File,
-}
-
-pub(super) fn active() -> bool {
-    MIGRATION.get().is_some()
 }
 
 #[tauri::command]
@@ -2080,15 +2076,11 @@ impl NativeDesktop {
     ) -> Result<Self, String> {
         #[cfg(windows)]
         let runtime = match startup {
-            #[cfg(feature = "surreal_desktop_build")]
             Startup::Installed | Startup::InstalledProof => Some(first_launch::start_installed(
                 paths, cli.ok_or("Bundled SurrealDB resource is unavailable")?, &canceled,
             )?),
-            #[cfg(feature = "surreal_desktop_build")]
             Startup::NormalCopy => Some(first_launch::start(paths)?),
             Startup::Rehearsal => cli.map(|cli| DesktopSurrealRuntime::start(&paths.base_dir, cli)).transpose()?,
-            #[cfg(not(feature = "surreal_desktop_build"))]
-            _ => return Err("Normal SurrealDB startup requires the SurrealDB desktop build".into()),
         };
         #[cfg(not(windows))]
         if startup != Startup::Rehearsal || cli.is_some() {
@@ -2146,11 +2138,7 @@ impl NativeDesktop {
             state.runtime = Some(paths.runtime_provenance());
         }
         let profile = paths.base_dir.clone();
-        // WP-0353: the shared command set reads `AppState`. Its database handle is retired, so a
-        // command that still reaches SQLite fails with a clear error and never recreates
-        // `db/app.sqlite` beside the SurrealDB store.
-        // WP-0354 MT-04: a SurrealDB build has no SQLite handle to retire; those four fields exist
-        // only for the migration rehearsal of a build without `surreal_desktop_build`.
+        // The shared command set reads `AppState`; it holds no database handle.
         for (phase, state) in [
             ("app_dirs", "ready"),
             ("job_runner", if safe_mode { "skipped" } else { "ready" }),
@@ -2161,14 +2149,6 @@ impl NativeDesktop {
         app.manage(super::AppState {
             install_proof: None,
             paths: paths.clone(),
-            #[cfg(not(feature = "surreal_desktop_build"))]
-            database: voxvulgi_engine::db::AppDatabase::retired(&paths),
-            #[cfg(not(feature = "surreal_desktop_build"))]
-            checkpoint_maintenance: Mutex::new(None),
-            #[cfg(not(feature = "surreal_desktop_build"))]
-            connection_reuse: Mutex::new(None),
-            #[cfg(not(feature = "surreal_desktop_build"))]
-            runner: None,
             safe_mode_enabled: Arc::new(std::sync::atomic::AtomicBool::new(safe_mode)),
             safe_mode_cli: cli_safe_mode,
             startup: tracker,

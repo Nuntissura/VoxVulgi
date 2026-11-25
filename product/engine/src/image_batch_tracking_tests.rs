@@ -229,59 +229,6 @@ fn wp0341_image_output_collision_preserves_existing_file() {
 }
 
 
-#[cfg(not(feature = "surreal_only"))]
-#[test]
-fn wp0341_tracked_loop_failed_a_cannot_remove_successful_b_output() {
-    use crate::{db, image_library::ImageLibraryAcquisition, paths::AppPaths};
-    struct Interleaved {
-        first: ImageLibraryAcquisition,
-        second: ImageLibraryAcquisition,
-        second_url: String,
-        blocked: bool,
-    }
-    impl ImageAcquisition for Interleaved {
-        fn admit_candidate(&mut self, page: &str, urls: &[String]) -> Result<ImageAdmission> { self.first.admit_candidate(page, urls) }
-        fn admit_variant(&mut self, url: &str) -> Result<ImageAdmission> { self.first.admit_variant(url) }
-        fn before_write(&mut self, url: &str) -> Result<()> { self.first.before_write(url) }
-        fn finalize(&mut self, _: &str, _: &str, _: &[String], _: &Path) -> Result<()> { unreachable!() }
-        fn finalize_guarded(&mut self, _: &str, _: &str, _: &[String], path: &Path, _: &crate::library::PhysicalOutputGuard) -> Result<()> {
-            let error = self.second.finalize("https://example.com/b", &self.second_url, &[self.second_url.clone()], path).unwrap_err();
-            self.blocked = error.to_string().contains("another transfer");
-            Err(EngineError::InstallFailed("A publication failed after B attempted adoption".into()))
-        }
-        fn cleanup_failed_output(&self, path: &Path) -> Result<bool> { self.first.cleanup_failed_output(path) }
-        fn abort(&mut self) -> Result<()> { self.first.abort() }
-    }
-    let directory = tempfile::tempdir().unwrap();
-    let paths = AppPaths::new(directory.path().join("app_data"));
-    db::ensure_schema(&paths).unwrap();
-    let conn = db::write_context(&paths).unwrap();
-    for job in ["race-a", "race-b"] {
-        conn.execute("INSERT INTO job(id,type,status,progress,params_json,created_at_ms,logs_path,track) VALUES(?1,'download_image_batch','running',0,'{}',1,'','image_archive')", [job]).unwrap();
-    }
-    drop(conn);
-    let (url, bytes, server) = image_source();
-    let second_url = "https://other.example/fixture.jpg".to_string();
-    let mut second = ImageLibraryAcquisition::new(paths.clone(), "race-b".into(), None, None);
-    assert_eq!(second.admit_candidate("https://example.com/b", &[second_url.clone()]).unwrap(), ImageAdmission::Acquire);
-    let mut acquisition = Interleaved { first: ImageLibraryAcquisition::new(paths.clone(), "race-a".into(), None, None), second, second_url, blocked: false };
-    let agent: ureq::Agent = ureq::Agent::config_builder().build().into();
-    let result = download_candidate_image(&agent, &candidate(&url), directory.path(), &mut HashSet::new(), &[], None, &mut acquisition, None);
-    server.join().unwrap();
-    assert!(result.unwrap_err().to_string().contains("A publication failed"));
-    assert!(acquisition.blocked);
-    let digest = hex::encode(Sha256::digest(&bytes));
-    let output = directory.path().join(format!("fixture_{}.jpg", &digest[..12]));
-    assert!(!output.exists());
-    // B retries only after A's guard is released: its successful bytes then remain owned.
-    let guard = crate::library::PhysicalOutputGuard::acquire(&output).unwrap();
-    write_selected_image(&output, &bytes, &digest).unwrap();
-    acquisition.second.finalize_guarded("https://example.com/b", &acquisition.second_url, &[acquisition.second_url.clone()], &output, &guard).unwrap();
-    assert!(!acquisition.first.cleanup_failed_output(&output).unwrap());
-    assert_eq!(std::fs::read(&output).unwrap(), bytes);
-    assert!(crate::library::get_item_by_canonical_media_path(&paths, &output).unwrap().is_some());
-}
-
 
 #[test]
 fn wp0341_failed_publication_preserves_replacement_with_identical_bytes() {

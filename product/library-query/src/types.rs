@@ -1,5 +1,4 @@
-//! Plain serde types of the library query contract. No SQLite: these build without the
-//! `sqlite` feature and are what a non-SQLite host shares with the SQLite queries.
+//! Plain serde types of the library query contract. No database dependency.
 
 use serde::{Deserialize, Serialize};
 

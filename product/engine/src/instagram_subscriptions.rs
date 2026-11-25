@@ -4,12 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use url::Url;
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "instagram_subscriptions_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 60;
 const MIN_REFRESH_INTERVAL_MINUTES: i64 = 5;
 const MAX_REFRESH_INTERVAL_MINUTES: i64 = 10080;
@@ -98,58 +92,6 @@ pub fn instagram_subscription_output_dir(
     Ok(base_dir
         .join("subscriptions")
         .join(sanitize_folder_map(&sub.folder_map)))
-}
-
-fn is_subscription_due(sub: &InstagramSubscriptionRow, now_ms_value: i64) -> bool {
-    let Some(last_queued) = sub.last_queued_at_ms else {
-        return true;
-    };
-    let interval_ms = sub
-        .refresh_interval_minutes
-        .max(1)
-        .saturating_mul(60)
-        .saturating_mul(1000);
-    now_ms_value.saturating_sub(last_queued) >= interval_ms
-}
-
-fn hydrate_auth_session_flags(
-    paths: &AppPaths,
-    mut rows: Vec<InstagramSubscriptionRow>,
-) -> Vec<InstagramSubscriptionRow> {
-    for row in rows.iter_mut() {
-        row.auth_session_configured = instagram_subscription_has_auth_session(paths, &row.id);
-    }
-    rows
-}
-
-fn instagram_subscription_has_auth_session(paths: &AppPaths, subscription_id: &str) -> bool {
-    paths
-        .instagram_subscription_cookie_secret_path(subscription_id)
-        .exists()
-}
-
-fn sync_auth_session_secret(
-    paths: &AppPaths,
-    subscription_id: &str,
-    auth_session_input: Option<&str>,
-    clear_auth_session: bool,
-) -> Result<()> {
-    let secret_path = paths.instagram_subscription_cookie_secret_path(subscription_id);
-    if let Some(value) = auth_session_input
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        jobs::write_auth_cookie_secret_path(&secret_path, value)?;
-    } else if clear_auth_session {
-        jobs::remove_auth_cookie_secret_path(&secret_path);
-    }
-    Ok(())
-}
-
-fn normalize_upsert(
-    req: InstagramSubscriptionUpsert,
-) -> Result<NormalizedInstagramSubscriptionInput> {
-    normalize_subscription_upsert(req, jobs::normalize_auth_cookie)
 }
 
 pub(crate) fn normalize_copied_upsert(
@@ -305,25 +247,6 @@ fn normalize_output_dir(value: Option<String>) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
-}
-
-fn bool_to_i64(value: bool) -> i64 {
-    if value {
-        1
-    } else {
-        0
-    }
-}
-
-fn i64_to_bool(value: i64) -> bool {
-    value != 0
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone)]

@@ -2,12 +2,6 @@ use crate::jobs::JobRow;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "jobs_search_groups_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobSearchPage {
     pub jobs: Vec<JobRow>,

@@ -1534,35 +1534,6 @@ pub fn youtube_auth_revision(paths: &AppPaths) -> Result<YoutubeAuthRevision> {
     })
 }
 
-/// Lock auth before database admission; consumers must use this preloaded revision rather
-/// than recursively calling an auth getter while holding the guard.
-pub(crate) struct YoutubeAuthRevisionGuard {
-    _preset_guard: std::sync::MutexGuard<'static, ()>,
-    _guard: std::sync::MutexGuard<'static, ()>,
-    pub revision: YoutubeAuthRevision,
-    pub presets: DownloadPresetsConfig,
-}
-
-pub(crate) fn guard_youtube_auth_revision(paths: &AppPaths) -> Result<YoutubeAuthRevisionGuard> {
-    let preset_guard = DOWNLOAD_PRESETS_CONFIG_WRITE_LOCK.lock().map_err(|_| {
-        EngineError::InstallFailed("download preset writer lock is poisoned".to_string())
-    })?;
-    let presets = load_download_presets_config_unlocked(paths)?;
-    let guard = youtube_auth_writer_lock().lock().map_err(|_| {
-        EngineError::InstallFailed("youtube auth writer lock is poisoned".to_string())
-    })?;
-    let disk = load_youtube_auth_disk_unlocked(paths)?;
-    Ok(YoutubeAuthRevisionGuard {
-        _preset_guard: preset_guard,
-        _guard: guard,
-        presets,
-        revision: YoutubeAuthRevision {
-            credential_generation: disk.credential_generation,
-            credential_fingerprint: disk.credential_fingerprint,
-        },
-    })
-}
-
 pub fn replace_youtube_auth_config(
     paths: &AppPaths,
     mut next: YoutubeAuthConfig,

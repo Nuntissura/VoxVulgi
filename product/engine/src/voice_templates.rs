@@ -1,15 +1,8 @@
-use crate::{speakers, voice_plans, EngineError, Result};
+use crate::{voice_plans, EngineError, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_templates_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoiceTemplate {
@@ -74,22 +67,6 @@ pub struct VoiceTemplateSpeakerUpdate {
     pub pronunciation_overrides: Option<String>,
     pub render_mode: Option<String>,
     pub subtitle_prosody_mode: Option<String>,
-}
-
-fn map_reusable_voice_plan_default(
-    goal: Option<String>,
-    preferred_backend_id: Option<String>,
-    fallback_backend_id: Option<String>,
-    selected_variant_label: Option<String>,
-    notes: Option<String>,
-) -> Option<voice_plans::ReusableVoicePlanDefault> {
-    voice_plans::reusable_voice_plan_default_from_parts(
-        goal,
-        preferred_backend_id,
-        fallback_backend_id,
-        selected_variant_label,
-        notes,
-    )
 }
 
 pub(crate) fn copy_template_references(
@@ -206,45 +183,6 @@ fn normalize_non_empty(value: &str) -> Option<String> {
 
 fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value.and_then(|value| normalize_non_empty(&value))
-}
-
-fn encode_profile_paths(profile_paths: &[String]) -> Option<String> {
-    if profile_paths.is_empty() {
-        None
-    } else {
-        Some(serde_json::to_string(profile_paths).unwrap_or_else(|_| "[]".to_string()))
-    }
-}
-
-fn decode_profile_paths(
-    profile_paths_json: Option<String>,
-    single_profile_path: Option<String>,
-) -> Vec<String> {
-    if let Some(profile_paths_json) = profile_paths_json {
-        if let Ok(Value::Array(values)) = serde_json::from_str::<Value>(&profile_paths_json) {
-            let mut out: Vec<String> = Vec::new();
-            for value in values {
-                let Some(value) = value.as_str() else {
-                    continue;
-                };
-                let Some(value) = normalize_non_empty(value) else {
-                    continue;
-                };
-                if out.iter().any(|existing| existing == &value) {
-                    continue;
-                }
-                out.push(value);
-            }
-            if !out.is_empty() {
-                return out;
-            }
-        }
-    }
-
-    single_profile_path
-        .and_then(|value| normalize_non_empty(&value))
-        .map(|value| vec![value])
-        .unwrap_or_default()
 }
 
 fn now_ms() -> i64 {

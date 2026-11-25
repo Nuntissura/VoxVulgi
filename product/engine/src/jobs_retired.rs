@@ -1,14 +1,13 @@
-//! WP-0354 MT-04: what the `jobs_sqlite.rs` seam functions return in a SurrealDB desktop.
+//! WP-0354: what the shared command runner gets where it used to read or write the SQLite job row.
 //!
-//! Compiled only with feature `surreal_only`, in place of `jobs_sqlite.rs`. Before this file the
-//! SurrealDB desktop linked the SQLite functions and each one failed at its first database open
-//! with the retired-SQLite error (`AppDatabase::retired`). The bodies below are that outcome with
-//! the SQLite code removed; nothing here opens, creates or reads a database file.
-//! MT-05 inlines these at their call sites and deletes this file together with `jobs_sqlite.rs`.
+//! Until MT-04 a SurrealDB desktop linked the SQLite functions and each one failed at its first
+//! database open with the retired-SQLite error. The bodies below are that outcome; nothing here
+//! opens, creates or reads a database file. SurrealDB workers pass their own cancel probe and
+//! report progress through their own store, so they do not depend on these answers.
 use super::*;
 use crate::database_status::retired_sqlite_error;
 
-/// `jobs_sqlite::is_canceled`: the shutdown flag is still honoured; the job-row read is retired.
+/// `is_canceled`: the shutdown flag is still honoured; the job-row read is retired.
 /// SurrealDB workers pass their own cancel probe, so they do not depend on this answer.
 pub(super) fn is_canceled(_paths: &AppPaths, _job_id: &str) -> Result<bool> {
     if JOB_RUNNER_SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
@@ -17,13 +16,13 @@ pub(super) fn is_canceled(_paths: &AppPaths, _job_id: &str) -> Result<bool> {
     Err(retired_sqlite_error())
 }
 
-/// `jobs_sqlite::set_progress`: the SQLite progress write is retired. The only caller ignores the
+/// `set_progress`: the SQLite progress write is retired. The only caller ignores the
 /// result; SurrealDB workers report progress through their own store.
 pub(super) fn set_progress(_paths: &AppPaths, _job_id: &str, _progress: f32) -> Result<()> {
     Err(retired_sqlite_error())
 }
 
-/// `jobs_sqlite::source_subscription_id_for_job`: a failed database open maps to `None`.
+/// `source_subscription_id_for_job`: a failed database open maps to `None`.
 pub(super) fn source_subscription_id_for_job(_paths: &AppPaths, _job_id: &str) -> Option<String> {
     None
 }

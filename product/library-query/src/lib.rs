@@ -1,12 +1,5 @@
-//! VoxVulgi library query contract.
-//!
-//! The serde types in [`types`] carry no SQLite. The read-only queries over VoxVulgi's canonical
-//! SQLite library schema are compiled only with the `sqlite` feature.
+//! VoxVulgi library query contract: the plain serde types shared by the engine's library
+//! search and its hosts. The queries themselves run in the engine against SurrealDB.
 
 mod types;
 pub use types::{LibraryQueryOptions, LibrarySearchMatchReason, LibrarySelectionSnapshot};
-
-#[cfg(feature = "sqlite")]
-mod sqlite;
-#[cfg(feature = "sqlite")]
-pub use sqlite::*;

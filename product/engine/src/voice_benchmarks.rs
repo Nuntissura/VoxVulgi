@@ -1,17 +1,11 @@
 use crate::jobs::{QcIssueRecord, TtsPreviewManifestSegment, VoiceCloneRunOutcome, VoiceQcReportSection};
 use crate::paths::AppPaths;
 use crate::subtitles::SubtitleDocument;
-use crate::{EngineError, Result};
+use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(not(feature = "surreal_only"))]
-#[path = "voice_benchmarks_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VoiceBenchmarkScoreTerm {

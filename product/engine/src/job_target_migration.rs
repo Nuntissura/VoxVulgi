@@ -9,59 +9,7 @@
 //! topic `s6-design`.
 
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "job_target_migration_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-
 pub use crate::jobs::download_target_key;
-
-/// Minimal local mirror of `jobs.rs::DownloadDirectUrlParams` — only the two fields the target
-/// key derivation needs. `jobs.rs` is owned by S6 group B for this work packet, so this struct is
-/// deliberately independent rather than importing a `pub(crate)` type from it; unknown fields in
-/// the real params JSON are ignored by default (no `deny_unknown_fields`).
-#[derive(Debug, Clone, serde::Deserialize)]
-struct DownloadDirectUrlParamsKeyFields {
-    url: String,
-    #[serde(default)]
-    canonical_source_url: Option<String>,
-}
-
-struct CandidateRow {
-    id: String,
-    status: String,
-    created_at_ms: i64,
-    finished_at_ms: Option<i64>,
-}
-
-/// Survivor precedence: the identity's recorded active job if it is still queued/running, else
-/// any running row, else the oldest queued row, else the newest terminal row (by
-/// `COALESCE(finished_at_ms, created_at_ms)`).
-fn pick_survivor<'a>(rows: &'a [CandidateRow], active_job_id: Option<&str>) -> &'a str {
-    if let Some(active_id) = active_job_id {
-        if let Some(row) = rows
-            .iter()
-            .find(|row| row.id == active_id && (row.status == "queued" || row.status == "running"))
-        {
-            return &row.id;
-        }
-    }
-    if let Some(row) = rows.iter().find(|row| row.status == "running") {
-        return &row.id;
-    }
-    if let Some(row) = rows
-        .iter()
-        .filter(|row| row.status == "queued")
-        .min_by_key(|row| row.created_at_ms)
-    {
-        return &row.id;
-    }
-    rows.iter()
-        .max_by_key(|row| row.finished_at_ms.unwrap_or(row.created_at_ms))
-        .map(|row| row.id.as_str())
-        .unwrap_or(rows[0].id.as_str())
-}
 
 #[cfg(test)]
 mod tests {

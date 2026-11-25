@@ -10,15 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-#[cfg(not(feature = "surreal_only"))]
-#[path = "tools_sqlite.rs"]
-mod sqlite;
-#[cfg(not(feature = "surreal_only"))]
-pub use sqlite::*;
-// WP-0354 MT-04: a SurrealDB desktop gets the retired outcomes of the provider-lineage functions instead.
-#[cfg(feature = "surreal_only")]
+// WP-0354: provider-install lineage has no SurrealDB home yet (seam S6); these are its outcomes.
 #[path = "tools_retired.rs"]
-mod sqlite;
+mod retired;
 
 trait OwnedCommandOutputExt {
     fn owned_output(&mut self) -> std::io::Result<std::process::Output>;
@@ -1126,7 +1120,7 @@ fn begin_provider_verification_progress(paths: &AppPaths) {
         .as_ref()
         .map(|progress| progress.scan_count)
         .unwrap_or(0);
-    let installed_identity = sqlite::load_provider_installed_identity(paths).ok().flatten();
+    let installed_identity = retired::load_provider_installed_identity(paths).ok().flatten();
     let source_identity = format!(
         "generation={}|root={}|directory={}|commit={}",
         provider_install_generation(),
@@ -1201,7 +1195,7 @@ fn update_provider_verification_progress(
 
 fn finish_provider_verification_progress(paths: &AppPaths, error: Option<String>) {
     let server_dir = paths.youtube_po_provider_server_dir();
-    let installed_identity = sqlite::load_provider_installed_identity(paths).ok().flatten();
+    let installed_identity = retired::load_provider_installed_identity(paths).ok().flatten();
     let terminal_source_identity = format!(
         "generation={}|root={}|directory={}|commit={}",
         provider_install_generation(),
@@ -1550,7 +1544,7 @@ fn authenticate_stored_managed_provider_identity_at(
     node_root: &Path,
     provider_root: &Path,
 ) -> Result<()> {
-    sqlite::require_exact_committed_provider_identity_lineage(paths, identity)?;
+    retired::require_exact_committed_provider_identity_lineage(paths, identity)?;
     verify_published_directory_lineage(
         node_root,
         &identity.node_directory_identity,
@@ -1571,12 +1565,12 @@ fn authenticate_authoritative_installed_provider_identity(
     paths: &AppPaths,
     progress_key: Option<&Path>,
 ) -> Result<()> {
-    let identity = sqlite::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "provider payload has no authoritative committed complete-tree identity".to_string(),
         )
     })?;
-    sqlite::require_exact_committed_provider_identity_lineage(paths, &identity)?;
+    retired::require_exact_committed_provider_identity_lineage(paths, &identity)?;
     authenticate_committed_provider_trees(paths, &identity, progress_key)
 }
 
@@ -1772,11 +1766,11 @@ fn adopt_embedded_complete_provider_payload_with_progress(
 ) -> Result<()> {
     let verified =
         authenticate_embedded_complete_provider_payload_with_progress(paths, progress_key)?;
-    sqlite::commit_adopted_provider_identity(paths, verified)
+    retired::commit_adopted_provider_identity(paths, verified)
 }
 
 fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()> {
-    if let Some(lineage) = sqlite::load_provider_install_lineage(paths)? {
+    if let Some(lineage) = retired::load_provider_install_lineage(paths)? {
         let owner_is_live = provider_process_identity(lineage.owner_pid).as_deref()
             == Some(lineage.owner_process_identity.as_str());
         if owner_is_live {
@@ -1792,7 +1786,7 @@ fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()
         }
         reconcile_interrupted_provider_install(paths)?;
     }
-    if sqlite::load_provider_install_lineage(paths)?.is_some() {
+    if retired::load_provider_install_lineage(paths)?.is_some() {
         return Err(EngineError::InstallFailed(
             "provider install lineage was not authoritatively cleared".to_string(),
         ));
@@ -1802,7 +1796,7 @@ fn reconcile_provider_lineage_before_verification(paths: &AppPaths) -> Result<()
         Ok(()) => Ok(()),
         Err(error) => {
             let legacy_or_absent =
-                sqlite::load_provider_installed_identity(paths)?.is_none_or(|identity| {
+                retired::load_provider_installed_identity(paths)?.is_none_or(|identity| {
                     identity.lineage_attempt_id.is_empty() && identity.commit_nonce.is_empty()
                 });
             match adopt_embedded_complete_provider_payload_with_progress(paths, Some(&progress_key)) {
@@ -2294,38 +2288,6 @@ fn canonical_provider_application_tree_sha256_hex_with_progress(
 
 fn authenticate_provider_node_modules_tree(root: &Path, expected: &str) -> Result<String> {
     authenticate_provider_node_modules_tree_impl(root, expected, None)
-}
-
-fn authenticate_provider_node_modules_tree_with_progress(
-    root: &Path,
-    expected: &str,
-    progress_key: &Path,
-) -> Result<String> {
-    let mut last_revision_files = 0_u64;
-    let mut demand = provider_verification_foreground_demand_for_key(progress_key, 0);
-    let mut observer = |files_completed: u64, bytes_completed: u64| {
-        if files_completed == 1 || files_completed % 4 == 0 {
-            demand = provider_verification_foreground_demand_for_key(progress_key, 0);
-        }
-        if files_completed == 1 || files_completed.saturating_sub(last_revision_files) >= 16 {
-            update_provider_verification_progress(
-                progress_key,
-                "provider_tree_verify",
-                files_completed,
-                bytes_completed,
-            );
-            last_revision_files = files_completed;
-        }
-        if demand.active {
-            if files_completed % 4 == 0 {
-                std::thread::yield_now();
-            }
-            if files_completed % 16 == 0 {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        }
-    };
-    authenticate_provider_node_modules_tree_impl(root, expected, Some(&mut observer))
 }
 
 fn authenticate_provider_node_modules_tree_impl(
@@ -2988,55 +2950,6 @@ fn materialize_verified_component(
     Ok(())
 }
 
-fn patch_po_provider_for_localhost(server_dir: &Path) -> Result<()> {
-    let package_path = server_dir.join("package.json");
-    let mut package: serde_json::Value = serde_json::from_slice(&std::fs::read(&package_path)?)?;
-    package["allowScripts"] = serde_json::json!({
-        "canvas@3.2.3": true,
-        "@swc/core@1.15.47": false,
-    });
-    std::fs::write(
-        &package_path,
-        format!("{}\n", serde_json::to_string_pretty(&package)?),
-    )?;
-
-    let main_path = server_dir.join("src").join("main.ts");
-    let source = std::fs::read_to_string(&main_path)?;
-    let block_start = source
-        .find("const httpServer = express();")
-        .ok_or_else(|| {
-            EngineError::InstallFailed(
-                "provider server entrypoint shape changed before localhost patch".to_string(),
-            )
-        })?;
-    let listen_start = source[block_start..]
-        .find("httpServer\n    .listen(")
-        .map(|index| block_start + index)
-        .ok_or_else(|| EngineError::InstallFailed("provider listen block missing".to_string()))?;
-    let route_start = source[listen_start..]
-        .find("\nconst sessionManager")
-        .map(|index| listen_start + index)
-        .ok_or_else(|| EngineError::InstallFailed("provider route boundary missing".to_string()))?;
-    let mut patched = String::with_capacity(source.len());
-    patched.push_str(&source[..listen_start]);
-    patched.push_str(
-        "httpServer.listen(\n    { host: \"127.0.0.1\", port: PORT_NUMBER },\n    (err) => {\n        if (err) throw err;\n        console.log(`Started POT server (v${VERSION}) on address 127.0.0.1:${PORT_NUMBER}`);\n    },\n);\n",
-    );
-    patched.push_str(&source[route_start..]);
-    if patched.contains("host: \"::\"") || patched.contains("host: \"0.0.0.0\"") {
-        return Err(EngineError::InstallFailed(
-            "provider localhost hardening left a wildcard bind".to_string(),
-        ));
-    }
-    std::fs::write(main_path, patched)?;
-    if !provider_lifecycle_allowlist_is_exact(&package) {
-        return Err(EngineError::InstallFailed(
-            "provider lifecycle-script allowlist is not exact".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn provider_lifecycle_allowlist_is_exact(package: &serde_json::Value) -> bool {
     let Some(entries) = package
         .get("allowScripts")
@@ -3125,116 +3038,6 @@ fn installed_provider_runtime_lifecycle_packages_are_exact(server_dir: &Path) ->
         && !swc_dir.exists()
 }
 
-#[cfg(windows)]
-fn install_provider_canvas_prebuilt(archive: &Path, server_dir: &Path) -> Result<()> {
-    let canvas_dir = server_dir.join("node_modules").join("canvas");
-    if !canvas_dir.is_dir() {
-        return Err(EngineError::InstallFailed(
-            "provider npm install did not create node_modules/canvas before prebuilt extraction"
-                .to_string(),
-        ));
-    }
-
-    let members = require_success(
-        crate::cmd::command("tar.exe")
-            .args(["-tzf"])
-            .arg(archive)
-            .owned_output()
-            .map_err(|error| {
-                EngineError::InstallFailed(format!(
-                    "provider canvas archive listing failed to start: {error}"
-                ))
-            })?,
-        "provider canvas archive listing",
-    )?;
-    let member_names = String::from_utf8(members.stdout).map_err(|error| {
-        EngineError::InstallFailed(format!(
-            "provider canvas archive member list is not UTF-8: {error}"
-        ))
-    })?;
-    let mut member_count = 0_usize;
-    for raw_name in member_names.lines() {
-        let name = raw_name.trim_end_matches('/');
-        if name.is_empty() {
-            continue;
-        }
-        member_count += 1;
-        if name.contains('\\') || name.contains(':') {
-            return Err(EngineError::InstallFailed(format!(
-                "provider canvas archive contains an unsafe member path: {raw_name:?}"
-            )));
-        }
-        let mut components = Path::new(name).components();
-        if !matches!(components.next(), Some(std::path::Component::Normal(first)) if first == "build")
-            || components.any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(EngineError::InstallFailed(format!(
-                "provider canvas archive member must be a relative build/... path: {raw_name:?}"
-            )));
-        }
-    }
-    if member_count == 0 {
-        return Err(EngineError::InstallFailed(
-            "provider canvas archive contains no members".to_string(),
-        ));
-    }
-
-    let verbose = require_success(
-        crate::cmd::command("tar.exe")
-            .args(["-tvzf"])
-            .arg(archive)
-            .owned_output()
-            .map_err(|error| {
-                EngineError::InstallFailed(format!(
-                    "provider canvas archive type listing failed to start: {error}"
-                ))
-            })?,
-        "provider canvas archive type listing",
-    )?;
-    let verbose_listing = String::from_utf8_lossy(&verbose.stdout);
-    let type_count = verbose_listing
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.as_bytes().first().copied().unwrap_or_default())
-        .try_fold(0_usize, |count, kind| {
-            if matches!(kind, b'-' | b'd') {
-                Ok(count + 1)
-            } else {
-                Err(EngineError::InstallFailed(format!(
-                    "provider canvas archive contains a non-file/non-directory member type: {}",
-                    kind as char
-                )))
-            }
-        })?;
-    if type_count != member_count {
-        return Err(EngineError::InstallFailed(
-            "provider canvas archive member/type listings disagree".to_string(),
-        ));
-    }
-
-    require_success(
-        crate::cmd::command("tar.exe")
-            .args(["-xzf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(&canvas_dir)
-            .owned_output()
-            .map_err(|error| {
-                EngineError::InstallFailed(format!(
-                    "provider canvas prebuilt extraction failed to start: {error}"
-                ))
-            })?,
-        "provider canvas prebuilt extraction",
-    )?;
-    if !canvas_dir.join("build").is_dir() {
-        return Err(EngineError::InstallFailed(
-            "provider canvas prebuilt archive did not materialize node_modules/canvas/build"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
 fn remove_provider_build_only_artifacts(server_dir: &Path) -> Result<()> {
     let npm_cache = server_dir.join(".npm_cache");
     if npm_cache.exists() {
@@ -3308,98 +3111,9 @@ fn run_provider_npm(
     })
 }
 
-fn require_success(output: std::process::Output, label: &str) -> Result<std::process::Output> {
-    if output.status.success() {
-        return Ok(output);
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Err(EngineError::InstallFailed(format!(
-        "{label} failed (code={:?}): {}{}",
-        output.status.code(),
-        stdout.trim(),
-        if stderr.trim().is_empty() {
-            String::new()
-        } else {
-            format!("; {}", stderr.trim())
-        }
-    )))
-}
-
 struct AttemptDirectoryGuard {
     path: PathBuf,
     armed: bool,
-}
-
-struct ProviderInstallOperationGuard {
-    paths: AppPaths,
-    attempt_id: String,
-    armed: bool,
-}
-
-struct ManagedProviderReplacementGuard {
-    final_node: PathBuf,
-    final_provider: PathBuf,
-    archived_node: PathBuf,
-    archived_provider: PathBuf,
-    armed: bool,
-}
-
-impl ManagedProviderReplacementGuard {
-    fn preserve_archive(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for ManagedProviderReplacementGuard {
-    fn drop(&mut self) {
-        if !self.armed || self.final_node.exists() || self.final_provider.exists() {
-            return;
-        }
-        if self.archived_node.exists() && self.archived_provider.exists() {
-            if std::fs::rename(&self.archived_node, &self.final_node).is_ok()
-                && std::fs::rename(&self.archived_provider, &self.final_provider).is_err()
-            {
-                // Do not leave a half-restored managed runtime. Returning Node to its
-                // authenticated archive preserves the all-or-nothing recovery boundary.
-                let _ = std::fs::rename(&self.final_node, &self.archived_node);
-            }
-        }
-    }
-}
-
-impl ProviderInstallOperationGuard {
-    fn new(paths: &AppPaths, attempt_id: &str) -> Self {
-        Self {
-            paths: paths.clone(),
-            attempt_id: attempt_id.to_string(),
-            armed: true,
-        }
-    }
-
-    fn preserve_for_crash_recovery(&mut self) {
-        self.armed = false;
-    }
-}
-
-fn enter_durable_provider_publication<F>(
-    operation_guard: &mut ProviderInstallOperationGuard,
-    persist_node_publish_intent: F,
-) -> Result<()>
-where
-    F: FnOnce() -> Result<()>,
-{
-    persist_node_publish_intent()?;
-    operation_guard.preserve_for_crash_recovery();
-    Ok(())
-}
-
-impl Drop for ProviderInstallOperationGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = sqlite::abort_prepublication_provider_install(&self.paths, &self.attempt_id);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3449,12 +3163,6 @@ struct ProviderPortableAttestation {
     install_generation: String,
     node_complete_tree_sha256: String,
     provider_complete_tree_sha256: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProviderIdentityCommitOutcome {
-    committed: bool,
-    receipt_written: bool,
 }
 
 fn random_provider_authority_nonce() -> String {
@@ -3646,31 +3354,6 @@ fn validated_provider_stage_root(
     Ok(expected)
 }
 
-fn provider_phase_transition_allowed(before: Option<&str>, after: &str) -> bool {
-    matches!(
-        (before, after),
-        (None, "prepared")
-            | (Some("prepared"), "prepared" | "node_publish_intent")
-            | (
-                Some("node_publish_intent"),
-                "node_publish_intent" | "node_published"
-            )
-            | (
-                Some("node_published"),
-                "node_published" | "provider_publish_intent"
-            )
-            | (
-                Some("provider_publish_intent"),
-                "provider_publish_intent" | "provider_published"
-            )
-            | (
-                Some("provider_published"),
-                "provider_published" | "committed"
-            )
-            | (Some("committed"), "committed")
-    )
-}
-
 fn managed_provider_replacement_archive_root(
     paths: &AppPaths,
     attempt_id: &str,
@@ -3702,7 +3385,7 @@ fn restore_governed_provider_replacement_if_present(
     }
     let archived_node = archive_root.join("node");
     let archived_provider = archive_root.join("provider");
-    let identity = sqlite::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "provider replacement recovery has no prior installed identity".to_string(),
         )
@@ -3744,42 +3427,6 @@ fn quarantine_or_remove_provider_install_receipt(paths: &AppPaths) {
 
 fn provider_attempt_marker(dir: &Path) -> PathBuf {
     dir.join(".voxvulgi_provider_install_attempt")
-}
-
-fn write_provider_install_attempt_receipt(
-    paths: &AppPaths,
-    attempt_id: &str,
-    stage_root: &Path,
-    phase: &str,
-) -> Result<()> {
-    crate::persistence::atomic_write_text(
-        &provider_install_attempt_receipt_path(paths),
-        &format!(
-            "{}\n",
-            serde_json::to_string_pretty(&ProviderInstallAttemptReceipt {
-                attempt_id: attempt_id.to_string(),
-                stage_root: stage_root.to_path_buf(),
-                phase: phase.to_string(),
-            })?
-        ),
-    )?;
-    Ok(())
-}
-
-fn write_provider_ownership_marker(
-    dir: &Path,
-    attempt_id: &str,
-    ownership_token: &str,
-) -> Result<()> {
-    crate::persistence::atomic_write_text(
-        &provider_attempt_marker(dir),
-        &serde_json::to_string(&ProviderInstallOwnershipMarker {
-            schema_version: 2,
-            attempt_id: attempt_id.to_string(),
-            ownership_token: ownership_token.to_string(),
-        })?,
-    )?;
-    Ok(())
 }
 
 fn attempt_marker_matches(dir: &Path, lineage: &ProviderInstallLineage) -> bool {
@@ -4000,7 +3647,7 @@ fn authenticate_committed_provider_install(
         canonical_provider_application_tree_sha256_hex,
         "provider",
     )?;
-    let installed_identity = sqlite::load_provider_installed_identity(paths)?.ok_or_else(|| {
+    let installed_identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
         EngineError::InstallFailed(
             "committed provider lineage has no authoritative installed identity".to_string(),
         )
@@ -4049,7 +3696,7 @@ where
     C: Fn(&AppPaths, &ProviderInstallLineage) -> Result<()>,
 {
     let receipt_path = provider_install_attempt_receipt_path(paths);
-    let Some(lineage) = sqlite::load_provider_install_lineage(paths)? else {
+    let Some(lineage) = retired::load_provider_install_lineage(paths)? else {
         if receipt_path.exists() {
             quarantine_or_remove_provider_install_receipt(paths);
         }
@@ -4089,7 +3736,7 @@ where
         if stage_root.exists() {
             std::fs::remove_dir_all(&stage_root)?;
         }
-        sqlite::release_provider_install_owner(paths, &lineage.attempt_id)?;
+        retired::release_provider_install_owner(paths, &lineage.attempt_id)?;
         return Ok(());
     }
     let replacement_archive =
@@ -4104,7 +3751,7 @@ where
         // authenticated generation is moved into its replacement archive. In that exact state,
         // the managed finals still belong to the previously committed identity; authenticate
         // both trees before clearing only the never-started replacement attempt.
-        let installed_identity = sqlite::load_provider_installed_identity(paths)?.ok_or_else(|| {
+        let installed_identity = retired::load_provider_installed_identity(paths)?.ok_or_else(|| {
             EngineError::InstallFailed(
                 "prepared provider recovery found managed finals without an installed identity"
                     .to_string(),
@@ -4119,7 +3766,7 @@ where
         if receipt_path.exists() {
             std::fs::remove_file(&receipt_path)?;
         }
-        sqlite::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
+        retired::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
         return Ok(());
     }
     let node_authorized = matches!(
@@ -4203,7 +3850,7 @@ where
     if receipt_path.exists() {
         std::fs::remove_file(receipt_path)?;
     }
-    sqlite::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
+    retired::delete_provider_install_lineage(paths, &lineage.attempt_id)?;
     Ok(())
 }
 
@@ -8564,15 +8211,6 @@ print("ok")
 "#
 }
 
-fn validate_diarization_runtime(paths: &AppPaths, venv_python: &std::path::Path) -> Result<()> {
-    run_python_checked(
-        paths,
-        venv_python,
-        &["-c", diarization_runtime_validation_code()],
-        "diarization runtime validation failed",
-    )
-}
-
 fn diarization_pack_is_installed(
     all_required_present: bool,
     lockfile_runtime_ready: bool,
@@ -9132,7 +8770,6 @@ const COSYVOICE_MODEL_REVISION: &str = "eec1ae6c79877dbd9379285cf8789c9e0879293d
 const COSYVOICE_WETEXT_REPO: &str = "pengzhendong/wetext";
 const COSYVOICE_WETEXT_REVISION: &str = "b04bc07588601f7619b20efbb01cd1fa7278ccbc";
 const COSYVOICE_PYTORCH_INDEX_URL: &str = "https://download.pytorch.org/whl/cpu";
-const COSYVOICE_PYPI_INDEX_URL: &str = "https://pypi.org/simple";
 const COSYVOICE_TORCH_VERSION: &str = "2.10.0+cpu";
 const COSYVOICE_TORCH_WHEEL_SHA256: &str =
     "17a09465bab2aab8f0f273410297133d8d8fb6dd84dccbd252ca4a4f3a111847";
@@ -9267,250 +8904,6 @@ fn validate_cosyvoice_build_constraints() -> Result<()> {
 fn cosyvoice_sha256_bytes(bytes: &[u8]) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha256::digest(bytes))
-}
-
-fn verify_cosyvoice_wheelhouse_manifest(
-    manifest_path: &std::path::Path,
-    lock_path: &std::path::Path,
-    wheelhouse: &std::path::Path,
-) -> Result<()> {
-    let manifest_metadata = std::fs::symlink_metadata(manifest_path)?;
-    let lock_metadata = std::fs::symlink_metadata(lock_path)?;
-    let wheelhouse_metadata = std::fs::symlink_metadata(wheelhouse)?;
-    if !manifest_metadata.file_type().is_file()
-        || !lock_metadata.file_type().is_file()
-        || !wheelhouse_metadata.file_type().is_dir()
-        || manifest_metadata.len() == 0
-        || lock_metadata.len() == 0
-    {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice pre-install wheelhouse outputs are missing, linked, empty, or not regular"
-                .to_string(),
-        ));
-    }
-    let manifest_bytes = std::fs::read(manifest_path)?;
-    let lock_bytes = std::fs::read(lock_path)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
-    if manifest.get("schema").and_then(serde_json::Value::as_str)
-        != Some("voxvulgi.cosyvoice_wheelhouse.v1")
-        || manifest
-            .get("platform_contract")
-            .and_then(serde_json::Value::as_str)
-            != Some("windows_x64_cp311")
-        || manifest
-            .get("install_contract")
-            .and_then(serde_json::Value::as_str)
-            != Some("no_index_only_binary_require_hashes_v1")
-    {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice pre-install wheelhouse manifest contract mismatch".to_string(),
-        ));
-    }
-    let helper = manifest.get("helper").ok_or_else(|| {
-        EngineError::InstallFailed("CosyVoice wheelhouse helper binding is missing".to_string())
-    })?;
-    if helper.get("sha256").and_then(serde_json::Value::as_str)
-        != Some(COSYVOICE_WHEELHOUSE_HELPER_SHA256)
-        || helper.get("bytes").and_then(serde_json::Value::as_u64)
-            != Some(COSYVOICE_WHEELHOUSE_HELPER.len() as u64)
-    {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice wheelhouse helper identity mismatch".to_string(),
-        ));
-    }
-    let lock = manifest.get("lock").ok_or_else(|| {
-        EngineError::InstallFailed("CosyVoice wheelhouse lock binding is missing".to_string())
-    })?;
-    if lock.get("sha256").and_then(serde_json::Value::as_str)
-        != Some(cosyvoice_sha256_bytes(&lock_bytes).as_str())
-        || lock.get("bytes").and_then(serde_json::Value::as_u64) != Some(lock_bytes.len() as u64)
-    {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice wheelhouse lock identity mismatch".to_string(),
-        ));
-    }
-    let packages = manifest
-        .get("packages")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            EngineError::InstallFailed("CosyVoice wheelhouse package list is missing".to_string())
-        })?;
-    let inventory = manifest
-        .get("wheel_inventory")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            EngineError::InstallFailed("CosyVoice wheel inventory is missing".to_string())
-        })?;
-    if packages.is_empty() || packages.len() != inventory.len() {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice resolved package/wheel count mismatch".to_string(),
-        ));
-    }
-    let mut expected = std::collections::BTreeMap::new();
-    for package in packages {
-        let name = package
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .map(canonical_python_distribution_name)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                EngineError::InstallFailed("CosyVoice resolved package name is missing".to_string())
-            })?;
-        let version = package
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                EngineError::InstallFailed(
-                    "CosyVoice resolved package version is missing".to_string(),
-                )
-            })?;
-        let sha256 = package
-            .get("sha256")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| {
-                value.len() == 64 && value.chars().all(|character| character.is_ascii_hexdigit())
-            })
-            .ok_or_else(|| {
-                EngineError::InstallFailed(
-                    "CosyVoice resolved package SHA256 is missing".to_string(),
-                )
-            })?;
-        let source = package
-            .get("source")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                EngineError::InstallFailed(
-                    "CosyVoice resolved package source is missing".to_string(),
-                )
-            })?;
-        let raw_url = package
-            .get("url")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                EngineError::InstallFailed("CosyVoice resolved package URL is missing".to_string())
-            })?;
-        let parsed_url = url::Url::parse(raw_url).map_err(|error| {
-            EngineError::InstallFailed(format!(
-                "CosyVoice resolved package URL is invalid: {error}"
-            ))
-        })?;
-        let source_valid = (source == "pypi"
-            && parsed_url.scheme() == "https"
-            && parsed_url.host_str() == Some("files.pythonhosted.org")
-            && parsed_url.username().is_empty()
-            && parsed_url.password().is_none())
-            || (source == "governed_local" && parsed_url.scheme() == "file");
-        if !source_valid
-            || expected
-                .insert(name, (version.to_string(), sha256.to_ascii_lowercase()))
-                .is_some()
-        {
-            return Err(EngineError::InstallFailed(
-                "CosyVoice resolved package source or uniqueness check failed".to_string(),
-            ));
-        }
-    }
-    for (name, version, sha256) in COSYVOICE_GOVERNED_PACKAGE_IDENTITIES {
-        if expected.get(name) != Some(&(version.to_string(), sha256.to_string())) {
-            return Err(EngineError::InstallFailed(format!(
-                "CosyVoice governed package identity mismatch: {name}"
-            )));
-        }
-    }
-    let mut observed = std::collections::BTreeMap::new();
-    for wheel in inventory {
-        let name = wheel
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .map(canonical_python_distribution_name)
-            .ok_or_else(|| {
-                EngineError::InstallFailed("CosyVoice wheel name is missing".to_string())
-            })?;
-        let version = wheel
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                EngineError::InstallFailed("CosyVoice wheel version is missing".to_string())
-            })?;
-        let filename = wheel
-            .get("filename")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| {
-                !value.is_empty()
-                    && value.ends_with(".whl")
-                    && !value
-                        .chars()
-                        .any(|character| matches!(character, '/' | '\\' | ':'))
-                    && *value != "."
-                    && *value != ".."
-            })
-            .ok_or_else(|| {
-                EngineError::InstallFailed("CosyVoice wheel filename is unsafe".to_string())
-            })?;
-        let path = wheelhouse.join(filename);
-        let metadata = std::fs::symlink_metadata(&path)?;
-        if !metadata.file_type().is_file()
-            || wheel.get("bytes").and_then(serde_json::Value::as_u64) != Some(metadata.len())
-        {
-            return Err(EngineError::InstallFailed(format!(
-                "CosyVoice wheel is missing, linked, or has a byte-count mismatch: {filename}"
-            )));
-        }
-        let sha256 = cosyvoice_sha256_bytes(&std::fs::read(&path)?);
-        if wheel.get("sha256").and_then(serde_json::Value::as_str) != Some(sha256.as_str())
-            || observed
-                .insert(name, (version.to_string(), sha256))
-                .is_some()
-        {
-            return Err(EngineError::InstallFailed(format!(
-                "CosyVoice wheel identity or uniqueness check failed: {filename}"
-            )));
-        }
-    }
-    if observed != expected {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice wheel inventory differs from the resolved package lock".to_string(),
-        ));
-    }
-    let wheelhouse_entry_count = std::fs::read_dir(wheelhouse)?.count();
-    if wheelhouse_entry_count != inventory.len() {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice wheelhouse contains extra filesystem entries".to_string(),
-        ));
-    }
-    let lock_text = std::str::from_utf8(&lock_bytes)
-        .map_err(|_| EngineError::InstallFailed("CosyVoice hash lock is not UTF-8".to_string()))?;
-    let mut locked = std::collections::BTreeMap::new();
-    for line in lock_text.lines() {
-        let Some((pin, hash)) = line.split_once(" --hash=sha256:") else {
-            return Err(EngineError::InstallFailed(
-                "CosyVoice hash lock contains a non-exact entry".to_string(),
-            ));
-        };
-        let Some((name, version)) = pin.split_once("==") else {
-            return Err(EngineError::InstallFailed(
-                "CosyVoice hash lock contains a non-pinned entry".to_string(),
-            ));
-        };
-        let canonical = canonical_python_distribution_name(name);
-        if hash.len() != 64
-            || !hash.chars().all(|character| character.is_ascii_hexdigit())
-            || locked
-                .insert(canonical, (version.to_string(), hash.to_ascii_lowercase()))
-                .is_some()
-        {
-            return Err(EngineError::InstallFailed(
-                "CosyVoice hash lock identity or uniqueness check failed".to_string(),
-            ));
-        }
-    }
-    if locked != expected {
-        return Err(EngineError::InstallFailed(
-            "CosyVoice hash lock differs from the validated wheel inventory".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 fn cosyvoice_model_graph_code() -> &'static str {
@@ -10904,72 +10297,6 @@ fn cosyvoice_remove_huggingface_local_metadata(staged_root: &std::path::Path) ->
     }
 }
 
-fn cosyvoice_model_source_aggregate_identity(source: &CosyvoiceModelSource) -> String {
-    use sha2::Digest;
-    let mut hasher = sha2::Sha256::new();
-    for file in &source.files {
-        hasher.update(file.path.as_bytes());
-        hasher.update([0]);
-        hasher.update(file.bytes.to_string().as_bytes());
-        hasher.update([0]);
-        hasher.update(file.sha256.as_bytes());
-        hasher.update([b'\n']);
-    }
-    hex::encode(hasher.finalize())
-}
-
-fn cosyvoice_write_model_receipt(
-    path: &std::path::Path,
-    root: &std::path::Path,
-    wetext: bool,
-) -> Result<()> {
-    cosyvoice_validate_exact_model_tree(root, wetext)?;
-    let manifest = cosyvoice_parsed_model_manifest()?;
-    let source = if wetext {
-        &manifest.wetext
-    } else {
-        &manifest.cosyvoice
-    };
-    let (provider, repo, revision) = if wetext {
-        (
-            "modelscope",
-            COSYVOICE_WETEXT_REPO,
-            COSYVOICE_WETEXT_REVISION,
-        )
-    } else {
-        (
-            "huggingface",
-            COSYVOICE_MODEL_REPO,
-            COSYVOICE_MODEL_REVISION,
-        )
-    };
-    let canonical_root = std::fs::canonicalize(root)?;
-    let root_identity = cosyvoice_directory_identity_no_reparse(root)?;
-    let committed_generation = cosyvoice_sha256_bytes(
-        format!(
-            "{}\n{}\n{}\n",
-            COSYVOICE_MODEL_MANIFEST_SHA256, COSYVOICE_MODEL_REVISION, COSYVOICE_WETEXT_REVISION
-        )
-        .as_bytes(),
-    );
-    let receipt = serde_json::json!({
-        "schema": "voxvulgi.cosyvoice_model_receipt.v1",
-        "provider": provider,
-        "repo": repo,
-        "revision": revision,
-        "model_manifest_sha256": COSYVOICE_MODEL_MANIFEST_SHA256,
-        "canonical_root": canonical_root.to_string_lossy(),
-        "root_identity": root_identity,
-        "file_count": source.files.len(),
-        "total_bytes": source.files.iter().map(|file| file.bytes).sum::<u64>(),
-        "exact_tree_identity": cosyvoice_model_source_aggregate_identity(source),
-        "committed_generation": committed_generation,
-        "validation": "exact_files_directories_sizes_sha256_no_links_reopened_identity_v1"
-    });
-    crate::persistence::atomic_write_text(path, &format!("{}\n", receipt))?;
-    Ok(())
-}
-
 fn cosyvoice_install_lifecycle_lock() -> &'static std::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
@@ -11050,33 +10377,6 @@ fn acquire_cosyvoice_install_interprocess_lock(
         "could not acquire the CosyVoice install lock: {}",
         std::io::Error::last_os_error()
     )))
-}
-
-/// WP-0262: install-time warmup ceiling. The CosyVoice class import
-/// (`from cosyvoice.cli.cosyvoice import ...`) has been observed to take >150 s on a
-/// cold venv; the render wrapper's `--warmup` mode enforces a bounded, instrumented
-/// import (default 300 s hard limit via `IMPORT_HARD_LIMIT_SECS`) that fails LOUDLY
-/// with the stall location instead of silently consuming the outer command timeout.
-/// This outer budget is a generous belt-and-suspenders ceiling around that.
-const COSYVOICE_WARMUP_TIMEOUT_SECS: u64 = 12 * 60;
-
-/// WP-0262: run the bounded, instrumented warmup through the render wrapper's
-/// `--warmup` mode (a single canonical import+model-load+synth path shared with the
-/// job-time renderer). A slow/hung `from cosyvoice.cli.cosyvoice import ...` now
-/// surfaces as an explicit, loud error identifying WHERE it stalled rather than a
-/// mystery job-timeout with no audio. This also warms the wetext text-frontend cache
-/// (its only first-run network use) so later dub jobs need no model download.
-fn cosyvoice_warmup_args(
-    repo_dir: &std::path::Path,
-    model_parent: &std::path::Path,
-) -> Vec<String> {
-    let wrapper = repo_dir.join("voxvulgi_cosyvoice_render.py");
-    vec![
-        py_path(&wrapper),
-        "--warmup".to_string(),
-        "--model-dir".to_string(),
-        py_path(model_parent),
-    ]
 }
 
 /// Provision the isolated CosyVoice 2 voice-clone pack: write the engine-pinned render
@@ -12188,32 +11488,6 @@ fn run_python_checked_with_timeout(
         )));
     }
     Ok(())
-}
-
-fn run_python_checked_with_retries(
-    paths: &AppPaths,
-    python: &std::path::Path,
-    args: &[&str],
-    error_prefix: &str,
-    attempts: usize,
-) -> Result<()> {
-    let attempts = attempts.max(1);
-    let mut last_error: Option<String> = None;
-    for attempt in 1..=attempts {
-        match run_python_checked(paths, python, args, error_prefix) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                last_error = Some(err.to_string());
-                if attempt < attempts {
-                    std::thread::sleep(std::time::Duration::from_secs((1_u64 << attempt).min(20)));
-                }
-            }
-        }
-    }
-    Err(EngineError::InstallFailed(format!(
-        "{error_prefix} after {attempts} attempts: {}",
-        last_error.unwrap_or_else(|| "unknown error".to_string())
-    )))
 }
 
 #[cfg(test)]

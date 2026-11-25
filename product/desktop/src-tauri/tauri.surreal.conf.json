@@ -1,9 +1,0 @@
-{
-  "bundle": {
-    "resources": [
-      "watcher/**/*",
-      "voice_backends_seed/**/*",
-      "runtime/surrealdb/surreal.exe"
-    ]
-  }
-}
