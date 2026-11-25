@@ -77,6 +77,8 @@ fn prepare(store: &SurrealTrial) {
     store.prepare_trial_worker_queue().unwrap();
     store.prepare_trial_providers().unwrap();
     store.prepare_auto_retry().unwrap();
+    // The first preparation of a profile pauses its queue; later ones, like a restart, keep it.
+    store.prepare_desktop_worker_queue().unwrap();
     store.query(
         "DEFINE TABLE IF NOT EXISTS media_source_alias SCHEMALESS;
          DEFINE TABLE IF NOT EXISTS image_member_retry SCHEMALESS;
@@ -724,7 +726,7 @@ fn k4_the_backlog_enters_over_a_week_and_local_failures_follow_a_start() {
         assert_eq!(again.wait(at), None);
         let soon = one(store, "RETURN array::len(SELECT VALUE vv_id FROM job WHERE auto_retry_class='local' AND auto_retry_not_before_ms <= $until);",
             json!({"until":now_ms() + 6 * MINUTE}));
-        assert_eq!(soon, 180, "every local failure is due minutes after a start");
+        assert_eq!(soon, 225, "every local failure is due minutes after a start");
     });
 }
 
@@ -771,5 +773,185 @@ fn k4_retry_reads_are_index_backed_at_library_scale() {
         let started = std::time::Instant::now();
         store.auto_retry_pass(paths, now_ms()).unwrap();
         eprintln!("K4 whole pass: {} ms", started.elapsed().as_millis());
+    });
+}
+
+/// A refresh that listed `count` videos: one queued recurring download each; their job ids.
+fn queue_recurring(
+    store: &SurrealTrial, paths: &AppPaths, provider: Provider, id: &str, first: usize, count: usize,
+) -> Vec<String> {
+    let known: BTreeSet<String> = queued_downloads(store, provider).into_iter().collect();
+    store.enqueue_provider_refresh_for_test(paths, provider, id);
+    forget_pacing(store, paths, provider);
+    let work = store.claim_trial_work(&[provider.refresh_kind()], &[&format!("{}_recurring", provider.name())], Some(paths))
+        .unwrap().unwrap_or_else(|| panic!("{} refresh of {id} was not claimed", provider.name()));
+    let now = now_ms();
+    let entries: Vec<_> = (first..first + count).map(|number| (match provider {
+        Provider::Youtube => format!("https://www.youtube.com/watch?v=k5video{number:04}"),
+        Provider::Instagram => format!("https://www.instagram.com/p/K5VIDEO{number:04}/"),
+        Provider::Tiktok => format!("https://www.tiktok.com/@x/video/{}", 7_500_000_000_000_000_000_u64 + number as u64),
+    }, Some(format!("video {number}")), Some(now - number as i64))).collect();
+    let preset = work.legacy_youtube_refresh.as_ref()
+        .map(|plan| crate::jobs::copied_youtube_refresh_preset(paths, plan).unwrap());
+    store.finish_provider_index(&work, provider, &entries, preset.as_ref(), paths).unwrap();
+    queued_downloads(store, provider).into_iter().filter(|id| !known.contains(id)).collect()
+}
+
+fn queued_downloads(store: &SurrealTrial, provider: Provider) -> Vec<String> {
+    one(store, "SELECT VALUE <string>vv_id FROM job WHERE type='download_direct_url' AND status='queued' AND track=$track;",
+        json!({"track":format!("{}_recurring", provider.name())})).as_array().unwrap()
+        .iter().map(|id| id.as_str().unwrap().to_owned()).collect()
+}
+
+fn claim_download(store: &SurrealTrial, paths: &AppPaths, provider: Provider) -> Option<TrialWork> {
+    forget_pacing(store, paths, provider);
+    store.claim_trial_work(&["download_direct_url"], &[&format!("{}_recurring", provider.name())], Some(paths)).unwrap()
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k5_stop_and_resume_hold_the_queued_work_of_every_video_lane() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        for provider in Provider::ALL {
+            let name = provider.name();
+            let id = subscription(store, paths, provider, "stopped");
+            let downloads = queue_recurring(store, paths, provider, &id, 1, 4);
+            assert_eq!(downloads.len(), 4, "{name}");
+            let running = claim_download(store, paths, provider).expect("a download runs");
+            let refresh = store.enqueue_provider_refresh_for_test(paths, provider, &id);
+
+            // Stop: what is queued waits with the reason, what runs finishes.
+            let receipt = store.desktop_set_subscription_stopped(name, &id, true, "operator").unwrap();
+            assert!(receipt.changed && receipt.stopped && receipt.stopped_at_ms.is_some(), "{receipt:?}");
+            assert_eq!((receipt.waiting_jobs, receipt.stopped_by.as_deref()), (4, Some("operator")), "{name}");
+            assert!(store.trial_attempt_running(&running).unwrap());
+            assert!(claim_download(store, paths, provider).is_none(), "{name}");
+            assert!(claim_any(store, paths, provider, true).is_none(), "{name}: neither the refresh");
+            for job_id in downloads.iter().chain([&refresh]).filter(|job_id| **job_id != running.id) {
+                let row = job(store, job_id);
+                assert_eq!((row["status"].as_str(), row["wait_reason"].as_str()), (Some("queued"), Some("subscription_stopped")), "{name}");
+            }
+            assert_eq!(source(store, provider, &id)["active"], 1, "only the stop is recorded");
+            let shown: Option<i64> = match provider {
+                Provider::Youtube => store.desktop_youtube_subscription(paths, &id).unwrap().unwrap().stopped_at_ms,
+                Provider::Instagram => store.desktop_instagram_subscription(paths, &id).unwrap().unwrap().stopped_at_ms,
+                Provider::Tiktok => store.desktop_tiktok_subscription(&id).unwrap().unwrap().stopped_at_ms,
+            };
+            assert_eq!(shown, receipt.stopped_at_ms);
+
+            // Neither a restart, nor the maintenance, nor the schedulers, nor a manual check run it.
+            store.prepare_desktop_worker_queue().unwrap();
+            store.prepare_trial_worker_queue().unwrap();
+            store.query("UPDATE type::record('job',$id) SET status='running', trial_claim_nonce=$nonce RETURN NONE;",
+                json!({"id":running.id,"nonce":running.claim_nonce})).unwrap();
+            store.reconcile_held_jobs("").unwrap();
+            store.desktop_enqueue_provider_subscriptions(paths, name, true, None).unwrap();
+            meta(store, "antibot_instagram_last_enum_dispatch_ms", "0");
+            set_source(store, provider, &id, json!({"last_queued_at_ms":0,"next_allowed_refresh_at_ms":null}));
+            store.queue_due_provider_refresh(provider, Some(paths)).unwrap();
+            assert_eq!(pending_refreshes(store, provider), 1, "{name}");
+            assert!(store.desktop_enqueue_provider_subscription(paths, name, &id, false).is_err());
+            assert!(claim_any(store, paths, provider, true).is_none(), "{name}");
+            // Saving the settings keeps the stop.
+            save_subscription(store, paths, provider, Some(&id), "stopped", true);
+            assert!(source(store, provider, &id)["stopped_at_ms"].is_number());
+            let again = store.desktop_set_subscription_stopped(name, &id, true, "assistant").unwrap();
+            assert_eq!((again.changed, again.stopped_by.as_deref()), (false, Some("operator")));
+
+            // Another running subscription that lists a waiting video lets that one run.
+            let second = subscription(store, paths, provider, "second");
+            let shared = queue_recurring(store, paths, provider, &second, 2, 1);
+            assert!(shared.is_empty(), "the same video is not queued twice");
+            store.reconcile_held_jobs("").unwrap();
+            let work = claim_download(store, paths, provider).unwrap_or_else(|| panic!("{name}: the shared video runs"));
+            assert!(downloads.contains(&work.id));
+            store.cancel_trial_work(&work.id).unwrap();
+            assert!(claim_download(store, paths, provider).is_none(), "{name}");
+
+            // Resume: everything continues.
+            let receipt = store.desktop_set_subscription_stopped(name, &id, false, "assistant").unwrap();
+            assert!(receipt.changed && !receipt.stopped && receipt.stopped_at_ms.is_none());
+            assert!(receipt.released_jobs >= 2, "{name}: {receipt:?}");
+            let mut ran = BTreeSet::new();
+            while let Some(work) = claim_download(store, paths, provider) {
+                ran.insert(work.id.clone());
+                store.cancel_trial_work(&work.id).unwrap();
+            }
+            assert_eq!(ran.len(), 2, "{name}");
+            let work = claim_any(store, paths, provider, true).unwrap_or_else(|| panic!("{name}: the refresh continues"));
+            assert_eq!(work.id, refresh);
+            assert!(job(store, &refresh)["wait_reason"].is_null());
+            store.cancel_trial_work(&refresh).unwrap();
+            store.cancel_trial_work(&running.id).unwrap();
+        }
+        assert!(store.desktop_set_subscription_stopped("youtube", "missing", true, "operator").is_err());
+        assert!(store.desktop_set_subscription_stopped("reddit", "x", true, "operator").is_err());
+        assert!(store.desktop_set_subscription_stopped("youtube", "x", true, "someone").is_err());
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k5_pause_archive_and_mark_deleted_hold_queued_work_too() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        for (provider, act) in [(Provider::Youtube, "deleted"), (Provider::Instagram, "archived"), (Provider::Tiktok, "paused")] {
+            let id = subscription(store, paths, provider, "held");
+            let downloads = queue_recurring(store, paths, provider, &id, 1, 150);
+            match act {
+                "deleted" => { store.desktop_set_youtube_subscription_status(paths, &id, "deleted", "operator").unwrap(); }
+                "archived" => store.desktop_archive_instagram_subscription(&id).unwrap(),
+                _ => { save_subscription(store, paths, provider, Some(&id), "held", false); }
+            }
+            // Parked by the claims, in front of nothing: work of a running subscription behind it runs.
+            let other = subscription(store, paths, provider, "other");
+            let more = queue_recurring(store, paths, provider, &other, 500, 1);
+            let claimed = (0..3).find_map(|_| claim_download(store, paths, provider)).expect("the running subscription is not blocked");
+            assert_eq!(claimed.id, more[0], "{act}");
+            store.cancel_trial_work(&claimed.id).unwrap();
+            assert!(claim_download(store, paths, provider).is_none());
+            let reason = if act == "deleted" { "subscription_deleted" } else { "subscription_paused" };
+            assert_eq!(job(store, &downloads[0])["wait_reason"], reason);
+            assert_eq!(queued_downloads(store, provider).len(), 150, "nothing is canceled");
+            // Active again: the maintenance step releases it.
+            match act {
+                "deleted" => { store.desktop_set_youtube_subscription_status(paths, &id, "normal", "operator").unwrap(); }
+                _ => { save_subscription(store, paths, provider, Some(&id), "held", true); }
+            }
+            let mut cursor = store.reconcile_held_jobs("").unwrap();
+            while !cursor.is_empty() { cursor = store.reconcile_held_jobs(&cursor).unwrap(); }
+            assert!(claim_download(store, paths, provider).is_some(), "{act}");
+            store.query("UPDATE job SET status='canceled' WHERE status IN ['queued','running'] RETURN NONE;", json!({})).unwrap();
+        }
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k5_stop_and_resume_an_image_subscription() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let saved = store.desktop_upsert_image_subscription(serde_json::from_value(json!({
+            "title":"images","source_url":"https://example.org/gallery","active":true,
+        })).unwrap()).unwrap();
+        let first = store.desktop_enqueue_image_subscription(&saved.id, None).unwrap().remove(0).id;
+        let claim = || store.claim_trial_work(&["download_image_batch"], &["image_archive"], Some(paths)).unwrap();
+        let receipt = store.desktop_set_subscription_stopped("image", &saved.id, true, "operator").unwrap();
+        assert_eq!(receipt.waiting_jobs, 1);
+        assert!(claim().is_none());
+        assert_eq!(job(store, &first)["wait_reason"], "subscription_stopped");
+        assert!(store.desktop_image_subscription(&saved.id).unwrap().unwrap().stopped_at_ms.is_some());
+        assert!(store.desktop_enqueue_image_subscription(&saved.id, None).is_err());
+        store.query("UPDATE job SET status='canceled' WHERE status='queued' RETURN NONE;", json!({})).unwrap();
+        store.query("UPDATE image_subscription SET last_queued_at_ms=1, next_allowed_refresh_at_ms=NULL RETURN NONE;", json!({})).unwrap();
+        assert!(store.desktop_enqueue_due_image_subscriptions(None).unwrap().is_empty(), "the scheduler skips it");
+        let receipt = store.desktop_set_subscription_stopped("image", &saved.id, false, "operator").unwrap();
+        assert!(!receipt.stopped);
+        let second = store.desktop_enqueue_due_image_subscriptions(None).unwrap().remove(0).id;
+        assert_eq!(claim().expect("resumed").id, second);
     });
 }

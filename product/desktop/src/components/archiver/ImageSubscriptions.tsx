@@ -4,6 +4,8 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { usePollingLoop } from "../../lib/activity";
 import { SubscriptionEntry } from "./SubscriptionEntry";
 import { SubscriptionTools } from "./SubscriptionTools";
+import { SubscriptionStopButton } from "./SubscriptionStopButton";
+import { SubscriptionWaitLine } from "./SubscriptionWaitLine";
 import { VirtualCollection } from "../VirtualCollection";
 import "./CompleteRecordLists.css";
 import "./ArchiverWorkspace.css";
@@ -28,6 +30,9 @@ type ImageSubscription = {
   last_success_at_ms: number | null;
   last_error: string | null;
   next_allowed_refresh_at_ms: number | null;
+  consecutive_failures: number;
+  attention_reason?: string | null;
+  stopped_at_ms?: number | null;
 };
 
 type ImageSubscriptionsProps = { visible: boolean; defaultFolder: string; activity: ReactNode };
@@ -209,11 +214,12 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
       <div role="row" className="complete-image-source-row complete-record-header"><span role="columnheader">Select</span><span role="columnheader">Source</span><span role="columnheader">Status</span><span role="columnheader">Last saved</span><span role="columnheader">Actions</span></div>
       <VirtualCollection totalCount={matching.length} getItem={(index) => matching[index]} getItemKey={(row) => row.id} resetKey={`${search}:${status}`} label="All matching image sources" testId="image-source-list" estimateSize={92} enabled={visible} empty={loaded ? "No saved image sources match this search." : "Reading saved image sources…"} renderItem={(row) => <div role="row" className="complete-image-source-row" key={row.id} data-testid={`image-source-${row.id}`}>
         <div role="cell"><input type="checkbox" checked={selected.has(row.id)} data-agent-action-id={`archiver.images.subscription.select.${row.id}`} data-agent-effect-class="read_only" aria-label={`Select ${row.title}`} onChange={() => setSelected((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })} /></div>
-        <div role="cell"><strong>{row.title}</strong><div className="image-source-url" title={row.source_url}>{row.source_url}</div></div>
-        <div role="cell">{!row.active ? "Archived" : row.last_job_status === "running" ? "Checking and saving images" : row.last_job_status === "queued" ? "Waiting to check" : row.last_job_status === "failed" ? "Check failed" : row.last_job_status === "canceled" ? "Check stopped" : row.last_success_at_ms ? "Last run finished" : "Not checked yet"}{row.last_error && <details><summary>Check error</summary>{row.last_error}</details>}</div>
+        <div role="cell"><strong>{row.title}</strong><div className="image-source-url" title={row.source_url}>{row.source_url}</div><SubscriptionWaitLine sub={row} testId={`subscription-wait-${row.id}`} /></div>
+        <div role="cell">{!row.active ? "Archived" : row.stopped_at_ms ? "Stopped" : row.last_job_status === "running" ? "Checking and saving images" : row.last_job_status === "queued" ? "Waiting to check" : row.last_job_status === "failed" ? "Check failed" : row.last_job_status === "canceled" ? "Check stopped" : row.last_success_at_ms ? "Last run finished" : "Not checked yet"}{row.last_error && <details><summary>Check error</summary>{row.last_error}</details>}</div>
         <div role="cell">{row.last_success_at_ms ? new Date(row.last_success_at_ms).toLocaleString() : "Never"}</div>
         <div role="cell"><details><summary>Actions</summary><div className="image-source-actions">
-          <button type="button" disabled={busy || !row.active} data-agent-action-id={`archiver.images.subscription.check.${row.id}`} data-agent-effect-class="reversible_state_change" onClick={() => void checkSources([row.id])}>Check now</button>
+          <SubscriptionStopButton lane="image" id={row.id} title={row.title} stopped={Boolean(row.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh().catch((failure) => setError(String(failure))); }} onError={setError} />
+          <button type="button" disabled={busy || !row.active || Boolean(row.stopped_at_ms)} data-agent-action-id={`archiver.images.subscription.check.${row.id}`} data-agent-effect-class="reversible_state_change" onClick={() => void checkSources([row.id])}>Check now</button>
           <button type="button" disabled={busy} data-agent-action-id={`archiver.images.subscription.edit.${row.id}`} data-agent-effect-class="read_only" onClick={() => edit(row)}>Edit</button>
           <button type="button" disabled={busy || !row.active} onClick={() => void archiveSources([row.id])}>Archive source</button>
         </div></details></div>

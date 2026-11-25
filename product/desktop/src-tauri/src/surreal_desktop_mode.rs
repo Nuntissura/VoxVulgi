@@ -227,6 +227,19 @@ async fn library_selection_snapshot(
     query_store(state, move |store| store.desktop_library_selection_snapshot(&options)).await
 }
 
+/// Stops or resumes one subscription on any lane (`youtube`, `instagram`, `tiktok`, `image`).
+#[tauri::command]
+async fn subscription_set_stopped(
+    app: tauri::AppHandle, state: State<'_, Arc<SurrealTrial>>,
+    provider: String, id: String, stopped: bool,
+) -> Result<voxvulgi_engine::surreal_desktop_subscription_stop::SubscriptionStopReceipt, String> {
+    let receipt = query_store(state, move |store| {
+        store.desktop_set_subscription_stopped(&provider, &id, stopped, "operator")
+    }).await?;
+    if let Some(queue) = app.try_state::<DesktopQueue>() { queue.workers.wake(); }
+    Ok(receipt)
+}
+
 #[tauri::command]
 async fn playlist_exclusion_page(
     state: State<'_, Arc<SurrealTrial>>, subscription_id: String, query: String,
@@ -2598,7 +2611,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::jobs_track_activity, self::jobs_activity_page, self::jobs_track_runtime_get,
             self::jobs_queued_download_batch_ids,
             self::library_query_rows, self::library_collection_snapshot, self::library_selection_snapshot,
-            self::playlist_exclusion_page, self::playlist_exclusion_matching_ids,
+            self::subscription_set_stopped, self::playlist_exclusion_page, self::playlist_exclusion_matching_ids,
             self::playlist_exclude_selected, self::playlist_restore_selected, self::library_subscription_removal_history,
             self::library_file_delete, self::library_operator_deleted_redownload,
             self::library_get, self::localization_workspace_query, self::localization_workspace_list,

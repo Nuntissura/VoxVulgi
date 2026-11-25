@@ -39,6 +39,11 @@ pub struct ImageSubscriptionRow {
     /// What the operator could do or should know after a failed check. Display only.
     #[serde(default)]
     pub attention_reason: Option<String>,
+    /// Set while the operator has stopped the subscription.
+    #[serde(default)]
+    pub stopped_at_ms: Option<i64>,
+    #[serde(default)]
+    pub stopped_by: Option<String>,
     /// Set after a check that failed as a whole: its next try is then the stored time.
     #[serde(default)]
     pub retry_kind: Option<String>,

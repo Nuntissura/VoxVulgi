@@ -963,11 +963,16 @@ fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerContr
     let mut start_retries = crate::surreal_desktop_retry_schedule::StartRetries::new();
     let stopped = || control.stopped.load(Ordering::Acquire);
     let mut next_start_retries = Instant::now();
+    let mut held_cursor = String::new();
     while !stopped() {
         if Instant::now() >= next_start_retries {
             next_start_retries = Instant::now() + MAINTENANCE_TICK;
             if let Err(error) = start_retries.tick(store, paths) {
                 eprintln!("Could not schedule the retries of this start: {error}");
+            }
+            match store.reconcile_held_jobs(&held_cursor) {
+                Ok(next) => held_cursor = next,
+                Err(error) => eprintln!("Could not check the work that waits for its subscription: {error}"),
             }
         }
         if let Err(error) = auto_retry.tick(store, paths, Instant::now()) {

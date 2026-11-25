@@ -41,6 +41,11 @@ pub struct InstagramSubscriptionRow {
     /// What the operator could do or should know after a failed refresh. Display only.
     #[serde(default)]
     pub attention_reason: Option<String>,
+    /// Set while the operator has stopped the subscription.
+    #[serde(default)]
+    pub stopped_at_ms: Option<i64>,
+    #[serde(default)]
+    pub stopped_by: Option<String>,
     pub consecutive_successes: i64,
     pub last_canonical_discovery_count: i64,
     pub cursor_json: Option<String>,

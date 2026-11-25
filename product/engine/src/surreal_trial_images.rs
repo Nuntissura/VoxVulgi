@@ -230,6 +230,9 @@ impl SurrealTrial {
         if !source.active {
             return Err("Image subscription is archived; enable it before checking".into());
         }
+        if source.stopped_at_ms.is_some() {
+            return Err("This subscription is stopped. Resume it before checking it.".into());
+        }
         if !image_source_allowed(origin, &source.source_url) {
             if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }
             return Err("Image subscription source is outside the authorized request scope".into());
@@ -283,7 +286,7 @@ impl SurrealTrial {
 }
 
 fn image_subscription_due(source: &ImageSubscriptionRow, now: i64) -> bool {
-    source.active && !matches!(source.last_job_status.as_deref(), Some("queued" | "running"))
+    source.active && source.stopped_at_ms.is_none() && !matches!(source.last_job_status.as_deref(), Some("queued" | "running"))
         && source.next_allowed_refresh_at_ms.is_none_or(|next| next <= now)
         && (source.retry_kind.is_some() || source.last_queued_at_ms.is_none_or(|last|
             last <= now.saturating_sub(source.refresh_interval_minutes.saturating_mul(60_000))))

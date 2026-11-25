@@ -36,6 +36,10 @@ const BRIDGE_QUEUE_WRITES: &[&str] = &[
     "instagram_subscriptions_delete", "tiktok_subscriptions_delete",
     "image_subscriptions_queue_one", "image_subscriptions_queue_due",
     "image_subscriptions_upsert", "image_subscriptions_archive",
+    "youtube_subscriptions_stop", "youtube_subscriptions_resume",
+    "instagram_subscriptions_stop", "instagram_subscriptions_resume",
+    "tiktok_subscriptions_stop", "tiktok_subscriptions_resume",
+    "image_subscriptions_stop", "image_subscriptions_resume",
     "jobs_enqueue_import_local", "jobs_enqueue_asr_local", "jobs_enqueue_translate_local", "jobs_enqueue_diarize_local_v1",
     "jobs_enqueue_localization_run_v1", "jobs_enqueue_dub_voice_preserving_v1",
     "jobs_enqueue_mix_dub_preview_v1", "jobs_enqueue_mux_dub_preview_v1",
@@ -773,6 +777,17 @@ fn bridge_queue_command(
             let service = command.split('_').next().ok_or("Missing subscription service")?;
             serde_json::to_value(queue_provider_subscription(
                 store, paths, service, input["id"].as_str().ok_or("Provide exact subscription ID")?,
+            )?)
+        }
+        // The same action as Stop / Resume in the window; the receipt says how many queued jobs
+        // wait or continue.
+        "youtube_subscriptions_stop" | "youtube_subscriptions_resume" | "instagram_subscriptions_stop"
+        | "instagram_subscriptions_resume" | "tiktok_subscriptions_stop" | "tiktok_subscriptions_resume"
+        | "image_subscriptions_stop" | "image_subscriptions_resume" => {
+            let provider = command.split('_').next().ok_or("Missing subscription service")?;
+            serde_json::to_value(store.desktop_set_subscription_stopped(
+                provider, input["id"].as_str().ok_or("Provide exact subscription ID")?,
+                command.ends_with("_stop"), "assistant",
             )?)
         }
         "youtube_subscriptions_subscribe" | "youtube_subscriptions_upsert" => {

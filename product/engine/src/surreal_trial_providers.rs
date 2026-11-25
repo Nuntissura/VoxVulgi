@@ -187,7 +187,7 @@ SELECT params_json FROM job WITH INDEX idx_vv_provider_refresh_pending
 const SCHEDULE_CANDIDATES: &str = r#"
 SELECT *, last_queued_at_ms ?? 0 AS schedule_order
 FROM {table}
-WHERE active IN [1,true] AND (source_status ?? 'normal') != 'deleted'
+WHERE active IN [1,true] AND (source_status ?? 'normal') != 'deleted' AND (stopped_at_ms ?? NULL) = NULL
     AND (next_allowed_refresh_at_ms ?? 0) <= $now
     -- A failed source is due at its own next try, not only once per interval.
     AND ($force OR (last_queued_at_ms ?? 0) = 0 OR (consecutive_failures ?? 0) > 0
@@ -1051,6 +1051,9 @@ fn check_refresh_source(source: &Value, allow_paused: bool, hold_browser_session
     if deleted || (!allow_paused && (source["active"] == 0 || source["active"] == false)) {
         return Err("The copied subscription is paused or deleted".into());
     }
+    if source["stopped_at_ms"].is_number() {
+        return Err("This subscription is stopped. Resume it before checking it.".into());
+    }
     let browser = &source["use_browser_cookies"];
     if !hold_browser_session && flag(browser) {
         return Err("The copied subscription requires its original browser session. Enroll a separate test source.".into());
@@ -1074,6 +1077,7 @@ fn saved_number(value: &Value) -> Option<i64> {
 fn scheduled_source_due(source: &Value, now: i64, force: bool) -> bool {
     if ["lifecycle_status", "manual_status", "subscription_status", "source_status"]
         .iter().any(|field| source[*field] == "deleted")
+        || source["stopped_at_ms"].is_number()
         || source["next_allowed_refresh_at_ms"].as_i64().is_some_and(|due| due > now)
     {
         return false;

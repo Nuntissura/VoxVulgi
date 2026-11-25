@@ -73,6 +73,8 @@ FOR $change IN $reopens {
             };
         } ELSE {
             LET $tickets = UPDATE $ticket SET attempt_no=$change.patch.attempt_no,
+                -- A job that waited for its subscription returns to its own queue.
+                dispatch_queue = IF dispatch_queue = 'subscription_held' { held_dispatch_queue ?? 'standard' } ELSE { dispatch_queue },
                 copied_destination_sha256 = IF ($change.ticket_destination ?? NULL) != NULL {
                     $change.ticket_destination
                 } ELSE IF $change.patch.params_json = $change.expected_params {
@@ -303,7 +305,7 @@ pub(crate) fn reopen(
             "track": track, "lane": lane, "attempt_no": attempt_no+1,
             "media_retry_not_before_ms": null, "retry_of_job_id": null, "retry_replacement_job_id": null,
             "auto_retry_provider": null, "auto_retry_class": null, "auto_retry_not_before_ms": null,
-            "auto_retry_count": null
+            "auto_retry_count": null, "wait_reason": null
         }
     }))
 }

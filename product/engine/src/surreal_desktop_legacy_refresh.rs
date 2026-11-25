@@ -110,6 +110,7 @@ DEFINE FUNCTION OVERWRITE fn::vv_legacy_youtube_refresh_ready($plan: object, $no
     LET $source = type::record('youtube_subscription', $plan.source_id);
     RETURN fn::vv_legacy_youtube_refresh_matches($plan)
         AND ($plan.manual_order != NULL OR $source.active IN [1, true])
+        AND ($source.stopped_at_ms ?? NULL) = NULL
         -- The operator's own check goes ahead of this source's wait.
         AND ($plan.manual_order != NULL OR ($source.next_allowed_refresh_at_ms ?? 0) <= $now)
         AND (!$plan.requires_session OR $has_session);

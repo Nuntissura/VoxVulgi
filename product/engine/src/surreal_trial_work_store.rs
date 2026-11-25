@@ -220,6 +220,16 @@ fn prefer_candidate(candidate: &mut Option<Value>, incoming: Option<&Value>) -> 
 /// How long an approved repair waits when its storage was unreachable or slow at claim time.
 const REPAIR_STORAGE_RETRY_MS: i64 = 30_000;
 
+/// Parked jobs one claim passes over before the next pass of the lane.
+const PARKED_PER_CLAIM: usize = 100;
+
+enum Claim {
+    Work(Box<TrialWork>),
+    Nothing,
+    /// The candidate waits for its subscription now.
+    Parked,
+}
+
 enum RepairGate {
     /// Not a repair this claim can admit; the claim's existing guards cancel the job.
     Unauthorized,
@@ -331,7 +341,21 @@ LET $canary = $policy.mode = 'cooldown';
 LET $policy_hold = IF $canary {
     $policy.due > $now OR fn::vv_youtube_canary_active($policy)
 } ELSE { false };
-IF meta:trial_worker_paused.value != '1'
+-- A stopped, paused or deleted subscription holds its queued work; a manual check of a paused
+-- YouTube subscription runs.
+LET $waits = IF $desktop = false OR $subscription = NULL { NONE }
+    ELSE IF $kind = 'download_direct_url' {
+        fn::vv_download_waits($subscription.provider, $subscription.id, string::slice($subscription.media, 1))
+    } ELSE {
+        LET $state = fn::vv_subscription_state($subscription.table, $subscription.id);
+        IF $state IN ['runs', 'unknown'] OR ($state = 'paused' AND $refresh_projection != NULL
+            AND $refresh_projection.manual_order != NULL AND $refresh_projection.manual_order != NONE) { NONE } ELSE { $state }
+    };
+LET $parked = $waits != NONE AND $waits != NULL AND $ticket.job_id = $id AND $ticket.attempt_no = $attempt
+    AND $record.status = 'queued' AND $record.attempt_no = $attempt AND $record.params_json = $params_json;
+IF $parked {
+    fn::vv_park_job($id, $subscription.provider, <string>$subscription.id, $waits);
+} ELSE IF meta:trial_worker_paused.value != '1'
     AND ($pace_key = NULL OR (type::record('meta', $pace_key).value ?? '') = $pace_seen)
     AND $ticket.job_id = $id AND $ticket.attempt_no = $attempt
     AND ($ticket.copied_destination_sha256 ?? NULL) = $copied_destination_sha256
@@ -404,6 +428,7 @@ IF meta:trial_worker_paused.value != '1'
     };
 };
 COMMIT TRANSACTION;
+RETURN $parked;
 SELECT vv_id, $canary AS canary, $policy.version ?? 0 AS policy_version
     FROM $record WHERE status = 'running' AND attempt_no = $attempt
     AND trial_claim_nonce = $claim_nonce;
@@ -710,6 +735,21 @@ impl TrialWork {
             policy_version: 0, batch_id: Value::Null,
         }
     }
+    /// The subscription this work belongs to, for the claim; `None` for single downloads.
+    fn subscription_scope(&self) -> Option<Value> {
+        let (provider, id) = match (self.provider(), self.kind.as_str()) {
+            (Some(provider), _) if self.track.ends_with("_recurring") => (
+                provider.name(),
+                self.legacy_youtube_refresh.as_ref().map(|plan| plan.source_id.as_str())
+                    .or_else(|| self.params["subscription_id"].as_str())?,
+            ),
+            (None, IMAGES) => ("image", self.params["source_subscription_id"].as_str()?),
+            _ => return None,
+        };
+        let media = canonical_media_source(self.source_url()).map(|source| source.media_id).unwrap_or_default();
+        Some(json!({"provider":provider,"table":format!("{provider}_subscription"),"id":id,"media":format!("~{media}")}))
+    }
+
     /// An image job of a subscription is the only recurring work whose track does not say so.
     fn lane(&self) -> &'static str {
         if self.track.ends_with("_recurring") || self.params["source_subscription_id"].is_string() { "recurring" } else { "single" }
@@ -795,6 +835,7 @@ impl SurrealTrial {
         let _guard = self.lock_trial_work()?;
         self.query(include_str!("surreal_trial_youtube_policy.surql"), json!({}))?;
         self.query(crate::surreal_desktop_auto_retry::SUBSCRIPTION_FUNCTIONS, json!({}))?;
+        self.query(crate::surreal_desktop_subscription_stop::PARK_FUNCTION, json!({}))?;
         self.query(
             "DEFINE TABLE IF NOT EXISTS trial_worker_ticket SCHEMALESS;
              DEFINE FIELD IF NOT EXISTS dispatch_queue ON trial_worker_ticket TYPE string DEFAULT 'standard';
@@ -915,9 +956,24 @@ impl SurrealTrial {
         Ok((candidate.map(|row| (row, cookie)), anonymous_held))
     }
 
+    /// Claims the next job. Work that waits for its subscription is parked on the way, so it never
+    /// stands in front of work that may run.
     pub(crate) fn claim_trial_work(
         &self, kinds: &[&str], tracks: &[&str], desktop: Option<&AppPaths>,
     ) -> Result<Option<TrialWork>, String> {
+        for _ in 0..PARKED_PER_CLAIM {
+            match self.claim_next_work(kinds, tracks, desktop)? {
+                Claim::Work(work) => return Ok(Some(*work)),
+                Claim::Nothing => return Ok(None),
+                Claim::Parked => {}
+            }
+        }
+        Ok(None)
+    }
+
+    fn claim_next_work(
+        &self, kinds: &[&str], tracks: &[&str], desktop: Option<&AppPaths>,
+    ) -> Result<Claim, String> {
         let state = self.query(r#"RETURN {
             trial_paused: meta:trial_worker_paused.value = '1',
             desktop_held: meta:surreal_desktop_dispatch_allowed.value != '1',
@@ -929,18 +985,18 @@ impl SurrealTrial {
             desktop.is_some() && tracks.iter().any(|track| track.starts_with(provider.name()))
         });
         if state["trial_paused"] == true || desktop.is_some() && state["desktop_held"] == true {
-            return Ok(None);
+            return Ok(Claim::Nothing);
         }
         if tracks.iter().any(|track| track.starts_with("youtube_"))
             && desktop.is_some_and(crate::provider_start_gate::youtube_startup_pending)
         {
-            return Ok(None);
+            return Ok(Claim::Nothing);
         }
         let now = now_ms();
         let gate = match gate_provider {
             Some(provider) => match self.provider_gate(provider, kinds, tracks, now)? {
                 Some(gate) => Some(gate),
-                None => return Ok(None),
+                None => return Ok(Claim::Nothing),
             },
             None => None,
         };
@@ -993,7 +1049,7 @@ impl SurrealTrial {
             }
         }
         let Some(row) = candidate else {
-            return Ok(None);
+            return Ok(Claim::Nothing);
         };
         let id = row["job_id"]
             .as_str()
@@ -1092,7 +1148,7 @@ impl SurrealTrial {
                 match self.installed_repair_gate(paths, &work, item_id, now)? {
                     RepairGate::Probed(probe) => probe,
                     RepairGate::Unauthorized => Value::Null,
-                    RepairGate::Deferred => return Ok(None),
+                    RepairGate::Deferred => return Ok(Claim::Nothing),
                 }
             }
             _ => Value::Null,
@@ -1115,6 +1171,7 @@ impl SurrealTrial {
                 "policy_provider":work.policy_scope.as_ref().map(|scope| scope.provider.name()),
                 "fingerprint":format!("~{fingerprint}"), "epoch":format!("~{epoch}"),
                 "operation":work.policy_scope.as_ref().map(|scope| scope.operation),
+                "subscription":work.subscription_scope(),
                 "pace_key":gate.as_ref().map(|gate| gate.pace_key.as_str()),
                 "pace_seen":gate.as_ref().map(|gate| gate.pace_seen.as_str())
             }),
@@ -1128,9 +1185,11 @@ impl SurrealTrial {
             if let Some(paths) = desktop {
                 self.begin_subscription_index_receipt(paths, &work, now);
             }
-            Ok(Some(work))
+            Ok(Claim::Work(Box::new(work)))
+        } else if result.iter().rev().nth(1) == Some(&Value::Bool(true)) {
+            Ok(Claim::Parked)
         } else {
-            Ok(None)
+            Ok(Claim::Nothing)
         }
     }
 

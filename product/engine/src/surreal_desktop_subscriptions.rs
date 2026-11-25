@@ -21,7 +21,7 @@ const YOUTUBE_FIELDS: &str = "
 vv_id AS id, title, source_url, folder_map, output_dir_override, library_id,
 browser_cookie_source, use_browser_cookies, active, preset_id, refresh_interval_minutes,
 last_queued_at_ms, last_error_at_ms, consecutive_failures, next_allowed_refresh_at_ms,
-attention_reason, last_failure_class, created_at_ms, updated_at_ms, source_status, source_status_changed_at_ms,
+attention_reason, last_failure_class, stopped_at_ms, stopped_by, created_at_ms, updated_at_ms, source_status, source_status_changed_at_ms,
 source_status_change_source, last_checked_at_ms, upstream_total, last_new_found,
 last_refresh_queued, last_error_message, false AS auth_session_configured";
 
@@ -31,7 +31,7 @@ use_browser_cookies, browser_cookie_source, active, refresh_interval_minutes,
 max_items_per_refresh, include_posts, include_reels, include_stories, last_attempt_at_ms,
 last_success_at_ms, last_error_at_ms, last_error, consecutive_failures, next_allowed_refresh_at_ms,
 provider_name, provider_version, capability_epoch, last_failure_class, last_failure_message_hash,
-hold_reason, attention_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
+hold_reason, attention_reason, stopped_at_ms, stopped_by, consecutive_successes, last_canonical_discovery_count, cursor_json,
 last_queued_at_ms, created_at_ms, updated_at_ms, false AS auth_session_configured";
 
 const TIKTOK_FIELDS: &str = "
@@ -40,7 +40,7 @@ use_browser_cookies, browser_cookie_source, active, refresh_interval_minutes,
 max_items_per_refresh, last_queued_at_ms, last_attempt_at_ms, last_success_at_ms,
 last_error_at_ms, last_error, consecutive_failures, next_allowed_refresh_at_ms, provider_name,
 provider_version, capability_epoch, last_failure_class, last_failure_message_hash,
-hold_reason, attention_reason, consecutive_successes, last_canonical_discovery_count, cursor_json,
+hold_reason, attention_reason, stopped_at_ms, stopped_by, consecutive_successes, last_canonical_discovery_count, cursor_json,
 created_at_ms, updated_at_ms";
 
 const IMAGE_FIELDS: &str = "
@@ -48,7 +48,7 @@ vv_id AS id, title, source_url, source_kind, output_dir_override, active,
 refresh_interval_minutes, max_pages, delay_ms, allow_cross_domain, follow_content_links,
 skip_url_keywords_json, last_job_id, last_queued_at_ms, last_attempt_at_ms, last_success_at_ms,
 last_error_at_ms, last_error, next_allowed_refresh_at_ms, consecutive_failures,
-attention_reason, retry_kind, created_at_ms, updated_at_ms";
+attention_reason, retry_kind, stopped_at_ms, stopped_by, created_at_ms, updated_at_ms";
 
 const RETURN_ROWS: &str = "RETURN $rows;";
 const YOUTUBE_WITH_GROUPS: &str = r#"

@@ -83,6 +83,11 @@ pub struct YoutubeSubscriptionRow {
     /// What the operator could do or should know after a failed refresh. Display only.
     #[serde(default)]
     pub attention_reason: Option<String>,
+    /// Set while the operator has stopped the subscription.
+    #[serde(default)]
+    pub stopped_at_ms: Option<i64>,
+    #[serde(default)]
+    pub stopped_by: Option<String>,
     #[serde(default)]
     pub last_failure_class: Option<String>,
     // WP-0322 B3: derived (not stored) next scheduled refresh time, so the UI can show "next

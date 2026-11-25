@@ -11,6 +11,7 @@ import { useCollectionColumns } from "../lib/useCollectionColumns";
 import { usePagedRows } from "../lib/usePagedRows";
 import { createLibraryCollection, libraryCollectionReader, type LibraryGroupingItem } from "../lib/libraryCollection";
 import { ImageSubscriptions } from "../components/archiver/ImageSubscriptions";
+import { SubscriptionStopButton } from "../components/archiver/SubscriptionStopButton";
 import { SubscriptionWaitLine } from "../components/archiver/SubscriptionWaitLine";
 import { SubscriptionMedia } from "../components/archiver/SubscriptionMedia";
 import { MediaDestination } from "../components/archiver/MediaDestination";
@@ -309,6 +310,7 @@ function formatRefreshIntervalHours(minutes: number): string {
 //   - "idle"        -> nothing in flight.
 type SubscriptionRunState =
   | "deleted"
+  | "stopped"
   | "unavailable"
   | "checking"
   | "downloading"
@@ -329,6 +331,7 @@ function subscriptionRunState(
     source_status: YoutubeSubscriptionSourceStatus;
     consecutive_failures: number;
     next_allowed_refresh_at_ms: number | null;
+    stopped_at_ms?: number | null;
   },
   activity: ResolvedSubscriptionActivity,
 ): SubscriptionRunState {
@@ -337,6 +340,8 @@ function subscriptionRunState(
   if (activity.running > 0) return "downloading";
   // Checking ONLY while enumerating/refreshing — never for queued-but-not-running downloads.
   if (activity.isRefreshing || activity.checking) return "checking";
+  // Stopped by the operator: what is still running was shown above, the rest waits.
+  if (sub.stopped_at_ms) return "stopped";
   // Queued with nothing running yet reads as "Waiting", not "Downloading".
   if (activity.queued > 0) return "waiting";
   if (sub.source_status === "unavailable") return "unavailable";
@@ -366,6 +371,14 @@ function subscriptionRunPresentation(state: SubscriptionRunState): {
         pillClassName: "sub-pill-error",
         pillStyle: { background: "rgba(71, 85, 105, 0.18)", color: "#334155" },
         barClassName: "sub-bar-fill-error",
+        barStyle: { background: "#64748b" },
+      };
+    case "stopped":
+      return {
+        label: "Stopped",
+        pillClassName: "sub-pill-idle",
+        pillStyle: { background: "rgba(71, 85, 105, 0.18)", color: "#334155" },
+        barClassName: "sub-bar-fill-idle",
         barStyle: { background: "#64748b" },
       };
     case "unavailable":
@@ -5687,7 +5700,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                       <div className="row sub-detail-actions">
                         <button
                           type="button"
-                          disabled={busy || sub.source_status === "deleted"}
+                          disabled={busy || sub.source_status === "deleted" || Boolean(sub.stopped_at_ms)}
                           onClick={() => queueSubscription(sub.id)}
                           data-agent-action-id={`subscriptions.check.${sub.id}`} data-agent-effect-class="reversible_state_change"
                           title={
@@ -5700,6 +5713,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         >
                           Check now
                         </button>
+                        <SubscriptionStopButton lane="youtube" id={sub.id} title={sub.title} stopped={Boolean(sub.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh(); }} onError={setError} />
                         <button
                           type="button"
                           disabled={busy}
@@ -6275,7 +6289,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         </div>
                         <div className="sub-detail-badge-group">
                           <span className={`sub-status-badge ${sub.active ? "sub-status-badge--active" : "sub-status-badge--paused"}`}>
-                            {sub.active ? "Active" : "Paused"}
+                            {sub.stopped_at_ms ? "Stopped" : sub.active ? "Active" : "Paused"}
                           </span>
                           {isUpdating ? (
                             <span className="sub-status-badge sub-status-badge--updating">
@@ -6350,9 +6364,10 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         />
                       ) : null}
                       <div className="row sub-detail-actions">
-                        <button type="button" disabled={busy} onClick={() => queueInstagramSubscription(sub.id)}>
+                        <button type="button" disabled={busy || Boolean(sub.stopped_at_ms)} onClick={() => queueInstagramSubscription(sub.id)}>
                           Queue now
                         </button>
+                        <SubscriptionStopButton lane="instagram" id={sub.id} title={sub.title} stopped={Boolean(sub.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh(); }} onError={setError} />
                         <button type="button" disabled={busy} onClick={() => editInstagramSubscription(sub)}>
                           Edit
                         </button>
@@ -6566,7 +6581,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <strong>{sub.title}</strong>
                       <div style={{ color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.source_url}</div>
-                      <small>{sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
+                      <small>{sub.stopped_at_ms ? "Stopped" : sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
                       <SubscriptionWaitLine sub={sub} testId={`subscription-wait-${sub.id}`} />
                       {sub.last_error ? (
                         <FailureExplainer
@@ -6578,7 +6593,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         />
                       ) : null}
                     </div>
-                    <button type="button" disabled={busy} onClick={() => queueTiktokSubscription(sub.id)}>Queue now</button>
+                    <button type="button" disabled={busy || Boolean(sub.stopped_at_ms)} onClick={() => queueTiktokSubscription(sub.id)}>Queue now</button>
+                    <SubscriptionStopButton lane="tiktok" id={sub.id} title={sub.title} stopped={Boolean(sub.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh(); }} onError={setError} />
                     <button type="button" disabled={busy} onClick={() => editTiktokSubscription(sub)}>Edit</button>
                     <button type="button" disabled={busy} onClick={() => deleteTiktokSubscription(sub.id)}>Archive</button>
                   </div>
