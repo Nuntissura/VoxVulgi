@@ -69,6 +69,7 @@ pub mod surreal_desktop_legacy_refresh;
 mod surreal_desktop_library;
 mod surreal_desktop_downloads;
 mod surreal_media_observation;
+mod surreal_provider_metadata;
 pub mod surreal_desktop_localization;
 mod surreal_desktop_localization_run;
 mod surreal_desktop_voice_presets;
@@ -102,3 +103,5 @@ pub mod surreal_parity_installed_sources;
 
 #[cfg(all(test, windows))]
 mod surreal_nas_store_tests;
+#[cfg(all(test, windows))]
+mod surreal_lost_behaviour_store_tests;

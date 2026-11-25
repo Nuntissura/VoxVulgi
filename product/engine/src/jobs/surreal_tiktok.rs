@@ -55,7 +55,11 @@ pub(crate) fn trial_tiktok_download(
             canceled,
         );
     }
-    let direct_error = match resolve_tiktok_embed_video_target(url.as_str(), None) {
+    let resolved = resolve_tiktok_embed_video_target(url.as_str(), None);
+    if let Ok(resolved) = &resolved {
+        resolved.persist_metadata()?;
+    }
+    let direct_error = match resolved {
         Ok(resolved) if is_tiktok_media_url(&resolved.target.url) => {
             match transfer_trial_video(paths, &resolved.target.url, id, output, canceled) {
                 Ok(path) => return Ok(path),
@@ -147,21 +151,62 @@ pub(crate) fn parse_refresh_items(
             "provider returned no verified video entries".into(),
         ));
     }
-    items
+    let sink = crate::surreal_provider_metadata::metadata_sink_for_current_thread();
+    let mut metadata = Vec::new();
+    let entries = items
         .into_iter()
         .map(|item| {
-            let (url, _) = video_url(&item.source_url)
+            let (url, id) = video_url(&item.source_url)
                 .filter(|(_, id)| item.media_id.as_deref() == Some(id.as_str()))
                 .ok_or_else(|| {
                     index_error("provider returned a video with an unverified identity".into())
                 })?;
+            let url: String = url.into();
+            if let Some(sink) = sink.as_deref() {
+                metadata.push(profile_metadata_observation(sink, &url, &id, &item));
+            }
             Ok((
-                url.into(),
+                url,
                 item.title,
                 item.published_at_ms.filter(|timestamp| *timestamp > 0),
             ))
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    // The whole index is verified before any of it is stored; a failed write fails the refresh.
+    if let Some(sink) = sink.as_deref() {
+        sink.upsert_enumeration(metadata)?;
+    }
+    Ok(entries)
+}
+
+/// What a TikTok profile index reported about one video (`tiktok_profile_enumeration`).
+fn profile_metadata_observation(
+    sink: &crate::surreal_provider_metadata::JobMetadataSink,
+    url: &str,
+    video_id: &str,
+    item: &super::FlatPlaylistItem,
+) -> crate::provider_metadata::ProviderMetadataObservation {
+    crate::provider_metadata::ProviderMetadataObservation {
+        service: "tiktok".to_string(),
+        media_id: format!("video:{video_id}"),
+        raw_title: item.title.clone(),
+        uploader_id: item.uploader_id.clone(),
+        uploader_name: item.uploader_name.clone(),
+        canonical_url: Some(url.to_string()),
+        source_url: sink.source_page_url().map(str::to_string),
+        published_at_ms: item.published_at_ms,
+        thumbnail_url: item.thumbnail_url.clone(),
+        provider_name: "yt-dlp".to_string(),
+        provider_version: Some(
+            crate::pinned_dependency_manifest::manifest().yt_dlp_windows.version.clone(),
+        ),
+        capability_epoch: 1,
+        quality: crate::provider_metadata::ProviderMetadataQuality::RemoteCanonical,
+        source_operation: "tiktok_profile_enumeration".to_string(),
+        source_job_id: Some(sink.job_id().to_string()),
+        source_subscription_id: sink.subscription_id().map(str::to_string),
+        observed_at_ms: crate::surreal_trial_work_store::now_ms(),
+    }
 }
 
 pub(crate) struct TrialCookieFile(pub(crate) PathBuf);

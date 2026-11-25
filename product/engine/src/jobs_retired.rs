@@ -22,11 +22,6 @@ pub(super) fn set_progress(_paths: &AppPaths, _job_id: &str, _progress: f32) -> 
     Err(retired_sqlite_error())
 }
 
-/// `source_subscription_id_for_job`: a failed database open maps to `None`.
-pub(super) fn source_subscription_id_for_job(_paths: &AppPaths, _job_id: &str) -> Option<String> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,7 +42,6 @@ mod tests {
             Err(error) => assert!(is_retired(&error), "{error}"),
         }
         assert!(is_retired(&set_progress(&paths, "job-1", 0.5).unwrap_err()));
-        assert_eq!(source_subscription_id_for_job(&paths, "job-1"), None);
         assert!(!paths.db_dir().join("app.sqlite").exists());
         assert!(!paths.db_dir().exists(), "a retired seam must not create the SQLite folder");
     }

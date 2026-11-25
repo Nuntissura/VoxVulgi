@@ -4021,9 +4021,6 @@ pub(crate) struct TiktokEmbedVideoTarget {
     published_at_ms: Option<i64>,
 }
 
-impl TiktokEmbedVideoTarget {
-}
-
 fn tiktok_video_id_from_url(source_url: &str) -> Option<String> {
     let parsed = Url::parse(source_url).ok()?;
     let segments = parsed.path_segments()?.collect::<Vec<_>>();
@@ -4031,6 +4028,45 @@ fn tiktok_video_id_from_url(source_url: &str) -> Option<String> {
     let id = segments.get(index + 1)?.trim();
     (!id.is_empty() && id.chars().all(|character| character.is_ascii_digit()))
         .then(|| id.to_string())
+}
+
+impl TiktokEmbedVideoTarget {
+    fn metadata_observation(
+        &self,
+        source_job_id: Option<&str>,
+        source_subscription_id: Option<&str>,
+        source_operation: &str,
+    ) -> provider_metadata::ProviderMetadataObservation {
+        provider_metadata::ProviderMetadataObservation {
+            service: "tiktok".to_string(),
+            media_id: format!("video:{}", self.media_id),
+            raw_title: self.title.clone(),
+            uploader_id: self.uploader_id.clone(),
+            uploader_name: self.uploader_name.clone(),
+            canonical_url: self.target.canonical_source_url.clone(),
+            source_url: self.target.canonical_source_url.clone(),
+            published_at_ms: self.published_at_ms,
+            thumbnail_url: self.thumbnail_url.clone(),
+            provider_name: "tiktok-embed".to_string(),
+            provider_version: Some("v2".to_string()),
+            capability_epoch: 1,
+            quality: provider_metadata::ProviderMetadataQuality::RemoteCanonical,
+            source_operation: source_operation.to_string(),
+            source_job_id: source_job_id.map(str::to_string),
+            source_subscription_id: source_subscription_id.map(str::to_string),
+            observed_at_ms: now_ms(),
+        }
+    }
+
+    /// Stores what the embed page reported (`tiktok_single_embed`) for the download the calling
+    /// worker thread executes. A failed write fails the download, as the SQLite enqueue failed.
+    pub(crate) fn persist_metadata(&self) -> Result<()> {
+        let Some(sink) = crate::surreal_provider_metadata::metadata_sink_for_current_thread() else {
+            return Ok(());
+        };
+        sink.upsert(self.metadata_observation(Some(sink.job_id()), sink.subscription_id(), "tiktok_single_embed"))?;
+        Ok(())
+    }
 }
 
 pub(crate) fn resolve_tiktok_embed_video_target(
@@ -6499,6 +6535,7 @@ fn read_command_pipe_with_progress<R: Read>(
     reader: R,
     paths: AppPaths,
     job_id: Option<String>,
+    metadata_sink: Option<Arc<crate::surreal_provider_metadata::JobMetadataSink>>,
 ) -> Vec<u8> {
     use std::time::Instant;
 
@@ -6514,6 +6551,12 @@ fn read_command_pipe_with_progress<R: Read>(
             break;
         }
         output.extend_from_slice(&line);
+        if line.starts_with(b"VV_MEDIA_PRE:") {
+            if let Some(sink) = metadata_sink.as_deref() {
+                // Publish authoritative metadata before transfer, including failed/partial attempts.
+                let _ = ingest_ytdlp_download_metadata(&paths, sink, &line, "");
+            }
+        }
         let Some(id) = job_id.as_deref() else {
             continue;
         };
@@ -6521,8 +6564,6 @@ fn read_command_pipe_with_progress<R: Read>(
         playlist_index::observe_index_line(&paths, id, &line);
         crate::job_activity::provider_line(&paths, id, &text);
         if text.starts_with("VV_MEDIA_PRE:") {
-            // Publish authoritative metadata before transfer, including failed/partial attempts.
-            let _ = ingest_ytdlp_download_metadata(&paths, &line, id, "");
             if let Ok(info) = serde_json::from_slice::<serde_json::Value>(&line[b"VV_MEDIA_PRE:".len()..]) {
                 if let Ok(receipt) = crate::archive_quality::selection(&info) {
                     let _ = crate::archive_quality::save(&paths, id, &receipt);
@@ -6636,15 +6677,18 @@ pub(crate) fn run_command_output_with_control_inner(
     let stderr_paths = paths.clone();
     let stdout_job_id = job_id.map(str::to_string);
     let stderr_job_id = stdout_job_id.clone();
+    // The worker thread that runs this command registered where its job's metadata is stored;
+    // the reader thread inherits that, because it is not the worker's thread.
+    let stdout_metadata_sink = crate::surreal_provider_metadata::metadata_sink_for_current_thread();
     let stdout_handle = thread::Builder::new().name("vv-job-stdout".into()).spawn(move || {
         stdout_diagnostic.reader_started(true);
-        let output = read_command_pipe_with_progress(stdout, stdout_paths, stdout_job_id);
+        let output = read_command_pipe_with_progress(stdout, stdout_paths, stdout_job_id, stdout_metadata_sink);
         stdout_diagnostic.reader_done(true, output.len());
         output
     }).expect("spawn owned stdout reader");
     let stderr_handle = thread::Builder::new().name("vv-job-stderr".into()).spawn(move || {
         stderr_diagnostic.reader_started(false);
-        let output = read_command_pipe_with_progress(stderr, stderr_paths, stderr_job_id);
+        let output = read_command_pipe_with_progress(stderr, stderr_paths, stderr_job_id, None);
         stderr_diagnostic.reader_done(false, output.len());
         output
     }).expect("spawn owned stderr reader");
@@ -7548,6 +7592,7 @@ fn trial_youtube_refresh_with_settings(
         if let Some(error) = playlist_index::check_source_index_output(&output.stdout, &output.stderr)? {
             return Err(EngineError::InstallFailed(format!("YouTube source index is incomplete: {error}")));
         }
+        persist_flat_enumeration_metadata(&output.stdout)?;
         playlist_index::resolve_trial_youtube_dates(
             paths, store, parse_flat_playlist_items(&output.stdout), cookie_file.as_deref(), sleep_requests, canceled,
             playlist_index::observed_source_title(url, &output.stdout), progress,
@@ -7641,6 +7686,39 @@ fn parse_flat_playlist_items(stdout: &[u8]) -> Vec<FlatPlaylistItem> {
         .collect()
 }
 
+/// What a flat source index reported about each entry (`flat_enumeration`), stored for the
+/// refresh the calling worker thread executes. Entries without an identity or a usable URL carry
+/// no metadata, as in the SQLite flat parser. A failed write fails the refresh.
+pub(crate) fn persist_flat_enumeration_metadata(stdout: &[u8]) -> Result<()> {
+    let Some(sink) = crate::surreal_provider_metadata::metadata_sink_for_current_thread() else {
+        return Ok(());
+    };
+    let mut observations = Vec::new();
+    for raw_line in stdout.split(|byte| *byte == b'\n') {
+        let raw_line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(raw_line) else { continue };
+        let entry_url = json_non_empty(&value, "webpage_url")
+            .or_else(|| json_non_empty(&value, "original_url"))
+            .or_else(|| {
+                json_non_empty(&value, "url").filter(|candidate| {
+                    candidate.starts_with("https://") || candidate.starts_with("http://")
+                })
+            });
+        let Some(entry_url) = entry_url else { continue };
+        if let Some(observation) = ytdlp_provider_metadata_observation(
+            &value,
+            &entry_url,
+            Some(sink.job_id()),
+            sink.subscription_id(),
+            "flat_enumeration",
+        ) {
+            observations.push(observation);
+        }
+    }
+    sink.upsert_enumeration(observations)?;
+    Ok(())
+}
+
 fn json_non_empty(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
@@ -7730,12 +7808,13 @@ fn ytdlp_provider_metadata_observation(
     })
 }
 
-fn ingest_ytdlp_download_metadata(
+pub(crate) fn ingest_ytdlp_download_metadata(
     paths: &AppPaths,
+    sink: &crate::surreal_provider_metadata::JobMetadataSink,
     stdout: &[u8],
-    job_id: &str,
     requested_url: &str,
 ) -> Result<bool> {
+    let job_id = sink.job_id();
     const POST_PREFIX: &[u8] = b"VV_MEDIA_POST:";
     const PRE_PREFIX: &[u8] = b"VV_MEDIA_PRE:";
     let mut pre_value = None;
@@ -7784,12 +7863,11 @@ fn ingest_ytdlp_download_metadata(
     let entry_url = json_non_empty(&value, "webpage_url")
         .or_else(|| json_non_empty(&value, "original_url"))
         .unwrap_or_else(|| requested_url.to_string());
-    let source_subscription_id = retired::source_subscription_id_for_job(paths, job_id);
     let Some(observation) = ytdlp_provider_metadata_observation(
         &value,
         &entry_url,
         Some(job_id),
-        source_subscription_id.as_deref(),
+        sink.subscription_id(),
         "single_download",
     ) else {
         let _ = log_line(
@@ -7801,7 +7879,7 @@ fn ingest_ytdlp_download_metadata(
         );
         return Ok(false);
     };
-    provider_metadata::upsert_provider_metadata(paths, observation)?;
+    sink.upsert(observation)?;
     Ok(true)
 }
 
@@ -10107,8 +10185,10 @@ pub(crate) fn download_yt_dlp_url_to_library(
             js_runtime_available,
         )
     })?;
-    if trial_canceled.is_none() {
-        ingest_ytdlp_download_metadata(paths, &output.stdout, job_id, url)?;
+    // The worker that executes this attempt registered where its metadata is stored. A caller
+    // that is not a job attempt has no store to write to.
+    if let Some(sink) = crate::surreal_provider_metadata::metadata_sink_for_current_thread() {
+        ingest_ytdlp_download_metadata(paths, &sink, &output.stdout, url)?;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let media_expectations =

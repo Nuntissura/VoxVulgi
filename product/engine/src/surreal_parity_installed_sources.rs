@@ -978,7 +978,11 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             }
         }
         // SQLite resolves the embed with the request's cookie and downloads with it.
-        let direct_error = match jobs::resolve_tiktok_embed_video_target(url.as_str(), cookie.as_deref()) {
+        let resolved = jobs::resolve_tiktok_embed_video_target(url.as_str(), cookie.as_deref());
+        if let Ok(resolved) = &resolved {
+            resolved.persist_metadata()?;
+        }
+        let direct_error = match resolved {
             Ok(resolved) if tiktok::is_tiktok_media_url(&resolved.target.url) => {
                 let transfer = |directory: &Path| {
                     jobs::transfer_trial_video(paths, &resolved.target.url, &work.id, directory, canceled)

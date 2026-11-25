@@ -1004,6 +1004,16 @@ fn execute_work(
         }
         !current.get()
     };
+    // Downloads and source refreshes store what the provider reports about their media. The
+    // shared provider code finds this through the worker thread that executes the attempt.
+    let _metadata_sink = (!matches!(lane, Lane::Localization)).then(|| {
+        let legacy = work.legacy_youtube_refresh.as_ref();
+        crate::surreal_provider_metadata::register_job_metadata_sink(
+            store, paths, &work.id,
+            legacy.map(|plan| plan.source_id.as_str()).or_else(|| work.params["subscription_id"].as_str()),
+            legacy.map(|plan| plan.url.as_str()).or_else(|| work.params["url"].as_str()),
+        )
+    });
     let result = if matches!(lane, Lane::Localization) {
         match work.kind.as_str() {
             ASR_JOB_KIND => store.prepare_desktop_asr(work, paths, &canceled).map(Completed::SourceSubtitles),

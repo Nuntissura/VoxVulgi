@@ -18,8 +18,7 @@ SELECT media_id, payload_json, observed_at_ms, observation_id FROM media_provide
     ORDER BY observed_at_ms DESC, observation_id DESC;
 "#;
 
-fn decode_batch_with(
-    context: Option<&IndexContext<'_>>,
+fn decode_batch(
     videos: &[IndexedVideo],
     output: &std::process::Output,
 ) -> Result<HashMap<String, DateResolution>> {
@@ -55,6 +54,8 @@ fn decode_batch_with(
     }
     let mut results = HashMap::new();
     let mut observations = Vec::new();
+    // The refresh the calling worker thread executes.
+    let sink = crate::surreal_provider_metadata::metadata_sink_for_current_thread();
     for line in output
         .stdout
         .split(|byte| *byte == b'\n')
@@ -85,12 +86,12 @@ fn decode_batch_with(
         if let Some(timestamp) = timestamp {
             value["timestamp"] = serde_json::json!(timestamp);
         }
-        if let Some(context) = context {
+        if let Some(sink) = sink.as_deref() {
             if let Some(observation) = ytdlp_provider_metadata_observation(
                 &value,
                 &video.url,
-                Some(context.job_id),
-                Some(&context.sub.id),
+                Some(sink.job_id()),
+                sink.subscription_id(),
                 "subscription_date_resolution",
             ) {
                 observations.push(observation);
@@ -105,9 +106,12 @@ fn decode_batch_with(
             });
         results.insert(id, resolution);
     }
-    // WP-0354 MT-04: only the SQLite subscription index passes a context; SurrealDB resolves dates
-    // through `resolve_trial`, which passes none and stores observations in its own store.
-    let _ = observations;
+    // Stored before the dates are used, so the next refresh reads them from the store
+    // (`cached_trial_publication_dates`) instead of asking the provider again. A failed write
+    // fails the refresh, as in the SQLite index.
+    if let Some(sink) = sink.as_deref() {
+        sink.upsert_enumeration(observations)?;
+    }
     for video in videos {
         if failed_ids.contains(&video.source.media_id) {
             results.insert(
@@ -183,7 +187,7 @@ pub(super) fn resolve_trial(
             paths, &batch_args, None, YT_DLP_EXPAND_TIMEOUT_SECS, Some(canceled), Some(store),
         );
         next_request = Instant::now() + Duration::from_secs(sleep_requests_secs.into());
-        let decoded = output.and_then(|output| decode_batch_with(None, batch, &output))
+        let decoded = output.and_then(|output| decode_batch(batch, &output))
             .map_err(|error| augment_yt_dlp_error(&batch[0].url, error, false, cookie_file.is_some(), js_runtime_available))?;
         results.extend(decoded);
     }
@@ -227,4 +231,37 @@ fn cached_trial_publication_dates(
         }
     }
     Ok(dates)
+}
+
+/// WP-0354 L1 store test, run for a refresh the calling thread registered: one metadata answer
+/// is decoded and stored, and the next date lookup for the same videos is answered by the store.
+#[cfg(test)]
+pub(crate) fn date_resolution_store_scenario(store: &crate::surreal_trial::SurrealTrial) {
+    let video = |id: &str| {
+        let url = format!("https://www.youtube.com/watch?v={id}");
+        IndexedVideo { source: library::canonical_media_source(&url).unwrap(), url, title: None, published_at_ms: None }
+    };
+    let videos = [video("AAAAAAAAAA1"), video("AAAAAAAAAA2"), video("AAAAAAAAAA3")];
+    let known = |dates: &HashMap<String, DateResolution>, id: &str| match dates.get(id) {
+        Some(DateResolution::Known(date)) => Some(*date),
+        _ => None,
+    };
+    assert!(cached_trial_publication_dates(store, &videos, &|| false).unwrap().is_empty(), "nothing is stored yet");
+    let stdout = [
+        serde_json::json!({"id": "AAAAAAAAAA1", "title": "Dated", "timestamp": 1_700_000_000,
+            "webpage_url": "https://www.youtube.com/watch?v=AAAAAAAAAA1", "channel": "Channel", "channel_id": "UC1"}),
+        serde_json::json!({"id": "AAAAAAAAAA2", "title": "No date yet"}),
+    ].map(|line| format!("{line}\n")).concat();
+    let output = std::process::Output {
+        status: std::process::ExitStatus::default(),
+        stdout: stdout.into_bytes(),
+        stderr: b"ERROR: [youtube] AAAAAAAAAA3: Private video\n".to_vec(),
+    };
+    let resolved = decode_batch(&videos, &output).unwrap();
+    assert_eq!(known(&resolved, "AAAAAAAAAA1"), Some(1_700_000_000_000));
+    assert!(matches!(resolved.get("AAAAAAAAAA2"), Some(DateResolution::Held(_))));
+    assert!(matches!(resolved.get("AAAAAAAAAA3"), Some(DateResolution::Held(_))));
+    let cached = cached_trial_publication_dates(store, &videos, &|| false).unwrap();
+    assert_eq!(known(&cached, "AAAAAAAAAA1"), Some(1_700_000_000_000), "the stored date answers the next refresh");
+    assert_eq!(cached.len(), 1, "a video without a date is asked again");
 }

@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "playlist_metadata.rs"]
 mod metadata;
+#[cfg(test)]
+pub(crate) use metadata::date_resolution_store_scenario;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeldIndexItem {

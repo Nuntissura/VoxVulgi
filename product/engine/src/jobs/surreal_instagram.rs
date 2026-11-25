@@ -119,6 +119,8 @@ pub(crate) fn complete_index(enumeration: InstagramProfileEnumeration) -> Result
             .cmp(&left.published_at_ms)
             .then_with(|| left.media_id.cmp(&right.media_id))
     });
+    let sink = crate::surreal_provider_metadata::metadata_sink_for_current_thread();
+    let mut metadata = Vec::new();
     let mut result = Vec::new();
     for item in items {
         let assets = resolved_assets(&item)?;
@@ -131,8 +133,42 @@ pub(crate) fn complete_index(enumeration: InstagramProfileEnumeration) -> Result
                     title.clone()
                 }
             });
+            if let Some(sink) = sink.as_deref() {
+                // What the profile index reported about this asset
+                // (`profile_<kind>_<media kind>_enumeration`), as the SQLite refresh stored it.
+                metadata.push(crate::provider_metadata::ProviderMetadataObservation {
+                    service: "instagram".to_string(),
+                    media_id: asset.source.media_id.clone(),
+                    raw_title: item.title.clone().or_else(|| item.description.clone()),
+                    uploader_id: Some(item.creator_id.clone()),
+                    uploader_name: Some(item.creator_name.clone()),
+                    canonical_url: Some(asset.source.canonical_url.clone()),
+                    source_url: sink.source_page_url().map(str::to_string),
+                    published_at_ms: item.published_at_ms,
+                    thumbnail_url: item.thumbnail_url.clone(),
+                    provider_name: "instaloader".to_string(),
+                    provider_version: Some(enumeration.provider_version.clone()),
+                    capability_epoch: 1,
+                    quality: crate::provider_metadata::ProviderMetadataQuality::RemoteCanonical,
+                    source_operation: format!(
+                        "profile_{}_{}_enumeration",
+                        item.kind,
+                        match asset.kind {
+                            TrialAssetKind::Video => "video",
+                            TrialAssetKind::Image => "image",
+                        }
+                    ),
+                    source_job_id: Some(sink.job_id().to_string()),
+                    source_subscription_id: sink.subscription_id().map(str::to_string),
+                    observed_at_ms: crate::surreal_trial_work_store::now_ms(),
+                });
+            }
             result.push((asset.source.canonical_url, title, item.published_at_ms));
         }
+    }
+    // The whole index is verified before any of it is stored; a failed write fails the refresh.
+    if let Some(sink) = sink.as_deref() {
+        sink.upsert_enumeration(metadata)?;
     }
     Ok(result)
 }
