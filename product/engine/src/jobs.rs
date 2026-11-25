@@ -58,8 +58,11 @@ mod refresh_requests;
 mod job_shutdown_diagnostics;
 #[path = "jobs_search.rs"]
 mod canonical_search;
-pub use canonical_search::{search_jobs_page, search_jobs_page_with_status, search_jobs_page_with_filters, search_job_groups_page, search_job_group_members, JobGroupMember, JobSearchPage, JobGroupPage};
-pub(crate) use canonical_search::{job_group_key, BlankJobGroups};
+pub use canonical_search::{search_jobs_page, search_jobs_page_with_status, search_jobs_page_with_filters};
+#[path = "jobs_search_groups.rs"]
+mod search_groups;
+pub use search_groups::{search_job_groups_page, search_job_group_members, JobGroupMember, JobSearchPage, JobGroupPage};
+pub(crate) use search_groups::{job_group_key, BlankJobGroups};
 #[path = "playlist_index.rs"]
 pub(crate) mod playlist_index;
 #[path = "provider_index.rs"]

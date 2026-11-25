@@ -1,15 +1,6 @@
-use super::{hydrate_job_target_titles, job_row_from_query_row, JobRow, JobTrack};
+use super::{hydrate_job_target_titles, job_row_from_query_row, JobSearchPage, JobTrack};
 use crate::{db, library, paths::AppPaths, EngineError, Result};
 use rusqlite::{functions::FunctionFlags, params};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JobSearchPage {
-    pub jobs: Vec<JobRow>,
-    pub filtered_total: usize,
-    pub limit: usize,
-    pub offset: usize,
-}
 
 pub(super) const QUERY: &str = include_str!("jobs_search.sql");
 
@@ -162,7 +153,7 @@ pub(super) fn register_functions(conn: &rusqlite::Connection) -> Result<()> {
         let item: Option<String> = ctx.get(3)?;
         let id: String = ctx.get(4)?;
         let track = track.as_deref().and_then(JobTrack::from_str).map(JobTrack::as_str);
-        Ok(groups::job_group_key(&kind, &params, track, item.as_deref(), &id))
+        Ok(super::job_group_key(&kind, &params, track, item.as_deref(), &id))
     })?;
     Ok(())
 }
@@ -184,7 +175,3 @@ selected AS MATERIALIZED (
  ELSE 0 END
 )"#;
 
-#[path = "jobs_search_groups.rs"]
-mod groups;
-pub use groups::{search_job_groups_page, search_job_group_members, JobGroupMember, JobGroupPage};
-pub(crate) use groups::{job_group_key, BlankJobGroups};
