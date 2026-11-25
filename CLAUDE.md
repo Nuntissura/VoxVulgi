@@ -7,7 +7,7 @@
 ## Desktop Build Output Policy
 
 - Follow `build_rules.md` for build verification and UI construction rules: built surfaces must be inspected visually and through backend or frontend navigation/interaction without popping up the app window or hijacking the operator keyboard/mouse, and new UI must not introduce more cards.
-- For desktop release builds, use `governance/scripts/build_desktop_target.ps1` (or `npm run build:desktop:target` from `product/desktop`).
+- For desktop release builds, use `governance/scripts/build_desktop_target.ps1` (or `npm run build:desktop:target` from `product/desktop`). The governed app/core build is `build_desktop_target.ps1 -CoreOnly -ExpectedVersion <assigned version>`. The desktop has one build flavour, the SurrealDB app: no feature or config flag selects a database, and the script checks the staged pinned `runtime/surrealdb/surreal.exe`.
 - Follow the offline payload policy in `build_rules.md`: routine builds must reuse a verified payload when inputs did not change, while explicit release/full-refresh builds must state that payload refresh can be slow and show useful progress.
 - [VV-CODEX-VERSION-001] Every desktop target build must retain the already-assigned desktop semantic version and leave `governance/release/BUILD_CHANGELOG.md` unchanged.
 - [VV-CODEX-VERSION-002] Version assignment is a separate explicit operator-directed product-release action; installer builds, repairs, retries, tests, and offline packaging must never calculate or apply a version bump.
@@ -119,9 +119,9 @@
 
 The app exposes a localhost-only HTTP API so agents can navigate pages, trigger snapshots, and read state **without stealing window focus or using keyboard/mouse simulation**.
 
-For quiet app-boundary verification, launch the desktop executable with `--agent-headless`. The WebView remains mounted for navigation, snapshots, and dumps, but its window is hidden before background work starts. Confirm the launch mode through `GET /agent/state`; `agent_headless` must be `true`, and `app_version` identifies the artifact under test.
+For quiet app-boundary verification, launch the desktop executable with `--agent-headless`. The WebView remains mounted for navigation, snapshots, and dumps, but its window is hidden before background work starts. Confirm the launch mode through `GET /agent/state`; `agent_headless` must be `true`, and `app_version` identifies the artifact under test. `--agent-headless` starts an isolated data folder that carries its own pinned SurrealDB tool. `--surreal-installed-profile-proof`, given as the only argument, starts an isolated data folder hidden the way the installed app starts, with the bundled SurrealDB server.
 
-For a disposable headless state root, set `VOXVULGI_AGENT_HEADLESS_BASE_DIR` to an absolute directory before launch. The override is honored only with `--agent-headless`; the bridge sidecars, database, config, traces, and snapshots for that run use the isolated root, while normal launches always use the standard app-data directory.
+Every hidden launch requires `VOXVULGI_AGENT_HEADLESS_BASE_DIR` set to an absolute directory other than the standard app-data directory; the launch is refused without it. The bridge sidecars, database, config, traces, and snapshots for that run use the isolated root. A normal visible launch always uses the standard app-data directory and refuses the override.
 
 ### Discovery
 
@@ -155,8 +155,15 @@ A timed-out health check on a stale port file is the most common false-negative 
 | `POST` | `/agent/subscription_status` | `{"id":"<subscription-id>","status":"deleted"}` | Headless-only, explicit assistant mutation for the manual subscription lifecycle status. Accepted statuses are `deleted` and `normal`; the engine attributes the action to `assistant`, preserves subscription/video/metadata/history records, and returns the updated row plus canceled refresh-job count. Automatic failures cannot call this path. (WP-0282) |
 | `POST` | `/agent/freeze_event` | `{"event":"freeze_detected","details":{...},"level":"warn"}` | Worker-only ingress used by the freeze detector. Accepted `event` values: `freeze_detected`, `freeze_recovered`, `worker_alive` (the v0.1.20 liveness heartbeat, fires every 30 s). Appends a row to `diagnostics_trace.jsonl`. Returns `{"status":"ok"}`. (WP-0221) |
 | `POST` | `/agent/freeze_dump` | `{"limit":1000,"note":"..."}` | Bundles app version, pid, bridge port, agent state, and the recent trace tail into a single JSON report. Writes a timestamped file plus `freeze_report_latest.json` under the trace dir's `freeze_reports/` subfolder. Returns `{"path","latest_path","trace_rows_included"}`. Runs on the bridge thread, so it works even when the WebView is frozen. (WP-0221) |
-| `POST` | `/agent/provider_verify` | — | Headless-only. Starts the single current-process full-byte YouTube provider verification flight against the disposable headless app-data root and returns immediately. (WP-0313) |
-| `GET` | `/agent/provider_verify` | — | Headless-only. Returns the shared provider verification progress/scan count and current attested readiness while bridge health stays independently probeable. (WP-0313) |
+| `POST` | `/agent/provider_verify` | `{"bridge_token":"<sidecar-token>","actor_id":"codex.agent-1","operation_id":"<uuid>"}` | Headless-only, and only without queue workers (Safe Mode). Starts the single current-process YouTube provider verification flight against the disposable headless app-data root, or joins the running one, and returns immediately. (WP-0313) |
+| `GET` | `/agent/provider_verify` | — | Headless-only, and only without queue workers. Returns provider verification progress (phase, state, files and bytes completed), the last result and the flight state while bridge health stays independently probeable. (WP-0313) |
+| `GET` | `/agent/capabilities` | — | Routes and backend commands the running build serves, `queue_paused`, `actions_enabled`, and the profile kind. Authoritative for the running build. |
+| `GET` | `/agent/manual` | — | Built-in product manual, the same document as Options → User manual. Its dotted backend command catalog is not served by this build; use the commands listed by `/agent/capabilities`. |
+| `GET` | `/agent/jobs_tracks` | — | Job track runtime state. |
+| `GET` | `/agent/subscriptions_activity` | — | YouTube subscription refresh activity. |
+| `POST` | `/agent/command` | `{"bridge_token":"<sidecar-token>","actor_id":"codex.agent-1","operation_id":"<uuid>","command":"jobs_cancel","input":{"job_id":"<job-id>"}}` | Token-authenticated backend command; only the commands listed by `/agent/capabilities` (`commands`, `queue_commands`, `export_commands`). Reads always run; queue and export commands follow `actions_enabled`, and queue commands exist only while queue workers run. `jobs_cancel` cancels a queued or running job and returns its status before and after. |
+| `GET` | `/agent/localization_offline_proof` | — | Isolated headless profile only. Offline localization proof state, run ID and summary. |
+| `POST` | `/agent/localization_offline_proof` | `{"media_path":"...","asr_lang":"...","proof_run_id":"...","proof_started_at_ms":0}` | Isolated headless profile with queue workers and a running queue; media inside the profile. Runs the offline localization proof on the desktop job queue. |
 
 ### Example (from a terminal or agent script)
 
@@ -170,7 +177,7 @@ curl -s -X POST http://127.0.0.1:$PORT/agent/snapshot -d '{"subfolder":"audit","
 curl -s -X POST http://127.0.0.1:$PORT/agent/dump     -d '{"subfolder":"audit","label":"video_archiver"}'
 ```
 
-For a full UI audit, read the current token from the PID-validated sidecar, launch with `--agent-headless`, call `/agent/ui_audit`, choose only an action listed in the target row's `safe_actions`, and call `/agent/ui_action` with the same token and target `audit_id`. Product/input actions also require `actor_id` and `expected_product_action_id`. Audit and snapshot again after state changes. Audit IDs belong to the current mounted DOM and must not be cached across rerenders. Both routes write `agent_ui_audit` / `agent_ui_action` timing and outcome rows into the existing diagnostics trace. For an already installed normal app, audit uses the same token; actions are enabled by default and can be explicitly disabled with `VOXVULGI_AGENT_LIVE_ACTIONS=0`. Headless mode skips the job runner, startup subscription auto-sync, offline hydration/seeding, fallback-media relocation, and watcher-supervisor startup so inspection does not enqueue or resume operator work.
+For a full UI audit, read the current token from the PID-validated sidecar, launch with `--agent-headless`, call `/agent/ui_audit`, choose only an action listed in the target row's `safe_actions`, and call `/agent/ui_action` with the same token and target `audit_id`. Product/input actions also require `actor_id` and `expected_product_action_id`. Audit and snapshot again after state changes. Audit IDs belong to the current mounted DOM and must not be cached across rerenders. Both routes write `agent_ui_audit` / `agent_ui_action` timing and outcome rows into the existing diagnostics trace. For an already installed normal app, audit uses the same token; actions are enabled by default and can be explicitly disabled with `VOXVULGI_AGENT_LIVE_ACTIONS=0`. In this build a hidden launch can run the queue workers: the installed-profile proof starts them unless Safe Mode is on, and the `--agent-headless` copy always does. A newly created or newly migrated data folder starts with its queue paused; read `queue_paused` from `GET /agent/capabilities` before assuming nothing will run.
 
 ### JS globals (in-WebView use)
 
@@ -239,31 +246,31 @@ The monitor is out-of-process and writes to:
 
 Each run includes:
 
-- `samples.jsonl` with Windows process responsiveness, process tree, heavy child processes, bridge health/state, startup-phase state/errors, read-only DB probe, bounded NAS root path probe, Python package state, and latest freeze-report summary.
+- `samples.jsonl` with Windows process responsiveness, process tree, heavy child processes, bridge health/state, startup-phase state/errors, database store-folder probe (file count and bytes of the `surrealkv` folder within a bounded file and time budget; the watcher never opens or queries the database), bounded NAS root path probe, Python package state, and latest freeze-report summary.
 - `summary.json` for machine reading, including cross-sample process/bridge lifecycle transitions, stale-report provenance, startup database-lock errors, and incomplete startup phases.
 - `summary.md` for quick human/agent triage with the same lifecycle and startup-failure signals.
 
-The watcher reads startup trace state before probing SQLite. While a live `db_schema` phase is pending or running, it suppresses its DB probe and records the suppression reason so observation cannot add lock pressure to startup migration.
+The watcher reads startup trace state before its database probe. While a live `db_schema` phase is pending or running, it suppresses the probe and records the suppression reason. Whether the database answers is what the bridge probe reports.
 
-Use `vvwatch.cmd` when the app itself may be frozen or when evidence must distinguish app UI hangs from DB locks, child process fan-out, bridge stalls, NAS stalls, and Python environment drift.
+Use `vvwatch.cmd` when the app itself may be frozen or when evidence must distinguish app UI hangs from database stalls, child process fan-out, bridge stalls, NAS stalls, and Python environment drift.
 
 ## Database-First Desktop Startup
 
-- [VV-STARTUP-001] Desktop schema migration and default-video-library initialization are hard predecessors to the agent bridge, offline-bundle hydration, watcher supervision, job runners, subscription auto-sync, and every other runtime background component that can access SQLite.
-- [VV-STARTUP-002] Do not move a SQLite reader or writer ahead of the database-ready startup gate; startup speed work must preserve database-first ordering.
+- [VV-STARTUP-001] Database readiness (the owned SurrealDB store started and its schema verified: native bootstrap with the default video library for a new data folder, or the one-way migration from SQLite schema 68) is a hard predecessor to the agent bridge, offline-bundle hydration, watcher supervision, job runners, subscription auto-sync, and every other runtime background component that can access the database.
+- [VV-STARTUP-002] Do not move a database reader or writer ahead of the database-ready startup gate; startup speed work must preserve database-first ordering.
 - [VV-STARTUP-003] A schema/default-library initialization failure must emit a `db_schema` startup error before setup exits.
 - [VV-STARTUP-004] Changes to desktop startup ordering must retain the focused database-ready and background-order regression tests and must be verified at the packaged headless app boundary.
 
 ## Bounded Desktop Database Runtime
 
-- [VV-DBRUNTIME-001] After startup schema readiness, production app-database access must use the shared `AppDatabase` runtime; bare read-write opens and post-ready migrations are forbidden outside the exact reviewed exception registry.
-- [VV-DBRUNTIME-002] Reads use bounded read-only admission; writes use bounded FIFO serialized admission with explicit timeout, overload, cancellation-before-admission, terminal receipts, and no silently dropped admitted write.
-- [VV-DBRUNTIME-003] Filesystem, NAS, network, hashing, and child-process work must occur outside database writer admission unless an existing invariant is explicitly documented and proven.
-- [VV-DBRUNTIME-004] Diagnostics may load runtime/WAL health read-only; operator-requested PASSIVE checkpoints and the WP-0333 approved500ms background cadence share one counted maintenance owner outside application FIFO writer admission; busy attribution distinguishes internal candidates from external-or-unknown ownership. The exact policy is WP-0333 phase_authority.production_checkpoint_policy; its proof gates remain mandatory.
-- [VV-DBRUNTIME-005] Shutdown must stop and join owned job-runner workers before the database drain, reconcile admitted operations, and flush the bounded diagnostics trace queue.
-- [VV-DBRUNTIME-006] Start the WP-0333 owner only after database readiness; successful fixed-SQLite/FULL/no-close/auto0 initialization precedes activating runtime-writer policy and every dependent background surface. Preserve ordinary startup migration authority.
-- [VV-DBRUNTIME-007] Apply WP-0333 maintenance liveness/backlog refusal at enqueue and actual writer-permit acquisition; preserve admitted atomic writes, frozen admission limits, read-only recovery and attributed terminal outcomes.
-- [VV-DBRUNTIME-008] Shutdown closes new admission and reconciles admitted operations before final PASSIVE/owner close; join maintenance before declaring drain. Report late/unjoined nonpreemptible I/O rather than claiming a hard filesystem deadline.
+- [VV-DBRUNTIME-001] (retired by WP-0354: SQLite runtime removed)
+- [VV-DBRUNTIME-002] (retired by WP-0354: SQLite runtime removed)
+- [VV-DBRUNTIME-003] Filesystem, NAS, network, hashing, and child-process work must occur outside the database write lock and write transactions unless an existing invariant is explicitly documented and proven.
+- [VV-DBRUNTIME-004] (retired by WP-0354: SQLite runtime removed)
+- [VV-DBRUNTIME-005] Shutdown must stop and join owned job-runner workers before the owned SurrealDB server is stopped, and flush the bounded diagnostics trace queue.
+- [VV-DBRUNTIME-006] (retired by WP-0354: SQLite runtime removed)
+- [VV-DBRUNTIME-007] (retired by WP-0354: SQLite runtime removed)
+- [VV-DBRUNTIME-008] (retired by WP-0354: SQLite runtime removed)
 
 ## [OPERATOR-AUTHORITY] Operator Authority Over Pace, Scope, and Stopping
 
