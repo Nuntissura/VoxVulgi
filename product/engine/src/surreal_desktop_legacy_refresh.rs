@@ -175,6 +175,12 @@ IF $job.status='running' AND $job.attempt_no=$attempt AND $ticket.attempt_no=$at
             hold_reason=IF $limited { NULL } ELSE { $hold },
             consecutive_failures=(consecutive_failures ?? 0)+1,
             next_allowed_refresh_at_ms=$next, updated_at_ms=$now RETURN NONE;
+        -- A confirmed HTTP 404 marks the source unavailable; a manual 'deleted' stays.
+        IF $confirmed_404 {
+            UPDATE $source SET source_status='unavailable', source_status_changed_at_ms=$now,
+                source_status_change_source='refresh_404'
+                WHERE (source_status ?? 'normal') != 'deleted' RETURN NONE;
+        };
     };
 };
 COMMIT TRANSACTION;
@@ -482,6 +488,7 @@ impl SurrealTrial {
             "plan":plan,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
             "error":bounded_reason(error),"class":class,"due":delay.map(|delay| now.saturating_add(delay)),
             "hold":hold,"youtube_outcome":youtube_outcome,
+            "confirmed_404":crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error)),
         })).map(|_| ())
     }
 }

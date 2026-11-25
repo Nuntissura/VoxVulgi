@@ -954,9 +954,16 @@ impl SurrealTrial {
                     last_error=$error, last_error_message=$error, last_error_at_ms=$now,
                     last_failure_class=$class, hold_reason=$hold_reason, consecutive_failures=$failures,
                     next_allowed_refresh_at_ms=$next, updated_at_ms=$now RETURN NONE;
+                -- A confirmed HTTP 404 marks the source unavailable; a manual 'deleted' stays.
+                IF $confirmed_404 {
+                    UPDATE type::record($table,$source) SET source_status='unavailable',
+                        source_status_changed_at_ms=$now, source_status_change_source='refresh_404'
+                        WHERE (source_status ?? 'normal') != 'deleted' RETURN NONE;
+                };
             };
             COMMIT TRANSACTION;
         "#, json!({
+            "confirmed_404":youtube_refresh_confirmed_404(provider, error),
             "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,
             "key":key,"table":provider.table(),"source":id,"now":now,"error":bounded_reason(error),
             "class":class,"failures":failures,"hold":hold,"due":due,"youtube_outcome":youtube_outcome,
@@ -1184,8 +1191,149 @@ fn youtube_refresh_failure(error: &str, failures: i64) -> (&'static str, Option<
             ("youtube_po_provider_unavailable", None, Some("repair_youtube_provider")),
         DownloaderOutcomeClass::AuthenticationRequiredOrInvalid =>
             (class.as_str(), None, Some("youtube_authentication_required")),
-        DownloaderOutcomeClass::ContentUnavailableOrPrivate | DownloaderOutcomeClass::StorageOrLocalTool =>
-            (class.as_str(), None, Some(class.as_str())),
+        // One private, removed or members-only video named in a refresh error says nothing about
+        // the subscription. The SQLite desktop tried such a refresh again after its back-off and
+        // changed the subscription only on a confirmed HTTP 404 (`unavailable`, never `deleted`),
+        // so this class is not a hold: a hold would keep a healthy subscription out of every
+        // automatic refresh until the operator refreshed it by hand.
+        DownloaderOutcomeClass::ContentUnavailableOrPrivate =>
+            (class.as_str(), Some(crate::subscriptions::youtube_refresh_backoff_ms(failures)), None),
+        DownloaderOutcomeClass::StorageOrLocalTool => (class.as_str(), None, Some(class.as_str())),
         _ => (class.as_str(), Some(900_000), None),
+    }
+}
+
+/// Whether this refresh failure is the confirmed HTTP 404 that marks a YouTube subscription
+/// `unavailable`. Other providers keep their own failure classes.
+fn youtube_refresh_confirmed_404(provider: Provider, error: &str) -> bool {
+    provider == Provider::Youtube && crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error))
+}
+
+#[cfg(test)]
+mod refresh_failure_tests {
+    use super::*;
+
+    #[test]
+    fn wp0354_one_unavailable_video_backs_a_refresh_off_and_never_holds_the_subscription() {
+        for error in [
+            "YouTube source index is incomplete: ERROR: [youtube] abc123DEF45: Video unavailable",
+            "ERROR: [youtube] abc123DEF45: Private video",
+            "ERROR: [youtube] abc123DEF45: This video is members-only content",
+        ] {
+            let (class, delay, hold) = youtube_refresh_failure(error, 1);
+            assert_eq!((class, delay, hold), ("content_unavailable_or_private", Some(300_000), None), "{error}");
+            assert!(!youtube_refresh_confirmed_404(Provider::Youtube, error), "{error}");
+        }
+        // The wait is the SQLite back-off: it grows with consecutive failures and stays bounded.
+        let delays: Vec<_> = (1..=9).map(|failures| youtube_refresh_failure("Video unavailable", failures).1.unwrap() / 60_000).collect();
+        assert_eq!(delays, [5, 10, 20, 40, 80, 160, 320, 320, 320]);
+        // What needs the operator still holds; a rate limit still cools down.
+        assert_eq!(youtube_refresh_failure("ERROR: ffmpeg not found", 1).2, Some("storage_or_local_tool"));
+        assert_eq!(youtube_refresh_failure("HTTP Error 429: Too Many Requests", 1).0, "adaptive_youtube_cooldown");
+    }
+
+    #[test]
+    fn wp0354_only_an_exact_http_404_of_a_youtube_refresh_marks_the_source_unavailable() {
+        let not_found = "ERROR: [youtube:tab] @gone: Unable to download API page: HTTP Error 404: Not Found";
+        assert!(youtube_refresh_confirmed_404(Provider::Youtube, not_found));
+        assert!(!youtube_refresh_confirmed_404(Provider::Instagram, not_found));
+        assert!(!youtube_refresh_confirmed_404(Provider::Tiktok, not_found));
+        // A 404 is retried like any other failure; it is not a hold either.
+        assert_eq!(youtube_refresh_failure(not_found, 1).2, None);
+        for error in ["network connection timed out", "This channel does not exist", "Video unavailable", "playlist not found"] {
+            assert!(!youtube_refresh_confirmed_404(Provider::Youtube, error), "{error}");
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod refresh_failure_store_tests {
+    use super::*;
+    use crate::surreal_lost_behaviour_store_tests::with_native_store;
+
+    /// A YouTube subscription whose refresh job a worker has claimed.
+    fn claimed_refresh(store: &SurrealTrial, subscription: &str, status: &str, job: &str) -> TrialWork {
+        let params = json!({"subscription_id": subscription, "url": format!("https://www.youtube.com/@{subscription}/videos")});
+        store.query(
+            "UPSERT type::record('youtube_subscription', $subscription) SET vv_id = $subscription,
+                 title = $subscription, source_url = string::slice($url, 1), active = 1,
+                 source_status = source_status ?? $status, refresh_interval_minutes = 60 RETURN NONE;
+             CREATE type::record('job', $job) CONTENT {
+                 vv_id: $job, type: 'youtube_subscription_refresh_v1', track: 'youtube_recurring', status: 'running',
+                 attempt_no: 1, trial_claim_nonce: 'nonce', progress: 0.0, created_at_ms: $now,
+                 params_json: string::slice($params, 1)
+             } RETURN NONE;
+             CREATE type::record('trial_worker_ticket', $job) SET job_id = $job, attempt_no = 1, enrolled_at_ms = $now RETURN NONE;
+             UPSERT type::record('trial_provider_subscription', $enrollment) SET provider = 'youtube',
+                 job_id = $job, failures = failures ?? 0 RETURN NONE;",
+            json!({
+                "subscription": subscription, "status": status, "job": job, "now": now_ms(),
+                "url": format!("~https://www.youtube.com/@{subscription}/videos"), "params": format!("~{params}"),
+                "enrollment": format!("youtube__{subscription}"),
+            }),
+        ).unwrap();
+        TrialWork::for_test(job, "youtube_subscription_refresh_v1", params, "nonce")
+    }
+
+    fn source(store: &SurrealTrial, subscription: &str) -> Value {
+        store.query("SELECT * FROM ONLY type::record('youtube_subscription', $id);", json!({"id": subscription}))
+            .unwrap().remove(0)
+    }
+
+    #[test]
+    #[ignore = "starts the pinned SurrealDB server"]
+    fn wp0354_l6_refresh_failures_mark_unavailable_only_on_a_confirmed_404() {
+        with_native_store(|store, paths, _| {
+            store.prepare_trial_worker_queue().unwrap();
+            store.prepare_trial_providers().unwrap();
+            let fail = |subscription: &str, status: &str, job: &str, error: &str| {
+                let work = claimed_refresh(store, subscription, status, job);
+                store.finish_provider_refresh_failure(paths, &work, Provider::Youtube, error).unwrap();
+                source(store, subscription)
+            };
+            let before = now_ms();
+
+            // 1. One unavailable video: the subscription stays normal, is not held, and is due
+            //    again after the five-minute back-off.
+            let row = fail("healthy", "normal", "00000000-0000-4000-8000-000000000001",
+                "YouTube source index is incomplete: ERROR: [youtube] abc123DEF45: Video unavailable");
+            assert_eq!(row["source_status"].as_str(), Some("normal"), "{row}");
+            assert!(row["hold_reason"].is_null(), "{row}");
+            assert_eq!(row["consecutive_failures"].as_i64(), Some(1));
+            assert_eq!(row["last_failure_class"].as_str(), Some("content_unavailable_or_private"));
+            let due = row["next_allowed_refresh_at_ms"].as_i64().unwrap();
+            assert!((before + 300_000..=now_ms() + 300_000).contains(&due), "due {due}, now {before}");
+            let enrollment = store.query("SELECT hold_reason, due_at_ms, failures FROM ONLY trial_provider_subscription:youtube__healthy;", json!({}))
+                .unwrap().remove(0);
+            assert!(enrollment["hold_reason"].is_null() && enrollment["due_at_ms"].as_i64() == Some(due), "{enrollment}");
+            assert_eq!(enrollment["failures"].as_i64(), Some(1));
+
+            // 2. A network failure never changes the status.
+            let row = fail("healthy", "normal", "00000000-0000-4000-8000-000000000002", "network connection timed out");
+            assert_eq!((row["source_status"].as_str(), row["consecutive_failures"].as_i64()), (Some("normal"), Some(2)));
+
+            // 3. A confirmed HTTP 404 marks it unavailable; it stays active and due for a later check.
+            let row = fail("healthy", "normal", "00000000-0000-4000-8000-000000000003",
+                "Unable to download API page: HTTP Error 404: Not Found");
+            assert_eq!(row["source_status"].as_str(), Some("unavailable"), "{row}");
+            assert_eq!(row["source_status_change_source"].as_str(), Some("refresh_404"));
+            assert!(row["source_status_changed_at_ms"].as_i64().unwrap() >= before);
+            assert_eq!(row["active"].as_i64(), Some(1), "unavailable remains eligible for a later check");
+            assert!(row["hold_reason"].is_null() && row["next_allowed_refresh_at_ms"].as_i64().is_some(), "{row}");
+
+            // 4. The next successful refresh brings it back.
+            let work = claimed_refresh(store, "healthy", "normal", "00000000-0000-4000-8000-000000000004");
+            store.finish_provider_index(&work, Provider::Youtube, &[], None, paths).unwrap();
+            let row = source(store, "healthy");
+            assert_eq!(row["source_status"].as_str(), Some("normal"), "{row}");
+            assert_eq!(row["source_status_change_source"].as_str(), Some("refresh_success"));
+            assert_eq!(row["consecutive_failures"].as_i64(), Some(0));
+
+            // 5. A subscription the operator marked deleted is never changed by a refresh outcome.
+            let row = fail("removed", "deleted", "00000000-0000-4000-8000-000000000005",
+                "Unable to download API page: HTTP Error 404: Not Found");
+            assert_eq!(row["source_status"].as_str(), Some("deleted"), "automatic refresh outcomes cannot change deleted");
+            assert!(row["source_status_change_source"].is_null(), "{row}");
+        });
     }
 }

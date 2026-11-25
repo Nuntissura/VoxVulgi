@@ -422,6 +422,29 @@ pub fn set_subscriptions_export_dir(
     get_subscriptions_export_settings(paths)
 }
 
+/// SQLite `is_confirmed_http_404_refresh_error`: the only refresh failure that may mark a
+/// subscription `unavailable`. It names an HTTP 404 answer exactly; "not found", "unavailable" or
+/// a missing video in other words is never enough, and nothing automatic ever marks `deleted`.
+pub(crate) fn is_confirmed_http_404_refresh_error(error_message: Option<&str>) -> bool {
+    let Some(raw) = error_message else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("http error 404")
+        || lower.contains("http response error 404")
+        || lower.contains("404: not found")
+        || lower.contains("status code 404")
+        || lower.contains("status=404")
+        || lower.contains("status: 404")
+}
+
+/// SQLite refresh back-off: five minutes, doubled with each further consecutive failure up to
+/// 320 minutes, never more than a day.
+pub(crate) fn youtube_refresh_backoff_ms(consecutive_failures: i64) -> i64 {
+    let delay_minutes = 5_i64.saturating_mul(1_i64 << (consecutive_failures.saturating_sub(1).clamp(0, 6) as u32));
+    delay_minutes.saturating_mul(60).saturating_mul(1000).min(24 * 60 * 60 * 1000)
+}
+
 pub(crate) fn normalize_imported_source_status(value: &str) -> Result<String> {
     let normalized = value.trim().to_ascii_lowercase();
     match normalized.as_str() {

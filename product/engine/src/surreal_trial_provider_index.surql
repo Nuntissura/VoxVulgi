@@ -106,9 +106,9 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
                 hold_reason=NULL, last_failure_class=NULL, consecutive_failures=0,
                 consecutive_successes=(consecutive_successes ?? 0)+1,
                 next_allowed_refresh_at_ms=IF $copy = NULL { $next } ELSE { NULL },
-                source_status_changed_at_ms=IF $copy != NULL AND source_status='unavailable' { $now } ELSE { source_status_changed_at_ms },
-                source_status_change_source=IF $copy != NULL AND source_status='unavailable' { 'refresh_success' } ELSE { source_status_change_source },
-                source_status=IF $copy != NULL AND source_status='unavailable' { 'normal' } ELSE { source_status },
+                source_status_changed_at_ms=IF source_status='unavailable' { $now } ELSE { source_status_changed_at_ms },
+                source_status_change_source=IF source_status='unavailable' { 'refresh_success' } ELSE { source_status_change_source },
+                source_status=IF source_status='unavailable' { 'normal' } ELSE { source_status },
                 upstream_total=IF $copy = NULL OR ($copy.max_items ?? NULL) = NULL { $indexed } ELSE { upstream_total },
                 last_canonical_discovery_count=$indexed,
                 last_refresh_queued=$queued[0] ?? 0, cursor_json=$cursor, updated_at_ms=$now RETURN NONE;

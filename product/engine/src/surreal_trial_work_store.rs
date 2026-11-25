@@ -580,6 +580,16 @@ mod bounded_reason_tests {
 }
 
 impl TrialWork {
+    /// A claimed attempt for a store test: attempt 1 of `id` with this claim nonce.
+    #[cfg(test)]
+    pub(crate) fn for_test(id: &str, kind: &str, params: Value, claim_nonce: &str) -> Self {
+        Self {
+            id: id.into(), attempt: 1, kind: kind.into(), track: String::new(), params,
+            copied_destination: None, youtube_session: None, youtube_policy_scope: None,
+            legacy_youtube_refresh: None, claim_nonce: claim_nonce.into(), youtube_canary: false,
+            youtube_policy_version: 0, batch_id: Value::Null,
+        }
+    }
     fn source_url(&self) -> &str {
         self.params["canonical_source_url"]
             .as_str()
