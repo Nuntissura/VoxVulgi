@@ -1968,6 +1968,19 @@ impl Startup {
     }
 }
 
+/// A hidden launch has no window that could show a failed startup and never publishes its
+/// bridge, so it ends the process with this code instead of idling unseen. A visible launch
+/// keeps its window, which shows the error.
+fn startup_failure_exit_code(startup: Startup) -> Option<i32> {
+    startup.hidden().then_some(1)
+}
+
+fn exit_failed_hidden_startup(app: &tauri::AppHandle, startup: Startup) {
+    if let Some(code) = startup_failure_exit_code(startup) {
+        app.exit(code);
+    }
+}
+
 fn resolve_startup_dirs(
     startup: Startup, app: &tauri::App,
 ) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
@@ -2275,6 +2288,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     super::set_startup_phase(&tracker, &fallback, "app_dirs", "error", Some(error.clone()));
                     let _ = super::flush_diagnostics_trace_queue(&fallback, Duration::from_secs(5));
                     bootstrap.fail(error);
+                    exit_failed_hidden_startup(&handle, startup);
                 };
                 let paths = if startup.installed() {
                     let runtime = local_data.join("runtime");
@@ -2310,6 +2324,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                         super::set_startup_phase(&tracker, &paths, "db_schema", "error", Some(error.clone()));
                         let _ = super::flush_diagnostics_trace_queue(&paths, Duration::from_secs(5));
                         bootstrap.fail(format!("SurrealDB startup failed: {error}"));
+                        exit_failed_hidden_startup(&handle, startup);
                         return;
                     }
                 };
@@ -2320,10 +2335,12 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     if continuation.snapshot().phase == super::desktop_bootstrap::DesktopBootstrapPhase::InitializingDatabase {
                         if let Err(error) = native.publish(&app, paths, startup, &continuation, tracker, cli_safe_mode) {
                             continuation.fail(error);
+                            exit_failed_hidden_startup(&app, startup);
                         }
                     }
                 }) {
                     bootstrap.fail(error.to_string());
+                    exit_failed_hidden_startup(&handle, startup);
                 }
             })?;
             app.manage(DesktopStartupWorker(Mutex::new(Some(worker))));
@@ -2624,4 +2641,22 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
         "super::spawn_agent_bridge(&profile);",
     ]);
     assert!(!initialize.contains("spawn_agent_bridge"), "the bridge must not start during database initialization");
+}
+
+/// WP-0354 MT-05: a hidden launch whose startup fails ends the process instead of idling without
+/// a window or a bridge; the visible installed launch keeps its window to show the error.
+#[cfg(test)]
+#[test]
+fn wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window() {
+    assert_eq!(startup_failure_exit_code(Startup::Installed), None);
+    for hidden in [Startup::InstalledProof, Startup::NormalCopy, Startup::Rehearsal] {
+        assert_eq!(startup_failure_exit_code(hidden), Some(1));
+    }
+    let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
+    let start = source.find("\npub(super) fn run(").unwrap();
+    let end = source[start..].find("\n        .invoke_handler(").unwrap() + start;
+    let run = &source[start..end];
+    // Every terminal failure of the startup worker is followed by the hidden-launch exit.
+    assert_eq!(run.matches(".fail(").count(), 4);
+    assert_eq!(run.matches("exit_failed_hidden_startup(").count(), 4);
 }
