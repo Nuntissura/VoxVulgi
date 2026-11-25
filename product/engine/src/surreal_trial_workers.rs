@@ -929,16 +929,25 @@ fn wait_for_youtube_start(store: &SurrealTrial, work: &TrialWork, paths: &AppPat
 }
 
 /// Desktop housekeeping outside the lanes, as the SQLite runner's maintenance service: the
-/// daily terminal-job retention purge. It never blocks a dispatcher.
+/// daily terminal-job retention purge and, until it reports nothing left, the bounded
+/// download-lineage backfill. It never blocks a dispatcher. The thread exists only while the
+/// queue workers run, so none of this happens in Safe Mode or with the workers off.
 fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerControl) {
     let mut retention = DesktopTerminalRetention::starting_at(Instant::now());
+    let mut lineage = crate::surreal_desktop_lineage_backfill::DownloadLineageBackfill::starting_at(Instant::now());
     let stopped = || control.stopped.load(Ordering::Acquire);
     while !stopped() {
         if let Some(Err(error)) = retention.tick(store, paths, Instant::now(), &stopped) {
             eprintln!("Terminal job retention purge failed: {error}");
         }
+        if let Some(Err(error)) = lineage.tick(store, paths, Instant::now()) {
+            eprintln!("Download lineage backfill step failed: {error}");
+        }
+        // The backfill steps every two seconds until it is complete; after that the thread
+        // sleeps a full maintenance tick again.
+        let wait = lineage.wait(Instant::now()).map_or(MAINTENANCE_TICK, |due| due.min(MAINTENANCE_TICK));
         let Ok(lock) = control.lock.lock() else { break };
-        drop(control.wake.wait_timeout_while(lock, MAINTENANCE_TICK, |_| !stopped()));
+        drop(control.wake.wait_timeout_while(lock, wait, |_| !stopped()));
     }
 }
 

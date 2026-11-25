@@ -69,6 +69,7 @@ pub mod surreal_desktop_legacy_refresh;
 mod surreal_desktop_library;
 mod surreal_desktop_downloads;
 mod surreal_media_observation;
+mod surreal_desktop_lineage_backfill;
 mod surreal_provider_metadata;
 pub mod surreal_desktop_localization;
 mod surreal_desktop_localization_run;
