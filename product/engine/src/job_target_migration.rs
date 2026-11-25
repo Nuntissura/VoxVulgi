@@ -13,23 +13,7 @@
 mod sqlite;
 pub use sqlite::*;
 
-/// `download_direct_url` job-target identity key: `"download_direct_url:<service>:<media_id>"`,
-/// 1:1 with `media_source_identity(service, media_id)`. Prefers `canonical_source_url` (the
-/// stable provider page/asset identity) over `url` (which may be an expiring signed CDN URL);
-/// falls back to `url` when no canonical URL is recorded. Returns `None` when neither string
-/// resolves to a canonical media identity (e.g. an unrecognized host or unparseable URL) — such
-/// rows keep a `NULL` target_key and are left out of the one-row-per-video collapse.
-pub fn download_target_key(url: &str, canonical_source_url: Option<&str>) -> Option<String> {
-    let source = canonical_source_url
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(url);
-    let canonical = crate::library::canonical_media_source(source)?;
-    Some(format!(
-        "download_direct_url:{}:{}",
-        canonical.service, canonical.media_id
-    ))
-}
+pub use crate::jobs::download_target_key;
 
 /// Minimal local mirror of `jobs.rs::DownloadDirectUrlParams` — only the two fields the target
 /// key derivation needs. `jobs.rs` is owned by S6 group B for this work packet, so this struct is

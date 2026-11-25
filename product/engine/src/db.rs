@@ -5358,7 +5358,7 @@ CREATE INDEX idx_media_availability_refresh
     fn youtube_protection_snapshot_is_one_bounded_read_transaction_with_query_parity() {
         let source_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let jobs_source =
-            std::fs::read_to_string(source_dir.join("jobs.rs")).expect("read jobs source");
+            std::fs::read_to_string(source_dir.join("jobs_sqlite.rs")).expect("read jobs source");
         let start = jobs_source
             .find("pub fn get_youtube_protection_snapshot(")
             .expect("shared YouTube protection snapshot projection");
