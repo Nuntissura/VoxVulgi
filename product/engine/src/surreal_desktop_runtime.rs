@@ -681,7 +681,9 @@ mod tests {
             request.read_exact(&mut vec![0; length]).unwrap();
             peer.write_all(reply.as_bytes()).unwrap();
             // Close like a server does: finish sending, then wait for the client to hang up.
-            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            // The client hangs up without reading the rest of a 503 or a refusal, which can
+            // reset the connection before this point, so neither step may fail the test.
+            let _ = peer.shutdown(std::net::Shutdown::Write);
             let _ = request.read_to_end(&mut Vec::new());
         });
         let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
