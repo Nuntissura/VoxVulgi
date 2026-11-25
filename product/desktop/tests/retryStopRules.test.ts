@@ -78,12 +78,12 @@ test("the bridge stops and resumes every lane with the window's own action", () 
 test("removing videos from downloads works on the Instagram and TikTok lanes too", () => {
   const library = read("src", "pages", "LibraryPage.tsx");
   for (const service of ["instagram", "tiktok"]) {
-    assert.match(library, new RegExp("<SubscriptionMedia key=\{`\$\{sub\.id\}-videos`\} service=\"" + service + "\""), service);
+    assert.ok(library.includes("<SubscriptionMedia key={`${sub.id}-videos`} service=\"" + service + "\""), service);
     assert.ok(library.includes("data-agent-action-id={`subscriptions." + service + ".videos.${sub.id}`}"), service);
   }
   const media = read("src", "components", "archiver", "SubscriptionMedia.tsx");
   for (const command of ["playlist_exclusion_page", "playlist_exclusion_matching_ids", "playlist_exclude_selected", "playlist_restore_selected"]) {
-    assert.match(media, new RegExp(`"${command}", \{ service, subscriptionId`), command);
+    assert.match(media, new RegExp(`"${command}", [{] service, subscriptionId`), command);
   }
   assert.match(library, /invoke<boolean>\("downloads_allow_again", \{ url: row\.url \}\)/);
   const bridge = read("src-tauri", "src", "surreal_desktop_bridge.rs");
