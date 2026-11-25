@@ -113,9 +113,14 @@ fn decode_batch_with(
             });
         results.insert(id, resolution);
     }
+    // WP-0354 MT-04: only the SQLite subscription index passes a context; SurrealDB resolves dates
+    // through `resolve_trial`, which passes none and stores observations in its own store.
+    #[cfg(not(feature = "surreal_only"))]
     if let Some(context) = context {
         provider_metadata::upsert_provider_metadata_enumeration(context.paths, observations)?;
     }
+    #[cfg(feature = "surreal_only")]
+    let _ = observations;
     for video in videos {
         if failed_ids.contains(&video.source.media_id) {
             results.insert(
@@ -143,7 +148,7 @@ fn decode_batch_with(
     Ok(results)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "surreal_only")))]
 mod tests {
     use super::super::tests::{context, fixture, video};
     use super::*;
@@ -358,6 +363,7 @@ pub(super) struct DateLookup {
 }
 
 impl DateLookup {
+    #[cfg(not(feature = "surreal_only"))]
     pub(super) fn new(context: &IndexContext<'_>, video_url: &str) -> Result<Self> {
         let mut args = metadata_args(context.sleep_requests_secs);
         let cookie_file = context
@@ -407,6 +413,7 @@ impl DateLookup {
         }
     }
 
+    #[cfg(not(feature = "surreal_only"))]
     pub(super) fn resolve_batch(
         &mut self,
         context: &IndexContext<'_>,

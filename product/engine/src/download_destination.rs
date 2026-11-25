@@ -1,7 +1,9 @@
 use super::*;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "download_destination_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub(super) use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +137,7 @@ mod tests {
         assert_eq!(paths.default_download_dir(), host);
     }
 
+    #[cfg(not(feature = "surreal_only"))]
     #[test]
     fn wp0341_recorded_destination_uses_and_persists_the_validated_alias_projection() {
         let root = tempfile::tempdir().unwrap();

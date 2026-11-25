@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "playlist_exclusions_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 const YOUTUBE: &str = "youtube";

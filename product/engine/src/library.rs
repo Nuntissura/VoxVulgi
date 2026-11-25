@@ -14,15 +14,21 @@ pub(crate) use crate::media_probe::*;
 pub use crate::media_probe::MediaProbeCausalEnvelope;
 pub(crate) use crate::path_identity::{path_is_under_root, replace_root_prefix};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "library_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "library_query.rs"]
 mod canonical_query;
+#[cfg(not(feature = "surreal_only"))]
 pub use canonical_query::{query_collection_snapshot, query_item_ids_snapshot, query_items_by_ids, query_items_page_with_options};
+#[cfg(not(feature = "surreal_only"))]
 pub use canonical_query::query_items_by_ids_with_search;
 pub use voxvulgi_library_query::{LibraryQueryOptions, LibrarySelectionSnapshot};
+#[cfg(not(feature = "surreal_only"))]
 pub(crate) use canonical_query::register_search_functions;
 
 #[derive(Clone, serde::Serialize)]
@@ -573,6 +579,7 @@ pub(crate) fn thumbnail_timestamp_seconds(duration_ms: Option<i64>) -> f64 {
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn list_items(paths: &AppPaths, limit: usize, offset: usize) -> Result<Vec<LibraryItem>> {
     sqlite::list_items_by_file_status(paths, limit, offset, Some("available"))
 }

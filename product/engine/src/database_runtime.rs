@@ -38,10 +38,6 @@ pub const CANCELLATION_POLICY: &str =
 static NEXT_OPERATION_ID: AtomicU64 = AtomicU64::new(1);
 static APPLICATION_SQLITE_RETIRED: AtomicBool = AtomicBool::new(false);
 
-/// WP-0353: message returned for every SQLite open once a SurrealDB desktop owns the profile.
-pub const APPLICATION_SQLITE_RETIRED_MESSAGE: &str =
-    "This action still depends on the retired SQLite database and is not available in the SurrealDB build yet";
-
 /// True once [`AppDatabase::retired`] has handed the profile to SurrealDB for this process.
 pub fn application_sqlite_retired() -> bool {
     APPLICATION_SQLITE_RETIRED.load(Ordering::SeqCst)

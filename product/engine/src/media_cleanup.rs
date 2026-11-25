@@ -15,8 +15,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
 };
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "media_cleanup_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 const HASH_WINDOW_BYTES: usize = 64 * 1024;

@@ -435,7 +435,7 @@ impl SurrealTrial {
             "literal_canonical_url": format!("~{}", source.canonical_url),
             "source_kind": source_membership_kind(&subscription.source_url, &source),
             "association_id": Uuid::new_v4().to_string(),
-            "history_limit": crate::db::JOB_ATTEMPT_HISTORY_LIMIT,
+            "history_limit": crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT,
             "installed_profile": installed, "literal_destination_sha256": null,
         }).as_object().ok_or("Invalid restore mutation")?.clone());
         let ticket = if installed { INSTALLED_REPLACEMENT_TICKET } else { "" };

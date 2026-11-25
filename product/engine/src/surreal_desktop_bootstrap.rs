@@ -390,6 +390,7 @@ pub(crate) mod tests {
 
     /// Creates the empty database of a first SQLite launch. Only tests may do this.
     /// WP-0354: DELETE IN MT-05; only the two snapshot regeneration tests still call it.
+    #[cfg(not(feature = "surreal_only"))]
     pub(crate) fn empty_sqlite_profile(directory: &Path) -> AppPaths {
         let paths = AppPaths::new(directory.to_path_buf());
         paths.ensure_dirs().unwrap();
@@ -520,6 +521,7 @@ pub(crate) mod tests {
     /// WP-0354: DELETE IN MT-05 together with `rusqlite`. Regenerates the frozen snapshot from a
     /// real empty SQLite database and requires it to equal the checked-in file, so the SQLite
     /// schema, its first-launch rows and the snapshot cannot drift while SQLite still builds.
+    #[cfg(not(feature = "surreal_only"))]
     #[test]
     fn wp0354_delete_in_mt05_empty_sqlite_snapshot_equals_a_real_empty_sqlite_database() {
         let directory = tempfile::tempdir().unwrap();

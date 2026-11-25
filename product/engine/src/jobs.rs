@@ -1,6 +1,6 @@
 use crate::paths::AppPaths;
 use crate::{
-    cmd, config, db, ffmpeg, job_target_migration, library, persistence, provider_metadata,
+    cmd, config, ffmpeg, job_target_migration, library, persistence, provider_metadata,
     root_rebind, speakers, subscriptions, subtitle_tracks, subtitles, tools, translate,
     voice_backend_adapters, voice_backends, voice_cast_packs, voice_plans,
     voice_reference_candidates, voice_templates, youtube_protection, EngineError, Result,
@@ -8,6 +8,9 @@ use crate::{
 use regex::Regex;
 // rusqlite names stay imported here only for the SQLite child modules that glob-import this
 // module (refresh_requests, image_recurring, subscription_publication, playlist_index, ...).
+#[cfg(not(feature = "surreal_only"))]
+use crate::db;
+#[cfg(not(feature = "surreal_only"))]
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
@@ -23,9 +26,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 use uuid::Uuid;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "jobs_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
+// WP-0354 MT-04: a SurrealDB desktop gets the retired outcomes of the shared seam functions instead.
+#[cfg(feature = "surreal_only")]
+#[path = "jobs_retired.rs"]
+mod sqlite;
 
 /// `download_direct_url` job-target identity key: `"download_direct_url:<service>:<media_id>"`,
 /// 1:1 with `media_source_identity(service, media_id)`. Prefers `canonical_source_url` (the
@@ -48,20 +57,27 @@ pub fn download_target_key(url: &str, canonical_source_url: Option<&str>) -> Opt
 #[path = "download_destination.rs"]
 mod download_destination;
 pub use download_destination::DownloadDestination;
+#[cfg(not(feature = "surreal_only"))]
 #[path = "image_recurring.rs"]
 mod image_recurring;
+#[cfg(not(feature = "surreal_only"))]
 pub use image_recurring::enqueue_image_subscription_refresh;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "refresh_requests.rs"]
 mod refresh_requests;
 #[path = "job_shutdown_diagnostics.rs"]
 mod job_shutdown_diagnostics;
+#[cfg(not(feature = "surreal_only"))]
 #[path = "jobs_search.rs"]
 mod canonical_search;
+#[cfg(not(feature = "surreal_only"))]
 pub use canonical_search::{search_jobs_page, search_jobs_page_with_status, search_jobs_page_with_filters};
 #[path = "jobs_search_groups.rs"]
 mod search_groups;
-pub use search_groups::{search_job_groups_page, search_job_group_members, JobGroupMember, JobSearchPage, JobGroupPage};
+#[cfg(not(feature = "surreal_only"))]
+pub use search_groups::{search_job_groups_page, search_job_group_members};
+pub use search_groups::{JobGroupMember, JobSearchPage, JobGroupPage};
 pub(crate) use search_groups::{job_group_key, BlankJobGroups};
 #[path = "playlist_index.rs"]
 pub(crate) mod playlist_index;
@@ -78,18 +94,21 @@ pub(crate) mod dub_media;
 pub(crate) use surreal_instagram::{
     trial_instagram_download, trial_instagram_refresh_capabilities, trial_instagram_single_sources,
 };
-#[cfg(test)]
+#[cfg(all(test, not(feature = "surreal_only")))]
 #[path = "direct_http_progress_tests.rs"]
 mod direct_http_progress_tests;
+#[cfg(not(feature = "surreal_only"))]
 #[path = "subscription_publication.rs"]
 mod subscription_publication;
-pub use playlist_index::{latest_subscription_index_status, subscription_index_status, HeldIndexItem, SubscriptionIndexReceipt};
+#[cfg(not(feature = "surreal_only"))]
+pub use playlist_index::{latest_subscription_index_status, subscription_index_status};
+pub use playlist_index::{HeldIndexItem, SubscriptionIndexReceipt};
 pub(crate) use playlist_index::TrialIndexProgress;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "surreal_only")))]
 #[path = "jobs_search_tests.rs"]
 mod jobs_search_tests;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "surreal_only")))]
 #[path = "subscription_scheduler_tests.rs"]
 mod subscription_scheduler_tests;
 
@@ -2125,6 +2144,7 @@ pub(crate) fn import_path_match_key(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn enqueue_import_local(
     paths: &AppPaths,
     path: String,
@@ -2177,6 +2197,7 @@ pub fn enqueue_import_local(
     sqlite::enqueue_new_localization_import_atomically(paths, &canonical_path, params_json, batch_id, track)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn track_speaker_keys(paths: &AppPaths, track_id: &str) -> Result<Vec<String>> {
     let doc = subtitle_tracks::load_document(paths, track_id)?;
     let mut speakers = doc
@@ -2289,6 +2310,7 @@ fn empty_track_continuation_outcome(
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn missing_voice_plan_speakers(
     paths: &AppPaths,
     item_id: &str,
@@ -2319,6 +2341,7 @@ fn missing_voice_plan_speakers(
     Ok(missing)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn decide_localization_next_stage(
     paths: &AppPaths,
     item_id: &str,
@@ -2469,6 +2492,7 @@ struct AutoVoiceReferenceOutcome {
     notes: Vec<String>,
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn auto_apply_source_voice_references_for_missing_speakers(
     paths: &AppPaths,
     item_id: &str,
@@ -2558,6 +2582,7 @@ fn localization_resume_request_for_dub(
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn queue_voice_setup_for_localization(
     paths: &AppPaths,
     item: &library::LibraryItem,
@@ -2593,6 +2618,7 @@ fn queue_voice_setup_for_localization(
     })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn queue_dub_or_voice_setup_for_localization(
     paths: &AppPaths,
     item: &library::LibraryItem,
@@ -2653,6 +2679,7 @@ fn queue_dub_or_voice_setup_for_localization(
     })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn queue_localization_continuation_from_track(
     paths: &AppPaths,
     item: &library::LibraryItem,
@@ -2860,6 +2887,7 @@ fn queue_localization_continuation_from_track(
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn enqueue_localization_run_v1(
     paths: &AppPaths,
     request: LocalizationRunRequest,
@@ -4946,10 +4974,12 @@ pub(crate) fn phase2_hf_archive_sink(paths:AppPaths,guard:Option<InstallProofDis
     })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn start_runner(paths: AppPaths) -> Result<JobRunnerHandle> {
     sqlite::start_runner_inner(paths, None)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn enqueue_with_type_item_and_batch_id(
     paths: &AppPaths,
     job_type: JobType,
@@ -4961,6 +4991,7 @@ fn enqueue_with_type_item_and_batch_id(
     enqueue_with_type_item_batch_and_track(paths, job_type, params_json, item_id, batch_id, track)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 // WP-0269: track-aware enqueue. The old `lane` is still written as a compatibility projection,
 // while `track` is the canonical scheduler/UI/diagnostic vocabulary. Direct-download callers
 // supply an explicit source-derived track; all other job types use the centralized map above.
@@ -10305,6 +10336,7 @@ fn download_instagram_json(
     })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn resolve_downloads_dir_for_job(
     paths: &AppPaths,
     job_id: &str,
@@ -12084,6 +12116,8 @@ fn header_string(response: &ureq::http::Response<ureq::Body>, key: &str) -> Stri
 }
 
 pub(crate) enum YtDlpDestination<'a> {
+    // WP-0354 MT-04: only the SQLite runner builds this variant; a SurrealDB desktop has none.
+    #[cfg(not(feature = "surreal_only"))]
     Sqlite {
         output_dir: Option<&'a str>,
         output_subdir: Option<&'a str>,
@@ -12437,6 +12471,7 @@ pub(crate) fn download_yt_dlp_url_to_library(
     let yt_dlp_limit_rate = normalize_non_empty(yt_dlp_limit_rate);
 
     let (downloads_dir, trial_canceled, trial_youtube, trial_cookie_file, trial_isolated) = match destination {
+        #[cfg(not(feature = "surreal_only"))]
         YtDlpDestination::Sqlite { output_dir, output_subdir } => {
             (resolve_downloads_dir_for_job(paths, job_id, output_dir, output_subdir)?, None, None, None, false)
         }
@@ -15094,6 +15129,7 @@ fn canonical_managed_dub_backend_id(raw: &str) -> Option<String> {
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn resolve_managed_dub_backend_id(
     paths: &AppPaths,
     item_id: &str,
@@ -15395,6 +15431,7 @@ fn experimental_batch_variant_label(raw: Option<&str>, batch_id: &str) -> Option
     })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn apply_item_pipeline_preset_voice_defaults(
     paths: &AppPaths,
     item_id: &str,
@@ -15467,6 +15504,7 @@ fn apply_item_pipeline_preset_voice_defaults(
     Ok(notes)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn latest_source_track(
     paths: &AppPaths,
     item_id: &str,
@@ -15478,6 +15516,7 @@ fn latest_source_track(
         .max_by_key(|track| track.version))
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn latest_translated_english_track(
     paths: &AppPaths,
     item_id: &str,
@@ -15492,6 +15531,7 @@ fn latest_translated_english_track(
         .max_by_key(|track| track.version))
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn auto_match_template_speakers(
     paths: &AppPaths,
     template_id: &str,
@@ -15565,6 +15605,7 @@ fn auto_match_template_speakers(
     Ok(mappings)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn auto_match_cast_pack_roles(
     paths: &AppPaths,
     pack_id: &str,
@@ -15656,6 +15697,7 @@ pub(crate) struct SpeakerRenderSettings {
     pub(crate) subtitle_prosody_mode: Option<String>,
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn speaker_render_settings_by_key(
     paths: &AppPaths,
     item_id: &str,

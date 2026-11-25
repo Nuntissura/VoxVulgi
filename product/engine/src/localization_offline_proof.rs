@@ -353,6 +353,7 @@ pub(crate) fn validate_proof_mkv(paths: &AppPaths, path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn wait_for_job(paths: &AppPaths, job_id: &str, timeout: Duration) -> Result<jobs::JobRow> {
     let start = Instant::now();
     loop {
@@ -385,6 +386,7 @@ fn wait_for_job(paths: &AppPaths, job_id: &str, timeout: Duration) -> Result<job
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn item_jobs(paths: &AppPaths, item_id: &str) -> Result<Vec<jobs::JobRow>> {
     let mut rows = jobs::list_jobs(paths, 2_000, 0)?
         .into_iter()
@@ -394,6 +396,7 @@ fn item_jobs(paths: &AppPaths, item_id: &str) -> Result<Vec<jobs::JobRow>> {
     Ok(rows)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn wait_for_item_jobs_to_settle(
     paths: &AppPaths,
     item_id: &str,
@@ -453,6 +456,7 @@ fn wait_for_item_jobs_to_settle(
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn latest_track(
     paths: &AppPaths,
     item_id: &str,
@@ -468,6 +472,7 @@ fn latest_track(
         })
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn speaker_keys(paths: &AppPaths, track_id: &str) -> Result<Vec<String>> {
     let document = subtitle_tracks::load_document(paths, track_id)?;
     Ok(document
@@ -597,6 +602,7 @@ pub(crate) fn preflight(paths: &AppPaths) -> Result<String> {
     Ok(model_id)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn run_offline_localization_proof_internal(
     paths: &AppPaths,
     request: OfflineLocalizationProofRequest,
@@ -1023,6 +1029,7 @@ fn run_offline_localization_proof_internal(
     }
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn run_offline_localization_proof(
     paths: &AppPaths,
     request: OfflineLocalizationProofRequest,
@@ -1030,6 +1037,7 @@ pub fn run_offline_localization_proof(
     run_offline_localization_proof_internal(paths, request, None)
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub fn run_offline_localization_proof_at(
     paths: &AppPaths,
     request: OfflineLocalizationProofRequest,

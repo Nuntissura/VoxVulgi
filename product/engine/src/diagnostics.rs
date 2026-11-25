@@ -1,6 +1,8 @@
 use crate::models::{ModelInventory, ModelStore};
 use crate::paths::AppPaths;
-use crate::{db, jobs, tools, Result};
+#[cfg(not(feature = "surreal_only"))]
+use crate::db;
+use crate::{jobs, tools, Result};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -9,8 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "diagnostics_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 const STORAGE_SCAN_MAX_ENTRIES_PER_ROOT: usize = 25_000;
@@ -165,7 +169,12 @@ pub fn storage_breakdown(paths: &AppPaths) -> Result<StorageBreakdown> {
     let logs_bytes = directory_size_bytes_best_effort(&paths.logs_dir());
     // WP-0353: a SurrealDB profile keeps its database in `surrealkv`, plus the retained
     // SQLite source and the copied-profile worker output.
-    let db_bytes = if crate::db::application_sqlite_retired() {
+    #[cfg(not(feature = "surreal_only"))]
+    let sqlite_retired = crate::db::application_sqlite_retired();
+    // WP-0354 MT-04: a SurrealDB desktop has no application SQLite file to measure.
+    #[cfg(feature = "surreal_only")]
+    let sqlite_retired = true;
+    let db_bytes = if sqlite_retired {
         ["surrealkv", "sqlite_backup", "worker_media"].iter()
             .map(|name| directory_size_bytes_best_effort(&paths.base_dir.join(name)))
             .fold(0u64, u64::saturating_add)

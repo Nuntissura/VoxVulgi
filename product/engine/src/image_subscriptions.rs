@@ -2,8 +2,10 @@ use crate::{image_batch, EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "image_subscriptions_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -229,6 +229,7 @@ fn wp0341_image_output_collision_preserves_existing_file() {
 }
 
 
+#[cfg(not(feature = "surreal_only"))]
 #[test]
 fn wp0341_tracked_loop_failed_a_cannot_remove_successful_b_output() {
     use crate::{db, image_library::ImageLibraryAcquisition, paths::AppPaths};

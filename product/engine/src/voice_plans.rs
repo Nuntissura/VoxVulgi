@@ -3,8 +3,10 @@ use crate::{voice_benchmarks, EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "voice_plans_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

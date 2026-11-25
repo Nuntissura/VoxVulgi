@@ -1037,7 +1037,7 @@ impl SurrealTrial {
             json!({
                 "new_jobs":new_jobs, "reopens":reopens, "claims":claims, "tickets":tickets,
                 "bound_tickets":bound_tickets, "now":now,
-                "history_limit":crate::db::JOB_ATTEMPT_HISTORY_LIMIT
+                "history_limit":crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT
             }),
         )?;
         Ok(())

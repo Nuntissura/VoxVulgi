@@ -1044,7 +1044,7 @@ impl SurrealTrial {
             "identity_id":format!("~{}", work.identity_id()), "history_id":format!("{}__{}",work.id,work.attempt),
             "media_id":work.youtube_media_id(), "restore_event":work.restore_event(),
             "replacement_id":work.replacement_id(),
-            "history_limit":crate::db::JOB_ATTEMPT_HISTORY_LIMIT, "now":now_ms(),
+            "history_limit":crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT, "now":now_ms(),
             "verified_transient":verified_transient, "error":error, "item":null,
             "lineage":null, "provenance":null, "image_error":error,
             "archive_key":null, "provider_subscription":null,"video_id":null,

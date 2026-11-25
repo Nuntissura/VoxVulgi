@@ -5,8 +5,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "voice_templates_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

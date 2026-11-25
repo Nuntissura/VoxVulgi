@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "speakers_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

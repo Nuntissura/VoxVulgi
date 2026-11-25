@@ -520,7 +520,7 @@ impl SurrealTrial {
         let _writer = self.lock_trial_work()?;
         let result: Value = decode_projection(self.query(&sql, json!({
             "item_id": item_id, "job_id": job_id, "attempt": attempt, "now": now,
-            "new_job": new_job, "change": change, "history_limit": crate::db::JOB_ATTEMPT_HISTORY_LIMIT,
+            "new_job": new_job, "change": change, "history_limit": crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT,
             "literal_media_path": format!("~{}", item.media_path), "literal_source_url": format!("~{}", identity.canonical_url),
             "literal_destination_sha256": destination,
         }))?, "queued")?;

@@ -10,9 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "tools_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
+// WP-0354 MT-04: a SurrealDB desktop gets the retired outcomes of the provider-lineage functions instead.
+#[cfg(feature = "surreal_only")]
+#[path = "tools_retired.rs"]
+mod sqlite;
 
 trait OwnedCommandOutputExt {
     fn owned_output(&mut self) -> std::io::Result<std::process::Output>;

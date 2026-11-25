@@ -12,8 +12,10 @@ use uuid::Uuid;
 
 use crate::fourkvdp_reader::Legacy4kvdpStateDb;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "subscriptions_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 pub(crate) const EXPORT_SCHEMA_VERSION: u32 = 2;

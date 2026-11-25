@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use url::Url;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "tiktok_subscriptions_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 const DEFAULT_REFRESH_INTERVAL_MINUTES: i64 = 60;

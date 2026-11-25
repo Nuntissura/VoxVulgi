@@ -1,8 +1,13 @@
+// WP-0354 MT-04: with the SQLite modules left out, the shared helpers that only they called are unused
+// (457 dead_code and 8 unused_imports warnings when first measured). They are the MT-05 pruning worklist;
+// remove this line to list them. The default flavour is unaffected.
+#![cfg_attr(feature = "surreal_only", allow(dead_code, unused_imports))]
 pub mod archive_quality;
 pub mod asr;
 pub mod cmd;
 pub mod config;
 pub mod database_status;
+#[cfg(not(feature = "surreal_only"))]
 pub mod db;
 pub mod diagnostics;
 pub mod download_engines;
@@ -24,6 +29,7 @@ pub mod media_probe;
 mod media_retry_evidence;
 pub mod models;
 pub mod offline_payload_validation;
+#[cfg(not(feature = "surreal_only"))]
 pub mod offline_update_preservation_seed;
 pub mod pack_install_state;
 pub mod path_identity;

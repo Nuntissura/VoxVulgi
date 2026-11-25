@@ -150,9 +150,11 @@ pub(super) mod tests {
     use serde_json::{Map, Value};
 
     use super::*;
+    #[cfg(not(feature = "surreal_only"))]
+    use crate::surreal_desktop_bootstrap::tests::{check_frozen_snapshot, empty_sqlite_profile};
     use crate::{
         cmd, paths::AppPaths,
-        surreal_desktop_bootstrap::tests::{check_frozen_snapshot, empty_sqlite_profile, index_names, ROOT_PLACEHOLDER},
+        surreal_desktop_bootstrap::tests::{index_names, ROOT_PLACEHOLDER},
         surreal_desktop_runtime::{local_profile, DesktopSurrealRuntime},
     };
 
@@ -323,6 +325,7 @@ pub(super) mod tests {
     /// the checked-in file, so the snapshot cannot drift while SQLite still builds.
     /// Needs the pinned SurrealDB server (staged under the desktop sources or named by
     /// `VOXVULGI_SURREALDB_EXE`) and Python 3.11+ (`python`, or `VOXVULGI_TEST_PYTHON`).
+    #[cfg(not(feature = "surreal_only"))]
     #[test]
     #[ignore = "starts the pinned SurrealDB server and the Python migration"]
     fn wp0354_delete_in_mt05_migrated_store_snapshot_equals_a_migrated_empty_sqlite_profile() {

@@ -6,8 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::path_identity::normalize_library_root;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "video_libraries_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 const ACTIVE_VIDEO_LIBRARY_META_KEY: &str = "active_video_library_id";

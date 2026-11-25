@@ -51,6 +51,7 @@ pub(super) fn require_ordered_source(
         .collect())
 }
 
+#[cfg(not(feature = "surreal_only"))]
 pub(super) fn enqueue_targets(
     paths: &AppPaths,
     targets: Vec<DownloadTarget>,
@@ -74,6 +75,7 @@ pub(super) fn enqueue_targets(
     )
 }
 
+#[cfg(not(feature = "surreal_only"))]
 fn enqueue_target_chunks(
     paths: &AppPaths,
     targets: Vec<DownloadTarget>,
@@ -122,6 +124,7 @@ fn enqueue_target_chunks(
 mod tests {
     use super::*;
 
+    #[cfg(not(feature = "surreal_only"))]
     #[test]
     fn wp0341_provider_full_index_requires_coverage_dates_and_orders_beyond_old_caps() {
         let directory = tempfile::tempdir().unwrap();
@@ -183,6 +186,7 @@ mod tests {
         assert_eq!(receipt.held_items.len(), 2);
         assert!(receipt.source_complete && !receipt.ordering_complete);
     }
+    #[cfg(not(feature = "surreal_only"))]
     #[test]
     fn wp0341_provider_chunked_publication_keeps_global_order_and_parent_barrier_without_target_io()
     {

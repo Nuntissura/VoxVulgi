@@ -3,9 +3,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "provider_metadata_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
+// WP-0354 MT-04: a SurrealDB desktop gets the retired outcome of the shared upsert instead.
+#[cfg(feature = "surreal_only")]
+#[path = "provider_metadata_retired.rs"]
+mod retired;
+#[cfg(feature = "surreal_only")]
+pub use retired::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

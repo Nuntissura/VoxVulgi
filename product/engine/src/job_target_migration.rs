@@ -9,8 +9,10 @@
 //! topic `s6-design`.
 
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "job_target_migration_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 pub use crate::jobs::download_target_key;

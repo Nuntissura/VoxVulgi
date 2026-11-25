@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "subtitle_tracks_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 // Version selection and three-file publication are one logical operation, but filesystem I/O

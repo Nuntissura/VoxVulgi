@@ -2,8 +2,10 @@ use super::*;
 
 #[path = "playlist_metadata.rs"]
 mod metadata;
+#[cfg(not(feature = "surreal_only"))]
 #[path = "playlist_index_sqlite.rs"]
 mod sqlite;
+#[cfg(not(feature = "surreal_only"))]
 pub use sqlite::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +42,7 @@ pub struct SubscriptionIndexReceipt {
 }
 
 impl SubscriptionIndexReceipt {
+    #[cfg(not(feature = "surreal_only"))]
     pub(super) fn begin(
         paths: &AppPaths,
         job_id: &str,
@@ -115,6 +118,7 @@ impl SubscriptionIndexReceipt {
         Ok(())
     }
 
+    #[cfg(not(feature = "surreal_only"))]
     pub(super) fn fail(&mut self, paths: &AppPaths, error: &EngineError) {
         self.last_error = Some(redact_auth_credential_locators(&error.to_string()));
         let phase = if matches!(error, EngineError::JobInterruptedByShutdown)
@@ -443,6 +447,6 @@ fn metadata_is_unavailable(error: &str) -> bool {
     .any(|needle| error.contains(needle))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "surreal_only")))]
 #[path = "playlist_index_tests.rs"]
 mod tests;

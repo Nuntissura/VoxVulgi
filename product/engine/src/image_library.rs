@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::library::CanonicalMediaSource;
 use crate::paths::AppPaths;
 
+#[cfg(not(feature = "surreal_only"))]
 #[path = "image_library_sqlite.rs"]
 mod sqlite;
 
