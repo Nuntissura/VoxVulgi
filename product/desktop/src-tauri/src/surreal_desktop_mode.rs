@@ -2161,10 +2161,15 @@ impl NativeDesktop {
         for (phase, state) in [
             ("app_dirs", "ready"),
             ("job_runner", if safe_mode { "skipped" } else { "ready" }),
-            ("offline_bundle", "ready"),
         ] {
             super::set_startup_phase(&tracker, &paths, phase, state, None);
         }
+        // The SQLite desktop's runtime background work, after database readiness and never in
+        // Safe Mode or a hidden launch: yt-dlp update check, offline-bundle hydration, and the
+        // full-byte verification of the installed YouTube download helper with its progress.
+        super::startup_background::start(
+            Arc::clone(&self.store), &paths, &tracker, app.path().resource_dir().ok(), safe_mode, startup.hidden(),
+        );
         app.manage(super::AppState {
             install_proof: None,
             paths: paths.clone(),
@@ -2631,6 +2636,7 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
     let publish = section("\n    fn publish(", "\npub(super) fn run(");
     ordered(&publish, &[
         "app.manage(Arc::clone(&self.store));",
+        "super::startup_background::start(",
         "app.manage(super::AppState {",
         "super::spawn_event_loop_skew_heartbeat(paths.clone());",
         "root_rebind_queue_startup_recovery(Arc::clone(&self.store), paths.clone());",
@@ -2639,6 +2645,23 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
         "super::spawn_agent_bridge(&profile);",
     ]);
     assert!(!initialize.contains("spawn_agent_bridge"), "the bridge must not start during database initialization");
+    // R4: the yt-dlp update check, offline-bundle hydration and helper verification start only
+    // from publication, which runs after `db_schema` is ready, never from the startup worker or
+    // database initialization, and only when background work is allowed.
+    for early in [&run, &initialize] {
+        assert!(!early.contains("startup_background::"), "runtime background work must wait for database readiness");
+    }
+    let background = include_str!("startup_background.rs").replace("\r\n", "\n");
+    let start = &background[background.find("\npub(super) fn start(").unwrap()..];
+    ordered(start, &[
+        "if !runtime_background_work {",
+        "\"skipped_headless\"",
+        "return;",
+        "spawn_download_engine_startup_update(paths.clone());",
+        "apply_offline_bundle_if_present(paths, &resource_dir)",
+        "tools::verify_trial_youtube_po_provider_installation(&verification_paths, &store)",
+        "publish_provider_verification_progress(startup, paths, &progress);",
+    ]);
 }
 
 /// WP-0354 MT-05: a hidden launch whose startup fails ends the process instead of idling without

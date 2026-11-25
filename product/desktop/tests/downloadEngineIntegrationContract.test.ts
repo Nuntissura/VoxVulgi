@@ -53,3 +53,26 @@ test("Options exposes engine identity and safe switching inside the existing dow
   assert.match(source.slice(section, nextSection), /chooseCustomDownloadEngine/);
   assert.match(source.slice(section, nextSection), /download_engine_rollback/);
 });
+
+test("startup update is detached, after database readiness, and excluded from quiet modes", () => {
+  // WP-0354 R4: restored on the SurrealDB startup. Publication runs only after `db_schema` is
+  // ready and is the only caller of the background work, whose first gate is the quiet-mode skip.
+  const mode = readDesktopFile("src-tauri", "src", "surreal_desktop_mode.rs");
+  const background = readDesktopFile("src-tauri", "src", "startup_background.rs");
+  const databaseReady = mode.indexOf('super::set_startup_phase(&tracker, &paths, "db_schema", "ready", None);');
+  const publication = mode.indexOf("native.publish(&app, paths, startup, &continuation, tracker, cli_safe_mode)", databaseReady);
+  assert.ok(databaseReady >= 0 && publication > databaseReady);
+  assert.equal(mode.split("startup_background::start(").length - 1, 2, "one call in publish, one in its ordering test");
+  const publish = mode.slice(mode.indexOf("\n    fn publish("), mode.indexOf("\npub(super) fn run("));
+  assert.match(publish, /super::startup_background::start\(\s*Arc::clone\(&self\.store\), &paths, &tracker, app\.path\(\)\.resource_dir\(\)\.ok\(\), safe_mode, startup\.hidden\(\),/);
+  const start = background.slice(background.indexOf("\npub(super) fn start("));
+  const backgroundGate = start.indexOf("if !runtime_background_work {");
+  const quietReturn = start.indexOf("return;", backgroundGate);
+  const updateSpawn = start.indexOf("spawn_download_engine_startup_update(paths.clone())", quietReturn);
+  assert.ok(backgroundGate >= 0 && quietReturn > backgroundGate && updateSpawn > quietReturn);
+  assert.match(background, /fn runtime_background_work_enabled\(safe_mode_enabled: bool, agent_headless: bool\) -> bool \{\s*!safe_mode_enabled && !agent_headless/);
+  assert.match(
+    background,
+    /fn spawn_download_engine_startup_update[\s\S]*std::thread::spawn[\s\S]*check_and_update_packaged_ytdlp\(&paths, false\)/,
+  );
+});

@@ -4662,6 +4662,28 @@ pub(crate) fn verify_trial_youtube_po_provider(
     result
 }
 
+/// The startup full-byte verification of the installed YouTube download helper for the
+/// SurrealDB desktop: the SQLite desktop's `verify_youtube_po_provider_node_modules`, with the
+/// committed lineage read from (and, for a delivered payload, adopted into) the SurrealDB store.
+/// Authenticates both complete trees and attests them for this process; starts no child process.
+/// Progress is published as for the SQLite verification.
+pub fn verify_trial_youtube_po_provider_installation(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<YoutubePoProviderInstallStatus> {
+    validate_trial_provider_profile(paths)?;
+    let server_dir = paths.youtube_po_provider_server_dir();
+    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
+        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
+    )?;
+    begin_provider_verification_progress(paths);
+    let result = authenticate_trial_provider_installation(
+        paths, store, &server_dir, waited_for_active_flight, store.profile_nonce(), Some(&server_dir),
+    );
+    finish_provider_verification_progress(paths, result.as_ref().err().map(ToString::to_string));
+    result
+}
+
 pub(crate) fn ensure_trial_youtube_po_provider(
     paths: &AppPaths,
     store: &crate::surreal_trial::SurrealTrial,

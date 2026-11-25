@@ -81,3 +81,16 @@ test("main and Worker heartbeats preserve emitted receive persist and source-ack
   assert.match(tauri, /HEARTBEAT_LATE_TOTAL/);
   assert.match(tauri, /recv_timeout\(Duration::from_secs\(2\)\)/);
 });
+
+test("provider verification progress reaches startup revisions during the single flight", () => {
+  // WP-0354 R4: restored on the SurrealDB startup (startup_background.rs).
+  const tauri = readDesktopBackendSource();
+  assert.match(tauri, /const STARTUP_STATUS_EVENT: &str = "voxvulgi:\/\/startup-status"/);
+  assert.match(tauri, /tools::youtube_po_provider_verification_progress/);
+  assert.match(tauri, /last_provider_revision != Some\(progress\.revision\)/);
+  assert.match(tauri, /publish_provider_verification_progress/);
+  assert.match(tauri, /files_completed\s*=\s*Some\(progress\.files_completed\)/);
+  assert.match(tauri, /bytes_completed\s*=\s*Some\(progress\.bytes_completed\)/);
+  assert.match(tauri, /single_flight_32_file_yield_256_file_1ms_checkpoint/);
+  assert.match(tauri, /tools::verify_trial_youtube_po_provider_installation\(&verification_paths, &store\)/);
+});

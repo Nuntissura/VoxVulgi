@@ -47,9 +47,10 @@ test("managed runtime fails closed instead of using PATH or in-app repair", () =
     /let selected_result = if protected_youtube \{[\s\S]{0,260}download_engines::resolve_selected_engine\(paths\)/,
   );
   assert.match(jobs, /unverified PATH\/Python fallbacks are disabled/);
-  // WP-0354: the desktop no longer applies an offline bundle at startup, so there is no in-app
-  // repair path left to guard there.
-  assert.doesNotMatch(desktopBackend, /fn apply_offline_bundle_if_present/);
+  // WP-0354 R4: startup offline-bundle hydration is back (startup_background.rs); a managed
+  // offline runtime is never repaired or rehydrated by it.
+  assert.match(desktopBackend, /fn apply_offline_bundle_if_present/);
+  assert.match(desktopBackend, /if paths\.managed_offline\(\) \{\s*return Ok\(\(\)\);\s*\}/);
 });
 
 test("headless verification refuses production app data and runtime provenance is visible", () => {

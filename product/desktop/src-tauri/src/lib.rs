@@ -9,6 +9,7 @@ mod agent_snapshot;
 mod chrome_connector;
 mod install_proof;
 mod phase2_transfer_delay;
+mod startup_background;
 mod surreal_desktop_mode;
 use base64::Engine as _;
 #[cfg(target_os = "windows")]

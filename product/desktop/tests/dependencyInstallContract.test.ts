@@ -532,3 +532,35 @@ test("vvwatch does not use stale freeze report app_version as live app version",
     "summary generation must only use trace app_version as live app version when the trace pid matches the current app pid",
   );
 });
+
+test("startup offline bundle skips payload walk when localization runtime is already ready", () => {
+  // WP-0354 R4: restored with the SQLite desktop's startup hydration, now in startup_background.rs.
+  const tauriSource = readDesktopBackendSource();
+  const applyBlock = functionBlock(tauriSource, "apply_offline_bundle_if_present");
+
+  assert.match(
+    tauriSource,
+    /fn offline_bundle_runtime_already_ready/,
+    "startup needs a fast runtime-readiness gate before walking a large offline payload zip",
+  );
+  assert.match(
+    tauriSource,
+    /fn offline_bundle_runtime_ready_from_flags/,
+    "the readiness gate must be testable without spawning local tools",
+  );
+  assert.match(
+    applyBlock,
+    /patch_venv_pyvenv_cfg_best_effort\(paths\)[\s\S]{0,260}offline_bundle_runtime_already_ready\(paths\)/,
+    "startup must repair pyvenv.cfg before runtime-readiness checks so moved builds do not call a stale staging Python",
+  );
+  assert.match(
+    applyBlock,
+    /offline_bundle_runtime_already_ready\(paths\)[\s\S]{0,220}write_offline_bundle_marker/,
+    "when the runtime is already ready, startup must record the bundle marker and skip the expensive payload walk",
+  );
+  assert.match(
+    tauriSource,
+    /diarization_installed[\s\S]*neural_tts_installed[\s\S]*voice_preserving_installed/,
+    "the fast skip must still require the localization diarization and voice-cloning runtime, not only generic tools",
+  );
+});
