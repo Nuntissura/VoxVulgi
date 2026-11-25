@@ -160,8 +160,9 @@ async fn jobs_activity_page(
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_detail(
-    state: State<'_, Arc<SurrealTrial>>, job_id: Option<String>, jobId: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, job_id: Option<String>, jobId: Option<String>,
 ) -> Result<jobs::JobDetail, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_detail");
     let id = job_id.or(jobId).map(|id| id.trim().to_owned()).filter(|id| !id.is_empty())
         .ok_or("missing required key jobId")?;
     let store = Arc::clone(&state);
@@ -407,6 +408,7 @@ async fn localization_home_item_outputs(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     item_ids: Option<Vec<String>>, itemIds: Option<Vec<String>>,
 ) -> Result<Vec<super::ItemOutputs>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "localization_home_item_outputs");
     let ids: Vec<_> = library_ids(item_ids.or(itemIds).unwrap_or_default()).into_iter().take(40).collect();
     let paths = paths.inner().clone();
     query_store(state, move |store| copied_localization_outputs(store, &paths, &ids)).await
@@ -418,6 +420,7 @@ async fn item_outputs(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     item_id: Option<String>, itemId: Option<String>,
 ) -> Result<super::ItemOutputs, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "item_outputs");
     let id = item_id.or(itemId).filter(|id| !id.trim().is_empty()).ok_or("missing required key itemId")?;
     let paths = paths.inner().clone();
     query_store(state, move |store| {
@@ -977,8 +980,9 @@ async fn voice_cast_packs_list(
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn library_get_many(
-    state: State<'_, Arc<SurrealTrial>>, item_ids: Option<Vec<String>>, itemIds: Option<Vec<String>>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, item_ids: Option<Vec<String>>, itemIds: Option<Vec<String>>,
 ) -> Result<Vec<library::LibraryItem>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_get_many");
     let ids = library_ids(item_ids.or(itemIds).unwrap_or_default());
     let store = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || store.desktop_get_library_items(&ids))
@@ -2338,6 +2342,12 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             }
         })
         .setup(move |app| {
+            // The engine reports storage probes, provider metadata writes and queue maintenance
+            // through this sink. It appends rows to the diagnostics trace of the profile its
+            // caller names and touches no database. Without it those rows are dropped.
+            let _ = voxvulgi_engine::diagnostics::install_trace_sink(Arc::new(|paths, event, level, details| {
+                let _ = super::append_diagnostics_trace_row_best_effort(paths, event, details, level);
+            }));
             let (profile, local_data) = resolve_startup_dirs(startup, app)?;
             let preferences = ui_preferences::prepare(app, &profile, startup.hidden())?;
             let bootstrap = Arc::new(DesktopBootstrap::new());

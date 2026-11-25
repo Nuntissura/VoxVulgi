@@ -89,9 +89,10 @@ async fn jobs_purge_terminal_history(
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_backfill_titles_for_batch(
-    state: State<'_, Arc<SurrealTrial>>, batch_id: Option<String>, batchId: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, batch_id: Option<String>, batchId: Option<String>,
     limit: Option<usize>,
 ) -> Result<jobs::JobTitleBackfillSummary, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_backfill_titles_for_batch");
     let batch_id = jobs_write_required(batch_id, batchId, "batchId")?;
     query_store(state, move |store| {
         store.desktop_backfill_job_titles_for_batch(&batch_id, limit.unwrap_or(500))
@@ -101,8 +102,9 @@ async fn jobs_backfill_titles_for_batch(
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_retry_batch_failed_dry_run(
-    state: State<'_, Arc<SurrealTrial>>, batch_id: Option<String>, batchId: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, batch_id: Option<String>, batchId: Option<String>,
 ) -> Result<jobs::RetryBatchFailedSummary, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_retry_batch_failed_dry_run");
     let batch_id = jobs_write_required(batch_id, batchId, "batchId")?;
     query_store(state, move |store| store.desktop_retry_failed_jobs_for_batch_dry_run(&batch_id)).await
 }
@@ -113,6 +115,7 @@ async fn jobs_retry_batch_failed(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     batch_id: Option<String>, batchId: Option<String>,
 ) -> Result<jobs::RetryBatchFailedSummary, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_retry_batch_failed");
     let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
     let batch_id = jobs_write_required(batch_id, batchId, "batchId")?;
     let paths = paths.inner().clone();
@@ -130,6 +133,7 @@ async fn jobs_repair_batch(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     batch_id: Option<String>, batchId: Option<String>,
 ) -> Result<jobs::RetryBatchFailedSummary, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_repair_batch");
     let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
     let batch_id = jobs_write_required(batch_id, batchId, "batchId")?;
     let paths = paths.inner().clone();
@@ -146,6 +150,7 @@ fn jobs_batch_operation_start(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     mode: String, batch_id: Option<String>, batchId: Option<String>,
 ) -> Result<super::JobsBatchOperationSnapshot, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_batch_operation_start");
     let mode = mode.trim().to_ascii_lowercase();
     if !matches!(mode.as_str(), "dry_run" | "retry" | "repair") {
         return Err("mode must be dry_run, retry, or repair".to_string());
