@@ -660,6 +660,13 @@ fn installed_output(
     crate::jobs::surreal_installed_destination(paths, &work.id, &requested, work.attempt)
 }
 
+/// The folder the installed worker would use for this claimed download.
+#[cfg(test)]
+pub(crate) fn installed_output_for_test(store: &SurrealTrial, paths: &AppPaths, work: &TrialWork) -> crate::Result<PathBuf> {
+    let lane = work.provider().map_or(Lane::Direct, |provider| Lane::Provider(provider, Some(work.track.ends_with("_recurring"))));
+    installed_output(store, paths, work, lane)
+}
+
 fn installed_video_root(store: &SurrealTrial, paths: &AppPaths) -> crate::Result<PathBuf> {
     let selected = store.query(
         "SELECT VALUE value FROM ONLY meta:active_video_library_id;", json!({}),

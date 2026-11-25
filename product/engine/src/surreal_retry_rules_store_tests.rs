@@ -24,7 +24,7 @@ const HOUR: i64 = 60 * MINUTE;
 
 /// Runs the scenario on a new store: the pinned server in memory, which answers within seconds,
 /// or with `VOXVULGI_STORE_TESTS_NATIVE` set the installed-layout profile on disk.
-fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path)) {
+pub(crate) fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path)) {
     use std::os::windows::process::CommandExt;
     if std::env::var_os("VOXVULGI_STORE_TESTS_NATIVE").is_some() {
         return with_native_store(scenario);
@@ -71,6 +71,15 @@ fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path)) {
     let seed = crate::surreal_desktop_bootstrap::NativeProfileSeed::for_paths(&paths).unwrap();
     crate::surreal_desktop_bootstrap::apply(&store, &seed).unwrap();
     scenario(&store, &paths, &root);
+}
+
+pub(crate) fn prepare_store(store: &SurrealTrial) {
+    prepare(store);
+}
+
+/// The next queued download of one track, as the workers claim it.
+pub(crate) fn claim_next_single(store: &SurrealTrial, paths: &AppPaths, track: &str) -> Option<TrialWork> {
+    claim(store, paths, &[track])
 }
 
 fn prepare(store: &SurrealTrial) {

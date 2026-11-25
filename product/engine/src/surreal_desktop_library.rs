@@ -13,6 +13,8 @@ use crate::surreal_trial::SurrealTrial;
 pub(crate) mod search;
 mod cleanup;
 mod files;
+#[cfg(all(test, windows))]
+pub(crate) use files::on_network_storage;
 mod hydration;
 
 pub(crate) const MEDIA_COLUMNS: &str = "vv_id AS id, created_at_ms, source_type, source_uri, title, media_path, \

@@ -114,4 +114,6 @@ mod surreal_lost_behaviour_store_tests;
 #[cfg(all(test, windows))]
 mod surreal_retry_rules_store_tests;
 #[cfg(all(test, windows))]
+mod surreal_nas_live_root_tests;
+#[cfg(all(test, windows))]
 mod surreal_flagged_reads_store_tests;

@@ -320,7 +320,7 @@ const NO_RECYCLE_BIN_MESSAGE: &str = "This file is on network storage, which has
 
 /// Windows keeps no Recycle Bin on network shares: a shell delete there can remove the file for
 /// good. The path is the one after alias resolution, so an alias to a share counts as the share.
-pub(super) fn on_network_storage(path: &Path) -> bool {
+pub(crate) fn on_network_storage(path: &Path) -> bool {
     network_path(path, drive_is_remote)
 }
 
@@ -396,7 +396,7 @@ mod network_storage_tests {
     fn k10_every_recycle_bin_delete_goes_through_the_check() {
         let source = include_str!("files.rs").replace("\r\n", "\n");
         let (before, tests) = source.split_once("mod network_storage_tests {").unwrap();
-        let code = format!("{before}{}", tests.split_once("/// Removes the row").unwrap().1);
+        let code = format!("{before}{}", tests.split_once(&format!("/// Removes {}", "the row")).unwrap().1);
         assert_eq!(code.matches("trash::delete(").count(), 1, "only move_to_recycle_bin calls the Recycle Bin");
         assert_eq!(code.matches("move_to_recycle_bin(&target)?").count(), 2);
         assert!(code.matches("on_network_storage(").count() >= 4, "refused before the deletion is reserved");
