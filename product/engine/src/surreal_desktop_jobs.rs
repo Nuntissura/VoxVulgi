@@ -34,7 +34,8 @@ pub(crate) struct JobGroupScope<'a> {
 pub(crate) const JOB_COLUMNS: &str =
     "vv_id AS id, item_id, batch_id, type AS job_type, status, progress, error, \
     created_at_ms, started_at_ms, finished_at_ms, logs_path, params_json, target_title, \
-    retry_of_job_id, retry_replacement_job_id, track, attempt_no";
+    retry_of_job_id, retry_replacement_job_id, track, attempt_no, auto_retry_not_before_ms, \
+    auto_retry_class, auto_retry_count, wait_reason";
 
 const RUNNING_PREVIEW_LIMIT: usize = 100;
 const QUEUED_PREVIEW_LIMIT: usize = 200;
@@ -133,6 +134,8 @@ impl ArchivedAttempt {
             progress: 0.0,
             retry_of_job_id: None,
             retry_replacement_job_id: None,
+            auto_retry_not_before_ms: None,
+            wait_reason: None,
             ..current.clone()
         }
     }

@@ -129,6 +129,8 @@ impl BatchAttempt {
             progress: 0.0,
             retry_of_job_id: None,
             retry_replacement_job_id: None,
+            auto_retry_not_before_ms: None,
+            wait_reason: None,
             ..current.clone()
         }
     }

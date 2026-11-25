@@ -26,6 +26,7 @@ import { useVisibleJobContext } from "../lib/useVisibleJobContext";
 import { usePagedRows } from "../lib/usePagedRows";
 import { DownloadActivity } from "../components/DownloadActivity";
 import { DownloadFailureStatus } from "../components/DownloadFailureStatus";
+import { jobWaitText } from "../lib/jobWaitText";
 import { downloadFailurePresentation, isMediaDownloadJob } from "../lib/downloadActivity";
 import { jobsSearchScope, SINGLE_VIDEO_SUMMARY_ID } from "../lib/jobsSearchScope";
 import {
@@ -53,6 +54,10 @@ type JobRow = CanonicalTitleProjection & {
   retry_of_job_id?: string | null;
   retry_replacement_job_id?: string | null;
   attempt_no?: number;
+  // WP-0354 K4/K5: the next automatic try of a failed download and why a queued job waits.
+  auto_retry_not_before_ms?: number | null;
+  auto_retry_class?: string | null;
+  wait_reason?: string | null;
   // WP-0270: durable scheduler classification. Null/unknown means the engine
   // has not backfilled a legacy row; the UI must render it as Unclassified.
   track?: string | null;
@@ -667,6 +672,9 @@ function jobRowsEqual(a: JobRow[], b: JobRow[]): boolean {
       x.retry_of_job_id !== y.retry_of_job_id ||
       x.retry_replacement_job_id !== y.retry_replacement_job_id ||
       x.attempt_no !== y.attempt_no ||
+      x.auto_retry_not_before_ms !== y.auto_retry_not_before_ms ||
+      x.auto_retry_class !== y.auto_retry_class ||
+      x.wait_reason !== y.wait_reason ||
       x.batch_id !== y.batch_id ||
       x.item_id !== y.item_id ||
       x.track !== y.track
@@ -2216,6 +2224,11 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
               </div>
             );
           })()}
+          {jobWaitText(job) ? (
+            <div data-testid={`job-wait-${job.id}`} style={{ color: "#4b5563", fontSize: 12, lineHeight: 1.3 }}>
+              {jobWaitText(job)}
+            </div>
+          ) : null}
           {waitingForResume ? (
             <div style={{ color: "#7c2d12", fontSize: 12, lineHeight: 1.3 }}>
               Waiting for Resume all
@@ -2785,6 +2798,7 @@ function AdvancedJobsPage({ visible = true }: { visible?: boolean }) {
                       {downloadFailurePresentation(attempt.job)
                         ? <DownloadFailureStatus job={attempt.job} showCompletionLabel />
                         : attempt.job.error || "-"}
+                      {jobWaitText(attempt.job) ? <div>{jobWaitText(attempt.job)}</div> : null}
                     </td>
                     <td>
                       <div className="row" style={{ marginTop: 0 }}>

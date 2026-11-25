@@ -198,7 +198,10 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
     ]) {
         return ProviderFailure::new("network", RetryKind::Soon, None);
     }
-    if contains_any(&["not found", "unavailable", "deleted", "does not exist", "unsupported url"]) {
+    if contains_any(&[
+        "not found", "unavailable", "not available", "deleted", "does not exist", "unsupported url", "private video",
+        "video is private", "post is private", "http error 404", "http 404",
+    ]) {
         return ProviderFailure::new("content_unavailable", RetryKind::Unavailable,
             Some("The profile or file could not be found. It may be gone or private."));
     }
@@ -298,6 +301,7 @@ mod tests {
             (Provider::Tiktok, "failed writing the file", "storage", Local, false),
             (Provider::Tiktok, "yt-dlp executable is missing", "local_tool", Local, false),
             (Provider::Tiktok, "profile not found", "content_unavailable", Unavailable, false),
+            (Provider::Tiktok, "Private video", "content_unavailable", Unavailable, false),
             (Provider::Tiktok, "timed out", "network", Soon, false),
         ] {
             let failure = classify_failure(Some(provider), error);

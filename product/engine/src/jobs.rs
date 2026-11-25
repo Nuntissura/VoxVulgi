@@ -727,6 +727,17 @@ pub struct JobRow {
     /// Defaults to 1 for job types and pre-v56 rows that do not carry this column.
     #[serde(default = "default_job_attempt_no")]
     pub attempt_no: u32,
+    /// When a failed download is tried again by itself; absent when it is not.
+    #[serde(default)]
+    pub auto_retry_not_before_ms: Option<i64>,
+    /// The kind of the failure, or `ended:<reason>` when it is not tried again by itself.
+    #[serde(default)]
+    pub auto_retry_class: Option<String>,
+    #[serde(default)]
+    pub auto_retry_count: Option<i64>,
+    /// Why a queued job waits although nothing is paused, such as a stopped subscription.
+    #[serde(default)]
+    pub wait_reason: Option<String>,
 }
 
 fn default_job_attempt_no() -> u32 {

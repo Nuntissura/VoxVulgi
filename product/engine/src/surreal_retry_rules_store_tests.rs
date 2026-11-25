@@ -76,6 +76,7 @@ fn with_store(scenario: impl FnOnce(&SurrealTrial, &AppPaths, &Path)) {
 fn prepare(store: &SurrealTrial) {
     store.prepare_trial_worker_queue().unwrap();
     store.prepare_trial_providers().unwrap();
+    store.prepare_auto_retry().unwrap();
     store.query(
         "DEFINE TABLE IF NOT EXISTS media_source_alias SCHEMALESS;
          DEFINE TABLE IF NOT EXISTS image_member_retry SCHEMALESS;
@@ -510,5 +511,265 @@ fn k3_fifty_due_sources_enter_the_queue_one_per_scheduler_pass() {
         meta(store, "jobs_queue_paused", "1");
         store.queue_due_provider_refresh(Provider::Youtube, Some(paths)).unwrap();
         assert_eq!(pending_refreshes(store, Provider::Youtube), 3);
+    });
+}
+
+fn job(store: &SurrealTrial, id: &str) -> Value {
+    one(store, "SELECT * FROM ONLY type::record('job',$id);", json!({"id":id}))
+}
+
+fn set_job(store: &SurrealTrial, id: &str, fields: Value) {
+    store.query("UPDATE type::record('job',$id) MERGE $fields RETURN NONE;", json!({"id":id,"fields":fields})).unwrap();
+}
+
+/// Waits for the indexes the retry scheduler reads, as it does itself.
+fn retries_ready(store: &SurrealTrial, paths: &AppPaths) {
+    for _ in 0..600 {
+        let ready = ["idx_vv_job_auto_retry", "idx_vv_job_track_status"].iter().all(|index|
+            one(store, &format!("INFO FOR INDEX {index} ON job;"), json!({}))["building"]["status"] == "ready");
+        if ready { return; }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    panic!("the retry indexes were not built for {}", paths.base_dir.display());
+}
+
+fn make_due(store: &SurrealTrial, id: &str) {
+    set_job(store, id, json!({"auto_retry_not_before_ms":now_ms() - 1}));
+}
+
+fn pass(store: &SurrealTrial, paths: &AppPaths) -> Vec<String> {
+    store.auto_retry_pass(paths, now_ms()).unwrap().reopened
+}
+
+fn next_minute(store: &SurrealTrial) {
+    for provider in ["youtube", "instagram", "tiktok", "direct", "images"] {
+        meta(store, &format!("auto_retry_last_{provider}"), &(now_ms() - 2 * MINUTE).to_string());
+    }
+}
+
+fn failed_youtube(store: &SurrealTrial, paths: &AppPaths, number: usize, error: &str) -> String {
+    let id = queue_youtube_single(store, number);
+    let work = claim(store, paths, &["youtube_single"]).expect("claimed");
+    assert_eq!(work.id, id);
+    store.finish_trial_failure(&work, error, false).unwrap();
+    id
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k4_a_failed_download_is_reopened_once_as_the_same_job_with_growing_waits() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let before = now_ms();
+        let id = failed_youtube(store, paths, 1, "connection reset by peer");
+        let row = job(store, &id);
+        assert_eq!((row["auto_retry_provider"].as_str(), row["auto_retry_class"].as_str(), row["auto_retry_count"].as_i64()),
+            (Some("youtube"), Some("soon"), Some(0)));
+        let next = row["auto_retry_not_before_ms"].as_i64().unwrap();
+        assert!((before + HOUR..=now_ms() + HOUR + 10 * MINUTE).contains(&next));
+        let shown = store.desktop_jobs_by_exact_ids(std::iter::once(id.as_str())).unwrap().remove(0);
+        assert_eq!(shown.auto_retry_not_before_ms, Some(next), "Jobs shows the next try");
+        assert!(pass(store, paths).is_empty(), "not due yet");
+
+        // Paused queue, a new profile and a full queue reopen nothing.
+        make_due(store, &id);
+        meta(store, "jobs_queue_paused", "1");
+        assert!(pass(store, paths).is_empty());
+        meta(store, "jobs_queue_paused", "0");
+        meta(store, "surreal_desktop_dispatch_allowed", "0");
+        assert!(pass(store, paths).is_empty());
+        meta(store, "surreal_desktop_dispatch_allowed", "1");
+        let queued: Vec<String> = (10..15).map(|number| queue_youtube_single(store, number)).collect();
+        assert!(pass(store, paths).is_empty(), "five downloads are queued");
+        store.cancel_trial_work(&queued[0]).unwrap();
+
+        // Due: the same job, once, behind the queued videos.
+        assert_eq!(pass(store, paths), [id.clone()]);
+        let row = job(store, &id);
+        assert_eq!((row["status"].as_str(), row["attempt_no"].as_i64(), row["auto_retry_count"].as_i64()),
+            (Some("queued"), Some(2), Some(1)));
+        assert!(row["auto_retry_not_before_ms"].is_null());
+        assert_eq!(one(store, "RETURN (SELECT count() AS total FROM job GROUP ALL)[0].total;", json!({})), 6, "no second job");
+        assert!(pass(store, paths).is_empty());
+        for expected in &queued[1..] {
+            let work = claim(store, paths, &["youtube_single"]).unwrap();
+            assert_eq!(&work.id, expected, "newer queued videos first");
+            store.cancel_trial_work(&work.id).unwrap();
+        }
+        let work = claim(store, paths, &["youtube_single"]).unwrap();
+        assert_eq!(work.id, id);
+        let before = now_ms();
+        store.finish_trial_failure(&work, "connection reset by peer", false).unwrap();
+        assert!(job(store, &id)["auto_retry_not_before_ms"].as_i64().unwrap() >= before + 6 * HOUR, "the second wait");
+
+        // One per provider and minute, and at most 200 per day.
+        let other = failed_youtube(store, paths, 2, "timed out");
+        make_due(store, &id);
+        make_due(store, &other);
+        assert!(pass(store, paths).is_empty(), "still the same minute");
+        next_minute(store);
+        meta(store, "auto_retry_day_youtube", &format!("{}:200", now_ms().div_euclid(24 * HOUR)));
+        assert!(pass(store, paths).is_empty(), "the limit of the day");
+        meta(store, "auto_retry_day_youtube", "0:200");
+        assert_eq!(pass(store, paths).len(), 1);
+        next_minute(store);
+        assert_eq!(pass(store, paths).len(), 1);
+        for done in [&id, &other] { store.cancel_trial_work(done).unwrap(); }
+
+        // A refusal waits for the provider wait and is not counted.
+        let refused = failed_youtube(store, paths, 3, "HTTP Error 429: Too Many Requests");
+        let row = job(store, &refused);
+        assert_eq!((row["auto_retry_class"].as_str(), row["auto_retry_count"].as_i64()), (Some("blocked"), Some(0)));
+        assert!(row["auto_retry_not_before_ms"].as_i64().unwrap() >= latest_wait(store));
+        next_minute(store);
+        make_due(store, &refused);
+        assert!(pass(store, paths).is_empty(), "the provider wait runs");
+        move_cooldowns(store, now_ms() - 1);
+        assert_eq!(pass(store, paths), [refused.clone()], "with nothing queued it becomes the canary");
+        assert_eq!(job(store, &refused)["auto_retry_count"].as_i64(), Some(0));
+        let canary = claim(store, paths, &["youtube_single"]).expect("the canary");
+        assert_eq!(canary.id, refused);
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k4_removed_canceled_stopped_and_saved_videos_are_never_reopened() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let failed: Vec<String> = (1..=6).map(|number| failed_youtube(store, paths, number, "timed out")).collect();
+        let [canceled, excluded, linked, saved, restoring, stopped] = failed.as_slice() else { unreachable!() };
+        let media = |number: usize| format!("k1video{number:04}");
+        set_job(store, canceled, json!({"status":"canceled"}));
+        store.query(
+            "CREATE playlist_exclusion:1 SET vv_id=1, service='youtube', media_id=$excluded, removed_at_ms=1 RETURN NONE;
+             CREATE library_item:linked SET vv_id='linked', source_uri='x', file_status='operator_deleted' RETURN NONE;
+             UPDATE type::record('media_source_identity',$linked) SET library_item_id='linked' RETURN NONE;
+             CREATE library_item:saved SET vv_id='saved', source_uri=string::slice($url,1), file_status='missing' RETURN NONE;",
+            json!({"excluded":media(2),"linked":format!("youtube__{}", media(3)),
+                "url":format!("~https://www.youtube.com/watch?v={}", media(4))})).unwrap();
+        let params = |id: &str| serde_json::from_str::<Value>(job(store, id)["params_json"].as_str().unwrap()).unwrap();
+        let mut restore = params(restoring);
+        restore["playlist_restore_event_id"] = json!(7);
+        set_job(store, restoring, json!({"params_json":restore.to_string()}));
+        let id = subscription(store, paths, Provider::Youtube, "stopped");
+        let mut of_stopped = params(stopped);
+        of_stopped["subscription_id"] = json!(id);
+        set_job(store, stopped, json!({"params_json":of_stopped.to_string(),"track":"youtube_recurring","lane":"recurring"}));
+        set_source(store, Provider::Youtube, &id, json!({"stopped_at_ms":now_ms()}));
+        for id in &failed { make_due(store, id); }
+        assert!(pass(store, paths).is_empty());
+        for (id, class) in [(excluded, "ended:removed"), (linked, "ended:library_record"), (saved, "ended:library_record"),
+            (restoring, "ended:restore")] {
+            let row = job(store, id);
+            assert_eq!((row["status"].as_str(), row["auto_retry_class"].as_str()), (Some("failed"), Some(class)), "{row}");
+            assert!(row["auto_retry_not_before_ms"].is_null());
+        }
+        assert_eq!(job(store, canceled)["status"], "canceled");
+        assert!(job(store, canceled)["auto_retry_not_before_ms"].is_null());
+        // The stopped one is only put back; another running subscription with the video lets it run.
+        let row = job(store, stopped);
+        assert_eq!(row["status"], "failed");
+        assert!(row["auto_retry_not_before_ms"].as_i64().unwrap() > now_ms() + 50 * MINUTE);
+        let wait = || one(store, "RETURN fn::vv_download_waits('youtube', $id, $media);", json!({"id":id,"media":media(6)}));
+        assert_eq!(wait(), "stopped");
+        let second = subscription(store, paths, Provider::Youtube, "second");
+        store.query("CREATE media_source_membership:one SET service='youtube', media_id=$media, source_subscription_id=$id RETURN NONE;",
+            json!({"media":media(6),"id":second})).unwrap();
+        assert!(wait().is_null());
+        set_source(store, Provider::Youtube, &second, json!({"active":0}));
+        assert_eq!(wait(), "stopped");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k4_the_backlog_enters_over_a_week_and_local_failures_follow_a_start() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let rows: Vec<Value> = (0..450).map(|index| json!({
+            "id":Uuid::new_v4().to_string(), "status":if index % 10 == 9 { "canceled" } else { "failed" },
+            "track":if index % 2 == 0 { "youtube_recurring" } else { "tiktok_single" },
+            "error":if index % 2 == 0 { "ffmpeg not found" } else { "Private video" },
+        })).collect();
+        store.query(
+            "FOR $row IN $rows { CREATE type::record('job',$row.id) SET vv_id=$row.id, type='download_direct_url',
+                status=$row.status, track=$row.track, lane='recurring', error=$row.error, attempt_no=1, created_at_ms=1 RETURN NONE; };",
+            json!({"rows":rows})).unwrap();
+        let now = now_ms();
+        let mut retry = crate::surreal_desktop_auto_retry::AutoRetry::starting_at(std::time::Instant::now());
+        let mut at = std::time::Instant::now();
+        for _ in 0..7 {
+            retry.tick(store, paths, at).unwrap();
+            at += std::time::Duration::from_secs(2);
+        }
+        assert_eq!(retry.wait(at), None, "the backlog is complete");
+        let due = one(store, "SELECT VALUE auto_retry_not_before_ms FROM job WHERE status='failed';", json!({}));
+        let due: Vec<i64> = due.as_array().unwrap().iter().map(|due| due.as_i64().unwrap()).collect();
+        assert_eq!(due.len(), 405);
+        assert!(due.iter().all(|due| (now + HOUR..=now_ms() + 7 * 24 * HOUR).contains(due)));
+        for day in 0..7 {
+            let day = now + day * 24 * HOUR..now + (day + 1) * 24 * HOUR;
+            assert!((25..110).contains(&due.iter().filter(|due| day.contains(due)).count()), "spread over every day");
+        }
+        assert_eq!(one(store, "RETURN array::len(SELECT VALUE vv_id FROM job WHERE status='canceled' AND auto_retry_class != NONE);", json!({})), 0);
+        assert_eq!(one(store, "RETURN (SELECT VALUE auto_retry_class FROM job WHERE track='tiktok_single' AND status='failed' LIMIT 1)[0];", json!({})), "unavailable");
+        // A second start has nothing left to admit, and makes the local failures due.
+        let mut again = crate::surreal_desktop_auto_retry::AutoRetry::starting_at(at);
+        again.tick(store, paths, at).unwrap();
+        again.tick(store, paths, at + std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(again.wait(at), None);
+        let soon = one(store, "RETURN array::len(SELECT VALUE vv_id FROM job WHERE auto_retry_class='local' AND auto_retry_not_before_ms <= $until);",
+            json!({"until":now_ms() + 6 * MINUTE}));
+        assert_eq!(soon, 180, "every local failure is due minutes after a start");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server; 250,000 synthetic jobs"]
+fn k4_retry_reads_are_index_backed_at_library_scale() {
+    use crate::surreal_desktop_auto_retry::{DUE, LOCAL_LATER, QUEUED};
+    let total: usize = std::env::var("VOXVULGI_K4_JOBS").ok().and_then(|raw| raw.parse().ok()).unwrap_or(250_000);
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let now = now_ms();
+        let mut next = 0;
+        while next < total {
+            let rows: Vec<Value> = (next..(next + 2_000).min(total)).map(|index| json!({
+                "id":format!("k4job{index:07}"), "vv_id":format!("k4job{index:07}"), "type":"download_direct_url",
+                "status":match index % 10 { 0..=4 => "succeeded", 5..=7 => "queued", _ => "failed" },
+                "track":if index % 4 == 0 { "youtube_single" } else { "youtube_recurring" }, "lane":"recurring",
+                "params_json":"{}", "attempt_no":1, "created_at_ms":1_700_000_000_000_i64 + index as i64,
+                "auto_retry_provider":if index % 10 > 7 { json!("youtube") } else { Value::Null },
+                "auto_retry_class":if index % 10 > 7 { json!("soon") } else { Value::Null },
+                "auto_retry_not_before_ms":if index % 10 > 7 { json!(now + (index as i64 - 100) * MINUTE) } else { Value::Null },
+            })).collect();
+            next += rows.len();
+            store.query("INSERT INTO job $rows RETURN NONE;", json!({"rows":rows})).unwrap();
+        }
+        for (name, sql, params, index) in [
+            ("due", DUE, json!({"provider":"youtube","now":now,"limit":25}), "idx_vv_job_auto_retry"),
+            ("queued", QUEUED, json!({"track":"youtube_single","status":"queued","limit":5}), "idx_vv_job_track_status"),
+            ("queued of another provider", QUEUED, json!({"track":"tiktok_single","status":"queued","limit":5}), "idx_vv_job_track_status"),
+            ("local", LOCAL_LATER, json!({"provider":"tiktok","after":now}), "idx_vv_job_auto_retry"),
+        ] {
+            let plan = store.query(&format!("EXPLAIN {}", sql.trim()), params.clone()).unwrap().remove(0).to_string();
+            let mut times: Vec<u128> = (0..5).map(|_| {
+                let started = std::time::Instant::now();
+                store.query(sql, params.clone()).unwrap();
+                started.elapsed().as_millis()
+            }).collect();
+            times.sort_unstable();
+            eprintln!("K4 {name}: median {} ms over {total} jobs; {plan}", times[2]);
+            assert!(plan.contains("IndexScan") && plan.contains(index) && !plan.contains("TableScan"), "{name}: {plan}");
+            assert!(times[2] < 250, "{name}: {times:?}");
+        }
+        let started = std::time::Instant::now();
+        store.auto_retry_pass(paths, now_ms()).unwrap();
+        eprintln!("K4 whole pass: {} ms", started.elapsed().as_millis());
     });
 }

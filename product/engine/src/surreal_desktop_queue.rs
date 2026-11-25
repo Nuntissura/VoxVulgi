@@ -298,15 +298,32 @@ impl SurrealTrial {
     }
 
     pub fn desktop_retry_job(&self, paths: &AppPaths, id: &str) -> Result<JobRow, String> {
+        self.retry_job(paths, id, None)
+    }
+
+    /// The same reopen without the operator: never a missing-file repair, and behind the videos
+    /// that are already queued. Only a job that still failed is reopened.
+    pub(crate) fn desktop_auto_retry_job(&self, paths: &AppPaths, id: &str, retries: i64) -> Result<(), String> {
+        let job = self.retry_job(paths, id, Some(retries))?;
+        if job.status != crate::jobs::JobStatus::Queued {
+            return Err("The job was not queued by the automatic retry".into());
+        }
+        Ok(())
+    }
+
+    fn retry_job(&self, paths: &AppPaths, id: &str, automatic: Option<i64>) -> Result<JobRow, String> {
         let id = id.trim();
         let inspected = self.inspect_job(id)?;
         let expected = &inspected["job"];
         let terminal_download = expected["type"] == "download_direct_url"
             && matches!(expected["status"].as_str(), Some("failed" | "canceled"));
+        if automatic.is_some() && expected["status"] != "failed" {
+            return Err("Only a failed download is tried again automatically".into());
+        }
         // Installed profiles only: as SQLite `retry_job` claims the source with `allow_missing`,
         // a download whose library file is missing is retried as a repair of that record. The
         // file is probed here, before any queue lock.
-        let repair = if terminal_download && surreal_installed_profile(paths) {
+        let repair = if terminal_download && automatic.is_none() && surreal_installed_profile(paths) {
             self.desktop_retry_repair_target(paths, expected)?
         } else {
             None
@@ -396,6 +413,7 @@ impl SurrealTrial {
             allow_recurring: surreal_installed_profile(paths),
             ticket_destination,
             ticket_recurring,
+            automatic,
         };
         let mut updated = match &repair {
             Some((item_id, media_path)) => self.desktop_retry_missing_file_repair(id, retry, item_id, media_path)?,

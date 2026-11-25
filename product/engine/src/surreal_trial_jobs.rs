@@ -83,6 +83,13 @@ FOR $change IN $reopens {
                 AND array::len($tickets) != 1 {
                 THROW 'worker ticket changed before retry publication';
             };
+            -- An automatic retry goes behind the videos that are already queued.
+            IF $change.behind_queued = true {
+                UPDATE $ticket SET enrolled_at_ms = $now,
+                    copied_recurring = IF (copied_recurring ?? NULL) = NULL { copied_recurring }
+                        ELSE { object::extend(copied_recurring, { cohort_ms: $now, created_at_ms: $now }) }
+                    WHERE job_id = $change.job_id AND attempt_no = $change.patch.attempt_no RETURN NONE;
+            };
             -- Installed reopen under another track: the ticket joins the standard queue.
             IF $change.ticket_standard = true {
                 UPDATE $ticket SET copied_recurring = NONE, dispatch_queue = 'standard'
@@ -294,7 +301,9 @@ pub(crate) fn reopen(
             "status": "queued", "progress": 0.0, "error": null, "started_at_ms": null,
             "finished_at_ms": null, "created_at_ms": now, "params_json": params, "batch_id": batch,
             "track": track, "lane": lane, "attempt_no": attempt_no+1,
-            "media_retry_not_before_ms": null, "retry_of_job_id": null, "retry_replacement_job_id": null
+            "media_retry_not_before_ms": null, "retry_of_job_id": null, "retry_replacement_job_id": null,
+            "auto_retry_provider": null, "auto_retry_class": null, "auto_retry_not_before_ms": null,
+            "auto_retry_count": null
         }
     }))
 }
@@ -661,6 +670,8 @@ pub(crate) struct DesktopRetry<'a> {
     pub(crate) ticket_destination: Option<String>,
     /// Installed profiles only: recurring-queue projection for a newly created worker ticket.
     pub(crate) ticket_recurring: Option<Value>,
+    /// An automatic retry: the number of automatic retries including this one.
+    pub(crate) automatic: Option<i64>,
 }
 
 impl WorkerAdmission<'_> {
@@ -1173,6 +1184,9 @@ impl SurrealTrial {
         let track = string_field(job, "track").ok_or("Download track is absent")?;
         let discovery = job["type"] == crate::surreal_trial_providers::INSTAGRAM_DISCOVERY
             && track == "instagram_single";
+        // A single Image Archiver request has no media identity of its own, like a discovery.
+        let single_images = job["type"] == "download_image_batch" && track == "image_archive"
+            && string_field(job, "lane") != Some("recurring");
         let provider_download = job["type"] == "download_direct_url"
             && matches!(
                 track,
@@ -1188,13 +1202,15 @@ impl SurrealTrial {
         let native_enrollment = desktop
             .as_ref()
             .is_some_and(|desktop| desktop.enroll_worker);
+        let automatic = desktop.as_ref().and_then(|desktop| desktop.automatic);
         let requires_worker_ticket = discovery
+            || single_images
             || provider_download
             || refresh.is_some()
             || (desktop.is_some() && !native_enrollment);
         let recurring_youtube_download = desktop.as_ref()
             .is_some_and(|desktop| recurring_youtube_retry(job, desktop.allow_recurring));
-        if !discovery && !provider_download && refresh.is_none() && !foreground_download(job)
+        if !discovery && !single_images && !provider_download && refresh.is_none() && !foreground_download(job)
             && !recurring_youtube_download
         {
             return Err("Retry supports foreground downloads and enrolled provider jobs".into());
@@ -1236,6 +1252,10 @@ impl SurrealTrial {
             patch["ticket_recurring"] = json!(ticket_recurring);
         }
         patch["patch"]["media_retry_count"] = json!(0);
+        if let Some(retries) = automatic {
+            patch["patch"]["auto_retry_count"] = json!(retries);
+            patch["behind_queued"] = json!(true);
+        }
         if let Some(provider) = refresh {
             let source_id = string_field(&decoded, "subscription_id")
                 .ok_or("Refresh has no subscription ID")?;
@@ -1247,7 +1267,7 @@ impl SurrealTrial {
                 "enrollment_id": format!("{}__{source_id}", provider.name())
             });
         }
-        if discovery || refresh.is_some() {
+        if discovery || single_images || refresh.is_some() {
             self.save_queue(Vec::new(), vec![patch], Vec::new(), Vec::new(), now)?;
             return self.inspect_job(job_id);
         }

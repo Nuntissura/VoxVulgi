@@ -52,7 +52,7 @@ pub(crate) struct ProviderPolicyScope {
 
 /// Instagram and TikTok waits belong to the whole provider.
 pub(crate) const PROVIDER_GATE_OPERATION: &str = "provider_gate";
-const PROVIDER_GATE_SCOPE: &str = "provider";
+pub(crate) const PROVIDER_GATE_SCOPE: &str = "provider";
 
 impl ProviderPolicyScope {
     fn whole_provider(provider: Provider) -> Self {
@@ -417,9 +417,9 @@ LET $source = type::record('media_source_identity', string::slice($identity_id, 
 LET $replacement = IF $replacement_id != NULL { type::record('library_item', $replacement_id) } ELSE { NONE };
 IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
     AND $record.status = 'running' AND $record.type = $kind AND $record.trial_claim_nonce = $claim_nonce {
-    IF $policy_outcome != NONE AND $policy_outcome != NULL {
-        fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$claim_nonce,$now);
-    };
+    LET $policy_due = IF $policy_outcome != NONE AND $policy_outcome != NULL {
+        fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$claim_nonce,$now)
+    } ELSE { NULL };
     LET $excluded = IF $media_id != NULL {
         SELECT id, vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service='youtube'
             AND media_id=string::slice($media_id, 1) AND (restored_at_ms = NULL OR restored_at_ms = NONE) LIMIT 2
@@ -537,7 +537,16 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
                 UPDATE $replacement SET file_redownload_authorized_job_id=NULL RETURN NONE;
             };
         };
+        -- A failed download gets its next try: the end of the provider wait after a refusal, else
+        -- the wait for the number of tries made.
+        LET $next_try = IF $auto_retry = NULL { NONE }
+            ELSE IF $auto_retry.counted { $now + $auto_retry.spread
+                + $auto_retry.waits[math::min([$record.auto_retry_count ?? 0, array::len($auto_retry.waits) - 1])] }
+            ELSE { $auto_retry.spread + ($policy_due ?? ($now + $auto_retry.waits[0])) };
         UPDATE $record SET status = $status, finished_at_ms = $now, trial_claim_nonce = NULL,
+            auto_retry_provider = $auto_retry.provider, auto_retry_class = $auto_retry.kind,
+            auto_retry_not_before_ms = $next_try,
+            auto_retry_count = IF $auto_retry = NULL { NONE } ELSE { auto_retry_count ?? 0 },
             progress = IF $status = 'succeeded' { 1.0 } ELSE { progress },
             trial_failure_class = IF $policy_outcome.result = 'rate_limited' {
                 $policy_outcome.failure_class
@@ -701,6 +710,11 @@ impl TrialWork {
             policy_version: 0, batch_id: Value::Null,
         }
     }
+    /// An image job of a subscription is the only recurring work whose track does not say so.
+    fn lane(&self) -> &'static str {
+        if self.track.ends_with("_recurring") || self.params["source_subscription_id"].is_string() { "recurring" } else { "single" }
+    }
+
     fn source_url(&self) -> &str {
         self.params["canonical_source_url"]
             .as_str()
@@ -780,6 +794,7 @@ impl SurrealTrial {
     pub(crate) fn prepare_trial_worker_queue(&self) -> Result<(), String> {
         let _guard = self.lock_trial_work()?;
         self.query(include_str!("surreal_trial_youtube_policy.surql"), json!({}))?;
+        self.query(crate::surreal_desktop_auto_retry::SUBSCRIPTION_FUNCTIONS, json!({}))?;
         self.query(
             "DEFINE TABLE IF NOT EXISTS trial_worker_ticket SCHEMALESS;
              DEFINE FIELD IF NOT EXISTS dispatch_queue ON trial_worker_ticket TYPE string DEFAULT 'standard';
@@ -1307,6 +1322,7 @@ impl SurrealTrial {
             "lineage":null, "provenance":null, "image_error":error,
             "archive_key":null, "provider_subscription":null,"video_id":null,
             "image_source_id":work.params["source_subscription_id"],"policy_outcome":policy_outcome,
+            "auto_retry":crate::surreal_desktop_auto_retry::stored_retry(work, &failure, work.lane()),
             "image_failure":json!({"class":failure.class,"kind":failure.kind.name(),"attention":failure.attention,
                 "waits":failure.kind.refresh_waits_ms()}),
         }))?;
@@ -1388,7 +1404,7 @@ impl SurrealTrial {
             "verified_transient":false,"error":note.map(bounded_reason),"item":item,
             "lineage":lineage,"provenance":provenance,
             "archive_key":archive_key,"provider_subscription":subscription,"video_id":video_id,
-            "image_source_id":work.params["source_subscription_id"], "image_failure":null,
+            "image_source_id":work.params["source_subscription_id"], "image_failure":null, "auto_retry":null,
             "image_error":note.and_then(|note|note.split_once(']').map(|(_, reason)|bounded_reason(reason.trim()))),
             "policy_outcome":self.provider_policy_outcome(work, ProviderOutcome::Success)?,
         }))

@@ -179,6 +179,7 @@ impl SurrealTrialWorkers {
         }
         store.prepare_trial_worker_queue()?;
         store.prepare_trial_providers()?;
+        store.prepare_auto_retry()?;
         store.query(
             "DEFINE TABLE IF NOT EXISTS media_source_alias SCHEMALESS;
              DEFINE TABLE IF NOT EXISTS image_member_retry SCHEMALESS;
@@ -958,11 +959,19 @@ fn saved_youtube_start(store: &SurrealTrial) -> DesktopYoutubeStartGate {
 fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerControl) {
     let mut retention = DesktopTerminalRetention::starting_at(Instant::now());
     let mut lineage = crate::surreal_desktop_lineage_backfill::DownloadLineageBackfill::starting_at(Instant::now());
+    let mut auto_retry = crate::surreal_desktop_auto_retry::AutoRetry::starting_at(Instant::now());
     let mut start_retries = crate::surreal_desktop_retry_schedule::StartRetries::new();
     let stopped = || control.stopped.load(Ordering::Acquire);
+    let mut next_start_retries = Instant::now();
     while !stopped() {
-        if let Err(error) = start_retries.tick(store, paths) {
-            eprintln!("Could not schedule the retries of this start: {error}");
+        if Instant::now() >= next_start_retries {
+            next_start_retries = Instant::now() + MAINTENANCE_TICK;
+            if let Err(error) = start_retries.tick(store, paths) {
+                eprintln!("Could not schedule the retries of this start: {error}");
+            }
+        }
+        if let Err(error) = auto_retry.tick(store, paths, Instant::now()) {
+            eprintln!("Could not schedule the retries of failed downloads: {error}");
         }
         if let Some(Err(error)) = retention.tick(store, paths, Instant::now(), &stopped) {
             eprintln!("Terminal job retention purge failed: {error}");
@@ -972,7 +981,8 @@ fn run_maintenance(store: &SurrealTrial, paths: &AppPaths, control: &WorkerContr
         }
         // The backfill steps every two seconds until it is complete; after that the thread
         // sleeps a full maintenance tick again.
-        let wait = lineage.wait(Instant::now()).map_or(MAINTENANCE_TICK, |due| due.min(MAINTENANCE_TICK));
+        let wait = [lineage.wait(Instant::now()), auto_retry.wait(Instant::now())].into_iter().flatten()
+            .fold(MAINTENANCE_TICK, Duration::min);
         let Ok(lock) = control.lock.lock() else { break };
         drop(control.wake.wait_timeout_while(lock, wait, |_| !stopped()));
     }
