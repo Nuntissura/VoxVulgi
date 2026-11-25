@@ -31,8 +31,8 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
         LET $existing_file_status = IF $existing_item != NONE AND $existing_item != NULL {
             type::record('library_item', $existing_item).file_status
         } ELSE { NONE };
-        LET $excluded = $provider = 'youtube' AND array::len(
-            SELECT id FROM playlist_exclusion WHERE service='youtube' AND media_id=$media_id
+        LET $excluded = array::len(
+            SELECT id FROM playlist_exclusion WHERE service=$provider AND media_id=$media_id
                 AND (restored_at_ms = NULL OR restored_at_ms = NONE) LIMIT 1
         ) > 0;
         LET $archive = IF $provider = 'youtube' AND $source_id != NULL {

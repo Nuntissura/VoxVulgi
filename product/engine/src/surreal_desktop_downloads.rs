@@ -30,9 +30,10 @@ LET $by_id = SELECT vv_id, title, media_path, file_status, source_uri
 LET $by_uri = SELECT vv_id, title, media_path, file_status, source_uri
     FROM library_item WITH INDEX idx_vv_library_uri
     WHERE source_uri IN $urls ORDER BY created_at_ms DESC, vv_id;
-LET $youtube_ids = $sources.filter(|$source| $source.service = 'youtube').map(|$source| $source.media_id);
-LET $excluded = SELECT VALUE media_id FROM playlist_exclusion WHERE service='youtube'
-    AND media_id IN $youtube_ids AND (restored_at_ms = NULL OR restored_at_ms = NONE);
+LET $media_services = array::distinct($sources.map(|$source| $source.service));
+LET $media_ids = $sources.map(|$source| string::slice($source.literal_media_id, 1));
+LET $excluded = SELECT VALUE string::concat(service, '__', media_id) FROM playlist_exclusion
+    WHERE service IN $media_services AND media_id IN $media_ids AND (restored_at_ms = NULL OR restored_at_ms = NONE);
 LET $target_keys = $targets.map(|$target| string::slice($target, 1));
 LET $jobs = SELECT vv_id, target_key, status, error FROM job WITH INDEX idx_vv_job_target
     WHERE target_key IN $target_keys;
@@ -133,7 +134,7 @@ impl SurrealTrial {
         let targets: Vec<_> = urls.iter()
             .map(|url| crate::job_target_migration::download_target_key(url, None)).collect();
         let bindings: Vec<_> = sources.iter().flatten().map(|source| json!({
-            "service":source.service,"media_id":source.media_id,
+            "service":source.service,"literal_media_id":format!("~{}", source.media_id),
             "identity":format!("~{}__{}", source.service, source.media_id)
         })).collect();
         let lookups: HashSet<_> = sources.iter().flatten().map(|source| source.canonical_url.as_str())
@@ -188,7 +189,7 @@ impl SurrealTrial {
                         row.library_title = Some(item.title.clone());
                         row.media_path = Some(item.media_path.clone());
                     }
-                    row.status = if source.service == "youtube" && snapshot.excluded.contains(&source.media_id) {
+                    row.status = if snapshot.excluded.contains(&format!("{}__{}", source.service, source.media_id)) {
                         "playlist_excluded"
                     } else if item.and_then(|item| item.file_status.as_deref())
                         .is_some_and(|status| matches!(status, "operator_deleted" | "delete_pending")) {

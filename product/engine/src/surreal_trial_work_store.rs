@@ -327,7 +327,7 @@ LET $authorized_repair = $repair_probe != NULL AND $kind = 'download_direct_url'
     AND $repair_item.file_status NOT IN ['operator_deleted','delete_pending'];
 LET $repair_missing = $authorized_repair AND $repair_probe.observation = 'missing';
 LET $excluded = IF $media_id != NULL {
-    SELECT vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service='youtube'
+    SELECT vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service=$media_service
         AND media_id=string::slice($media_id, 1) AND (restored_at_ms = NULL OR restored_at_ms = NONE) LIMIT 2
 } ELSE { [] };
 LET $allowed_restore = array::len($excluded) = 1 AND $restore_event != NULL
@@ -446,7 +446,7 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
         fn::vv_provider_policy_finish($policy_outcome,$id,$attempt,$claim_nonce,$now)
     } ELSE { NULL };
     LET $excluded = IF $media_id != NULL {
-        SELECT id, vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service='youtube'
+        SELECT id, vv_id, restore_job_id, restore_attempt_no FROM playlist_exclusion WHERE service=$media_service
             AND media_id=string::slice($media_id, 1) AND (restored_at_ms = NULL OR restored_at_ms = NONE) LIMIT 2
     } ELSE { [] };
     LET $allowed_restore = array::len($excluded) = 1 AND $restore_event != NULL
@@ -768,9 +768,12 @@ impl TrialWork {
             .unwrap_or_else(|| "no_trial_source".into())
     }
 
-    fn youtube_media_id(&self) -> Option<String> {
-        canonical_media_source(self.source_url()).filter(|source| source.service == "youtube")
-            .map(|source| format!("~{}", source.media_id))
+    /// The media a download is about, as removals name it; `None` for any other work.
+    fn media_identity(&self) -> (Option<String>, Option<String>) {
+        match canonical_media_source(self.source_url()).filter(|_| self.kind == VIDEO) {
+            Some(source) => (Some(source.service), Some(format!("~{}", source.media_id))),
+            None => (None, None),
+        }
     }
 
     fn restore_event(&self) -> Option<i64> {
@@ -1166,7 +1169,7 @@ impl SurrealTrial {
                 "copied_recurring":copied_recurring, "legacy_youtube_refresh":row["legacy_youtube_refresh"],
                 "has_session":has_session,"using_global_youtube_session":using_global_youtube_session,
                 "installed":installed,
-                "media_id":work.youtube_media_id(), "restore_event":work.restore_event(),
+                "media_service":work.media_identity().0,"media_id":work.media_identity().1, "restore_event":work.restore_event(),
                 "replacement_id":work.replacement_id(), "repair":repair,
                 "policy_provider":work.policy_scope.as_ref().map(|scope| scope.provider.name()),
                 "fingerprint":format!("~{fingerprint}"), "epoch":format!("~{epoch}"),
@@ -1374,7 +1377,7 @@ impl SurrealTrial {
             "id":work.id, "attempt":work.attempt, "kind":work.kind, "status":"failed",
             "claim_nonce":work.claim_nonce,
             "identity_id":format!("~{}", work.identity_id()), "history_id":format!("{}__{}",work.id,work.attempt),
-            "media_id":work.youtube_media_id(), "restore_event":work.restore_event(),
+            "media_service":work.media_identity().0,"media_id":work.media_identity().1, "restore_event":work.restore_event(),
             "replacement_id":work.replacement_id(),
             "history_limit":crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT, "now":now_ms(),
             "verified_transient":verified_transient, "error":error, "item":null,
@@ -1458,7 +1461,7 @@ impl SurrealTrial {
             "id":work.id,"attempt":work.attempt,"kind":work.kind,"status":"succeeded",
             "claim_nonce":work.claim_nonce,
             "identity_id":format!("~{}", work.identity_id()),"history_id":null,"history_limit":0,"now":now,
-            "media_id":work.youtube_media_id(),"restore_event":work.restore_event(),
+            "media_service":work.media_identity().0,"media_id":work.media_identity().1,"restore_event":work.restore_event(),
             "replacement_id":work.replacement_id(),
             "verified_transient":false,"error":note.map(bounded_reason),"item":item,
             "lineage":lineage,"provenance":provenance,

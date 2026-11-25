@@ -56,6 +56,28 @@ LET $active_previews = SELECT VALUE id FROM localization_preview_active WHERE it
 IF array::len($publications) > 0 OR array::len($active_previews) > 0 {
     THROW 'library record owns localization preview publications';
 };
+-- A removed record stays removed: its media is not downloaded again until it is allowed again.
+LET $identities = SELECT service, media_id, canonical_url FROM media_source_identity
+    WITH INDEX idx_vv_source_identity_library_item WHERE library_item_id = $item_id;
+LET $removed_media = array::concat($identities, IF $source = NULL { [] } ELSE { [{
+    service: $source.service, media_id: string::slice($source.media, 1), canonical_url: string::slice($source.url, 1)
+}] });
+FOR $media IN $removed_media {
+    LET $active = SELECT VALUE vv_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
+        WHERE service = $media.service AND media_id = $media.media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 1;
+    IF array::len($active) = 0 AND ($item.vv_id ?? NONE) != NONE {
+        LET $member = SELECT source_subscription_id, source_title_snapshot FROM media_source_membership
+            WITH INDEX idx_vv_search_membership_media
+            WHERE media_id = $media.media_id AND service = $media.service LIMIT 1;
+        LET $previous = SELECT VALUE vv_id FROM playlist_exclusion ORDER BY vv_id DESC LIMIT 1;
+        LET $event_id = ($previous[0] ?? 0) + 1;
+        CREATE type::record('playlist_exclusion', <string> $event_id) SET vv_id = $event_id, service = $media.service,
+            media_id = $media.media_id, source_url = $media.canonical_url, title = $item.title,
+            removed_from_subscription_id = $member[0].source_subscription_id ?? NULL,
+            removed_from_title = $member[0].source_title_snapshot ?? NULL, removed_at_ms = $now,
+            removal_kind = 'library_record' RETURN NONE;
+    };
+};
 UPDATE media_source_identity SET library_item_id = NULL, repair_state = 'record_removed', updated_at_ms = $now
     WHERE library_item_id = $item_id RETURN NONE;
 DELETE type::record('ingest_provenance', $item_id) RETURN NONE;
@@ -326,7 +348,17 @@ impl SurrealTrial {
             return Ok(false);
         }
         let (bound, uuid_reference) = exact_id_binding(item_id);
-        let params = json!({"bound": bound, "uuid_reference": uuid_reference, "now": now_ms()});
+        let saved = self.query(
+            "LET $item_id = IF $uuid_reference { $bound } ELSE { string::slice($bound, 1) };
+             RETURN { source_uri: type::record('library_item', $item_id).source_uri ?? NULL };",
+            json!({"bound": bound, "uuid_reference": uuid_reference}),
+        )?;
+        let source = saved.last().and_then(|row| row["source_uri"].as_str())
+            .and_then(crate::library::canonical_media_source)
+            .map(|source| json!({
+                "service": source.service, "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
+            }));
+        let params = json!({"bound": bound, "uuid_reference": uuid_reference, "source": source, "now": now_ms()});
         let _writer = self.lock_trial_work()?;
         let guard: Value = projection(self.query(REMOVE_RECORD_GUARD, params.clone())?, "preview_owned")?;
         if guard["preview_owned"] != false {

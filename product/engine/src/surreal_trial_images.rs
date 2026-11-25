@@ -360,6 +360,18 @@ pub(crate) fn run_trial_images(
     Ok(summary)
 }
 
+#[cfg(test)]
+impl SurrealTrial {
+    /// What the image crawler decides for one image of a claimed request.
+    pub(crate) fn image_admission_for_test(&self, work: &crate::surreal_trial_work_store::TrialWork, url: &str) -> String {
+        let folder = std::env::temp_dir();
+        let mut acquisition = Acquisition::new(self, &work.id, work.attempt, &folder, None).unwrap();
+        let admission = acquisition.admit_candidate("https://example.org/gallery", &[url.to_owned()]).unwrap();
+        acquisition.abort().unwrap();
+        format!("{admission:?}")
+    }
+}
+
 fn failed(reason: impl Into<String>) -> EngineError {
     EngineError::InstallFailed(reason.into())
 }
@@ -460,13 +472,31 @@ impl<'a> Acquisition<'a> {
         Ok((identities, items))
     }
 
+    /// Whether the operator removed this image, under any address it is known by.
+    fn removed_by_operator(&self, identities: &[Value], source: &CanonicalMediaSource) -> Result<bool> {
+        let known: Vec<Value> = identities.iter()
+            .filter_map(|row| Some((row["service"].as_str()?, row["media_id"].as_str()?)))
+            .chain([(source.service.as_str(), source.media_id.as_str())])
+            .map(|(service, media)| json!({"service":service,"media":format!("~{media}")})).collect();
+        let rows = self.store.query("
+            LET $services = array::distinct($known.map(|$entry| $entry.service));
+            LET $media = $known.map(|$entry| string::slice($entry.media, 1));
+            SELECT service, media_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
+                WHERE service IN $services AND media_id IN $media AND (restored_at_ms = NONE OR restored_at_ms = NULL);
+        ", json!({"known":known})).map_err(failed)?;
+        Ok(rowset(&rows, 2)?.iter().any(|row| known.iter().any(|entry| entry["service"] == row["service"]
+            && entry["media"].as_str().and_then(|media| media.strip_prefix('~')) == row["media_id"].as_str())))
+    }
+
     fn active_source(&self) -> Result<&CanonicalMediaSource> {
         self.active.as_ref().ok_or_else(|| failed("Image transfer has no acquired candidate"))
     }
 
     fn reserve_alias(&self, source: &CanonicalMediaSource, url: &str) -> Result<ImageAdmission> {
         let (identities, items) = self.source_rows(&[url.to_string()])?;
-        if identities.iter().any(|row| row["repair_state"] == "operator_deleted") {
+        if identities.iter().any(|row| row["repair_state"] == "operator_deleted")
+            || self.removed_by_operator(&identities, source)?
+        {
             return Ok(ImageAdmission::Deleted);
         }
         if let Some(admission) = item_admission(&items)? {
@@ -556,7 +586,9 @@ impl ImageAcquisition for Acquisition<'_> {
             }
             return Ok(admission);
         }
-        if identities.iter().any(|row| row["repair_state"] == "operator_deleted") {
+        if identities.iter().any(|row| row["repair_state"] == "operator_deleted")
+            || self.removed_by_operator(&identities, &source)?
+        {
             return Ok(ImageAdmission::Deleted);
         }
         if identities.iter().any(|row| row["library_item_id"].as_str().is_some()

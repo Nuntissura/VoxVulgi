@@ -20,7 +20,7 @@ const BRIDGE_READS: &[&str] = &[
     "tiktok_subscriptions_list", "image_subscriptions_list",
     "youtube_subscriptions_find_known_source", "youtube_subscriptions_preview_output_dir",
     "youtube_subscriptions_archive_stats", "youtube_subscription_groups_list",
-    "voice_templates_list", "voice_templates_get", "voice_cast_packs_list",
+    "subscription_videos_page", "voice_templates_list", "voice_templates_get", "voice_cast_packs_list",
     "root_rebind_dry_run",
 ];
 const BRIDGE_QUEUE_WRITES: &[&str] = &[
@@ -40,6 +40,7 @@ const BRIDGE_QUEUE_WRITES: &[&str] = &[
     "instagram_subscriptions_stop", "instagram_subscriptions_resume",
     "tiktok_subscriptions_stop", "tiktok_subscriptions_resume",
     "image_subscriptions_stop", "image_subscriptions_resume",
+    "subscription_videos_exclude", "subscription_videos_restore", "downloads_allow_again",
     "jobs_enqueue_import_local", "jobs_enqueue_asr_local", "jobs_enqueue_translate_local", "jobs_enqueue_diarize_local_v1",
     "jobs_enqueue_localization_run_v1", "jobs_enqueue_dub_voice_preserving_v1",
     "jobs_enqueue_mix_dub_preview_v1", "jobs_enqueue_mux_dub_preview_v1",
@@ -575,6 +576,13 @@ fn bridge_command(body: &str) -> (&'static str, String) {
                 input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
                 input["limit"].as_u64().unwrap_or(50).min(500) as usize,
             )?),
+            Some("subscription_videos_page") => serde_json::to_value(store.desktop_playlist_exclusion_page(
+                input["service"].as_str().ok_or("Provide youtube, instagram or tiktok")?,
+                input["subscription_id"].as_str().ok_or("Provide exact subscription ID")?,
+                input["query"].as_str().unwrap_or_default(), input["excluded"] == true,
+                u32::try_from(input["offset"].as_u64().unwrap_or(0)).unwrap_or(u32::MAX),
+                u32::try_from(input["limit"].as_u64().unwrap_or(100)).unwrap_or(500),
+            )?),
             Some("voice_templates_list") => serde_json::to_value(store.desktop_voice_templates_list(&paths)?),
             Some("voice_templates_get") => serde_json::to_value(store.desktop_voice_templates_get(
                 &paths, input["template_id"].as_str().ok_or("Provide an exact voice template ID")?,
@@ -779,6 +787,21 @@ fn bridge_queue_command(
                 store, paths, service, input["id"].as_str().ok_or("Provide exact subscription ID")?,
             )?)
         }
+        // Removing videos from downloads and undoing it, on every lane with subscriptions.
+        "subscription_videos_exclude" => serde_json::to_value(store.desktop_playlist_exclude_selected(
+            input["service"].as_str().ok_or("Provide youtube, instagram or tiktok")?,
+            input["subscription_id"].as_str().ok_or("Provide exact subscription ID")?,
+            &bridge_strings(input, "media_ids")?,
+        )?),
+        "subscription_videos_restore" => serde_json::to_value(store.desktop_playlist_restore_selected_in(
+            paths, input["service"].as_str().ok_or("Provide youtube, instagram or tiktok")?,
+            input["subscription_id"].as_str().ok_or("Provide exact subscription ID")?,
+            serde_json::from_value(input["selections"].clone())
+                .map_err(|_| "Provide the selections as media_id and event_id")?,
+        )?),
+        "downloads_allow_again" => serde_json::to_value(json!({
+            "lifted": store.desktop_allow_downloads_again(input["url"].as_str().ok_or("Provide the exact address")?)?,
+        })),
         // The same action as Stop / Resume in the window; the receipt says how many queued jobs
         // wait or continue.
         "youtube_subscriptions_stop" | "youtube_subscriptions_resume" | "instagram_subscriptions_stop"

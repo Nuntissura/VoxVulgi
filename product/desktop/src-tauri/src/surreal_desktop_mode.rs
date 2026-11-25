@@ -242,37 +242,49 @@ async fn subscription_set_stopped(
 
 #[tauri::command]
 async fn playlist_exclusion_page(
-    state: State<'_, Arc<SurrealTrial>>, subscription_id: String, query: String,
+    state: State<'_, Arc<SurrealTrial>>, service: Option<String>, subscription_id: String, query: String,
     excluded: bool, offset: u32, limit: u32,
 ) -> Result<voxvulgi_engine::playlist_exclusions::PlaylistExclusionPage, String> {
     query_store(state, move |store| store.desktop_playlist_exclusion_page(
-        &subscription_id, &query, excluded, offset, limit,
+        service.as_deref().unwrap_or("youtube"), &subscription_id, &query, excluded, offset, limit,
     )).await
 }
 
 #[tauri::command]
 async fn playlist_exclusion_matching_ids(
-    state: State<'_, Arc<SurrealTrial>>, subscription_id: String, query: String,
+    state: State<'_, Arc<SurrealTrial>>, service: Option<String>, subscription_id: String, query: String,
 ) -> Result<Vec<String>, String> {
-    query_store(state, move |store| store.desktop_playlist_exclusion_matching_ids(&subscription_id, &query)).await
+    query_store(state, move |store| store.desktop_playlist_exclusion_matching_ids(
+        service.as_deref().unwrap_or("youtube"), &subscription_id, &query,
+    )).await
 }
 
 #[tauri::command]
 async fn playlist_exclude_selected(
-    state: State<'_, Arc<SurrealTrial>>, subscription_id: String, media_ids: Vec<String>,
+    state: State<'_, Arc<SurrealTrial>>, service: Option<String>, subscription_id: String, media_ids: Vec<String>,
 ) -> Result<voxvulgi_engine::playlist_exclusions::PlaylistExclusionReceipt, String> {
-    query_store(state, move |store| store.desktop_playlist_exclude_selected(&subscription_id, &media_ids)).await
+    query_store(state, move |store| store.desktop_playlist_exclude_selected(
+        service.as_deref().unwrap_or("youtube"), &subscription_id, &media_ids,
+    )).await
+}
+
+/// Undoes the removal of one video, post or image: it may be downloaded again.
+#[tauri::command]
+async fn downloads_allow_again(state: State<'_, Arc<SurrealTrial>>, url: String) -> Result<bool, String> {
+    query_store(state, move |store| store.desktop_allow_downloads_again(&url)).await
 }
 
 #[tauri::command]
 async fn playlist_restore_selected(
     state: State<'_, Arc<SurrealTrial>>, app: tauri::AppHandle, paths: State<'_, AppPaths>,
-    subscription_id: String, selections: Vec<jobs::PlaylistRestoreSelection>,
+    service: Option<String>, subscription_id: String, selections: Vec<jobs::PlaylistRestoreSelection>,
 ) -> Result<jobs::PlaylistRestoreReceipt, String> {
     let queue = app.try_state::<DesktopQueue>().ok_or("Queue workers are disabled in safe mode")?;
     let paths = paths.inner().clone();
     let result = query_store(state, move |store| {
-        store.desktop_playlist_restore_selected_in(&paths, &subscription_id, selections)
+        store.desktop_playlist_restore_selected_in(
+            &paths, service.as_deref().unwrap_or("youtube"), &subscription_id, selections,
+        )
     }).await?;
     queue.workers.wake();
     Ok(result)
@@ -2611,7 +2623,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::jobs_track_activity, self::jobs_activity_page, self::jobs_track_runtime_get,
             self::jobs_queued_download_batch_ids,
             self::library_query_rows, self::library_collection_snapshot, self::library_selection_snapshot,
-            self::subscription_set_stopped, self::playlist_exclusion_page, self::playlist_exclusion_matching_ids,
+            self::subscription_set_stopped, self::downloads_allow_again, self::playlist_exclusion_page, self::playlist_exclusion_matching_ids,
             self::playlist_exclude_selected, self::playlist_restore_selected, self::library_subscription_removal_history,
             self::library_file_delete, self::library_operator_deleted_redownload,
             self::library_get, self::localization_workspace_query, self::localization_workspace_list,

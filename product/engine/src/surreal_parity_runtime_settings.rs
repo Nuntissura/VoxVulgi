@@ -536,13 +536,13 @@ impl SurrealTrial {
         patch["patch"]["missing_repair_item_id"] = json!(item_id);
         patch["patch"]["trial_wait_until_ms"] = Value::Null;
         let result = self.query(
-            "SELECT media_id FROM playlist_exclusion WHERE service='youtube' AND media_id=string::slice($media_id, 1)
+            "SELECT media_id FROM playlist_exclusion WHERE service=$service AND media_id=string::slice($media_id, 1)
                 AND (restored_at_ms=NULL OR restored_at_ms=NONE) LIMIT 1;
              SELECT active_job_id, library_item_id FROM ONLY type::record('media_source_identity', string::slice($identity, 1));",
-            json!({"media_id": format!("~{}", source.media_id),
+            json!({"service": source.service, "media_id": format!("~{}", source.media_id),
                 "identity": format!("~{}__{}", source.service, source.media_id)}),
         )?;
-        if source.service == "youtube" && result.first().and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
+        if result.first().and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
             return Err("Playlist exclusion is active. Use Restore and redownload.".into());
         }
         let identity = result.get(1).cloned().unwrap_or(Value::Null);

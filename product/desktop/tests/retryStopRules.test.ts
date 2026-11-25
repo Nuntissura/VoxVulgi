@@ -74,3 +74,26 @@ test("the bridge stops and resumes every lane with the window's own action", () 
   assert.match(mode, /store\.desktop_set_subscription_stopped\(&provider, &id, stopped, "operator"\)/);
   assert.match(mode, /self::subscription_set_stopped,/);
 });
+
+test("removing videos from downloads works on the Instagram and TikTok lanes too", () => {
+  const library = read("src", "pages", "LibraryPage.tsx");
+  for (const service of ["instagram", "tiktok"]) {
+    assert.match(library, new RegExp("<SubscriptionMedia key=\{`\$\{sub\.id\}-videos`\} service=\"" + service + "\""), service);
+    assert.ok(library.includes("data-agent-action-id={`subscriptions." + service + ".videos.${sub.id}`}"), service);
+  }
+  const media = read("src", "components", "archiver", "SubscriptionMedia.tsx");
+  for (const command of ["playlist_exclusion_page", "playlist_exclusion_matching_ids", "playlist_exclude_selected", "playlist_restore_selected"]) {
+    assert.match(media, new RegExp(`"${command}", \{ service, subscriptionId`), command);
+  }
+  assert.match(library, /invoke<boolean>\("downloads_allow_again", \{ url: row\.url \}\)/);
+  const bridge = read("src-tauri", "src", "surreal_desktop_bridge.rs");
+  for (const command of ["subscription_videos_exclude", "subscription_videos_restore", "downloads_allow_again", "subscription_videos_page"]) {
+    assert.equal((bridge.match(new RegExp(`"${command}"`, "g")) ?? []).length, 2, `${command} is listed and served`);
+  }
+  // No fixed provider is left in the removal checks of the engine.
+  const engine = (name: string) => readFileSync(join(root, "..", "engine", "src", name), "utf8");
+  for (const name of ["surreal_trial_jobs.rs", "surreal_trial_work_store.rs", "surreal_desktop_downloads.rs",
+    "surreal_trial_provider_index.surql", "surreal_parity_runtime_settings.rs"]) {
+    assert.doesNotMatch(engine(name), /playlist_exclusion[^;]{0,120}service\s*=\s*'youtube'/, name);
+  }
+});

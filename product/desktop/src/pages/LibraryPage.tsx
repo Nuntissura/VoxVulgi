@@ -1060,6 +1060,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   const [subscriptionProjectionState, setSubscriptionProjectionState] = useState<
     Record<"archive" | "activity" | "download" | "active", "loading" | "ready" | "stale" | "error">
   >({ archive: "loading", activity: "loading", download: "loading", active: "loading" });
+  const [socialVideosOpen, setSocialVideosOpen] = useState<string | null>(null);
   const markSubscriptionProjectionFailure = useCallback((key: "archive" | "activity" | "download" | "active") => {
     setSubscriptionProjectionState((current) => ({
       ...current,
@@ -3253,10 +3254,24 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     }
   }
 
+  async function allowDownloadsAgain(row: DownloadPreflightRow) {
+    setBusy(true);
+    setError(null);
+    try {
+      const lifted = await invoke<boolean>("downloads_allow_again", { url: row.url });
+      setNotice(lifted ? "This video may be downloaded again." : "This video was not removed.");
+      await rerunDownloadPreflight(downloadPreflightRows.map((entry) => entry.url));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function removeMissingLibraryRecord(row: DownloadPreflightRow) {
     if (!row.library_item_id) return;
     const ok = await confirm(
-      `Remove the library record for "${row.library_title || row.url}"? This removes metadata only. VoxVulgi will not delete any media file.`,
+      `Remove the library record for "${row.library_title || row.url}"? This removes metadata only. VoxVulgi will not delete any media file and will not download it again until you allow it.`,
       { title: "Remove missing-video record", kind: "warning" },
     );
     if (!ok) return;
@@ -3264,7 +3279,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setError(null);
     try {
       await invoke("library_canonical_record_remove", { itemId: row.library_item_id });
-      setNotice("Removed the library metadata record. No media file was deleted.");
+      setNotice("Removed the library metadata record. No media file was deleted. It is not downloaded again until you allow it.");
       await rerunDownloadPreflight(downloadPreflightRows.map((entry) => entry.url));
       await refresh();
     } catch (e) {
@@ -4941,7 +4956,10 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                               explicitly select this video to redownload it.
                             </span>
                           ) : row.status === "playlist_excluded" ? (
-                            <span>Use Restore and redownload from the subscription’s Excluded downloads view.</span>
+                            <span>
+                              You removed this video. Use Restore and redownload in the subscription’s Excluded downloads view, or
+                              <button type="button" disabled={busy} data-agent-action-id={`downloads.allow-again.${row.url}`} data-agent-effect-class="reversible_state_change" onClick={() => void allowDownloadsAgain(row)}>Allow downloads again</button>
+                            </span>
                           ) : row.status === "storage_unreachable" ? (
                             <span>Check the NAS/storage connection. No record was changed.</span>
                           ) : row.status === "storage_slow" ? (
@@ -6378,10 +6396,14 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         >
                           Open folder
                         </button>
+                        <button type="button" aria-expanded={socialVideosOpen === sub.id} data-agent-action-id={`subscriptions.instagram.videos.${sub.id}`} data-agent-effect-class="read_only" onClick={() => setSocialVideosOpen((open) => open === sub.id ? null : sub.id)}>Videos and removals</button>
                         <button type="button" disabled={busy} onClick={() => deleteInstagramSubscription(sub.id)}>
                           Archive
                         </button>
                       </div>
+                      {socialVideosOpen === sub.id ? (
+                        <SubscriptionMedia key={`${sub.id}-videos`} service="instagram" subscriptionId={sub.id} revision={sub.last_success_at_ms ?? 0} deleteMode={libraryFileDeleteMode} onDeleteModeChange={setLibraryFileDeleteMode} onOpen={openMediaFile} onReveal={revealMediaFile} onDelete={async () => false} onRestore={async () => false} />
+                      ) : null}
                     </>
                   );
                 })()
@@ -6576,6 +6598,12 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
               {tiktokSubscriptions.filter((sub) => sub.last_queued_at_ms !== null).sort((a,b) => (b.last_queued_at_ms ?? 0) - (a.last_queued_at_ms ?? 0)).slice(0,1).map((sub) => (
                 <SubscriptionIndexStatus key={`${sub.id}-${sub.last_queued_at_ms}`} subscriptionId={sub.id} jobId={null} />
               ))}
+              {tiktokSubscriptions.filter((sub) => sub.id === socialVideosOpen).map((sub) => (
+                <div key={sub.id} data-testid="tiktok-subscription-videos">
+                  <strong>{sub.title}</strong>
+                  <SubscriptionMedia key={`${sub.id}-videos`} service="tiktok" subscriptionId={sub.id} revision={sub.last_success_at_ms ?? 0} deleteMode={libraryFileDeleteMode} onDeleteModeChange={setLibraryFileDeleteMode} onOpen={openMediaFile} onReveal={revealMediaFile} onDelete={async () => false} onRestore={async () => false} />
+                </div>
+              ))}
               <VirtualCollection totalCount={tiktokSubscriptions.length} getItem={(index) => tiktokSubscriptions[index]} getItemKey={(sub) => sub.id} estimateSize={132} resetKey="tiktok-sources" label="All TikTok subscriptions" enabled={visible} loading={tiktokSubscriptionsListState === "loading"} empty={tiktokSubscriptionsListState === "failed" ? "Could not load saved TikTok subscriptions. Reload to retry." : "No TikTok profile subscriptions yet."} renderItem={(sub) => (
                   <div key={sub.id} className="row" style={{ justifyContent: "space-between", borderTop: "1px solid rgba(126,145,167,.3)", paddingTop: 10 }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
@@ -6596,6 +6624,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                     <button type="button" disabled={busy || Boolean(sub.stopped_at_ms)} onClick={() => queueTiktokSubscription(sub.id)}>Queue now</button>
                     <SubscriptionStopButton lane="tiktok" id={sub.id} title={sub.title} stopped={Boolean(sub.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh(); }} onError={setError} />
                     <button type="button" disabled={busy} onClick={() => editTiktokSubscription(sub)}>Edit</button>
+                    <button type="button" aria-expanded={socialVideosOpen === sub.id} data-agent-action-id={`subscriptions.tiktok.videos.${sub.id}`} data-agent-effect-class="read_only" onClick={() => setSocialVideosOpen((open) => open === sub.id ? null : sub.id)}>Videos and removals</button>
                     <button type="button" disabled={busy} onClick={() => deleteTiktokSubscription(sub.id)}>Archive</button>
                   </div>
               )} />

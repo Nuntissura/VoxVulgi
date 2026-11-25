@@ -113,8 +113,8 @@ test("playlist cleanup confirms global exclusion and restores only the chosen ac
   await ui.findByText("Exclusion: 502 excluded or already blocked, 0 unsuccessful.");
   assert.equal(blocked.size, 502);
   assert.deepEqual(requests.filter(({ command }) => command === "playlist_exclude_selected").map(({ args }) => args), [
-    { subscriptionId: "playlist-a", mediaIds: ids.slice(0, 500) },
-    { subscriptionId: "playlist-a", mediaIds: ids.slice(500) },
+    { service: "youtube", subscriptionId: "playlist-a", mediaIds: ids.slice(0, 500) },
+    { service: "youtube", subscriptionId: "playlist-a", mediaIds: ids.slice(500) },
   ]);
 
   fireEvent.change(view, { target: { value: "playlist_excluded" } });
@@ -124,7 +124,7 @@ test("playlist cleanup confirms global exclusion and restores only the chosen ac
   fireEvent.click(ui.getByRole("button", { name: "Restore and redownload (1)" }));
   await ui.findByText("Restore: 1 queued, 0 unsuccessful.");
   assert.deepEqual(requests.find(({ command }) => command === "playlist_restore_selected")?.args, {
-    subscriptionId: "playlist-a",
+    service: "youtube", subscriptionId: "playlist-a",
     selections: [{ media_id: "video-0", event_id: 41 }],
   });
   await ui.findByText("Automatic download blocked");

@@ -95,6 +95,8 @@ function removalMethod(method: string | null) {
 }
 type SubscriptionMediaProps = {
   subscriptionId: string;
+  /** Instagram and TikTok show what is discovered, waiting and removed; their files stay in their galleries. */
+  service?: "youtube" | "instagram" | "tiktok";
   revision: number;
   deleteMode: "trash" | "permanent";
   onDeleteModeChange: (value: "trash" | "permanent") => void;
@@ -114,9 +116,10 @@ function pendingTitle(job: PendingSubscriptionJob): string {
   return `Video ${job.id}`;
 }
 
-export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDeleteModeChange, onOpen, onReveal, onDelete, onRestore, hostDownloads }: SubscriptionMediaProps) {
+export function SubscriptionMedia({ subscriptionId, service = "youtube", revision, deleteMode, onDeleteModeChange, onOpen, onReveal, onDelete, onRestore, hostDownloads }: SubscriptionMediaProps) {
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<MediaView>("available");
+  const filesListed = service === "youtube";
+  const [view, setView] = useState<MediaView>(filesListed ? "available" : "playlist_discovered");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedExclusions, setSelectedExclusions] = useState<Map<string, number>>(new Map());
   const [busy, setBusy] = useState(false);
@@ -133,7 +136,7 @@ export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDele
   const collection = useMemo(() => createLibraryCollection(libraryCollectionReader({ fileStatus: view === "operator_deleted" ? view : "available", query: settledQuery.trim() || null, mediaType: "all", source: "youtube", singleVideoOnly: false, sortBy: "date", direction: "desc", favoriteItemIds: null, sourceSubscriptionId: subscriptionId })), [key]);
   const rows = usePagedRows<MediaRow>({ queryKey: key, enabled: query === settledQuery, pageSize: 200, loadPage: async (offset, limit) => {
     if (playlistView) {
-      const page = await invoke<PlaylistPage>("playlist_exclusion_page", { subscriptionId, query: settledQuery.trim(), excluded: view === "playlist_excluded", offset, limit });
+      const page = await invoke<PlaylistPage>("playlist_exclusion_page", { service, subscriptionId, query: settledQuery.trim(), excluded: view === "playlist_excluded", offset, limit });
       return { total: page.total, items: page.items.map((video) => ({ kind: "playlist", video })) };
     }
     if (view === "removal_log") {
@@ -141,7 +144,7 @@ export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDele
       return { total: page.total, items: page.items.map((event) => ({ kind: "removal", event })) };
     }
     if (view === "pending") {
-      const page = await tauriSubscriptionMediaReader.jobs({ subscriptionId, query: settledQuery, view, offset, limit });
+      const page = await tauriSubscriptionMediaReader.jobs({ subscriptionId, service, query: settledQuery, view, offset, limit });
       return { total: page.filtered_total, items: page.jobs.map((job) => ({ kind: "pending", job })) };
     }
     const page = await collection.loadPage(offset, limit);
@@ -156,7 +159,7 @@ export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDele
     setBusy(true); setError(null);
     try {
       const itemIds = view === "playlist_discovered"
-        ? await invoke<string[]>("playlist_exclusion_matching_ids", { subscriptionId, query: settledQuery.trim() })
+        ? await invoke<string[]>("playlist_exclusion_matching_ids", { service, subscriptionId, query: settledQuery.trim() })
         : await collection.selectAll();
       if (capturedKey === currentKey.current) setSelected(new Set(itemIds));
     } catch (failure) { if (capturedKey === currentKey.current) setError(String(failure)); }
@@ -183,8 +186,8 @@ export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDele
       for (let offset = 0; offset < targetCount; offset += 500) {
         attempted = true;
         const receipt = operation.kind === "exclude"
-          ? await invoke<PlaylistReceipt>("playlist_exclude_selected", { subscriptionId, mediaIds: operation.mediaIds.slice(offset, offset + 500) })
-          : await invoke<PlaylistReceipt>("playlist_restore_selected", { subscriptionId, selections: operation.selections.slice(offset, offset + 500) });
+          ? await invoke<PlaylistReceipt>("playlist_exclude_selected", { service, subscriptionId, mediaIds: operation.mediaIds.slice(offset, offset + 500) })
+          : await invoke<PlaylistReceipt>("playlist_restore_selected", { service, subscriptionId, selections: operation.selections.slice(offset, offset + 500) });
         results.push(...receipt.results);
       }
     } catch (failure) {
@@ -219,12 +222,12 @@ export function SubscriptionMedia({ subscriptionId, revision, deleteMode, onDele
     <div className="subscription-tools-primary">
       <input type="search" value={query} disabled={busy} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={historyView ? "Search removal history…" : "Search this subscription’s complete media…"} aria-label={historyView ? "Search removal history" : "Search all subscription media"} data-agent-action-id="subscriptions.media.search" data-agent-effect-class="read_only" data-agent-input-kind="text" />
       <select aria-label="Subscription media lifecycle" value={view} disabled={busy} data-agent-action-id="subscriptions.media.view" data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setView(mediaView(event.currentTarget.value))}>
-        <option value="available">Downloaded</option>
+        {filesListed && <option value="available">Downloaded</option>}
         <option value="playlist_discovered">Discovered, not downloaded</option>
         <option value="pending">Downloading and waiting</option>
         <option value="playlist_excluded">Excluded downloads</option>
-        <option value="operator_deleted">Deleted files</option>
-        <option value="removal_log">File removal log</option>
+        {filesListed && <option value="operator_deleted">Deleted files</option>}
+        {filesListed && <option value="removal_log">File removal log</option>}
       </select>
       <button type="button" disabled={busy} data-agent-action-id="subscriptions.media.reload" data-agent-effect-class="read_only" onClick={() => setReload((value) => value + 1)}>Reload</button>
     </div>

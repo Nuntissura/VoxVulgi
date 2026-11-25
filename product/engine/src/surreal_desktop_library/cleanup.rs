@@ -11,6 +11,7 @@ use crate::paths::AppPaths;
 use crate::playlist_exclusions::{PlaylistExclusionPage, PlaylistExclusionReceipt};
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_jobs::reopen;
+use crate::surreal_trial_providers::Provider;
 use crate::surreal_trial_work_store::now_ms;
 
 use super::decode_projection;
@@ -25,27 +26,27 @@ LET $matches = |$first, $second, $third| {
 
 const AVAILABLE: &str = r#"
 LET $available = |$media_id, $provider_link| {
-    LET $identity = type::record('media_source_identity', string::concat('youtube__', $media_id));
+    LET $identity = type::record('media_source_identity', string::concat($service, '__', $media_id));
     LET $linked = $identity.library_item_id ?? $provider_link;
     IF $linked != NONE AND $linked != NULL { RETURN false; };
-    LET $excluded = SELECT VALUE vv_id FROM playlist_exclusion WHERE service = 'youtube'
+    LET $excluded = SELECT VALUE vv_id FROM playlist_exclusion WHERE service = $service
         AND media_id = $media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 1;
     RETURN array::len($excluded) = 0;
 };
 LET $matched = SELECT NULL AS event_id, media_id, source_url, title, NULL AS library_item_id,
     NULL AS removed_at_ms, NULL AS restored_at_ms, NULL AS removed_from_subscription_id,
     NULL AS removed_from_title, published_at_ms ?? discovered_at_ms AS sort_at
-    FROM provider_subscription_item WHERE service = 'youtube' AND subscription_id = $subscription_id
+    FROM provider_subscription_item WHERE service = $service AND subscription_id = $subscription_id
         AND $available(media_id, library_item_id) AND $matches(title, source_url, media_id);
 "#;
 
 const EXCLUDED: &str = r#"
 LET $media_ids = SELECT VALUE media_id FROM provider_subscription_item
-    WHERE service = 'youtube' AND subscription_id = $subscription_id;
+    WHERE service = $service AND subscription_id = $subscription_id;
 LET $matched = SELECT vv_id AS event_id, media_id, source_url, title,
     type::record('media_source_identity', string::concat(service, '__', media_id)).library_item_id AS library_item_id,
     removed_at_ms, restored_at_ms, removed_from_subscription_id, removed_from_title, removed_at_ms AS sort_at
-    FROM playlist_exclusion WHERE service = 'youtube'
+    FROM playlist_exclusion WHERE service = $service
         AND (removed_from_subscription_id = $subscription_id OR media_id IN $media_ids)
         AND $matches(title, source_url, media_id);
 "#;
@@ -60,16 +61,16 @@ RETURN { items: $items, total: array::len($matched) };
 
 const EXCLUDE_SELECTED: &str = r#"
 BEGIN TRANSACTION;
-LET $subscription = SELECT title FROM ONLY type::record('youtube_subscription', $subscription_id);
+LET $subscription = SELECT title FROM ONLY type::record(string::concat($service, '_subscription'), $subscription_id);
 LET $results = $selections.map(|$selection| {
-    LET $media_id = $selection.media_id;
+    LET $media_id = string::slice($selection.literal_media_id, 1);
     LET $candidates = SELECT source_url, title, library_item_id FROM provider_subscription_item
-        WHERE service = 'youtube' AND subscription_id = $subscription_id AND media_id = $media_id LIMIT 1;
+        WHERE service = $service AND subscription_id = $subscription_id AND media_id = $media_id LIMIT 1;
     LET $candidate = $candidates[0];
     IF $subscription = NONE OR $candidate = NONE {
         RETURN { media_id: $media_id, outcome: 'not_in_subscription', queued_jobs_canceled: 0 };
     };
-    LET $identity_record = type::record('media_source_identity', string::concat('youtube__', $media_id));
+    LET $identity_record = type::record('media_source_identity', string::concat($service, '__', $media_id));
     LET $identity = SELECT library_item_id, active_job_id FROM ONLY $identity_record;
     LET $linked = $identity.library_item_id ?? $candidate.library_item_id;
     IF $linked != NONE AND $linked != NULL {
@@ -79,14 +80,14 @@ LET $results = $selections.map(|$selection| {
         OR $candidate.source_url != string::slice($selection.source_url, 1) {
         RETURN { media_id: $media_id, outcome: 'invalid_identity', queued_jobs_canceled: 0 };
     };
-    LET $existing = SELECT VALUE vv_id FROM playlist_exclusion WHERE service = 'youtube'
+    LET $existing = SELECT VALUE vv_id FROM playlist_exclusion WHERE service = $service
         AND media_id = $media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 1;
     IF array::len($existing) > 0 {
         RETURN { media_id: $media_id, outcome: 'already_excluded', queued_jobs_canceled: 0 };
     };
     LET $target = string::slice($selection.target_key, 1);
     LET $target_jobs = SELECT VALUE vv_id FROM job WHERE type = 'download_direct_url' AND target_key = $target;
-    LET $provider_jobs = SELECT VALUE job_id FROM provider_subscription_item WHERE service = 'youtube' AND media_id = $media_id;
+    LET $provider_jobs = SELECT VALUE job_id FROM provider_subscription_item WHERE service = $service AND media_id = $media_id;
     LET $jobs = array::distinct(array::flatten([$target_jobs, [$identity.active_job_id], $provider_jobs]))
         .filter(|$id| $id != NONE AND $id != NULL).map(|$id| type::record('job', $id));
     LET $running = SELECT VALUE vv_id FROM $jobs WHERE type = 'download_direct_url' AND status = 'running' LIMIT 1;
@@ -100,7 +101,7 @@ LET $results = $selections.map(|$selection| {
         WHERE active_job_id != NONE AND active_job_id != NULL RETURN NONE;
     LET $previous = SELECT VALUE vv_id FROM playlist_exclusion ORDER BY vv_id DESC LIMIT 1;
     LET $event_id = ($previous[0] ?? 0) + 1;
-    CREATE type::record('playlist_exclusion', <string> $event_id) SET vv_id = $event_id, service = 'youtube',
+    CREATE type::record('playlist_exclusion', <string> $event_id) SET vv_id = $event_id, service = $service,
         media_id = $media_id, source_url = string::slice($selection.canonical_url, 1), title = $candidate.title,
         removed_from_subscription_id = $subscription_id, removed_from_title = $subscription.title,
         removed_at_ms = $now RETURN NONE;
@@ -111,16 +112,17 @@ COMMIT;
 "#;
 
 const RESTORE_SCOPE: &str = r#"
+LET $media_id = string::slice($literal_media_id, 1);
 LET $subscription = SELECT title, source_url, use_browser_cookies, browser_cookie_source FROM ONLY
-    type::record('youtube_subscription', $subscription_id);
+    type::record(string::concat($service, '_subscription'), $subscription_id);
 LET $membership = SELECT VALUE media_id FROM provider_subscription_item
-    WHERE service = 'youtube' AND media_id = $media_id AND subscription_id = $subscription_id LIMIT 1;
+    WHERE service = $service AND media_id = $media_id AND subscription_id = $subscription_id LIMIT 1;
 LET $active_removals = SELECT vv_id, source_url, title, removed_from_subscription_id FROM playlist_exclusion
-    WHERE service = 'youtube' AND media_id = $media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 2;
+    WHERE service = $service AND media_id = $media_id AND (restored_at_ms = NONE OR restored_at_ms = NULL) LIMIT 2;
 LET $removal = $active_removals[0];
 LET $owns_removal = array::len($active_removals) = 1 AND $removal.vv_id = $event_id
     AND ($removal.removed_from_subscription_id = $subscription_id OR array::len($membership) > 0);
-LET $target = string::concat('download_direct_url:youtube:', $media_id);
+LET $target = string::slice($literal_target, 1);
 LET $previous = SELECT * FROM job WHERE target_key = $target LIMIT 2;
 "#;
 
@@ -133,10 +135,10 @@ IF $subscription.use_browser_cookies IN [true, 1] AND $installed_profile != true
 };
 IF array::len($previous) > 1 { THROW 'More than one job owns the restore target'; };
 LET $prior = $previous[0];
-LET $identity = type::record('media_source_identity', string::concat('youtube__', $media_id));
+LET $identity = type::record('media_source_identity', string::concat($service, '__', $media_id));
 LET $canonical_url = string::slice($literal_canonical_url, 1);
 LET $saved = SELECT VALUE vv_id FROM library_item
-    WHERE youtube_video_candidate = $media_id OR source_uri = $canonical_url OR source_uri = $removal.source_url LIMIT 1;
+    WHERE ($service = 'youtube' AND youtube_video_candidate = $media_id) OR source_uri = $canonical_url OR source_uri = $removal.source_url LIMIT 1;
 IF ($identity.library_item_id != NONE AND $identity.library_item_id != NULL) OR array::len($saved) > 0 {
     THROW 'An existing library item owns the restore target';
 };
@@ -178,26 +180,26 @@ UPDATE type::record('trial_worker_ticket', $job_id) SET
 "#;
 
 const RESTORE_LINKAGE: &str = r#"
-UPSERT $identity SET service = 'youtube', media_id = $media_id, canonical_url = $canonical_url,
+UPSERT $identity SET service = $service, media_id = $media_id, canonical_url = $canonical_url,
     repair_state = 'downloading', active_job_id = $job_id, created_at_ms = created_at_ms ?? $now,
     updated_at_ms = $now RETURN NONE;
-LET $context = type::record('media_source_membership', string::concat('youtube__', $media_id, '__', $subscription_id));
+LET $context = type::record('media_source_membership', string::concat($service, '__', $media_id, '__', $subscription_id));
 IF $context.service = NONE {
-    CREATE $context SET service = 'youtube', media_id = $media_id, source_subscription_id = $subscription_id,
+    CREATE $context SET service = $service, media_id = $media_id, source_subscription_id = $subscription_id,
         source_kind = $source_kind, source_url_snapshot = $subscription.source_url, source_title_snapshot = $subscription.title,
         evidence_kind = 'execution_gate_wp0283', created_at_ms = $now, updated_at_ms = $now RETURN NONE;
 };
-LET $associations = SELECT VALUE vv_id FROM media_source_association WHERE service = 'youtube'
+LET $associations = SELECT VALUE vv_id FROM media_source_association WHERE service = $service
     AND media_id = $media_id AND origin_kind = 'subscription' AND source_subscription_id = $subscription_id LIMIT 1;
 IF array::len($associations) = 0 {
     CREATE type::record('media_source_association', $association_id) SET vv_id = $association_id,
-        service = 'youtube', media_id = $media_id, origin_kind = 'subscription',
+        service = $service, media_id = $media_id, origin_kind = 'subscription',
         source_subscription_id = $subscription_id, source_job_id = $job_id, created_at_ms = $now RETURN NONE;
 };
 UPDATE provider_subscription_item SET job_id = $job_id, state = 'queued', queued_at_ms = $now, updated_at_ms = $now
-    WHERE service = 'youtube' AND media_id = $media_id AND subscription_id = $subscription_id RETURN NONE;
+    WHERE service = $service AND media_id = $media_id AND subscription_id = $subscription_id RETURN NONE;
 LET $authorized = UPDATE playlist_exclusion SET restore_job_id = $job_id, restore_attempt_no = $attempt
-    WHERE vv_id = $event_id AND service = 'youtube' AND media_id = $media_id
+    WHERE vv_id = $event_id AND service = $service AND media_id = $media_id
         AND (restored_at_ms = NONE OR restored_at_ms = NULL) RETURN AFTER;
 IF array::len($authorized) != 1 { THROW 'The exact exclusion changed before authorization'; };
 RETURN { queued: true };
@@ -218,9 +220,9 @@ fn ascii_folded_substring(query: &str) -> String {
     pattern
 }
 
-fn read_params(subscription_id: &str, query: &str, offset: u32, limit: u32) -> Value {
+fn read_params(service: &str, subscription_id: &str, query: &str, offset: u32, limit: u32) -> Value {
     json!({
-        "subscription_id": subscription_id, "literal_pattern": ascii_folded_substring(query),
+        "service": service, "subscription_id": subscription_id, "literal_pattern": ascii_folded_substring(query),
         "limit": limit.clamp(1, 500), "offset": offset,
     })
 }
@@ -267,7 +269,7 @@ pub(super) fn replacement_job(
         return Ok((job_id, attempt, Value::Null, change));
     }
     let job_id = Uuid::new_v4().to_string();
-    let lane = if track == "youtube_recurring" { "recurring" } else { "single" };
+    let lane = if track.ends_with("_recurring") { "recurring" } else { "single" };
     let job = json!({
         "vv_id": job_id, "item_id": item_id, "batch_id": batch, "type": "download_direct_url",
         "status": "queued", "progress": 0.0, "params_json": params, "created_at_ms": now,
@@ -277,9 +279,36 @@ pub(super) fn replacement_job(
     Ok((job_id, 1, job, Value::Null))
 }
 
+/// Removals exist for every lane with subscriptions of videos or posts.
+fn exclusion_service(service: &str) -> Result<&'static str, String> {
+    Ok(Provider::parse(service)?.name())
+}
+
+const LIFT_EXCLUSION: &str = r#"
+BEGIN TRANSACTION;
+LET $lifted = UPDATE playlist_exclusion SET restored_at_ms = $now, restored_by = 'operator'
+    WHERE service = $service AND media_id = string::slice($media, 1)
+        AND (restored_at_ms = NONE OR restored_at_ms = NULL) RETURN AFTER;
+UPDATE provider_subscription_item SET state = 'discovered', updated_at_ms = $now
+    WHERE service = $service AND media_id = string::slice($media, 1) AND state IN ['excluded', 'removed'] RETURN NONE;
+RETURN { lifted: array::len($lifted) };
+COMMIT;
+"#;
+
 impl SurrealTrial {
+    /// Undoes the removal of one video, post or image by its address: it may be downloaded again.
+    /// Returns whether a removal was lifted.
+    pub fn desktop_allow_downloads_again(&self, url: &str) -> Result<bool, String> {
+        let source = canonical_media_source(url.trim()).ok_or("Provide the exact video, post or image address")?;
+        let _writer = self.lock_trial_work()?;
+        let result: Value = decode_projection(self.query(LIFT_EXCLUSION, json!({
+            "service": source.service, "media": format!("~{}", source.media_id), "now": now_ms(),
+        }))?, "lifted")?;
+        Ok(result["lifted"].as_u64().unwrap_or(0) > 0)
+    }
+
     pub fn desktop_playlist_exclusion_page(
-        &self, subscription_id: &str, query: &str, excluded: bool, offset: u32, limit: u32,
+        &self, service: &str, subscription_id: &str, query: &str, excluded: bool, offset: u32, limit: u32,
     ) -> Result<PlaylistExclusionPage, String> {
         let rows = if excluded { EXCLUDED } else { AVAILABLE };
         let sql = format!(r#"
@@ -290,10 +319,10 @@ impl SurrealTrial {
             RETURN {{ items: $items, total: array::len($matched) }};
             COMMIT;
         "#);
-        decode_projection(self.query(&sql, read_params(subscription_id, query, offset, limit))?, "items")
+        decode_projection(self.query(&sql, read_params(exclusion_service(service)?, subscription_id, query, offset, limit))?, "items")
     }
 
-    pub fn desktop_playlist_exclusion_matching_ids(&self, subscription_id: &str, query: &str) -> Result<Vec<String>, String> {
+    pub fn desktop_playlist_exclusion_matching_ids(&self, service: &str, subscription_id: &str, query: &str) -> Result<Vec<String>, String> {
         let sql = format!(r#"
             BEGIN READ ONLY;
             {PLAYLIST_SEARCH}
@@ -303,7 +332,7 @@ impl SurrealTrial {
         "#);
         #[derive(serde::Deserialize)]
         struct MatchingIds { ids: Vec<String> }
-        let result: MatchingIds = decode_projection(self.query(&sql, read_params(subscription_id, query, 0, 1))?, "ids")?;
+        let result: MatchingIds = decode_projection(self.query(&sql, read_params(exclusion_service(service)?, subscription_id, query, 0, 1))?, "ids")?;
         Ok(result.ids)
     }
 
@@ -311,74 +340,77 @@ impl SurrealTrial {
         &self, subscription_id: &str, query: &str, offset: u32, limit: u32,
     ) -> Result<LibraryRemovalPage, String> {
         let sql = format!("BEGIN READ ONLY;\n{PLAYLIST_SEARCH}\n{REMOVAL_HISTORY}\nCOMMIT;");
-        decode_projection(self.query(&sql, read_params(subscription_id, query, offset, limit))?, "items")
+        decode_projection(self.query(&sql, read_params("youtube", subscription_id, query, offset, limit))?, "items")
     }
 
     pub fn desktop_playlist_exclude_selected(
-        &self, subscription_id: &str, media_ids: &[String],
+        &self, service: &str, subscription_id: &str, media_ids: &[String],
     ) -> Result<PlaylistExclusionReceipt, String> {
+        let service = exclusion_service(service)?;
         if media_ids.is_empty() || media_ids.len() > 500 {
             return Err("select between 1 and 500 playlist videos per request".into());
         }
         #[derive(Deserialize)]
         struct Candidate { media_id: String, source_url: String }
         let candidates: Vec<Candidate> = super::decode_first(self.query(
-            "SELECT media_id, source_url FROM provider_subscription_item WHERE service = 'youtube' \
-             AND subscription_id = $subscription_id AND media_id IN $media_ids;",
-            json!({"subscription_id": subscription_id, "media_ids": media_ids}),
+            "SELECT media_id, source_url FROM provider_subscription_item WHERE service = $service \
+             AND subscription_id = $subscription_id AND media_id IN $literal_media_ids.map(|$id| string::slice($id, 1));",
+            json!({"service": service, "subscription_id": subscription_id,
+                "literal_media_ids": media_ids.iter().map(|id| format!("~{id}")).collect::<Vec<_>>()}),
         )?)?;
         let candidates: HashMap<_, _> = candidates.into_iter().map(|row| (row.media_id, row.source_url)).collect();
         let mut seen = HashSet::new();
         let selections: Vec<_> = media_ids.iter().filter(|id| seen.insert(id.as_str())).map(|id| {
             let expected = candidates.get(id);
             let canonical = expected.and_then(|url| canonical_media_source(url))
-                .filter(|source| source.service == "youtube" && source.media_id == *id);
+                .filter(|source| source.service == service && source.media_id == *id);
             let target_key = canonical.as_ref().and_then(|source| download_target_key(&source.canonical_url, None));
             json!({
-                "media_id": id, "source_url": expected.map(|url| format!("~{url}")),
+                "literal_media_id": format!("~{id}"), "source_url": expected.map(|url| format!("~{url}")),
                 "canonical_url": canonical.map(|source| format!("~{}", source.canonical_url)),
                 "target_key": target_key.map(|key| format!("~{key}")),
             })
         }).collect();
         let _writer = self.lock_trial_work()?;
         decode_projection(self.query(EXCLUDE_SELECTED, json!({
-            "subscription_id": subscription_id, "selections": selections, "now": now_ms(),
+            "service": service, "subscription_id": subscription_id, "selections": selections, "now": now_ms(),
         }))?, "results")
     }
 
     /// Copy rules: a browser-cookie subscription is refused. Callers that know the profile use
     /// `desktop_playlist_restore_selected_in`.
     pub fn desktop_playlist_restore_selected(
-        &self, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
+        &self, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
     ) -> Result<PlaylistRestoreReceipt, String> {
-        self.playlist_restore_selected(subscription_id, selections, false)
+        self.playlist_restore_selected(service, subscription_id, selections, false)
     }
 
     /// The installed profile restores a browser-cookie subscription's video like the SQLite
     /// desktop does; every copy, rehearsal and installed-profile proof keeps the refusal.
     pub fn desktop_playlist_restore_selected_in(
-        &self, paths: &AppPaths, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
+        &self, paths: &AppPaths, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
     ) -> Result<PlaylistRestoreReceipt, String> {
         let installed = !crate::surreal_desktop_localization::self_contained_profile(paths);
-        self.playlist_restore_selected(subscription_id, selections, installed)
+        self.playlist_restore_selected(service, subscription_id, selections, installed)
     }
 
     fn playlist_restore_selected(
-        &self, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>, installed: bool,
+        &self, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>, installed: bool,
     ) -> Result<PlaylistRestoreReceipt, String> {
+        let service = exclusion_service(service)?;
         if selections.is_empty() || selections.len() > 500 {
             return Err("Select between 1 and 500 exclusions to restore.".into());
         }
         let subscription: Option<String> = super::decode_first(self.query(
-            "SELECT VALUE vv_id FROM ONLY type::record('youtube_subscription', $subscription_id);",
-            json!({"subscription_id": subscription_id}),
+            "SELECT VALUE vv_id FROM ONLY type::record(string::concat($service, '_subscription'), $subscription_id);",
+            json!({"service": service, "subscription_id": subscription_id}),
         )?)?;
         if subscription.is_none() {
             return Err("Subscription no longer exists.".into());
         }
         let batch = Uuid::new_v4().to_string();
         let results = selections.into_iter().map(|selection| {
-            let result = self.enqueue_playlist_restore(subscription_id, &batch, &selection, installed);
+            let result = self.enqueue_playlist_restore(service, subscription_id, &batch, &selection, installed);
             let (outcome, message) = match result {
                 Ok(()) => ("queued", "Replacement queued. Exclusion remains until import succeeds.".into()),
                 Err(error) => ("failed", error),
@@ -388,12 +420,25 @@ impl SurrealTrial {
         Ok(PlaylistRestoreReceipt { results })
     }
 
+    /// The download target of the removed media, from the address the removal recorded.
+    fn restore_target(&self, service: &str, selection: &PlaylistRestoreSelection) -> Result<String, String> {
+        let rows = self.query(
+            "SELECT VALUE source_url FROM playlist_exclusion WHERE vv_id = $event AND service = $service LIMIT 1;",
+            json!({"event": selection.event_id, "service": service}),
+        )?;
+        rows.first().and_then(|rows| rows[0].as_str()).and_then(canonical_media_source)
+            .and_then(|source| download_target_key(&source.canonical_url, None))
+            .ok_or_else(|| "The removed video no longer has a valid canonical source.".into())
+    }
+
     fn enqueue_playlist_restore(
-        &self, subscription_id: &str, batch: &str, selection: &PlaylistRestoreSelection, installed: bool,
+        &self, service: &str, subscription_id: &str, batch: &str, selection: &PlaylistRestoreSelection, installed: bool,
     ) -> Result<(), String> {
         let _writer = self.lock_trial_work()?;
+        let restore_target = self.restore_target(service, &selection)?;
         let selection_params = json!({
-            "subscription_id": subscription_id, "media_id": selection.media_id, "event_id": selection.event_id,
+            "service": service, "literal_target": format!("~{restore_target}"),
+            "subscription_id": subscription_id, "literal_media_id": format!("~{}", selection.media_id), "event_id": selection.event_id,
         });
         let lookup = format!(r#"
             BEGIN READ ONLY;
@@ -410,11 +455,11 @@ impl SurrealTrial {
         let event = context.removal.filter(|_| context.owns_removal)
             .ok_or("Selected video has no active removal record for this subscription.")?;
         let source = canonical_media_source(&event.source_url)
-            .filter(|source| source.service == "youtube" && source.media_id == selection.media_id)
+            .filter(|source| source.service == service && source.media_id == selection.media_id)
             .ok_or("The removed video no longer has a valid canonical source.")?;
         let mut params = json!({
             "url": source.canonical_url, "canonical_source_url": source.canonical_url,
-            "subscription_id": subscription_id, "provider": "youtube_yt_dlp_v1",
+            "subscription_id": subscription_id, "provider": Provider::parse(service)?.adapter(),
             "playlist_restore_event_id": selection.event_id, "title": event.title,
         });
         if installed && browser_cookies {
@@ -423,10 +468,14 @@ impl SurrealTrial {
             params["use_browser_cookies"] = json!(true);
             params["browser_cookie_source"] = json!(subscription.browser_cookie_source);
         }
+        if service != "youtube" {
+            params["auth_required"] = json!(browser_cookies);
+        }
         let params = params.to_string();
         let now = now_ms();
+        let track = format!("{service}_recurring");
         let (job_id, attempt, new_job, change) = replacement_job(
-            &context.previous, &params, batch, "youtube_recurring", event.title.as_deref(), None, now,
+            &context.previous, &params, batch, &track, event.title.as_deref(), None, now,
         )?;
         let mut mutation = selection_params;
         mutation.as_object_mut().ok_or("Invalid restore inputs")?.extend(json!({

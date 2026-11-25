@@ -20,7 +20,8 @@ LET $target_keys = $targets.map(|$key| string::slice($key, 1));
 LET $source_urls = $urls.map(|$url| string::slice($url, 1));
 SELECT * FROM job WITH INDEX idx_vv_job_target WHERE target_key IN $target_keys;
 SELECT * FROM $identity_ids.map(|$key| type::record('media_source_identity', string::slice($key, 1)));
-SELECT media_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion WHERE service='youtube' AND media_id IN $youtube_ids
+SELECT service, media_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
+    WHERE service IN $services AND media_id IN $media_ids.map(|$id| string::slice($id, 1))
     AND (restored_at_ms = NULL OR restored_at_ms = NONE);
 SELECT vv_id, source_uri, file_status FROM library_item WITH INDEX idx_vv_library_uri WHERE source_uri IN $source_urls;
 ";
@@ -29,12 +30,12 @@ const SAVE_QUEUE: &str = "
 BEGIN TRANSACTION;
 LET $guarded_claims = $claims.filter(|$claim| $claim.guard_retry = true);
 LET $guarded_urls = $guarded_claims.map(|$claim| string::slice($claim.canonical_url, 1));
-LET $guarded_youtube = $guarded_claims.filter(|$claim| $claim.service = 'youtube')
-    .map(|$claim| string::slice($claim.media_id, 1));
+LET $guarded_services = array::distinct($guarded_claims.map(|$claim| $claim.service));
+LET $guarded_media = $guarded_claims.map(|$claim| string::slice($claim.media_id, 1));
 LET $saved_urls = SELECT VALUE source_uri FROM library_item WITH INDEX idx_vv_library_uri
     WHERE source_uri IN $guarded_urls;
-LET $removed_youtube = SELECT VALUE media_id FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
-    WHERE service = 'youtube' AND media_id IN $guarded_youtube
+LET $removed_media = SELECT VALUE [service, media_id] FROM playlist_exclusion WITH INDEX idx_vv_playlist_exclusion
+    WHERE service IN $guarded_services AND media_id IN $guarded_media
         AND (restored_at_ms = NONE OR restored_at_ms = NULL);
 IF array::len($new_jobs) > 0 {
     LET $jobs = $new_jobs.map(|$job| object::extend($job, { target_key: string::slice($job.target_key, 1) }));
@@ -146,7 +147,7 @@ FOR $claim IN $claims {
             };
             IF $url IN $saved_urls { THROW 'Known library media requires explicit resolution before retry'; };
         };
-        IF $claim.service = 'youtube' AND $media_id IN $removed_youtube {
+        IF [$claim.service, $media_id] IN $removed_media {
             THROW 'Playlist exclusion is active. Use Restore and redownload.';
         };
     };
@@ -813,8 +814,8 @@ impl SurrealTrial {
         let lookup = self.query(PREFLIGHT, json!({
             "targets": valid.iter().map(|input| format!("~{}", input.target)).collect::<Vec<_>>(),
             "identity_ids": valid.iter().map(|input| format!("~{}", identity_id(&input.source))).collect::<Vec<_>>(),
-            "youtube_ids": valid.iter().filter(|input| input.source.service == "youtube")
-                .map(|input| &input.source.media_id).collect::<Vec<_>>(),
+            "services": valid.iter().map(|input| input.source.service.as_str()).collect::<HashSet<_>>(),
+            "media_ids": valid.iter().map(|input| format!("~{}", input.source.media_id)).collect::<Vec<_>>(),
             "urls": valid.iter().flat_map(|input| [&input.source.canonical_url, &input.url])
                 .map(|url| format!("~{url}")).collect::<Vec<_>>()
         }))?;
@@ -833,7 +834,8 @@ impl SurrealTrial {
                 ))
             })
             .collect();
-        let excluded = keyed_rows(rows(&lookup, 4)?, "media_id");
+        let excluded: HashSet<(&str, &str)> = rows(&lookup, 4)?.iter()
+            .filter_map(|row| Some((string_field(row, "service")?, string_field(row, "media_id")?))).collect();
         let legacy_by_uri = keyed_rows(rows(&lookup, 5)?, "source_uri");
         let library_ids: Vec<_> = identity_rows
             .iter()
@@ -869,9 +871,7 @@ impl SurrealTrial {
                 results.push(report("duplicate_input", None));
                 continue;
             }
-            if input.source.service == "youtube"
-                && excluded.contains_key(input.source.media_id.as_str())
-            {
+            if excluded.contains(&(input.source.service.as_str(), input.source.media_id.as_str())) {
                 results.push(report("playlist_excluded", None));
                 continue;
             }
@@ -1279,13 +1279,13 @@ impl SurrealTrial {
             .ok_or("Download source has no canonical identity")?;
         let result = self.query(
             "
-            SELECT media_id FROM playlist_exclusion WHERE service='youtube' AND media_id=string::slice($media_id, 1)
+            SELECT media_id FROM playlist_exclusion WHERE service=$service AND media_id=string::slice($media_id, 1)
                 AND (restored_at_ms=NULL OR restored_at_ms=NONE) LIMIT 1;
             SELECT * FROM type::record('media_source_identity',string::slice($id, 1));
         ",
-            json!({"media_id":format!("~{}", source.media_id),"id":format!("~{}", identity_id(&source))}),
+            json!({"service":source.service,"media_id":format!("~{}", source.media_id),"id":format!("~{}", identity_id(&source))}),
         )?;
-        if source.service == "youtube" && !rows(&result, 0)?.is_empty() {
+        if !rows(&result, 0)?.is_empty() {
             return Err("Playlist exclusion is active. Use Restore and redownload.".into());
         }
         if let Some(identity) = rows(&result, 1)?.first() {

@@ -59,7 +59,7 @@ impl Provider {
         }
     }
 
-    fn adapter(self) -> &'static str {
+    pub(crate) fn adapter(self) -> &'static str {
         match self {
             Self::Youtube => "youtube_yt_dlp_v1",
             Self::Instagram => "instagram_instaloader",

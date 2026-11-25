@@ -4,6 +4,7 @@ import type { LibraryItem } from "./libraryTypes";
 export type SubscriptionMediaView = "available" | "operator_deleted" | "pending";
 export type SubscriptionMediaScope = {
   subscriptionId: string;
+  service?: "youtube" | "instagram" | "tiktok";
   query: string;
   view: SubscriptionMediaView;
   offset: number;
@@ -33,7 +34,7 @@ export const tauriSubscriptionMediaReader: SubscriptionMediaReader = {
   }),
   jobs: (scope) => invoke<JobsResponse>("jobs_search_page", {
     query: scope.query.trim(), limit: scope.limit, offset: scope.offset,
-    track: "youtube_recurring", subscriptionId: scope.subscriptionId, status: "active",
+    track: `${scope.service ?? "youtube"}_recurring`, subscriptionId: scope.subscriptionId, status: "active",
   }),
 };
 

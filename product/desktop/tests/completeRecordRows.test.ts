@@ -24,7 +24,7 @@ function projection(file: string, label: string, context: Record<string, unknown
 
 test("image source rows preserve the last matching source and selected state beyond the old page", () => {
   const matching = Array.from({ length: 305 }, (_, index) => ({ id: `source-${index}`, title: `Source ${index}`, source_url: `https://example.test/${index}`, active: true, last_job_status: null, last_success_at_ms: null, last_error: null }));
-  const view = projection("components/archiver/ImageSubscriptions.tsx", "All matching image sources", { matching, search: "", status: "all", visible: true, loaded: true, selected: new Set(["source-304"]), busy: false, SubscriptionWaitLine: () => null, SubscriptionStopButton: () => null });
+  const view = projection("components/archiver/ImageSubscriptions.tsx", "All matching image sources", { matching, search: "", status: "all", visible: true, loaded: true, selected: new Set(["source-304"]), busy: false, setError: () => {}, setNotice: () => {}, refresh: async () => {}, SubscriptionWaitLine: () => null, SubscriptionStopButton: () => null });
   assert.equal(view.totalCount, 305);
   const row = view.getItem(304);
   assert.equal(row, matching[304]);

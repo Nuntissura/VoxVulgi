@@ -955,3 +955,152 @@ fn k5_stop_and_resume_an_image_subscription() {
         assert_eq!(claim().expect("resumed").id, second);
     });
 }
+
+fn exclude(store: &SurrealTrial, provider: Provider, id: &str, media: &str) -> String {
+    let receipt = store.desktop_playlist_exclude_selected(provider.name(), id, &[media.to_owned()]).unwrap();
+    serde_json::to_value(&receipt.results[0].outcome).unwrap().as_str().unwrap().to_owned()
+}
+
+fn discovered(store: &SurrealTrial, provider: Provider, id: &str, excluded: bool) -> Vec<(String, Option<i64>)> {
+    store.desktop_playlist_exclusion_page(provider.name(), id, "", excluded, 0, 100).unwrap().items.into_iter()
+        .map(|item| (item.media_id, item.event_id)).collect()
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k6_a_removed_video_stays_removed_on_every_lane_until_it_is_restored() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        for provider in Provider::ALL {
+            let name = provider.name();
+            let id = subscription(store, paths, provider, "source");
+            let downloads = queue_recurring(store, paths, provider, &id, 1, 3);
+            let listed = discovered(store, provider, &id, false);
+            assert_eq!(listed.len(), 3, "{name}");
+            let media = listed[0].0.clone();
+            let of_media = downloads.iter().find(|job_id| {
+                let params: Value = serde_json::from_str(job(store, job_id)["params_json"].as_str().unwrap()).unwrap();
+                crate::library::canonical_media_source(params["url"].as_str().unwrap()).unwrap().media_id == media
+            }).unwrap().clone();
+            let url = serde_json::from_str::<Value>(job(store, &of_media)["params_json"].as_str().unwrap()).unwrap()["url"]
+                .as_str().unwrap().to_owned();
+
+            assert_eq!(exclude(store, provider, &id, &media), "removed", "{name}");
+            assert_eq!(job(store, &of_media)["status"], "canceled");
+            assert_eq!(discovered(store, provider, &id, false).len(), 2);
+            let removed = discovered(store, provider, &id, true);
+            assert_eq!(removed[0].0, media);
+            // Refresh, a second subscription, single enqueue, preflight and Retry all honour it.
+            assert!(queue_recurring(store, paths, provider, &id, 1, 1).is_empty(), "{name}: refresh");
+            let second = subscription(store, paths, provider, "second");
+            assert!(queue_recurring(store, paths, provider, &second, 1, 1).is_empty(), "{name}: second subscription");
+            let receipt = match provider {
+                Provider::Youtube => store.enqueue_desktop_video_urls(vec![url.clone()]),
+                _ => store.enqueue_desktop_provider_urls(vec![url.clone()], name, false),
+            }.unwrap();
+            assert_eq!(receipt["results"][0]["status"], "playlist_excluded", "{name}: single enqueue");
+            let preflight = store.desktop_download_preflight(paths, std::slice::from_ref(&url)).unwrap();
+            assert_eq!(serde_json::to_value(&preflight[0]).unwrap()["status"], "playlist_excluded", "{name}: preflight");
+            let refused = store.desktop_retry_job(paths, &of_media).unwrap_err();
+            assert!(refused.contains("exclusion"), "{name}: {refused}");
+            // A job that was queued before the removal is canceled at its claim.
+            store.query("UPDATE type::record('job',$id) SET status='queued' RETURN NONE;", json!({"id":of_media})).unwrap();
+            let claimed: BTreeSet<String> = std::iter::from_fn(|| claim_download(store, paths, provider)).take(5)
+                .map(|work| { store.cancel_trial_work(&work.id).unwrap(); work.id }).collect();
+            assert!(!claimed.contains(&of_media), "{name}: claim");
+            let mut passes = 0;
+            while job(store, &of_media)["status"] == "queued" && passes < 5 { claim_download(store, paths, provider); passes += 1; }
+            assert_eq!(job(store, &of_media)["status"], "canceled", "{name}");
+
+            store.query("UPDATE job SET status='canceled' WHERE status IN ['queued','running'] RETURN NONE;", json!({})).unwrap();
+            // Restore queues it again; the exclusion ends only when the download was published.
+            let selections = serde_json::from_value(json!([{"media_id":media,"event_id":removed[0].1}])).unwrap();
+            let receipt = store.desktop_playlist_restore_selected_in(paths, name, &id, selections).unwrap();
+            let receipt = serde_json::to_value(&receipt).unwrap();
+            assert_eq!(receipt["results"][0]["outcome"], "queued", "{name}: {receipt}");
+            let restored = claim_download(store, paths, provider).unwrap_or_else(|| panic!("{name}: the restore runs"));
+            assert_eq!(restored.id, of_media);
+            store.finish_trial_failure(&restored, "connection reset", false).unwrap();
+            assert_eq!(discovered(store, provider, &id, true)[0].1, removed[0].1, "still removed after a failed restore");
+
+            // Allowing it again undoes the removal by address.
+            assert!(store.desktop_allow_downloads_again(&url).unwrap());
+            assert!(!store.desktop_allow_downloads_again(&url).unwrap());
+            let preflight = store.desktop_download_preflight(paths, std::slice::from_ref(&url)).unwrap();
+            assert_ne!(serde_json::to_value(&preflight[0]).unwrap()["status"], "playlist_excluded");
+        }
+        assert!(store.desktop_playlist_exclude_selected("reddit", "x", &["y".into()]).is_err());
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k6_removing_a_library_record_is_a_removal_until_it_is_undone() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        // A linked TikTok record, a YouTube record known only by its address, and an image.
+        let tiktok = "https://www.tiktok.com/@someone/video/7400000000000000001";
+        let youtube = "https://www.youtube.com/watch?v=k6video0001";
+        let image = "https://example.org/pictures/one.jpg";
+        for (id, url) in [("tt", tiktok), ("yt", youtube), ("im", image)] {
+            let source = crate::library::canonical_media_source(url).unwrap();
+            store.query(
+                "CREATE type::record('library_item',$id) SET vv_id=$id, title=$id, source_uri=string::slice($url,1), media_path='x',
+                    file_status='missing', created_at_ms=1 RETURN NONE;
+                 IF $link { CREATE type::record('media_source_identity', string::concat($service,'__',string::slice($media,1)))
+                    SET service=$service, media_id=string::slice($media,1), canonical_url=string::slice($url,1), library_item_id=$id RETURN NONE; };",
+                json!({"id":id,"url":format!("~{}", source.canonical_url),"service":source.service,
+                    "media":format!("~{}", source.media_id),"link":id != "yt"})).unwrap();
+            assert!(store.desktop_remove_canonical_library_record(id).unwrap());
+            assert!(!store.desktop_remove_canonical_library_record(id).unwrap(), "already gone");
+        }
+        let removals = one(store, "SELECT service, removal_kind FROM playlist_exclusion;", json!({}));
+        assert_eq!(removals.as_array().unwrap().len(), 3, "{removals}");
+        let id = subscription(store, paths, Provider::Tiktok, "someone");
+        assert_eq!(store.enqueue_desktop_provider_urls(vec![tiktok.into()], "tiktok", false).unwrap()["results"][0]["status"], "playlist_excluded");
+        assert_eq!(store.enqueue_desktop_video_urls(vec![youtube.into()]).unwrap()["results"][0]["status"], "playlist_excluded");
+        assert!(!id.is_empty());
+        // The image crawler does not fetch it again, for a single request or a second subscription.
+        let request = crate::image_batch::build_image_batch_request(
+            vec!["https://example.org/gallery".into()], Some(1), Some(0), Some(false), Some(false), Vec::new(), Some("images".into()), None).unwrap();
+        store.enqueue_trial_image(&request).unwrap();
+        let work = store.claim_trial_work(&["download_image_batch"], &["image_archive"], Some(paths)).unwrap().unwrap();
+        assert_eq!(store.image_admission_for_test(&work, image), "Deleted");
+        assert_eq!(store.image_admission_for_test(&work, "https://example.org/pictures/two.jpg"), "Acquire");
+        // Undone, each may be downloaded again.
+        for url in [tiktok, youtube, image] {
+            assert!(store.desktop_allow_downloads_again(url).unwrap(), "{url}");
+        }
+        assert_eq!(store.enqueue_desktop_provider_urls(vec![tiktok.into()], "tiktok", false).unwrap()["results"][0]["status"], "queued");
+        assert_eq!(store.enqueue_desktop_video_urls(vec![youtube.into()]).unwrap()["results"][0]["status"], "queued");
+        assert_eq!(store.image_admission_for_test(&work, image), "Acquire");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k6_a_missing_file_or_unreachable_storage_is_neither_a_removal_nor_a_redownload() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let url = "https://www.youtube.com/watch?v=k6video0002";
+        store.query(
+            "CREATE library_item:offline SET vv_id='offline', title='offline', source_uri=$url, media_path=$path, file_status='available', created_at_ms=1 RETURN NONE;
+             CREATE media_source_identity:youtube__k6video0002 SET service='youtube', media_id='k6video0002', canonical_url=$url, library_item_id='offline' RETURN NONE;",
+            json!({"url":url,"path":root.join("gone").join("video.mkv").to_string_lossy()})).unwrap();
+        let id = subscription(store, paths, Provider::Youtube, "source");
+        let work = {
+            store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &id);
+            forget_pacing(store, paths, Provider::Youtube);
+            store.claim_trial_work(&[Provider::Youtube.refresh_kind()], &["youtube_recurring"], Some(paths)).unwrap().unwrap()
+        };
+        let preset = crate::jobs::copied_youtube_refresh_preset(paths, work.legacy_youtube_refresh.as_ref().unwrap()).unwrap();
+        store.finish_provider_index(&work, Provider::Youtube, &[(url.into(), Some("offline".into()), Some(now_ms()))], Some(&preset), paths).unwrap();
+        assert!(queued_downloads(store, Provider::Youtube).is_empty());
+        assert_ne!(store.enqueue_desktop_video_urls(vec![url.into()]).unwrap()["results"][0]["status"], "queued");
+        assert!(one(store, "SELECT VALUE vv_id FROM playlist_exclusion;", json!({})).as_array().unwrap().is_empty());
+        assert_eq!(one(store, "SELECT VALUE file_status FROM ONLY library_item:offline;", json!({})), "available");
+    });
+}
