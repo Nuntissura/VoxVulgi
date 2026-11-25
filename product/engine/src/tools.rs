@@ -1303,9 +1303,15 @@ fn delete_provider_tree_identity_receipt(server_dir: &Path) {
 }
 
 #[cfg(test)]
-fn provider_tree_full_walk_count() -> &'static std::sync::atomic::AtomicU64 {
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    &COUNT
+thread_local! {
+    /// Full tree walks made by this thread. A process-wide count would also see the walks of
+    /// tests running at the same time on other threads.
+    static PROVIDER_TREE_FULL_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn provider_tree_full_walk_count() -> u64 {
+    PROVIDER_TREE_FULL_WALKS.with(std::cell::Cell::get)
 }
 
 fn provider_install_generation() -> String {
@@ -1436,9 +1442,8 @@ pub fn verify_youtube_po_provider_node_modules(
 ) -> Result<YoutubePoProviderInstallStatus> {
     paths.ensure_dirs()?;
     let server_dir = paths.youtube_po_provider_server_dir();
-    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
-        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
-    )?;
+    let (_lifecycle_guard, waited_for_active_flight) =
+        lock_provider_lifecycle_flight(&server_dir, std::time::Duration::from_secs(60))?;
     verify_youtube_po_provider_node_modules_single_flight_locked(
         paths,
         &server_dir,
@@ -1520,10 +1525,13 @@ fn verify_youtube_po_provider_node_modules_single_flight_inner(
     }
 }
 
+/// Helper folders whose next verification must panic once. Keyed by folder: a process-wide flag
+/// would be consumed by whichever test verifies next on another thread.
 #[cfg(test)]
-fn provider_verification_injected_panic() -> &'static std::sync::atomic::AtomicBool {
-    static PANIC_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    &PANIC_ONCE
+fn provider_verification_injected_panic() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
+    static PANIC_ONCE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    PANIC_ONCE.get_or_init(Default::default)
 }
 
 fn remember_provider_verification_terminal_error(
@@ -1821,7 +1829,11 @@ fn verify_youtube_po_provider_node_modules_locked(
 ) -> Result<YoutubePoProviderInstallStatus> {
     begin_provider_verification_progress(paths);
     #[cfg(test)]
-    if provider_verification_injected_panic().swap(false, std::sync::atomic::Ordering::SeqCst) {
+    if provider_verification_injected_panic()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&paths.youtube_po_provider_server_dir())
+    {
         mark_provider_verification_scan_started(&paths.youtube_po_provider_server_dir());
         std::thread::sleep(std::time::Duration::from_millis(100));
         panic!("injected provider verification panic after progress started");
@@ -1998,7 +2010,7 @@ fn canonical_directory_tree_sha256_hex_with_exclusions_and_progress(
     // WP-0321 S3: counts every full byte-hashing tree walk, so tests can prove the receipt fast
     // path in `accept_provider_tree_identity_receipt` skipped this expensive function entirely.
     #[cfg(test)]
-    provider_tree_full_walk_count().fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    PROVIDER_TREE_FULL_WALKS.with(|walks| walks.set(walks.get() + 1));
     const MAX_FILES: usize = 12_000;
     const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
     const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
@@ -4068,6 +4080,64 @@ fn lock_provider_lifecycle(
     }
 }
 
+/// The installed helper whose verification flight currently holds the lifecycle lock.
+fn provider_lifecycle_flight_owner() -> &'static std::sync::Mutex<Option<PathBuf>> {
+    static OWNER: std::sync::OnceLock<std::sync::Mutex<Option<PathBuf>>> = std::sync::OnceLock::new();
+    OWNER.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// The lifecycle lock held for one installed helper's verification flight.
+struct ProviderLifecycleFlight {
+    _lifecycle: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for ProviderLifecycleFlight {
+    fn drop(&mut self) {
+        // Runs before the lock field is released, so no waiter can see a stale owner.
+        *provider_lifecycle_flight_owner().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Takes the lifecycle lock for a verification flight of the helper in `server_dir`. The flag is
+/// true only when this caller waited behind a flight for that same helper; only then may it take
+/// that flight's outcome as its own. The lock is one per process, so a caller can also wait behind
+/// a holder working on another data folder (one process with several folders, as the tests are)
+/// or behind a holder that verifies nothing (status read, shutdown, install). Neither is a
+/// flight it can join: it verifies for itself.
+fn lock_provider_lifecycle_flight(
+    server_dir: &Path,
+    timeout: std::time::Duration,
+) -> Result<(ProviderLifecycleFlight, bool)> {
+    let lifecycle = youtube_po_provider_lifecycle_lock();
+    let owner = || provider_lifecycle_flight_owner().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let started = std::time::Instant::now();
+    let mut joined_same_helper = false;
+    loop {
+        let acquired = match lifecycle.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        if let Some(guard) = acquired {
+            *owner() = Some(server_dir.to_path_buf());
+            return Ok((ProviderLifecycleFlight { _lifecycle: guard }, joined_same_helper));
+        }
+        if owner().as_deref() == Some(server_dir) {
+            joined_same_helper = true;
+        }
+        if crate::jobs::external_command_cancel_requested() {
+            return Err(EngineError::InstallFailed("provider lifecycle wait canceled; no startup attempted".to_string()));
+        }
+        if started.elapsed() >= timeout {
+            return Err(EngineError::InstallFailed(format!(
+                "provider lifecycle is busy after {} ms waiting for verification/startup; no new startup attempted",
+                started.elapsed().as_millis(),
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10).min(timeout.saturating_sub(started.elapsed())));
+    }
+}
+
 const YOUTUBE_PO_PROVIDER_INSTALL_LOCK_TIMEOUT_MS: u32 = 5_000;
 
 #[cfg(windows)]
@@ -4677,9 +4747,8 @@ pub fn verify_trial_youtube_po_provider_installation(
 ) -> Result<YoutubePoProviderInstallStatus> {
     validate_trial_provider_profile(paths)?;
     let server_dir = paths.youtube_po_provider_server_dir();
-    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
-        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
-    )?;
+    let (_lifecycle_guard, waited_for_active_flight) =
+        lock_provider_lifecycle_flight(&server_dir, std::time::Duration::from_secs(60))?;
     begin_provider_verification_progress(paths);
     let result = authenticate_trial_provider_installation(
         paths, store, &server_dir, waited_for_active_flight, store.profile_nonce(), Some(&server_dir),
@@ -4732,9 +4801,8 @@ fn ensure_youtube_po_provider_with(
     let requested = std::time::Instant::now();
     paths.ensure_dirs()?;
     let server_dir = paths.youtube_po_provider_server_dir();
-    let (_lifecycle_guard, waited_for_active_flight) = lock_provider_lifecycle(
-        youtube_po_provider_lifecycle_lock(), std::time::Duration::from_secs(60),
-    )?;
+    let (_lifecycle_guard, waited_for_active_flight) =
+        lock_provider_lifecycle_flight(&server_dir, std::time::Duration::from_secs(60))?;
     if provider_node_modules_integrity_verifying().load(std::sync::atomic::Ordering::Acquire) {
         return Err(EngineError::InstallFailed(
             "provider dependency integrity verification is still in progress".to_string(),
@@ -11898,7 +11966,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().join("app"));
         paths.ensure_dirs().expect("ensure app dirs");
-        provider_verification_injected_panic().store(true, std::sync::atomic::Ordering::SeqCst);
+        provider_verification_injected_panic()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(paths.youtube_po_provider_server_dir());
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
         let calls = (0..2)
             .map(|_| {
@@ -13550,14 +13621,14 @@ mod tests {
 
         // (b) second verification with unchanged files: accepted, and no full-tree hash walk
         // (`canonical_directory_tree_sha256_hex_with_exclusions_and_progress`) ran to do it.
-        let before = provider_tree_full_walk_count().load(std::sync::atomic::Ordering::SeqCst);
+        let before = provider_tree_full_walk_count();
         assert!(accept_provider_tree_identity_receipt(
             &server_dir,
             &paths.node_runtime_dir(),
             &paths.youtube_po_provider_dir(),
             &identity,
         ));
-        let after = provider_tree_full_walk_count().load(std::sync::atomic::Ordering::SeqCst);
+        let after = provider_tree_full_walk_count();
         assert_eq!(before, after, "accepted receipt must not trigger a full hash walk");
 
         let _ = std::fs::remove_dir_all(base);

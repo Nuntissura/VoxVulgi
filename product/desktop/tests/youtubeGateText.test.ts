@@ -68,11 +68,20 @@ test("the YouTube helper hold explains why downloads are waiting", () => {
   assert.match(withCooldown ?? "", /local download helper.*cooldown.*one test download/);
 });
 
-test("other hold reasons fall back to a plain paused message", () => {
-  for (const holdReason of ["paced_after_youtube_start", "queue_paused"]) {
-    const text = youtubeGateText(gate({ state: "held", mode: null, hold_reason: holdReason }));
-    assert.equal(text, `Paused: ${holdReason}`);
+test("the overall queue pause is said in plain words, never as the raw reason code", () => {
+  for (const state of ["held", "ready-but-held", "waiting"]) {
+    const text = youtubeGateText(gate({ state, mode: null, hold_reason: "queue_paused" }));
+    assert.equal(text, "The queue is paused. Queued YouTube downloads wait until you resume it.");
+    assert.doesNotMatch(text ?? "", /queue_paused/);
   }
+  // A cooldown outranks the pause: the operator must still see that YouTube blocked downloads.
+  const cooldown = youtubeGateText(gate({ state: "held", mode: "cooldown", hold_reason: "queue_paused" }));
+  assert.match(cooldown ?? "", /^YouTube blocked downloads \(cooldown/);
+});
+
+test("other hold reasons fall back to a plain paused message", () => {
+  const text = youtubeGateText(gate({ state: "held", mode: null, hold_reason: "paced_after_youtube_start" }));
+  assert.equal(text, "Paused: paced_after_youtube_start");
 });
 
 test("ready state hides a stale hold reason once the policy pause clears", () => {

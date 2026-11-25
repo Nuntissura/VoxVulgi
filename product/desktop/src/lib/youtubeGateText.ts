@@ -56,6 +56,11 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
 
   if (helperHold) return helperHold;
 
+  // The overall queue pause, in the words the Jobs queue strip and the Video Archiver use.
+  if (gate.hold_reason === "queue_paused") {
+    return "The queue is paused. Queued YouTube downloads wait until you resume it.";
+  }
+
   if (gate.state === "waiting") {
     return gate.next_eligible_at_ms
       ? `Waiting for the safe-start window (next start ${formatClock(gate.next_eligible_at_ms, true)}).`
