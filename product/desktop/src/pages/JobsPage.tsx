@@ -491,7 +491,7 @@ function plainTrackHoldReason(reason: string | null | undefined): string | null 
     return "The queued jobs of this track wait: their subscription is stopped or paused, or they were queued before the database change.";
   }
   if (normalized === "recurring_paused") {
-    return "Recurring work is paused until the next Update all. A restart does not resume it.";
+    return "Recurring work is paused until the next Update all or app restart.";
   }
   if (normalized === "provider_cooldown") {
     return "The site refuses requests for now. After the wait one test request is sent.";

@@ -305,6 +305,9 @@ IF !$ambiguous {{
         CREATE $target CONTENT object::extend($settings, {{
             vv_id: $new_id, library_id: NULL,
             active: IF $status = 'deleted' {{ 0 }} ELSE {{ $settings.active }},
+            -- What the file records as switched off does not start downloading.
+            stopped_at_ms: IF $status = 'deleted' OR $settings.active = 0 {{ $now }} ELSE {{ NULL }},
+            stopped_by: IF $status = 'deleted' OR $settings.active = 0 {{ 'existing_setting' }} ELSE {{ NULL }},
             source_status: $status,
             source_status_changed_at_ms: IF $status = 'normal' {{ NULL }} ELSE {{ $now }},
             source_status_change_source: IF $status = 'normal' {{ NULL }} ELSE {{ 'operator_import' }},
@@ -312,10 +315,11 @@ IF !$ambiguous {{
         }}) RETURN NONE;
     }} ELSE {{
         LET $old_status = $target.source_status ?? 'normal';
-        LET $deleted = $old_status = 'deleted' OR $status = 'deleted';
-        LET $changed = $status != 'normal' AND $old_status != $status;
+        -- An import never stops and never restarts a subscription that is already here.
+        LET $deleted = $old_status = 'deleted';
+        LET $changed = $status = 'unavailable' AND $old_status NOT IN ['unavailable', 'deleted'];
         UPDATE $target MERGE object::extend($settings, {{
-            active: IF $deleted {{ 0 }} ELSE {{ $settings.active }},
+            active: $target.active,
             source_status: IF $deleted {{ 'deleted' }}
                 ELSE IF $status = 'unavailable' {{ 'unavailable' }} ELSE {{ $old_status }},
             source_status_changed_at_ms: IF $changed {{ $now }} ELSE {{ $target.source_status_changed_at_ms }},

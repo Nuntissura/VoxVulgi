@@ -1082,13 +1082,13 @@ fn save_subscription_index_receipt(paths: &AppPaths, receipt: &crate::jobs::Subs
 }
 
 fn check_refresh_source(source: &Value, allow_paused: bool, hold_browser_session: bool) -> Result<(), String> {
+    if source["stopped_at_ms"].is_number() {
+        return Err("This subscription is stopped. Restart it before checking it.".into());
+    }
     let deleted = ["lifecycle_status", "manual_status", "subscription_status", "source_status"]
         .iter().any(|field| source[*field] == "deleted");
     if deleted || (!allow_paused && (source["active"] == 0 || source["active"] == false)) {
         return Err("The copied subscription is paused or deleted".into());
-    }
-    if source["stopped_at_ms"].is_number() {
-        return Err("This subscription is stopped. Resume it before checking it.".into());
     }
     let browser = &source["use_browser_cookies"];
     if !hold_browser_session && flag(browser) {

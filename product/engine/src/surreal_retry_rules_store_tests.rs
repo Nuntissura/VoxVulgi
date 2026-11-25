@@ -852,7 +852,7 @@ fn k5_stop_and_resume_hold_the_queued_work_of_every_video_lane() {
                 let row = job(store, job_id);
                 assert_eq!((row["status"].as_str(), row["wait_reason"].as_str()), (Some("queued"), Some("subscription_stopped")), "{name}");
             }
-            assert_eq!(source(store, provider, &id)["active"], 1, "only the stop is recorded");
+            assert_eq!(source(store, provider, &id)["active"], 0);
             let shown: Option<i64> = match provider {
                 Provider::Youtube => store.desktop_youtube_subscription(paths, &id).unwrap().unwrap().stopped_at_ms,
                 Provider::Instagram => store.desktop_instagram_subscription(paths, &id).unwrap().unwrap().stopped_at_ms,
@@ -932,13 +932,18 @@ fn k5_pause_archive_and_mark_deleted_hold_queued_work_too() {
             assert_eq!(claimed.id, more[0], "{act}");
             store.cancel_trial_work(&claimed.id).unwrap();
             assert!(claim_download(store, paths, provider).is_none());
-            let reason = if act == "deleted" { "subscription_deleted" } else { "subscription_paused" };
-            assert_eq!(job(store, &downloads[0])["wait_reason"], reason);
+            assert_eq!(job(store, &downloads[0])["wait_reason"], "subscription_stopped", "{act}");
             assert_eq!(queued_downloads(store, provider).len(), 150, "nothing is canceled");
             // Active again: the maintenance step releases it.
             match act {
                 "deleted" => { store.desktop_set_youtube_subscription_status(paths, &id, "normal", "operator").unwrap(); }
-                _ => { save_subscription(store, paths, provider, Some(&id), "held", true); }
+                "archived" => {
+                    // Saving the settings restarts nothing; adding the same source again does.
+                    save_subscription(store, paths, provider, Some(&id), "held", true);
+                    assert!(source(store, provider, &id)["stopped_at_ms"].is_number());
+                    assert_eq!(save_subscription(store, paths, provider, None, "HELD", true), id);
+                }
+                _ => { store.desktop_set_subscription_stopped(provider.name(), &id, false, "operator").unwrap(); }
             }
             let mut cursor = store.reconcile_held_jobs("").unwrap();
             while !cursor.is_empty() { cursor = store.reconcile_held_jobs(&cursor).unwrap(); }
@@ -1273,5 +1278,176 @@ fn k10_an_interrupted_delete_never_leads_to_a_redownload_or_a_false_record() {
         library_file(store, "away", &video("k10video005"), &root.join("offline_share").join("folder").join("other.mkv"));
         let receipt = store.desktop_delete_library_files(paths, &["away".into()], "permanent", true).unwrap();
         assert_eq!((receipt.deleted, receipt.failed, status_of(store, "away").as_str()), (0, 1, "available"), "{:?}", receipt.results);
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k5_only_a_restart_or_adding_the_same_source_again_ends_a_stop() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let image_request = |url: &str, id: Option<&str>| serde_json::from_value(json!({
+            "id":id,"title":"images","source_url":url,"active":true})).unwrap();
+        let image = store.desktop_upsert_image_subscription(image_request("https://example.org/gallery", None)).unwrap().id;
+        let stopped_of = |lane: &str, id: &str| one(store, "SELECT VALUE stopped_at_ms FROM ONLY type::record($table,$id);",
+            json!({"table":format!("{lane}_subscription"),"id":id}));
+        for (lane, provider, respelled) in [
+            ("youtube", Some(Provider::Youtube), "https://m.youtube.com/@FOLLOWED/videos/"),
+            ("instagram", Some(Provider::Instagram), "https://instagram.com/Followed"),
+            ("tiktok", Some(Provider::Tiktok), "https://m.tiktok.com/@Followed?lang=en"),
+            ("image", None, "http://www.example.org/gallery/#top"),
+        ] {
+            let id = match provider {
+                Some(provider) => subscription(store, paths, provider, "followed"),
+                None => image.clone(),
+            };
+            let removed = provider.map(|provider| {
+                queue_recurring(store, paths, provider, &id, 900, 1);
+                let media = discovered(store, provider, &id, false)[0].0.clone();
+                assert_eq!(exclude(store, provider, &id, &media), "removed");
+                media
+            });
+            store.desktop_set_subscription_stopped(lane, &id, true, "operator").unwrap();
+            let still = |event: &str| assert!(stopped_of(lane, &id).is_number(), "{lane}: {event}");
+            // A start of the application, with everything it repairs and schedules.
+            store.prepare_desktop_worker_queue().unwrap();
+            store.begin_desktop_run().unwrap();
+            let mut start = crate::surreal_desktop_retry_schedule::StartRetries::new();
+            start.tick(store, paths).unwrap();
+            store.reconcile_held_jobs("").unwrap();
+            store.requeue_changed_refreshes(paths).unwrap();
+            store.notice_changed_credentials(paths, now_ms()).unwrap();
+            still("application start");
+            match provider {
+                Some(provider) => {
+                    store.desktop_enqueue_provider_subscriptions(paths, lane, true, None).unwrap();
+                    still("refresh all");
+                    meta(store, "antibot_instagram_last_enum_dispatch_ms", "0");
+                    store.queue_due_provider_refresh(provider, Some(paths)).unwrap();
+                    still("schedule");
+                    assert!(store.desktop_enqueue_provider_subscription(paths, lane, &id, false).is_err(), "{lane}: one check, also by an agent");
+                    save_subscription(store, paths, provider, Some(&id), "followed", true);
+                    still("settings edit");
+                    let failed = queued_downloads(store, provider).into_iter().next();
+                    if let Some(job_id) = failed {
+                        set_job(store, &job_id, json!({"status":"failed"}));
+                        let _ = store.desktop_retry_job(paths, &job_id);
+                        still("retry");
+                        assert!(claim_download(store, paths, provider).is_none());
+                    }
+                }
+                None => {
+                    store.desktop_enqueue_due_image_subscriptions(None).unwrap();
+                    assert!(store.desktop_enqueue_image_subscription(&id, None).is_err());
+                    store.desktop_upsert_image_subscription(image_request("https://example.org/gallery", Some(&id))).unwrap();
+                    still("settings edit");
+                }
+            }
+            if lane == "youtube" {
+                let file = paths.base_dir.join("import.json");
+                std::fs::write(&file, json!({"schema_version":1,"exported_at_ms":1,"subscriptions":[{
+                    "title":"followed","source_url":"https://www.youtube.com/@followed/videos","folder_map":null,
+                    "output_dir_override":null,"use_browser_cookies":false,"active":true,"source_status":"normal"}]}).to_string()).unwrap();
+                store.desktop_import_youtube_subscriptions_json(&file).unwrap();
+                still("subscription import");
+            }
+            assert!(stopped_of(lane, &id).is_number());
+
+            // Adding it again, spelled differently, restarts the same row; nothing is duplicated.
+            let table = format!("{lane}_subscription");
+            let rows = || one(store, &format!("RETURN array::len(SELECT VALUE vv_id FROM {table});"), json!({}));
+            let before = rows();
+            let again = match lane {
+                "youtube" => {
+                    let result = store.desktop_save_youtube_subscription(paths, serde_json::from_value(json!({
+                        "title":"again","source_url":respelled,"active":true,"use_browser_cookies":false})).unwrap(), true).unwrap();
+                    assert_eq!(serde_json::to_value(&result.disposition).unwrap(), "restarted");
+                    result.subscription.id
+                }
+                "instagram" => store.desktop_save_instagram_subscription(paths, serde_json::from_value(json!({
+                    "title":"again","source_url":respelled,"active":true,"use_browser_cookies":false})).unwrap(), true).unwrap().id,
+                "tiktok" => store.desktop_save_tiktok_subscription(serde_json::from_value(json!({
+                    "title":"again","source_url":respelled,"active":true})).unwrap(), true).unwrap().id,
+                _ => store.desktop_upsert_image_subscription(image_request(respelled, None)).unwrap().id,
+            };
+            assert_eq!((again.as_str(), rows()), (id.as_str(), before), "{lane}");
+            let row = one(store, "SELECT * FROM ONLY type::record($table,$id);", json!({"table":table,"id":id}));
+            assert!(row["stopped_at_ms"].is_null() && row["active"] == 1 && row["resumed_by"] == "added_again", "{lane} {row}");
+            if let (Some(provider), Some(media)) = (provider, &removed) {
+                assert_eq!(discovered(store, provider, &id, true)[0].0, *media, "what was removed stays removed");
+            }
+            // Adding it once more changes nothing.
+            if lane == "youtube" {
+                let result = store.desktop_save_youtube_subscription(paths, serde_json::from_value(json!({
+                    "title":"again","source_url":respelled,"active":true,"use_browser_cookies":false})).unwrap(), true).unwrap();
+                assert_eq!(serde_json::to_value(&result.disposition).unwrap(), "already_known");
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k5_what_was_switched_off_before_is_stopped_and_every_other_pause_ends_at_a_start() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        // As earlier builds left them: no stop is recorded.
+        let off: Vec<(Provider, String)> = Provider::ALL.into_iter().map(|provider| {
+            let id = subscription(store, paths, provider, "switched_off");
+            set_source(store, provider, &id, json!({"active":0,"hold_reason":if provider == Provider::Tiktok { json!("Archived by operator") } else { Value::Null }}));
+            (provider, id)
+        }).collect();
+        let deleted = subscription(store, paths, Provider::Youtube, "deleted");
+        set_source(store, Provider::Youtube, &deleted, json!({"source_status":"deleted","active":1}));
+        let gone = subscription(store, paths, Provider::Youtube, "confirmed_404");
+        set_source(store, Provider::Youtube, &gone, json!({"source_status":"unavailable","source_status_change_source":"refresh_404"}));
+        let waiting: Vec<String> = (0..5).map(|index| {
+            let id = subscription(store, paths, Provider::Tiktok, &format!("waiting{index}"));
+            set_source(store, Provider::Tiktok, &id, json!({"retry_kind":if index < 3 { "soon" } else { "local" },"consecutive_failures":3,
+                "last_queued_at_ms":now_ms(),"next_allowed_refresh_at_ms":now_ms() + 5 * HOUR}));
+            id
+        }).collect();
+        meta(store, "jobs_recurring_paused", "1");
+        meta(store, "jobs_queue_paused", "1");
+        let wait = now_ms() + 3 * HOUR;
+        store.query(
+            "UPSERT downloader_policy_state:gate SET provider='tiktok', operation='provider_gate', auth_fingerprint='provider',
+                runtime_epoch='provider', mode='cooldown', reason_class='blocked', next_eligible_probe_at_ms=$due, version=1 RETURN NONE;",
+            json!({"due":wait})).unwrap();
+
+        assert_eq!(store.begin_desktop_run().unwrap(), 4);
+        assert_eq!(store.begin_desktop_run().unwrap(), 0, "once");
+        for (provider, id) in &off {
+            let row = source(store, *provider, id);
+            assert!(row["stopped_at_ms"].is_number());
+            assert_eq!((row["stopped_by"].as_str(), row["active"].as_i64()), (Some("existing_setting"), Some(0)), "original values stay");
+        }
+        assert_eq!(source(store, Provider::Youtube, &deleted)["source_status"], "deleted");
+        assert!(source(store, Provider::Youtube, &gone)["stopped_at_ms"].is_null(), "a confirmed 404 is a pause");
+        assert!(!store.desktop_recurring_paused().unwrap(), "the recurring pause ends at a start");
+        assert!(store.desktop_queue_control().unwrap().paused, "the queue pause of the operator does not");
+        assert_eq!(store.provider_waits(now_ms()).unwrap(), [(Provider::Tiktok, wait)], "a provider wait is not shortened");
+        let mut start = crate::surreal_desktop_retry_schedule::StartRetries::new();
+        start.tick(store, paths).unwrap();
+        let due = |id: &str| source(store, Provider::Tiktok, id)["next_allowed_refresh_at_ms"].as_i64().unwrap();
+        assert!(waiting.iter().all(|id| (now_ms() + MINUTE..=now_ms() + 5 * MINUTE).contains(&due(id))));
+        // Due, they enter one per scheduler pass.
+        meta(store, "jobs_queue_paused", "0");
+        for id in &waiting { set_source(store, Provider::Tiktok, id, json!({"next_allowed_refresh_at_ms":now_ms() - 1})); }
+        for pass in 1..=3 {
+            store.queue_due_provider_refresh(Provider::Tiktok, Some(paths)).unwrap();
+            assert_eq!(pending_refreshes(store, Provider::Tiktok), pass);
+        }
+        assert!(claim_any(store, paths, Provider::Tiktok, true).is_none(), "behind the provider wait");
+        // Marked deleted before: a restart undoes it, with the same row.
+        let receipt = store.desktop_set_subscription_stopped("youtube", &deleted, false, "operator").unwrap();
+        assert!(receipt.changed);
+        let row = source(store, Provider::Youtube, &deleted);
+        assert_eq!((row["source_status"].as_str(), row["active"].as_i64()), (Some("normal"), Some(1)));
+        // An edit that switches a running subscription off stops it.
+        save_subscription(store, paths, Provider::Youtube, Some(&deleted), "deleted", false);
+        assert_eq!(source(store, Provider::Youtube, &deleted)["stopped_by"], "operator");
     });
 }

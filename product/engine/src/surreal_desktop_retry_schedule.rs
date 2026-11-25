@@ -224,7 +224,6 @@ impl StartRetries {
     pub(crate) fn tick(&mut self, store: &SurrealTrial, paths: &AppPaths) -> Result<(), String> {
         let now = now_ms();
         if !self.holds_released {
-            store.stopped_subscriptions_at_application_start()?;
             store.release_refresh_holds(now)?;
             self.holds_released = true;
         }

@@ -52,7 +52,6 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
   const [title, setTitle] = useState("");
   const [sourceKind, setSourceKind] = useState<ImageSourceKind>("web");
   const [sourceKindChosen, setSourceKindChosen] = useState(false);
-  const [active, setActive] = useState(true);
   const [interval, setInterval] = useState(360);
   const [maxPages, setMaxPages] = useState(1500);
   const [delayMs, setDelayMs] = useState(350);
@@ -88,14 +87,14 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
   }, [rows, search, status]);
 
   function clearEditor() {
-    setEditingId(null); setSourceUrl(""); setTitle(""); setSourceKind("web"); setSourceKindChosen(false); setActive(true);
+    setEditingId(null); setSourceUrl(""); setTitle(""); setSourceKind("web"); setSourceKindChosen(false); 
     setInterval(360); setMaxPages(1500); setDelayMs(350); setOutputDir("");
     setCrossDomain(false); setFollowLinks(false); setSkipKeywords("");
   }
 
   function edit(row: ImageSubscription) {
     setEditingId(row.id); setSourceUrl(row.source_url); setTitle(row.title); setSourceKind(row.source_kind); setSourceKindChosen(true);
-    setActive(row.active); setInterval(row.refresh_interval_minutes); setMaxPages(row.max_pages);
+    setInterval(row.refresh_interval_minutes); setMaxPages(row.max_pages);
     setDelayMs(row.delay_ms); setOutputDir(row.output_dir_override ?? "");
     setCrossDomain(row.allow_cross_domain); setFollowLinks(row.follow_content_links);
     setSkipKeywords(row.skip_url_keywords.join(", "));
@@ -118,13 +117,14 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
     try {
       const saved = await invoke<ImageSubscription>("image_subscriptions_upsert", { subscription: {
         id: editingId, title: title.trim(), source_url: sourceUrl.trim(), source_kind: sourceKind,
-        output_dir_override: outputDir.trim() || null, active, refresh_interval_minutes: interval,
+        output_dir_override: outputDir.trim() || null, active: true, refresh_interval_minutes: interval,
         max_pages: maxPages, delay_ms: delayMs, allow_cross_domain: crossDomain,
         follow_content_links: followLinks, skip_url_keywords: skipKeywords.split(/[,\n]+/).map((value) => value.trim()).filter(Boolean),
       } });
       clearEditor();
       setRows((current) => [...current.filter((row) => row.id !== saved.id), saved]);
-      setNotice(`Saved image source: ${saved.title}.`);
+      const restarted = !editingId && rows.some((row) => row.id === saved.id && (row.stopped_at_ms || !row.active));
+      setNotice(restarted ? `Restarted the image source you already had: ${saved.title}. Its images, metadata and removals are kept.` : `Saved image source: ${saved.title}.`);
       if (check && !editingId) {
         try {
           const queued = await invoke<{ id: string }[]>("image_subscriptions_queue_one", { id: saved.id });
@@ -180,7 +180,6 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
       <div className="row">
         <label className="archiver-optional-name">Name (optional)<input value={title} data-agent-action-id="archiver.images.subscription.title" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" disabled={busy} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
         <label>Source type <select value={sourceKind} data-agent-action-id="archiver.images.subscription.source-kind" data-agent-effect-class="reversible_state_change" data-agent-input-kind="select" disabled={busy} onChange={(event) => { const kind = event.currentTarget.value === "pinterest" ? "pinterest" : "web"; setSourceKindChosen(true); setSourceKind(kind); setCrossDomain(kind === "pinterest"); setFollowLinks(kind === "pinterest"); }}><option value="web">Web page</option><option value="pinterest">Pinterest board</option></select></label>
-        <label><input type="checkbox" checked={active} data-agent-action-id="archiver.images.subscription.active" data-agent-effect-class="reversible_state_change" disabled={busy} onChange={(event) => setActive(event.currentTarget.checked)} /> Active</label>
       </div>
       <div className="row">
         <label>Check every (hours) <input type="number" min={1 / 12} max={168} step="any" value={interval / 60} data-agent-action-id="archiver.images.subscription.interval-hours" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" disabled={busy} onChange={(event) => setInterval(Math.round(Number(event.currentTarget.value) * 60))} /></label>
@@ -215,7 +214,7 @@ export function ImageSubscriptions({ visible, defaultFolder, activity }: ImageSu
       <VirtualCollection totalCount={matching.length} getItem={(index) => matching[index]} getItemKey={(row) => row.id} resetKey={`${search}:${status}`} label="All matching image sources" testId="image-source-list" estimateSize={92} enabled={visible} empty={loaded ? "No saved image sources match this search." : "Reading saved image sources…"} renderItem={(row) => <div role="row" className="complete-image-source-row" key={row.id} data-testid={`image-source-${row.id}`}>
         <div role="cell"><input type="checkbox" checked={selected.has(row.id)} data-agent-action-id={`archiver.images.subscription.select.${row.id}`} data-agent-effect-class="read_only" aria-label={`Select ${row.title}`} onChange={() => setSelected((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })} /></div>
         <div role="cell"><strong>{row.title}</strong><div className="image-source-url" title={row.source_url}>{row.source_url}</div><SubscriptionWaitLine sub={row} testId={`subscription-wait-${row.id}`} /></div>
-        <div role="cell">{!row.active ? "Archived" : row.stopped_at_ms ? "Stopped" : row.last_job_status === "running" ? "Checking and saving images" : row.last_job_status === "queued" ? "Waiting to check" : row.last_job_status === "failed" ? "Check failed" : row.last_job_status === "canceled" ? "Check stopped" : row.last_success_at_ms ? "Last run finished" : "Not checked yet"}{row.last_error && <details><summary>Check error</summary>{row.last_error}</details>}</div>
+        <div role="cell">{row.stopped_at_ms || !row.active ? "Stopped" : row.last_job_status === "running" ? "Checking and saving images" : row.last_job_status === "queued" ? "Waiting to check" : row.last_job_status === "failed" ? "Check failed" : row.last_job_status === "canceled" ? "Check stopped" : row.last_success_at_ms ? "Last run finished" : "Not checked yet"}{row.last_error && <details><summary>Check error</summary>{row.last_error}</details>}</div>
         <div role="cell">{row.last_success_at_ms ? new Date(row.last_success_at_ms).toLocaleString() : "Never"}</div>
         <div role="cell"><details><summary>Actions</summary><div className="image-source-actions">
           <SubscriptionStopButton lane="image" id={row.id} title={row.title} stopped={Boolean(row.stopped_at_ms)} busy={busy} onDone={(text) => { setNotice(text); void refresh().catch((failure) => setError(String(failure))); }} onError={setError} />

@@ -1,9 +1,16 @@
-//! Stop and resume a subscription, the same on every lane (operator rule 2026-11-25).
+//! Stopped subscriptions, the same on every lane. Operator, 2026-11-25: "stop is stopped until a
+//! manual restart by me or the same url gets pasted back in. pause is different. pause is
+//! everything else".
 //!
-//! A stopped subscription is not checked and nothing of it is downloaded until it is resumed. Its
-//! queued work stays queued and waits; running work finishes; videos and records are kept. A
-//! paused, archived or deleted subscription holds its queued work the same way. A download runs
-//! anyway when another running subscription lists the same video.
+//! A stopped subscription is not checked and nothing of it is downloaded. Only the operator stops
+//! one: the Stop action, Archive, Mark deleted, or what an earlier build switched off. Only the
+//! Restart action or adding the same source again ends it; no start of the application, refresh,
+//! retry, import, settings edit or job recovery does. Its queued work stays queued and waits,
+//! running work finishes, and every file and all metadata are kept. A download runs anyway when
+//! another running subscription lists the same video.
+//!
+//! Everything else that keeps a subscription from updating is a pause with a reason and a next
+//! try; it ends by itself (`surreal_desktop_retry_schedule`).
 //!
 //! Waiting work is parked: its worker ticket leaves the dispatch queues and the job says why. The
 //! claim parks what it must not start; stopping parks at once; resuming and the maintenance thread
@@ -16,14 +23,10 @@ use crate::surreal_desktop_jobs::exact_id_binding;
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::{now_ms, result_rows};
 
-/// What a start of the application does to stopped subscriptions. Operator, 2026-11-25: "stopping a
-/// subscription on any lane keeps the file and meta in db just doest update unless a restart
-/// happens". Read as the restart of that subscription, so the application's own start leaves every
-/// stopped subscription stopped. This is the only place that decides it.
-const APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS: bool = false;
-
 pub(crate) const HELD_QUEUE: &str = "subscription_held";
 const PAGE: usize = 200;
+/// Recorded when adding the same source again restarted a stopped subscription.
+pub(crate) const ADDED_AGAIN: &str = "added_again";
 
 /// Parks one queued job. `$key`, `$state`, `$provider`, `$subscription` and `$now` are bound.
 pub(crate) const PARK_FUNCTION: &str = r#"
@@ -55,6 +58,55 @@ fn scope(provider: &str) -> Result<(&'static str, &'static str, &'static str), S
     }
 }
 
+/// Whether two spellings name the same source.
+fn same_source(provider: &str, left: &str, right: &str) -> bool {
+    use crate::surreal_trial_providers::Provider;
+    match Provider::parse(provider) {
+        Ok(Provider::Youtube) => {
+            let identity = crate::subscriptions::youtube_subscription_source_identity;
+            identity(left).is_some_and(|left| identity(right).as_ref() == Some(&left))
+        }
+        Ok(provider) => provider.subscription_url(&secure(left)).is_ok_and(|left| provider.subscription_url(&secure(right)) == Ok(left)),
+        Err(_) => page_key(left).is_some_and(|left| page_key(right) == Some(left)),
+    }
+}
+
+fn secure(url: &str) -> String {
+    url.trim().strip_prefix("http://").map_or_else(|| url.trim().to_owned(), |rest| format!("https://{rest}"))
+}
+
+/// An image page without what a pasted address may add: scheme, `www.`, a closing slash, a fragment.
+fn page_key(url: &str) -> Option<String> {
+    let url = url::Url::parse(url.trim()).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    let host = url.host_str()?.trim_start_matches("www.").to_ascii_lowercase();
+    let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
+    let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+    Some(format!("{host}{port}{}{query}", url.path().trim_end_matches('/')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn k5_the_same_source_is_recognized_in_every_spelling() {
+        for (provider, left, right, same) in [
+            ("youtube", "https://www.youtube.com/@Example/videos", "https://m.youtube.com/@example/videos/", true),
+            ("youtube", "https://www.youtube.com/playlist?list=PLabc123", "http://youtube.com/playlist?list=PLabc123&si=x", true),
+            ("youtube", "https://www.youtube.com/@example/videos", "https://www.youtube.com/@other/videos", false),
+            ("instagram", "https://www.instagram.com/example/", "http://instagram.com/Example", true),
+            ("instagram", "https://www.instagram.com/example/", "https://www.instagram.com/example2/", false),
+            ("tiktok", "https://www.tiktok.com/@example", "https://m.tiktok.com/@Example?lang=en", true),
+            ("tiktok", "https://www.tiktok.com/@example", "https://www.tiktok.com/@examples", false),
+            ("image", "https://example.org/gallery", "http://www.example.org/gallery/#top", true),
+            ("image", "https://example.org/gallery?page=1", "https://example.org/gallery?page=2", false),
+            ("image", "https://example.org/Gallery", "https://example.org/gallery", false),
+        ] {
+            assert_eq!(same_source(provider, left, right), same, "{provider} {left} {right}");
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct SubscriptionStopReceipt {
     pub provider: String,
@@ -71,20 +123,46 @@ pub struct SubscriptionStopReceipt {
 }
 
 impl SurrealTrial {
-    /// Applies `APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS` once per start of the workers.
-    pub(crate) fn stopped_subscriptions_at_application_start(&self) -> Result<(), String> {
-        if !APPLICATION_START_RESTARTS_STOPPED_SUBSCRIPTIONS {
-            return Ok(());
-        }
+    /// What every start of the queue workers does before anything is scheduled: subscriptions that
+    /// were switched off before stops were recorded are stopped, and the recurring pause ends.
+    /// A stopped subscription stays stopped.
+    pub(crate) fn begin_desktop_run(&self) -> Result<usize, String> {
+        let _guard = self.lock_trial_work()?;
+        let mut stopped = 0;
         for provider in ["youtube", "instagram", "tiktok", "image"] {
             let (table, _, _) = scope(provider)?;
+            // Only an operator action ever wrote these fields: the settings form, Archive, Mark
+            // deleted or a subscription file the operator imported. Their values are kept.
             let rows = self.query(&format!(
-                "SELECT VALUE <string>vv_id FROM {table} WHERE (stopped_at_ms ?? NULL) != NULL;"), json!({}))?;
-            for id in result_rows(&rows, 0)?.iter().filter_map(Value::as_str) {
-                self.desktop_set_subscription_stopped(provider, id, false, "operator")?;
-            }
+                "UPDATE {table} SET stopped_at_ms = $now, stopped_by = 'existing_setting'
+                    WHERE (stopped_at_ms ?? NULL) = NULL AND vv_id != NONE AND (active IN [0, false]
+                        OR 'deleted' IN [lifecycle_status, manual_status, subscription_status, source_status])
+                    RETURN VALUE vv_id;"
+            ), json!({"now":now_ms()}))?;
+            stopped += result_rows(&rows, 0)?.len();
         }
-        Ok(())
+        self.query(
+            "UPSERT meta:jobs_recurring_paused SET key = 'jobs_recurring_paused', value = '0' RETURN NONE;", json!({}))?;
+        Ok(stopped)
+    }
+
+    /// Adding a source again restarts the subscription that already has it, if that one is
+    /// stopped. `Some` when a subscription has this source: its ID and whether it was restarted.
+    pub(crate) fn restart_on_adding_again(&self, provider: &str, url: &str) -> Result<Option<(String, bool)>, String> {
+        let (table, _, _) = scope(provider)?;
+        let rows = self.query(&format!(
+            "SELECT <string>vv_id AS id, source_url, (stopped_at_ms ?? NULL) != NULL OR active IN [0, false]
+                OR 'deleted' IN [lifecycle_status, manual_status, subscription_status, source_status] AS stopped FROM {table};"
+        ), json!({}))?;
+        let rows = result_rows(&rows, 0)?;
+        let matched = rows.iter().find(|row| row["source_url"] == url)
+            .or_else(|| rows.iter().find(|row| row["source_url"].as_str().is_some_and(|known| same_source(provider, known, url))));
+        let Some(id) = matched.and_then(|row| row["id"].as_str()) else { return Ok(None) };
+        let restart = matched.is_some_and(|row| row["stopped"] == true);
+        if restart {
+            self.desktop_set_subscription_stopped(provider, id, false, ADDED_AGAIN)?;
+        }
+        Ok(Some((id.to_owned(), restart)))
     }
 
     /// Stops or resumes one subscription. `actor` is `operator` or `assistant`.
@@ -92,8 +170,8 @@ impl SurrealTrial {
         &self, provider: &str, id: &str, stopped: bool, actor: &str,
     ) -> Result<SubscriptionStopReceipt, String> {
         let (table, _, _) = scope(provider)?;
-        if !matches!(actor, "operator" | "assistant") {
-            return Err("A subscription is stopped or resumed by the operator or the assistant".into());
+        if !matches!(actor, "operator" | "assistant") && (stopped || actor != ADDED_AGAIN) {
+            return Err("A subscription is stopped or restarted by the operator or the assistant".into());
         }
         let id = id.trim();
         if id.is_empty() {
@@ -106,12 +184,24 @@ impl SurrealTrial {
                 "BEGIN TRANSACTION;
                  LET $key = IF $uuid { $bound } ELSE { string::slice($bound, 1) };
                  LET $source = type::record($table, $key);
-                 LET $was = ($source.stopped_at_ms ?? NULL) != NULL;
+                 LET $was = ($source.stopped_at_ms ?? NULL) != NULL OR (!$stopped AND ($source.active IN [0, false]
+                    OR 'deleted' IN [$source.lifecycle_status, $source.manual_status, $source.subscription_status, $source.source_status]));
                  IF $source.vv_id != NONE AND $was != $stopped {
-                    UPDATE $source SET stopped_at_ms = IF $stopped { $now } ELSE { NULL },
-                        stopped_by = IF $stopped { $actor } ELSE { NULL },
-                        resumed_at_ms = IF $stopped { resumed_at_ms } ELSE { $now },
-                        resumed_by = IF $stopped { resumed_by } ELSE { $actor } RETURN NONE;
+                    IF $stopped {
+                        UPDATE $source SET stopped_at_ms = $now, stopped_by = $actor, active = 0 RETURN NONE;
+                    } ELSE {
+                        -- A restart undoes what switched it off, so the next check is due.
+                        UPDATE $source SET stopped_at_ms = NULL, stopped_by = NULL, resumed_at_ms = $now, resumed_by = $actor,
+                            active = 1, next_allowed_refresh_at_ms = NULL,
+                            hold_reason = IF hold_reason = 'Archived by operator' { NULL } ELSE { hold_reason },
+                            source_status_changed_at_ms = IF source_status = 'deleted' { $now } ELSE { source_status_changed_at_ms },
+                            source_status_change_source = IF source_status = 'deleted' { $actor } ELSE { source_status_change_source },
+                            source_status = IF source_status = 'deleted' { 'normal' } ELSE { source_status },
+                            lifecycle_status = IF lifecycle_status = 'deleted' { 'normal' } ELSE { lifecycle_status },
+                            manual_status = IF manual_status = 'deleted' { 'normal' } ELSE { manual_status },
+                            subscription_status = IF subscription_status = 'deleted' { 'normal' } ELSE { subscription_status }
+                            RETURN NONE;
+                    };
                  };
                  RETURN { stop_found: $source.vv_id != NONE, changed: $was != $stopped,
                     stopped_at_ms: $source.stopped_at_ms ?? NULL, stopped_by: $source.stopped_by ?? NULL };

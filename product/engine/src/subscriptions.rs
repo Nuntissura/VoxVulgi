@@ -118,6 +118,8 @@ pub struct YoutubeSubscriptionRow {
 pub enum YoutubeSubscriptionSubscribeDisposition {
     Created,
     AlreadyKnown,
+    /// The source was already known and stopped; adding it again restarted that subscription.
+    Restarted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

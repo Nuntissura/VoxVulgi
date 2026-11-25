@@ -80,7 +80,6 @@ LET $settings = {
     source_url: $source_url,
     source_kind: $request.source_kind,
     output_dir_override: IF $request.output_bound = NULL { NULL } ELSE { string::slice($request.output_bound, 1) },
-    active: $request.active,
     refresh_interval_minutes: $request.interval,
     max_pages: $request.max_pages,
     delay_ms: $request.delay_ms,
@@ -99,14 +98,20 @@ LET $saved = IF $edit_bound != NULL {
         last_error_at_ms: NULL, last_error: NULL, next_allowed_refresh_at_ms: NULL, consecutive_failures: 0,
         attention_reason: NULL, retry_kind: NULL
     } };
-    UPDATE $record MERGE object::extend($settings, $reset) RETURN NONE;
+    -- The settings form switches a running source off, which stops it, and never restarts one.
+    LET $stop = $request.active = 0 AND ($record.stopped_at_ms ?? NULL) = NULL;
+    UPDATE $record MERGE object::extend(object::extend($settings, $reset), IF $stop {
+        { active: 0, stopped_at_ms: $now, stopped_by: 'operator' }
+    } ELSE { {} }) RETURN NONE;
     $record
 } ELSE IF $matching != NONE {
     $matching
 } ELSE {
     LET $record = type::record('image_subscription', $proposed_id);
     CREATE $record CONTENT object::extend($settings, {
-        vv_id: $proposed_id, created_at_ms: $now, consecutive_failures: 0
+        vv_id: $proposed_id, created_at_ms: $now, consecutive_failures: 0, active: $request.active,
+        stopped_at_ms: IF $request.active = 0 { $now } ELSE { NULL },
+        stopped_by: IF $request.active = 0 { 'operator' } ELSE { NULL }
     }) RETURN NONE;
     $record
 };
@@ -114,12 +119,14 @@ LET $saved = IF $edit_bound != NULL {
 
 const ARCHIVE_IMAGE: &str = r#"
 LET $key = IF $uuid_reference { $bound } ELSE { string::slice($bound, 1) };
-UPDATE type::record('image_subscription', $key) SET active = 0, updated_at_ms = $now RETURN VALUE vv_id;
+UPDATE type::record('image_subscription', $key) SET active = 0, stopped_by = IF (stopped_at_ms ?? NULL) = NULL { 'operator' } ELSE { stopped_by },
+    stopped_at_ms = stopped_at_ms ?? $now, updated_at_ms = $now RETURN VALUE vv_id;
 "#;
 
 const ARCHIVE_PROFILE: &str = r#"
 LET $key = IF $uuid_reference { $bound } ELSE { string::slice($bound, 1) };
 UPDATE type::record($table, $key) SET active = 0, hold_reason = 'Archived by operator',
+    stopped_by = IF (stopped_at_ms ?? NULL) = NULL { 'operator' } ELSE { stopped_by }, stopped_at_ms = stopped_at_ms ?? $now,
     next_allowed_refresh_at_ms = NULL, updated_at_ms = $now RETURN VALUE vv_id;
 "#;
 
@@ -129,17 +136,22 @@ LET $settings = object::from_entries(object::entries($fields).map(|$field| [
         string::slice($field[1], 1)
     } ELSE { $field[1] }
 ]));
+-- The settings form switches a running subscription off, which stops it, and never restarts one.
+LET $stopped = ($target.stopped_at_ms ?? NULL) != NULL OR $target.source_status = 'deleted';
+LET $switch = IF $target.vv_id = NONE OR !$stopped AND $settings.active = 0 {
+    { active: $settings.active, stopped_at_ms: IF $settings.active = 0 { $now } ELSE { NULL },
+        stopped_by: IF $settings.active = 0 { 'operator' } ELSE { NULL } }
+} ELSE { { active: $target.active } };
 IF $target.vv_id = NONE {
-    CREATE $target CONTENT object::extend($defaults, object::extend($settings, {
+    CREATE $target CONTENT object::extend($defaults, object::extend(object::extend($settings, $switch), {
         vv_id: $id, created_at_ms: $now, updated_at_ms: $now
     })) RETURN NONE;
 } ELSE {
     IF $table = 'youtube_subscription' {
         LET $changed = $target.source_url != $settings.source_url;
         LET $revived = $changed AND $target.source_status = 'unavailable';
-        UPDATE $target MERGE object::extend($settings, {
+        UPDATE $target MERGE object::extend(object::extend($settings, $switch), {
             library_id: IF $merge { $settings.library_id ?? $target.library_id } ELSE { $settings.library_id },
-            active: IF $target.source_status = 'deleted' { 0 } ELSE { $settings.active },
             source_status: IF $revived { 'normal' } ELSE { $target.source_status },
             source_status_changed_at_ms: IF $revived { $now } ELSE { $target.source_status_changed_at_ms },
             source_status_change_source: IF $revived { 'url_edit' } ELSE { $target.source_status_change_source },
@@ -151,7 +163,7 @@ IF $target.vv_id = NONE {
             updated_at_ms: $now
         }) RETURN NONE;
     } ELSE {
-        UPDATE $target MERGE object::extend($settings, {
+        UPDATE $target MERGE object::extend(object::extend($settings, $switch), {
             hold_reason: NULL, attention_reason: NULL, next_allowed_refresh_at_ms: NULL, updated_at_ms: $now
         }) RETURN NONE;
     };
@@ -194,6 +206,8 @@ FOR $job IN $cancelled { DELETE type::record('job_selected_download', $job) RETU
 IF $found {
     UPDATE $source SET source_status=$status, source_status_changed_at_ms=$now,
         source_status_change_source=$actor, active=IF $status='normal' { 1 } ELSE { 0 },
+        stopped_by=IF $status='normal' { NULL } ELSE IF (stopped_at_ms ?? NULL) = NULL { $actor } ELSE { stopped_by },
+        stopped_at_ms=IF $status='normal' { NULL } ELSE { stopped_at_ms ?? $now },
         consecutive_failures=IF $status='normal' { 0 } ELSE { consecutive_failures },
         last_error_at_ms=IF $status='normal' { NULL } ELSE { last_error_at_ms },
         last_error_message=IF $status='normal' { NULL } ELSE { last_error_message },
@@ -270,14 +284,16 @@ impl SurrealTrial {
         if subscribe && request.id.is_some() {
             return Err("New subscription cannot specify an existing ID".into());
         }
-        let _writer = self.lock_trial_work()?;
-        if subscribe {
-            if let Some(subscription) = self.find_youtube_subscription(paths, &request.source_url)? {
-                return Ok(YoutubeSubscriptionSubscribeResult {
-                    subscription, disposition: YoutubeSubscriptionSubscribeDisposition::AlreadyKnown,
-                });
-            }
+        // Adding a known source again never makes a second subscription; it restarts a stopped one.
+        let known = if request.id.is_none() { self.restart_on_adding_again("youtube", &request.source_url)? } else { None };
+        if let Some((id, restarted)) = known.filter(|(_, restarted)| subscribe || *restarted) {
+            return Ok(YoutubeSubscriptionSubscribeResult {
+                subscription: self.desktop_youtube_subscription(paths, &id)?.ok_or("Missing known YouTube subscription")?,
+                disposition: if restarted { YoutubeSubscriptionSubscribeDisposition::Restarted }
+                    else { YoutubeSubscriptionSubscribeDisposition::AlreadyKnown },
+            });
         }
+        let _writer = self.lock_trial_work()?;
         self.validate_subscription_library(request.library_id.as_deref())?;
         let matched = self.subscription_by_exact_source("youtube_subscription", &request.source_url)?;
         let (id, merge) = choose_subscription_id(request.id.as_deref(), matched.as_deref())?;
@@ -568,6 +584,10 @@ impl SurrealTrial {
     ) -> Result<InstagramSubscriptionRow, String> {
         request.auth_session_input = copy_session_input(paths, request.auth_session_input)?;
         let request = instagram_subscriptions::normalize_copied_upsert(request).map_err(|error| error.to_string())?;
+        let known = if request.id.is_none() { self.restart_on_adding_again("instagram", &request.source_url)? } else { None };
+        if let Some((id, _)) = known.filter(|(_, restarted)| subscribe || *restarted) {
+            return self.desktop_instagram_subscription(paths, &id)?.ok_or_else(|| "Missing saved Instagram subscription".into());
+        }
         let _writer = self.lock_trial_work()?;
         let matched = self.subscription_by_exact_source("instagram_subscription", &request.source_url)?;
         if let Some(id) = matched.as_deref().filter(|_| subscribe && request.id.is_none()) {
@@ -635,6 +655,10 @@ impl SurrealTrial {
         &self, request: TiktokSubscriptionUpsert, subscribe: bool,
     ) -> Result<TiktokSubscriptionRow, String> {
         let request = tiktok_subscriptions::normalize_upsert(request).map_err(|error| error.to_string())?;
+        let known = if request.id.is_none() { self.restart_on_adding_again("tiktok", &request.source_url)? } else { None };
+        if let Some((id, _)) = known.filter(|(_, restarted)| subscribe || *restarted) {
+            return self.desktop_tiktok_subscription(&id)?.ok_or_else(|| "Missing saved TikTok subscription".into());
+        }
         let _writer = self.lock_trial_work()?;
         let matched = self.subscription_by_exact_source("tiktok_subscription", &request.source_url)?;
         if let Some(id) = matched.as_deref().filter(|_| subscribe && request.id.is_none()) {
@@ -697,6 +721,11 @@ impl SurrealTrial {
         request: ImageSubscriptionUpsert,
     ) -> Result<ImageSubscriptionRow, String> {
         let request = validate_image_subscription(request).map_err(|error| error.to_string())?;
+        if request.id.is_none() {
+            if let Some((id, _)) = self.restart_on_adding_again("image", &request.source_url)? {
+                return self.desktop_image_subscription(&id)?.ok_or_else(|| "Missing saved image subscription".into());
+            }
+        }
         let edit = request.id.as_deref().map(subscription_key);
         let params = json!({
             "edit_bound": edit.as_ref().map(|(bound, _)| bound),

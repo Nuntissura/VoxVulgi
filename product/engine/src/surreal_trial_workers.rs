@@ -180,6 +180,12 @@ impl SurrealTrialWorkers {
         store.prepare_trial_worker_queue()?;
         store.prepare_trial_providers()?;
         store.prepare_auto_retry()?;
+        if desktop {
+            let stopped = store.begin_desktop_run()?;
+            if stopped > 0 {
+                eprintln!("Subscriptions that were switched off before are stopped: {stopped}");
+            }
+        }
         store.query(
             "DEFINE TABLE IF NOT EXISTS media_source_alias SCHEMALESS;
              DEFINE TABLE IF NOT EXISTS image_member_retry SCHEMALESS;

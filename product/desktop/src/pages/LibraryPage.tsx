@@ -761,7 +761,8 @@ type YoutubeSubscriptionOutputPreview = {
 
 type YoutubeSubscriptionSubscribeResult =
   | { disposition: "created"; subscription: YoutubeSubscriptionRow }
-  | { disposition: "already_known"; subscription: YoutubeSubscriptionRow };
+  | { disposition: "already_known"; subscription: YoutubeSubscriptionRow }
+  | { disposition: "restarted"; subscription: YoutubeSubscriptionRow };
 
 type YoutubeSubscriptionGroupRow = {
   id: string;
@@ -1181,10 +1182,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         ) || DEFAULT_BROWSER_COOKIE_SOURCE
       );
     });
-  const [instagramSubscriptionActive, setInstagramSubscriptionActive] = useState(() => {
-    const raw = safeLocalStorageGet("voxvulgi.v1.library.instagram_subscription_active");
-    return raw === null ? true : raw === "1";
-  });
+
   const [instagramSubscriptionRefreshIntervalMinutes, setInstagramSubscriptionRefreshIntervalMinutes] =
     useState(() => {
       const raw = safeLocalStorageGet(
@@ -1215,7 +1213,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   const [tiktokSubscriptionOutputDir, setTiktokSubscriptionOutputDir] = useState("");
   const [tiktokSubscriptionUseBrowserCookies, setTiktokSubscriptionUseBrowserCookies] = useState(false);
   const [tiktokSubscriptionBrowserCookieSource, setTiktokSubscriptionBrowserCookieSource] = useState(DEFAULT_BROWSER_COOKIE_SOURCE);
-  const [tiktokSubscriptionActive, setTiktokSubscriptionActive] = useState(true);
   const [tiktokSubscriptionRefreshMinutes, setTiktokSubscriptionRefreshMinutes] = useState(180);
   const [tiktokSubscriptionMaxItems, setTiktokSubscriptionMaxItems] = useState(0);
   const [imageBatchUrlsText, setImageBatchUrlsText] = useState("");
@@ -1258,10 +1255,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       safeLocalStorageGet("voxvulgi.v1.library.youtube_subscription_output_dir_override") ?? ""
     );
   });
-  const [subscriptionActive, setSubscriptionActive] = useState(() => {
-    const raw = safeLocalStorageGet("voxvulgi.v1.library.youtube_subscription_active");
-    return raw === null ? true : raw === "1";
-  });
+
   const [subscriptionPresetId, setSubscriptionPresetId] = useState<string>("");
   const [subscriptionLibraryId, setSubscriptionLibraryId] = useState<string>("");
   const [subscriptionGroupIds, setSubscriptionGroupIds] = useState<string[]>([]);
@@ -2904,12 +2898,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     );
   }, [instagramSubscriptionBrowserCookieSource]);
 
-  useEffect(() => {
-    safeLocalStorageSet(
-      "voxvulgi.v1.library.instagram_subscription_active",
-      instagramSubscriptionActive ? "1" : "0",
-    );
-  }, [instagramSubscriptionActive]);
 
   useEffect(() => {
     safeLocalStorageSet(
@@ -2976,12 +2964,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     );
   }, [subscriptionOutputDirOverride]);
 
-  useEffect(() => {
-    safeLocalStorageSet(
-      "voxvulgi.v1.library.youtube_subscription_active",
-      subscriptionActive ? "1" : "0",
-    );
-  }, [subscriptionActive]);
 
   useEffect(() => {
     safeLocalStorageSet("voxvulgi.v1.library.instagram_archiver_tab", instagramArchiverTab);
@@ -3641,7 +3623,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setSubscriptionUrl("");
     setSubscriptionFolderMap("");
     setSubscriptionOutputDirOverride("");
-    setSubscriptionActive(true);
     setSubscriptionPresetId("");
     setSubscriptionLibraryId(activeVideoLibrary?.id ?? "");
     setSubscriptionGroupIds([]);
@@ -3654,7 +3635,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setSubscriptionUrl(sub.source_url);
     setSubscriptionFolderMap(sub.folder_map);
     setSubscriptionOutputDirOverride(sub.output_dir_override ?? "");
-    setSubscriptionActive(sub.active);
     setSubscriptionPresetId(sub.preset_id ?? "");
     setSubscriptionLibraryId(sub.library_id ?? activeVideoLibrary?.id ?? "");
     setSubscriptionGroupIds(sub.group_ids ?? []);
@@ -3677,7 +3657,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         browser_cookie_source: null,
         auth_session_input: null,
         clear_auth_session: false,
-        active: subscriptionActive,
+        // Stop and Restart are their own actions; saving settings never changes them.
+        active: true,
         preset_id: subscriptionPresetId.trim() || null,
         group_ids: subscriptionGroupIds,
         refresh_interval_minutes: Math.max(
@@ -3694,15 +3675,29 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       const showAlreadySubscribed = (existing: YoutubeSubscriptionRow) => {
         const status = existing.source_status === "deleted" ? " (marked deleted)"
           : existing.source_status === "unavailable" ? " (source unavailable)"
-          : existing.active ? "" : " (paused)";
+          : existing.active ? "" : " (stopped)";
         setNotice(`Already subscribed to “${existing.title}”${status}.`);
+      };
+      const showRestarted = (existing: YoutubeSubscriptionRow) => {
+        resetSubscriptionEditor();
+        setNotice(`Restarted the subscription you already had: “${existing.title}”. Its videos, metadata and removals are kept.`);
       };
       if (!payload.id) {
         const existing = await invoke<YoutubeSubscriptionRow | null>("youtube_subscriptions_find_known_source", {
           sourceUrl: payload.source_url,
         });
         if (existing) {
-          showAlreadySubscribed(existing);
+          // Adding a stopped source again restarts that subscription.
+          const stopped = Boolean(existing.stopped_at_ms) || !existing.active || existing.source_status === "deleted";
+          const receipt = stopped
+            ? await invoke<YoutubeSubscriptionSubscribeResult>("youtube_subscriptions_subscribe", { subscription: payload })
+            : null;
+          if (receipt?.disposition === "restarted") {
+            showRestarted(receipt.subscription);
+            await refresh();
+          } else {
+            showAlreadySubscribed(receipt?.subscription ?? existing);
+          }
           return;
         }
       }
@@ -3744,6 +3739,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         saved = await invoke<YoutubeSubscriptionRow>("youtube_subscriptions_upsert", { subscription: payload });
       } else {
         const receipt = await invoke<YoutubeSubscriptionSubscribeResult>("youtube_subscriptions_subscribe", { subscription: payload });
+        if (receipt.disposition === "restarted") {
+          showRestarted(receipt.subscription);
+          await refresh();
+          return;
+        }
         if (receipt.disposition === "already_known") {
           showAlreadySubscribed(receipt.subscription);
           return;
@@ -3948,7 +3948,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       await invoke<boolean>("youtube_subscriptions_stop_recurring");
       setRecurringStopped(true);
       setNotice(
-        "Stopped subscription/playlist updating. In-progress single downloads keep running; queued items wait until the next 'Update all'. A restart does not resume them.",
+        "Stopped subscription/playlist updating. In-progress single downloads keep running; queued items resume on the next 'Update all' or app restart.",
       );
     } catch (e) {
       setError(String(e));
@@ -4017,7 +4017,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setInstagramSubscriptionOutputDirOverride("");
     setInstagramSubscriptionUseBrowserCookies(false);
     setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-    setInstagramSubscriptionActive(true);
     setInstagramSubscriptionRefreshIntervalMinutes(180);
     setInstagramSubscriptionMaxItems(0);
     setInstagramSubscriptionIncludePosts(true);
@@ -4035,7 +4034,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setInstagramSubscriptionBrowserCookieSource(
       sub.browser_cookie_source || DEFAULT_BROWSER_COOKIE_SOURCE,
     );
-    setInstagramSubscriptionActive(sub.active);
     setInstagramSubscriptionRefreshIntervalMinutes(sub.refresh_interval_minutes);
     setInstagramSubscriptionMaxItems(sub.max_items_per_refresh);
     setInstagramSubscriptionIncludePosts(sub.include_posts);
@@ -4060,7 +4058,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
           : null,
         auth_session_input: null,
         clear_auth_session: false,
-        active: instagramSubscriptionActive,
+        // Stop and Restart are their own actions; saving settings never changes them.
+        active: true,
         refresh_interval_minutes: Math.max(
           minSubscriptionRefreshIntervalMinutes,
           Math.min(
@@ -4087,7 +4086,10 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
           checkNotice = ` Saved, but the source check could not start: ${String(checkError)}. Use Check now to retry.`;
         }
       }
-      setNotice(`Saved Instagram subscription: ${saved.title}.${checkNotice}`);
+      const restarted = !payload.id && instagramSubscriptions.some((row) => row.id === saved.id && (row.stopped_at_ms || !row.active));
+      setNotice(restarted
+        ? `Restarted the Instagram subscription you already had: ${saved.title}. Its posts, metadata and removals are kept.${checkNotice}`
+        : `Saved Instagram subscription: ${saved.title}.${checkNotice}`);
       resetInstagramSubscriptionEditor();
       await refresh();
     } catch (e) {
@@ -4195,7 +4197,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setTiktokSubscriptionOutputDir("");
     setTiktokSubscriptionUseBrowserCookies(false);
     setTiktokSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-    setTiktokSubscriptionActive(true);
     setTiktokSubscriptionRefreshMinutes(180);
     setTiktokSubscriptionMaxItems(0);
   }
@@ -4208,7 +4209,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setTiktokSubscriptionOutputDir(sub.output_dir_override ?? "");
     setTiktokSubscriptionUseBrowserCookies(sub.use_browser_cookies);
     setTiktokSubscriptionBrowserCookieSource(sub.browser_cookie_source || DEFAULT_BROWSER_COOKIE_SOURCE);
-    setTiktokSubscriptionActive(sub.active);
     setTiktokSubscriptionRefreshMinutes(sub.refresh_interval_minutes);
     setTiktokSubscriptionMaxItems(sub.max_items_per_refresh);
   }
@@ -4228,7 +4228,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         browser_cookie_source: tiktokSubscriptionUseBrowserCookies
           ? tiktokSubscriptionBrowserCookieSource.trim() || DEFAULT_BROWSER_COOKIE_SOURCE
           : null,
-        active: tiktokSubscriptionActive,
+        // Stop and Restart are their own actions; saving settings never changes them.
+        active: true,
         refresh_interval_minutes: Math.max(5, Math.min(10080, Math.round(tiktokSubscriptionRefreshMinutes))),
         max_items_per_refresh: tiktokSubscriptionMaxItems,
       };
@@ -4244,7 +4245,10 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
           checkNotice = ` Saved, but the source check could not start: ${String(checkError)}. Use Check now to retry.`;
         }
       }
-      setNotice(`Saved TikTok subscription: ${saved.title}.${checkNotice}`);
+      const restarted = !payload.id && tiktokSubscriptions.some((row) => row.id === saved.id && (row.stopped_at_ms || !row.active));
+      setNotice(restarted
+        ? `Restarted the TikTok subscription you already had: ${saved.title}. Its posts, metadata and removals are kept.${checkNotice}`
+        : `Saved TikTok subscription: ${saved.title}.${checkNotice}`);
       resetTiktokSubscriptionEditor();
       await refresh();
     } catch (e) {
@@ -5209,19 +5213,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
               </div>
             </details>
             <div className="row">
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={subscriptionActive}
-                  disabled={
-                    busy ||
-                    subscriptions.find((candidate) => candidate.id === subscriptionEditId)
-                      ?.source_status === "deleted"
-                  }
-                  onChange={(e) => setSubscriptionActive(e.currentTarget.checked)}
-                />
-                <span>Active</span>
-              </label>
               {subscriptions.find((candidate) => candidate.id === subscriptionEditId)?.source_status ===
               "deleted" ? (
                 <span style={{ color: "#475569", fontSize: 12 }}>
@@ -5310,7 +5301,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             type="button"
             disabled={busy}
             onClick={stopRecurringSubscriptions}
-            title="Pause recurring subscription syncing. One-off downloads keep running; paused work waits until the next Update all; a restart does not resume it."
+            title="Pause recurring subscription syncing. One-off downloads keep running; paused work resumes on the next Update all or restart."
           >
             {recurringStopped ? "Stopped — Stop again" : "Stop"}
           </button>
@@ -5342,7 +5333,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
               <option value="needs_attention">Needs attention</option>
               <option value="unavailable">Unavailable</option>
               <option value="deleted">Deleted</option>
-              <option value="paused">Paused</option>
+              <option value="paused">Stopped</option>
             </select>
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -5479,7 +5470,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                 : activity.queued > 0 ? `${activity.queued} queued · waiting to download`
                 : sub.source_status === "deleted" ? "Deleted · not queued"
                 : sub.source_status === "unavailable" ? "Source URL unavailable"
-                : !sub.active ? "Paused"
+                : !sub.active ? "Stopped"
                 : sub.last_checked_at_ms == null ? (!subscriptionSummaryReady || subscriptionSummaryError ? "Check status awaiting confirmation" : "Never checked") : "";
               return {
                 id: sub.id, title: sub.title, sourceUrl: sub.source_url,
@@ -6178,15 +6169,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludePosts} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludePosts(e.currentTarget.checked)} />Posts</label>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeReels} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeReels(e.currentTarget.checked)} />Reels</label>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeStories} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeStories(e.currentTarget.checked)} />Stories</label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 160 }}>
-              <input
-                type="checkbox"
-                checked={instagramSubscriptionActive}
-                disabled={busy}
-                onChange={(e) => setInstagramSubscriptionActive(e.currentTarget.checked)}
-              />
-              <span>Active</span>
-            </label>
           </div>
           <div className="row" style={{ marginTop: 8 }}>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -6280,7 +6262,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                     >
                       <span
                         className={`sub-status-dot ${isUpdating ? "sub-status-dot--updating" : sub.active ? "sub-status-dot--active" : "sub-status-dot--paused"}`}
-                        title={isUpdating ? "Checking now" : sub.active ? "Active" : "Paused"}
+                        title={isUpdating ? "Checking now" : sub.active ? "Active" : "Stopped"}
                         aria-hidden="true"
                       />
                       <div className="sub-master-row-main">
@@ -6313,7 +6295,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                         </div>
                         <div className="sub-detail-badge-group">
                           <span className={`sub-status-badge ${sub.active ? "sub-status-badge--active" : "sub-status-badge--paused"}`}>
-                            {sub.stopped_at_ms ? "Stopped" : sub.active ? "Active" : "Paused"}
+                            {sub.stopped_at_ms || !sub.active ? "Stopped" : "Active"}
                           </span>
                           {isUpdating ? (
                             <span className="sub-status-badge sub-status-badge--updating">
@@ -6594,7 +6576,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                 <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokSubscriptionOutputDir} onChange={(event) => setTiktokSubscriptionOutputDir(event.currentTarget.value)} style={{ width: "100%" }} /></label>
               </div>
               <div className="row">
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionActive} onChange={(event) => setTiktokSubscriptionActive(event.currentTarget.checked)} />Active</label>
                 <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionUseBrowserCookies} onChange={(event) => setTiktokSubscriptionUseBrowserCookies(event.currentTarget.checked)} />Use browser sign-in</label>
                 {tiktokSubscriptionUseBrowserCookies ? <select value={tiktokSubscriptionBrowserCookieSource} onChange={(event) => setTiktokSubscriptionBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
               </div>
@@ -6615,7 +6596,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <strong>{sub.title}</strong>
                       <div style={{ color: "#4b5563", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.source_url}</div>
-                      <small>{sub.stopped_at_ms ? "Stopped" : sub.active ? "Active" : "Paused"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
+                      <small>{sub.stopped_at_ms || !sub.active ? "Stopped" : "Active"} · every {sub.refresh_interval_minutes} min · indexes all available videos · {sub.provider_name}{sub.provider_version ? ` ${sub.provider_version}` : ""} · last discovery {sub.last_canonical_discovery_count}</small>
                       <SubscriptionWaitLine sub={sub} testId={`subscription-wait-${sub.id}`} />
                       {sub.last_error ? (
                         <FailureExplainer

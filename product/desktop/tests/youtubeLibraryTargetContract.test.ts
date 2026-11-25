@@ -22,8 +22,10 @@ test("YouTube subscription save previews and confirms existing library folders b
   const saveBlock = librarySource.slice(saveStart, saveEnd);
   const previewAt = saveBlock.indexOf('"youtube_subscriptions_preview_output_dir"');
   const mergePromptAt = saveBlock.indexOf('title: "Merge with existing folder"');
+  // K5: a known source is answered, or restarted when it was stopped, before any folder question;
+  // a new subscription is written only after it.
   const firstWriteAt = Math.min(
-    ...['"youtube_subscriptions_upsert"', '"youtube_subscriptions_subscribe"'].map((command) => saveBlock.indexOf(command)),
+    ...['"youtube_subscriptions_upsert"', '"youtube_subscriptions_subscribe"'].map((command) => saveBlock.indexOf(command, mergePromptAt)),
   );
   const seedAt = saveBlock.indexOf('"youtube_subscriptions_seed_archive_scan"');
   assert.ok(

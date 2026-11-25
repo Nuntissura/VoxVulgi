@@ -231,7 +231,7 @@ impl SurrealTrial {
             return Err("Image subscription is archived; enable it before checking".into());
         }
         if source.stopped_at_ms.is_some() {
-            return Err("This subscription is stopped. Resume it before checking it.".into());
+            return Err("This subscription is stopped. Restart it before checking it.".into());
         }
         if !image_source_allowed(origin, &source.source_url) {
             if admission == ImageRefreshAdmission::Scheduled { return Ok(Vec::new()); }

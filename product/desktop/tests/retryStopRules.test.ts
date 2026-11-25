@@ -119,3 +119,24 @@ test("a delete says how many files are on network storage and confirms that they
   // No agent command deletes media files.
   assert.doesNotMatch(read("src-tauri", "src", "surreal_desktop_bridge.rs"), /desktop_delete_library_files|library_file_delete/);
 });
+
+test("there is no separate Active switch: a subscription runs or is stopped, and adding it again restarts it", () => {
+  const library = read("src", "pages", "LibraryPage.tsx");
+  const images = read("src", "components", "archiver", "ImageSubscriptions.tsx");
+  for (const gone of ["setSubscriptionActive", "setInstagramSubscriptionActive", "setTiktokSubscriptionActive", "<span>Active</span>"]) {
+    assert.ok(!library.includes(gone), gone);
+  }
+  assert.ok(!images.includes("archiver.images.subscription.active"));
+  assert.equal((library.match(/Restarted the (?:Instagram |TikTok )?subscription you already had/g) ?? []).length, 3);
+  assert.ok(images.includes("Restarted the image source you already had"));
+  assert.ok(!library.includes('"Paused"}'), "a subscription shows Active or Stopped");
+  const engine = (name: string) => readFileSync(join(root, "..", "engine", "src", name), "utf8");
+  // The only places that end a stop: the restart, adding it again, and setting a deleted source back to normal.
+  const stop = engine("surreal_desktop_subscription_stop.rs");
+  assert.equal((stop.match(/stopped_at_ms = NULL/g) ?? []).length, 1);
+  assert.match(stop, /UPDATE \{table\} SET stopped_at_ms = \$now, stopped_by = 'existing_setting'/);
+  for (const name of ["surreal_trial_providers.rs", "surreal_desktop_retry_schedule.rs", "surreal_trial_jobs.rs", "surreal_parity_library.rs",
+    "surreal_trial_provider_index.surql", "surreal_trial_images.rs", "surreal_trial_work_store.rs", "surreal_desktop_legacy_refresh.rs"]) {
+    assert.doesNotMatch(engine(name), /stopped_at_ms ?= ?NULL[,\s]/, name);
+  }
+});

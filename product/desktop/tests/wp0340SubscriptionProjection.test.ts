@@ -301,7 +301,7 @@ test("known sources skip folder preview and concurrent duplicates skip indexing 
   const sourceUrl = "https://www.youtube.com/@Source/videos?si=tracking";
   const cases = [
     { found: true, active: true, sourceStatus: "normal", override: "", statusLabel: "" },
-    { found: true, active: false, sourceStatus: "normal", override: "F:/archive", statusLabel: " (paused)" },
+    { found: true, active: false, sourceStatus: "normal", override: "F:/archive", statusLabel: " (stopped)" },
     { found: true, active: false, sourceStatus: "deleted", override: "", statusLabel: " (marked deleted)" },
     { found: false, active: true, sourceStatus: "normal", override: "", statusLabel: "" },
   ];
@@ -321,6 +321,7 @@ test("known sources skip folder preview and concurrent duplicates skip indexing 
       setError: (message: string | null) => { if (message) throw new Error(message); },
       setNotice: (message: string | null) => { notice = message; },
       setSubscriptions: () => { projected = true; },
+      resetSubscriptionEditor: nothing, refresh: async () => {},
       confirm: async () => { calls.push("confirm"); return true; },
       invoke: async (command: string, args: { sourceUrl?: string }) => {
         calls.push(command);
@@ -329,16 +330,20 @@ test("known sources skip folder preview and concurrent duplicates skip indexing 
           return found ? existing : null;
         }
         if (command === "youtube_subscriptions_preview_output_dir") return { exists: true, uses_output_override: false, path: "proposed-folder" };
-        if (command === "youtube_subscriptions_subscribe") return { disposition: "already_known", subscription: existing };
+        if (command === "youtube_subscriptions_subscribe") return { disposition: found && (!active || sourceStatus === "deleted") ? "restarted" : "already_known", subscription: existing };
         throw new Error(`Unexpected command: ${command}`);
       },
     });
     await save(true);
-    assert.deepEqual(calls, found ? ["youtube_subscriptions_find_known_source"] : [
+    // K5: adding a stopped source again restarts the same subscription, without a folder question.
+    const stopped = found && (!active || sourceStatus === "deleted");
+    assert.deepEqual(calls, stopped ? ["youtube_subscriptions_find_known_source", "youtube_subscriptions_subscribe"] : found ? ["youtube_subscriptions_find_known_source"] : [
       "youtube_subscriptions_find_known_source", "youtube_subscriptions_preview_output_dir", "confirm", "youtube_subscriptions_subscribe",
     ]);
     assert.equal(projected, false);
-    assert.equal(notice, `Already subscribed to “Saved source”${statusLabel}.`);
+    assert.equal(notice, stopped
+      ? "Restarted the subscription you already had: “Saved source”. Its videos, metadata and removals are kept."
+      : `Already subscribed to “Saved source”${statusLabel}.`);
   }
 });
 
