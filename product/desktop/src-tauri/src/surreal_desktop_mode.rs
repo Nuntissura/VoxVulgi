@@ -2423,8 +2423,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::jobs_retry_batch_failed, self::jobs_repair_batch, self::jobs_batch_operation_start, self::jobs_recover_orphaned_running,
             self::jobs_purge_terminal_history,
             // diagnostics
-            self::diagnostics_app_state_snapshot, self::diagnostics_export_app_state_snapshot, self::diagnostics_export_bundle, self::database_runtime_status,
-            self::database_checkpoint_passive,
+            self::diagnostics_app_state_snapshot, self::diagnostics_export_app_state_snapshot, self::diagnostics_export_bundle,
             // jobs_read
             self::jobs_search_page, self::jobs_search, self::jobs_list_for_item, self::jobs_batch_detail,
             self::jobs_export_unresolved_batch, self::item_outputs_many, self::jobs_subscription_index_status, self::jobs_runtime_settings_get,

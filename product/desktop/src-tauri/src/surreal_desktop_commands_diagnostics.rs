@@ -1,95 +1,8 @@
 // WP-0353 command parity (diagnostics). `include!`d into `surreal_desktop_mode.rs`; see the note in
 // `surreal_desktop_commands.rs` for why these are private functions of that module.
 
-/// Shown wherever the SQLite runtime contract carried a policy name. The Diagnostics panel
-/// replaces the underscores by spaces.
-const DIAGNOSTICS_NOT_APPLICABLE_POLICY: &str = "not_applicable_to_the_SurrealDB_store";
-const DIAGNOSTICS_CHECKPOINT_NOT_APPLICABLE: &str =
-    "A passive WAL checkpoint is not applicable to the SurrealDB store. This profile no longer uses the SQLite database, so no checkpoint was run.";
-
 fn diagnostics_store_dir(paths: &AppPaths) -> PathBuf {
     paths.base_dir.join(voxvulgi_engine::surreal_parity_diagnostics::DIAGNOSTICS_STORE_DIR_NAME)
-}
-
-/// The SQLite admission service does not exist in this build. Every admission, WAL and
-/// checkpoint field carries its neutral value and the database path names the SurrealDB store.
-fn diagnostics_database_runtime_status(paths: &AppPaths) -> super::DatabaseRuntimeStatus {
-    use voxvulgi_engine::database_status;
-    let database_path = diagnostics_store_dir(paths);
-    let checkpoint_maintenance = database_status::CheckpointMaintenanceHealth {
-        enabled: false,
-        owner_state: "not applicable (SurrealDB store)".into(),
-        last_cycle_at_ms: None,
-        cycle_age_ms: None,
-        consecutive_errors: 0,
-        last_error: None,
-        last_checkpoint: None,
-        backlog_bytes: None,
-        backlog_warning: false,
-        writer_backpressure: None,
-        physical_wal_bytes: 0,
-        max_physical_wal_bytes: 0,
-        cycles: 0,
-    };
-    super::DatabaseRuntimeStatus {
-        snapshot: database_status::DatabaseRuntimeSnapshot {
-            connection_reuse: None,
-            checkpoint_maintenance: checkpoint_maintenance.clone(),
-            database_path: database_path.clone(),
-            sqlite_version: String::new(),
-            sqlite_version_number: 0,
-            sqlite_source_id: String::new(),
-            writer_capacity: 0,
-            waiting_writers: 0,
-            writer_active: false,
-            read_executor_limit: 0,
-            read_admission_capacity: 0,
-            active_readers: 0,
-            waiting_readers: 0,
-            shutting_down: false,
-            active_operations: Vec::new(),
-            recent_receipts: Vec::new(),
-        },
-        wal_health: database_status::WalHealth {
-            connection_reuse: None,
-            checkpoint_maintenance,
-            database_path,
-            wal_path: PathBuf::new(),
-            wal_bytes: 0,
-            shm_bytes: 0,
-            active_readers: 0,
-            writer_active: false,
-            waiting_writers: 0,
-            oldest_reader_age_ms: None,
-            long_reader_candidates: Vec::new(),
-            last_checkpoint: None,
-        },
-        contract: super::DatabaseRuntimeContract {
-            writer_queue_capacity: 0,
-            writer_admission_timeout_ms: 0,
-            writer_fairness_policy: DIAGNOSTICS_NOT_APPLICABLE_POLICY,
-            writer_batch_max_operations: 0,
-            read_executor_limit: 0,
-            read_admission_capacity: 0,
-            read_admission_timeout_ms: 0,
-            long_reader_warning_ms: 0,
-            shutdown_drain_timeout_ms: 0,
-            checkpoint_policy: DIAGNOSTICS_NOT_APPLICABLE_POLICY,
-            cancellation_policy: DIAGNOSTICS_NOT_APPLICABLE_POLICY,
-            idempotent_retry_limit: 0,
-            operation_receipt_capacity: 0,
-        },
-    }
-}
-
-/// Polled by the Diagnostics page: builds the answer from the profile path alone and sends no
-/// query to the store.
-#[tauri::command]
-async fn database_runtime_status(
-    paths: State<'_, AppPaths>,
-) -> Result<super::DatabaseRuntimeStatus, String> {
-    let _timer = super::InvokeTimer::start(paths.inner().clone(), "database_runtime_status");
-    Ok(diagnostics_database_runtime_status(&paths))
 }
 
 /// Diagnostics installer panel: the state file is checked against the migrated job instead of
@@ -104,14 +17,6 @@ async fn tools_phase2_packs_install_latest_state(
             Ok(store.desktop_jobs_progress_many(&[id.to_owned()])?.pop())
         })
     }).await
-}
-
-#[tauri::command]
-async fn database_checkpoint_passive(
-    paths: State<'_, AppPaths>,
-) -> Result<voxvulgi_engine::database_status::WalCheckpointReceipt, String> {
-    let _timer = super::InvokeTimer::start(paths.inner().clone(), "database_checkpoint_passive");
-    Err(DIAGNOSTICS_CHECKPOINT_NOT_APPLICABLE.into())
 }
 
 struct DiagnosticsSnapshotRequest {

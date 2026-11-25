@@ -159,17 +159,11 @@ pub fn storage_breakdown(paths: &AppPaths) -> Result<StorageBreakdown> {
     let derived_bytes = directory_size_bytes_best_effort(&paths.derived_dir());
     let cache_bytes = directory_size_bytes_best_effort(&paths.cache_dir());
     let logs_bytes = directory_size_bytes_best_effort(&paths.logs_dir());
-    // WP-0353: a SurrealDB profile keeps its database in `surrealkv`, plus the retained
-    // SQLite source and the copied-profile worker output.
-    // WP-0354 MT-04: a SurrealDB desktop has no application SQLite file to measure.
-    let sqlite_retired = true;
-    let db_bytes = if sqlite_retired {
-        ["surrealkv", "sqlite_backup", "worker_media"].iter()
-            .map(|name| directory_size_bytes_best_effort(&paths.base_dir.join(name)))
-            .fold(0u64, u64::saturating_add)
-    } else {
-        file_size_bytes_best_effort(&paths.db_dir().join("app.sqlite"))
-    };
+    // The database is the SurrealDB store in `surrealkv`; the retained SQLite source of a migrated
+    // profile and the copied-profile worker output are counted with it.
+    let db_bytes = ["surrealkv", "sqlite_backup", "worker_media"].iter()
+        .map(|name| directory_size_bytes_best_effort(&paths.base_dir.join(name)))
+        .fold(0u64, u64::saturating_add);
     let total_bytes = library_bytes
         .saturating_add(derived_bytes)
         .saturating_add(cache_bytes)

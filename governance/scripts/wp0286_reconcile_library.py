@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Read-only WP-0286 reconciliation of one VoxVulgi library root.
 
+LEGACY ONLY (WP-0354): this script reads a VoxVulgi SQLite database (`db/app.sqlite`). The app
+no longer has one; its database is the SurrealDB store. The script still works on a retained
+SQLite copy that is passed to it explicitly, for example a copy of `sqlite_backup/app.sqlite`,
+and it cannot read the SurrealDB store.
+
 The report distinguishes canonical subscription membership from physical placement. It never
 creates subscriptions, updates SQLite, moves media, or deletes empty directories.
 """

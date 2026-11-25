@@ -792,124 +792,6 @@ type DiagnosticsAppStateSnapshotExport = {
   markdown_bytes: number;
 };
 
-type DatabaseMode = "read" | "write" | "maintenance";
-type DatabasePriority = "foreground" | "background" | "maintenance";
-
-type ActiveDatabaseOperation = {
-  operation_id: number;
-  lane: string;
-  operation: string;
-  request_id: string | null;
-  mode: DatabaseMode;
-  priority: DatabasePriority;
-  enqueued_at_ms: number;
-  admitted_at_ms: number | null;
-  queue_wait_ms: number | null;
-  worker_id: string | null;
-  batch_identity: string | null;
-  transaction_behavior: string | null;
-  phase_ms: Record<string, number>;
-  row_count: number | null;
-};
-
-type DatabaseOperationReceipt = {
-  operation_id: number;
-  lane: string;
-  operation: string;
-  request_id: string | null;
-  mode: DatabaseMode;
-  priority: DatabasePriority;
-  enqueued_at_ms: number;
-  admitted_at_ms: number | null;
-  finished_at_ms: number;
-  queue_wait_ms: number | null;
-  execution_ms: number | null;
-  retry_count: number;
-  outcome: string;
-  batch_identity: string | null;
-  transaction_behavior: string | null;
-  phase_ms: Record<string, number>;
-  row_count: number | null;
-};
-
-type DatabaseRuntimeStatus = {
-  snapshot: {
-    connection_reuse?: {
-      enabled: boolean;
-      writer_owners: number;
-      reader_owners: number;
-      lease_returns: number;
-      quarantines: number;
-      close_errors: number;
-      remaining_owners: number;
-      shutdown_joined: boolean;
-    } | null;
-    checkpoint_maintenance?: {
-      enabled: boolean;
-      owner_state: string;
-      cycle_age_ms: number | null;
-      consecutive_errors: number;
-      last_error: string | null;
-      backlog_bytes: number | null;
-      backlog_warning: boolean;
-      writer_backpressure: string | null;
-      max_physical_wal_bytes: number;
-      cycles: number;
-    };
-    database_path: string;
-    writer_capacity: number;
-    waiting_writers: number;
-    writer_active: boolean;
-    read_executor_limit: number;
-    read_admission_capacity: number;
-    active_readers: number;
-    waiting_readers: number;
-    shutting_down: boolean;
-    active_operations: ActiveDatabaseOperation[];
-    recent_receipts: DatabaseOperationReceipt[];
-  };
-  wal_health: {
-    database_path: string;
-    wal_path: string;
-    wal_bytes: number;
-    shm_bytes: number;
-    active_readers: number;
-    writer_active: boolean;
-    waiting_writers: number;
-    oldest_reader_age_ms: number | null;
-    long_reader_candidates: ActiveDatabaseOperation[];
-    last_checkpoint: {
-      mode: string;
-      busy: number;
-      log_frames: number;
-      checkpointed_frames: number;
-      elapsed_ms: number;
-    } | null;
-  };
-  contract: {
-    writer_queue_capacity: number;
-    writer_admission_timeout_ms: number;
-    writer_fairness_policy: string;
-    writer_batch_max_operations: number;
-    read_executor_limit: number;
-    read_admission_capacity: number;
-    read_admission_timeout_ms: number;
-    long_reader_warning_ms: number;
-    shutdown_drain_timeout_ms: number;
-    checkpoint_policy: string;
-    cancellation_policy: string;
-    idempotent_retry_limit: number;
-    operation_receipt_capacity: number;
-  };
-};
-
-type WalCheckpointReceipt = {
-  mode: string;
-  busy: number;
-  log_frames: number;
-  checkpointed_frames: number;
-  elapsed_ms: number;
-};
 
 type DiagnosticsSectionKey = "build" | "tools" | "phase2" | "storage" | "jobs" | "trace";
 type DiagnosticsSectionState = "idle" | "queued" | "loading" | "ready" | "stale" | "failed";
@@ -1218,9 +1100,6 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
   const [diagnosticsTraceDir, setDiagnosticsTraceDir] =
     useState<DiagnosticsTraceDirStatus | null>(null);
   const [recentTrace, setRecentTrace] = useState<DiagnosticsTraceEntry[]>([]);
-  const [databaseRuntime, setDatabaseRuntime] = useState<DatabaseRuntimeStatus | null>(null);
-  const [databaseCheckpoint, setDatabaseCheckpoint] = useState<WalCheckpointReceipt | null>(null);
-  const [databaseCheckpointBusy, setDatabaseCheckpointBusy] = useState(false);
   const [youtubeProtectionDiagnostics, setYoutubeProtectionDiagnostics] = useState<{
     download: YoutubeProtectionDiagnosticsStatus;
     enumeration: YoutubeProtectionDiagnosticsStatus;
@@ -1693,15 +1572,10 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
             if (readGeneration) commitDemandResult(readGeneration, () => { setDiagnosticsCapture(value); });
             return value;
           }),
-          nextDatabaseRuntime: () => invoke<DatabaseRuntimeStatus>("database_runtime_status").then((value) => {
-            if (readGeneration) commitDemandResult(readGeneration, () => { setDatabaseRuntime(value); });
-            return value;
-          }),
         }, "trace", force, (values) => {
           if (values.nextDiagnosticsTraceDir !== undefined) setDiagnosticsTraceDir(values.nextDiagnosticsTraceDir);
           if (values.nextRecentTrace !== undefined) setRecentTrace(values.nextRecentTrace);
           if (values.nextDiagnosticsCapture !== undefined) setDiagnosticsCapture(values.nextDiagnosticsCapture);
-          if (values.nextDatabaseRuntime !== undefined) setDatabaseRuntime(values.nextDatabaseRuntime);
         }),
         requestDemand(
           "protection.snapshot",
@@ -1726,7 +1600,6 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
         setDiagnosticsTraceDir(traceResult.value.nextDiagnosticsTraceDir);
         setRecentTrace(traceResult.value.nextRecentTrace);
         setDiagnosticsCapture(traceResult.value.nextDiagnosticsCapture);
-        setDatabaseRuntime(traceResult.value.nextDatabaseRuntime);
         if (youtubeProtectionRequestRef.current === protectionGeneration) {
           setYoutubeProtectionDiagnostics({
             download: protectionResult.value.download,
@@ -1779,24 +1652,6 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
       if (youtubeProtectionRequestRef.current === replayGeneration) setProtectionReplayBusy(false);
     }
   }, [requestDemand]);
-
-  const runPassiveDatabaseCheckpoint = useCallback(async () => {
-    setDatabaseCheckpointBusy(true);
-    setError(null);
-    try {
-      const receipt = await invoke<WalCheckpointReceipt>("database_checkpoint_passive");
-      const nextRuntime = await invoke<DatabaseRuntimeStatus>("database_runtime_status");
-      setDatabaseCheckpoint(receipt);
-      setDatabaseRuntime(nextRuntime);
-      setNotice(receipt.busy === 0
-        ? `Passive database checkpoint completed: ${receipt.checkpointed_frames} of ${receipt.log_frames} WAL frames checkpointed.`
-        : `Passive database checkpoint remained busy: ${receipt.checkpointed_frames} of ${receipt.log_frames} WAL frames checkpointed. SQLite did not identify the holder.`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setDatabaseCheckpointBusy(false);
-    }
-  }, []);
 
   const loadJobsSection = useCallback(async (force = false) => {
     try {
@@ -3281,7 +3136,7 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
           <div className="v">{info?.app_data_dir ?? "-"}</div>
         </div>
         <div className="kv">
-          <div className="k">DB path</div>
+          <div className="k">Database folder (SurrealDB store)</div>
           <div className="v">{info?.db_path ?? "-"}</div>
         </div>
         <div className="kv">
@@ -3312,7 +3167,7 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
             Open app data folder
           </button>
           <button type="button" disabled={busy || !info?.db_path} onClick={revealDbFile}>
-            Reveal DB file
+            Reveal database folder
           </button>
           <button type="button" disabled={busy || !info?.runtime.runtime_root} onClick={openRuntimeDir}>
             Open runtime folder
@@ -3534,170 +3389,6 @@ export function DiagnosticsPage({ visible = true }: { visible?: boolean }) {
           </>
         ) : (
           <div role="status">Protection evidence is loading or unavailable.</div>
-        )}
-
-        <h2>Database runtime</h2>
-        <div data-testid="database-runtime-diagnostics" style={{ color: "#4b5563" }}>
-          This is the live bounded SQLite access service, not a database scan. Automatic Diagnostics
-          loading reads only in-memory admission/operation state plus WAL and shared-memory file sizes;
-          it never runs a checkpoint. A passive checkpoint is explicit maintenance and may report busy
-          without identifying a lock holder.
-        </div>
-        {databaseRuntime ? (
-          <>
-            <div className="kv">
-              <div className="k">Canonical database</div>
-              <div className="v"><code>{databaseRuntime.snapshot.database_path}</code></div>
-            </div>
-            <div className="kv">
-              <div className="k">Writer admission</div>
-              <div className="v">
-                {databaseRuntime.snapshot.writer_active ? "active" : "idle"}
-                {` · ${databaseRuntime.snapshot.waiting_writers} waiting of ${databaseRuntime.contract.writer_queue_capacity}`}
-                {` · ${databaseRuntime.contract.writer_admission_timeout_ms} ms admission timeout`}
-                {` · ${databaseRuntime.contract.writer_fairness_policy.replace(/_/g, " ")}`}
-              </div>
-            </div>
-            <div className="kv">
-              <div className="k">Read admission</div>
-              <div className="v">
-                {`${databaseRuntime.snapshot.active_readers} active · ${databaseRuntime.snapshot.waiting_readers} waiting`}
-                {` · ${databaseRuntime.contract.read_executor_limit} executors`}
-                {` · queue ${databaseRuntime.contract.read_admission_capacity}`}
-                {` · ${databaseRuntime.contract.read_admission_timeout_ms} ms admission timeout`}
-              </div>
-            </div>
-            <div className="kv">
-              <div className="k">WAL health</div>
-              <div className="v">
-                {`${formatBytes(databaseRuntime.wal_health.wal_bytes)} WAL · ${formatBytes(databaseRuntime.wal_health.shm_bytes)} shared memory`}
-                {` · oldest reader ${databaseRuntime.wal_health.oldest_reader_age_ms === null ? "none" : `${databaseRuntime.wal_health.oldest_reader_age_ms} ms`}`}
-                {` · ${databaseRuntime.wal_health.long_reader_candidates.length} long-reader candidate(s)`}
-                {` · ${databaseRuntime.contract.checkpoint_policy.replace(/_/g, " ")}`}
-              </div>
-            </div>
-            {databaseRuntime.snapshot.connection_reuse ? (
-              <div className="kv" data-testid="database-connection-reuse" role="status">
-                <div className="k">Database connections</div>
-                <div className="v">
-                  {`${databaseRuntime.snapshot.connection_reuse.writer_owners} writer · ${databaseRuntime.snapshot.connection_reuse.reader_owners} readers`}
-                  {` · ${databaseRuntime.snapshot.connection_reuse.lease_returns} lease returns`}
-                  {` · ${databaseRuntime.snapshot.connection_reuse.quarantines} quarantined · ${databaseRuntime.snapshot.connection_reuse.close_errors} close errors`}
-                  {databaseRuntime.snapshot.shutting_down
-                    ? ` · ${databaseRuntime.snapshot.connection_reuse.shutdown_joined ? "closed and joined" : `${databaseRuntime.snapshot.connection_reuse.remaining_owners} owners awaiting close`}`
-                    : " · connections reused"}
-                </div>
-              </div>
-            ) : null}
-            {databaseRuntime.snapshot.checkpoint_maintenance ? (
-              <div className="kv" data-testid="database-checkpoint-maintenance" role="status">
-                <div className="k">Background checkpoint</div>
-                <div className="v">
-                  {databaseRuntime.snapshot.checkpoint_maintenance.owner_state}
-                  {` · ${databaseRuntime.snapshot.checkpoint_maintenance.cycles} cycles`}
-                  {` · last cycle ${databaseRuntime.snapshot.checkpoint_maintenance.cycle_age_ms === null ? "not completed" : `${databaseRuntime.snapshot.checkpoint_maintenance.cycle_age_ms} ms ago`}`}
-                  {` · uncheckpointed ${databaseRuntime.snapshot.checkpoint_maintenance.backlog_bytes === null ? "unknown" : formatBytes(databaseRuntime.snapshot.checkpoint_maintenance.backlog_bytes)}`}
-                  {databaseRuntime.snapshot.checkpoint_maintenance.backlog_warning ? " · backlog warning" : ""}
-                  {` · observed peak WAL ${formatBytes(databaseRuntime.snapshot.checkpoint_maintenance.max_physical_wal_bytes)}`}
-                  {databaseRuntime.snapshot.checkpoint_maintenance.writer_backpressure ? ` · new writes blocked: ${databaseRuntime.snapshot.checkpoint_maintenance.writer_backpressure.replace(/_/g, " ")}` : ""}
-                  {databaseRuntime.snapshot.checkpoint_maintenance.last_error ? ` · ${databaseRuntime.snapshot.checkpoint_maintenance.consecutive_errors} consecutive errors: ${databaseRuntime.snapshot.checkpoint_maintenance.last_error}` : ""}
-                </div>
-              </div>
-            ) : null}
-            <div className="kv">
-              <div className="k">Shutdown and receipts</div>
-              <div className="v">
-                {`${databaseRuntime.contract.shutdown_drain_timeout_ms} ms drain`}
-                {` · ${databaseRuntime.contract.operation_receipt_capacity} retained receipts`}
-                {` · ${databaseRuntime.snapshot.shutting_down ? "shutdown in progress" : "accepting work"}`}
-              </div>
-            </div>
-            <div className="row" style={{ flexWrap: "wrap" }}>
-              <button
-                type="button"
-                data-testid="database-passive-checkpoint"
-                data-agent-action-id="database.passive-checkpoint"
-                data-agent-effect-class="reversible_state_change"
-                disabled={databaseCheckpointBusy || databaseRuntime.snapshot.shutting_down}
-                onClick={() => void runPassiveDatabaseCheckpoint()}
-              >
-                {databaseCheckpointBusy ? "Running passive checkpoint…" : "Run passive WAL checkpoint"}
-              </button>
-              <span style={{ color: "#4b5563" }}>
-                Maintenance action; it does not delete canonical records or infer which process holds a lock.
-              </span>
-            </div>
-            {databaseCheckpoint ? (
-              <div className="kv" data-testid="database-checkpoint-receipt">
-                <div className="k">Last explicit checkpoint</div>
-                <div className="v">
-                  {`${databaseCheckpoint.busy === 0 ? "completed" : "busy"} · ${databaseCheckpoint.checkpointed_frames}/${databaseCheckpoint.log_frames} frames · ${databaseCheckpoint.elapsed_ms} ms`}
-                </div>
-              </div>
-            ) : null}
-            {databaseRuntime.snapshot.active_operations.length ? (
-              <div className="table-wrap" style={{ marginTop: 10 }}>
-                <table data-testid="database-active-operations">
-                  <thead>
-                    <tr>
-                      <th>Active operation</th>
-                      <th>Lane / mode</th>
-                      <th>Queue wait</th>
-                      <th>Transaction</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {databaseRuntime.snapshot.active_operations.map((operation) => (
-                      <tr key={operation.operation_id}>
-                        <td>{operation.operation}</td>
-                        <td>{operation.lane} / {operation.mode}</td>
-                        <td>{operation.queue_wait_ms ?? 0} ms</td>
-                        <td>{operation.transaction_behavior ?? "not started"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div role="status">No database operation was active when this snapshot was captured.</div>
-            )}
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table data-testid="database-recent-operation-receipts">
-                <thead>
-                  <tr>
-                    <th>Recent operation</th>
-                    <th>Lane / mode</th>
-                    <th>Queue / execution</th>
-                    <th>Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {databaseRuntime.snapshot.recent_receipts.length ? (
-                    databaseRuntime.snapshot.recent_receipts.slice(-8).reverse().map((receipt) => (
-                      <tr key={receipt.operation_id}>
-                        <td>{receipt.operation}</td>
-                        <td>{receipt.lane} / {receipt.mode}</td>
-                        <td>{receipt.queue_wait_ms ?? 0} ms / {receipt.execution_ms ?? 0} ms</td>
-                        <td>
-                          {receipt.outcome}{receipt.retry_count ? ` · ${receipt.retry_count} retries` : ""}
-                          <br />
-                          <small>
-                            {receipt.transaction_behavior ?? "no transaction"}
-                            {` · rows ${receipt.row_count ?? "not recorded"}`}
-                            {` · phases ${Object.entries(receipt.phase_ms).map(([phase, elapsed]) => `${phase}=${elapsed}ms`).join(", ") || "none"}`}
-                          </small>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr><td colSpan={4}>No completed database-operation receipts yet.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <div role="status">Database runtime status is loading or unavailable.</div>
         )}
 
         <h2>Diagnostics trace</h2>

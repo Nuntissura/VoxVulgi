@@ -361,35 +361,6 @@ test("Diagnostics can reproduce every WP-0226 read timing without mutating state
   );
 });
 
-test("Jobs item_outputs_many avoids per-item DB reopening", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
-  const commandStart = tauriSource.indexOf("async fn item_outputs_many");
-  const commandEnd = tauriSource.indexOf("#[tauri::command]", commandStart + 1);
-  const commandBlock = tauriSource.slice(commandStart, commandEnd);
-
-  assert.ok(commandStart > 0, "item_outputs_many command must exist");
-  assert.match(
-    commandBlock,
-    /db::open_readonly/,
-    "item_outputs_many should open one read-only SQLite connection for the whole batch",
-  );
-  assert.match(
-    commandBlock,
-    /query_localization_home_jobs_by_item/,
-    "item_outputs_many should reuse the batched job query instead of calling jobs_list_for_item per item",
-  );
-  assert.match(
-    commandBlock,
-    /query_localization_home_tracks_by_item/,
-    "item_outputs_many should reuse the batched track query instead of calling subtitle list per item",
-  );
-  assert.doesNotMatch(
-    commandBlock,
-    /build_item_outputs\(&paths,\s*id\)/,
-    "item_outputs_many must not call the per-item output builder in a loop.",
-  );
-});
-
 test("Jobs page retry and progress stay operator-readable under batches", () => {
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
   const retryStart = jobsSource.indexOf("async function retryGroup");
@@ -400,7 +371,7 @@ test("Jobs page retry and progress stay operator-readable under batches", () => 
   assert.doesNotMatch(
     retryBlock,
     /Promise\.all/,
-    "Retrying a failed batch must not blast many jobs_retry writes at SQLite in parallel.",
+    "Retrying a failed batch must not blast many jobs_retry writes at the database in parallel.",
   );
   assert.match(
     retryBlock,
@@ -703,43 +674,6 @@ test("visual debugger snapshots capture a bounded app viewport under load", () =
   );
 });
 
-test("read-only SQLite UI connections fail fast on DB contention", () => {
-  const dbSource = readRepoFile("..", "engine", "src", "db.rs");
-  const runtimeSource = readRepoFile("..", "engine", "src", "database_runtime.rs");
-  const openReadonlyRaw = dbSource.match(/^fn open_readonly_raw\b[^\{]*\{[\s\S]*?^\}/m);
-  assert.ok(openReadonlyRaw, "the governed read-only connection factory must exist");
-  const openReadonlyStart = dbSource.indexOf("pub fn open_readonly");
-  const migrateStart = dbSource.indexOf("pub fn migrate");
-  const openReadonlyRawBlock = openReadonlyRaw[0];
-  const openReadonlyBlock = dbSource.slice(openReadonlyStart, migrateStart);
-
-  assert.match(
-    dbSource,
-    /const\s+READ_ONLY_BUSY_TIMEOUT_MS:\s*u64\s*=\s*4000;/,
-    "read-only UI commands should wait out a WAL checkpoint (WP-0258) instead of erroring with 'database is locked'",
-  );
-  assert.match(
-    openReadonlyRawBlock,
-    /busy_timeout\(Duration::from_millis\(READ_ONLY_BUSY_TIMEOUT_MS\)\)/,
-    "the runtime-owned read-only connection factory must use the short UI busy timeout",
-  );
-  assert.match(
-    openReadonlyBlock,
-    /AppDatabase::for_paths\(paths\)[\s\S]*\.read_context\(/,
-    "the compatibility UI read boundary must acquire the bounded runtime reader lane",
-  );
-  assert.match(
-    runtimeSource,
-    /pub fn read_context[\s\S]{0,700}open_readonly_raw\(&self\.inner\.database_path\)/,
-    "the runtime reader lane must open through the governed read-only factory",
-  );
-  assert.doesNotMatch(
-    openReadonlyRawBlock,
-    /from_secs\(10\)/,
-    "read-only UI commands must not retain the 10 second busy wait",
-  );
-});
-
 test("main window disables WebView2 native occlusion/background renderer freeze (WP-0250)", () => {
   const config = JSON.parse(readRepoFile("src-tauri", "tauri.conf.json")) as {
     app?: { windows?: Array<{ additionalBrowserArgs?: string }> };
@@ -769,31 +703,6 @@ test("main window disables WebView2 native occlusion/background renderer freeze 
     assert.ok(
       args.includes(flag),
       `additionalBrowserArgs must include ${flag} so an idle background window keeps its main thread + Worker alive`,
-    );
-  }
-});
-
-test("affected Tauri commands emit DB lock and busy trace events", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
-
-  assert.match(
-    tauriSource,
-    /fn\s+trace_database_command_error/,
-    "Tauri commands need a shared DB contention error tracer",
-  );
-  assert.match(tauriSource, /"database_locked"/, "locked DB errors must be traceable");
-  assert.match(tauriSource, /"database_busy"/, "busy DB errors must be traceable");
-
-  for (const command of [
-    "instagram_subscriptions_queue_all_active",
-    "jobs_list",
-    "jobs_queue_control_get",
-    "library_get",
-  ]) {
-    assert.match(
-      tauriSource,
-      new RegExp(`trace_database_command_error\\([\\s\\S]{0,320}"${command}"`),
-      `${command} must route failures through the DB contention tracer`,
     );
   }
 });

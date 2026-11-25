@@ -26,15 +26,17 @@ try {
     $shippedHash = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash
     Assert-True ($governanceHash -eq $shippedHash) "Shipped vv_watch.ps1 drifted from the governance implementation"
     $scriptSource = Get-Content -LiteralPath $scriptPath -Raw
-    Assert-True ($scriptSource -match "function Get-OptionalFileLength") "vv_watch.ps1 must use a best-effort optional file length helper for racing WAL/SHM files"
-    Assert-True ($scriptSource -notmatch 'Test-Path[\s\S]{0,220}\(Get-Item -LiteralPath \$p\)\.Length') "vv_watch.ps1 must not Test-Path then Get-Item WAL/SHM files; SQLite can delete them between calls"
+    Assert-True ($scriptSource -match "function Get-OptionalFileLength") "vv_watch.ps1 must use a best-effort optional file length helper for store files that vanish while they are measured"
+    Assert-True ($scriptSource -notmatch 'Test-Path[\s\S]{0,220}\(Get-Item -LiteralPath \$p\)\.Length') "vv_watch.ps1 must not Test-Path then Get-Item a store file; the database can delete it between calls"
     Assert-True ($scriptSource -match "function Get-TraceSummary\(\[string\]\`$AppDir, \`$CurrentProcessPid, \`$ProcessStartedAtMs, \[string\]\`$CorrelationIncidentId\)") "vv_watch.ps1 must pass app start time and the exact correlation incident into trace summaries"
     Assert-True ($scriptSource -match "Get-ActiveAppIncidentId") "vv_watch.ps1 must join an active app incident when one exists"
     Assert-True ($scriptSource -match "watch_only_unmatched") "vv_watch.ps1 must label watcher-only IDs as unmatched"
     Assert-True ($scriptSource -match "--\(\?:password\|proxy") "vv_watch.ps1 must redact separated sensitive command-line options"
     Assert-True ($scriptSource -match "authorization\\b.*\(\?:bearer\|basic\)") "vv_watch.ps1 must redact the complete Bearer/Basic authorization tuple"
     Assert-True ($scriptSource.Contains('$traceRows = @($traceRows | Where-Object { $_.ts_ms -ge $ProcessStartedAtMs })')) "vv_watch.ps1 must filter freeze-report rows to the current app process start time before summarizing top slow commands"
-    Assert-True ($scriptSource -match "-TimeoutMilliseconds 3000") "vv_watch.ps1 DB probe timeout must allow large local libraries enough time to count without false-positive DB timeout samples"
+    Assert-True ($scriptSource.Contains('return (Join-Path $AppDir "surrealkv")')) "vv_watch.ps1 DB probe must measure the SurrealDB store folder"
+    Assert-True ($scriptSource -notmatch '(?i)sqlite') "vv_watch.ps1 must not probe, open or name a SQLite database (WP-0354)"
+    Assert-True ($scriptSource -match 'ElapsedMilliseconds -ge 1500') "vv_watch.ps1 store measurement must stay inside its time budget"
     Assert-True ($scriptSource -match "function Get-WprCapability") "vv_watch.ps1 must expose a bounded WPR/WebView2 capability receipt"
     Assert-True ($scriptSource -match "webview_descendants") "vv_watch.ps1 must inventory WebView2 renderer descendants separately"
     Assert-True ($scriptSource -match "incident_event_count") "vv_watch.ps1 must correlate internal trace rows by incident id"
@@ -95,6 +97,23 @@ try {
         started_at_ms = $fixtureStartedAtMs
     } | ConvertTo-Json -Compress) + "`n")
     Write-Utf8NoBomFile -Path (Join-Path $appDir "agent_bridge_port.txt") -Content "9`n"
+    # WP-0354: the database probe measures the SurrealDB store folder and takes library roots from
+    # the root config files. It opens no database.
+    $storeDir = Join-Path $appDir "surrealkv"
+    New-Item -ItemType Directory -Path (Join-Path $storeDir "sstables") -Force | Out-Null
+    Write-Utf8NoBomFile -Path (Join-Path $storeDir "LOCK") -Content "x"
+    Write-Utf8NoBomFile -Path (Join-Path $storeDir "sstables/00001.sst") -Content "123456789"
+    $fixtureRoot = Join-Path $tmpRoot "library_root"
+    New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $appDir "config") -Force | Out-Null
+    Write-Utf8NoBomFile -Path (Join-Path $appDir "config/feature_storage_roots.json") -Content ((@{ video_root = $fixtureRoot } | ConvertTo-Json -Compress) + "`n")
+    Write-Utf8NoBomFile -Path (Join-Path $appDir "config/root_aliases.json") -Content ((@{
+        schema_version = 1
+        aliases = @(
+            @{ id = "alias-1"; from_root = "X:/old"; to_root = $fixtureRoot; verified_at_ms = 1; status = "active"; receipt_path = "" },
+            @{ id = "alias-2"; from_root = "X:/older"; to_root = (Join-Path $tmpRoot "second_root"); verified_at_ms = 1; status = "active"; receipt_path = "" }
+        )
+    } | ConvertTo-Json -Compress -Depth 6) + "`n")
 
     & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $scriptPath `
         -SelfTest `
@@ -137,6 +156,16 @@ try {
     Assert-True ($null -ne $firstSample.host_pressure) "Sample missing host_pressure"
     Assert-True (-not [string]::IsNullOrWhiteSpace([string]$firstSample.incident_id)) "Sample missing incident_id"
     Assert-True ($firstSample.incident_id -eq $armedIncidentId) "Watcher did not inherit the armed capture incident id"
+    $heavyDbSamples = @($sampleLines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.heavy_probe -and -not $_.db.skipped })
+    Assert-True ($heavyDbSamples.Count -ge 1) "Expected at least one heavy sample with a database probe"
+    $dbSample = $heavyDbSamples[0].db
+    Assert-True ($dbSample.engine -eq "surrealdb") "DB probe must report the SurrealDB store"
+    Assert-True ([bool]$dbSample.exists -and [bool]$dbSample.ok) "DB probe did not measure the store folder fixture"
+    Assert-True ([int]$dbSample.store_files -eq 2 -and [int64]$dbSample.store_bytes -eq 10) "DB probe store size is wrong: $($dbSample.store_files) files, $($dbSample.store_bytes) bytes"
+    Assert-True (-not [bool]$dbSample.timed_out -and [string]::IsNullOrWhiteSpace([string]$dbSample.error)) "DB probe reported a failure for a readable store folder"
+    Assert-True (@($dbSample.roots).Count -eq 2) "DB probe must list each configured root once: $(@($dbSample.roots).Count)"
+    Assert-True (@($dbSample.roots | Where-Object { $_.id -eq "feature:video_root" -and $_.path -eq $fixtureRoot }).Count -eq 1) "DB probe did not take the video root from the feature root config"
+    Assert-True (@($dbSample.roots | Where-Object { $_.id -eq "alias:alias-2" }).Count -eq 1) "DB probe did not take the second root from the alias config"
 
     $summary = Get-Content -LiteralPath $summaryPath -Raw | ConvertFrom-Json
     Assert-True ($summary.sample_count -ge 1) "Summary sample_count is invalid"

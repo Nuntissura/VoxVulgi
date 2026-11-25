@@ -1417,30 +1417,6 @@ struct DiagnosticsInfo {
     engine_version: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-struct DatabaseRuntimeContract {
-    writer_queue_capacity: usize,
-    writer_admission_timeout_ms: u64,
-    writer_fairness_policy: &'static str,
-    writer_batch_max_operations: usize,
-    read_executor_limit: usize,
-    read_admission_capacity: usize,
-    read_admission_timeout_ms: u64,
-    long_reader_warning_ms: u64,
-    shutdown_drain_timeout_ms: u64,
-    checkpoint_policy: &'static str,
-    cancellation_policy: &'static str,
-    idempotent_retry_limit: u32,
-    operation_receipt_capacity: usize,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-struct DatabaseRuntimeStatus {
-    snapshot: voxvulgi_engine::database_status::DatabaseRuntimeSnapshot,
-    wal_health: voxvulgi_engine::database_status::WalHealth,
-    contract: DatabaseRuntimeContract,
-}
-
 #[derive(Debug, Clone)]
 struct StartupTracker {
     revision: u64,
@@ -6422,18 +6398,8 @@ fn diagnostics_info(app: tauri::AppHandle, state: State<'_, AppState>) -> Diagno
     DiagnosticsInfo {
         app_data_dir: state.paths.base_dir.to_string_lossy().to_string(),
         runtime: state.paths.runtime_provenance(),
-        // WP-0353: a SurrealDB profile has no `db/app.sqlite`; report its store folder.
-        db_path: if {
-            // WP-0354 MT-04: decided at compile time in a SurrealDB build.
-            let sqlite_retired = true;
-            sqlite_retired
-        } {
-            state.paths.base_dir.join("surrealkv")
-        } else {
-            state.paths.db_dir().join("app.sqlite")
-        }
-        .to_string_lossy()
-        .to_string(),
+        // The database is the SurrealDB store folder.
+        db_path: state.paths.base_dir.join("surrealkv").to_string_lossy().to_string(),
         app_name: package.name.to_string(),
         app_version: package.version.to_string(),
         engine_version: diagnostics::engine_version().to_string(),

@@ -934,89 +934,86 @@ function Get-VoicePackInstallProbe([string]$AppDir, [string]$RepoRoot, $PythonPr
 }
 
 function Get-DbPath([string]$AppDir) {
-    return (Join-Path $AppDir "db\app.sqlite")
+    return (Join-Path $AppDir "surrealkv")
+}
+
+function Get-ConfiguredStorageRoots([string]$AppDir) {
+    # Library roots for the bounded path probe. They come from the two root config files; the
+    # watcher has no database connection to ask.
+    $roots = New-Object System.Collections.Generic.List[object]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $featurePath = Join-Path $AppDir "config\feature_storage_roots.json"
+    if (Test-Path -LiteralPath $featurePath -PathType Leaf) {
+        try {
+            $feature = Get-Content -LiteralPath $featurePath -Raw | ConvertFrom-Json
+            foreach ($name in @("video_root", "instagram_root", "tiktok_root", "image_root", "localization_root")) {
+                $value = [string]$feature.$name
+                if (-not [string]::IsNullOrWhiteSpace($value) -and $seen.Add($value)) {
+                    $roots.Add([ordered]@{ id = "feature:$name"; path = $value })
+                }
+            }
+        } catch {}
+    }
+    $aliasPath = Join-Path $AppDir "config\root_aliases.json"
+    if (Test-Path -LiteralPath $aliasPath -PathType Leaf) {
+        try {
+            $aliases = Get-Content -LiteralPath $aliasPath -Raw | ConvertFrom-Json
+            foreach ($alias in @($aliases.aliases)) {
+                $value = [string]$alias.to_root
+                if (-not [string]::IsNullOrWhiteSpace($value) -and $seen.Add($value)) {
+                    $roots.Add([ordered]@{ id = "alias:$($alias.id)"; path = $value })
+                }
+            }
+        } catch {}
+    }
+    return @($roots | Select-Object -First 20)
 }
 
 function Invoke-DbProbe([string]$AppDir) {
+    # WP-0354: the application database is the SurrealDB store folder. It belongs to the app's own
+    # server process, so the watcher never opens or queries it: it measures the folder within a
+    # file and time budget. Whether the database answers is what the bridge probe reports.
     $db = Get-DbPath -AppDir $AppDir
-    $dbBytes = Get-OptionalFileLength -Path $db
     $probe = [ordered]@{
         db_path = $db
-        exists = ($null -ne $dbBytes)
-        wal_exists = $false
-        db_bytes = $null
-        wal_bytes = $null
-        shm_bytes = $null
+        engine = "surrealdb"
+        exists = (Test-Path -LiteralPath $db -PathType Container)
+        store_files = $null
+        store_bytes = $null
+        store_measure_truncated = $false
         ok = $false
         timed_out = $false
         elapsed_ms = $null
-        counts = $null
-        roots = @()
+        roots = @(Get-ConfiguredStorageRoots -AppDir $AppDir)
         error = $null
     }
     if (-not $probe.exists) {
         $probe.error = "db missing"
         return $probe
     }
-    $probe.db_bytes = $dbBytes
-    foreach ($suffix in @("-wal", "-shm")) {
-        $p = "$db$suffix"
-        $length = Get-OptionalFileLength -Path $p
-        if ($null -ne $length) {
-            if ($suffix -eq "-wal") { $probe.wal_exists = $true; $probe.wal_bytes = $length }
-            if ($suffix -eq "-shm") { $probe.shm_bytes = $length }
-        }
-    }
-
-    $py = @'
-import sqlite3, sys, json, time
-db = sys.argv[1]
-start = time.time()
-out = {"counts": {}, "roots": []}
-con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.2)
-cur = con.cursor()
-for table in ["job", "library_item", "video_library", "youtube_subscription", "instagram_subscription"]:
-    try:
-        out["counts"][table] = cur.execute(f"select count(*) from {table}").fetchone()[0]
-    except Exception as exc:
-        out["counts"][table] = {"error": str(exc)}
-try:
-    for row in cur.execute("select id, root_path from video_library order by id limit 20"):
-        out["roots"].append({"id": row[0], "path": row[1]})
-except Exception as exc:
-    out["roots_error"] = str(exc)
-out["elapsed_ms"] = int((time.time() - start) * 1000)
-print(json.dumps(out, ensure_ascii=False))
-'@
-    $python = "python"
-    $tmp = [System.IO.Path]::GetTempFileName()
-    $scriptPath = [System.IO.Path]::ChangeExtension($tmp, ".py")
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
-        Write-Utf8NoBomFile -Path $scriptPath -Content $py
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $result = Invoke-ProcessCapture -FilePath $python -Arguments @($scriptPath, $db) -TimeoutMilliseconds 3000
-        if ($result.timed_out) {
-            $sw.Stop()
-            $probe.timed_out = $true
-            $probe.elapsed_ms = [int]$sw.ElapsedMilliseconds
-            $probe.error = "db probe timed out"
-            return $probe
+        $files = 0
+        $bytes = [int64]0
+        foreach ($file in [System.IO.Directory]::EnumerateFiles($db, "*", [System.IO.SearchOption]::AllDirectories)) {
+            if ($files -ge 5000 -or $sw.ElapsedMilliseconds -ge 1500) {
+                $probe.store_measure_truncated = $true
+                break
+            }
+            $length = Get-OptionalFileLength -Path $file
+            if ($null -ne $length) {
+                $files += 1
+                $bytes += $length
+            }
         }
-        $sw.Stop()
-        $probe.elapsed_ms = [int]$sw.ElapsedMilliseconds
-        if (-not $result.ok) {
-            $probe.error = "db probe exit $($result.exit_code): $($result.stderr)"
-            return $probe
-        }
-        $parsed = $result.stdout | ConvertFrom-Json
+        $probe.store_files = $files
+        $probe.store_bytes = $bytes
         $probe.ok = $true
-        $probe.counts = $parsed.counts
-        $probe.roots = @($parsed.roots)
     } catch {
         $probe.error = $_.Exception.Message
     } finally {
-        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $scriptPath -Force -ErrorAction SilentlyContinue
+        $sw.Stop()
+        $probe.elapsed_ms = [int]$sw.ElapsedMilliseconds
     }
     return $probe
 }

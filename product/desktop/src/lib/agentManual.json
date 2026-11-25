@@ -472,35 +472,6 @@
       }
     },
     {
-      "name": "database.runtime_status",
-      "description": "Read bounded in-memory database admission state and terminal operation receipts, plus read-only WAL file sizes. Opens no SQLite connection and takes no database admission slot. checkpoint_maintenance reports the shared background PASSIVE owner, cycle age, partial progress, backlog and explicit new-write backpressure; diagnostics reads do not checkpoint. Diagnostics trace exposes the same state and its explicit Run passive WAL checkpoint action shares that owner. connection_use includes SQL and caller work; connection_close appears immediately before connection drop; terminal receipts contain its completed duration. A zero value on an active operation is the initial marker or a submillisecond completed close. Optional native_diagnostics is captured for spans of at least one second after admission; absence means not captured, not zero I/O. Same-thread CPU is quantized and native callback durations are inclusive aggregates, not proof of a particular disk, filesystem filter or external process causing a wait. Nested or cross-thread spans retain explicit attribution limits.",
-      "read_only": true,
-      "effect": "read_only",
-      "input": {},
-      "input_schema": {
-        "type": "object",
-        "required": [
-          "bridge_token",
-          "actor_id",
-          "command"
-        ],
-        "properties": {
-          "bridge_token": {
-            "type": "string"
-          },
-          "actor_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 80
-          },
-          "command": {
-            "const": "database.runtime_status"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "jobs.list",
       "description": "Read a page of the canonical job store. Continue paging; visible rows are not the whole queue.",
       "read_only": true,
