@@ -3,8 +3,10 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 const MAX_BYTES: u64 = 256 * 1024;
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn isolated_root(headless: bool, paths: &AppPaths, granted_root: Option<&std::ffi::OsStr>) -> Result<(), String> {
     if !headless { return Err("YouTube auth import requires isolated headless mode".into()); }
     let root = granted_root.map(Path::new).filter(|p| p.is_absolute())
@@ -27,6 +29,7 @@ fn isolated_root(headless: bool, paths: &AppPaths, granted_root: Option<&std::ff
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn require_contained_plain_path(root:&Path,relative:&Path)->Result<(),String> {
     let mut cursor=root.to_path_buf();
     for part in relative.components() {
@@ -48,11 +51,13 @@ fn require_contained_plain_path(root:&Path,relative:&Path)->Result<(),String> {
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn require_isolated(paths:&AppPaths)->Result<(),String> {
     isolated_root(agent_bridge_state().lock().unwrap().agent_headless,paths,
         std::env::var_os(AGENT_HEADLESS_BASE_DIR_ENV).as_deref())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn read_granted_file(path: Option<&std::ffi::OsStr>, expected: Option<&str>) -> Result<String, String> {
     let path = path.map(Path::new).filter(|p| p.is_absolute()).ok_or("Absolute auth file grant required")?;
     let expected = expected.filter(|s| s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit()))
@@ -71,6 +76,7 @@ fn read_granted_file(path: Option<&std::ffi::OsStr>, expected: Option<&str>) -> 
     String::from_utf8(bytes).map_err(|_| "Auth file must be UTF-8".into())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn require_empty(current:&config::YoutubeAuthConfig)->Result<(),String> {
     if current.browser_cookie_source.is_some() || current.netscape_cookie_json.as_deref().is_some_and(|s|!s.trim().is_empty()) {
         return Err("Import refuses an already configured session; use a fresh isolated root".into());
@@ -78,12 +84,14 @@ fn require_empty(current:&config::YoutubeAuthConfig)->Result<(),String> {
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn status(paths: &AppPaths) -> Result<Value,String> {
     require_isolated(paths)?;
     let config = config::load_youtube_auth_config(paths).map_err(|_| "Auth status unavailable")?;
     serde_json::to_value(youtube_auth_status(paths,&config)?).map_err(|_| "Auth status unavailable".into())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn import(paths: &AppPaths, request: &Value) -> Result<Value,String> {
     require_isolated(paths)?;
     if request["confirmation"].as_str()!=Some("YOUTUBE_AUTH_IMPORT:ISOLATED") {
@@ -125,6 +133,7 @@ pub(super) fn import(paths: &AppPaths, request: &Value) -> Result<Value,String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0340_auth_isolation_refuses_reparse_owned_config_target() {
         let temp=tempfile::tempdir().unwrap();let root=temp.path().join("root");let other=temp.path().join("other");
         std::fs::create_dir_all(&root).unwrap();std::fs::create_dir_all(&other).unwrap();
@@ -142,6 +151,7 @@ mod tests {
             assert!(require_contained_plain_path(&root,Path::new("config/youtube_auth.json")).is_err());
         }
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0340_auth_import_preserves_existing_session_and_stale_cas() {
         let temp=tempfile::tempdir().unwrap();let paths=AppPaths::new(temp.path().join("isolated"));paths.ensure_dirs().unwrap();
         let before=config::youtube_auth_revision(&paths).unwrap();
@@ -153,6 +163,7 @@ mod tests {
             assert!(require_empty(&candidate).is_err());
         }
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0340_auth_grant_rejects_missing_relative_hash_and_oversize() {
         let temp=tempfile::tempdir().unwrap();let path=temp.path().join("cookies.json");std::fs::write(&path,b"[]").unwrap();
         let hash=format!("{:x}",Sha256::digest(b"[]"));

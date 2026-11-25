@@ -2136,6 +2136,8 @@ impl NativeDesktop {
         // WP-0353: the shared command set reads `AppState`. Its database handle is retired, so a
         // command that still reaches SQLite fails with a clear error and never recreates
         // `db/app.sqlite` beside the SurrealDB store.
+        // WP-0354 MT-04: a SurrealDB build has no SQLite handle to retire; those four fields exist
+        // only for the migration rehearsal of a build without `surreal_desktop_build`.
         for (phase, state) in [
             ("app_dirs", "ready"),
             ("job_runner", if safe_mode { "skipped" } else { "ready" }),
@@ -2146,9 +2148,13 @@ impl NativeDesktop {
         app.manage(super::AppState {
             install_proof: None,
             paths: paths.clone(),
+            #[cfg(not(feature = "surreal_desktop_build"))]
             database: voxvulgi_engine::db::AppDatabase::retired(&paths),
+            #[cfg(not(feature = "surreal_desktop_build"))]
             checkpoint_maintenance: Mutex::new(None),
+            #[cfg(not(feature = "surreal_desktop_build"))]
             connection_reuse: Mutex::new(None),
+            #[cfg(not(feature = "surreal_desktop_build"))]
             runner: None,
             safe_mode_enabled: Arc::new(std::sync::atomic::AtomicBool::new(safe_mode)),
             safe_mode_cli: cli_safe_mode,
@@ -2555,4 +2561,67 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             }
         });
     Ok(())
+}
+
+/// WP-0354 MT-04, VV-STARTUP-001..004 for the SurrealDB desktop. The SurrealDB counterpart of the
+/// SQLite source-order tests `desktop_setup_keeps_database_gate_before_background_surfaces` and
+/// `startup_database_gate_initializes_schema_and_reports_ready` in `lib.rs`: database readiness
+/// (owned server start, store connection and verified migration or native bootstrap) precedes
+/// the queue workers, the agent bridge and every other background surface, and a readiness
+/// failure emits a `db_schema` startup error before the startup worker returns.
+#[cfg(test)]
+#[test]
+fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
+    let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
+    let section = |from: &str, to: &str| -> String {
+        let start = source.find(from).unwrap_or_else(|| panic!("missing {from}"));
+        let end = source[start..].find(to).unwrap_or_else(|| panic!("missing {to}")) + start;
+        source[start..end].to_owned()
+    };
+    let ordered = |text: &str, markers: &[&str]| {
+        let mut last = 0;
+        for marker in markers {
+            let at = text.find(marker).unwrap_or_else(|| panic!("missing startup marker: {marker}"));
+            assert!(at >= last, "startup marker out of order: {marker}");
+            last = at;
+        }
+    };
+    // The startup worker: `db_schema` running, database initialization, its error phase, ready,
+    // and only then publication on the main thread.
+    let run = section("\npub(super) fn run(", "\n        .invoke_handler(");
+    ordered(&run, &[
+        "if !bootstrap.begin_database_initialization() { return; }",
+        "super::set_startup_phase(&tracker, &paths, \"db_schema\", \"running\", None);",
+        "let outcome = NativeDesktop::initialize(",
+        "super::set_startup_phase(&tracker, &paths, \"db_schema\", \"error\", Some(error.clone()));",
+        "super::set_startup_phase(&tracker, &paths, \"db_schema\", \"ready\", None);",
+        "native.publish(&app, paths, startup, &continuation, tracker, cli_safe_mode)",
+    ]);
+    let failure = section("let native = match outcome {", "super::set_startup_phase(&tracker, &paths, \"db_schema\", \"ready\", None);");
+    ordered(&failure, &["\"db_schema\", \"error\"", "bootstrap.fail(", "return;"]);
+    for background in ["spawn_agent_bridge", "SurrealTrialWorkers::start_desktop", "root_rebind_queue_startup_recovery", "spawn_event_loop_skew_heartbeat"] {
+        assert!(!run.contains(background), "{background} must not start from the startup worker itself");
+    }
+    // Database initialization: the store is connected and its migration verified before the
+    // queue is recovered, admitted and its workers started.
+    let initialize = section("\n    fn initialize(", "\n    fn publish(");
+    ordered(&initialize, &[
+        "first_launch::start_installed(",
+        "let migration = store.verified_migration()?;",
+        "store.prepare_desktop_worker_queue()",
+        "store.desktop_prepare_legacy_queue_admission(paths)",
+        "SurrealTrialWorkers::start_desktop(",
+    ]);
+    // Publication runs only after `db_schema` is ready; the bridge is the last surface it starts.
+    let publish = section("\n    fn publish(", "\npub(super) fn run(");
+    ordered(&publish, &[
+        "app.manage(Arc::clone(&self.store));",
+        "app.manage(super::AppState {",
+        "super::spawn_event_loop_skew_heartbeat(paths.clone());",
+        "root_rebind_queue_startup_recovery(Arc::clone(&self.store), paths.clone());",
+        "MIGRATION.set(self.migration)",
+        "bootstrap.mark_ready();",
+        "super::spawn_agent_bridge(&profile);",
+    ]);
+    assert!(!initialize.contains("spawn_agent_bridge"), "the bridge must not start during database initialization");
 }

@@ -6,11 +6,17 @@ use std::time::{Duration, Instant};
 use tauri::State;
 use voxvulgi_engine::subscription_thumbnails::{self, ThumbnailStatus};
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 const MAX_VISIBLE_IDS: usize = 24;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const DEADLINE: Duration = Duration::from_secs(3);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static ACTIVE_BATCHES: AtomicUsize = AtomicUsize::new(0);
+#[cfg(not(feature = "surreal_desktop_build"))]
 struct BatchPermit;
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl BatchPermit {
+    #[cfg(not(feature = "surreal_desktop_build"))]
     fn acquire() -> Option<Self> {
         ACTIVE_BATCHES
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -20,12 +26,14 @@ impl BatchPermit {
             .map(|_| Self)
     }
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl Drop for BatchPermit {
     fn drop(&mut self) {
         ACTIVE_BATCHES.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Serialize)]
 pub(crate) struct ThumbnailRow {
     subscription_id: String,
@@ -33,6 +41,7 @@ pub(crate) struct ThumbnailRow {
     thumbnail_data_url: Option<String>,
     status: ThumbnailStatus,
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn outcomes(ids: Vec<String>, status: ThumbnailStatus) -> Vec<ThumbnailRow> {
     ids.into_iter()
         .map(|subscription_id| ThumbnailRow {
@@ -44,6 +53,7 @@ fn outcomes(ids: Vec<String>, status: ThumbnailStatus) -> Vec<ThumbnailRow> {
         .collect()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 pub(crate) async fn youtube_subscriptions_thumbnail_batch(
     state: State<'_, AppState>,
@@ -97,6 +107,7 @@ pub(crate) async fn youtube_subscriptions_thumbnail_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn admitted_batches_remain_bounded_until_owned_worker_finishes() {
         let first = BatchPermit::acquire().unwrap();

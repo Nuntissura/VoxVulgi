@@ -14,9 +14,9 @@ fn diagnostics_store_dir(paths: &AppPaths) -> PathBuf {
 /// The SQLite admission service does not exist in this build. Every admission, WAL and
 /// checkpoint field carries its neutral value and the database path names the SurrealDB store.
 fn diagnostics_database_runtime_status(paths: &AppPaths) -> super::DatabaseRuntimeStatus {
-    use voxvulgi_engine::db;
+    use voxvulgi_engine::database_status;
     let database_path = diagnostics_store_dir(paths);
-    let checkpoint_maintenance = db::CheckpointMaintenanceHealth {
+    let checkpoint_maintenance = database_status::CheckpointMaintenanceHealth {
         enabled: false,
         owner_state: "not applicable (SurrealDB store)".into(),
         last_cycle_at_ms: None,
@@ -32,7 +32,7 @@ fn diagnostics_database_runtime_status(paths: &AppPaths) -> super::DatabaseRunti
         cycles: 0,
     };
     super::DatabaseRuntimeStatus {
-        snapshot: db::DatabaseRuntimeSnapshot {
+        snapshot: database_status::DatabaseRuntimeSnapshot {
             connection_reuse: None,
             checkpoint_maintenance: checkpoint_maintenance.clone(),
             database_path: database_path.clone(),
@@ -50,7 +50,7 @@ fn diagnostics_database_runtime_status(paths: &AppPaths) -> super::DatabaseRunti
             active_operations: Vec::new(),
             recent_receipts: Vec::new(),
         },
-        wal_health: db::WalHealth {
+        wal_health: database_status::WalHealth {
             connection_reuse: None,
             checkpoint_maintenance,
             database_path,
@@ -109,7 +109,7 @@ async fn tools_phase2_packs_install_latest_state(
 #[tauri::command]
 async fn database_checkpoint_passive(
     paths: State<'_, AppPaths>,
-) -> Result<voxvulgi_engine::db::WalCheckpointReceipt, String> {
+) -> Result<voxvulgi_engine::database_status::WalCheckpointReceipt, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "database_checkpoint_passive");
     Err(DIAGNOSTICS_CHECKPOINT_NOT_APPLICABLE.into())
 }

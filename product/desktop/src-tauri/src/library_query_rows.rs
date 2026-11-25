@@ -6,6 +6,7 @@ use voxvulgi_engine::library;
 // before taking a database reader so queue operations retain reader capacity.
 pub(crate) static LIBRARY_PROJECTION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 pub async fn library_query_rows(
     state: State<'_, AppState>,
@@ -21,6 +22,7 @@ pub async fn library_query_rows(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 pub async fn library_collection_snapshot(state: State<'_, AppState>, options: library::LibraryQueryOptions, include_grouping: bool) -> Result<library::LibraryCollectionSnapshot, String> {
     let _timer = InvokeTimer::start(state.paths.clone(), "library_collection_snapshot");

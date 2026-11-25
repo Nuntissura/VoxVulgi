@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn bounded_usize(request: &serde_json::Value, key: &str, default: usize, maximum: usize) -> Result<usize, String> {
     match request.get(key) {
         None => Ok(default),
@@ -9,6 +10,7 @@ fn bounded_usize(request: &serde_json::Value, key: &str, default: usize, maximum
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn execute(paths: &AppPaths, command: &str, request: &serde_json::Value) -> Result<serde_json::Value, String> {
     match command {
         "library.query" | "library.selection" => {

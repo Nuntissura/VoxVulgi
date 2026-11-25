@@ -1,3 +1,6 @@
+// WP-0354 MT-04: imports that only the gated SQLite commands use are unused in a SurrealDB build
+// (37 when first measured). They leave with that code in MT-05; the default flavour is unaffected.
+#![cfg_attr(feature = "surreal_desktop_build", allow(unused_imports))]
 mod agent_control;
 mod agent_library;
 mod library_query_rows;
@@ -87,20 +90,33 @@ static DIAGNOSTICS_SKEW_SELF_TEST_REQUESTED: AtomicBool = AtomicBool::new(false)
 static DIAGNOSTICS_CAPTURE_STATE: OnceLock<Mutex<DiagnosticsCaptureStatus>> = OnceLock::new();
 const AGENT_HEADLESS_BASE_DIR_ENV: &str = "VOXVULGI_AGENT_HEADLESS_BASE_DIR";
 const AGENT_LIVE_ACTIONS_ENV: &str = "VOXVULGI_AGENT_LIVE_ACTIONS";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_FLAG: &str = "--offline-localization-proof";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_MEDIA_ARG: &str = "--proof-media";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_ROOT_ARG: &str = "--proof-root";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_ASR_LANG_ARG: &str = "--proof-asr-lang";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_EXIT_FAILED: i32 = 30;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_EXIT_RECEIPT_FAILED: i32 = 31;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_LOCALIZATION_PROOF_EXIT_CONCURRENT: i32 = 32;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_UPDATE_PRESERVATION_SEED_FLAG: &str = "--offline-update-preservation-seed";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_UPDATE_PRESERVATION_SEED_ROOT_ARG: &str = "--seed-root";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_UPDATE_PRESERVATION_SEED_MEDIA_ARG: &str = "--seed-media";
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_UPDATE_PRESERVATION_SEED_EXIT_FAILED: i32 = 33;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const OFFLINE_UPDATE_PRESERVATION_SEED_EXIT_RECEIPT_FAILED: i32 = 34;
 const STARTUP_STATUS_EVENT: &str = "voxvulgi://startup-status";
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OfflineLocalizationProofCli {
     media_path: std::path::PathBuf,
@@ -108,12 +124,14 @@ struct OfflineLocalizationProofCli {
     asr_lang: String,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OfflineUpdatePreservationSeedCli {
     seed_root: std::path::PathBuf,
     media_path: std::path::PathBuf,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Clone, serde::Serialize)]
 struct OfflineLocalizationProofTerminalStatus {
     schema_version: u32,
@@ -147,12 +165,14 @@ struct OfflineProofDirectoryIdentity {
     file_id: String,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 struct OfflineProofDirectoryHandle {
     handle: windows_sys::Win32::Foundation::HANDLE,
     identity: OfflineProofDirectoryIdentity,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 impl Drop for OfflineProofDirectoryHandle {
     fn drop(&mut self) {
@@ -165,6 +185,7 @@ impl Drop for OfflineProofDirectoryHandle {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 struct OfflineProofRootOwnership {
     root: OfflineProofDirectoryHandle,
@@ -172,6 +193,7 @@ struct OfflineProofRootOwnership {
     abandoned: bool,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 impl Drop for OfflineProofRootOwnership {
     fn drop(&mut self) {
@@ -185,23 +207,27 @@ impl Drop for OfflineProofRootOwnership {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 struct OfflineProofOutputOwnership {
     diagnostics: OfflineProofDirectoryHandle,
     output: OfflineProofDirectoryHandle,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 enum OfflineProofRootAcquire {
     Acquired(OfflineProofRootOwnership),
     Concurrent,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn windows_wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn assert_existing_path_chain_has_no_reparse_points(path: &std::path::Path) -> Result<(), String> {
     use std::os::windows::fs::MetadataExt;
@@ -239,6 +265,7 @@ fn assert_existing_path_chain_has_no_reparse_points(path: &std::path::Path) -> R
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn directory_identity_from_handle(
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -267,6 +294,7 @@ fn directory_identity_from_handle(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn open_owned_proof_directory(
     path: &std::path::Path,
@@ -310,6 +338,7 @@ fn open_owned_proof_directory(
     Ok(OfflineProofDirectoryHandle { handle, identity })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn revalidate_owned_proof_directory(directory: &OfflineProofDirectoryHandle) -> Result<(), String> {
     assert_existing_path_chain_has_no_reparse_points(&directory.identity.canonical_path)?;
@@ -333,6 +362,7 @@ fn revalidate_owned_proof_directory(directory: &OfflineProofDirectoryHandle) -> 
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn offline_proof_root_mutex_name(root: &OfflineProofDirectoryIdentity) -> String {
     format!(
@@ -341,6 +371,7 @@ fn offline_proof_root_mutex_name(root: &OfflineProofDirectoryIdentity) -> String
     )
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn acquire_offline_proof_root(root: &std::path::Path) -> Result<OfflineProofRootAcquire, String> {
     let root = open_owned_proof_directory(root)?;
@@ -386,6 +417,7 @@ fn acquire_offline_proof_root(root: &std::path::Path) -> Result<OfflineProofRoot
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn create_or_open_empty_owned_directory(
     path: &std::path::Path,
@@ -418,6 +450,7 @@ fn create_or_open_empty_owned_directory(
     open_owned_proof_directory(path)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn prepare_offline_localization_output(
     ownership: &OfflineProofRootOwnership,
@@ -445,6 +478,7 @@ fn prepare_offline_localization_output(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn prepare_offline_update_seed_output(
     ownership: &OfflineProofRootOwnership,
@@ -471,6 +505,7 @@ fn prepare_offline_update_seed_output(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn revalidate_offline_localization_ownership(
     root: &OfflineProofRootOwnership,
@@ -481,8 +516,10 @@ fn revalidate_offline_localization_ownership(
     revalidate_owned_proof_directory(&output.output)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 static OFFLINE_PROOF_RUN_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn new_offline_proof_run_id(root: &OfflineProofDirectoryIdentity, started_at_ms: i64) -> String {
     let sequence = OFFLINE_PROOF_RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let nonce = SystemTime::now()
@@ -499,6 +536,7 @@ fn new_offline_proof_run_id(root: &OfflineProofDirectoryIdentity, started_at_ms:
     hex::encode(&hash.finalize()[..16])
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn cli_arg_value(args: &[String], name: &str) -> Result<String, String> {
     let positions = args
         .iter()
@@ -516,6 +554,7 @@ fn cli_arg_value(args: &[String], name: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn parse_offline_localization_proof_cli(
     args: &[String],
 ) -> Result<Option<OfflineLocalizationProofCli>, String> {
@@ -590,6 +629,7 @@ fn parse_offline_localization_proof_cli(
     }))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn parse_offline_update_preservation_seed_cli(
     args: &[String],
 ) -> Result<Option<OfflineUpdatePreservationSeedCli>, String> {
@@ -659,12 +699,14 @@ fn parse_offline_update_preservation_seed_cli(
     }))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_update_preservation_seed_receipt_path(root: &std::path::Path) -> std::path::PathBuf {
     root.join("diagnostics")
         .join("offline_update_preservation_seed")
         .join("seed_receipt.json")
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn run_offline_update_preservation_seed_one_shot(
     paths: &AppPaths,
@@ -714,6 +756,7 @@ fn run_offline_update_preservation_seed_one_shot(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn assert_offline_localization_prelaunch_state(
     ownership: &OfflineProofRootOwnership,
@@ -757,6 +800,7 @@ fn assert_offline_localization_prelaunch_state(
     revalidate_owned_proof_directory(&diagnostics_handle)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn assert_exact_offline_localization_output_membership(
     ownership: &OfflineProofOutputOwnership,
@@ -806,6 +850,7 @@ fn assert_exact_offline_localization_output_membership(
     revalidate_owned_proof_directory(&ownership.output)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn write_offline_localization_terminal_status(
     path: &std::path::Path,
     status: &OfflineLocalizationProofTerminalStatus,
@@ -815,6 +860,7 @@ fn write_offline_localization_terminal_status(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn prepare_offline_localization_proof_one_shot(
     cli: &OfflineLocalizationProofCli,
@@ -885,6 +931,7 @@ fn prepare_offline_localization_proof_one_shot(
     Ok((output, base_status, media_path))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os = "windows")]
 fn run_offline_localization_proof_one_shot(
     paths: &AppPaths,
@@ -1029,6 +1076,7 @@ mod offline_localization_proof_cli_tests {
         assert!(status.success(), "mklink /J failed with {status}");
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[cfg(target_os = "windows")]
     #[test]
     fn offline_proof_root_owner_child_process_probe() {
@@ -1055,6 +1103,7 @@ mod offline_localization_proof_cli_tests {
         drop(ownership);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[cfg(target_os = "windows")]
     #[test]
     fn root_wide_mutex_rejects_contender_and_accepts_clean_abandoned_owner() {
@@ -1124,6 +1173,7 @@ mod offline_localization_proof_cli_tests {
         assert_eq!(std::fs::read_dir(&root).expect("root entries").count(), 0);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[cfg(target_os = "windows")]
     #[test]
     fn dirty_database_and_output_are_rejected_without_mutation() {
@@ -1150,6 +1200,7 @@ mod offline_localization_proof_cli_tests {
         assert_eq!(std::fs::read(&sentinel).expect("sentinel after"), before);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[cfg(target_os = "windows")]
     #[test]
     fn junction_matrix_and_post_validation_swap_are_rejected_without_outside_mutation() {
@@ -1197,6 +1248,7 @@ mod offline_localization_proof_cli_tests {
         assert_eq!(std::fs::read(&sentinel).expect("swap sentinel"), expected);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn parser_requires_headless_and_exact_explicit_root() {
         let _guard = ENV_LOCK
@@ -1261,6 +1313,7 @@ mod offline_localization_proof_cli_tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn update_seed_parser_requires_headless_exact_root_and_exclusive_mode() {
         let _guard = ENV_LOCK
@@ -1310,6 +1363,7 @@ mod offline_localization_proof_cli_tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn terminal_receipt_is_atomic_utf8_without_bom() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1407,8 +1461,11 @@ fn resolve_agent_headless_base_dir(
 static DIAGNOSTICS_CAPTURE_TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static AGENT_UI_REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static JOBS_BATCH_OPERATION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static YOUTUBE_RETENTION_WORKER_RUNNING: AtomicBool = AtomicBool::new(false);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static YOUTUBE_RETENTION_WORKER_CANCELLED: AtomicBool = AtomicBool::new(false);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static YOUTUBE_RETENTION_WORKER_WAKE: OnceLock<(Mutex<()>, std::sync::Condvar)> = OnceLock::new();
 static JOBS_BATCH_OPERATIONS: OnceLock<
     Mutex<std::collections::HashMap<String, JobsBatchOperationSnapshot>>,
@@ -1582,6 +1639,7 @@ fn cleanup_agent_bridge_files() {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0252 Item 2a: write the stop sentinel the watcher supervisor polls, so it exits
 /// promptly on graceful app shutdown (the PID-liveness gate is the freeze-proof backstop).
 fn signal_watcher_stop() {
@@ -1592,6 +1650,7 @@ fn signal_watcher_stop() {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0252 Item 2a: launch the bundled external-watcher supervisor detached (no window,
 /// not in the app's console/job group) so it survives a WebView freeze, relaunches the
 /// watcher if it crashes while the app PID is alive, and exits when the app exits. Lives
@@ -1631,6 +1690,7 @@ fn spawn_watcher_supervisor(resource_dir: &std::path::Path, app_data_dir: &std::
 #[cfg(not(windows))]
 fn spawn_watcher_supervisor(_resource_dir: &std::path::Path, _app_data_dir: &std::path::Path) {}
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// Default ON; operator can disable without a rebuild via `config/watcher_enabled.txt`
 /// containing `0`/`false`/`off`/`no`.
 fn watcher_enabled(paths: &AppPaths) -> bool {
@@ -1643,6 +1703,7 @@ fn watcher_enabled(paths: &AppPaths) -> bool {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -1658,6 +1719,7 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0252 Item 1 (self-contained CosyVoice): seed the ~3 MB CosyVoice runtime code
 /// (the `cosyvoice` package + Matcha-TTS + prompt assets, pinned commit) from the bundled
 /// resource into app-data on first run, so the engine install fn (which downloads the venv
@@ -1710,7 +1772,9 @@ fn handle_agent_request(stream: &mut std::net::TcpStream) {
         }
     }
 
-    let agent_body_limit = if (surreal_trial_mode::active() || surreal_desktop_mode::active()) && path == "/agent/command" {
+    // WP-0354 MT-04: a SurrealDB build has only the SurrealDB bridge, whatever the startup state.
+    let surreal_bridge = cfg!(feature = "surreal_desktop_build") || surreal_desktop_mode::active();
+    let agent_body_limit = if (surreal_trial_mode::active() || surreal_bridge) && path == "/agent/command" {
         128 * 1024
     } else {
         16 * 1024
@@ -1733,9 +1797,12 @@ fn handle_agent_request(stream: &mut std::net::TcpStream) {
     // never reaches the bridge" pattern.
     let (status, response_body) = if method == "OPTIONS" {
         ("204 No Content", String::new())
-    } else if surreal_desktop_mode::active() {
+    } else if surreal_bridge {
         surreal_desktop_mode::bridge_route(method, path, &body_str)
     } else {
+        #[cfg(feature = "surreal_desktop_build")]
+        unreachable!("the SurrealDB desktop routes every bridge request");
+        #[cfg(not(feature = "surreal_desktop_build"))]
         match (method, path) {
             ("GET", "/agent/health") => ("200 OK", r#"{"status":"ok"}"#.to_string()),
             ("GET", "/agent/capabilities" | "/agent/manual") if surreal_trial_mode::active() =>
@@ -1812,6 +1879,7 @@ fn agent_headless_app_paths() -> Result<AppPaths, (&'static str, String)> {
     Ok(state.paths.clone())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_headless_isolated_app_paths() -> Result<AppPaths, (&'static str, String)> {
     let paths = agent_headless_app_paths()?;
     let configured = std::env::var_os(AGENT_HEADLESS_BASE_DIR_ENV).ok_or_else(|| {
@@ -1880,6 +1948,7 @@ fn agent_localization_offline_proof_status() -> &'static Mutex<AgentLocalization
         .get_or_init(|| Mutex::new(AgentLocalizationOfflineProofStatus::default()))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_handle_localization_offline_proof_status() -> (&'static str, String) {
     if let Err(response) = agent_headless_isolated_app_paths() {
         return response;
@@ -1897,6 +1966,7 @@ fn agent_handle_localization_offline_proof_status() -> (&'static str, String) {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_handle_localization_offline_proof_start(body: &str) -> (&'static str, String) {
     let paths = match agent_headless_isolated_app_paths() {
         Ok(paths) => paths,
@@ -2019,24 +2089,31 @@ fn agent_handle_localization_offline_proof_start(body: &str) -> (&'static str, S
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 static AGENT_PROVIDER_VERIFY_WORKER_ACTIVE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static AGENT_PROVIDER_VERIFY_FLIGHT_ID: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static AGENT_PROVIDER_VERIFY_REQUEST_COUNT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+#[cfg(not(feature = "surreal_desktop_build"))]
 static AGENT_PROVIDER_VERIFY_ADMISSION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 struct AgentProviderVerifyFlightGuard {
     flight_id: u64,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl Drop for AgentProviderVerifyFlightGuard {
     fn drop(&mut self) {
         AGENT_PROVIDER_VERIFY_WORKER_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 enum AgentProviderVerifyAdmission {
     Owner {
         guard: AgentProviderVerifyFlightGuard,
@@ -2048,6 +2125,7 @@ enum AgentProviderVerifyAdmission {
     },
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn admit_agent_provider_verify_flight() -> AgentProviderVerifyAdmission {
     let _admission = AGENT_PROVIDER_VERIFY_ADMISSION_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -2080,6 +2158,7 @@ fn admit_agent_provider_verify_flight() -> AgentProviderVerifyAdmission {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_handle_provider_verify_start() -> (&'static str, String) {
     let paths = match agent_headless_app_paths() {
         Ok(paths) => paths,
@@ -2140,6 +2219,7 @@ fn agent_handle_provider_verify_start() -> (&'static str, String) {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_handle_provider_verify_status() -> (&'static str, String) {
     let paths = match agent_headless_app_paths() {
         Ok(paths) => paths,
@@ -2181,6 +2261,7 @@ fn agent_handle_state() -> String {
     .to_string()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0261: bridge handler for GET /agent/subscriptions_activity. Returns the same read-only
 // per-subscription activity rows the UI polls (subscriptions::youtube_subscriptions_activity), so
 // an external monitor can watch subscription refresh + child-download fan-out. Runs on the bridge
@@ -2219,6 +2300,7 @@ fn agent_handle_subscriptions_activity() -> (&'static str, String) {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0270: bridge handler for GET /agent/jobs_tracks. The producer opens the job DB read-only
 // and executes one bounded grouped aggregate plus a tiny in-process runner gate-state read, so
 // the endpoint remains useful to agents while the WebView is unavailable and never changes queue
@@ -2245,6 +2327,7 @@ fn agent_handle_jobs_tracks() -> (&'static str, String) {
     jobs_tracks_bridge_response(&state.paths)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn jobs_tracks_bridge_response(paths: &AppPaths) -> (&'static str, String) {
     match jobs::get_job_tracks_runtime_snapshot(paths) {
         Ok(snapshot) => match serde_json::to_string(&snapshot) {
@@ -2820,6 +2903,7 @@ fn agent_handle_ui_request(operation: &'static str, body: &str) -> (&'static str
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_handle_subscription_status(body: &str) -> (&'static str, String) {
     if !agent_bridge_state().lock().unwrap().agent_headless {
         return (
@@ -3194,14 +3278,18 @@ fn agent_handle_freeze_dump(body: &str) -> (&'static str, String) {
 
 use voxvulgi_engine::models::ModelStore;
 use voxvulgi_engine::paths::{AppPaths, RuntimeProvenance};
+// WP-0354 MT-04: the engine has no `db` module in a SurrealDB build.
+#[cfg(not(feature = "surreal_desktop_build"))]
+use voxvulgi_engine::db;
 use voxvulgi_engine::{
-    config, db, diagnostics, download_engines, instagram_subscriptions, jobs, library, media_cleanup,
+    config, diagnostics, download_engines, instagram_subscriptions, jobs, library, media_cleanup,
     provider_metadata, root_rebind, speakers, subscriptions, subtitle_tracks, subtitles,
     tiktok_subscriptions, tools, translate, video_libraries, voice_backend_adapters,
     voice_backends, voice_benchmarks, voice_cast_packs, voice_cleanup, voice_library, voice_plans,
     voice_reference_candidates, voice_reference_curation, voice_templates,
 };
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Clone, serde::Deserialize)]
 struct OfflineBundleManifest {
     schema_version: u32,
@@ -3299,9 +3387,15 @@ struct ArtifactVoiceCloneMeta {
 struct AppState {
     install_proof: Option<Arc<install_proof::InstallProof>>,
     paths: AppPaths,
+    // WP-0354 MT-04: the SQLite database handle, its maintenance owners and the SQLite job runner
+    // exist only without `surreal_desktop_build`; the SurrealDB desktop state has none of them.
+    #[cfg(not(feature = "surreal_desktop_build"))]
     database: db::AppDatabase,
+    #[cfg(not(feature = "surreal_desktop_build"))]
     checkpoint_maintenance: Mutex<Option<db::CheckpointMaintenanceGuard>>,
+    #[cfg(not(feature = "surreal_desktop_build"))]
     connection_reuse: Mutex<Option<db::ConnectionReuseGuard>>,
+    #[cfg(not(feature = "surreal_desktop_build"))]
     runner: Option<jobs::JobRunnerHandle>,
     safe_mode_enabled: Arc<AtomicBool>,
     safe_mode_cli: bool,
@@ -3311,16 +3405,19 @@ struct AppState {
 impl Drop for AppState {
     fn drop(&mut self) {
         phase2_transfer_delay::close(&self.paths);
+        #[cfg(not(feature = "surreal_desktop_build"))]
         if let Some(runner) = &self.runner {
             runner.stop();
         }
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn runtime_background_work_enabled(safe_mode_enabled: bool, agent_headless: bool) -> bool {
     !safe_mode_enabled && !agent_headless
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn minimize_agent_background_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -3338,6 +3435,7 @@ fn minimize_agent_background_window(window: &tauri::WebviewWindow) -> Result<(),
     window.minimize().map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn agent_background_requested(args: &[String]) -> Result<bool, String> {
     let background = args.iter().any(|s| s.trim() == "--agent-background");
     if background && args.iter().any(|s| s.trim() == "--agent-headless") {
@@ -3375,8 +3473,8 @@ struct DatabaseRuntimeContract {
 
 #[derive(Debug, Clone, serde::Serialize)]
 struct DatabaseRuntimeStatus {
-    snapshot: db::DatabaseRuntimeSnapshot,
-    wal_health: db::WalHealth,
+    snapshot: voxvulgi_engine::database_status::DatabaseRuntimeSnapshot,
+    wal_health: voxvulgi_engine::database_status::WalHealth,
     contract: DatabaseRuntimeContract,
 }
 
@@ -3487,6 +3585,7 @@ impl StartupTracker {
             .map(|phase| phase.id.clone());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     fn set_hydration_progress(
         &mut self,
         phase_id: &str,
@@ -3529,6 +3628,7 @@ impl StartupTracker {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     fn apply_provider_progress(&mut self, progress: &tools::ProviderVerificationProgress) {
         if self.hydration.terminal_outcome.is_some() {
             return;
@@ -4043,6 +4143,7 @@ struct ExportedFile {
     file_bytes: u64,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Default, Clone)]
 struct CopySummary {
     copied_files: u64,
@@ -4050,6 +4151,7 @@ struct CopySummary {
     copied_bytes: u64,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Default, Clone)]
 struct ZipExtractSummary {
     extracted_files: u64,
@@ -4140,16 +4242,27 @@ struct Phase2CanonicalInstall {
     held: bool,
 }
 
+/// WP-0353: the SurrealDB desktop reads the same canonical selection from its job store.
+fn phase2_canonical_install_surreal(job_id: Option<&str>) -> Result<Option<Phase2CanonicalInstall>, String> {
+    let Some(store) = AGENT_APP_HANDLE.get()
+        .and_then(|app| app.try_state::<std::sync::Arc<voxvulgi_engine::surreal_trial::SurrealTrial>>())
+    else { return Ok(None); };
+    Ok(store.desktop_phase2_canonical_install(job_id)?.map(|install| Phase2CanonicalInstall {
+        id: install.id, attempt_no: install.attempt_no, status: install.status, force: install.force, held: install.held,
+    }))
+}
+
+// WP-0354 MT-04: a SurrealDB build has only the SurrealDB arm; the SQLite read below is not compiled.
+#[cfg(feature = "surreal_desktop_build")]
+fn phase2_canonical_install(_paths: &AppPaths, job_id: Option<&str>) -> Result<Option<Phase2CanonicalInstall>, String> {
+    phase2_canonical_install_surreal(job_id)
+}
+
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn phase2_canonical_install(paths: &AppPaths, job_id: Option<&str>) -> Result<Option<Phase2CanonicalInstall>, String> {
     use rusqlite::OptionalExtension;
-    // WP-0353: the SurrealDB desktop reads the same canonical selection from its job store.
     if db::application_sqlite_retired() {
-        let Some(store) = AGENT_APP_HANDLE.get()
-            .and_then(|app| app.try_state::<std::sync::Arc<voxvulgi_engine::surreal_trial::SurrealTrial>>())
-        else { return Ok(None); };
-        return Ok(store.desktop_phase2_canonical_install(job_id)?.map(|install| Phase2CanonicalInstall {
-            id: install.id, attempt_no: install.attempt_no, status: install.status, force: install.force, held: install.held,
-        }));
+        return phase2_canonical_install_surreal(job_id);
     }
     // Canonical type/identity selection, never the visible/paginated Jobs list.
     let conn=db::open_readonly(paths).map_err(|e|e.to_string())?;
@@ -4169,6 +4282,7 @@ fn phase2_canonical_install(paths: &AppPaths, job_id: Option<&str>) -> Result<Op
     // All read-slot/transaction handles drop before the caller performs journal filesystem I/O.
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(test)]
 fn normalize_phase2_latest_state(
     paths: &AppPaths,
@@ -5709,6 +5823,7 @@ fn append_diagnostics_trace_row_with_ack(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn trace_database_command_error(
     paths: &AppPaths,
     command: &'static str,
@@ -6155,6 +6270,7 @@ fn set_startup_phase(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[allow(clippy::too_many_arguments)]
 fn set_startup_hydration_progress(
     startup: &Arc<Mutex<StartupTracker>>,
@@ -6202,6 +6318,7 @@ fn set_startup_hydration_progress(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn publish_provider_verification_progress(
     startup: &Arc<Mutex<StartupTracker>>,
     paths: &AppPaths,
@@ -6244,9 +6361,11 @@ fn publish_provider_verification_progress(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug)]
 struct StartupDatabaseReady;
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn ensure_startup_database_ready(
     paths: &AppPaths,
     startup: &Arc<Mutex<StartupTracker>>,
@@ -6275,6 +6394,7 @@ fn ensure_startup_database_ready(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn spawn_download_engine_startup_update(paths: AppPaths) {
     std::thread::spawn(move || {
         let started = Instant::now();
@@ -6296,6 +6416,7 @@ fn spawn_download_engine_startup_update(paths: AppPaths) {
     });
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn is_safe_relative_path(path: &std::path::Path) -> bool {
     !path.components().any(|c| {
         matches!(
@@ -6307,6 +6428,7 @@ fn is_safe_relative_path(path: &std::path::Path) -> bool {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn extract_payload_zip_best_effort(
     zip_path: &std::path::Path,
     paths: &AppPaths,
@@ -6407,6 +6529,7 @@ fn extract_payload_zip_best_effort(
     Ok(summary)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn find_offline_bundle_root(resource_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let candidates = [
         resource_dir.join("offline"),
@@ -6425,6 +6548,7 @@ fn find_offline_bundle_root(resource_dir: &std::path::Path) -> Option<std::path:
     None
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn read_offline_bundle_manifest(
     bundle_root: &std::path::Path,
 ) -> Result<OfflineBundleManifest, String> {
@@ -6443,6 +6567,7 @@ fn read_offline_bundle_manifest(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn sha256_hex_file(path: &std::path::Path) -> Result<String, String> {
     let mut file = std::fs::File::open(path).map_err(|e| {
         format!(
@@ -6468,6 +6593,7 @@ fn sha256_hex_file(path: &std::path::Path) -> Result<String, String> {
     Ok(hex::encode_upper(hasher.finalize()))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn verify_offline_payload_integrity(
     manifest: &OfflineBundleManifest,
     payload_zip_path: &std::path::Path,
@@ -6526,10 +6652,12 @@ fn verify_offline_payload_integrity(
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_bundle_marker_path(paths: &AppPaths) -> std::path::PathBuf {
     paths.config_dir().join("offline_bundle_applied_v1.json")
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_bundle_already_applied(paths: &AppPaths, bundle_id: &str) -> bool {
     let marker = offline_bundle_marker_path(paths);
     let Ok(bytes) = std::fs::read(marker) else {
@@ -6544,6 +6672,7 @@ fn offline_bundle_already_applied(paths: &AppPaths, bundle_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn write_offline_bundle_marker(
     paths: &AppPaths,
     bundle_root: &std::path::Path,
@@ -6580,6 +6709,7 @@ fn write_offline_bundle_marker(
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OfflineBundleRuntimeReadyFlags {
     ffmpeg_installed: bool,
@@ -6594,6 +6724,7 @@ struct OfflineBundleRuntimeReadyFlags {
     voice_preserving_installed: bool,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_bundle_runtime_ready_from_flags(flags: OfflineBundleRuntimeReadyFlags) -> bool {
     flags.ffmpeg_installed
         && flags.ytdlp_available
@@ -6607,6 +6738,7 @@ fn offline_bundle_runtime_ready_from_flags(flags: OfflineBundleRuntimeReadyFlags
         && flags.voice_preserving_installed
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_bundle_runtime_already_ready(paths: &AppPaths) -> bool {
     let ffmpeg = tools::ffmpeg_tools_status(paths);
     let ytdlp = tools::ytdlp_tools_status(paths);
@@ -6631,6 +6763,7 @@ fn offline_bundle_runtime_already_ready(paths: &AppPaths) -> bool {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn copy_tree_best_effort(
     src_root: &std::path::Path,
     dst_root: &std::path::Path,
@@ -6721,6 +6854,7 @@ fn copy_tree_best_effort(
     Ok(summary)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn patch_venv_pyvenv_cfg_best_effort(paths: &AppPaths) -> Result<(), String> {
     let venv_dir = paths.python_venv_dir();
     let cfg_path = venv_dir.join("pyvenv.cfg");
@@ -6791,6 +6925,7 @@ fn patch_venv_pyvenv_cfg_best_effort(paths: &AppPaths) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn apply_offline_bundle_if_present(
     paths: &AppPaths,
     resource_dir: &std::path::Path,
@@ -6892,7 +7027,9 @@ fn apply_offline_bundle_if_present(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
-    use voxvulgi_engine::{config, db, paths::AppPaths};
+    #[cfg(not(feature = "surreal_desktop_build"))]
+    use voxvulgi_engine::db;
+    use voxvulgi_engine::{config, paths::AppPaths};
 
     #[test]
     fn quiet_shell_open_rejects_missing_literal_special_character_path() {
@@ -6997,6 +7134,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn retention_worker_reschedules_finite_rounds_until_durable_completion() {
         let mut drains = 0_u64;
@@ -7037,6 +7175,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn retention_worker_cancellation_preserves_pending_continuation() {
         let mut drains = 0_u64;
@@ -7066,6 +7205,7 @@ mod tests {
         assert!(!persistence.iter().any(|(pending, _)| !pending));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn offline_startup_ready_requires_verified_provider_and_redacts_failure() {
         assert_eq!(
@@ -8370,6 +8510,7 @@ mod tests {
         assert!(operations.len() < 128);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn verify_offline_payload_integrity_accepts_matching_bytes_and_hash() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -8390,6 +8531,7 @@ mod tests {
         verify_offline_payload_integrity(&manifest, &payload).expect("verify");
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn verify_offline_payload_integrity_rejects_hash_mismatch() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -8424,6 +8566,7 @@ mod tests {
         assert!(youtube_browser_windows_candidates("unsupported").is_empty());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn offline_bundle_runtime_ready_requires_localization_voice_runtime() {
         let ready = OfflineBundleRuntimeReadyFlags {
@@ -8464,6 +8607,7 @@ mod tests {
         assert!(!offline_bundle_runtime_ready_from_flags(missing_provider));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0230_canonical_install_discovers_held_remount_before_new_journal() {
         let dir=tempfile::tempdir().unwrap(); let paths=AppPaths::new(dir.path().join("app")); db::ensure_schema(&paths).unwrap();
@@ -8481,6 +8625,7 @@ mod tests {
         assert_eq!(jobs::get_job(&paths,&new.id).unwrap().unwrap().params_json,new.params_json);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn phase2_latest_state_marks_interrupted_steps_when_job_failed() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -8648,6 +8793,7 @@ mod tests {
         assert!(!agent_bridge_marker_owned_by_process("not json", 42));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn agent_provider_verify_endpoint_admits_one_worker_and_joins_all_other_requests() {
         AGENT_PROVIDER_VERIFY_WORKER_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
@@ -8709,6 +8855,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn headless_audit_disables_runtime_background_work() {
         assert!(runtime_background_work_enabled(false, false));
@@ -8717,6 +8864,7 @@ mod tests {
         assert!(!runtime_background_work_enabled(true, true));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn background_launch_retains_production_runtime_without_weakening_headless_isolation() {
         assert!(!agent_background_requested(&[]).unwrap());
@@ -8726,6 +8874,7 @@ mod tests {
         assert!(!runtime_background_work_enabled(false, true));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn startup_database_gate_initializes_schema_and_reports_ready() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -8746,6 +8895,7 @@ mod tests {
         assert!(schema.error.is_none());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn startup_hydration_revisions_are_monotonic_and_terminal_is_stable() {
         let mut tracker = StartupTracker::new();
@@ -8794,6 +8944,7 @@ mod tests {
         assert!(tracker.hydration.error.is_none());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn startup_hydration_maps_foreground_provider_admission_and_resource_policy() {
         let mut tracker = StartupTracker::new();
@@ -9117,6 +9268,7 @@ mod tests {
         assert!(!rows[1].is_dir);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn jobs_tracks_bridge_response_serializes_the_canonical_engine_snapshot_shape() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -9143,6 +9295,7 @@ mod tests {
         assert!(bridge["youtube_gate"].is_object());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn diagnostics_app_state_snapshot_export_writes_json_and_markdown() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -9255,6 +9408,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn localization_consumer_falls_back_only_for_canonical_absence_not_lineage_failure() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -9625,12 +9779,14 @@ fn clear_dir_entries_with_bytes(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn diagnostics_count_value(conn: &rusqlite::Connection, sql: &str) -> Result<u64, String> {
     conn.query_row(sql, [], |row| row.get::<_, i64>(0))
         .map(|value| value.max(0) as u64)
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn diagnostics_key_counts(
     conn: &rusqlite::Connection,
     sql: &str,
@@ -9656,6 +9812,7 @@ fn diagnostics_key_counts(
     Ok(out)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_job_queue_snapshot(paths: &AppPaths) -> Result<DiagnosticsJobQueueSnapshot, String> {
     let conn = db::open_readonly(paths).map_err(|e| e.to_string())?;
     let total = diagnostics_count_value(&conn, "SELECT COUNT(*) FROM job")?;
@@ -9706,6 +9863,7 @@ fn build_job_queue_snapshot(paths: &AppPaths) -> Result<DiagnosticsJobQueueSnaps
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_library_snapshot(paths: &AppPaths) -> Result<DiagnosticsLibrarySnapshot, String> {
     let (
         total_items,
@@ -10100,6 +10258,7 @@ fn write_diagnostics_app_state_snapshot_exports(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_diagnostics_app_state_snapshot(
     paths: &AppPaths,
     app_name: String,
@@ -10228,7 +10387,14 @@ fn diagnostics_info(app: tauri::AppHandle, state: State<'_, AppState>) -> Diagno
         app_data_dir: state.paths.base_dir.to_string_lossy().to_string(),
         runtime: state.paths.runtime_provenance(),
         // WP-0353: a SurrealDB profile has no `db/app.sqlite`; report its store folder.
-        db_path: if db::application_sqlite_retired() {
+        db_path: if {
+            // WP-0354 MT-04: decided at compile time in a SurrealDB build.
+            #[cfg(not(feature = "surreal_desktop_build"))]
+            let sqlite_retired = db::application_sqlite_retired();
+            #[cfg(feature = "surreal_desktop_build")]
+            let sqlite_retired = true;
+            sqlite_retired
+        } {
             state.paths.base_dir.join("surrealkv")
         } else {
             state.paths.db_dir().join("app.sqlite")
@@ -10282,6 +10448,7 @@ struct TrackAvailabilitySummary {
     latest_track_path: Option<String>,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn summarize_tracks_for_outputs(
     _paths: &AppPaths,
     tracks: &[subtitle_tracks::SubtitleTrackRow],
@@ -10531,6 +10698,7 @@ fn localization_terminal_outcome(
     )
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn localization_preview_consumer_path(
     paths: &AppPaths,
     item_id: &str,
@@ -10548,6 +10716,7 @@ fn localization_preview_consumer_path(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_item_outputs(paths: &AppPaths, item_id: &str) -> Result<ItemOutputs, String> {
     let item_id = item_id.trim().to_string();
     if item_id.is_empty() {
@@ -10638,6 +10807,7 @@ fn build_item_outputs(paths: &AppPaths, item_id: &str) -> Result<ItemOutputs, St
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn job_status_from_db(value: &str) -> jobs::JobStatus {
     match value {
         "queued" => jobs::JobStatus::Queued,
@@ -10648,6 +10818,7 @@ fn job_status_from_db(value: &str) -> jobs::JobStatus {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn query_localization_home_jobs_by_item(
     conn: &rusqlite::Connection,
     item_ids: &[String],
@@ -10726,6 +10897,7 @@ ORDER BY item_id ASC, created_at_ms DESC
     Ok(by_item)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn query_localization_home_tracks_by_item(
     conn: &rusqlite::Connection,
     item_ids: &[String],
@@ -10784,6 +10956,7 @@ ORDER BY item_id ASC, kind ASC, lang ASC, version DESC
     Ok(by_item)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_localization_home_item_outputs(
     paths: &AppPaths,
     item_id: &str,
@@ -10955,6 +11128,7 @@ fn validate_media_asset_candidate(
     Ok(canonical_candidate)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn media_asset_allow(
@@ -10983,6 +11157,7 @@ async fn media_asset_allow(
     Ok(canonical.to_string_lossy().to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_outputs(
@@ -11004,6 +11179,7 @@ async fn item_outputs(
     result.map_err(|e| trace_database_command_error(&trace_paths, "item_outputs", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn localization_home_item_outputs(
@@ -11033,6 +11209,7 @@ async fn localization_home_item_outputs(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_localization_home_outputs(paths: &AppPaths, item_ids: &[String]) -> Result<Vec<ItemOutputs>, String> {
     let conn = db::open_readonly(paths).map_err(|e| e.to_string())?;
     let jobs_by_item = query_localization_home_jobs_by_item(&conn, item_ids)?;
@@ -11049,6 +11226,7 @@ fn build_localization_home_outputs(paths: &AppPaths, item_ids: &[String]) -> Res
 mod wp0338_home_reader_tests {
     use super::*;
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0338_home_outputs_release_reader_before_nested_item_and_file_work() {
         let dir = tempfile::tempdir().unwrap();
@@ -11071,6 +11249,7 @@ mod wp0338_home_reader_tests {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0245: batched read for the Jobs page and other panels that previously
 // fanned out per-item `library_get` invokes from a `Promise.all`. One Tauri
 // dispatch, one read-only connection, one `SELECT … WHERE id IN (...)`.
@@ -11106,6 +11285,7 @@ async fn library_get_many(
     result.map_err(|e| trace_database_command_error(&trace_paths, "library_get_many", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0245: batched equivalent of `item_outputs` for panels (Jobs, Library)
 // that previously fanned out one Tauri dispatch per visible item. Uses one
 // read-only SQLite connection and bounded batch queries for the whole request.
@@ -11137,6 +11317,7 @@ async fn item_outputs_many(
     result.map_err(|e| trace_database_command_error(&trace_paths, "item_outputs_many", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_thumbnail_data_url(
     state: State<'_, AppState>,
@@ -11165,6 +11346,7 @@ async fn library_thumbnail_data_url(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn item_qc_report_v1_load(
@@ -11251,6 +11433,7 @@ fn load_artifact_voice_clone_meta(
     serde_json::from_slice::<ArtifactVoiceCloneMeta>(&bytes).ok()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn qc_report_identity(file_name: &str) -> (Option<String>, Option<String>) {
     let Some(stem) = file_name.strip_suffix(".json") else {
         return (None, None);
@@ -11264,6 +11447,7 @@ fn qc_report_identity(file_name: &str) -> (Option<String>, Option<String>) {
     (track_id.filter(|value| !value.is_empty()), variant_label)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn item_artifacts_list_v1(
@@ -11991,6 +12175,7 @@ fn item_artifacts_list_v1(
     Ok(out)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn item_export_mux_preview_mp4(
     state: State<'_, AppState>,
@@ -12054,6 +12239,7 @@ async fn item_export_mux_preview_mp4(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn item_export_source_media(
     state: State<'_, AppState>,
@@ -12116,6 +12302,7 @@ async fn diagnostics_storage_breakdown(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn database_runtime_status(
     state: State<'_, AppState>,
@@ -12149,6 +12336,7 @@ async fn database_runtime_status(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn database_checkpoint_passive(
     state: State<'_, AppState>,
@@ -12194,6 +12382,7 @@ async fn diagnostics_thumbnail_cache_clear(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn diagnostics_export_bundle(
     app: tauri::AppHandle,
@@ -12312,6 +12501,7 @@ fn window_start_resize_drag(window: tauri::Window, direction: String) -> Result<
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn build_safe_mode_status(state: &AppState) -> Result<SafeModeStatus, String> {
     let persisted_enabled = config::load_safe_mode_config(&state.paths)
         .map(|value| value.enabled)
@@ -12328,6 +12518,7 @@ fn build_safe_mode_status(state: &AppState) -> Result<SafeModeStatus, String> {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn safe_mode_status(state: State<'_, AppState>) -> Result<SafeModeStatus, String> {
     build_safe_mode_status(&state)
@@ -12361,6 +12552,7 @@ fn agent_freeze_dump_now(note: Option<String>) -> Result<serde_json::Value, Stri
     serde_json::from_str(&response).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn diagnostics_app_state_snapshot(
     app: tauri::AppHandle,
@@ -12379,6 +12571,7 @@ async fn diagnostics_app_state_snapshot(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn diagnostics_export_app_state_snapshot(
     app: tauri::AppHandle,
@@ -12405,6 +12598,7 @@ async fn diagnostics_export_app_state_snapshot(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn safe_mode_set(state: State<'_, AppState>, enabled: bool) -> Result<SafeModeStatus, String> {
     config::save_safe_mode_config(&state.paths, &config::SafeModeConfig { enabled })
@@ -12416,6 +12610,7 @@ fn safe_mode_set(state: State<'_, AppState>, enabled: bool) -> Result<SafeModeSt
     build_safe_mode_status(&state)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn downloads_dir_status(state: State<'_, AppState>) -> Result<DownloadDirStatus, String> {
     let paths = state.paths.clone();
@@ -12615,6 +12810,7 @@ fn diagnostics_capture_status(
     Ok(status)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn diagnostics_capture_panel_transition(
     state: State<'_, AppState>,
@@ -12637,6 +12833,7 @@ async fn diagnostics_capture_panel_transition(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn diagnostics_capture_panel_transition_cancel(
     state: State<'_, AppState>,
@@ -12879,6 +13076,7 @@ async fn diagnostics_trace_recent(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn config_batch_on_import_get(
     state: State<'_, AppState>,
@@ -12895,6 +13093,7 @@ fn config_batch_on_import_set(
     Ok(rules)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn localization_pipeline_presets_get(
     state: State<'_, AppState>,
@@ -12902,6 +13101,7 @@ fn localization_pipeline_presets_get(
     config::load_localization_pipeline_presets(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn localization_pipeline_presets_save(
     state: State<'_, AppState>,
@@ -12910,6 +13110,7 @@ fn localization_pipeline_presets_save(
     config::save_localization_pipeline_preset(&state.paths, preset).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn localization_pipeline_presets_delete(
     state: State<'_, AppState>,
@@ -12957,6 +13158,7 @@ fn localization_pipeline_preset_apply(
     Ok(preset)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn root_rebind_dry_run(
     state: State<'_, AppState>,
@@ -12970,6 +13172,7 @@ fn root_rebind_dry_run(
     .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn root_rebind_prepare(
     state: State<'_, AppState>,
@@ -12992,6 +13195,7 @@ fn root_rebind_prepare(
     .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn root_rebind_apply(
     state: State<'_, AppState>,
@@ -13033,6 +13237,7 @@ fn root_rebind_status(
     root_rebind::list_root_rebind_receipts(&state.paths).map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn root_rebind_rollback(
     state: State<'_, AppState>,
@@ -13052,6 +13257,7 @@ fn root_rebind_rollback(
     .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn root_rebind_recover(
     state: State<'_, AppState>,
@@ -13077,6 +13283,7 @@ fn root_rebind_task_cancel(task_id: String) -> Result<root_rebind::RootRebindTas
     root_rebind::cancel_root_rebind_task(task_id.trim()).map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn provider_metadata_repair_page(
     state: State<'_, AppState>,
@@ -13091,6 +13298,7 @@ async fn provider_metadata_repair_page(
     .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn provider_metadata_repair_status(
     state: State<'_, AppState>,
@@ -13104,6 +13312,7 @@ async fn provider_metadata_repair_status(
     .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn provider_metadata_repair_reset(
     state: State<'_, AppState>,
@@ -13162,6 +13371,7 @@ fn youtube_auth_status(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_chrome_connector_export(
     parent_dir: String,
@@ -13171,6 +13381,7 @@ async fn youtube_chrome_connector_export(
         .map_err(|_| "Chrome connector export worker failed.".to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn config_youtube_auth_get(state: State<'_, AppState>) -> Result<YoutubeAuthStatus, String> {
     let config_value = config::load_youtube_auth_config(&state.paths)
@@ -13178,6 +13389,7 @@ fn config_youtube_auth_get(state: State<'_, AppState>) -> Result<YoutubeAuthStat
     youtube_auth_status(&state.paths, &config_value)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn config_youtube_auth_set(
     state: State<'_, AppState>,
@@ -13193,6 +13405,7 @@ fn config_youtube_auth_set(
         expected_credential_generation, expected_credential_fingerprint)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // Callers must hold YOUTUBE_AUTH_OPERATION_LOCK through save and any source-bound test.
 fn set_youtube_auth_config_locked(
     paths: &AppPaths,
@@ -13380,6 +13593,7 @@ fn instagram_auth_open_sign_in(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn config_youtube_auth_preflight(
     state: State<'_, AppState>,
@@ -13424,6 +13638,7 @@ struct InstagramAuthConfigStatus {
     cleanup_warning: Option<String>,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// Whether a global Instagram cookie or browser session is configured. Mirrors `config_youtube_auth_get`.
 #[tauri::command]
 fn config_instagram_auth_get(
@@ -13441,6 +13656,7 @@ fn config_instagram_auth_get(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// Save (or clear) the global Instagram session.
 #[tauri::command]
 fn config_instagram_auth_set(
@@ -13467,6 +13683,7 @@ fn config_instagram_auth_set(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// "Test saved Instagram session" — mirrors `config_youtube_auth_preflight`.
 #[tauri::command]
 async fn config_instagram_auth_preflight(
@@ -13559,6 +13776,7 @@ fn tools_ffmpeg_install(state: State<'_, AppState>) -> Result<tools::FfmpegTools
     tools::install_ffmpeg_tools(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_ytdlp_status(
     state: State<'_, AppState>,
@@ -13753,6 +13971,9 @@ fn tools_phase2_packs_setup_estimate() -> tools::Phase2PacksSetupEstimate {
 }
 
 /// Exact canonical install + existing per-job journal; shared by original Tauri and token-authenticated read route.
+// WP-0354 MT-04: no SurrealDB code calls this (its callers are the SQLite transfer-status command
+// and its proof delay), so a SurrealDB build does not compile it.
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(crate) fn phase2_transfer_status_readback(paths: &AppPaths, job_id: &str) -> Result<serde_json::Value, String> {
         uuid::Uuid::parse_str(&job_id).map_err(|_| "invalid exact install job ID".to_string())?;
         // WP-0353: the SurrealDB desktop has no pack-install job type, so no install owns a transfer.
@@ -13778,6 +13999,7 @@ pub(crate) fn phase2_transfer_status_readback(paths: &AppPaths, job_id: &str) ->
         Ok(serde_json::json!({"canonical_install":receipt,"owner":owner,"transfer":transfer}))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_phase2_transfer_status(state: State<'_, AppState>, job_id: String) -> Result<serde_json::Value, String> {
     let paths=state.paths.clone();
@@ -13785,6 +14007,7 @@ async fn tools_phase2_transfer_status(state: State<'_, AppState>, job_id: String
     phase2_transfer_delay::delay(&state,&authentic).await;
     Ok(authentic)
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_phase2_packs_install_latest_state(
     state: State<'_, AppState>,
@@ -13953,6 +14176,7 @@ async fn tools_tts_preview_install(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_tts_neural_local_v1_status(
     state: State<'_, AppState>,
@@ -13963,6 +14187,7 @@ async fn tools_tts_neural_local_v1_status(
         .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_tts_neural_local_v1_install(
     state: State<'_, AppState>,
@@ -13989,6 +14214,7 @@ async fn tools_tts_neural_local_v1_install(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_tts_voice_preserving_local_v1_status(
     state: State<'_, AppState>,
@@ -14070,6 +14296,7 @@ async fn voice_backends_snapshot(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn voice_benchmark_generate(
@@ -14196,6 +14423,7 @@ async fn voice_benchmark_leaderboard_export(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn voice_reference_curation_generate(
@@ -14252,6 +14480,7 @@ async fn voice_reference_curation_load(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn voice_reference_curation_apply(
@@ -14282,6 +14511,7 @@ async fn voice_reference_curation_apply(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn voice_reference_candidates_generate(
@@ -14328,6 +14558,7 @@ async fn voice_reference_candidates_load(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn voice_reference_candidates_apply(
@@ -14358,6 +14589,7 @@ async fn voice_reference_candidates_apply(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_voice_plan_get(
@@ -14378,6 +14610,7 @@ async fn item_voice_plan_get(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_voice_plan_upsert(
@@ -14399,6 +14632,7 @@ async fn item_voice_plan_upsert(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_voice_plan_delete(
@@ -14419,6 +14653,7 @@ async fn item_voice_plan_delete(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_voice_plan_promote_recommendation(
@@ -14441,6 +14676,7 @@ async fn item_voice_plan_promote_recommendation(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn item_voice_plan_promote_benchmark_candidate(
@@ -14558,6 +14794,7 @@ async fn tools_tts_preview_pyttsx3_voices(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn speakers_list(
     state: State<'_, AppState>,
@@ -14566,6 +14803,7 @@ fn speakers_list(
     speakers::list_item_speaker_settings(&state.paths, &item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn speakers_upsert(
     state: State<'_, AppState>,
@@ -14600,6 +14838,7 @@ fn speakers_upsert(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_list(
     state: State<'_, AppState>,
@@ -14612,6 +14851,7 @@ async fn voice_templates_list(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_get(
     state: State<'_, AppState>,
@@ -14625,6 +14865,7 @@ async fn voice_templates_get(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_create_from_item(
     state: State<'_, AppState>,
@@ -14640,6 +14881,7 @@ async fn voice_templates_create_from_item(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_delete(
     state: State<'_, AppState>,
@@ -14653,6 +14895,7 @@ async fn voice_templates_delete(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_update_speaker(
     state: State<'_, AppState>,
@@ -14669,6 +14912,7 @@ async fn voice_templates_update_speaker(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_add_reference(
     state: State<'_, AppState>,
@@ -14692,6 +14936,7 @@ async fn voice_templates_add_reference(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_remove_reference(
     state: State<'_, AppState>,
@@ -14713,6 +14958,7 @@ async fn voice_templates_remove_reference(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_apply_to_item(
     state: State<'_, AppState>,
@@ -14736,6 +14982,7 @@ async fn voice_templates_apply_to_item(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_clear_voice_plan_default(
     state: State<'_, AppState>,
@@ -14750,6 +14997,7 @@ async fn voice_templates_clear_voice_plan_default(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_templates_promote_benchmark_candidate_default(
     state: State<'_, AppState>,
@@ -14775,6 +15023,7 @@ async fn voice_templates_promote_benchmark_candidate_default(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_list(
     state: State<'_, AppState>,
@@ -14787,6 +15036,7 @@ async fn voice_cast_packs_list(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_get(
     state: State<'_, AppState>,
@@ -14800,6 +15050,7 @@ async fn voice_cast_packs_get(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_create_from_template(
     state: State<'_, AppState>,
@@ -14815,6 +15066,7 @@ async fn voice_cast_packs_create_from_template(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_update(
     state: State<'_, AppState>,
@@ -14829,6 +15081,7 @@ async fn voice_cast_packs_update(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_delete(
     state: State<'_, AppState>,
@@ -14842,6 +15095,7 @@ async fn voice_cast_packs_delete(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_apply_to_item(
     state: State<'_, AppState>,
@@ -14865,6 +15119,7 @@ async fn voice_cast_packs_apply_to_item(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_clear_voice_plan_default(
     state: State<'_, AppState>,
@@ -14879,6 +15134,7 @@ async fn voice_cast_packs_clear_voice_plan_default(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_cast_packs_promote_benchmark_candidate_default(
     state: State<'_, AppState>,
@@ -14904,6 +15160,7 @@ async fn voice_cast_packs_promote_benchmark_candidate_default(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_list(
     state: State<'_, AppState>,
@@ -14918,6 +15175,7 @@ async fn voice_library_list(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_get(
     state: State<'_, AppState>,
@@ -14931,6 +15189,7 @@ async fn voice_library_get(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_create(
     state: State<'_, AppState>,
@@ -14947,6 +15206,7 @@ async fn voice_library_create(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_create_from_item_speaker(
     state: State<'_, AppState>,
@@ -14972,6 +15232,7 @@ async fn voice_library_create_from_item_speaker(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_update(
     state: State<'_, AppState>,
@@ -14987,6 +15248,7 @@ async fn voice_library_update(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_add_reference(
     state: State<'_, AppState>,
@@ -15003,6 +15265,7 @@ async fn voice_library_add_reference(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_remove_reference(
     state: State<'_, AppState>,
@@ -15018,6 +15281,7 @@ async fn voice_library_remove_reference(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_apply_to_item(
     state: State<'_, AppState>,
@@ -15039,6 +15303,7 @@ async fn voice_library_apply_to_item(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_fork(
     state: State<'_, AppState>,
@@ -15054,6 +15319,7 @@ async fn voice_library_fork(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_delete(
     state: State<'_, AppState>,
@@ -15067,6 +15333,7 @@ async fn voice_library_delete(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn voice_library_suggest_for_item(
     state: State<'_, AppState>,
@@ -15120,6 +15387,7 @@ async fn voice_cleanup_list_for_speaker(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_list(
     state: State<'_, AppState>,
@@ -15139,6 +15407,7 @@ async fn library_list(
     result.map_err(|e| trace_database_command_error(&trace_paths, "library_list", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_query(
     state: State<'_, AppState>,
@@ -15198,6 +15467,7 @@ async fn library_query(
     result.map_err(|e| trace_database_command_error(&trace_paths, "library_query", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_selection_snapshot(
     state: State<'_, AppState>,
@@ -15221,6 +15491,7 @@ async fn library_selection_snapshot(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn playlist_exclusion_page(
     state: State<'_, AppState>,
@@ -15237,6 +15508,7 @@ async fn playlist_exclusion_page(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn playlist_exclusion_matching_ids(
     state: State<'_, AppState>,
@@ -15250,6 +15522,7 @@ async fn playlist_exclusion_matching_ids(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn playlist_exclude_selected(
     state: State<'_, AppState>,
@@ -15263,6 +15536,7 @@ async fn playlist_exclude_selected(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn playlist_restore_selected(
     state: State<'_, AppState>,
@@ -15276,6 +15550,7 @@ async fn playlist_restore_selected(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_subscription_removal_history(
     state: State<'_, AppState>,
@@ -15291,6 +15566,7 @@ async fn library_subscription_removal_history(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_file_delete(
     state: State<'_, AppState>,
@@ -15307,6 +15583,7 @@ async fn library_file_delete(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn image_subscriptions_list(state: State<'_, AppState>) -> Result<Vec<voxvulgi_engine::image_subscriptions::ImageSubscriptionRow>, String> {
     let paths = state.paths.clone();
@@ -15314,6 +15591,7 @@ async fn image_subscriptions_list(state: State<'_, AppState>) -> Result<Vec<voxv
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn image_subscriptions_upsert(
     state: State<'_, AppState>,
@@ -15324,6 +15602,7 @@ async fn image_subscriptions_upsert(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn image_subscriptions_queue_one(state: State<'_, AppState>, id: String) -> Result<Vec<jobs::JobRow>, String> {
     let paths = state.paths.clone();
@@ -15331,6 +15610,7 @@ async fn image_subscriptions_queue_one(state: State<'_, AppState>, id: String) -
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn image_subscriptions_queue_due(state: State<'_, AppState>) -> Result<Vec<jobs::JobRow>, String> {
     let paths = state.paths.clone();
@@ -15338,6 +15618,7 @@ async fn image_subscriptions_queue_due(state: State<'_, AppState>) -> Result<Vec
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn image_subscriptions_archive(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let paths = state.paths.clone();
@@ -15345,6 +15626,7 @@ async fn image_subscriptions_archive(state: State<'_, AppState>, id: String) -> 
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_operator_deleted_redownload(
     state: State<'_, AppState>,
@@ -15361,6 +15643,7 @@ async fn library_operator_deleted_redownload(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_list_youtube_video_candidates(
     state: State<'_, AppState>,
@@ -15380,6 +15663,7 @@ async fn library_list_youtube_video_candidates(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0268 canonical single-video history. This intentionally has a new command name rather
 /// than reusing the legacy broad-candidate command so consumers cannot mistake a heuristic list
 /// for durable provenance.
@@ -15413,6 +15697,7 @@ async fn library_youtube_single_history(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// Secondary diagnostic count for the Single videos workspace. Kept separate from the canonical
 /// page so a cold full-library legacy scan cannot delay navigation or history rendering.
 #[tauri::command]
@@ -15439,6 +15724,7 @@ async fn library_youtube_single_unclassified_total(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// Run one bounded legacy-provenance backfill step. Callers can repeat while `has_more` is true;
 /// no schema migration or output-path inference occurs on the UI thread.
 #[tauri::command]
@@ -15463,6 +15749,7 @@ async fn library_download_lineage_backfill_step(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_resync_local_fallback(
     state: State<'_, AppState>,
@@ -15478,6 +15765,7 @@ async fn library_resync_local_fallback(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn localization_workspace_list(
     state: State<'_, AppState>,
@@ -15488,6 +15776,7 @@ fn localization_workspace_list(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn library_get(
     state: State<'_, AppState>,
@@ -15498,6 +15787,7 @@ fn library_get(
         .map_err(|e| trace_database_command_error(&state.paths, "library_get", e.to_string()))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_list(
     state: State<'_, AppState>,
@@ -15513,6 +15803,7 @@ async fn youtube_subscriptions_list(
     result.map_err(|e| trace_database_command_error(&trace_paths, "youtube_subscriptions_list", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_output_dir(
     state: State<'_, AppState>,
@@ -15521,6 +15812,7 @@ async fn youtube_subscriptions_output_dir(
     shell_paths::subscription_folder(state.paths.clone(), id, shell_paths::SubscriptionKind::Youtube).await
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_preview_output_dir(
     state: State<'_, AppState>,
@@ -15530,6 +15822,7 @@ fn youtube_subscriptions_preview_output_dir(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_upsert(
     state: State<'_, AppState>,
@@ -15540,6 +15833,7 @@ async fn youtube_subscriptions_upsert(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_find_known_source(
     state: State<'_, AppState>,
@@ -15554,6 +15848,7 @@ async fn youtube_subscriptions_find_known_source(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_subscribe(
     state: State<'_, AppState>,
@@ -15568,6 +15863,7 @@ async fn youtube_subscriptions_subscribe(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_set_library(
     state: State<'_, AppState>,
@@ -15578,6 +15874,7 @@ fn youtube_subscriptions_set_library(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_set_manual_status(
     state: State<'_, AppState>,
@@ -15605,11 +15902,13 @@ fn youtube_subscriptions_set_manual_status(
     Ok(receipt)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     subscriptions::delete_youtube_subscription(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn video_libraries_list(
     state: State<'_, AppState>,
@@ -15625,6 +15924,7 @@ async fn video_libraries_list(
     result.map_err(|e| trace_database_command_error(&trace_paths, "video_libraries_list", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn video_libraries_upsert(
     state: State<'_, AppState>,
@@ -15634,6 +15934,7 @@ fn video_libraries_upsert(
     video_libraries::upsert_video_library(&state.paths, library).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn video_libraries_set_active(
     state: State<'_, AppState>,
@@ -15643,6 +15944,7 @@ fn video_libraries_set_active(
     video_libraries::set_active_video_library(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn video_libraries_remove(
     state: State<'_, AppState>,
@@ -15651,6 +15953,7 @@ fn video_libraries_remove(
     video_libraries::remove_video_library(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn video_library_bundle_export(
     state: State<'_, AppState>,
@@ -15666,6 +15969,7 @@ async fn video_library_bundle_export(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn video_library_bundle_import(
     state: State<'_, AppState>,
@@ -15681,6 +15985,7 @@ async fn video_library_bundle_import(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn video_library_metadata_transfer(
     state: State<'_, AppState>,
@@ -15695,6 +16000,7 @@ async fn video_library_metadata_transfer(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_queue_one(
     state: State<'_, AppState>,
@@ -15703,6 +16009,7 @@ fn youtube_subscriptions_queue_one(
     subscriptions::queue_youtube_subscription(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // FREEZE FIX (2026-06-16): same as update_all — enqueuing the due subscriptions resolves
 // each one's output dir (can stat a NAS path), so do it on a background thread instead of
 // the UI thread. Returns immediately; jobs appear in the recurring lane as they are created.
@@ -15722,6 +16029,7 @@ fn youtube_subscriptions_queue_all_active(state: State<'_, AppState>) -> Result<
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0254/WP-0255: "Update all subscriptions" button — clears any recurring "Stop" and
 // refreshes every active subscription now (ignores the due gate). Feeds the conservative
 // recurring lane so it cannot starve single one-off downloads.
@@ -15747,6 +16055,7 @@ fn youtube_subscriptions_update_all(state: State<'_, AppState>) -> Result<(), St
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0254: "Stop" button — pauses only the recurring lane (playlist/channel/subscription
 // syncing). Single one-off downloads and localization keep running. Queued recurring work
 // is remembered and resumes on next startup or "Update all".
@@ -15755,11 +16064,13 @@ fn youtube_subscriptions_stop_recurring(state: State<'_, AppState>) -> Result<bo
     jobs::set_recurring_paused(&state.paths, true).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_recurring_paused(state: State<'_, AppState>) -> Result<bool, String> {
     jobs::is_recurring_paused(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_export_json(
     state: State<'_, AppState>,
@@ -15790,6 +16101,7 @@ fn subscriptions_export_settings_set(
     subscriptions::set_subscriptions_export_dir(&state.paths, dir).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn subscriptions_export_now(
     state: State<'_, AppState>,
@@ -15802,6 +16114,7 @@ async fn subscriptions_export_now(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_import_json(
     state: State<'_, AppState>,
@@ -15814,6 +16127,7 @@ fn youtube_subscriptions_import_json(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_import_4kvdp_dir(
     state: State<'_, AppState>,
@@ -15826,6 +16140,7 @@ fn youtube_subscriptions_import_4kvdp_dir(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_import_4kvdp_state(
     state: State<'_, AppState>,
@@ -15853,6 +16168,7 @@ async fn youtube_subscriptions_import_4kvdp_state(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_imported_identity_enrich_4kvdp(
     state: State<'_, AppState>,
@@ -15882,6 +16198,7 @@ async fn youtube_imported_identity_enrich_4kvdp(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscription_groups_list(
     state: State<'_, AppState>,
@@ -15899,6 +16216,7 @@ async fn youtube_subscription_groups_list(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscription_groups_upsert(
     state: State<'_, AppState>,
@@ -15907,6 +16225,7 @@ fn youtube_subscription_groups_upsert(
     subscriptions::upsert_youtube_subscription_group(&state.paths, group).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscription_groups_delete(
     state: State<'_, AppState>,
@@ -15915,6 +16234,7 @@ fn youtube_subscription_groups_delete(
     subscriptions::delete_youtube_subscription_group(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscription_groups_set_for_subscription(
     state: State<'_, AppState>,
@@ -15925,6 +16245,7 @@ fn youtube_subscription_groups_set_for_subscription(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscription_groups_clear_memberships(
     state: State<'_, AppState>,
@@ -15933,6 +16254,7 @@ fn youtube_subscription_groups_clear_memberships(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_queue_group(
     state: State<'_, AppState>,
@@ -15942,6 +16264,7 @@ fn youtube_subscriptions_queue_group(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn youtube_subscriptions_seed_archive_scan(
     state: State<'_, AppState>,
@@ -15956,6 +16279,7 @@ fn youtube_subscriptions_seed_archive_scan(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_archive_stats(
     state: State<'_, AppState>,
@@ -15990,6 +16314,7 @@ async fn youtube_subscriptions_archive_stats(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_active_refresh_ids(
     state: State<'_, AppState>,
@@ -16010,6 +16335,7 @@ async fn youtube_subscriptions_active_refresh_ids(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0261: live per-subscription activity for the consumer "Processing now" signal.
 #[tauri::command]
 async fn youtube_subscriptions_activity(
@@ -16028,6 +16354,7 @@ async fn youtube_subscriptions_activity(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0257 pacing follow-up: live per-subscription DOWNLOAD activity (queued + running child
 // downloads and the current running title). Unlike youtube_subscriptions_activity, this keeps
 // reporting a subscription's downloads after its refresh finished enumerating, so the UI can show
@@ -16067,6 +16394,7 @@ async fn subscription_download_activity(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn subscription_projections_rebuild(
     state: State<'_, AppState>,
@@ -16093,6 +16421,7 @@ async fn subscription_projections_rebuild(
     result
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0257/WP-0284: READ-ONLY per-subscription detail projections. Available and
 // operator-deleted items come from canonical source membership; pending items come from queued
 // download jobs. Runs on the blocking pool over bounded read-only queries, so it never locks the
@@ -16115,6 +16444,7 @@ async fn youtube_subscription_videos(
     result.map_err(|e| trace_database_command_error(&trace_paths, "youtube_subscription_videos", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_subscriptions_import_existing_downloads(
     state: State<'_, AppState>,
@@ -16167,6 +16497,7 @@ async fn legacy_archive_analyze(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn instagram_subscriptions_list(
     state: State<'_, AppState>,
@@ -16176,6 +16507,7 @@ fn instagram_subscriptions_list(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn instagram_subscriptions_upsert(
     state: State<'_, AppState>,
@@ -16186,6 +16518,7 @@ async fn instagram_subscriptions_upsert(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn instagram_subscriptions_subscribe(
     state: State<'_, AppState>,
@@ -16196,12 +16529,14 @@ async fn instagram_subscriptions_subscribe(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn instagram_subscriptions_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     instagram_subscriptions::delete_instagram_subscription(&state.paths, &id)
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn instagram_subscriptions_queue_one(
     state: State<'_, AppState>,
@@ -16211,6 +16546,7 @@ fn instagram_subscriptions_queue_one(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn instagram_subscriptions_queue_all_active(
     state: State<'_, AppState>,
@@ -16228,6 +16564,7 @@ fn instagram_subscriptions_queue_all_active(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn instagram_subscriptions_output_dir(
     state: State<'_, AppState>,
@@ -16236,6 +16573,7 @@ async fn instagram_subscriptions_output_dir(
     shell_paths::subscription_folder(state.paths.clone(), id, shell_paths::SubscriptionKind::Instagram).await
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tools_instagram_profile_provider_status(
     state: State<'_, AppState>,
@@ -16248,6 +16586,7 @@ async fn tools_instagram_profile_provider_status(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn tiktok_subscriptions_list(
     state: State<'_, AppState>,
@@ -16257,6 +16596,7 @@ fn tiktok_subscriptions_list(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tiktok_subscriptions_upsert(
     state: State<'_, AppState>,
@@ -16267,6 +16607,7 @@ async fn tiktok_subscriptions_upsert(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn tiktok_subscriptions_subscribe(
     state: State<'_, AppState>,
@@ -16277,11 +16618,13 @@ async fn tiktok_subscriptions_subscribe(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn tiktok_subscriptions_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     tiktok_subscriptions::delete_tiktok_subscription(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn tiktok_subscriptions_queue_one(
     state: State<'_, AppState>,
@@ -16290,6 +16633,7 @@ fn tiktok_subscriptions_queue_one(
     tiktok_subscriptions::queue_tiktok_subscription(&state.paths, &id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn tiktok_subscriptions_queue_all_active(
     state: State<'_, AppState>,
@@ -16298,6 +16642,7 @@ fn tiktok_subscriptions_queue_all_active(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn download_presets_get(
     state: State<'_, AppState>,
@@ -16403,6 +16748,7 @@ fn download_presets_import_json(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn subtitles_list_tracks(
     state: State<'_, AppState>,
@@ -16411,6 +16757,7 @@ fn subtitles_list_tracks(
     subtitle_tracks::list_tracks(&state.paths, &item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn subtitles_load_track(
     state: State<'_, AppState>,
@@ -16419,6 +16766,7 @@ fn subtitles_load_track(
     subtitle_tracks::load_document(&state.paths, &track_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn subtitles_save_new_version(
     state: State<'_, AppState>,
@@ -16428,6 +16776,7 @@ fn subtitles_save_new_version(
     subtitle_tracks::save_new_version(&state.paths, &track_id, doc).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn subtitles_export_doc_srt(
     doc: subtitles::SubtitleDocument,
@@ -16437,6 +16786,7 @@ fn subtitles_export_doc_srt(
     subtitle_tracks::export_document_srt(&doc, &out_path).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn subtitles_export_doc_vtt(
     doc: subtitles::SubtitleDocument,
@@ -16449,6 +16799,7 @@ fn subtitles_export_doc_vtt(
 // Activity views can poll concurrently. Limit their database work before read admission.
 static JOB_ACTIVITY_PROJECTION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_activity_page(state: State<'_, AppState>, source: String, view: String, offset: usize, limit: usize) -> Result<serde_json::Value, String> {
     let _timer = InvokeTimer::start(state.paths.clone(), "jobs_activity_page");
@@ -16464,6 +16815,7 @@ async fn jobs_activity_page(state: State<'_, AppState>, source: String, view: St
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_activity_page", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_list(
     state: State<'_, AppState>,
@@ -16481,6 +16833,7 @@ async fn jobs_list(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_list", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_list_live(state: State<'_, AppState>) -> Result<Vec<jobs::JobRow>, String> {
     let _timer = InvokeTimer::start(state.paths.clone(), "jobs_list_live");
@@ -16494,6 +16847,7 @@ async fn jobs_list_live(state: State<'_, AppState>) -> Result<Vec<jobs::JobRow>,
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_list_live", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_overview(
     state: State<'_, AppState>,
@@ -16524,6 +16878,7 @@ async fn jobs_overview(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_overview", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_track_activity(
     state: State<'_, AppState>,
@@ -16544,6 +16899,7 @@ async fn jobs_track_activity(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_track_activity", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_progress_many(
     state: State<'_, AppState>,
@@ -16560,6 +16916,7 @@ async fn jobs_progress_many(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_progress_many", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_search(
     state: State<'_, AppState>,
@@ -16579,6 +16936,7 @@ async fn jobs_search(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_search", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_search_page(
     state: State<'_, AppState>,
@@ -16598,6 +16956,7 @@ async fn jobs_search_page(
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_group_members(
     state: State<'_, AppState>, query: String, group_key: String,
@@ -16608,6 +16967,7 @@ async fn jobs_group_members(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_groups_page(
     state: State<'_, AppState>, query: String, limit: usize, offset: usize,
@@ -16618,6 +16978,7 @@ async fn jobs_groups_page(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_subscription_index_status(
     state: State<'_, AppState>,
@@ -16632,6 +16993,7 @@ async fn jobs_subscription_index_status(
         .await.map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_list_for_item(
     state: State<'_, AppState>,
@@ -16656,6 +17018,7 @@ async fn jobs_list_for_item(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_list_for_item", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_import_local(
     state: State<'_, AppState>,
@@ -16672,6 +17035,7 @@ fn jobs_enqueue_import_local(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_install_phase2_packs_v1(
     state: State<'_, AppState>,
@@ -16683,6 +17047,7 @@ fn jobs_enqueue_install_phase2_packs_v1(
     Ok(value)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_enqueue_download_batch(
     state: State<'_, AppState>,
@@ -16711,6 +17076,7 @@ async fn jobs_enqueue_download_batch(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_enqueue_download_batch", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_start_selected_downloads(state: State<'_, AppState>, job_ids: Vec<String>, mode: String) -> Result<jobs::SelectedDownloadStartReceipt, String> {
     let paths = state.paths.clone();
@@ -16719,6 +17085,7 @@ async fn jobs_start_selected_downloads(state: State<'_, AppState>, job_ids: Vec<
     Ok(receipt)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_enqueue_selected_download_batch(
     state: State<'_, AppState>, urls: Vec<String>, auth_cookie: Option<String>,
@@ -16737,12 +17104,14 @@ async fn jobs_enqueue_selected_download_batch(
     Ok(receipt)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_queued_download_batch_ids(state: State<'_, AppState>, batch_id: String) -> Result<Vec<String>, String> {
     let paths = state.paths.clone();
     tauri::async_runtime::spawn_blocking(move || jobs::queued_foreground_download_batch_ids(&paths, &batch_id).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_download_preflight(
     state: State<'_, AppState>,
@@ -16790,6 +17159,7 @@ async fn library_download_preflight(
     result
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_canonical_media_relocate(
     state: State<'_, AppState>,
@@ -16805,6 +17175,7 @@ async fn library_canonical_media_relocate(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_canonical_source_replace(
     state: State<'_, AppState>,
@@ -16821,6 +17192,7 @@ async fn library_canonical_source_replace(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn library_canonical_record_remove(
     state: State<'_, AppState>,
@@ -16834,6 +17206,7 @@ async fn library_canonical_record_remove(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_instagram_batch(
     state: State<'_, AppState>,
@@ -16854,6 +17227,7 @@ fn jobs_enqueue_instagram_batch(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn provider_transfer_settings_get(
     state: State<'_, AppState>,
@@ -16861,6 +17235,7 @@ fn provider_transfer_settings_get(
     config::load_provider_transfer_settings(&state.paths).map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn provider_transfer_settings_set(
     state: State<'_, AppState>,
@@ -16870,6 +17245,7 @@ fn provider_transfer_settings_set(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_tiktok_batch(
     state: State<'_, AppState>,
@@ -16890,6 +17266,7 @@ fn jobs_enqueue_tiktok_batch(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_image_batch(
     state: State<'_, AppState>,
@@ -16918,11 +17295,13 @@ fn jobs_enqueue_image_batch(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_dummy(state: State<'_, AppState>, seconds: u64) -> Result<jobs::JobRow, String> {
     jobs::enqueue_dummy_sleep(&state.paths, seconds).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_asr_local(
     state: State<'_, AppState>,
@@ -16932,6 +17311,7 @@ fn jobs_enqueue_asr_local(
     jobs::enqueue_asr_local(&state.paths, item_id, lang).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_translate_local(
     state: State<'_, AppState>,
@@ -16941,6 +17321,7 @@ fn jobs_enqueue_translate_local(
     jobs::enqueue_translate_local(&state.paths, item_id, source_track_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_diarize_local_v1(
     state: State<'_, AppState>,
@@ -16973,6 +17354,7 @@ fn jobs_enqueue_diarize_local_v1(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_tts_preview_pyttsx3_v1(
     state: State<'_, AppState>,
@@ -16983,6 +17365,7 @@ fn jobs_enqueue_tts_preview_pyttsx3_v1(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_tts_neural_local_v1(
     state: State<'_, AppState>,
@@ -16993,6 +17376,7 @@ fn jobs_enqueue_tts_neural_local_v1(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn quiet_dub_admission<T>(
     quiet_agent: bool,
     safe_mode: &AtomicBool,
@@ -17005,6 +17389,7 @@ fn quiet_dub_admission<T>(
     admit()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_dub_voice_preserving_v1(
     state: State<'_, AppState>,
@@ -17018,6 +17403,7 @@ fn jobs_enqueue_dub_voice_preserving_v1(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_experimental_voice_backend_render_v1(
     state: State<'_, AppState>,
@@ -17068,6 +17454,7 @@ fn jobs_enqueue_experimental_voice_backend_render_v1(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_experimental_backend_batch_v1(
     state: State<'_, AppState>,
@@ -17076,6 +17463,7 @@ fn jobs_enqueue_experimental_backend_batch_v1(
     jobs::enqueue_experimental_backend_batch_v1(&state.paths, request).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_mix_dub_preview_v1(
     state: State<'_, AppState>,
@@ -17110,6 +17498,7 @@ fn jobs_enqueue_mix_dub_preview_v1(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_mux_dub_preview_v1(
     state: State<'_, AppState>,
@@ -17141,6 +17530,7 @@ fn jobs_enqueue_mux_dub_preview_v1(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_separate_audio_spleeter(
     state: State<'_, AppState>,
@@ -17149,6 +17539,7 @@ fn jobs_enqueue_separate_audio_spleeter(
     jobs::enqueue_separate_audio_spleeter(&state.paths, item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_separate_audio_demucs_v1(
     state: State<'_, AppState>,
@@ -17157,6 +17548,7 @@ fn jobs_enqueue_separate_audio_demucs_v1(
     jobs::enqueue_separate_audio_demucs_v1(&state.paths, item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_clean_vocals_v1(
     state: State<'_, AppState>,
@@ -17165,6 +17557,7 @@ fn jobs_enqueue_clean_vocals_v1(
     jobs::enqueue_clean_vocals_v1(&state.paths, item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_qc_report_v1(
     state: State<'_, AppState>,
@@ -17187,6 +17580,7 @@ fn jobs_enqueue_qc_report_v1(
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_export_pack_v1(
     state: State<'_, AppState>,
@@ -17195,6 +17589,7 @@ fn jobs_enqueue_export_pack_v1(
     jobs::enqueue_export_pack_v1(&state.paths, item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_localization_batch_v1(
     state: State<'_, AppState>,
@@ -17203,6 +17598,7 @@ fn jobs_enqueue_localization_batch_v1(
     jobs::enqueue_localization_batch_v1(&state.paths, request).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_localization_run_v1(
     state: State<'_, AppState>,
@@ -17211,6 +17607,7 @@ fn jobs_enqueue_localization_run_v1(
     jobs::enqueue_localization_run_v1(&state.paths, request).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_enqueue_voice_ab_preview_v1(
     state: State<'_, AppState>,
@@ -17219,6 +17616,7 @@ fn jobs_enqueue_voice_ab_preview_v1(
     jobs::enqueue_voice_ab_preview_v1(&state.paths, request).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn jobs_cancel(
@@ -17234,11 +17632,13 @@ fn jobs_cancel(
     jobs::cancel_job(&state.paths, &job_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_cancel_all(state: State<'_, AppState>) -> Result<usize, String> {
     jobs::cancel_all_jobs(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn jobs_delete_terminal(
@@ -17254,6 +17654,7 @@ fn jobs_delete_terminal(
     jobs::delete_terminal_job(&state.paths, &job_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_delete_terminal_matching_search(
     state: State<'_, AppState>,
@@ -17264,6 +17665,7 @@ fn jobs_delete_terminal_matching_search(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_queue_control_get(
     state: State<'_, AppState>,
@@ -17279,6 +17681,7 @@ async fn jobs_queue_control_get(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_queue_control_get", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_queue_control_set(
     state: State<'_, AppState>,
@@ -17293,6 +17696,7 @@ async fn jobs_queue_control_set(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn jobs_recover_orphaned_running(
     state: State<'_, AppState>,
@@ -17349,6 +17753,7 @@ async fn jobs_recover_orphaned_running(
     Ok(receipt)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_queue_identity_reconcile(
     state: State<'_, AppState>,
@@ -17370,6 +17775,7 @@ async fn youtube_queue_identity_reconcile(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_get(
     state: State<'_, AppState>,
@@ -17379,6 +17785,7 @@ fn media_cleanup_get(
     media_cleanup::get_run(&state.paths, &run_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_latest(
     state: State<'_, AppState>,
@@ -17386,6 +17793,7 @@ fn media_cleanup_latest(
     media_cleanup::latest_run(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_create(
     state: State<'_, AppState>,
@@ -17397,6 +17805,7 @@ fn media_cleanup_create(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_inventory_advance(
     state: State<'_, AppState>,
@@ -17412,6 +17821,7 @@ async fn media_cleanup_inventory_advance(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_hash_advance(
     state: State<'_, AppState>,
@@ -17427,6 +17837,7 @@ async fn media_cleanup_hash_advance(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_reconciliation_preview(
     state: State<'_, AppState>,
@@ -17441,6 +17852,7 @@ async fn media_cleanup_reconciliation_preview(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_reconciliation_apply(
     state: State<'_, AppState>,
@@ -17455,6 +17867,7 @@ async fn media_cleanup_reconciliation_apply(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_groups(
     state: State<'_, AppState>,
@@ -17464,6 +17877,7 @@ fn media_cleanup_groups(
     media_cleanup::list_groups(&state.paths, &run_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_variants(
     state: State<'_, AppState>,
@@ -17473,6 +17887,7 @@ fn media_cleanup_variants(
     media_cleanup::list_variants(&state.paths, &run_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn media_cleanup_group_decide(
     state: State<'_, AppState>,
@@ -17492,6 +17907,7 @@ fn media_cleanup_group_decide(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_apply(
     state: State<'_, AppState>,
@@ -17506,6 +17922,7 @@ async fn media_cleanup_apply(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn media_cleanup_rollback(
     state: State<'_, AppState>,
@@ -17520,6 +17937,7 @@ async fn media_cleanup_rollback(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_runtime_settings_get(
     state: State<'_, AppState>,
@@ -17530,6 +17948,7 @@ fn jobs_runtime_settings_get(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_runtime_settings_set(
     state: State<'_, AppState>,
@@ -17540,6 +17959,7 @@ fn jobs_runtime_settings_set(
     jobs::set_runtime_max_concurrency(&state.paths, max_concurrency).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0270 canonical controls/snapshot getter. The response is intentionally identical to
 /// GET /agent/jobs_tracks and the `jobs_tracks` diagnostics-app-state field.
 #[tauri::command]
@@ -17559,6 +17979,7 @@ async fn jobs_track_runtime_get(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_track_runtime_get", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0270 atomic six-track setting update. Engine validation happens before the transaction;
 /// after commit this returns the same canonical snapshot a fresh runner/bridge read observes.
 #[tauri::command]
@@ -17571,12 +17992,14 @@ fn jobs_track_runtime_set(
     jobs::get_job_tracks_runtime_snapshot(&state.paths).map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // WP-0257 (#3/#4): operator-tunable anti-bot pacing (Options -> Anti-bot pacing).
 #[tauri::command]
 fn antibot_pacing_get(state: State<'_, AppState>) -> Result<jobs::AntiBotPacingSettings, String> {
     jobs::get_antibot_pacing(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn antibot_pacing_set(
     state: State<'_, AppState>,
@@ -17626,6 +18049,7 @@ fn provider_verification_foreground_demand(
     Ok(receipt)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_status_get(
     state: State<'_, AppState>,
@@ -17654,6 +18078,7 @@ async fn youtube_protection_status_get(
     result
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_controlled_probe(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let paths = state.paths.clone();
@@ -17662,6 +18087,7 @@ async fn youtube_controlled_probe(state: State<'_, AppState>) -> Result<serde_js
     }).await.map_err(|e|e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_return_to_baseline(
     state: State<'_, AppState>,
@@ -17688,6 +18114,7 @@ async fn youtube_protection_return_to_baseline(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_history_get(
     state: State<'_, AppState>,
@@ -17730,6 +18157,7 @@ struct YoutubeProtectionSnapshot {
     verified_at_ms: i64,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// One bounded ordinary-page projection for both YouTube protection lanes.
 ///
 /// The reads remain sequential, read-only, and operation-attributed. Full history replay is
@@ -17783,6 +18211,7 @@ async fn youtube_protection_snapshot_get(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_history_replay(
     state: State<'_, AppState>,
@@ -17814,6 +18243,7 @@ async fn youtube_protection_history_replay(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_tuning_get(
     state: State<'_, AppState>,
@@ -17834,6 +18264,7 @@ async fn youtube_protection_tuning_get(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_tuning_set(
     state: State<'_, AppState>,
@@ -17859,6 +18290,7 @@ async fn youtube_protection_tuning_set(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_tuning_reset(
     state: State<'_, AppState>,
@@ -17883,6 +18315,7 @@ async fn youtube_protection_tuning_reset(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_history_export(
     state: State<'_, AppState>,
@@ -17909,6 +18342,7 @@ async fn youtube_protection_history_export(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn youtube_protection_history_reset(
     state: State<'_, AppState>,
@@ -17944,6 +18378,7 @@ async fn youtube_protection_history_reset(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_cleanup_preview(state: State<'_, AppState>) -> Result<jobs::JobCleanupPreview, String> {
     jobs::preview_jobs_cleanup(&state.paths).map_err(|e| e.to_string())
@@ -17956,6 +18391,7 @@ fn jobs_item_artifact_retention_policy(
     Ok(jobs::item_artifact_retention_policy())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_flush_cache(
     state: State<'_, AppState>,
@@ -17964,6 +18400,7 @@ fn jobs_flush_cache(
     jobs::flush_jobs_cache(&state.paths, options).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0320: backup-first terminal job-history purge. Dry-run reports the exact selection without
 /// writing; execute backs up via `VACUUM INTO` before the first delete. Runs on a blocking
 /// worker because a real execute run does a full-database `VACUUM INTO` copy.
@@ -17986,16 +18423,19 @@ async fn jobs_purge_terminal_history(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_purge_terminal_history", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_terminal_retention_get(state: State<'_, AppState>) -> Result<u32, String> {
     jobs::get_terminal_job_retention_days(&state.paths).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn jobs_terminal_retention_set(state: State<'_, AppState>, days: u32) -> Result<u32, String> {
     jobs::set_terminal_job_retention_days(&state.paths, days).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn jobs_clear_failed_for_item(
@@ -18012,6 +18452,7 @@ fn jobs_clear_failed_for_item(
     jobs::clear_failed_jobs_for_item(&state.paths, &item_id, options).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn jobs_retry(
@@ -18027,6 +18468,7 @@ fn jobs_retry(
     jobs::retry_job(&state.paths, &job_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_retry_batch_failed(
@@ -18050,6 +18492,7 @@ async fn jobs_retry_batch_failed(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_retry_batch_failed", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_retry_batch_failed_dry_run(
@@ -18075,6 +18518,7 @@ async fn jobs_retry_batch_failed_dry_run(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_repair_batch(
@@ -18098,6 +18542,7 @@ async fn jobs_repair_batch(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_repair_batch", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 fn jobs_batch_operation_start(
@@ -18247,6 +18692,7 @@ fn jobs_batch_operation_get(
         .ok_or_else(|| format!("batch operation receipt not found: {request_id}"))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_batch_detail(
@@ -18270,6 +18716,7 @@ async fn jobs_batch_detail(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_batch_detail", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_detail(
@@ -18293,6 +18740,7 @@ async fn jobs_detail(
     result.map_err(|e| trace_database_command_error(&trace_paths, "jobs_detail", e))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_backfill_titles_for_batch(
@@ -18320,6 +18768,7 @@ async fn jobs_backfill_titles_for_batch(
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 #[allow(non_snake_case)]
 async fn jobs_export_unresolved_batch(
@@ -18543,6 +18992,7 @@ fn tts_manifest_clone_segments(path: String) -> Result<Vec<TtsManifestSegmentClo
 // Glossary commands (WP-0177)
 // ---------------------------------------------------------------------------
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn glossary_get(
     state: State<'_, AppState>,
@@ -18562,6 +19012,7 @@ fn glossary_set(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn translation_style_get(
     state: State<'_, AppState>,
@@ -18570,6 +19021,7 @@ fn translation_style_get(
     translate::translation_style_load(&state.paths, &item_id).map_err(|e| e.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 fn translation_style_set(
     state: State<'_, AppState>,
@@ -18647,6 +19099,7 @@ fn agent_ui_request_complete(payload: String) {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[derive(Clone, Copy)]
 struct YoutubeRetentionWorkerPolicy {
     max_cycles_per_round: u64,
@@ -18656,6 +19109,7 @@ struct YoutubeRetentionWorkerPolicy {
     round_backoff: Duration,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn run_youtube_retention_worker_loop<D, P, C, W>(
     mut drain: D,
     mut persist: P,
@@ -18728,6 +19182,7 @@ where
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn spawn_youtube_retention_worker(paths: AppPaths) {
     if YOUTUBE_RETENTION_WORKER_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -18813,6 +19268,7 @@ fn spawn_youtube_retention_worker(paths: AppPaths) {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn wait_for_youtube_retention_cancel(timeout: Duration) -> bool {
     if YOUTUBE_RETENTION_WORKER_CANCELLED.load(Ordering::Acquire) {
         return true;
@@ -18828,6 +19284,7 @@ fn wait_for_youtube_retention_cancel(timeout: Duration) -> bool {
     YOUTUBE_RETENTION_WORKER_CANCELLED.load(Ordering::Acquire)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn cancel_youtube_retention_worker() {
     YOUTUBE_RETENTION_WORKER_CANCELLED.store(true, Ordering::Release);
     if let Some((_, wake)) = YOUTUBE_RETENTION_WORKER_WAKE.get() {
@@ -18835,6 +19292,7 @@ fn cancel_youtube_retention_worker() {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn offline_provider_verification_startup_outcome(
     verification: Result<(), String>,
 ) -> (&'static str, Option<String>) {
@@ -18879,7 +19337,10 @@ pub fn run() {
     let wants_trial = args.iter().any(|argument| argument == "--surreal-trial");
     let wants_rehearsal = args.iter().any(|argument| argument == "--surreal-rehearsal");
     let wants_installed_proof = args.iter().any(|argument| argument == surreal_desktop_mode::INSTALLED_PROOF_FLAG);
-    if cfg!(feature = "surreal_desktop_build") {
+    // WP-0354 MT-04: chosen at compile time. The SurrealDB flavour contains no SQLite startup:
+    // everything after this block is compiled only without `surreal_desktop_build`.
+    #[cfg(feature = "surreal_desktop_build")]
+    {
         if wants_trial || wants_rehearsal {
             eprintln!("This VoxVulgi build uses the normal SurrealDB startup path");
             std::process::exit(1);
@@ -18895,8 +19356,9 @@ pub fn run() {
             eprintln!("VoxVulgi SurrealDB startup failed: {error}");
             std::process::exit(1);
         }
-        return;
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
+    {
     if wants_installed_proof {
         eprintln!("Installed SurrealDB proof requires a SurrealDB desktop build");
         std::process::exit(1);
@@ -20203,12 +20665,14 @@ pub fn run() {
                 }
             }
         });
+    }
 }
 
 
 #[cfg(test)]
 mod wp0330_quiet_dub_admission_tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn fresh_safe_mode_refuses_quiet_admission_without_calling_original_enqueue() {
         let safe_mode = AtomicBool::new(false);
@@ -20221,6 +20685,7 @@ mod wp0330_quiet_dub_admission_tests {
         assert!(result.unwrap_err().contains("Safe Mode"));
         assert!(!admitted.load(Ordering::SeqCst));
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn original_operator_admission_and_quiet_allowed_mode_keep_original_result() {
         let safe_mode = AtomicBool::new(true);

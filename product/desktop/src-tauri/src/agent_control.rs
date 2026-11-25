@@ -5,11 +5,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const CATALOG: &str = include_str!("../../src/lib/agentManual.json");
+#[cfg(not(feature = "surreal_desktop_build"))]
 static OPERATIONS: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+#[cfg(not(feature = "surreal_desktop_build"))]
 static SESSION_STARTED: OnceLock<i64> = OnceLock::new();
+#[cfg(not(feature = "surreal_desktop_build"))]
 static MUTATION: OnceLock<Mutex<()>> = OnceLock::new();
+#[cfg(not(feature = "surreal_desktop_build"))]
 // Separate non-waiting admission; never hold the global mutation/UI lock for a status probe.
 static VOICE_READINESS: Mutex<()> = Mutex::new(());
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn with_voice_readiness_admission<T>(gate: &Mutex<()>, probe: impl FnOnce() -> T) -> Result<T, String> {
     let _owner = match gate.try_lock() {
         Ok(owner) => owner,
@@ -20,13 +25,16 @@ fn with_voice_readiness_admission<T>(gate: &Mutex<()>, probe: impl FnOnce() -> T
 }
 
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 static EXPLICIT_HEADLESS_RUNNER: OnceLock<Mutex<Option<jobs::JobRunnerHandle>>> = OnceLock::new();
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn stop_explicit_runner() -> bool {
     let Some(runner) = EXPLICIT_HEADLESS_RUNNER.get() else { return true; };
     let owned = runner.lock().unwrap().take();
     owned.is_none_or(|runner|runner.stop_and_join(jobs::JOB_RUNNER_SHUTDOWN_TIMEOUT).is_ok())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn ensure_explicit_headless_runner(paths: &AppPaths) -> Result<(), String> {
     let safe_mode = AGENT_APP_HANDLE.get().is_none_or(|app| app.try_state::<AppState>().is_none_or(|state| state.safe_mode_enabled.load(Ordering::SeqCst)));
     let state = agent_bridge_state().lock().unwrap();
@@ -45,12 +53,14 @@ pub(super) fn ensure_explicit_headless_runner(paths: &AppPaths) -> Result<(), St
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn record_selected_runner_start_error(receipt: &mut jobs::SelectedDownloadStartReceipt, error: String) {
     receipt.held = true;
     receipt.hold_reason = Some(format!("explicit_runner_start_failed: {error}"));
     receipt.next_eligible_at_ms = None;
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn reconcile_selected_runner_start(paths: &AppPaths, receipt: &mut jobs::SelectedDownloadStartReceipt) -> bool {
     if let Err(error) = ensure_explicit_headless_runner(paths) {
         // Admission is already durable. Return its exact original IDs instead of losing the receipt.
@@ -64,6 +74,7 @@ pub(super) fn catalog() -> Value {
     serde_json::from_str(CATALOG).expect("embedded agent manual must be valid JSON")
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn capabilities() -> Value {
     let mut value = catalog();
     let actions_enabled = agent_bridge_state().lock().unwrap().agent_headless || agent_live_actions_enabled();
@@ -78,6 +89,7 @@ pub(super) fn capabilities() -> Value {
     value
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn reconcile_receipt(mut value: Value) -> Value {
     if (value["status"] == "accepted" || value["status"] == "running") && (value["process_id"].as_u64() != Some(std::process::id() as u64) || value["session_started_at_ms"].as_i64() != Some(*SESSION_STARTED.get_or_init(now_epoch_ms_i64))) {
         value["status"] = json!("interrupted");
@@ -86,6 +98,7 @@ fn reconcile_receipt(mut value: Value) -> Value {
     value
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn validate_input(request: &Value, descriptor: &Value) -> Result<(), String> {
     let schema = &descriptor["input_schema"];
     let object = request.as_object().ok_or("request must be an object")?;
@@ -118,10 +131,12 @@ fn validate_input(request: &Value, descriptor: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn token(value: &str) -> bool {
     !value.is_empty() && value.len() <= 80 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn ids(request: &Value) -> Result<Vec<String>, String> {
     let values = request["job_ids"].as_array().ok_or("job_ids array is required")?;
     if values.is_empty() || values.len() > 25 { return Err("select 1-25 exact job IDs".into()); }
@@ -135,6 +150,7 @@ fn ids(request: &Value) -> Result<Vec<String>, String> {
     Ok(result)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn confirm(request: &Value, command: &str, ids: &[String]) -> Result<(), String> {
     let expected = format!("{}:{}", command.to_ascii_uppercase(), ids.join(","));
     if request["confirmation"].as_str() != Some(&expected) {
@@ -143,6 +159,7 @@ fn confirm(request: &Value, command: &str, ids: &[String]) -> Result<(), String>
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn safe_job(row: jobs::JobRow) -> Value {
     let params: Value = serde_json::from_str(&row.params_json).unwrap_or(Value::Null);
     json!({
@@ -164,6 +181,7 @@ pub(super) fn safe_job(row: jobs::JobRow) -> Value {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0321 S6: bounded (<=5) attempt history for a job from `job_attempt`, newest first. No
 /// engine helper exposes this shape yet, so this reads the same table the design's
 /// `reopen_terminal_download_conn` archives into, through the standard read-only lane.
@@ -189,6 +207,7 @@ fn recent_attempts(paths: &AppPaths, job_id: &str) -> Result<Vec<Value>, String>
     Ok(rows)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 /// WP-0321 S6: `jobs.retry` / `downloads.restart_current` reopen the same row for downloads
 /// (`row.id == original_id`, `attempt_no` incremented); other job types still insert a
 /// replacement row, so `reopened` is false and the replacement carries its own id.
@@ -200,12 +219,14 @@ fn reopen_receipt(original_id: &str, row: jobs::JobRow) -> Value {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn require_localization_mutation_ready() -> Result<(), String> {
     let safe_mode = AGENT_APP_HANDLE.get().is_none_or(|app| app.try_state::<AppState>().is_none_or(|state| state.safe_mode_enabled.load(Ordering::SeqCst)));
     if safe_mode { return Err("Safe Mode blocks localization mutations".into()); }
     Ok(())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn admit_original_phase2_install(state: &AppState, force: bool, nonce: Option<&str>) -> Result<(jobs::JobRow,Option<Value>),String> {
     let headless=agent_bridge_state().lock().unwrap().agent_headless;
     if !headless {
@@ -224,12 +245,14 @@ pub(super) fn admit_original_phase2_install(state: &AppState, force: bool, nonce
     Ok((row,Some(dispatch)))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn localization_dispatch_receipt(paths: &AppPaths, admission: Value) -> Value {
     // Admission is already durable; an unavailable runner must retain its original IDs.
     let runner_error = ensure_explicit_headless_runner(paths).err();
     localization_dispatch_receipt_with_runner_error(paths,admission,runner_error)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn localization_dispatch_receipt_with_runner_error(paths: &AppPaths, admission: Value, runner_error: Option<String>) -> Value {
     let queue = jobs::get_queue_control(paths).map_err(|e|e.to_string());
     let safe_mode = AGENT_APP_HANDLE.get().is_none_or(|app| app.try_state::<AppState>().is_none_or(|state| state.safe_mode_enabled.load(Ordering::SeqCst)));
@@ -238,6 +261,7 @@ fn localization_dispatch_receipt_with_runner_error(paths: &AppPaths, admission: 
     json!({"admission":admission,"held":held,"safe_mode":safe_mode,"runner_start_error":runner_error,"queue_error":queue_error,"queue":queue.ok(),"completion":"queued canonical work; inspect jobs; global pause is preserved"})
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn voice_runtime_paths_readback(paths:&AppPaths)->Result<Value,String> {
     let main=tools::python_venv_python_path(paths).map_err(|e|e.to_string())?;
     let cosy=tools::cosyvoice_venv_python_path(paths).map_err(|e|e.to_string())?;
@@ -251,6 +275,7 @@ fn voice_runtime_paths_readback(paths:&AppPaths)->Result<Value,String> {
 }
 
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 // Only the exact original guarded installer can use the ordinary orphan-recovery API.
 fn recover_interrupted_phase2_original(paths:&AppPaths, request:&Value, original_owner_pid:u32)->Result<Value,String> {
     let id=request["job_id"].as_str().filter(|v|token(v)).ok_or("exact job_id required")?;
@@ -286,6 +311,7 @@ fn recover_interrupted_phase2_original(paths:&AppPaths, request:&Value, original
         "replacement_created":false,"installer_requeued":false,"journal_rewritten":false}))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn verified_relocation_target(request: &Value) -> Result<PathBuf, String> {
     let item_id = request["item_id"].as_str().ok_or("item_id required")?;
     if !token(item_id) { return Err("invalid item_id".into()); }
@@ -310,6 +336,7 @@ fn verified_relocation_target(request: &Value) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn inspect_subscription(paths: &AppPaths, request: &Value) -> Result<Value, String> {
     let id = request["subscription_id"].as_str().filter(|id| !id.trim().is_empty() && id.len() <= 256)
         .ok_or("subscription_id requires an exact nonempty ID of at most 256 bytes")?;
@@ -322,6 +349,7 @@ fn inspect_subscription(paths: &AppPaths, request: &Value) -> Result<Value, Stri
         .map_err(|error| error.to_string())?).map_err(|error| error.to_string())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, String> {
     match command {
         "library.query" | "library.selection" | "jobs.search" | "subscriptions.images.list" | "subscriptions.index" => super::agent_library::execute(paths, command, request),
@@ -662,12 +690,14 @@ fn execute(paths: &AppPaths, command: &str, request: &Value) -> Result<Value, St
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn is_read(command: &str) -> bool {
     if matches!(command, "library.query" | "library.selection" | "jobs.search" | "subscriptions.images.list" | "subscriptions.index") { return true; }
     if command=="tools.phase2_transfer_delay.status" {return true;}
     matches!(command, "youtube.auth.status" | "ui.viewport.inspect" | "tools.youtube_provider_status" | "tools.voice_runtime_paths" | "tools.voice_readiness" | "tools.phase2_transfer_status" | "localization.inspect" | "database.runtime_status" | "jobs.list" | "jobs.inspect" | "jobs.logs" | "jobs.overview" | "jobs.activity" | "downloads.presets" | "downloads.batch_members" | "subscriptions.failed_downloads" | "subscriptions.inspect" | "operation.get")
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn handle(body: &str) -> (&'static str, String) {
     let request = match validate_agent_ui_request("audit", true, true, AGENT_UI_ACTION_TOKEN.get().map(String::as_str), body) {
         Ok(value) => value, Err(error) => return error,
@@ -753,6 +783,7 @@ pub(super) fn handle(body: &str) -> (&'static str, String) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn relocation_catalog_and_hash_guards_refuse_unsafe_input() {
         let c = catalog();
@@ -779,6 +810,7 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(),b"preserved");
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn phase2_transfer_delay_catalog_requires_exact_bounded_mutation_and_read_only_status() {
         let c=catalog();let commands=c["commands"].as_array().unwrap();
@@ -790,6 +822,7 @@ mod tests {
         assert!(validate_input(&json!({"actor_id":"actor","command":"tools.phase2_transfer_delay.status","proof_nonce":"0123456789abcdef0123456789abcdef"}),status).is_ok());
     }
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0330_viewport_catalog_is_process_bound_and_rejects_arbitrary_inputs() {
         let c=catalog();
         for name in ["ui.viewport.inspect","ui.viewport.set"] {
@@ -804,6 +837,7 @@ mod tests {
         assert!(validate_input(&json!({"actor_id":"test","command":"ui.viewport.set","expected_pid":1,"width":1600,"height":1200,"operation_id":"op"}),d).is_ok());
         assert!(super::super::agent_viewport::execute(&json!({"expected_pid":0}),false).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0329_localization_bridge_catalog_rejects_missing_and_arbitrary_inputs() {
         let c = catalog();
@@ -816,6 +850,7 @@ mod tests {
         assert!(require_localization_mutation_ready().is_err(), "No app state must fail closed");
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0330_voice_readiness_is_read_only_and_rejects_mutation_inputs() {
         let c = catalog();
@@ -832,6 +867,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0340_auth_import_catalog_rejects_secrets_paths_and_missing_cas() {
         let c=catalog();
@@ -848,6 +884,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0340_youtube_provider_status_is_read_only_and_rejects_mutation_inputs() {
         let c = catalog();
@@ -865,6 +902,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0330_competing_readiness_request_never_starts_a_second_probe() {
         let gate = Mutex::new(());
@@ -879,6 +917,7 @@ mod tests {
         assert_eq!(with_voice_readiness_admission(&gate, || 7), Ok(7));
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0330_poisoned_readiness_admission_is_unknown_and_never_starts_a_probe() {
         let gate = Mutex::new(());
@@ -899,6 +938,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0229_private_ui_runner_failure_retains_canonical_job_and_pause() {
         let root=tempfile::tempdir().unwrap(); let paths=AppPaths::new(root.path().to_path_buf());
@@ -914,6 +954,7 @@ mod tests {
         let conn=db::open_readonly(&paths).unwrap();
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM job",[],|row|row.get::<_,i64>(0)).unwrap(),1);
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0329_localization_admission_survives_queue_observation_error() {
         let directory = tempfile::tempdir().unwrap();
@@ -928,6 +969,7 @@ mod tests {
         assert!(!paths.db_dir().join("app.sqlite").exists());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0329_localization_mutation_refuses_missing_app_before_enqueue() {
         let directory = tempfile::tempdir().unwrap();
@@ -946,6 +988,7 @@ mod tests {
             retry_of_job_id: None, retry_replacement_job_id: None, track: "youtube_single".into(), attempt_no,
         }
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     // WP-0321 S6: downloads reopen the same row on retry, so the receipt's job.id must equal
     // the original_job_id and attempt_no must reflect the new attempt; `reopened` says so.
     #[test] fn retry_receipt_returns_same_id_and_attempt_no() {
@@ -960,6 +1003,7 @@ mod tests {
         let replacement = reopen_receipt("job-1", fake_job_row("job-2", 1));
         assert_eq!(replacement["reopened"], false);
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0339_chrome_connector_catalog_requires_bounded_attributed_mutation() {
         let catalog = catalog();
@@ -985,6 +1029,7 @@ mod tests {
         assert!(!paths.base_dir.exists());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn schemas_reject_unknown_fields_and_out_of_range_input() {
         let c = catalog();
         let descriptor = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="jobs.list").unwrap();
@@ -992,6 +1037,7 @@ mod tests {
         assert!(validate_input(&json!({"actor_id":"test","command":"jobs.list","sql":"DELETE"}),descriptor).is_err());
         assert!(validate_input(&json!({"actor_id":"test","command":"jobs.list","limit":25}),descriptor).is_ok());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn database_runtime_status_is_read_only_and_refuses_sql_input() {
         let c = catalog();
         let descriptor = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="database.runtime_status").unwrap();
@@ -1000,6 +1046,7 @@ mod tests {
         assert!(validate_input(&json!({"actor_id":"test","command":"database.runtime_status"}),descriptor).is_ok());
         assert!(validate_input(&json!({"actor_id":"test","command":"database.runtime_status","sql":"PRAGMA wal_checkpoint"}),descriptor).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn database_runtime_status_observes_without_creating_database_or_admission() {
         let directory = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(directory.path().join("runtime_without_database"));
@@ -1013,6 +1060,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(paths.db_dir()).unwrap().count(), 0,
             "status must not create SQLite, WAL or SHM files");
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0338_subscription_inspect_catalog_is_bounded_read_only() {
         let c = catalog();
@@ -1032,6 +1080,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0338_subscription_inspect_preserves_original_nonempty_result() {
         let directory = tempfile::tempdir().unwrap();
@@ -1061,15 +1110,18 @@ mod tests {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM library_item",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn missing_token_never_reaches_dispatch() {
         let (status, _) = handle(r#"{"command":"jobs.cancel","actor_id":"test"}"#);
         assert_eq!(status, "403 Forbidden");
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn interrupted_receipt_is_not_reported_as_still_running() {
         let receipt = reconcile_receipt(json!({"status":"accepted","process_id":0}));
         assert_eq!(receipt["status"],"interrupted");
         assert_eq!(reconcile_receipt(json!({"status":"completed","process_id":0}))["status"],"completed");
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn catalog_read_classification_matches_dispatch() {
         for command in catalog()["commands"].as_array().unwrap() {
             assert_eq!(is_read(command["name"].as_str().unwrap()), command["read_only"].as_bool().unwrap(), "{}", command["name"]);
@@ -1081,6 +1133,7 @@ mod tests {
             assert!(c["commands"].as_array().unwrap().iter().any(|v|v["name"]==name));
         }
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn purge_terminal_history_schema_rejects_out_of_range_and_requires_operation_id() {
         let c = catalog();
         let descriptor = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="jobs.purge_terminal_history").unwrap();
@@ -1090,6 +1143,7 @@ mod tests {
         assert!(validate_input(&json!({"actor_id":"test","command":"jobs.purge_terminal_history","older_than_days":30,"include_succeeded":false,"dry_run":true,"operation_id":"op-1"}),descriptor).is_ok(), "dry_run does not require confirmation at the schema level");
         assert!(validate_input(&json!({"actor_id":"test","command":"jobs.purge_terminal_history","older_than_days":30,"include_succeeded":true,"dry_run":false,"confirmation":"JOBS.PURGE_TERMINAL_HISTORY:30:true","operation_id":"op-2"}),descriptor).is_ok());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn exact_selection_and_confirmation() {
         assert!(ids(&json!({"job_ids":[]})).is_err());
         assert!(ids(&json!({"job_ids":["a","a"]})).is_err());
@@ -1098,6 +1152,7 @@ mod tests {
         assert!(confirm(&json!({"confirmation":"JOBS.CANCEL:a,b"}),"jobs.cancel",&selected).is_ok());
         assert!(!token("../escape")); assert!(!token(""));
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn selected_runner_start_failure_preserves_admitted_ids_and_scope() {
         let mut receipt = jobs::SelectedDownloadStartReceipt {
@@ -1115,6 +1170,7 @@ mod tests {
         assert!(receipt.next_eligible_at_ms.is_none());
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn selected_download_schema_rejects_wrong_mode_duplicates_and_missing_operation() {
         let c = catalog();
         let descriptor = c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="downloads.start_selected").unwrap();
@@ -1131,6 +1187,7 @@ mod tests {
         assert!(is_read("downloads.batch_members"));
         assert!(!is_read("queue.pause"));
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0330_private_voice_paths_use_original_selected_routing_without_readiness_claim() {
         let temp=tempfile::tempdir().unwrap();let paths=AppPaths::new(temp.path().join("private"));
@@ -1147,6 +1204,7 @@ mod tests {
         assert_ne!(value["main_interpreter"],value["cosy_interpreter"]);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     fn wp0230_orphan_fixture()->(tempfile::TempDir,AppPaths,Value) {
         let temp=tempfile::tempdir().unwrap();let paths=AppPaths::new(temp.path().join("private"));paths.ensure_dirs().unwrap();
         let conn=rusqlite::Connection::open(paths.db_dir().join("app.sqlite")).unwrap();db::migrate(&conn).unwrap();drop(conn);
@@ -1162,6 +1220,7 @@ mod tests {
         let confirmation=format!("RECOVER_ORPHANED_RUNNING:{:x}",Sha256::digest(format!("{}\0",row.id).as_bytes()));
         (temp,paths,json!({"job_id":row.id,"attempt_no":row.attempt_no,"original_actor_id":actor,"original_operation_id":operation,"confirmation":confirmation}))
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0230_exact_orphan_recovery_preserves_original_attempt_and_journal_without_runner() {
         let (_temp,paths,request)=wp0230_orphan_fixture();let id=request["job_id"].as_str().unwrap();
         let before=jobs::get_job(&paths,id).unwrap().unwrap();let path=paths.install_logs_dir().join("phase2/latest.json");let bytes=std::fs::read(&path).unwrap();
@@ -1171,6 +1230,7 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(),bytes);assert_eq!(result["runner_started"],false);assert_eq!(result["replacement_created"],false);
         assert!(recover_interrupted_phase2_original(&paths,&request,12345).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0230_exact_orphan_recovery_refuses_later_attempt_with_old_genuine_producer() {
         let (_temp,paths,mut request)=wp0230_orphan_fixture();let id=request["job_id"].as_str().unwrap().to_owned();
         {let conn=db::write_context(&paths).unwrap();conn.execute("UPDATE job SET attempt_no=2 WHERE id=?1",[&id]).unwrap();}
@@ -1181,6 +1241,7 @@ mod tests {
         assert_eq!((after.id,after.attempt_no,after.params_json,after.started_at_ms),(before.id,before.attempt_no,before.params_json,before.started_at_ms));
         assert_eq!(std::fs::read(journal).unwrap(),bytes);
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0230_orphan_recovery_catalog_refuses_arbitrary_sql_and_missing_owner() {
         let catalog=catalog();let descriptor=catalog["commands"].as_array().unwrap().iter().find(|v|v["name"]=="tools.recover_interrupted_phase2_proof").unwrap();
         assert!(!is_read("tools.recover_interrupted_phase2_proof"));
@@ -1188,6 +1249,7 @@ mod tests {
         assert!(validate_input(&request,descriptor).is_ok());request["sql"]=json!("UPDATE job SET status='failed'");assert!(validate_input(&request,descriptor).is_err());
         request.as_object_mut().unwrap().remove("sql");request.as_object_mut().unwrap().remove("proof_nonce");assert!(validate_input(&request,descriptor).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0230_exact_orphan_recovery_refuses_wrong_producer_attempt_unpaused_and_extra_running() {
         let (_temp,paths,request)=wp0230_orphan_fixture();let id=request["job_id"].as_str().unwrap();
         assert!(recover_interrupted_phase2_original(&paths,&request,54321).is_err());
@@ -1201,6 +1263,7 @@ mod tests {
         assert_eq!(jobs::get_job(&paths,"unrelated").unwrap().unwrap().status,jobs::JobStatus::Running);
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn phase2_transfer_read_catalog_and_exact_canonical_type_are_enforced() {
         let c=catalog();let descriptor=c["commands"].as_array().unwrap().iter().find(|v|v["name"]=="tools.phase2_transfer_status").unwrap();

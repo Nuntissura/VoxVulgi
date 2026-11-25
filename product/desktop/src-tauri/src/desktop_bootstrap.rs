@@ -30,6 +30,8 @@ impl DesktopBootstrap {
         self.status.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
+    // WP-0354 MT-04: only the SQLite startup asks this; the state-machine tests below use it in both flavours.
+    #[cfg(any(test, not(feature = "surreal_desktop_build")))]
     pub fn may_continue(&self) -> bool {
         self.snapshot().phase == DesktopBootstrapPhase::VerifyingRuntime
     }

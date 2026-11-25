@@ -3,24 +3,34 @@ use super::*;
 use serde_json::{json, Value};
 use std::sync::{mpsc, atomic::AtomicU8};
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 const WAIT: Duration = Duration::from_secs(2);
+#[cfg(not(feature = "surreal_desktop_build"))]
 const MAX_PIXELS: f64 = 8_000_000.0;
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn eligible(background: bool, headless: bool, minimized: bool, visible: bool) -> bool {
     (background && minimized) || (headless && !visible)
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 const QUEUED: u8 = 0;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const ADMITTED: u8 = 1;
+#[cfg(not(feature = "surreal_desktop_build"))]
 const CANCELLED: u8 = 2;
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn can_apply(state: &AtomicU8, deadline: Instant) -> bool {
     state.load(Ordering::Acquire) == QUEUED && Instant::now() < deadline
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn admit(state: &AtomicU8) -> bool {
     state.compare_exchange(QUEUED, ADMITTED, Ordering::AcqRel, Ordering::Acquire).is_ok()
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn cancel_queued(state: &AtomicU8) -> bool {
     state.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_ok()
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn target_size(width: u64, height: u64, mode: i32, scale: f64, zoom: f64) -> Result<(i32, i32), String> {
     if !(480..=2560).contains(&width) || !(480..=1920).contains(&height)
         || !scale.is_finite() || scale <= 0.0 || !zoom.is_finite() || zoom <= 0.0
@@ -33,6 +43,7 @@ fn target_size(width: u64, height: u64, mode: i32, scale: f64, zoom: f64) -> Res
     Ok((width as i32, height as i32))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn execute(request: &Value, apply: bool) -> Result<Value, String> {
     if request["expected_pid"].as_u64() != Some(u64::from(std::process::id())) {
         return Err("Expected process does not match this token-bound app session".into());
@@ -110,6 +121,7 @@ pub(super) fn execute(request: &Value, apply: bool) -> Result<Value, String> {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[cfg(target_os="windows")]
 fn controller_snapshot(window:&tauri::WebviewWindow,controller:&webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller)->Result<Value,String> {
     use windows_core::Interface;
@@ -149,10 +161,12 @@ fn controller_snapshot(window:&tauri::WebviewWindow,controller:&webview2_com::Mi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0330_viewport_policy_requires_hidden_or_minimized_mode() {
         assert!(eligible(true,false,true,true));assert!(eligible(false,true,false,false));
         assert!(!eligible(true,false,false,true));assert!(!eligible(false,false,true,false));assert!(!eligible(false,true,false,true));
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0330_viewport_bounds_reject_unknown_scaling_and_pixel_overflow() {
         assert_eq!(target_size(480,700,0,1.0,1.0).unwrap(),(480,700));
         assert_eq!(target_size(1600,1200,0,2.0,2.0).unwrap(),(1600,1200));
@@ -160,6 +174,7 @@ mod tests {
         assert!(target_size(400,300,0,1.0,1.0).is_err());assert!(target_size(800,600,2,1.0,1.0).is_err());
         assert!(target_size(800,600,0,f64::NAN,1.0).is_err());assert!(target_size(800,600,0,1.0,0.0).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn wp0330_viewport_admission_timeout_interleavings() {
         use std::sync::Barrier;
         // Force cancellation to win while the callback is poised before admission.

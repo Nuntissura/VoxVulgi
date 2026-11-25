@@ -5,12 +5,14 @@ use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_engine::surreal_trial_workers::SurrealTrialWorkers;
 
 static TRIAL: OnceLock<SurrealTrial> = OnceLock::new();
+#[cfg(not(feature = "surreal_desktop_build"))]
 static WORKERS: OnceLock<SurrealTrialWorkers> = OnceLock::new();
 
 pub(super) fn active() -> bool {
     TRIAL.get().is_some()
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn catalog() -> Value {
     json!({
         "profile": "surrealdb_trial",
@@ -30,11 +32,13 @@ pub(super) fn catalog() -> Value {
     })
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn id(input: &Value) -> Result<&str, String> {
     input["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 128)
         .ok_or_else(|| "Provide an exact record ID".into())
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn execute(command: &str, input: Value) -> Result<Value, String> {
     let store = TRIAL.get().ok_or("Trial is still starting")?;
     match command {
@@ -114,12 +118,14 @@ fn execute(command: &str, input: Value) -> Result<Value, String> {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 async fn surreal_trial_command(command: String, input: Value) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || execute(&command, input))
         .await.map_err(|_| "Trial command worker stopped".to_string())?
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn handle_command(body: &str) -> (&'static str, String) {
     let request: Value = match serde_json::from_str(body) {
         Ok(value) => value,
@@ -148,6 +154,7 @@ pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
         || b.strip_prefix(&a).is_some_and(|s| s.starts_with(std::path::MAIN_SEPARATOR))
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if !args.iter().any(|arg| arg == "--agent-headless") {
         return Err("SurrealDB trial requires --agent-headless and an isolated profile".into());

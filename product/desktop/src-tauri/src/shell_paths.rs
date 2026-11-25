@@ -20,6 +20,7 @@ pub(super) enum ShellAction {
     OpenParent,
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) enum SubscriptionKind {
     Youtube,
     Instagram,
@@ -331,6 +332,7 @@ pub(super) async fn statuses(
     .await
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) async fn subscription_folder(
     paths: AppPaths,
     id: String,

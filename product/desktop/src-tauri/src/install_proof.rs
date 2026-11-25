@@ -2,8 +2,11 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) const FLAG: &str = "--agent-install-proof";
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) const WORKFLOW_FLAG: &str = "--agent-install-proof-workflow";
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) const REATTACH_SHA_FLAG: &str = "--agent-install-proof-owner-sha256";
 
 #[cfg(windows)]
@@ -32,6 +35,7 @@ impl std::fmt::Debug for InstallProof {
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn overlap(left: &Path, right: &Path) -> bool {
     let a = left.to_string_lossy().to_ascii_lowercase();
     let b = right.to_string_lossy().to_ascii_lowercase();
@@ -49,6 +53,7 @@ impl InstallProof {
             "configuration_only":true,
             "original_source_and_executable":"not recorded in owner marker; reconcile original launch and Update receipts independently"})
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn explicit_runner_policy(&self, paths: &AppPaths, safe_mode: &AtomicBool) -> Result<bool,String> {
         if !self.workflow {return Ok(false);}
         if safe_mode.load(Ordering::SeqCst) {return Err("Safe Mode blocks private workflow runner".into());}
@@ -59,6 +64,7 @@ impl InstallProof {
         if pending {return Err("Original install job unfinished; private workflow refused".into());}
         Ok(true)
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn start_explicit_runner(self:&Arc<Self>, paths:&AppPaths, safe_mode:Arc<AtomicBool>) -> voxvulgi_engine::Result<jobs::JobRunnerHandle> {
         if self.explicit_runner_policy(paths,&safe_mode).map_err(voxvulgi_engine::EngineError::InstallFailed)? {
             jobs::start_runner(paths.clone())
@@ -66,6 +72,7 @@ impl InstallProof {
             jobs::start_runner_with_install_proof_guard(paths.clone(),self.runner_guard(safe_mode))
         }
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn interrupted_recovery_ready(&self,paths:&AppPaths,nonce:&str,owner_sha:&str)->Result<u32,String> {
         if !self.reattached || self.workflow || self.active_install.load(Ordering::SeqCst)
             || self.original_owner_pid==std::process::id() || owner_sha!=self.original_owner_sha256 {
@@ -74,7 +81,9 @@ impl InstallProof {
         self.revalidate(paths,nonce)?;
         Ok(self.original_owner_pid)
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn nonce_for_internal_admission(&self) -> String { self.nonce.clone() }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn acquire_phase2_submission(self: &Arc<Self>, paths: &AppPaths, nonce: Option<&str>) -> Result<Phase2SubmissionPermit,String> {
         self.phase2_submission.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst)
             .map_err(|_| "Another original installer admission is in progress")?;
@@ -85,6 +94,7 @@ impl InstallProof {
         if pending { return Err("Exact private installer admission refuses other unfinished jobs".into()); }
         Ok(permit)
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn phase2_admission_ready(&self, paths: &AppPaths, nonce: &str) -> Result<(),String> {
         if self.workflow {return Err("Private workflow mode refuses installer commands".into());}
         self.revalidate_fast(paths,nonce)?;
@@ -94,6 +104,7 @@ impl InstallProof {
         if pending { return Err("An original phase2 job is already queued or running".into()); }
         Ok(())
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn acquire(self: &Arc<Self>, paths: &AppPaths, nonce: &str) -> Result<InstallProofPermit, String> {
         self.active_install.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst)
             .map_err(|_|"Another install proof worker is still active")?;
@@ -108,6 +119,7 @@ impl InstallProof {
         }), "info");
         Ok(permit)
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn revalidate_fast(&self, paths: &AppPaths, nonce: &str) -> Result<(), String> {
         use std::os::windows::io::AsRawHandle;
         if nonce != self.nonce || paths.runtime_mode() != voxvulgi_engine::paths::RuntimeMode::Isolated
@@ -133,6 +145,7 @@ impl InstallProof {
         }
         Ok(())
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn revalidate(&self, paths: &AppPaths, nonce: &str) -> Result<(), String> {
         use std::os::windows::io::AsRawHandle;
         self.revalidate_fast(paths, nonce)?;
@@ -162,6 +175,7 @@ impl InstallProof {
         }
         Ok(())
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     fn revalidate_targets(&self, paths: &AppPaths, targets: &[PathBuf]) -> Result<(), String> {
         use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
         use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
@@ -197,6 +211,7 @@ impl InstallProof {
         }
         Ok(())
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     pub(super) fn runner_guard(self: &Arc<Self>, safe_mode: Arc<AtomicBool>) -> jobs::InstallProofDispatchGuard {
         let owner = self.clone();
         let target_safe = safe_mode.clone();
@@ -243,19 +258,24 @@ impl InstallProof {
     pub(super) fn acquire(self: &Arc<Self>, _: &AppPaths, _: &str) -> Result<InstallProofPermit,String> { Err("Install proof requires Windows".into()) }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) struct Phase2SubmissionPermit(Arc<InstallProof>);
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl Drop for Phase2SubmissionPermit {
     fn drop(&mut self) {
         #[cfg(windows)] self.0.phase2_submission.store(false,Ordering::SeqCst);
     }
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) struct InstallProofPermit(Arc<InstallProof>);
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl Drop for InstallProofPermit {
     fn drop(&mut self) {
         #[cfg(windows)] self.0.active_install.store(false,Ordering::SeqCst);
     }
 }
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn prepare(args: &[String], headless: bool, root: &Path, protected: &[PathBuf]) -> Result<Option<Arc<InstallProof>>, String> {
     let reattach_requested=args.iter().any(|a|a == REATTACH_SHA_FLAG);
     let workflow=args.iter().any(|a|a == WORKFLOW_FLAG);
@@ -355,6 +375,7 @@ pub(super) fn prepare(args: &[String], headless: bool, root: &Path, protected: &
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0229_direct_pack_submission_blocks_concurrent_phase2_admission() {
         let nonce=uuid::Uuid::new_v4().simple().to_string(); let root=std::env::temp_dir().join(format!("voxvulgi_install_proof_{nonce}"));
@@ -372,6 +393,7 @@ mod tests {
         let conn=db::open_readonly(&paths).unwrap(); assert_eq!(conn.query_row("SELECT COUNT(*) FROM job",[],|row|row.get::<_,i64>(0)).unwrap(),0); drop(conn);
         release_tx.send(()).unwrap(); direct.join().unwrap(); assert!(owner.acquire_phase2_submission(&paths,None).is_ok());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0229_private_ui_admission_serializes_and_preserves_original_attempt() {
         let nonce=uuid::Uuid::new_v4().simple().to_string();
@@ -390,6 +412,7 @@ mod tests {
         assert_eq!(original.status,jobs::JobStatus::Queued);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&original.params_json).unwrap()["force"],true);
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn wp0229_private_ui_admission_refuses_unrelated_pending_work_without_rewriting_it() {
         let nonce=uuid::Uuid::new_v4().simple().to_string();
@@ -404,6 +427,7 @@ mod tests {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM job",[],|row|row.get::<_,i64>(0)).unwrap(),1);
         assert_eq!(conn.query_row("SELECT status FROM job WHERE id='unrelated'",[],|row|row.get::<_,String>(0)).unwrap(),"queued");
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn install_proof_requires_explicit_headless_fresh_root_and_nonce() {
         let nonce = "a".repeat(32);
@@ -414,6 +438,7 @@ mod tests {
         let args = vec![FLAG.into(),"--agent-install-proof-nonce".into(),nonce];
         assert!(prepare(&args, true, &root, &[std::env::temp_dir()]).is_err());
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn install_proof_owns_root_and_refuses_reuse_or_wrong_paths() {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
@@ -449,6 +474,7 @@ mod tests {
         drop(owner);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn install_proof_reattach_requires_closed_owner_and_preserves_original_identity() {
         use sha2::Digest;
@@ -487,6 +513,7 @@ mod tests {
         drop(attached);std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test]
     fn install_proof_workflow_opt_in_selects_original_runner_and_refuses_installers() {
         use sha2::Digest;

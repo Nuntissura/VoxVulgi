@@ -2,6 +2,7 @@ use crate::AppState;
 use tauri::State;
 use voxvulgi_engine::localization_workspace_query::{self, WorkspacePage};
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 #[tauri::command]
 pub(crate) async fn localization_workspace_query(
     state: State<'_, AppState>, offset: usize, limit: usize,

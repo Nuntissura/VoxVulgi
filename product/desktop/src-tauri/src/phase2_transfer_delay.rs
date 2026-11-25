@@ -9,6 +9,7 @@ struct Identity { root: PathBuf, job: String, attempt: u32, step: String, comman
 struct Arm { identity: Identity, generation: String, actor: String, operation: String, until: Instant, hold: Duration, state: &'static str, claimed: u32, released: u32, claimed_at_ms: Option<i64>, finished_at_ms: Option<i64> }
 static ARM: Mutex<Option<Arm>> = Mutex::new(None);
 
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn guard(state: &AppState, nonce: &str) -> Result<(), String> {
     if !agent_bridge_state().lock().map_err(|_| "bridge state unavailable")?.agent_headless
         || state.safe_mode_enabled.load(Ordering::SeqCst) { return Err("Delay requires headless installer proof outside Safe Mode".into()); }
@@ -16,6 +17,7 @@ fn guard(state: &AppState, nonce: &str) -> Result<(), String> {
     if proof.provenance()["workflow"] == true { return Err("Workflow mode refuses installer delay".into()); }
     proof.revalidate_fast(&state.paths,nonce)
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn identity(paths: &AppPaths, value: &Value) -> Option<Identity> {
     let job=&value["canonical_install"]; let transfer=&value["transfer"];
     let id=job["id"].as_str()?; let attempt=u32::try_from(job["attempt_no"].as_u64()?).ok()?;
@@ -28,15 +30,18 @@ fn identity(paths: &AppPaths, value: &Value) -> Option<Identity> {
         || value["owner"]["step_id"]!=transfer["step_id"] || value["owner"]["step_status"]!="running" { return None; }
     Some(Identity {root:paths.base_dir.clone(),job:id.into(),attempt,step:transfer["step_id"].as_str()?.into(),command:command.into()})
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn expire(arm: &mut Arm, now: Instant) {
     if arm.state=="armed" && now>=arm.until {arm.state="expired";}
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn claim_once(arm: &mut Arm, id: &Identity, now: Instant) -> Option<(Duration,String)> {
     expire(arm,now);
     if arm.state!="armed" || arm.identity!=*id {return None;}
     arm.state="claimed";arm.claimed+=1;arm.claimed_at_ms=Some(now_epoch_ms_i64());
     Some((arm.hold,arm.generation.clone()))
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 fn view(arm: &Arm) -> Value {
     json!({"job_id":arm.identity.job,"attempt_no":arm.identity.attempt,"step_id":arm.identity.step,
         "command_id":arm.identity.command,"actor_id":arm.actor,"operation_id":arm.operation,
@@ -44,6 +49,7 @@ fn view(arm: &Arm) -> Value {
         "hold_ms":arm.hold.as_millis(),"remaining_arm_ms":arm.until.saturating_duration_since(Instant::now()).as_millis(),
         "one_shot":true,"original_response_unchanged":true})
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn arm(state: &AppState, request: &Value) -> Result<Value,String> {
     let nonce=request["proof_nonce"].as_str().ok_or("proof_nonce required")?;guard(state,nonce)?;
     let hold=request["hold_ms"].as_u64().filter(|v| (1..=8000).contains(v)).ok_or("hold_ms must be1..8000")?;
@@ -58,6 +64,7 @@ pub(super) fn arm(state: &AppState, request: &Value) -> Result<Value,String> {
     let arm=Arm {identity:id,generation:uuid::Uuid::new_v4().to_string(),actor,operation,until:Instant::now()+Duration::from_secs(20),hold:Duration::from_millis(hold),state:"armed",claimed:0,released:0,claimed_at_ms:None,finished_at_ms:None};
     let result=view(&arm);*slot=Some(arm);Ok(result)
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) fn status(state: &AppState, request: &Value) -> Result<Value,String> {
     let nonce=request["proof_nonce"].as_str().ok_or("proof_nonce required")?;guard(state,nonce)?;
     let expected={let slot=ARM.lock().map_err(|_| "delay state unavailable")?;slot.as_ref().map(|a|a.identity.clone())};
@@ -69,10 +76,13 @@ pub(super) fn status(state: &AppState, request: &Value) -> Result<Value,String> 
         Ok(view(arm))
     } else {Ok(json!({"state":"idle","claimed_count":0,"released_count":0}))}
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 struct Claim(Identity,String);
+#[cfg(not(feature = "surreal_desktop_build"))]
 impl Drop for Claim {
     fn drop(&mut self) {if let Ok(mut slot)=ARM.lock() {if let Some(arm)=slot.as_mut() {if arm.identity==self.0 && arm.generation==self.1 && arm.state=="claimed" {arm.state="canceled";arm.finished_at_ms=Some(now_epoch_ms_i64());}}}}
 }
+#[cfg(not(feature = "surreal_desktop_build"))]
 pub(super) async fn delay(state: &AppState, authentic: &Value) {
     let Some(id)=identity(&state.paths,authentic) else {return;};
     // Ordinary reads incur no owner/filesystem revalidation without an eligible arm.
@@ -106,6 +116,7 @@ pub(super) fn close(paths: &AppPaths) {if let Ok(mut slot)=ARM.lock() {if let So
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn one_shot_claim_drop_cancels_only_matching_identity() {
         let id=Identity{root:PathBuf::from("isolated"),job:"job".into(),attempt:1,step:"pack".into(),command:"command".into()};
         *ARM.lock().unwrap()=Some(Arm{identity:id.clone(),generation:"generation".into(),actor:"actor".into(),operation:"operation".into(),until:Instant::now()+Duration::from_secs(20),hold:Duration::from_millis(1),state:"armed",claimed:0,released:0,claimed_at_ms:None,finished_at_ms:None});
@@ -116,10 +127,12 @@ pub(super) fn close(paths: &AppPaths) {if let Ok(mut slot)=ARM.lock() {if let So
         drop(Claim(Identity{attempt:2,..id.clone()},"generation".into()));assert_eq!(ARM.lock().unwrap().as_ref().unwrap().state,"claimed");
         drop(Claim(id,"generation".into()));assert_eq!(ARM.lock().unwrap().as_ref().unwrap().state,"canceled");*ARM.lock().unwrap()=None;
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn expired_arm_cannot_remain_claimable() {
         let mut arm=Arm{identity:Identity{root:PathBuf::new(),job:"job".into(),attempt:1,step:"pack".into(),command:"command".into()},generation:"generation".into(),actor:"actor".into(),operation:"operation".into(),until:Instant::now(),hold:Duration::from_millis(8000),state:"armed",claimed:0,released:0,claimed_at_ms:None,finished_at_ms:None};
         let id=arm.identity.clone();assert!(claim_once(&mut arm,&id,Instant::now()).is_none());assert_eq!(arm.state,"expired");assert_eq!(arm.claimed,0);
     }
+    #[cfg(not(feature = "surreal_desktop_build"))]
     #[test] fn terminal_or_changed_attempt_has_no_running_identity() {
         let paths=AppPaths::new(PathBuf::from("isolated"));
         let mut value=json!({"canonical_install":{"id":"57ac04a0-3857-4b34-9655-08944448de67","attempt_no":1,"job_type":"install_phase2_packs_v1","status":"running"},"owner":{"job_id":"57ac04a0-3857-4b34-9655-08944448de67","attempt_no":1,"job_type":"install_phase2_packs_v1","job_status":"running","step_id":"pack","step_status":"running"},"transfer":{"job_id":"57ac04a0-3857-4b34-9655-08944448de67","attempt_no":1,"step_id":"pack","command_id":"363d9516-d2de-4008-9a1a-57d794a68d5d"}});
