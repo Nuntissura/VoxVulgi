@@ -6,6 +6,8 @@ use voxvulgi_engine::{jobs, library, paths::AppPaths, subscriptions, surreal_tri
 use voxvulgi_engine::localization_offline_proof::OfflineLocalizationProofRequest;
 
 use crate as desktop;
+#[path = "surreal_desktop_bridge_manual.rs"]
+mod manual;
 use super::{library_ids, provider_uses_saved_session, queue_provider_subscription, queue_provider_subscriptions, DesktopQueue, MIGRATION, PROFILE_KIND};
 
 const BRIDGE_READS: &[&str] = &[
@@ -19,9 +21,10 @@ const BRIDGE_READS: &[&str] = &[
     "youtube_subscriptions_find_known_source", "youtube_subscriptions_preview_output_dir",
     "youtube_subscriptions_archive_stats", "youtube_subscription_groups_list",
     "voice_templates_list", "voice_templates_get", "voice_cast_packs_list",
+    "root_rebind_dry_run",
 ];
 const BRIDGE_QUEUE_WRITES: &[&str] = &[
-    "jobs_queue_control_set", "jobs_cancel", "jobs_enqueue_download_batch", "jobs_enqueue_instagram_batch",
+    "jobs_queue_control_set", "jobs_cancel", "jobs_retry", "jobs_enqueue_download_batch", "jobs_enqueue_instagram_batch",
     "jobs_enqueue_tiktok_batch", "jobs_enqueue_image_batch", "jobs_start_selected_downloads",
     "youtube_subscriptions_queue_one", "instagram_subscriptions_queue_one", "tiktok_subscriptions_queue_one",
     "youtube_subscriptions_subscribe", "youtube_subscriptions_upsert",
@@ -177,8 +180,14 @@ fn bridge_capabilities() -> Value {
             "max_body_bytes": 128 * 1024,
         },
         "manual": "/agent/manual",
-        "manual_command_catalog_supported": false,
-        "manual_note": "The manual is the shared product document. Its dotted backend command catalog and any endpoint absent from `endpoints` here are not served by this build.",
+        // R6: the manual's dotted commands. Reads are always served; mutations follow
+        // `actions_enabled`, and those that queue or reopen work also need the queue workers.
+        "manual_commands": manual::MANUAL_READS,
+        "manual_mutation_commands": manual::MANUAL_WRITES,
+        "manual_commands_not_served": manual::MANUAL_NOT_SERVED.iter()
+            .map(|(name, reason)| json!({"name": name, "reason": reason})).collect::<Vec<_>>(),
+        "manual_command_catalog_supported": true,
+        "manual_note": "The manual is the shared product document. Its dotted commands listed in `manual_commands` and `manual_mutation_commands` are served by POST /agent/command with their fields inside `input` or at the top level; those in `manual_commands_not_served` and any endpoint absent from `endpoints` are not served by this build.",
         "provider_verify": provider_verify.then_some("/agent/provider_verify"),
         "coverage": "partial_native_desktop",
     })
@@ -238,7 +247,7 @@ fn live_actions_enabled(headless: bool, live_actions_env_enabled: bool) -> bool 
 }
 
 fn bridge_command_mutates(command: &str) -> bool {
-    BRIDGE_QUEUE_WRITES.contains(&command) || BRIDGE_EXPORTS.contains(&command)
+    BRIDGE_QUEUE_WRITES.contains(&command) || BRIDGE_EXPORTS.contains(&command) || manual::mutates(command)
 }
 
 /// Reads always pass; queue writes and exports get the SQLite refusal when live actions are off.
@@ -455,6 +464,9 @@ fn bridge_command(body: &str) -> (&'static str, String) {
     if let Err(refusal) = command_mutation_gate(request["command"].as_str().unwrap_or_default(), actions_enabled) {
         return refusal;
     }
+    if manual::serves(request["command"].as_str().unwrap_or_default()) {
+        return manual::handle(&request);
+    }
     let result = (|| -> Result<Value, String> {
         let app = desktop::AGENT_APP_HANDLE.get().ok_or("VoxVulgi is still starting")?;
         let store = app.try_state::<Arc<SurrealTrial>>().ok_or("VoxVulgi is still starting")?;
@@ -484,6 +496,12 @@ fn bridge_command(body: &str) -> (&'static str, String) {
                 let _read = CLASSIFICATION.try_lock().map_err(|_| "A copied queue classification is already running")?;
                 serde_json::to_value(store.desktop_classify_legacy_queue(&paths)?)
             }
+            // Read-only: counts what a root rebind from `from_root` would touch. It writes no
+            // receipt, no backup and no alias; prepare, apply and rollback stay window commands.
+            Some("root_rebind_dry_run") => serde_json::to_value(store.desktop_root_rebind_dry_run(
+                &paths, input["from_root"].as_str().map(str::trim).filter(|root| !root.is_empty())
+                    .ok_or("Provide the exact current root folder as from_root")?,
+            ).map_err(|error| error.to_string())?),
             Some("jobs_queue_control_get") => serde_json::to_value(
                 if app.try_state::<DesktopQueue>().is_some() { store.desktop_queue_control()? }
                 else { jobs::JobQueueControlState { paused: true } }
@@ -704,6 +722,23 @@ fn bridge_queue_command(
         "tiktok_subscriptions_delete" => serde_json::to_value(
             store.desktop_archive_tiktok_subscription(input["id"].as_str().ok_or("Provide exact subscription ID")?)?,
         ),
+        // The same store decision as the window's Retry button (`jobs_retry` Tauri command): an
+        // eligible terminal download reopens the same job at its next attempt; a queued or
+        // running job returns its current row. The receipt reads the canonical job back.
+        "jobs_retry" => {
+            let id = input["job_id"].as_str().map(str::trim).filter(|id| !id.is_empty())
+                .ok_or("Provide an exact job ID")?;
+            let before = serde_json::to_value(store.desktop_job_detail(id)?).map_err(|error| error.to_string())?;
+            let before = before["attempts"].as_array().into_iter().flatten()
+                .find(|attempt| attempt["job"]["id"] == id).map(|attempt| attempt["job"].clone())
+                .ok_or_else(|| format!("job not found: {id}"))?;
+            let row = serde_json::to_value(store.desktop_retry_job(paths, id)?).map_err(|error| error.to_string())?;
+            Ok(json!({
+                "job_id": id, "status_before": before["status"], "attempt_before": before["attempt_no"],
+                "retried_job_id": row["id"], "status": row["status"], "attempt_no": row["attempt_no"],
+                "reopened": row["id"] == id,
+            }))
+        }
         // The same store decision as the window's Cancel button (`jobs_cancel` Tauri command):
         // a queued or running job becomes canceled, its worker stops its child processes, and
         // records and media stay. The receipt reads the canonical job back.
@@ -873,7 +908,11 @@ mod surreal_desktop_bridge_tests {
         assert!(capabilities.get("ui_actions_enabled").is_none());
         assert_eq!(capabilities["queue_commands"], json!([]), "queue writes need running workers");
         assert_eq!(capabilities["commands"].as_array().unwrap().len(), BRIDGE_READS.len());
-        assert_eq!(capabilities["manual_command_catalog_supported"], false);
+        assert_eq!(capabilities["manual_command_catalog_supported"], true);
+        assert_eq!(capabilities["manual_commands"].as_array().unwrap().len(), manual::MANUAL_READS.len());
+        assert!(capabilities["manual_mutation_commands"].as_array().unwrap().contains(&json!("jobs.retry")));
+        assert!(BRIDGE_READS.contains(&"root_rebind_dry_run") && !bridge_command_mutates("root_rebind_dry_run"));
+        assert!(BRIDGE_QUEUE_WRITES.contains(&"jobs_retry") && bridge_command_mutates("jobs.retry"));
         for route in ["/agent/ui_audit", "/agent/ui_action", "/agent/command"] {
             assert!(advertised.iter().any(|endpoint| endpoint["path"] == route && endpoint["bridge_token"] == true));
         }

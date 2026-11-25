@@ -63,7 +63,7 @@ test("waiting state without a policy pause reports the safe-start window", () =>
 
 test("the YouTube helper hold explains why downloads are waiting", () => {
   const text = youtubeGateText(gate({ state: "held", mode: null, hold_reason: "youtube_po_provider_unavailable" }));
-  assert.equal(text, "YouTube downloads are waiting for VoxVulgi's local download helper to respond.");
+  assert.equal(text, "YouTube downloads are held: VoxVulgi's local download helper is not available (not installed in this runtime, or not answering). Open the latest failed YouTube job for the reason.");
   const withCooldown = youtubeGateText(gate({ state: "held", mode: "cooldown", hold_reason: "youtube_po_provider_unavailable", next_eligible_at_ms: 1794400000000 }));
   assert.match(withCooldown ?? "", /local download helper.*cooldown.*one test download/);
 });

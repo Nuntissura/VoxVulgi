@@ -996,6 +996,110 @@
       }
     },
     {
+      "name": "root_rebind_dry_run",
+      "description": "Read-only count of what moving a library root would touch: feature root, video library roots, subscription folder overrides, queued and running download destinations, and stored library paths under the root. Served by POST /agent/command: {bridge_token, actor_id, operation_id, command:\"root_rebind_dry_run\", input:{from_root}}. Listed under commands in /agent/capabilities. It writes no receipt, backup or alias and never changes a stored path; preparing, applying and rolling back a root move stay in the application (Options).",
+      "read_only": true,
+      "effect": "read_only",
+      "input": {
+        "input.from_root": "exact current root folder, absolute"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "root_rebind_dry_run"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "from_root"
+            ],
+            "properties": {
+              "from_root": {
+                "description": "exact current root folder, absolute",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "jobs_retry",
+      "description": "Retry one exact job, as the Retry button on the Jobs page does. An eligible terminal direct video download reopens the same job ID at its next attempt; a queued or running job returns its current row; other job types can return a linked replacement. Served by POST /agent/command with the command fields inside `input`: {bridge_token, actor_id, operation_id, command:\"jobs_retry\", input:{job_id}}. Listed under queue_commands in /agent/capabilities while queue workers run (not in Safe Mode). The receipt returns job_id, status_before, attempt_before, retried_job_id, status, attempt_no and reopened. Read the job again with jobs_detail before declaring it running.",
+      "read_only": false,
+      "effect": "reversible_state_change",
+      "input": {
+        "input.job_id": "one exact job ID"
+      },
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "bridge_token",
+          "actor_id",
+          "operation_id",
+          "command",
+          "input"
+        ],
+        "properties": {
+          "bridge_token": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "operation_id": {
+            "description": "unique UUID",
+            "type": "string",
+            "format": "uuid"
+          },
+          "command": {
+            "const": "jobs_retry"
+          },
+          "input": {
+            "type": "object",
+            "required": [
+              "job_id"
+            ],
+            "properties": {
+              "job_id": {
+                "description": "one exact job ID",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "downloads.restart_current",
       "description": "Apply current pacing to exact direct video downloads. Queued jobs keep the same attempt. For an owned running download, cancel and wait for its worker to finish before reopening the same job ID at the next attempt. Eligible failed or stopped downloads reopen at the next attempt. Completed downloads are refused.",
       "read_only": false,

@@ -87,3 +87,41 @@ test("job cancel is served by the bridge, documented with its request shape, and
     );
   }
 });
+
+test("job retry, root rebind dry run and the dotted manual commands are served by the bridge and documented", () => {
+  const bridge = readFileSync(new URL("../src-tauri/src/surreal_desktop_bridge.rs", import.meta.url), "utf8");
+  const dotted = readFileSync(new URL("../src-tauri/src/surreal_desktop_bridge_manual.rs", import.meta.url), "utf8");
+  const retry = manual.commands.find((c: any) => c.name === "jobs_retry");
+  assert.equal(retry.read_only, false);
+  assert.deepEqual(retry.input_schema.properties.input.required, ["job_id"]);
+  assert.match(bridge, /"jobs_queue_control_set", "jobs_cancel", "jobs_retry",/);
+  assert.match(bridge, /"jobs_retry" => \{[\s\S]{0,900}store\.desktop_retry_job\(paths, id\)\?[\s\S]{0,500}"status_before": before\["status"\]/);
+  const dryRun = manual.commands.find((c: any) => c.name === "root_rebind_dry_run");
+  assert.equal(dryRun.read_only, true);
+  assert.equal(dryRun.effect, "read_only");
+  assert.deepEqual(dryRun.input_schema.properties.input.required, ["from_root"]);
+  // The dry run is a read; prepare, apply and rollback are not agent commands.
+  assert.match(bridge, /const BRIDGE_READS[\s\S]{0,1400}"root_rebind_dry_run",\s*\];/);
+  assert.match(bridge, /Some\("root_rebind_dry_run"\) => serde_json::to_value\(store\.desktop_root_rebind_dry_run\(/);
+  assert.doesNotMatch(bridge + dotted, /desktop_root_rebind_(prepare|apply|rollback)/);
+
+  const list = (name: string) => [...dotted.match(new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`))![1].matchAll(/"([a-z_.0-9]+)"/g)].map((m) => m[1]);
+  const reads = list("MANUAL_READS");
+  const writes = list("MANUAL_WRITES");
+  const notServed = [...dotted.matchAll(/\("([a-z_.0-9]+)", "[^"]+"\),/g)].map((m) => m[1]);
+  const names = manual.commands.map((c: any) => c.name);
+  for (const name of [...reads, ...writes]) {
+    assert.ok(names.includes(name), `${name} is served and must be in the manual`);
+    assert.equal(manual.commands.find((c: any) => c.name === name).read_only, reads.includes(name), name);
+  }
+  for (const name of names.filter((name: string) => name.includes("."))) {
+    assert.ok(reads.includes(name) || writes.includes(name) || notServed.includes(name), `${name} is neither served nor listed as not served`);
+  }
+  assert.ok(writes.includes("jobs.retry") && writes.includes("jobs.cancel") && reads.includes("operation.get"));
+  // Same gates as the SQLite dispatcher: token, actor, operation ID, live-action switch, receipts.
+  assert.match(bridge, /fn bridge_command_mutates[\s\S]{0,200}manual::mutates\(command\)/);
+  assert.match(bridge, /command_mutation_gate\([\s\S]{0,200}return refusal;\s*\}\s*if manual::serves\(/);
+  assert.match(dotted, /cannot persist operation before execution/);
+  assert.match(dotted, /operation_id already used for different input/);
+  assert.match(dotted, /object\.remove\("bridge_token"\)/);
+});

@@ -40,7 +40,7 @@ export function youtubeGateText(gate: YoutubeGateSnapshot | null | undefined): s
   }
 
   const helperHold = gate.hold_reason === "youtube_po_provider_unavailable"
-    ? "YouTube downloads are waiting for VoxVulgi's local download helper to respond."
+    ? "YouTube downloads are held: VoxVulgi's local download helper is not available (not installed in this runtime, or not answering). Open the latest failed YouTube job for the reason."
     : null;
 
   const isCooldown = pausedByPolicy || gate.hold_reason === "adaptive_youtube_cooldown" || gate.hold_reason === "adaptive_youtube_canary_pending";
