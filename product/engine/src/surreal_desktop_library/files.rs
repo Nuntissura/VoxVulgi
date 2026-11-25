@@ -313,6 +313,96 @@ fn inspect_row_file(target: PathBuf) -> Result<RowFile, String> {
     }
 }
 
+/// The outcome of a Recycle Bin delete that was refused because the file is on network storage.
+const NO_RECYCLE_BIN: &str = "no_recycle_bin";
+const NO_RECYCLE_BIN_MESSAGE: &str = "This file is on network storage, which has no Recycle Bin. Nothing was deleted. \
+    Only a permanent delete is possible.";
+
+/// Windows keeps no Recycle Bin on network shares: a shell delete there can remove the file for
+/// good. The path is the one after alias resolution, so an alias to a share counts as the share.
+pub(super) fn on_network_storage(path: &Path) -> bool {
+    network_path(path, drive_is_remote)
+}
+
+fn network_path(path: &Path, drive_is_remote: impl Fn(u8) -> bool) -> bool {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let text = text.as_str();
+    let drive = |rest: &str| {
+        let bytes = rest.as_bytes();
+        (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':').then(|| bytes[0].to_ascii_uppercase())
+    };
+    if let Some(rest) = text.strip_prefix("\\\\?\\").or_else(|| text.strip_prefix("\\\\.\\")) {
+        // Any other device path is not known to have a Recycle Bin either.
+        return drive(rest).is_none_or(drive_is_remote);
+    }
+    if text.starts_with("\\\\") {
+        return true;
+    }
+    drive(text).is_some_and(drive_is_remote)
+}
+
+#[cfg(windows)]
+fn drive_is_remote(letter: u8) -> bool {
+    const DRIVE_REMOTE: u32 = 4;
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+#[cfg(not(windows))]
+fn drive_is_remote(_letter: u8) -> bool {
+    false
+}
+
+/// Every Recycle Bin delete of the product goes through here; a network path is never handed on.
+fn move_to_recycle_bin(target: &Path) -> Result<(), String> {
+    if on_network_storage(target) {
+        return Err(NO_RECYCLE_BIN_MESSAGE.into());
+    }
+    trash::delete(target).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod network_storage_tests {
+    use super::*;
+
+    #[test]
+    fn k10_network_paths_are_recognized_in_every_spelling() {
+        let mapped = |letter: u8| letter == b'Z';
+        for path in [
+            r"\\nas\video\clip.mkv", r"\\?\UNC\nas\video\clip.mkv", r"\\?\unc\nas\video\clip.mkv", "//nas/video/clip.mkv",
+            r"\\.\UNC\nas\video\clip.mkv", r"Z:\video\clip.mkv", r"z:/video/clip.mkv", r"\\?\Z:\video\clip.mkv",
+            r"\\?\Volume{0000}\clip.mkv",
+        ] {
+            assert!(network_path(Path::new(path), mapped), "{path}");
+        }
+        for path in [r"C:\video\clip.mkv", r"\\?\C:\video\clip.mkv", r"D:/video/clip.mkv", r"relative\clip.mkv", ""] {
+            assert!(!network_path(Path::new(path), mapped), "{path}");
+        }
+        // This machine's own temporary folder is local.
+        assert!(!on_network_storage(&std::env::temp_dir()));
+    }
+
+    #[test]
+    fn k10_a_recycle_bin_delete_of_a_network_path_does_no_file_operation() {
+        // The name resolves nowhere; the refusal comes before any file operation could try it.
+        let started = std::time::Instant::now();
+        for path in [r"\\voxvulgi-no-such-host.invalid\share\clip.mkv", r"\\?\UNC\voxvulgi-no-such-host.invalid\share\clip.mkv"] {
+            assert_eq!(move_to_recycle_bin(Path::new(path)), Err(NO_RECYCLE_BIN_MESSAGE.to_owned()));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn k10_every_recycle_bin_delete_goes_through_the_check() {
+        let source = include_str!("files.rs").replace("\r\n", "\n");
+        let (before, tests) = source.split_once("mod network_storage_tests {").unwrap();
+        let code = format!("{before}{}", tests.split_once("/// Removes the row").unwrap().1);
+        assert_eq!(code.matches("trash::delete(").count(), 1, "only move_to_recycle_bin calls the Recycle Bin");
+        assert_eq!(code.matches("move_to_recycle_bin(&target)?").count(), 2);
+        assert!(code.matches("on_network_storage(").count() >= 4, "refused before the deletion is reserved");
+    }
+}
+
 /// Removes the row's file only while it is still the location verified before the reservation.
 /// Never removes a folder: both calls below receive a path just verified as an ordinary file.
 fn delete_installed_row_file(
@@ -325,7 +415,7 @@ fn delete_installed_row_file(
         RowFile::Absent(target) => Ok((target, false)),
         RowFile::Present(target) => {
             match mode {
-                "trash" => trash::delete(&target).map_err(|error| error.to_string())?,
+                "trash" => move_to_recycle_bin(&target)?,
                 "permanent" => fs::remove_file(&target).map_err(|error| error.to_string())?,
                 value => return Err(format!("unsupported file deletion mode: {value}")),
             }
@@ -411,11 +501,18 @@ impl SurrealTrial {
                 if let Some(observed) = observed {
                     self.commit_media_observations(&[observed]);
                 }
-                Some(match row_file? {
+                let row_file = row_file?;
+                if mode == "trash" && matches!(&row_file, RowFile::Present(target) if on_network_storage(target)) {
+                    return Ok((NO_RECYCLE_BIN, NO_RECYCLE_BIN_MESSAGE.into()));
+                }
+                Some(match row_file {
                     RowFile::Present(target) | RowFile::Absent(target) => target,
                 })
             } else {
-                owned_media_target(&paths.base_dir, stored)?;
+                let (target, exists) = owned_media_target(&paths.base_dir, stored)?;
+                if mode == "trash" && exists && on_network_storage(&target) {
+                    return Ok((NO_RECYCLE_BIN, NO_RECYCLE_BIN_MESSAGE.into()));
+                }
                 None
             };
             let nonce = Uuid::new_v4().to_string();
@@ -431,7 +528,7 @@ impl SurrealTrial {
                 Some(planned) => delete_installed_row_file(paths, &item.media_path, planned, mode),
                 None => owned_media_target(&paths.base_dir, stored).and_then(|(target, exists)| {
                     if exists {
-                        if mode == "trash" { trash::delete(&target).map_err(|error| error.to_string())?; }
+                        if mode == "trash" { move_to_recycle_bin(&target)?; }
                         else { fs::remove_file(&target).map_err(|error| error.to_string())?; }
                     }
                     Ok((target, exists))

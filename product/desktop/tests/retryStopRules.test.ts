@@ -97,3 +97,14 @@ test("removing videos from downloads works on the Instagram and TikTok lanes too
     assert.doesNotMatch(engine(name), /playlist_exclusion[^;]{0,120}service\s*=\s*'youtube'/, name);
   }
 });
+
+test("a Recycle Bin delete on network storage deletes nothing and offers a permanent delete as a second choice", () => {
+  const library = read("src", "pages", "LibraryPage.tsx");
+  const results = read("src", "components", "archiver", "FileDeletionResults.tsx");
+  assert.ok(library.includes('modeForThisRequest: "trash" | "permanent" = libraryFileDeleteMode'));
+  assert.ok(library.includes('onDeletePermanently={(ids) => void deleteSelectedVideoFiles(ids, "media_library", "permanent")}'));
+  assert.ok(library.includes('invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: modeForThisRequest })'));
+  assert.ok(results.includes('outcome.outcome === "no_recycle_bin"'));
+  assert.match(results, /which has no Recycle Bin\. Nothing of/);
+  assert.doesNotMatch(results, /setLibraryFileDeleteMode/);
+});

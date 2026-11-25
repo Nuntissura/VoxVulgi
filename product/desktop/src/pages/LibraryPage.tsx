@@ -2595,9 +2595,12 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   async function deleteSelectedVideoFiles(
     itemIds: string[],
     surface: "subscription" | "media_library",
+    // Network storage has no Recycle Bin: a permanent delete there is its own explicit request and
+    // leaves the chosen delete method as it is.
+    modeForThisRequest: "trash" | "permanent" = libraryFileDeleteMode,
   ) {
     if (!itemIds.length) return false;
-    const permanent = libraryFileDeleteMode === "permanent";
+    const permanent = modeForThisRequest === "permanent";
     const sharedFileWarning = surface === "subscription"
       ? " This removes the saved file across VoxVulgi, including from any other playlist that shares it. The upstream playlist is unchanged."
       : "";
@@ -2625,7 +2628,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         const batch = itemIds.slice(offset, offset + 500);
         setNotice(`Deleting selected media: ${processed} of ${itemIds.length} processed…`);
         try {
-          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: libraryFileDeleteMode });
+          const receipt = await invoke<LibraryFileDeleteReceipt>("library_file_delete", { itemIds: batch, mode: modeForThisRequest });
           setFileActionReceipts((previous) => [...previous, receipt]);
           totals.deleted += receipt.deleted;
           totals.already_deleted += receipt.already_deleted;
@@ -4757,7 +4760,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       ) : null}
       {error ? <div className="error">{error}</div> : null}
       {notice ? <p role="status" className="archiver-notice">{notice}</p> : null}
-      <FileDeletionResults receipts={fileActionReceipts} />
+      <FileDeletionResults receipts={fileActionReceipts} busy={busy} onDeletePermanently={(ids) => void deleteSelectedVideoFiles(ids, "media_library", "permanent")} />
 
       {showVideoBatchPanel ? (
         <div
