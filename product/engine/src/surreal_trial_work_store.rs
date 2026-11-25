@@ -529,11 +529,54 @@ pub(crate) fn result_rows(result: &[Value], index: usize) -> Result<&[Value], St
         })
 }
 
+/// Longest failure text a job row keeps.
+pub(crate) const BOUNDED_REASON_CHARS: usize = 2000;
+/// Characters kept from the start of an over-long failure text; the rest of the limit is its end.
+const BOUNDED_REASON_HEAD_CHARS: usize = 500;
+
+/// Redacted failure text of at most `BOUNDED_REASON_CHARS` characters. A longer text keeps its
+/// start (what failed, and any leading `[code]` the classifiers read) and its end (a tool's
+/// actual error comes after its banner and progress output), with the omitted count between.
 pub(crate) fn bounded_reason(reason: &str) -> String {
-    redact_auth_credential_locators(reason)
-        .chars()
-        .take(2000)
+    let reason = redact_auth_credential_locators(reason);
+    let total = reason.chars().count();
+    if total <= BOUNDED_REASON_CHARS {
+        return reason;
+    }
+    let marker = |omitted: usize| format!(" ... [{omitted} characters omitted] ... ");
+    // The marker's own length depends on the count by at most a few digits; reserve the longest.
+    let tail = BOUNDED_REASON_CHARS - BOUNDED_REASON_HEAD_CHARS - marker(total).chars().count();
+    let omitted = total - BOUNDED_REASON_HEAD_CHARS - tail;
+    reason.chars().take(BOUNDED_REASON_HEAD_CHARS)
+        .chain(marker(omitted).chars())
+        .chain(reason.chars().skip(total - tail))
         .collect()
+}
+
+#[cfg(test)]
+mod bounded_reason_tests {
+    use super::*;
+
+    #[test]
+    fn wp0354_a_long_failure_text_keeps_its_start_and_its_end() {
+        let short = "failed: disk full";
+        assert_eq!(bounded_reason(short), short);
+        let exact = "x".repeat(BOUNDED_REASON_CHARS);
+        assert_eq!(bounded_reason(&exact), exact);
+
+        let banner = "ffmpeg version 8.1.1 configuration: --enable-everything ".repeat(70);
+        let cause = "[matroska @ 0x1] Only audio, video, and subtitles are supported for Matroska.";
+        let text = format!("failed to remux direct download to MKV for https://host/file.mp4: {banner}{cause}");
+        assert!(text.chars().count() > 3_500);
+        let bounded = bounded_reason(&text);
+        assert!(bounded.chars().count() <= BOUNDED_REASON_CHARS, "{}", bounded.chars().count());
+        assert!(bounded.starts_with("failed to remux direct download to MKV for https://host/file.mp4"));
+        assert!(bounded.ends_with(cause), "the tool's own error is at the end and must survive");
+        assert!(bounded.contains(" characters omitted] ... "));
+        // Multi-byte text is cut on character boundaries.
+        let wide = "é".repeat(5_000);
+        assert!(bounded_reason(&wide).chars().count() <= BOUNDED_REASON_CHARS);
+    }
 }
 
 impl TrialWork {

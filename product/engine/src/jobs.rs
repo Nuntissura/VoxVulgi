@@ -8707,21 +8707,12 @@ fn transfer_direct_media_asset(
         &attempt_id.to_string()[..8],
     ));
     let mut ff = cmd::command(paths.ffmpeg_cmd());
-    ff.args(["-nostdin", "-y"])
+    ff.args(MANAGED_MKV_REMUX_PREFIX)
         .arg("-i")
         .arg(&temp_path)
         // Preserve every source video/audio/subtitle stream plus metadata/chapters. Matroska is
         // the final managed container; stream copy avoids needless quality loss.
-        .args([
-            "-map",
-            "0",
-            "-map_metadata",
-            "0",
-            "-map_chapters",
-            "0",
-            "-c",
-            "copy",
-        ])
+        .args(MANAGED_MKV_REMUX_STREAM_ARGS)
         .arg(&muxing_path);
     let output = if control.trial() {
         ffmpeg::run_output_with_cancel(&mut ff, "ffmpeg", || control.probe_canceled())
@@ -11742,6 +11733,18 @@ fn validate_stream_expectations(
     Ok(())
 }
 
+/// Options before the input of a stream-copy remux into a managed MKV. `-hide_banner` keeps the
+/// 3,500-character build banner out of stderr, so a failure text starts with what went wrong.
+const MANAGED_MKV_REMUX_PREFIX: [&str; 3] = ["-nostdin", "-hide_banner", "-y"];
+
+/// Stream selection of a stream-copy remux into a managed MKV: every video, audio, subtitle and
+/// attachment stream with metadata and chapters. Data streams are left out (`-map -0:d`): MP4
+/// files often carry a timecode, chapter-text or telemetry track, and the Matroska muxer refuses
+/// the whole file for one ("Only audio, video, and subtitles are supported for Matroska").
+/// Chapters themselves are carried by `-map_chapters`.
+const MANAGED_MKV_REMUX_STREAM_ARGS: [&str; 10] =
+    ["-map", "0", "-map", "-0:d", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy"];
+
 fn expectations_from_probe(probe: &ffmpeg::MediaProbe) -> ManagedMkvExpectations {
     let meaningful_language = |language: &Option<String>| {
         language
@@ -11838,22 +11841,13 @@ fn export_managed_video_as_mkv_with_scope(
         .join(format!("{file_name}.exporting.mkv"));
 
     let mut ff = cmd::command(paths.ffmpeg_cmd());
-    ff.args(["-nostdin", "-y"]);
+    ff.args(MANAGED_MKV_REMUX_PREFIX);
     if isolated_input {
         ff.args(ffmpeg::ISOLATED_IMPORT_INPUT_OPTIONS);
     }
     ff.arg("-i")
         .arg(source_path)
-        .args([
-            "-map",
-            "0",
-            "-map_metadata",
-            "0",
-            "-map_chapters",
-            "0",
-            "-c",
-            "copy",
-        ])
+        .args(MANAGED_MKV_REMUX_STREAM_ARGS)
         .arg(&staging_path);
     let output = ffmpeg::run_output(&mut ff, "ffmpeg")?;
     if !output.status.success() {

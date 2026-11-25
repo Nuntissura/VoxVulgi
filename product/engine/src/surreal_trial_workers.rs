@@ -966,10 +966,26 @@ enum Outcome {
     Failure(EngineError),
 }
 
+/// One line in `<profile>/logs/jobs/<job id>.jsonl`, the file the job row's `logs_path` names.
+/// The SQLite job runner wrote these lifecycle lines; the SurrealDB workers did not, so a failed
+/// job had no log file and only the shortened failure text of its row. A failed write never
+/// affects the job.
+fn log_attempt(paths: &AppPaths, work: &TrialWork, level: &str, event: &str, mut data: Value) {
+    data["attempt"] = json!(work.attempt);
+    data["kind"] = json!(work.kind);
+    let _ = crate::jobs::log_line(paths, &work.id, level, event, data);
+}
+
+/// The complete failure text for the job log: redacted like the job row's text, never shortened.
+fn logged_failure(error: &EngineError) -> Value {
+    json!({"error": crate::jobs::redact_auth_credential_locators(&error.to_string())})
+}
+
 fn execute_work(
     store: &SurrealTrial, work: &TrialWork, paths: &AppPaths, root: &Path, origin: Option<&Url>, lane: Lane,
     control: &WorkerControl, saved_destinations: bool,
 ) {
+    log_attempt(paths, work, "info", "job_started", json!({"track": work.track}));
     // Throttle durable status checks during transfer reads. Cancellation and stale work also
     // get rechecked before publication in the storage transaction.
     let last = std::cell::Cell::new(Instant::now().checked_sub(Duration::from_secs(1)));
@@ -1034,7 +1050,18 @@ fn execute_work(
         if matches!(lane, Lane::Provider(provider, _) if work.kind == provider.refresh_kind()) {
             store.cancel_subscription_index_receipt(paths, work, result.as_ref().err().map(ToString::to_string).as_deref());
         }
+        // A canceled transfer reports the same interruption error as a closing app, so only the
+        // workers' own stop flag tells the two apart.
+        let reason = if control.stopped.load(Ordering::Acquire) {
+            "the app is closing"
+        } else {
+            "the job was canceled or is no longer this attempt"
+        };
+        log_attempt(paths, work, "warn", "job_stopped", json!({"reason": reason}));
         return;
+    }
+    if let Err(error) = &result {
+        log_attempt(paths, work, "error", "job_failed", logged_failure(error));
     }
     // Rehearsal profiles keep every publication inside the job's isolated folder. The installed
     // desktop publishes to saved library folders, like the SQLite desktop, so it has no such base.
@@ -1043,6 +1070,7 @@ fn execute_work(
         Ok(publication) => Outcome::Publication(publication),
         Err(error) => Outcome::Failure(EngineError::InstallFailed(error)),
     };
+    let result_was_ok = result.is_ok();
     let outcome = match result {
         Ok(Completed::Video(path)) => prepare(Some(path.as_path()), None),
         Ok(Completed::Images(note)) => prepare(None, note.as_deref()),
@@ -1087,6 +1115,12 @@ fn execute_work(
                 if let Err(error) = crate::surreal_copy_destination::clear_completed_direct_transfer_partials(&directory, &work.id) {
                     eprintln!("Could not remove staged bytes for completed job {}: {error}", work.id);
                 }
+            }
+            match &outcome {
+                // A failed publication, as opposed to failed work, is logged where it is known.
+                Outcome::Failure(error) if result_was_ok => log_attempt(paths, work, "error", "job_failed", logged_failure(error)),
+                Outcome::Failure(_) => {}
+                _ => log_attempt(paths, work, "info", "job_succeeded", json!({})),
             }
             if saved_destinations && work.kind == INSTAGRAM_DISCOVERY && matches!(outcome, Outcome::ProviderIndex(..)) {
                 // Installed desktop: each download the post queued now owns the request cookie,

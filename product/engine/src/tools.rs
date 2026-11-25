@@ -4355,6 +4355,31 @@ fn trial_provider_profile_is_installed(paths: &AppPaths) -> bool {
     paths.runtime_mode() != crate::paths::RuntimeMode::Isolated
 }
 
+/// The folders the YouTube download helper needs, checked before any path is resolved. A profile
+/// without the offline runtime has none of them; resolving a missing folder would surface as a
+/// bare "The system cannot find the path specified. (os error 3)".
+fn require_youtube_helper_folders(paths: &AppPaths) -> Result<()> {
+    for (dir, part) in [
+        (paths.tools_dir(), "tools folder"),
+        (paths.node_runtime_dir(), "JavaScript runtime"),
+        (paths.youtube_po_provider_dir(), "helper program"),
+    ] {
+        if !dir.is_dir() {
+            // Named relative to the runtime folder: job error texts redact absolute paths.
+            let tools = paths.tools_dir();
+            let relative = tools.parent().and_then(|root| dir.strip_prefix(root).ok()).unwrap_or(&dir);
+            return Err(EngineError::InstallFailed(format!(
+                "The YouTube download helper is not installed in this VoxVulgi runtime: its {part} is missing \
+                 (folder {} of the runtime). YouTube downloads need this helper. Install or update VoxVulgi with \
+                 the full offline installer, whose runtime includes it, then retry this download. Downloads from \
+                 other sites do not need it.",
+                relative.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_trial_provider_profile(paths: &AppPaths) -> Result<()> {
     if trial_provider_profile_is_installed(paths) {
         return validate_installed_trial_provider_runtime(paths);
@@ -4367,6 +4392,7 @@ fn validate_trial_provider_profile(paths: &AppPaths) -> Result<()> {
             "YouTube trial provider requires the isolated SurrealDB profile".into(),
         ));
     }
+    require_youtube_helper_folders(paths)?;
     let root = paths.base_dir.canonicalize()?;
     for dir in [paths.tools_dir(), paths.node_runtime_dir(), paths.youtube_po_provider_dir()] {
         let relative = dir.strip_prefix(&paths.base_dir).map_err(|_| {
@@ -4395,6 +4421,7 @@ fn validate_installed_trial_provider_runtime(paths: &AppPaths) -> Result<()> {
             "YouTube provider requires a SurrealDB profile with a valid managed runtime".into(),
         ));
     }
+    require_youtube_helper_folders(paths)?;
     let root = assigned.canonicalize()?;
     for dir in [paths.tools_dir(), paths.node_runtime_dir(), paths.youtube_po_provider_dir()] {
         let relative = dir.strip_prefix(assigned).map_err(|_| {
@@ -14289,5 +14316,53 @@ class Profile:
         assert_eq!(result["requested_limit"],serde_json::Value::Null);
         assert_eq!(result["provider_version"],"isolated-fixture");
         assert_eq!(std::fs::read(&old_script).unwrap(),b"legacy runtime script");
+    }
+}
+
+#[cfg(test)]
+mod wp0354_youtube_helper_folder_tests {
+    use super::*;
+
+    fn refusal(paths: &AppPaths) -> String {
+        validate_trial_provider_profile(paths).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_runtime_without_the_youtube_helper_is_named_instead_of_a_bare_os_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        // The layout of a hidden installed-profile launch on a new profile: runtime beside the
+        // profile data, a tools folder, and neither JavaScript runtime nor helper.
+        let profile = root.join("profile");
+        std::fs::create_dir_all(profile.join("config")).unwrap();
+        let installed = AppPaths::installed(profile, root.join("local").join("runtime"), "0.0.0").unwrap();
+        assert!(trial_provider_profile_is_installed(&installed));
+        std::fs::create_dir_all(installed.tools_dir().join("ffmpeg")).unwrap();
+        // The call that produced the reported error: resolving a folder whose parent is absent.
+        #[cfg(windows)]
+        assert_eq!(installed.node_runtime_dir().canonicalize().unwrap_err().raw_os_error(), Some(3));
+        let message = refusal(&installed);
+        assert!(message.contains("The YouTube download helper is not installed in this VoxVulgi runtime"), "{message}");
+        assert!(message.contains("JavaScript runtime is missing"), "{message}");
+        assert!(message.contains(r"(folder tools\js_runtime\node of the runtime)"), "{message}");
+        assert!(!message.contains(&root.display().to_string()), "job error texts redact absolute paths: {message}");
+        assert!(message.contains("full offline installer") && message.contains("retry this download"), "{message}");
+        assert!(!message.contains("os error"), "{message}");
+
+        std::fs::create_dir_all(installed.node_runtime_dir()).unwrap();
+        let message = refusal(&installed);
+        assert!(message.contains("helper program is missing"), "{message}");
+        assert!(message.contains(r"(folder tools\youtube_po_provider of the runtime)"), "{message}");
+
+        // An isolated copy profile gets the same message.
+        let copy = AppPaths::new(root.join("copy"));
+        std::fs::create_dir_all(&copy.base_dir).unwrap();
+        let message = refusal(&copy);
+        assert!(message.contains("The YouTube download helper is not installed") && message.contains("tools folder is missing"), "{message}");
+
+        // With all three folders present the check passes and the existing validation decides.
+        std::fs::create_dir_all(installed.youtube_po_provider_dir()).unwrap();
+        assert!(require_youtube_helper_folders(&installed).is_ok());
+        assert!(validate_trial_provider_profile(&installed).is_ok());
     }
 }
