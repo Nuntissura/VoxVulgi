@@ -144,12 +144,7 @@ impl DesktopSurrealRuntime {
                     native_profile::create(&profile, &cli, &seed()?)?;
                 }
                 _ => {
-                    let _leases = if installed {
-                        lease_sqlite_precursor(&profile)?
-                    } else {
-                        verify_sqlite_precursor(&profile)?;
-                        Vec::new()
-                    };
+                    let _leases = sqlite_precursor_for_migration(&profile, installed)?;
                     migrate(&profile, &cli)?;
                 }
             }
@@ -332,22 +327,84 @@ fn lock_profile(profile: &Path) -> Result<fs::File, String> {
     Ok(lock)
 }
 
+/// The SQLite schema version the one-way migrator converts (`SQLITE_SCHEMA_VERSION` in
+/// `voxvulgi_surreal_full_transfer.py`). VoxVulgi 0.1.207 is the last version that brings an
+/// older data folder up to it.
+const MIGRATABLE_SQLITE_SCHEMA: u32 = 68;
+const LAST_SQLITE_VOXVULGI_VERSION: &str = "0.1.207";
+
+/// What the operator is told when a data folder is too old to convert (WP-0354).
+pub fn older_profile_message(schema_version: u32) -> String {
+    format!(
+        "This VoxVulgi data folder was last used by an older VoxVulgi version (database schema \
+         {schema_version}; schema {MIGRATABLE_SQLITE_SCHEMA} is needed). Open it once with VoxVulgi \
+         {LAST_SQLITE_VOXVULGI_VERSION}, close it, then start this version again. No data was changed."
+    )
+}
+
+/// `user_version` from the 100-byte SQLite file header (big-endian at offset 60), read without a
+/// SQLite library. `None` when the file does not start with the SQLite header.
+fn sqlite_header_user_version(file: &fs::File) -> io::Result<Option<u32>> {
+    use std::os::windows::fs::FileExt;
+    let mut header = [0u8; 100];
+    let mut filled = 0;
+    while filled < header.len() {
+        match file.seek_read(&mut header[filled..], filled as u64)? {
+            0 => return Ok(None),
+            read => filled += read,
+        }
+    }
+    if &header[..16] != b"SQLite format 3\0" {
+        return Ok(None);
+    }
+    Ok(Some(u32::from_be_bytes([header[60], header[61], header[62], header[63]])))
+}
+
+/// Refuses a database the migrator cannot convert before anything is staged or copied, so the
+/// data folder stays exactly as the older VoxVulgi left it. A file without the SQLite header is
+/// left to the migrator and its own checks. With an unfinished write-ahead log the header can be
+/// behind the real version; opening and closing the folder in the older VoxVulgi settles that too.
+fn require_migratable_sqlite_schema(source: &fs::File) -> Result<(), String> {
+    match sqlite_header_user_version(source).map_err(|_| "Could not read the SQLite database header")? {
+        Some(version) if version < MIGRATABLE_SQLITE_SCHEMA => Err(older_profile_message(version)),
+        Some(version) if version > MIGRATABLE_SQLITE_SCHEMA => Err(format!(
+            "This VoxVulgi data folder has database schema {version}, which is newer than schema \
+             {MIGRATABLE_SQLITE_SCHEMA}, the only one this version can convert. No data was changed."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The SQLite source of a migration: leased for an installed profile, verified for a copy, and in
+/// both cases checked for a schema the migrator converts.
+fn sqlite_precursor_for_migration(profile: &Path, installed: bool) -> Result<Vec<fs::File>, String> {
+    if installed {
+        let leases = lease_sqlite_precursor(profile)?;
+        // The first lease is the database file itself; its sidecars follow.
+        require_migratable_sqlite_schema(&leases[0])?;
+        Ok(leases)
+    } else {
+        verify_sqlite_precursor(profile)?;
+        Ok(Vec::new())
+    }
+}
+
 fn verify_sqlite_precursor(profile: &Path) -> Result<(), String> {
     let database = require_owned_dir(&profile.join("db"))?;
     for sidecar in ["app.sqlite-wal", "app.sqlite-shm", "app.sqlite-journal"] {
         require_absent(&database.join(sidecar), "The copied SQLite source has an active sidecar")?;
     }
     let source = database.join("app.sqlite");
-    match fs::symlink_metadata(&source) {
-        Ok(_) => { open_unlinked_file(&source, FILE_SHARE_READ).map_err(|_| "Invalid copied SQLite source")?; }
+    let file = match fs::symlink_metadata(&source) {
+        Ok(_) => open_unlinked_file(&source, FILE_SHARE_READ).map_err(|_| "Invalid copied SQLite source")?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let backup = require_owned_dir(&profile.join("sqlite_backup"))?;
             open_unlinked_file(&backup.join("legacy_app.sqlite"), FILE_SHARE_READ)
-                .map_err(|_| "Missing copied SQLite source and retained legacy database")?;
+                .map_err(|_| "Missing copied SQLite source and retained legacy database")?
         }
         Err(_) => return Err("Could not inspect copied SQLite source".into()),
-    }
-    Ok(())
+    };
+    require_migratable_sqlite_schema(&file)
 }
 
 fn lease_sqlite_precursor(profile: &Path) -> Result<Vec<fs::File>, String> {
@@ -762,6 +819,57 @@ mod tests {
         fs::rename(&source, backup.join("legacy_app.sqlite")).unwrap();
         assert_eq!(fs::read(archived_wal).unwrap(), b"stopped SQLite WAL");
         assert!(require_native_profile(profile.path()).is_ok());
+    }
+
+    /// A file that starts like a SQLite database of the given schema version.
+    fn sqlite_header(user_version: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; 4096];
+        bytes[..16].copy_from_slice(b"SQLite format 3\0");
+        bytes[60..64].copy_from_slice(&user_version.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn wp0354_an_older_sqlite_profile_is_refused_before_anything_is_staged() {
+        for installed in [true, false] {
+            let profile = tempfile::tempdir().unwrap();
+            let database = profile.path().join("db");
+            fs::create_dir(&database).unwrap();
+            let source = database.join("app.sqlite");
+
+            fs::write(&source, sqlite_header(67)).unwrap();
+            let before = fs::read(&source).unwrap();
+            let refused = sqlite_precursor_for_migration(profile.path(), installed).unwrap_err();
+            assert_eq!(refused, older_profile_message(67));
+            assert!(refused.contains("older VoxVulgi version"), "{refused}");
+            assert!(refused.contains("Open it once with VoxVulgi 0.1.207"), "{refused}");
+            assert!(refused.contains("then start this version again"), "{refused}");
+            // Nothing was staged, copied, moved or rewritten: the folder holds only its database.
+            assert_eq!(fs::read(&source).unwrap(), before);
+            let entries: Vec<_> = fs::read_dir(profile.path()).unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            assert_eq!(entries, ["db"], "installed={installed}");
+            assert_eq!(fs::read_dir(&database).unwrap().count(), 1);
+
+            fs::write(&source, sqlite_header(69)).unwrap();
+            let newer = sqlite_precursor_for_migration(profile.path(), installed).unwrap_err();
+            assert!(newer.contains("schema 69") && newer.contains("newer"), "{newer}");
+
+            // The supported schema passes, and so does a file the header check cannot read:
+            // that one is left to the migrator and its own verification.
+            fs::write(&source, sqlite_header(68)).unwrap();
+            assert_eq!(sqlite_precursor_for_migration(profile.path(), installed).unwrap().len(), usize::from(installed));
+            fs::write(&source, b"short").unwrap();
+            assert!(sqlite_precursor_for_migration(profile.path(), installed).is_ok());
+        }
+        // A database that was already archived is checked in its archived place.
+        let profile = tempfile::tempdir().unwrap();
+        fs::create_dir(profile.path().join("db")).unwrap();
+        fs::create_dir(profile.path().join("sqlite_backup")).unwrap();
+        fs::write(profile.path().join("sqlite_backup/legacy_app.sqlite"), sqlite_header(40)).unwrap();
+        for installed in [true, false] {
+            assert_eq!(sqlite_precursor_for_migration(profile.path(), installed).unwrap_err(), older_profile_message(40));
+        }
     }
 
     #[test]
