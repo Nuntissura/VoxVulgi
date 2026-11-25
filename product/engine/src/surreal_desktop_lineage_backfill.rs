@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use crate::library::DownloadLineageBackfillState;
 use crate::paths::AppPaths;
 use crate::surreal_trial::SurrealTrial;
 
@@ -51,32 +50,40 @@ impl DownloadLineageBackfill {
         step.saturating_mul(1_u32 << consecutive_failures.min(6)).min(FAILED_STEP_RETRY_MAX)
     }
 
-    /// One scheduler tick: `None` when the backfill is complete or no step is due.
+    /// One scheduler tick: `None` when the backfill is complete or no step is due. `Some(Ok)`
+    /// says whether the backfill is complete now.
+    ///
+    /// What remains is counted only when a step found fewer jobs than it may read, which is the
+    /// only step that can be the last: the count reads every remaining job, so counting after
+    /// every step would cost more than the steps themselves on a large backlog.
     pub(crate) fn tick(
         &mut self, store: &SurrealTrial, paths: &AppPaths, now: Instant,
-    ) -> Option<Result<DownloadLineageBackfillState, String>> {
+    ) -> Option<Result<bool, String>> {
         if self.complete || now < self.next_step {
             return None;
         }
         let started = Instant::now();
-        let result = store.desktop_backfill_download_lineage_batch(DOWNLOAD_LINEAGE_BACKFILL_BATCH);
+        let result = store.desktop_backfill_download_lineage_step(DOWNLOAD_LINEAGE_BACKFILL_BATCH, false);
         let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         match &result {
-            Ok(state) => {
-                self.complete = state.complete;
+            Ok(step) => {
+                self.complete = step.state.as_ref().is_some_and(|state| state.complete);
                 self.consecutive_failures = 0;
                 self.next_step = now + Duration::from_secs(DOWNLOAD_LINEAGE_BACKFILL_INTERVAL_SECS);
                 crate::diagnostics::emit_trace_event(
                     paths,
-                    if state.complete {
+                    if self.complete {
                         "library_download_lineage_backfill_complete"
                     } else {
                         "library_download_lineage_backfill_progress"
                     },
                     "info",
                     json!({
-                        "cursor_job_rowid": state.cursor_job_rowid,
-                        "remaining_candidates": state.remaining_candidates,
+                        "cursor_job_rowid": step.cursor_job_rowid,
+                        "jobs_read": step.candidate_count,
+                        "lineage_rows_offered": step.recorded_rows,
+                        // Absent while full pages keep coming: the count is taken at the end.
+                        "remaining_candidates": step.state.as_ref().map(|state| state.remaining_candidates),
                         "batch_limit": DOWNLOAD_LINEAGE_BACKFILL_BATCH,
                         "elapsed_ms": elapsed_ms,
                     }),
@@ -98,7 +105,7 @@ impl DownloadLineageBackfill {
                 );
             }
         }
-        Some(result)
+        Some(result.map(|_| self.complete))
     }
 }
 
@@ -164,8 +171,7 @@ mod store_tests {
             // A new profile has nothing to recover: the first step reports complete.
             let now = Instant::now();
             let mut empty = DownloadLineageBackfill::starting_at(now);
-            let state = empty.tick(store, paths, now).expect("the first step is due").unwrap();
-            assert!(state.complete && !state.has_more && state.remaining_candidates == 0, "{state:?}");
+            assert!(empty.tick(store, paths, now).expect("the first step is due").unwrap(), "nothing to recover is complete");
             assert!(empty.is_complete() && empty.wait(now).is_none());
             assert!(empty.tick(store, paths, now + Duration::from_secs(3600)).is_none(), "complete means never again");
 
@@ -188,12 +194,17 @@ mod store_tests {
                     assert_eq!(backfill.wait(at), Some(Duration::from_secs(DOWNLOAD_LINEAGE_BACKFILL_INTERVAL_SECS)));
                     at += Duration::from_secs(DOWNLOAD_LINEAGE_BACKFILL_INTERVAL_SECS);
                 }
-                let state = backfill.tick(store, paths, at).expect("a step is due").unwrap();
-                steps.push((lineage_count(store), state.remaining_candidates, state.has_more, state.cursor_job_rowid));
+                let complete = backfill.tick(store, paths, at).expect("a step is due").unwrap();
+                let cursor = store.query("RETURN meta:library_download_lineage_backfill_v1_last_job_rowid.value;", json!({}))
+                    .unwrap().remove(0);
+                steps.push((lineage_count(store), complete, cursor.as_str().unwrap_or_default().to_owned()));
             }
-            eprintln!("lineage backfill steps (rows, remaining, has_more, cursor): {steps:?}");
-            assert_eq!(steps, [(200, 250, true, 200), (400, 50, true, 400), (450, 0, false, 450)]);
+            eprintln!("lineage backfill steps (lineage rows, complete, stored cursor): {steps:?}");
+            assert_eq!(steps, [(200, false, "200".to_owned()), (400, false, "400".to_owned()), (450, true, "450".to_owned())]);
             assert!(backfill.wait(at).is_none());
+            // The command's step still counts what remains every time.
+            let counted = store.desktop_backfill_download_lineage_batch(200).unwrap();
+            assert!(counted.complete && !counted.has_more && counted.remaining_candidates == 0 && counted.cursor_job_rowid == 450);
             // The Library page reads the same state from its history read: `has_more` is over.
             let page = store.desktop_youtube_single_history(10, 0, None, None).unwrap();
             assert!(page.backfill.complete && !page.backfill.has_more, "{:?}", page.backfill);

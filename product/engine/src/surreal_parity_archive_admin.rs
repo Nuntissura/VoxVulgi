@@ -571,14 +571,28 @@ impl SurrealTrial {
     pub fn desktop_backfill_download_lineage_batch(
         &self, requested_limit: usize,
     ) -> Result<DownloadLineageBackfillState, String> {
+        self.desktop_backfill_download_lineage_step(requested_limit, true)?.state
+            .ok_or_else(|| "SurrealDB did not count the remaining download lineage work".into())
+    }
+
+    /// The step, for a caller that repeats it. `exact` counts what remains after every step, as
+    /// the command does. Without it the count is skipped while a step still found a full page of
+    /// jobs: that count reads every remaining job and two records for each, which at 250,000 jobs
+    /// costs several seconds per step and is only needed to recognise the end.
+    ///
+    /// The writer lock is held for the write only. The reads before and after it are plain
+    /// reads, and the write itself refuses a cursor that another caller moved in between.
+    pub(crate) fn desktop_backfill_download_lineage_step(
+        &self, requested_limit: usize, exact: bool,
+    ) -> Result<DownloadLineageBackfillStep, String> {
         let limit = requested_limit.clamp(1, MAX_DOWNLOAD_LINEAGE_BACKFILL_BATCH);
-        let _writer = self.lock_trial_work()?;
         let (cursor_text, cursor) = self.archive_admin_lineage_cursor()?;
         let candidates: Value = projection(
             self.query(LINEAGE_CANDIDATES, json!({"cursor": cursor, "limit": limit}))?, "candidates",
         )?;
         let candidates: Vec<LineageCandidate> = serde_json::from_value(candidates["candidates"].clone())
             .map_err(|error| format!("Invalid SurrealDB lineage candidates: {error}"))?;
+        let candidate_count = candidates.len();
         let mut advanced_cursor = cursor;
         let mut lineage_rows = Vec::new();
         for candidate in candidates {
@@ -599,26 +613,45 @@ impl SurrealTrial {
                 "work_track": classification.work_track, "item_created_at_ms": candidate.item_created_at_ms,
             }));
         }
-        let outcome: Value = projection(self.query(RECORD_LINEAGE, json!({
-            "rows": lineage_rows,
-            "literal_expected_cursor": cursor_text.as_ref().map(|text| format!("~{text}")),
-            "next_cursor": (advanced_cursor != cursor).then_some(advanced_cursor),
-            "now": now_ms(),
-        }))?, "recorded")?;
+        let recorded_rows = lineage_rows.len();
+        let outcome: Value = {
+            let _writer = self.lock_trial_work()?;
+            projection(self.query(RECORD_LINEAGE, json!({
+                "rows": lineage_rows,
+                "literal_expected_cursor": cursor_text.as_ref().map(|text| format!("~{text}")),
+                "next_cursor": (advanced_cursor != cursor).then_some(advanced_cursor),
+                "now": now_ms(),
+            }))?, "recorded")?
+        };
         if outcome["recorded"] != true {
             return Err("SurrealDB did not confirm the download lineage step".into());
         }
         let (_, cursor_job_rowid) = self.archive_admin_lineage_cursor()?;
-        let remaining: Value = projection(
-            self.query(LINEAGE_REMAINING, json!({"cursor": cursor_job_rowid}))?, "remaining",
-        )?;
-        let remaining_candidates = remaining["remaining"].as_u64()
-            .ok_or("Invalid SurrealDB lineage backfill count")? as usize;
-        Ok(DownloadLineageBackfillState {
-            complete: remaining_candidates == 0,
-            has_more: remaining_candidates > 0,
-            cursor_job_rowid,
-            remaining_candidates,
-        })
+        // A full page proves more jobs follow; only a short page can be the last one.
+        let state = if exact || candidate_count < limit {
+            let remaining: Value = projection(
+                self.query(LINEAGE_REMAINING, json!({"cursor": cursor_job_rowid}))?, "remaining",
+            )?;
+            let remaining_candidates = remaining["remaining"].as_u64()
+                .ok_or("Invalid SurrealDB lineage backfill count")? as usize;
+            Some(DownloadLineageBackfillState {
+                complete: remaining_candidates == 0,
+                has_more: remaining_candidates > 0,
+                cursor_job_rowid,
+                remaining_candidates,
+            })
+        } else {
+            None
+        };
+        Ok(DownloadLineageBackfillStep { cursor_job_rowid, candidate_count, recorded_rows, state })
     }
+}
+
+/// What one backfill step did. `state` is the counted state; it is absent when the step found a
+/// full page and its caller did not ask for the count.
+pub(crate) struct DownloadLineageBackfillStep {
+    pub(crate) cursor_job_rowid: i64,
+    pub(crate) candidate_count: usize,
+    pub(crate) recorded_rows: usize,
+    pub(crate) state: Option<DownloadLineageBackfillState>,
 }

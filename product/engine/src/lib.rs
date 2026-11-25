@@ -106,3 +106,5 @@ pub mod surreal_parity_installed_sources;
 mod surreal_nas_store_tests;
 #[cfg(all(test, windows))]
 mod surreal_lost_behaviour_store_tests;
+#[cfg(all(test, windows))]
+mod surreal_flagged_reads_store_tests;
