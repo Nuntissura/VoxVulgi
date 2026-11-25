@@ -5,6 +5,7 @@ import { beginSubscriptionMediaRequest, loadSubscriptionMediaProjection, loadSub
 import { classifySafeAgentActions } from "../src/lib/agentUiAudit";
 import ts from "typescript";
 import { SubscriptionMediaController, type SubscriptionMediaReader, type SubscriptionMediaScope } from "../src/components/archiver/subscriptionMediaController";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const empty = () => ({ downloaded: [], deleted: [], pending: [] });
 
@@ -342,9 +343,9 @@ test("known sources skip folder preview and concurrent duplicates skip indexing 
 });
 
 test("Tauri exposes source lookup and the atomic subscription outcome", () => {
-  const source = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
-  assert.match(source, /async fn youtube_subscriptions_find_known_source[\s\S]*?subscriptions::find_known_youtube_subscription_source\(&paths, &source_url\)/);
-  assert.match(source, /async fn youtube_subscriptions_subscribe[\s\S]*?subscriptions::subscribe_youtube_subscription_with_outcome\(&paths, subscription\)/);
+  const source = readDesktopBackendSource();
+  assert.match(source, /async fn youtube_subscriptions_find_known_source[\s\S]*?store\.desktop_find_known_youtube_subscription\(&paths, &source_url\)/);
+  assert.match(source, /async fn youtube_subscriptions_subscribe[\s\S]*?store\.desktop_save_youtube_subscription\(&paths, subscription, true\)/);
   assert.match(source, /youtube_subscriptions_find_known_source,/);
   assert.match(source, /youtube_subscriptions_subscribe,/);
 });

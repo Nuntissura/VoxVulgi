@@ -55,8 +55,11 @@ test("agent UI audit allows structural activation and refuses generic buttons", 
 
 test("agent UI audit is token-authenticated live, actions are explicitly enabled, and arbitrary eval stays absent", () => {
   const rust = readRepoFile("src-tauri", "src", "lib.rs");
-  assert.match(rust, /\("POST", "\/agent\/ui_audit"\)/);
-  assert.match(rust, /\("POST", "\/agent\/ui_action"\)/);
+  const bridge = readRepoFile("src-tauri", "src", "surreal_desktop_bridge.rs");
+  assert.match(bridge, /endpoint\(BridgeRoute::UiAudit, "POST", "\/agent\/ui_audit", true,/);
+  assert.match(bridge, /endpoint\(BridgeRoute::UiAction, "POST", "\/agent\/ui_action", true,/);
+  assert.match(bridge, /BridgeRoute::UiAudit => desktop::agent_handle_ui_request\("audit"/);
+  assert.match(bridge, /BridgeRoute::UiAction => desktop::agent_handle_ui_request\("action"/);
   assert.match(rust, /operation == "action" && !agent_headless && !live_actions_enabled/);
   assert.match(rust, /VOXVULGI_AGENT_LIVE_ACTIONS/);
   assert.match(rust, /"bridge_token": action_token/);
@@ -147,7 +150,8 @@ test("Windows headless startup hides without blocking the setup thread", () => {
   assert.ok(windowsHide, "Windows headless hide helper must exist");
   assert.match(windowsHide, /ShowWindowAsync\(hwnd, SW_HIDE\)/);
   assert.doesNotMatch(windowsHide, /window\.hide\(\)/);
-  assert.match(rust, /if cli_agent_headless[\s\S]*?hide_agent_headless_window\(&window\)/);
+  const startup = readRepoFile("src-tauri", "src", "surreal_desktop_mode.rs");
+  assert.match(startup, /\.visible\(false\)[\s\S]{0,300}if startup\.hidden\(\) \{\s*super::hide_agent_headless_window\(&window\)\?;/);
 });
 
 test("headless startup supports an absolute isolated app-data root without changing normal launches", () => {
@@ -159,10 +163,13 @@ test("headless startup supports an absolute isolated app-data root without chang
     "normal launches must ignore the agent-only override",
   );
   assert.match(rust, /override_dir\.is_absolute\(\)/);
+  const startup = readRepoFile("src-tauri", "src", "surreal_desktop_mode.rs");
   assert.match(
-    rust,
-    /resolve_agent_headless_base_dir\([\s\S]{0,160}cli_agent_headless/,
+    startup,
+    /if !startup\.hidden\(\) \{[\s\S]{0,700}return Ok\(\(installed_data\.canonicalize\(\)\?, installed_local_data\)\);\s*\}\s*let requested = super::resolve_agent_headless_base_dir\(installed_data\.clone\(\), true\)\?/,
+    "only a hidden launch reads the override; the visible installed launch refuses it",
   );
+  assert.match(startup, /Migration profile overlaps installed application data/);
 });
 
 test("Video Archiver workflow tabs and subscription rows expose semantic selection state", () => {

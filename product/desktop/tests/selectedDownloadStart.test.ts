@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { shouldOfferSelectedDownloadStart, selectedDownloadStartMessage } from "../src/lib/selectedDownloadStart.ts";
 import type { YoutubeGateSnapshot } from "../src/lib/youtubeGateText.ts";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const normal: YoutubeGateSnapshot = { state: "ready", mode: "normal", hold_reason: null, next_eligible_at_ms: null, cooldown_attempt: 0, entered_at_ms: null };
 
@@ -23,13 +24,18 @@ test("selection receipts preserve pause scope and never turn held into a downloa
 });
 
 test("semantic UI and backend explicit selected decisions share hidden runner activation", () => {
-  const desktop = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
-  const bridge = readFileSync(new URL("../src-tauri/src/agent_control.rs", import.meta.url), "utf8");
+  // WP-0354: the queue workers exist or do not (safe mode); an explicit start wakes them. The
+  // window command and the agent bridge command reach the same store decision and the same wake.
+  const desktop = readDesktopBackendSource();
+  const bridge = readFileSync(new URL("../src-tauri/src/surreal_desktop_bridge.rs", import.meta.url), "utf8");
   const body = (name: string) => desktop.slice(desktop.indexOf(`fn ${name}(`)).split("#[tauri::command]")[0];
-  assert.match(body("jobs_start_selected_downloads"), /agent_control::reconcile_selected_runner_start\(&state.paths, &mut receipt\)/);
-  assert.match(body("jobs_enqueue_selected_download_batch"), /if let Some\(start\) = receipt.start.as_mut\(\).*reconcile_selected_runner_start/);
-  assert.doesNotMatch(body("jobs_enqueue_download_batch"), /ensure_explicit_headless_runner/);
-  assert.match(bridge, /pub\(super\) fn ensure_explicit_headless_runner/);
-  assert.match(bridge, /state.agent_headless && !safe_mode/);
-  assert.match(bridge, /app.try_state::<AppState>\(\).is_none_or\(\|state\| state.safe_mode_enabled.load\(Ordering::SeqCst\)\)/);
+  assert.match(
+    body("jobs_start_selected_downloads"),
+    /app\.try_state::<DesktopQueue>\(\)\.ok_or\("Queue workers are disabled in safe mode"\)\?;[\s\S]*store\.desktop_start_selected_downloads\(&paths, &job_ids, &mode\)[\s\S]*queue\.workers\.wake\(\);/,
+  );
+  assert.match(body("jobs_enqueue_selected_download_batch"), /workers\.enqueue_(?:installed|desktop)_selected_videos\(&paths, urls, &mode/);
+  assert.doesNotMatch(body("jobs_enqueue_download_batch"), /desktop_start_selected_downloads|selected_videos/);
+  assert.match(bridge, /"jobs_start_selected_downloads" => serde_json::to_value\(store\.desktop_start_selected_downloads\(/);
+  const queueCommand = bridge.slice(bridge.indexOf("fn bridge_queue_command("));
+  assert.match(queueCommand, /_ => return Err\([\s\S]{0,80}\),\s*\};\s*queue\.workers\.wake\(\);/);
 });

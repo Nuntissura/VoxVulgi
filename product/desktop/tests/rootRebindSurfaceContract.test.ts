@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -35,7 +36,7 @@ test("Diagnostics exposes the complete guarded root-rebind workflow", () => {
 
 test("root-rebind task polling is a nonblocking snapshot and heavy work uses the fixed queue", () => {
   const engine = readRepoFile("..", "engine", "src", "root_rebind.rs");
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const statusStart = engine.indexOf("pub fn root_rebind_task_status");
   const statusEnd = engine.indexOf("pub enum RootRebindStopAfter", statusStart);
   const statusBlock = engine.slice(statusStart, statusEnd);

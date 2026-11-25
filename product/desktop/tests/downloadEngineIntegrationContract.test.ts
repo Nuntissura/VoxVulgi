@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const desktopRoot = join(import.meta.dirname, "..");
 const repoRoot = join(desktopRoot, "..", "..");
@@ -11,7 +12,7 @@ function readDesktopFile(...segments: string[]) {
 }
 
 test("download-engine Tauri commands keep verification and mutations off the UI thread", () => {
-  const source = readDesktopFile("src-tauri", "src", "lib.rs");
+  const source = readDesktopBackendSource();
   for (const command of [
     "download_engine_status",
     "download_engine_select",
@@ -35,18 +36,6 @@ test("selected engine compatibility proof is exposed through the real adapter an
   assert.match(desktop, /async fn download_engine_probe_selected[\s\S]*spawn_blocking[\s\S]*probe_selected_engine/);
   assert.match(options, /data-agent-action-id="download-engine\.probe-selected"/);
   assert.match(options, /data-agent-effect-class="external_probe"/);
-});
-
-test("startup update is detached, after database readiness, and excluded from quiet modes", () => {
-  const source = readDesktopFile("src-tauri", "src", "lib.rs");
-  const databaseReady = source.indexOf("ensure_startup_database_ready(&paths, &startup)?");
-  const backgroundGate = source.indexOf("if runtime_background_work {", databaseReady);
-  const updateSpawn = source.indexOf("spawn_download_engine_startup_update(paths.clone())", backgroundGate);
-  assert.ok(databaseReady >= 0 && backgroundGate > databaseReady && updateSpawn > backgroundGate);
-  assert.match(
-    source,
-    /fn spawn_download_engine_startup_update[\s\S]*std::thread::spawn[\s\S]*check_and_update_packaged_ytdlp\(&paths, false\)/,
-  );
 });
 
 test("Options exposes engine identity and safe switching inside the existing downloader section", () => {

@@ -9,10 +9,14 @@ const desktopRoot = path.resolve(here, "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
 
 const page = fs.readFileSync(path.join(desktopRoot, "src", "pages", "LibraryPage.tsx"), "utf8");
-const tauri = fs.readFileSync(path.join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
-const library = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "library.rs"), "utf8");
-const jobs = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "jobs.rs"), "utf8");
-const db = fs.readFileSync(path.join(repoRoot, "product", "engine", "src", "db.rs"), "utf8");
+// WP-0354: the commands, the library reads and the tombstone gates live in the SurrealDB modules.
+const engine = (...parts: string[]) => fs.readFileSync(path.join(repoRoot, "product", "engine", "src", ...parts), "utf8");
+const tauri = fs.readFileSync(path.join(desktopRoot, "src-tauri", "src", "surreal_desktop_mode.rs"), "utf8");
+const library = engine("surreal_desktop_library.rs");
+const files = engine("surreal_desktop_library", "files.rs");
+const workStore = engine("surreal_trial_work_store.rs");
+const settings = engine("surreal_parity_runtime_settings.rs");
+const itemFields = engine("library.rs");
 
 test("WP-0284 exposes exact selection actions on both requested screens", () => {
   assert.match(page, /Select loaded/);
@@ -32,14 +36,15 @@ test("WP-0284 keeps deleted media discoverable without mixing it into normal pag
   assert.match(page, /<option value="all">All \(deleted last\)<\/option>/);
   assert.match(page, /invoke<LibraryItemsPage>\("library_query"[\s\S]*fileStatus: mediaLibraryFileStatus/);
   assert.match(page, /<section className="sub-video-section" aria-label="Deleted videos">/);
-  assert.match(library, /list_subscription_items_by_file_status/);
-  assert.match(library, /FROM media_source_membership membership/);
+  assert.match(library, /&\["available", "operator_deleted", "deleted", "all"\], "file status filter"/);
+  assert.match(library, /WHERE file_status IN \['operator_deleted', 'delete_pending'\]/);
+  assert.match(library, /FROM media_source_membership WHERE source_subscription_id = \$subscription_id/);
 });
 
 test("WP-0284 destructive commands are registered but never agent-safe actions", () => {
   for (const command of ["library_file_delete", "library_operator_deleted_redownload"]) {
     assert.match(tauri, new RegExp(`async fn ${command}`));
-    assert.match(tauri, new RegExp(`\\n\\s*${command},`));
+    assert.match(tauri, new RegExp(`self::${command}[,\\s]`));
   }
   assert.doesNotMatch(
     page,
@@ -55,15 +60,14 @@ test("WP-0284 tombstone and exact-job capability gate every generic path", () =>
     "file_delete_method",
     "file_redownload_authorized_job_id",
   ]) {
-    assert.match(db, new RegExp(`"${field}"`));
+    assert.match(itemFields, new RegExp(`\\b${field}\\b`));
   }
-  assert.match(library, /DownloadSourceClaim::OperatorDeleted/);
-  assert.match(library, /allow_operator_deleted: bool/);
-  assert.match(jobs, /operator-deleted media requires an explicit selected-item redownload/);
-  assert.match(jobs, /SkippedOperatorDeleted/);
+  assert.match(files, /UPDATE \$item SET file_status = 'operator_deleted', file_status_changed_at_ms = \$now/);
+  assert.match(settings, /Some\("operator_deleted" \| "delete_pending"\)\) \{\s*return Err\("operator-deleted media requires an explicit selected-item redownload"/);
+  assert.match(files, /\[operator-delete-wp0284\] selected canonical media was deleted by the operator/);
+  assert.match(files, /\$item\.file_status NOT IN \['operator_deleted', 'delete_pending'\]/);
   assert.match(
-    jobs,
-    /file_redownload_authorized_job_id[\s\S]*!= Some\(job_id\)[\s\S]*operator-delete-wp0284/,
+    workStore,
+    /file_status_change_source='authorized_redownload_completed', file_delete_method=NULL,\s*file_redownload_authorized_job_id=NULL/,
   );
-  assert.match(library, /authorized_redownload_completed/);
 });

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -34,7 +35,7 @@ test("diagnostics trace storage and writes are bounded", () => {
 });
 
 test("incident captures correlate panels and expose quiet operator controls", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const app = readRepoFile("src", "App.tsx");
   const diagnostics = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
 

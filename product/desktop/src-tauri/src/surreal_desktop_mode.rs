@@ -1795,6 +1795,7 @@ fn config_youtube_auth_set(
 async fn config_youtube_auth_preflight(
     store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, url: Option<String>,
 ) -> Result<jobs::YoutubeAuthPreflightResult, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "config_youtube_auth_preflight");
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = super::YOUTUBE_AUTH_OPERATION_LOCK
@@ -1863,6 +1864,7 @@ async fn config_instagram_auth_preflight(
     store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, startup: State<'_, Startup>,
     url: Option<String>,
 ) -> Result<jobs::InstagramAuthPreflightResult, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "config_instagram_auth_preflight");
     let installed = *startup.inner() == Startup::Installed;
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {

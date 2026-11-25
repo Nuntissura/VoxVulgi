@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -51,7 +52,7 @@ test("YouTube subscription save previews and confirms existing library folders b
 });
 
 test("YouTube subscription output preview command is exposed through Tauri", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     tauriSource,
@@ -60,7 +61,7 @@ test("YouTube subscription output preview command is exposed through Tauri", () 
   );
   assert.match(
     tauriSource,
-    /preview_youtube_subscription_output_dir\(&state\.paths,\s*request\)/,
+    /store\.desktop_preview_youtube_subscription_output\(&paths,\s*request\)/,
     "Tauri command must call the engine preview helper",
   );
   assert.match(
@@ -106,7 +107,7 @@ test("video library bundle and metadata transfer controls are exposed in the GUI
 });
 
 test("video library bundle and metadata transfer commands are registered through Tauri", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   for (const command of [
     "video_library_bundle_export",

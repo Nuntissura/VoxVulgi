@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+const desktopBackend = readDesktopBackendSource();
 
 const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const editorSource = readFileSync(
@@ -11,10 +13,10 @@ const jobsSource = readFileSync(new URL("../src/pages/JobsPage.tsx", import.meta
 const tauriSource = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
 
 test("WP-0204 derives terminal truth from real artifacts and failures", () => {
-  const outcomeStart = tauriSource.indexOf("fn localization_terminal_outcome(");
-  const outcomeEnd = tauriSource.indexOf("fn localization_preview_consumer_path(", outcomeStart);
+  const outcomeStart = desktopBackend.indexOf("fn localization_terminal_outcome(");
+  const outcomeEnd = desktopBackend.indexOf("fn build_localization_home_outputs_from_records(", outcomeStart);
   assert.ok(outcomeStart >= 0 && outcomeEnd > outcomeStart);
-  const outcome = tauriSource.slice(outcomeStart, outcomeEnd);
+  const outcome = desktopBackend.slice(outcomeStart, outcomeEnd);
 
   assert.match(outcome, /export_pack_exists[\s\S]*"export_ready"/);
   assert.match(outcome, /mux_mkv_exists[\s\S]*"preview_ready"/);

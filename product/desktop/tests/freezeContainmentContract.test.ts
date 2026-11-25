@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -170,7 +171,7 @@ test("Jobs context hydration is page-visible and fan-out bounded", () => {
 
 test("Jobs context hydration uses batched IPC commands (WP-0245)", () => {
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   assert.match(
     jobsSource,
@@ -230,7 +231,7 @@ test("Localization Studio surfaces a paused-queue banner (WP-0245)", () => {
 });
 
 test("voice pack install commands are traced (WP-0245)", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   for (const cmd of [
     "tools_spleeter_install",
@@ -256,7 +257,7 @@ test("voice pack install commands are traced (WP-0245)", () => {
 });
 
 test("browser-session preflights cannot block the Tauri command dispatcher", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   for (const command of [
     "config_youtube_auth_preflight",
@@ -281,7 +282,7 @@ test("browser-session preflights cannot block the Tauri command dispatcher", () 
 
 test("Localization home status hydration avoids duplicate per-item job fan-out", () => {
   const appSource = readRepoFile("src", "App.tsx");
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
   const refreshStart = appSource.indexOf("const refreshRecentItemStatuses");
   const refreshEnd = appSource.indexOf("useEffect(() =>", refreshStart);
   const refreshBlock = appSource.slice(refreshStart, refreshEnd);
@@ -312,23 +313,30 @@ test("Localization home status hydration avoids duplicate per-item job fan-out",
     /recent_jobs:\s*Vec<jobs::JobRow>/,
     "ItemOutputs must serialize recent jobs with the already-computed terminal state",
   );
-  assert.match(
-    tauriSource,
-    /localization_home_item_outputs[\s\S]{0,1000}spawn_blocking/,
-    "The batched command must run status hydration off the command thread",
-  );
   const commandStart = tauriSource.indexOf("async fn localization_home_item_outputs");
   const commandEnd = tauriSource.indexOf("#[tauri::command]", commandStart + 1);
   const commandBlock = tauriSource.slice(commandStart, commandEnd);
   assert.match(
     commandBlock,
-    /db::open_readonly/,
-    "The home command should open one read-only DB connection for bounded batch hydration",
+    /\.take\(40\)[\s\S]{0,200}query_store\(state, move \|store\| copied_localization_outputs\(store, &paths, &ids\)\)/,
+    "The batched command must hydrate a bounded id list through the store reader",
+  );
+  assert.match(
+    tauriSource,
+    /async fn query_store<T: Send \+ 'static>\([\s\S]{0,300}tauri::async_runtime::spawn_blocking\(move \|\| query\(&store\)\)/,
+    "The store reader must run status hydration off the command thread",
+  );
+  const hydrateStart = tauriSource.indexOf("fn copied_localization_outputs(");
+  const hydrateBlock = tauriSource.slice(hydrateStart, commandStart);
+  assert.match(
+    hydrateBlock,
+    /store\.desktop_localization_home_rows\(item_ids\)\?/,
+    "The home command should read every requested item in one batched store query",
   );
   assert.doesNotMatch(
-    commandBlock,
-    /build_item_outputs/,
-    "The home command must not loop through the full item_outputs builder because that reopens DB state per item",
+    commandBlock + hydrateBlock,
+    /build_item_outputs\(|desktop_list_jobs|jobs_list_for_item/,
+    "The home command must not loop through the full item_outputs builder or a per-item jobs query",
   );
 });
 

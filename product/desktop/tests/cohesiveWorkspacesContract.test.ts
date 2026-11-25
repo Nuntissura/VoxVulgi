@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SubscriptionMediaController, type SubscriptionMediaScope } from "../src/components/archiver/subscriptionMediaController";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -91,7 +92,7 @@ test("subscription download activity aggregates only active drain batches", () =
 });
 
 test("batch retry and repair use bounded background receipts without globally blocking Jobs", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const source = readRepoFile("src", "pages", "JobsPage.tsx");
   const styles = readRepoFile("src", "App.css");
 

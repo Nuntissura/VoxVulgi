@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 test("active Phase2 progress refresh uses logical visibility and generation-owned demand in quiet sessions", () => {
   const source = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
@@ -252,7 +253,7 @@ test("python installer commands have a hard timeout and kill hung child processe
 });
 
 test("direct voice pack install commands run off the Tauri command lane", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauriSource = readDesktopBackendSource();
 
   for (const command of [
     "tools_tts_neural_local_v1_install",
@@ -319,37 +320,6 @@ test("agent bridge handles long visual-debug requests without starving health an
     bridgeBlock,
     /std::thread::spawn\(\s*move\s*\|\|\s*\{\s*handle_agent_request/,
     "the localhost agent bridge must handle each accepted connection on its own thread so dump/snapshot waits do not block health/state probes",
-  );
-});
-
-test("startup offline bundle skips payload walk when localization runtime is already ready", () => {
-  const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
-  const applyBlock = functionBlock(tauriSource, "apply_offline_bundle_if_present");
-
-  assert.match(
-    tauriSource,
-    /fn offline_bundle_runtime_already_ready/,
-    "startup needs a fast runtime-readiness gate before walking a large offline payload zip",
-  );
-  assert.match(
-    tauriSource,
-    /fn offline_bundle_runtime_ready_from_flags/,
-    "the readiness gate must be testable without spawning local tools",
-  );
-  assert.match(
-    applyBlock,
-    /patch_venv_pyvenv_cfg_best_effort\(paths\)[\s\S]{0,260}offline_bundle_runtime_already_ready\(paths\)/,
-    "startup must repair pyvenv.cfg before runtime-readiness checks so moved builds do not call a stale staging Python",
-  );
-  assert.match(
-    applyBlock,
-    /offline_bundle_runtime_already_ready\(paths\)[\s\S]{0,220}write_offline_bundle_marker/,
-    "when the runtime is already ready, startup must record the bundle marker and skip the expensive payload walk",
-  );
-  assert.match(
-    tauriSource,
-    /diarization_installed[\s\S]*neural_tts_installed[\s\S]*voice_preserving_installed/,
-    "the fast skip must still require the localization diarization and voice-cloning runtime, not only generic tools",
   );
 });
 

@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(desktopRoot, "..", "..");
@@ -20,8 +22,9 @@ const packageJson = readFileSync(join(desktopRoot, "package.json"), "utf8");
 const buildTargetPaths = readFileSync(join(repoRoot, "governance", "scripts", "desktop_build_target_paths.ps1"), "utf8");
 
 test("installed app separates roaming user data from LocalAppData managed runtime", () => {
-  assert.match(desktop, /app\.path\(\)\.app_local_data_dir\(\)\?\.join\("runtime"\)/);
-  assert.match(desktop, /AppPaths::installed\(/);
+  assert.match(desktopBackend, /let installed_local_data = app\.path\(\)\.app_local_data_dir\(\)\?;/);
+  assert.match(desktopBackend, /let runtime = local_data\.join\("runtime"\);/);
+  assert.match(desktopBackend, /AppPaths::installed\(/);
   assert.match(paths, /runtime_root\.join\("current\.json"\)/);
   assert.match(paths, /join\("generations"\)/);
   assert.match(paths, /selected managed runtime manifest hash mismatch/);
@@ -44,7 +47,9 @@ test("managed runtime fails closed instead of using PATH or in-app repair", () =
     /let selected_result = if protected_youtube \{[\s\S]{0,260}download_engines::resolve_selected_engine\(paths\)/,
   );
   assert.match(jobs, /unverified PATH\/Python fallbacks are disabled/);
-  assert.match(desktop, /if paths\.managed_offline\(\) \{\s*return Ok\(\(\)\);\s*\}/);
+  // WP-0354: the desktop no longer applies an offline bundle at startup, so there is no in-app
+  // repair path left to guard there.
+  assert.doesNotMatch(desktopBackend, /fn apply_offline_bundle_if_present/);
 });
 
 test("headless verification refuses production app data and runtime provenance is visible", () => {

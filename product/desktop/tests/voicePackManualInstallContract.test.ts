@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(desktopRoot, "..", "..");
@@ -19,9 +21,9 @@ function priorDoneCarryBlock() {
 }
 
 test("WP-0228 keeps Phase 2 installation operator-triggered", () => {
-  assert.doesNotMatch(bridge, /phase2_auto_install_enqueue/);
-  assert.doesNotMatch(bridge, /should_auto_install_phase2\s*\(/);
-  assert.match(bridge, /fn jobs_enqueue_install_phase2_packs_v1/);
+  assert.doesNotMatch(desktopBackend, /phase2_auto_install_enqueue/);
+  assert.doesNotMatch(desktopBackend, /should_auto_install_phase2\s*\(/);
+  assert.match(desktopBackend, /fn jobs_enqueue_install_phase2_packs_v1/);
   assert.match(diagnostics, /Installs only after this explicit click/);
   assert.match(diagnostics, /if \(!ok\) return/);
   assert.match(diagnostics, /jobs_enqueue_install_phase2_packs_v1/);

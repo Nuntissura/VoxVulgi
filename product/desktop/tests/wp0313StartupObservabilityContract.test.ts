@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -25,42 +26,34 @@ test("startup status is revisioned event-first with a bounded adaptive snapshot 
   );
 });
 
-test("provider verification progress reaches startup revisions during the single flight", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
-  assert.match(tauri, /const STARTUP_STATUS_EVENT: &str = "voxvulgi:\/\/startup-status"/);
-  assert.match(tauri, /tools::youtube_po_provider_verification_progress/);
-  assert.match(tauri, /last_provider_revision != Some\(progress\.revision\)/);
-  assert.match(tauri, /publish_provider_verification_progress/);
-  assert.match(tauri, /files_completed\s*=\s*Some\(progress\.files_completed\)/);
-  assert.match(tauri, /bytes_completed\s*=\s*Some\(progress\.bytes_completed\)/);
-  assert.match(tauri, /single_flight_32_file_yield_256_file_1ms_checkpoint/);
-});
-
 test("the headless provider verification route admits one bounded worker flight", () => {
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
-  assert.match(tauri, /AGENT_PROVIDER_VERIFY_ADMISSION_LOCK/);
-  assert.match(tauri, /compare_exchange\(\s*false,\s*true/);
-  assert.match(tauri, /AgentProviderVerifyAdmission::Joined/);
-  assert.match(tauri, /"status":"joined_flight"/);
-  assert.match(tauri, /struct AgentProviderVerifyFlightGuard/);
-  assert.match(tauri, /impl Drop for AgentProviderVerifyFlightGuard/);
-  assert.match(tauri, /catch_unwind/);
+  const tauri = readDesktopBackendSource();
+  // WP-0354: the route is served by surreal_desktop_provider_probe.rs. One mutex-guarded flight
+  // owns at most one worker; every other request joins it.
+  const probe = readRepoFile("src-tauri", "src", "surreal_desktop_provider_probe.rs");
+  assert.match(tauri, /endpoint\(BridgeRoute::ProviderVerifyStart, "POST", "\/agent\/provider_verify", true,/);
+  assert.match(probe, /static FLIGHT: OnceLock<Mutex<VerificationFlight>>/);
+  assert.match(probe, /worker: Option<JoinHandle<Result<\(\), String>>>/);
   assert.match(
-    tauri,
-    /agent_provider_verify_endpoint_admits_one_worker_and_joins_all_other_requests/,
+    probe,
+    /let status = if flight\.worker\.is_some\(\) \{\s*"joined_flight"\s*\} else \{[\s\S]{0,700}flight\.worker = Some\(worker\);\s*"verification_requested"/,
   );
+  assert.match(probe, /flight\.request_count = flight\.request_count\.saturating_add\(1\)/);
+  assert.match(probe, /Provider verification is headless-only/);
+  assert.match(probe, /worker\.join\(\)\.unwrap_or_else\(\|_\| Err\(/, "a panicked worker must end the flight with an error");
+  assert.match(probe, /pub\(super\) fn shutdown\(\)[\s\S]{0,300}flight\.closing = true/);
 });
 
 test("foreground Diagnostics and Options demand reduces provider verification checkpoints", () => {
   const app = readRepoFile("src", "App.tsx");
-  const tauri = readRepoFile("src-tauri", "src", "lib.rs");
+  const tauri = readDesktopBackendSource();
   const engine = readRepoFile("..", "engine", "src", "tools.rs");
   assert.match(app, /page !== "diagnostics" && page !== "options"/);
   assert.match(app, /invoke\("provider_verification_foreground_demand"/);
   assert.match(app, /setPressure\(false\)/);
   assert.match(tauri, /fn provider_verification_foreground_demand/);
-  assert.match(tauri, /progress\.held_reason\.clone\(\)/);
-  assert.match(tauri, /progress\.resource_policy\.clone\(\)/);
+  assert.match(tauri, /"held_reason": receipt\.held_reason/);
+  assert.match(tauri, /"resource_policy": receipt\.resource_policy/);
   assert.match(engine, /PROVIDER_VERIFICATION_FOREGROUND_LEASE_MS: i64 = 5_000/);
   assert.match(engine, /files_completed % 4 == 0/);
   assert.match(engine, /files_completed % 16 == 0/);

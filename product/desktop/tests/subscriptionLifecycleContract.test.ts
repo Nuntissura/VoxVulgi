@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyFailure } from "../src/lib/failureStates.ts";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -38,8 +39,9 @@ test("subscription manager uses preserved manual status instead of destructive D
 });
 
 test("assistant status endpoint is headless-only and actor-attributed", () => {
-  const source = readRepoFile("src-tauri", "src", "lib.rs");
-  assert.match(source, /\("POST", "\/agent\/subscription_status"\)/);
+  const source = readDesktopBackendSource();
+  assert.match(source, /endpoint\(BridgeRoute::SubscriptionStatus, "POST", "\/agent\/subscription_status", false,/);
+  assert.match(source, /fn bridge_subscription_status\(body: &str\)[\s\S]{0,200}if !bridge_headless\(\)/);
   assert.match(source, /subscription status changes require --agent-headless/);
   assert.match(source, /YOUTUBE_SUBSCRIPTION_STATUS_ACTOR_ASSISTANT/);
   assert.match(source, /subscription_manual_status_changed/);

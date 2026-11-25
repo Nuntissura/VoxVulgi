@@ -13,6 +13,7 @@ import {
   projectYoutubeBrowserStatus,
   reconcileYoutubeAuthStatus,
 } from "../src/lib/youtubeAuthStatus.ts";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const browserDescriptor = optionsSettingById("video-archiver.youtube-browser-session");
 const manualCookieDescriptor = optionsSettingById("video-archiver.youtube-manual-cookies");
@@ -75,11 +76,15 @@ test("Options sends the last canonical credential revision with every auth repla
 });
 
 test("YouTube auth replacement commits CAS before qualified runtime-block cleanup", () => {
-  const tauri = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const tauri = readDesktopBackendSource();
   const jobs = readFileSync(join(desktopRoot, "..", "engine", "src", "jobs.rs"), "utf8");
-  const commandStart = tauri.indexOf("fn config_youtube_auth_set(");
+  const setStart = tauri.indexOf("fn config_youtube_auth_set(");
+  const setCommand = tauri.slice(setStart, tauri.indexOf("#[tauri::command]", setStart));
+  assert.match(setCommand, /super::save_normalized_youtube_auth_locked\(/);
+  const commandStart = tauri.indexOf("fn save_normalized_youtube_auth_locked(");
   const commandEnd = tauri.indexOf("const YOUTUBE_SIGN_IN_URL", commandStart);
-  const command = tauri.slice(commandStart, commandEnd);
+  const command = tauri.slice(commandStart, commandEnd) + setCommand;
+  assert.ok(setStart >= 0 && commandStart >= 0 && commandEnd > commandStart);
   assert.match(command, /replace_youtube_auth_config_and_clear_previous_block/);
   assert.doesNotMatch(command, /clear_youtube_auth_block\(&state\.paths\)/);
 

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -12,7 +13,7 @@ function readRepoFile(...parts: string[]): string {
 
 test("Jobs exposes a backend-filtered canonical source selector", () => {
   const page = readRepoFile("src", "pages", "JobsPage.tsx");
-  const bridge = readRepoFile("src-tauri", "src", "lib.rs");
+  const bridge = readDesktopBackendSource();
   const engine = readRepoFile("..", "engine", "src", "jobs.rs");
 
   for (const track of [
@@ -31,7 +32,7 @@ test("Jobs exposes a backend-filtered canonical source selector", () => {
   assert.match(page, /data-testid="jobs-track-filter"/);
   assert.match(page, /setSelectedTrack\(event\.currentTarget\.value as DisplayJobTrack \| "all"\)/);
   assert.match(page, /invoke<JobsOverviewSnapshot>\("jobs_overview",\s*\{\s*view:\s*primaryView,\s*track:\s*selectedTrack/s);
-  assert.match(bridge, /jobs::jobs_overview_snapshot\(&paths, view\.as_deref\(\), track\.as_deref\(\)\)/);
+  assert.match(bridge, /async fn jobs_overview\([\s\S]{0,260}store\.desktop_jobs_overview\(view\.as_deref\(\), track\.as_deref\(\)\)/);
   assert.match(engine, /selected_counts:\s*JobsOverviewCounts/);
 });
 

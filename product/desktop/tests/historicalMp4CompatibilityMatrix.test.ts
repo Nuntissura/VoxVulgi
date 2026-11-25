@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
+const desktopBackend = readDesktopBackendSource();
 
 const desktopRoot = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(desktopRoot, "..", "..");
@@ -23,8 +25,8 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
   });
 
   await t.test("open and reveal", () => {
-    assert.match(bridge, /async fn shell_open_path[\s\S]{0,250}shell_paths::ShellAction::Open/);
-    assert.match(bridge, /async fn shell_reveal_path[\s\S]{0,250}shell_paths::ShellAction::Reveal/);
+    assert.match(desktopBackend, /async fn shell_open_path[\s\S]{0,250}shell_paths::ShellAction::Open/);
+    assert.match(desktopBackend, /async fn shell_reveal_path[\s\S]{0,250}shell_paths::ShellAction::Reveal/);
     assert.match(shellPaths, /fn dispatch[\s\S]{0,500}resolve_shell_alias/);
     assert.doesNotMatch(shellPaths, /extension\(\)[\s\S]{0,120}mkv/);
   });
@@ -32,7 +34,7 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
   await t.test("availability and item status", () => {
     assert.match(library, /pub fn resolve_media_path/);
     assert.match(library, /observe_media_path_fresh/);
-    assert.match(bridge, /build_item_outputs[\s\S]*library::resolve_media_path/);
+    assert.match(desktopBackend, /build_item_outputs[\s\S]*library::resolve_media_path/);
   });
 
   await t.test("dedupe and repair", () => {
@@ -54,9 +56,11 @@ test("historical MP4 compatibility matrix stays exhaustive while new outputs are
   });
 
   await t.test("historical source export is probed then remuxed to a managed MKV", () => {
-    assert.match(bridge, /async fn item_export_source_media/);
-    assert.match(bridge, /library::resolve_media_path/);
-    assert.match(bridge, /jobs::export_managed_video_as_mkv/);
-    assert.doesNotMatch(bridge, /copy\(&source_path,\s*&destination/);
+    assert.match(desktopBackend, /async fn item_export_source_media[\s\S]{0,500}store\.desktop_export_source_mkv\(&paths, &item_id, &out_path\)/);
+    const exporter = readFileSync(join(repoRoot, "product", "engine", "src", "surreal_desktop_export.rs"), "utf8");
+    assert.match(exporter, /pub fn desktop_export_source_mkv\([\s\S]{0,300}localization_media_input\(paths, &source\)\?;\s*export_mkv\(paths, &source, output\)/);
+    assert.match(exporter, /fn export_mkv\([\s\S]{0,400}export_destination\(paths, output, "mkv"\)/);
+    assert.match(exporter, /jobs::export_isolated_managed_video_as_mkv\(paths, source, &destination\)/);
+    assert.doesNotMatch(desktopBackend + exporter, /copy\(&source_path,\s*&destination/);
   });
 });
