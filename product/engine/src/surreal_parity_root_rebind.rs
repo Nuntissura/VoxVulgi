@@ -104,6 +104,8 @@ FROM $keys.map(|$k| type::record('trial_worker_ticket',
 WHERE id != NONE;
 "#;
 
+const DEFINE_TICKET_TABLE: &str = "DEFINE TABLE IF NOT EXISTS trial_worker_ticket SCHEMALESS;";
+
 const REFRESH_TICKETS: &str = r#"
 SELECT <string> record::id(id) AS row_id, <string> record::id(id) AS key,
     type::is_uuid(record::id(id)) AS key_uuid,
@@ -779,6 +781,10 @@ impl SurrealTrial {
 
         // A copied YouTube refresh plan is claimed only while it matches its job's parameter hash
         // and its subscription's folder; its saved destination moves with them.
+        // The ticket table first exists when a job is queued; a profile that never queued one
+        // has no such table and SurrealDB refuses to select from it (WP-0354).
+        self.query(DEFINE_TICKET_TABLE, json!({}))
+            .map_err(store_failed("prepare the refresh plan read"))?;
         let results = self
             .query(REFRESH_TICKETS, json!({}))
             .map_err(store_failed("read refresh plans"))?;

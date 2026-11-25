@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::library::{
-    canonical_media_source, probe_media_path_read_only, DownloadPreflightRow, MediaPathObservation,
+    cache_media_path_observation, canonical_media_source, media_path_observations, probe_media_path_read_only,
+    DownloadPreflightRow, MediaPathObservation, MEDIA_PATH_OBSERVATION_TTL,
 };
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::now_ms;
@@ -35,10 +36,19 @@ LET $jobs = SELECT vv_id, target_key, status, error FROM job WITH INDEX idx_vv_j
     WHERE target_key IN $target_keys;
 LET $paths = array::distinct(array::concat(
     $by_id.map(|$row| $row.media_path), $by_uri.map(|$row| $row.media_path)));
-LET $observation_records = $paths.map(|$path| type::record('media_availability_observation', $path));
-LET $observations = SELECT path, state, observed_at_ms, source, duration_ms, next_refresh_at_ms
-    FROM $observation_records WHERE path != NONE
-        AND (invalidated_at_ms = NONE OR invalidated_at_ms = NULL);
+-- An observation is keyed by the SHA-256 of its path's typed key, as the transfer and every
+-- keyed writer store it; a path without a keyed row may still have a row found by path (no
+-- index, so that scan runs only for such paths). The keyed row wins, as in library hydration.
+LET $keyed = SELECT path, state, observed_at_ms, source, duration_ms, next_refresh_at_ms, invalidated_at_ms
+    FROM $paths.map(|$path| type::record('media_availability_observation',
+        crypto::sha256(encoding::json::encode([['str', $path]])))) WHERE path != NONE;
+LET $other_paths = array::complement($paths, $keyed.map(|$row| $row.path));
+LET $others = IF array::len($other_paths) != 0 {
+    SELECT path, state, observed_at_ms, source, duration_ms, next_refresh_at_ms, invalidated_at_ms
+        FROM media_availability_observation WHERE path IN $other_paths
+} ELSE { [] };
+LET $observations = array::concat($keyed, $others)
+    .filter(|$row| $row.invalidated_at_ms = NONE OR $row.invalidated_at_ms = NULL);
 RETURN {identities:$identities, by_id:$by_id, by_uri:$by_uri,
     excluded:$excluded, jobs:$jobs, observations:$observations};
 COMMIT;
@@ -79,6 +89,25 @@ struct Observation {
     source: String,
     duration_ms: i64,
     next_refresh_at_ms: i64,
+}
+
+/// Preflight status and observation state of one probe result.
+fn preflight_outcome(observation: MediaPathObservation) -> (&'static str, &'static str) {
+    match observation {
+        MediaPathObservation::Present => ("present", "present"),
+        MediaPathObservation::Missing => ("missing", "missing"),
+        MediaPathObservation::Slow => ("storage_slow", "slow"),
+        MediaPathObservation::Unreachable => ("storage_unreachable", "unreachable"),
+    }
+}
+
+/// A probe result of this path no older than `MEDIA_PATH_OBSERVATION_TTL`, as the preflight of
+/// the SQLite desktop reused it, so repeated preflights of one list do not probe the NAS again.
+/// Deletes, relocations and restores drop the entry (`invalidate_media_path_observation_memory`).
+fn recent_preflight_observation(path: &str) -> Option<MediaPathObservation> {
+    let cache = media_path_observations().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.get(path).filter(|(observed_at, _)| observed_at.elapsed() <= MEDIA_PATH_OBSERVATION_TTL)
+        .map(|(_, observation)| *observation)
 }
 
 #[derive(Deserialize)]
@@ -179,10 +208,19 @@ impl SurrealTrial {
                                 _ => "storage_unreachable",
                             },
                             None if Path::new(&item.media_path).is_absolute() => {
-                                pending_probes.entry(&item.media_path).or_default().push(input_index);
-                                row.observation_state = Some("not_checked".into());
                                 row.observation_source = Some("bounded_preflight".into());
-                                "storage_slow"
+                                match recent_preflight_observation(&item.media_path) {
+                                    Some(recent) => {
+                                        let (status, state) = preflight_outcome(recent);
+                                        row.observation_state = Some(state.into());
+                                        status
+                                    }
+                                    None => {
+                                        pending_probes.entry(&item.media_path).or_default().push(input_index);
+                                        row.observation_state = Some("not_checked".into());
+                                        "storage_slow"
+                                    }
+                                }
                             }
                             None => "storage_unreachable",
                         }
@@ -234,15 +272,64 @@ fn complete_copy_path_probes(rows: &mut [DownloadPreflightRow], pending: HashMap
         workers.into_iter().filter_map(|worker| worker.join().ok()).flatten().collect::<Vec<_>>()
     });
     for (index, result) in results {
-        let (status, state) = match result {
-            MediaPathObservation::Present => ("present", "present"),
-            MediaPathObservation::Missing => ("missing", "missing"),
-            MediaPathObservation::Slow => ("storage_slow", "slow"),
-            MediaPathObservation::Unreachable => ("storage_unreachable", "unreachable"),
-        };
+        let (status, state) = preflight_outcome(result);
+        cache_media_path_observation(pending[index].0, result);
         for &row in &pending[index].1 {
             rows[row].status = status.into();
             rows[row].observation_state = Some(state.into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::invalidate_media_path_observation_memory;
+
+    #[test]
+    fn wp0354_preflight_probe_result_is_reused_for_thirty_seconds_and_dropped_on_invalidation() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("clip.mp4");
+        std::fs::write(&file, b"media").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        assert_eq!(MEDIA_PATH_OBSERVATION_TTL, Duration::from_secs(30));
+        assert_eq!(recent_preflight_observation(&path), None);
+
+        let row = || DownloadPreflightRow {
+            input_index: 0, url: "https://example.test/clip".into(), status: "storage_slow".into(),
+            service: None, media_id: None, library_item_id: None, library_title: None,
+            media_path: Some(path.clone()), active_job_id: None, failed_url: None, last_error: None,
+            observation_state: Some("not_checked".into()), observation_observed_at_ms: None,
+            observation_source: Some("bounded_preflight".into()), observation_duration_ms: None,
+            observation_age_ms: None, observation_refresh_in_ms: None,
+        };
+        let mut rows = vec![row()];
+        complete_copy_path_probes(&mut rows, HashMap::from([(path.as_str(), vec![0])]));
+        assert_eq!((rows[0].status.as_str(), rows[0].observation_state.as_deref()), ("present", Some("present")));
+
+        // The file goes away; within the window the earlier result is reused without a probe.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(recent_preflight_observation(&path), Some(MediaPathObservation::Present));
+        assert_eq!(preflight_outcome(MediaPathObservation::Present), ("present", "present"));
+
+        // A delete, relocation or restore of the path drops it, so the next preflight probes again.
+        invalidate_media_path_observation_memory(&path);
+        assert_eq!(recent_preflight_observation(&path), None);
+        let mut rows = vec![row()];
+        complete_copy_path_probes(&mut rows, HashMap::from([(path.as_str(), vec![0])]));
+        assert_eq!((rows[0].status.as_str(), rows[0].observation_state.as_deref()), ("missing", Some("missing")));
+    }
+
+    #[test]
+    fn wp0354_preflight_reads_observations_by_the_hashed_path_key() {
+        // The key every keyed writer and the transfer use: sha256 of the JSON [["str", path]].
+        assert!(DOWNLOAD_PREFLIGHT.contains(
+            "type::record('media_availability_observation',
+        crypto::sha256(encoding::json::encode([['str', $path]])))"
+        ) || DOWNLOAD_PREFLIGHT.contains(
+            "type::record('media_availability_observation',
+        crypto::sha256(encoding::json::encode([['str', $path]])))"
+        ));
+        assert!(!DOWNLOAD_PREFLIGHT.contains("type::record('media_availability_observation', $path)"));
     }
 }

@@ -1920,6 +1920,33 @@ mod tests {
         );
     }
 
+    /// WP-0354: the live library's shape. Media paths were stored as plain and as verbatim UNC
+    /// text with two spellings of the server name; one alias maps the share to a drive root.
+    #[test]
+    fn wp0354_drive_root_alias_resolves_every_stored_spelling_of_a_historical_unc_mp4() {
+        let aliases = vec![alias("nas", r"\\MIR\Video\Library", r"Z:\")];
+        for stored in [
+            r"\\MIR\Video\Library\Channel\clip.mp4",
+            r"\\mir\video\library\Channel\clip.mp4",
+            r"\\?\UNC\MIR\Video\Library\Channel\clip.mp4",
+            r"\\?\UNC\mir\Video\Library\Channel\clip.mp4",
+        ] {
+            assert_eq!(
+                resolve_alias_path(&aliases, stored).unwrap(),
+                Some(r"Z:\Channel\clip.mp4".to_string()),
+                "{stored}"
+            );
+        }
+        // The current path maps back to the stored root for alias-aware lookups; nothing is rewritten.
+        assert_eq!(
+            historical_alias_candidates(&aliases, r"z:\Channel\clip.mp4").unwrap(),
+            vec![r"\\MIR\Video\Library\Channel\clip.mp4".to_string()]
+        );
+        // A sibling folder or another server is not under the alias.
+        assert_eq!(resolve_alias_path(&aliases, r"\\MIR\Video\Library2\clip.mp4").unwrap(), None);
+        assert_eq!(resolve_alias_path(&aliases, r"\\OTHER\Video\Library\clip.mp4").unwrap(), None);
+    }
+
     #[test]
     fn aliases_reject_cycles_overlap_and_duplicate_targets() {
         assert!(validate_aliases(&[
