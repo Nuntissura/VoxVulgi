@@ -152,7 +152,7 @@ Initial language focus: **Korean + Japanese → English**.
   - present imported and VoxVulgi-downloaded items as one unified library; import origin remains internal provenance for audit and rollback, not a user-facing `legacy` versus `new` distinction,
   - identify each YouTube video canonically by service plus extractor video ID and allow it to belong to any number of playlist, `/videos`, `/shorts`, channel-page, or direct-video sources without creating another physical media copy,
   - treat source subscriptions and playlists as library memberships and discovery inputs, not owners of separate physical copies; reuse an existing canonical file wherever it is already stored,
-  - enrich imported 4K Video Downloader records from the third-party database in read-only mode using structured URL, download-item, subscription-entry, and exact-path evidence before filename or content heuristics,
+  - treat third-party app databases as read-only; the 4K Video Downloader+ importer was removed (WP-0354, operator decision 2026-11-25) and records it imported earlier stay in the library,
   - auto-link imported identity only from unambiguous exact evidence and preserve ambiguous or unresolved records in an inspectable review state,
   - separate duplicate inventory from mutation and default to dry-run; progress candidates from canonical source-ID evidence to exact file-size and staged content-hash evidence,
   - allow decoded or perceptual similarity to assist review but never to authorize automatic deletion,
@@ -264,8 +264,9 @@ Initial language focus: **Korean + Japanese → English**.
 - Diagnostics must surface the derived-artifact retention policy so operators can distinguish working files, durable reports, and durable deliverables.
 - Cache/history cleanup must be split from output-folder deletion, and custom or external output folders must require a separate explicit opt-in before deletion.
 - Local config, override, and secret writes must be crash-safe and atomic rather than direct in-place truncation writes.
-- After schema readiness, app-owned SQLite access must pass through one bounded runtime with read-only admission, serialized FIFO writer admission, explicit overload/cancellation/shutdown receipts, and bounded WAL health. Automatic Diagnostics reads never checkpoint; passive checkpoint remains an explicit operator action.
-- [VV-0338-POLICY-001] Subscription activity, library title hydration and localization summaries must preserve complete canonical results while avoiding unrelated job-payload scans and reader reservations spanning nested reads or filesystem work; retain the frozen reader limits and admission timeout.
+- The application database is SurrealDB (WP-0354): the app starts and owns a pinned SurrealDB 4.0.1 server on loopback, with its store in the app data folder. A new data folder is created directly on SurrealDB. A data folder with a SQLite database of schema 68 is migrated one way on first start and its SQLite files are retained under `sqlite_backup/`. An older data folder is refused with the instruction to open it once in VoxVulgi 0.1.207; no data is changed. Diagnostics shows the database folder.
+- (retired by WP-0354: SQLite runtime removed) The bounded SQLite runtime (read-only admission, serialized FIFO writer admission, overload/cancellation/shutdown receipts, WAL health, passive checkpoint) no longer exists and has no replacement requirement.
+- [VV-0338-POLICY-001] Subscription activity, library title hydration and localization summaries must preserve complete canonical results while avoiding unrelated job-payload scans and reader reservations spanning nested reads or filesystem work; retain the frozen reader limits and admission timeout. (WP-0354: the reader limits and admission timeout were SQLite runtime bounds and no longer exist.)
 
 - [VV-0339-POLICY-001] Chrome sign-in offers a shipped YouTube-only, explicit-gesture cookie-export connector and discoverable file import while Chrome stays open; preserve Firefox's direct connection and require explicit Save and test before replacing a saved credential source.
 - [VV-0339-POLICY-002] Connector export must not replace existing files, silently install an extension, read unrelated browser domains, upload cookies, or report successful YouTube authentication from file selection/export alone.
@@ -500,7 +501,7 @@ Current implementation status:
 
 - **Localization Studio** now includes the lightweight ingest block for local import/refresh plus ASR-language selection because this is the primary operator workflow.
 - **Video Archiver** is the dedicated home for URL ingest, presets/templates, subscription groups, YouTube subscriptions, and imported archive reconciliation.
-- **Imported archive reconciliation** distinguishes 4KVDP-managed subscription/playlist containers from unmatched manual folders and loose root files, using the old 4KVDP app-state SQLite when available to preserve folder mapping while keeping ongoing subscription continuity state inside VoxVulgi-managed storage rather than the imported archive path.
+- **Imported archive reconciliation** indexes existing download folders in place and keeps ongoing subscription continuity state inside VoxVulgi-managed storage rather than the imported archive path. The 4K Video Downloader+ app-state importer was removed (WP-0354, operator decision 2026-11-25).
 - The Library subscription surface should treat mapped output folders and continuity tracking as separate concepts: output overrides decide where media lands, while dedupe / "already downloaded" state is app-managed and may be seeded or merged from imported archive files.
 - **Instagram Archiver** is the dedicated home for direct Instagram archive runs plus recurring archive targets.
 - **Options** is the discoverable home for shared storage-root configuration and related global path behavior. Feature roots consolidated into a single table (Feature/Path/Status/Actions) instead of 4 separate cards. YouTube auth improved with help text and clear button.
@@ -629,7 +630,7 @@ Current implementation status:
 ### 8.2 Archiver reliability, provider expansion, and library workspace requirements (operator decision 2026-08-09)
 
 - Panel navigation and job startup must remain responsive against the operator's six-figure library/job history and NAS-backed media roots. UI entry must not synchronously wait for NAS file probes, archive-file recounts, queue-wide aggregation, or full-history title repair.
-- Diagnostics must correlate a reported slowdown across UI interaction, frontend long task, Tauri/IPC queue wait, command phase, SQLite query/row work, NAS probe, child-process launch, WebView2 renderer, and host-resource pressure using one incident/span identifier.
+- Diagnostics must correlate a reported slowdown across UI interaction, frontend long task, Tauri/IPC queue wait, command phase, database query/row work, NAS probe, child-process launch, WebView2 renderer, and host-resource pressure using one incident/span identifier.
 - Busy/locked evidence may name active internal database candidates but must label all unproven ownership `external_or_unknown`; it must never infer a lock holder from elapsed time alone.
 - Internal traces must use bounded rotation and retention. Long-lived diagnostic learning belongs in compact aggregates; an unbounded JSONL trace is not an acceptable history store.
 - Diagnostics must provide bounded normal and incident-capture modes, including operator actions to arm capture for the next job start or panel switch. `vvwatch` remains the sibling out-of-process evidence path and must correlate with the same incident identifiers where practical.
