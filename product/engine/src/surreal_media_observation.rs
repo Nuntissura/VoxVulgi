@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::library::{
     cache_media_path_observation, emit_media_path_probe_completed, media_path_observation_generation,
     media_path_observation_refresh_after_ms, media_path_observation_state, media_path_probe_details,
-    probe_media_path_read_only, MediaPathObservation,
+    MediaPathObservation,
 };
 use crate::paths::AppPaths;
 use crate::surreal_trial::SurrealTrial;
@@ -100,7 +100,7 @@ pub(crate) struct ObservedMediaPath {
 pub(crate) fn probe_stored_media_path(paths: &AppPaths, path: &str) -> ObservedMediaPath {
     let start = MediaProbeStart::begin(path);
     let (observation, source) = match crate::root_rebind::resolve_active_alias_path(paths, Path::new(path), false) {
-        Ok(candidate) => (probe_media_path_read_only(candidate), "fresh_probe"),
+        Ok(candidate) => (crate::media_probe::probe_media_path_under(candidate, crate::root_rebind::active_alias_target(paths, path)), "fresh_probe"),
         Err(_) => (MediaPathObservation::Unreachable, "root_alias_resolution_failed"),
     };
     ObservedMediaPath { path: path.to_owned(), observation, source, start, duration: start.started.elapsed() }

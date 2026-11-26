@@ -684,3 +684,73 @@ fn k15_5_the_conversions_of_a_start_on_a_copy_of_a_real_store() {
     std::fs::write(text("VOXVULGI_K15_REPORT"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k16_one_unreachable_root_costs_one_check_records_no_missing_and_no_deletion_and_recovers() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        let share = r"\\k16-store.invalid\share";
+        crate::media_probe::storage_root_for_test(Path::new(r"\\k16-store.invalid\share\"), false);
+        let stored: Vec<String> = (0..1_000).map(|index| format!(r"{share}\videos\{index:04}.mkv")).collect();
+        for (index, path) in stored.iter().enumerate() {
+            library_file(store, &format!("k16item{index:04}"), &format!("https://www.youtube.com/watch?v=k16v{index:07}"), Path::new(path));
+        }
+        // The library availability of all of them, as one refresh probes and stores it.
+        let observed: Vec<_> = stored.iter().map(|path| crate::surreal_media_observation::probe_stored_media_path(paths, path)).collect();
+        assert!(observed.iter().all(|row| row.observation == crate::media_probe::MediaPathObservation::Unreachable));
+        assert_eq!(crate::media_probe::storage_root_checks(Path::new(r"\\k16-store.invalid\share\")), 1, "one root check, not 1,000");
+        assert_eq!(store.commit_media_observations(&observed), 1_000);
+        let states = one(store, "SELECT state, count() AS n, math::max(next_refresh_at_ms - observed_at_ms) AS refresh
+            FROM media_availability_observation WHERE string::starts_with(path, $share) GROUP BY state;", json!({"share":share}));
+        assert_eq!(states, json!([{"state":"unreachable","n":1000,"refresh":30_000}]));
+        // A deletion the application left half done is never settled while the share does not answer.
+        store.query("UPDATE library_item SET file_status = 'delete_pending' WHERE string::starts_with(vv_id, 'k16item') RETURN NONE;", json!({})).unwrap();
+        let mut cursor = String::new();
+        let mut settled = (0, 0, 0);
+        loop {
+            let pass = store.reconcile_pending_deletes(paths, &mut cursor).unwrap();
+            settled = (settled.0 + pass.waiting, settled.1 + pass.recorded, settled.2 + pass.released);
+            if cursor.is_empty() { break; }
+        }
+        assert_eq!(settled, (1_000, 0, 0));
+        assert_eq!(one(store, "RETURN count(SELECT VALUE vv_id FROM library_item WHERE string::starts_with(vv_id, 'k16item') AND file_status = 'delete_pending');", json!({})), json!(1_000));
+        assert_eq!(one(store, "RETURN count(SELECT VALUE vv_id FROM library_removal_history WHERE string::starts_with(item_id, 'k16item'));", json!({})), json!(0));
+        // The recorded thumbnail of a file whose share does not answer is kept.
+        store.query("UPDATE library_item:k16item0000 SET thumbnail_path = $thumb RETURN NONE;", json!({"thumb":format!(r"{share}\thumbs\0000.jpg")})).unwrap();
+        assert_eq!(store.desktop_ensure_thumbnail_path(paths, "k16item0000", true).unwrap(), None);
+        assert_eq!(one(store, "RETURN library_item:k16item0000.thumbnail_path;", json!({})), json!(format!(r"{share}\thumbs\0000.jpg")));
+        // Recovery: the share's folder is reachable again through an alias, as C10b points it back.
+        let back = root.join("k16_share");
+        std::fs::create_dir_all(back.join("videos")).unwrap();
+        std::fs::write(back.join("videos").join("0000.mkv"), b"media").unwrap();
+        let aliases = crate::root_rebind::RootAliasesConfig { schema_version: 1, aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "k16".into(), from_root: share.into(), to_root: back.to_string_lossy().into_owned(),
+            verified_at_ms: 1, status: "active".into(), receipt_path: String::new() }] };
+        std::fs::write(paths.root_aliases_config_path(), serde_json::to_vec(&aliases).unwrap()).unwrap();
+        assert_eq!(store.observe_media_path_fresh(paths, &stored[0]), crate::media_probe::MediaPathObservation::Present);
+        assert_eq!(store.observe_media_path_fresh(paths, &stored[1]), crate::media_probe::MediaPathObservation::Missing, "absent on a root that answers");
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k16_2_a_youtube_restore_saves_into_the_subscription_folder_as_the_sqlite_restore_did() {
+    with_store(|store, paths, _| {
+        prepare(store);
+        retries_ready(store, paths);
+        let id = subscription(store, paths, Provider::Youtube, "k16restore");
+        queue_recurring(store, paths, Provider::Youtube, &id, 900, 1);
+        let media = discovered(store, Provider::Youtube, &id, false)[0].0.clone();
+        assert_eq!(exclude(store, Provider::Youtube, &id, &media), "removed");
+        let event = discovered(store, Provider::Youtube, &id, true)[0].1.unwrap();
+        let selections = serde_json::from_value(json!([{"media_id":media,"event_id":event}])).unwrap();
+        let receipt = serde_json::to_value(store.desktop_playlist_restore_selected_in(paths, "youtube", &id, selections).unwrap()).unwrap();
+        assert_eq!(receipt["results"][0]["outcome"], "queued", "{receipt}");
+        let work = claim_download(store, paths, Provider::Youtube).expect("the restore runs");
+        assert_eq!(work.params["playlist_restore_event_id"].as_i64(), Some(event));
+        let expected = store.desktop_youtube_subscription_output(paths, &id).unwrap();
+        let output = crate::surreal_trial_workers::installed_output_for_test(store, paths, &work).unwrap();
+        assert!(output.starts_with(&expected), "{} is not in the subscription folder {}", output.display(), expected.display());
+    });
+}

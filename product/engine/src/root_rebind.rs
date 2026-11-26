@@ -814,6 +814,14 @@ pub fn historical_alias_candidates(
     Ok(candidates)
 }
 
+/// The target root of the active alias a stored path goes through, if any. Storage is not asked.
+pub(crate) fn active_alias_target(paths: &AppPaths, stored: &str) -> Option<PathBuf> {
+    let aliases = load_root_aliases(paths).ok()?.aliases;
+    aliases.iter().filter(|alias| alias.status == "active")
+        .find(|alias| resolve_alias_path(std::slice::from_ref(*alias), stored).ok().flatten().is_some())
+        .map(|alias| PathBuf::from(&alias.to_root))
+}
+
 pub fn resolve_active_alias_path(
     paths: &AppPaths,
     input: &Path,

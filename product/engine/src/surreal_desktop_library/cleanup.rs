@@ -9,6 +9,7 @@ use crate::jobs::{PlaylistRestoreReceipt, PlaylistRestoreResult, PlaylistRestore
 use crate::library::{canonical_media_source, source_membership_kind, CanonicalMediaSource, LibraryRemovalPage};
 use crate::paths::AppPaths;
 use crate::playlist_exclusions::{PlaylistExclusionPage, PlaylistExclusionReceipt};
+use crate::surreal_copy_destination::copied_destination_binding;
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_jobs::reopen;
 use crate::surreal_trial_providers::Provider;
@@ -113,7 +114,7 @@ COMMIT;
 
 const RESTORE_SCOPE: &str = r#"
 LET $media_id = string::slice($literal_media_id, 1);
-LET $subscription = SELECT title, source_url, use_browser_cookies, browser_cookie_source FROM ONLY
+LET $subscription = SELECT title, source_url, use_browser_cookies, browser_cookie_source, preset_id FROM ONLY
     type::record(string::concat($service, '_subscription'), $subscription_id);
 LET $membership = SELECT VALUE media_id FROM provider_subscription_item
     WHERE service = $service AND media_id = $media_id AND subscription_id = $subscription_id LIMIT 1;
@@ -242,6 +243,8 @@ struct RestoreSubscription {
     use_browser_cookies: Value,
     #[serde(default)]
     browser_cookie_source: Option<String>,
+    #[serde(default)]
+    preset_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -424,7 +427,7 @@ impl SurrealTrial {
     pub fn desktop_playlist_restore_selected(
         &self, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
     ) -> Result<PlaylistRestoreReceipt, String> {
-        self.playlist_restore_selected(service, subscription_id, selections, false)
+        self.playlist_restore_selected(None, service, subscription_id, selections, false)
     }
 
     /// The installed profile restores a browser-cookie subscription's video like the SQLite
@@ -433,11 +436,11 @@ impl SurrealTrial {
         &self, paths: &AppPaths, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>,
     ) -> Result<PlaylistRestoreReceipt, String> {
         let installed = !crate::surreal_desktop_localization::self_contained_profile(paths);
-        self.playlist_restore_selected(service, subscription_id, selections, installed)
+        self.playlist_restore_selected(Some(paths), service, subscription_id, selections, installed)
     }
 
     fn playlist_restore_selected(
-        &self, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>, installed: bool,
+        &self, paths: Option<&AppPaths>, service: &str, subscription_id: &str, selections: Vec<PlaylistRestoreSelection>, installed: bool,
     ) -> Result<PlaylistRestoreReceipt, String> {
         let service = exclusion_service(service)?;
         if selections.is_empty() || selections.len() > 500 {
@@ -452,7 +455,7 @@ impl SurrealTrial {
         }
         let batch = Uuid::new_v4().to_string();
         let results = selections.into_iter().map(|selection| {
-            let result = self.enqueue_playlist_restore(service, subscription_id, &batch, &selection, installed);
+            let result = self.enqueue_playlist_restore_in(paths, service, subscription_id, &batch, &selection, installed);
             let (outcome, message) = match result {
                 Ok(()) => ("queued", "Replacement queued. Exclusion remains until import succeeds.".into()),
                 Err(error) => ("failed", error),
@@ -473,9 +476,17 @@ impl SurrealTrial {
             .ok_or_else(|| "The removed video no longer has a valid canonical source.".into())
     }
 
-    pub(crate) fn enqueue_playlist_restore(
-        &self, service: &str, subscription_id: &str, batch: &str, selection: &PlaylistRestoreSelection, installed: bool,
+    /// `paths` given (installed profile): a YouTube restore saves into the subscription's own
+    /// folder, as the SQLite restore did (`youtube_subscription_output_dir`).
+    pub(crate) fn enqueue_playlist_restore_in(
+        &self, paths: Option<&AppPaths>, service: &str, subscription_id: &str, batch: &str,
+        selection: &PlaylistRestoreSelection, installed: bool,
     ) -> Result<(), String> {
+        // Read before the writer lock: the folder of the subscription.
+        let saved_folder = match paths.filter(|_| installed && service == "youtube") {
+            Some(paths) => Some(self.desktop_youtube_subscription_output(paths, subscription_id)?),
+            None => None,
+        };
         let _writer = self.lock_trial_work()?;
         let restore_target = self.restore_target(service, &selection)?;
         let selection_params = json!({
@@ -513,12 +524,25 @@ impl SurrealTrial {
         if service != "youtube" {
             params["auth_required"] = json!(browser_cookies);
         }
+        if let Some(preset) = subscription.preset_id.as_deref().filter(|preset| !preset.trim().is_empty()) {
+            params["preset_id"] = json!(preset);
+        }
+        if let Some(folder) = &saved_folder {
+            params["output_dir"] = json!(folder);
+        }
         let params = params.to_string();
         let now = now_ms();
+        // The installed worker writes into a saved folder only for a destination-bound ticket.
         let track = format!("{service}_recurring");
         let (job_id, attempt, new_job, change) = replacement_job(
             &context.previous, &params, batch, &track, event.title.as_deref(), None, now,
         )?;
+        let destination = match &saved_folder {
+            Some(_) => Some(format!("~{}", u32::try_from(attempt).ok()
+                .and_then(|attempt| copied_destination_binding(&params, attempt).ok().flatten())
+                .ok_or("The subscription's folder is not a usable saved destination.")?)),
+            None => None,
+        };
         let mut mutation = selection_params;
         mutation.as_object_mut().ok_or("Invalid restore inputs")?.extend(json!({
             "now": now, "job_id": job_id, "attempt": attempt, "new_job": new_job, "change": change,
@@ -527,7 +551,7 @@ impl SurrealTrial {
             "source_kind": source_membership_kind(&subscription.source_url, &source),
             "association_id": Uuid::new_v4().to_string(),
             "history_limit": crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT,
-            "installed_profile": installed, "literal_destination_sha256": null,
+            "installed_profile": installed, "literal_destination_sha256": destination,
         }).as_object().ok_or("Invalid restore mutation")?.clone());
         let ticket = if installed { INSTALLED_REPLACEMENT_TICKET } else { "" };
         let sql = format!("BEGIN TRANSACTION;\n{RESTORE_SCOPE}\n{RESTORE_ADMISSION}\n{ADMIT_REPLACEMENT_JOB}\n{ticket}\n{RESTORE_LINKAGE}\nCOMMIT;");

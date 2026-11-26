@@ -1087,7 +1087,10 @@ impl SurrealTrial {
         let copied_destination = match &row["copied_destination_sha256"] {
             Value::Null => None,
             Value::String(digest) if desktop.is_some() && kind == VIDEO
-                && (track == "youtube_single" || track == "youtube_recurring" && copied_recurring.is_some()) => {
+                && (track == "youtube_single" || track == "youtube_recurring"
+                    // A copied recurring download, or the restore of a removed video, which saves
+                    // into its subscription's folder as the SQLite restore did.
+                    && (copied_recurring.is_some() || params["playlist_restore_event_id"].is_i64())) => {
                 Some(CopiedDestination::bind(&id, attempt, params_json, digest)?)
             }
             _ => return Err("Copied destination is not valid for this worker".into()),

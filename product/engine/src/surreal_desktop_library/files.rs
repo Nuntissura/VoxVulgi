@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::jobs::{ManualDeletedRedownloadReceipt, ManualDeletedRedownloadResult};
 use crate::library::{
-    bounded_storage_inspection, canonical_media_source, probe_media_path_read_only, LibraryFileDeletePlan, LibraryFileDeleteReceipt,
+    bounded_storage_inspection, canonical_media_source, LibraryFileDeletePlan, LibraryFileDeleteReceipt,
     LibraryFileDeleteResult, MediaPathObservation,
 };
 use crate::surreal_media_observation::{MediaProbeStart, ObservedMediaPath};
@@ -399,7 +399,8 @@ fn installed_row_file_observed(
     };
     // Same bounded probe as the SQLite desktop, so a silent NAS cannot pin this command.
     let start = MediaProbeStart::begin(row_media_path);
-    let observation = probe_media_path_read_only(target.clone());
+    let alias_root = crate::root_rebind::active_alias_target(paths, row_media_path);
+    let observation = crate::media_probe::probe_media_path_under(target.clone(), alias_root.clone());
     let observed = Some(ObservedMediaPath::finish(row_media_path, observation, start));
     let result = match observation {
         MediaPathObservation::Unreachable => Err("storage is unreachable; file was not marked deleted".into()),
@@ -407,7 +408,7 @@ fn installed_row_file_observed(
         // The link and folder checks read storage again. They run on the probe pool under the
         // probe's limits, so storage that stops answering after the probe cannot pin the command.
         MediaPathObservation::Present | MediaPathObservation::Missing => {
-            match bounded_storage_inspection(move || inspect_row_file(target)) {
+            match bounded_storage_inspection(move || inspect_row_file(target, alias_root.as_deref())) {
                 Ok(inspected) => inspected,
                 Err(_) => Err("storage stopped answering while the media folder was inspected; file was not marked deleted".into()),
             }
@@ -418,7 +419,7 @@ fn installed_row_file_observed(
 
 /// Read-only: the row's file is an ordinary file reached only through ordinary folders, or its
 /// ordinary parent folder holds no such entry.
-fn inspect_row_file(target: PathBuf) -> Result<RowFile, String> {
+fn inspect_row_file(target: PathBuf, alias_root: Option<&Path>) -> Result<RowFile, String> {
     let parent = target.parent().ok_or("media path has no parent folder; nothing was deleted")?;
     for folder in parent.ancestors().filter(|folder| folder.parent().is_some()) {
         let metadata = fs::symlink_metadata(folder).map_err(|error| format!(
@@ -436,7 +437,9 @@ fn inspect_row_file(target: PathBuf) -> Result<RowFile, String> {
         }
         Ok(metadata) if metadata.is_file() => Ok(RowFile::Present(target)),
         Ok(_) => Err("media path is not a regular file; nothing was deleted".into()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(RowFile::Absent(target)),
+        // Absent only when the share (and the alias target) answers; a share or host that is not
+        // there says "not found" too, and must never settle a deletion.
+        Err(error) if crate::media_probe::absence_confirmed(&target, &error, alias_root) => Ok(RowFile::Absent(target)),
         Err(error) => Err(format!("storage is unreachable; file was not marked deleted: {error}")),
     }
 }

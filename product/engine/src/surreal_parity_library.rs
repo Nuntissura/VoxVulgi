@@ -475,7 +475,11 @@ impl SurrealTrial {
             }
         };
         if !media_path.is_file() {
-            if item.thumbnail_path.is_some() {
+            // The recorded thumbnail is forgotten only when the media is provably absent, never
+            // because its share or drive did not answer.
+            let absent = std::fs::metadata(&media_path).err()
+                .is_some_and(|error| crate::media_probe::absence_confirmed(&media_path, &error, None));
+            if absent && item.thumbnail_path.is_some() {
                 self.set_library_thumbnail_path(item_id, None)?;
             }
             return Ok(None);

@@ -90,7 +90,7 @@ impl SurrealTrial {
                 event_id: params["playlist_restore_event_id"].as_i64().ok_or("The restore has no removal record")?,
             };
             let installed = !crate::surreal_desktop_localization::self_contained_profile(paths);
-            self.enqueue_playlist_restore(
+            self.enqueue_playlist_restore_in(Some(paths),
                 crate::surreal_trial_providers::Provider::parse(&source.service)?.name(),
                 subscription.ok_or("The restore has no subscription")?, &batch, &selection, installed,
             )?;

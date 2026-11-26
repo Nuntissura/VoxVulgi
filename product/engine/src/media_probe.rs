@@ -3,8 +3,8 @@
 //! resolving. Nothing here touches a database.
 use crate::paths::AppPaths;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,15 +126,163 @@ thread_local! {
     static MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Windows answers for a share or network that is not there; Rust reports several of them as
+/// `NotFound`, but none of them says that a file is absent.
+const NETWORK_UNAVAILABLE: [i32; 12] = [
+    51,   // ERROR_REM_NOT_LIST
+    53,   // ERROR_BAD_NETPATH
+    59,   // ERROR_UNEXP_NET_ERR
+    64,   // ERROR_NETNAME_DELETED
+    67,   // ERROR_BAD_NET_NAME
+    121,  // ERROR_SEM_TIMEOUT
+    1203, // ERROR_NO_NET_OR_BAD_PATH
+    1222, // ERROR_NO_NETWORK
+    1231, // ERROR_NETWORK_UNREACHABLE
+    1232, // ERROR_HOST_UNREACHABLE
+    1311, // ERROR_NO_LOGON_SERVERS
+    2250, // ERROR_NOT_CONNECTED
+];
+
+/// Whether an error says that the storage, not the file, is not there.
+pub(crate) fn storage_not_answering(error: &std::io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| NETWORK_UNAVAILABLE.contains(&code))
+}
+
+/// The root that must answer before an absent file counts as missing: the share of a UNC path
+/// (`\\host\share\`, also `\\?\UNC\host\share\`) or the drive of a drive path (`Z:\`, `\\?\Z:\`).
+pub(crate) fn storage_root(path: &Path) -> Option<PathBuf> {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let starts = |prefix: &str| text.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
+    let (prefix, rest) = if starts(r"\\?\UNC\") || starts(r"\\.\UNC\") {
+        (&text[..8], &text[8..])
+    } else if starts(r"\\?\") || starts(r"\\.\") {
+        (&text[..4], &text[4..])
+    } else if starts(r"\\") {
+        (&text[..2], &text[2..])
+    } else {
+        ("", text.as_str())
+    };
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && !prefix.ends_with("UNC\\") && prefix != r"\\" {
+        return Some(PathBuf::from(format!("{prefix}{}\\", &rest[..2])));
+    }
+    if prefix == r"\\" || prefix.ends_with("UNC\\") {
+        let mut parts = rest.split('\\').filter(|part| !part.is_empty());
+        let (host, share) = (parts.next()?, parts.next()?);
+        return Some(PathBuf::from(format!("{prefix}{host}\\{share}\\")));
+    }
+    None
+}
+
+/// How long the answer of a root is reused: shorter than the refresh of an unreachable file, so
+/// a root that answers again clears those within one refresh.
+const STORAGE_ROOT_ANSWER_TTL: Duration = Duration::from_secs(15);
+const STORAGE_ROOT_CHECK_TIMEOUT: Duration = Duration::from_millis(700);
+
+type RootAnswer = Arc<Mutex<Option<(Instant, bool)>>>;
+static STORAGE_ROOT_ANSWERS: OnceLock<Mutex<HashMap<String, RootAnswer>>> = OnceLock::new();
+
+#[cfg(test)]
+static STORAGE_ROOT_CHECKS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+#[cfg(test)]
+static STORAGE_ROOTS_FOR_TEST: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+
+/// How often each root was asked, for tests.
+#[cfg(test)]
+pub(crate) fn storage_root_checks(root: &Path) -> u64 {
+    STORAGE_ROOT_CHECKS.get_or_init(Default::default).lock().unwrap().get(&root_key(root)).copied().unwrap_or(0)
+}
+
+/// A root a test declares to answer or not; its answers are still cached and counted.
+#[cfg(test)]
+pub(crate) fn storage_root_for_test(root: &Path, answers: bool) {
+    STORAGE_ROOTS_FOR_TEST.get_or_init(Default::default).lock().unwrap().insert(root_key(root), answers);
+}
+
+fn root_key(root: &Path) -> String {
+    root.to_string_lossy().to_lowercase()
+}
+
+/// Whether a root answers as a folder within 700 ms. One check per root and 15 s however many
+/// files are probed: the others wait for it and reuse its answer.
+pub(crate) fn storage_root_answers(root: &Path) -> bool {
+    storage_root_answers_within(root, STORAGE_ROOT_ANSWER_TTL)
+}
+
+/// The same with an answer no older than `max_age`; an absent file is judged on a fresh one.
+fn storage_root_answers_within(root: &Path, max_age: Duration) -> bool {
+    let key = root_key(root);
+    let entry = STORAGE_ROOT_ANSWERS.get_or_init(Default::default).lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()).entry(key.clone()).or_default().clone();
+    let mut answer = entry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, answers)) = *answer {
+        if at.elapsed() < max_age { return answers; }
+    }
+    #[cfg(test)]
+    { *STORAGE_ROOT_CHECKS.get_or_init(Default::default).lock().unwrap().entry(key.clone()).or_default() += 1; }
+    #[cfg(test)]
+    let declared = STORAGE_ROOTS_FOR_TEST.get_or_init(Default::default).lock().unwrap().get(&key).copied();
+    #[cfg(not(test))]
+    let declared: Option<bool> = None;
+    let answers = declared.unwrap_or_else(|| crate::paths::path_is_dir_bounded(root, STORAGE_ROOT_CHECK_TIMEOUT));
+    *answer = Some((Instant::now(), answers));
+    answers
+}
+
+/// A file's state from what its storage said: absent counts as missing only when every root it
+/// lives under answered; otherwise the storage is unreachable, never the file gone.
+pub(crate) fn observation_from_answer(
+    file: std::io::Result<std::fs::Metadata>, roots_answer: impl FnOnce() -> bool,
+) -> MediaPathObservation {
+    match file {
+        Ok(metadata) if metadata.is_file() => MediaPathObservation::Present,
+        Ok(_) => MediaPathObservation::Missing,
+        Err(error) => absence_from_error(&error, roots_answer),
+    }
+}
+
+fn absence_from_error(error: &std::io::Error, roots_answer: impl FnOnce() -> bool) -> MediaPathObservation {
+    if storage_not_answering(error) || error.kind() != std::io::ErrorKind::NotFound {
+        MediaPathObservation::Unreachable
+    } else if roots_answer() {
+        MediaPathObservation::Missing
+    } else {
+        MediaPathObservation::Unreachable
+    }
+}
+
+/// Whether `path` is provably absent: its error says not found and its root answers now. Any
+/// other answer leaves its state unknown, so nothing may be recorded as deleted or gone.
+pub(crate) fn absence_confirmed(path: &Path, error: &std::io::Error, extra_root: Option<&Path>) -> bool {
+    absence_from_error(error, || roots_answer(path, extra_root, ABSENCE_ROOT_ANSWER_AGE)) == MediaPathObservation::Missing
+}
+
+/// An absent file is judged on a root answer at most this old, so a share that went away a
+/// moment ago does not make its files missing.
+const ABSENCE_ROOT_ANSWER_AGE: Duration = Duration::from_secs(2);
+
+fn roots_answer(candidate: &Path, extra_root: Option<&Path>, max_age: Duration) -> bool {
+    storage_root(candidate).is_none_or(|root| storage_root_answers_within(&root, max_age))
+        && extra_root.is_none_or(|root| storage_root_answers_within(root, max_age))
+}
+
 pub(crate) fn probe_media_path_read_only(candidate: PathBuf) -> MediaPathObservation {
+    probe_media_path_under(candidate, None)
+}
+
+/// The probe of a file reached through an active root alias: `alias_root` (the alias target)
+/// must answer too before the file counts as missing.
+pub(crate) fn probe_media_path_under(candidate: PathBuf, alias_root: Option<PathBuf>) -> MediaPathObservation {
     #[cfg(test)]
     MEDIA_PATH_FRESH_PROBE_DISPATCH_COUNT.with(|count| count.set(count.get() + 1));
     let (sender, receiver) = mpsc::sync_channel(1);
     let job: MediaPathProbeJob = Box::new(move || {
-        let observation = match candidate.try_exists() {
-            Ok(true) if candidate.is_file() => MediaPathObservation::Present,
-            Ok(_) => MediaPathObservation::Missing,
-            Err(_) => MediaPathObservation::Unreachable,
+        // A root that does not answer makes every file under it unreachable without asking for
+        // the file; an absent file is missing only when its roots answer now.
+        let observation = if !roots_answer(&candidate, alias_root.as_deref(), STORAGE_ROOT_ANSWER_TTL) {
+            MediaPathObservation::Unreachable
+        } else {
+            observation_from_answer(std::fs::metadata(&candidate), || roots_answer(&candidate, alias_root.as_deref(), ABSENCE_ROOT_ANSWER_AGE))
         };
         let _ = sender.try_send(observation);
     });
@@ -398,6 +546,49 @@ mod tests {
             media_path_observation_from_probe_receive(Err(mpsc::RecvTimeoutError::Disconnected)),
             MediaPathObservation::Unreachable
         );
+    }
+
+    #[test]
+    fn k16_an_absent_file_is_missing_only_when_its_root_answers_for_every_path_form() {
+        use std::io::Error;
+        // Each form: the path, its root, and whether a test declares that root answering.
+        let forms = [
+            (r"\\k16-unit-a.invalid\share\root\job\x.mkv", r"\\k16-unit-a.invalid\share\", false),
+            (r"\\?\UNC\k16-unit-b.invalid\share\root\x.mkv", r"\\?\UNC\k16-unit-b.invalid\share\", false),
+            (r"Z:\voxvulgi\x.mkv", r"Z:\", false),
+            (r"\\?\Z:\voxvulgi\x.mkv", r"\\?\Z:\", false),
+            (r"\\k16-unit-c.invalid\share\x.mkv", r"\\k16-unit-c.invalid\share\", true),
+            (r"\\?\UNC\k16-unit-d.invalid\share\x.mkv", r"\\?\UNC\k16-unit-d.invalid\share\", true),
+            (r"Q:\voxvulgi\x.mkv", r"Q:\", true),
+            (r"\\?\Q:\voxvulgi\x.mkv", r"\\?\Q:\", true),
+        ];
+        for (path, root, answers) in forms {
+            let path = Path::new(path);
+            assert_eq!(storage_root(path).as_deref(), Some(Path::new(root)), "{}", path.display());
+            storage_root_for_test(Path::new(root), answers);
+            for code in [2, 3, 53, 67, 1231, 64] {
+                let error = Error::from_raw_os_error(code);
+                // Only "file or path not found" on a root that answers is an absent file.
+                let absent = answers && matches!(code, 2 | 3);
+                assert_eq!(absence_confirmed(path, &error, None), absent, "{} code {code}", path.display());
+                let expected = if absent { MediaPathObservation::Missing } else { MediaPathObservation::Unreachable };
+                assert_eq!(observation_from_answer(Err(Error::from_raw_os_error(code)), || answers), expected, "code {code}");
+            }
+        }
+        // An alias target that does not answer keeps an absent file unknown on an answering root.
+        storage_root_for_test(Path::new(r"\\k16-unit-e.invalid\target\"), false);
+        assert!(!absence_confirmed(Path::new(r"Q:\voxvulgi\x.mkv"), &Error::from_raw_os_error(3), Some(Path::new(r"\\k16-unit-e.invalid\target\"))));
+        assert_eq!(storage_root(Path::new("relative\\x.mkv")), None);
+        assert_eq!(storage_root(Path::new(r"C:/videos/x.mkv")).as_deref(), Some(Path::new(r"C:\")));
+    }
+
+    #[test]
+    fn k16_a_share_whose_host_does_not_resolve_is_unreachable_not_missing() {
+        // The real answer of Windows for a host that does not resolve (C10): not found, code 3.
+        let path = PathBuf::from(r"\\k16-real.invalid\share\root\job\first.mkv");
+        assert_eq!(probe_media_path_read_only(path.clone()), MediaPathObservation::Unreachable);
+        let error = std::fs::metadata(&path).unwrap_err();
+        assert!(!absence_confirmed(&path, &error, None), "{error:?}");
     }
 
     #[test]

@@ -70,7 +70,8 @@ fn bounded_path_probe_pool() -> &'static mpsc::SyncSender<BoundedPathProbeReques
                                     Ok(metadata) if metadata.is_dir() => BoundedPathKind::Directory,
                                     Ok(metadata) if metadata.is_file() => BoundedPathKind::File,
                                     Ok(_) => BoundedPathKind::Missing,
-                                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                                        && !crate::media_probe::storage_not_answering(&error) => {
                                         BoundedPathKind::Missing
                                     }
                                     Err(_) => BoundedPathKind::Unreachable,
