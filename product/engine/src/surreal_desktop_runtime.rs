@@ -166,6 +166,7 @@ impl DesktopSurrealRuntime {
         if !runtime.migration.source_sha256.eq_ignore_ascii_case(&activation.snapshot_sha256) {
             return Err("Copied SurrealDB activation does not match the native migration".into());
         }
+        let _phase = runtime.store.startup_phase("queue flags");
         let flags = runtime.store.query(
             "RETURN [meta:jobs_queue_paused.value, meta:surreal_desktop_dispatch_allowed.value,
                 meta:surreal_desktop_queue_initialized.value];",
@@ -208,6 +209,7 @@ impl DesktopSurrealRuntime {
         let nonce = credentials.nonce.clone();
         let authentication = sign_in_owned(&process, credentials, START_TIMEOUT)?;
         let store = SurrealTrial::connect_owned(Arc::new(authentication), nonce)?;
+        let _phase = store.startup_phase("migration verification");
         let migration = store.verified_migration()?;
         match receipt {
             Some(receipt) => {

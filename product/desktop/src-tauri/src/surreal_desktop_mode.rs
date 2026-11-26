@@ -2247,10 +2247,22 @@ impl NativeDesktop {
             #[cfg(not(windows))]
             SurrealTrial::connect(&paths.base_dir)
         }?;
+        // Every request of the start may wait for a slow disk; errors name the step.
+        let _phase = store.startup_phase("desktop start");
         let migration = store.verified_migration()?;
         // Before anything writes a job, also in Safe Mode: a job index that an earlier run left
         // unfinished refuses every write to the jobs until it is built again.
         store.prepare_auto_retry().map_err(|error| format!("SurrealDB job indexes failed to prepare: {error}"))?;
+        // The mark of a whole build is written whether or not queue workers run (Safe Mode), so
+        // the next start builds nothing again.
+        {
+            let marking = store.clone();
+            let _ = std::thread::Builder::new().name("vv-job-index-mark".into()).spawn(move || {
+                if let Err(error) = marking.mark_auto_retry_indexes_when_built(Duration::from_secs(6 * 3600)) {
+                    eprintln!("Job index readiness could not be recorded: {error}");
+                }
+            });
+        }
         if canceled() { return Err("Desktop startup was cancelled".into()); }
         let queue = if run_queue {
             let ownership = std::fs::OpenOptions::new().create(true).truncate(false)
@@ -2269,7 +2281,7 @@ impl NativeDesktop {
                 .map_err(|error| format!("SurrealDB Localization runs failed to initialize: {error}"))?;
             if canceled() { return Err("Desktop startup was cancelled".into()); }
             if !startup.hidden() {
-                // The startup checks `startup_background::start` runs after publication.
+                // The startup checks run after publication, with the other background work of a start.
                 voxvulgi_engine::provider_start_gate::expect_startup_checks(paths);
             }
             let workers = SurrealTrialWorkers::start_desktop(
@@ -2470,10 +2482,29 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     && !config::load_safe_mode_config(&paths).is_ok_and(|settings| settings.enabled));
                 if !bootstrap.begin_database_initialization() { return; }
                 super::set_startup_phase(&tracker, &paths, "db_schema", "running", None);
+                // A request that waits long says so in the startup state, with the statement and step.
+                let watching = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                {
+                    let (watching, tracker, paths) = (Arc::clone(&watching), Arc::clone(&tracker), paths.clone());
+                    let _ = std::thread::Builder::new().name("vv-startup-slow-storage".into()).spawn(move || {
+                        let mut reported = None;
+                        while watching.load(std::sync::atomic::Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_secs(5));
+                            let Some((label, waited)) = voxvulgi_engine::surreal_trial::slowest_request() else { continue };
+                            if waited < Duration::from_secs(15) || !watching.load(std::sync::atomic::Ordering::Relaxed) { continue; }
+                            let message = format!("Storage is slow: waiting {} s for the database ({label})", waited.as_secs());
+                            if reported.as_ref() != Some(&label) || waited.as_secs() % 30 < 5 {
+                                super::set_startup_phase(&tracker, &paths, "db_schema", "running", Some(message));
+                                reported = Some(label);
+                            }
+                        }
+                    });
+                }
                 let outcome = NativeDesktop::initialize(
                     &paths, startup, run_queue, cli.as_deref(), worker_origin.as_deref(), smb_output.as_deref(),
                     || bootstrap.snapshot().phase == super::desktop_bootstrap::DesktopBootstrapPhase::Cancelled,
                 );
+                watching.store(false, std::sync::atomic::Ordering::Relaxed);
                 let native = match outcome {
                     Ok(native) => native,
                     Err(error) => {

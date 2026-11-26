@@ -195,6 +195,7 @@ impl SurrealTrial {
     /// the jobs ("currently building"). An index without the mark of a whole build, or that is not
     /// ready at a start, is built again, once per connection. Runs before anything writes a job.
     pub fn prepare_auto_retry(&self) -> Result<(), String> {
+        let _phase = self.startup_phase("job index preparation");
         let before = self.query("INFO FOR TABLE job;", json!({}))?;
         let known: Vec<&str> = INDEX_NAMES.into_iter()
             .filter(|index| before.first().is_some_and(|table| table["indexes"][*index].is_string())).collect();
@@ -228,6 +229,17 @@ impl SurrealTrial {
     /// planner would read it by itself.
     pub(crate) fn job_track_status_read(&self) -> &'static str {
         if self.auto_retry_indexes_ready().unwrap_or(false) { "WITH INDEX idx_vv_job_track_status" } else { "WITH NOINDEX" }
+    }
+
+    /// Writes the mark of a whole build once both indexes are seen ready, with or without queue
+    /// workers, so the next start builds nothing again. Whether that happened within `deadline`.
+    pub fn mark_auto_retry_indexes_when_built(&self, deadline: Duration) -> Result<bool, String> {
+        let until = std::time::Instant::now() + deadline;
+        loop {
+            if self.auto_retry_indexes_ready()? { return Ok(true); }
+            if std::time::Instant::now() >= until { return Ok(false); }
+            std::thread::sleep(Duration::from_secs(5).min(deadline));
+        }
     }
 
     /// Whether both indexes were built whole. The mark is written once a build that this run of the
@@ -497,7 +509,7 @@ impl SurrealTrial {
     }
 
     /// The failed downloads of earlier builds that have no next try yet.
-    fn auto_retry_backlog(&self) -> Result<Vec<String>, String> {
+    pub(crate) fn auto_retry_backlog(&self) -> Result<Vec<String>, String> {
         let mut ids = Vec::new();
         for kind in ["download_direct_url", INSTAGRAM_DISCOVERY, "download_image_batch"] {
             let rows = self.query(

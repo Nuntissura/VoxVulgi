@@ -61,6 +61,11 @@ const FIXTURES: Array<{ message: string; kind: FailureKind }> = [
   // 33 PO provider / engine unavailable.
   { message: "pinned localhost PO provider payload failed integrity validation", kind: "youtube_helper" },
   { message: "selected download engine is unavailable", kind: "youtube_helper" },
+  // K15: the engine's own words when the runtime has no YouTube helper.
+  {
+    message: "model/tool install failed: The YouTube download helper is not installed in this VoxVulgi runtime: its helper program is missing (folder tools\\youtube_po_provider of the runtime). YouTube downloads need this helper.",
+    kind: "youtube_helper_missing",
+  },
   // ~12 wrong tab / needs sign-in.
   { message: "This channel does not have a videos tab", kind: "wrong_link" },
   { message: "Playlists that require authentication to view are not supported", kind: "wrong_link" },

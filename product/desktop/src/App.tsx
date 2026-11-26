@@ -52,6 +52,7 @@ import { installFreezeDetector, setFreezeDetectorPage } from "./lib/freezeDetect
 import {
   buildAgentUiAudit,
   performAgentUiAction,
+  wellFormedPayload,
   type AgentUiActionRequest,
   type AgentUiAuditRequest,
 } from "./lib/agentUiAudit";
@@ -3684,7 +3685,7 @@ function App() {
             elapsed_ms: Math.round(performance.now() - startedAt),
             result,
           };
-          await invoke("agent_ui_request_complete", { payload: JSON.stringify(response) });
+          await invoke("agent_ui_request_complete", { payload: JSON.stringify(wellFormedPayload(response)) });
           void diagnosticsTrace(
             operation === "audit" ? "agent_ui_audit" : "agent_ui_action",
             {
@@ -3717,7 +3718,7 @@ function App() {
             elapsed_ms: Math.round(performance.now() - startedAt),
             error: String(error),
           };
-          await invoke("agent_ui_request_complete", { payload: JSON.stringify(response) }).catch(() => {});
+          await invoke("agent_ui_request_complete", { payload: JSON.stringify(wellFormedPayload(response)) }).catch(() => {});
           void diagnosticsTrace(
             operation === "audit" ? "agent_ui_audit" : "agent_ui_action",
             {

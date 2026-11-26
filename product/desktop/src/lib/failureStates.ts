@@ -20,6 +20,7 @@ export type FailureKind =
   | "app_busy"
   | "youtube_blocked"
   | "sign_in_rejected"
+  | "youtube_helper_missing"
   | "youtube_helper"
   | "youtube_not_responding"
   | "wrong_link"
@@ -180,6 +181,17 @@ const RULES: Rule[] = [
     whoActs: "you",
     yourFix: "Reconnect your YouTube sign-in in Options.",
     actions: ["reconnect_signin"],
+    tone: "action",
+  },
+  {
+    // 4a. youtube_helper_missing — the runtime has no YouTube download helper at all (K15).
+    kind: "youtube_helper_missing",
+    test: /youtube download helper is not installed/i,
+    label: "YouTube download helper is not installed",
+    whatHappened: "This VoxVulgi runtime has no YouTube download helper, so YouTube downloads cannot run. Downloads from other sites do not need it.",
+    whoActs: "you",
+    yourFix: "Install or update VoxVulgi with the full offline installer, which includes the helper, then retry this download.",
+    actions: ["retry_now"],
     tone: "action",
   },
   {

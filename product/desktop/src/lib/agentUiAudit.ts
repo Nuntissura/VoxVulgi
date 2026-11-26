@@ -92,9 +92,26 @@ export function requireExpectedProductActionId(
   return expected;
 }
 
+/** Text that JSON readers accept: a lone surrogate half (for example half of an emoji) becomes U+FFFD. */
+export function wellFormedText(value: string): string {
+  return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+}
+
+/** A shortened text never cuts a character in half: the receiving side refuses a lone surrogate. */
 function compactText(value: string | null | undefined, maxLength: number): string {
-  const compact = (value ?? "").replace(/\s+/g, " ").trim();
-  return compact.length > maxLength ? `${compact.slice(0, maxLength)}…` : compact;
+  const compact = wellFormedText((value ?? "").replace(/\s+/g, " ").trim());
+  const characters = Array.from(compact);
+  return characters.length > maxLength ? `${characters.slice(0, maxLength).join("")}…` : compact;
+}
+
+/** Every text of an audit or action receipt made acceptable to the receiving JSON reader. */
+export function wellFormedPayload<T>(value: T): T {
+  if (typeof value === "string") return wellFormedText(value) as T;
+  if (Array.isArray(value)) return value.map((item) => wellFormedPayload(item)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [wellFormedText(key), wellFormedPayload(item)])) as T;
+  }
+  return value;
 }
 
 function referencedText(element: HTMLElement, attribute: string): string {

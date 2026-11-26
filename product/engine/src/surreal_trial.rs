@@ -1,6 +1,85 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs, path::Path, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{fs, path::Path, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex}, time::{Duration, Instant}};
+
+/// How long one request may wait for the store. Schema, migration verification and index steps
+/// of a start may wait minutes on a slow disk; any other request is answered within a minute or
+/// reported as slow storage. Both stay bounded.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const STARTUP_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+/// Tries of a request that only reads, so a retry changes nothing; a write is sent once.
+const READ_TRIES: u32 = 2;
+const STARTUP_READ_TRIES: u32 = 3;
+
+struct InFlight {
+    id: u64,
+    label: String,
+    started: Instant,
+}
+
+static IN_FLIGHT: Mutex<Vec<InFlight>> = Mutex::new(Vec::new());
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+
+/// The request to the store that has waited longest now: its statement and phase, and how long.
+pub fn slowest_request() -> Option<(String, Duration)> {
+    let in_flight = IN_FLIGHT.lock().ok()?;
+    in_flight.iter().min_by_key(|request| request.started)
+        .map(|request| (request.label.clone(), request.started.elapsed()))
+}
+
+struct InFlightGuard(u64);
+
+impl InFlightGuard {
+    fn begin(label: &str) -> Self {
+        let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut in_flight) = IN_FLIGHT.lock() {
+            in_flight.push(InFlight { id, label: label.to_owned(), started: Instant::now() });
+        }
+        Self(id)
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut in_flight) = IN_FLIGHT.lock() {
+            in_flight.retain(|request| request.id != self.0);
+        }
+    }
+}
+
+/// While it lives, requests of this store (and its clones) belong to a step of a start: they may
+/// wait longer and their errors name the step.
+pub struct StartupPhase {
+    phase: Arc<Mutex<Option<&'static str>>>,
+    previous: Option<&'static str>,
+}
+
+impl Drop for StartupPhase {
+    fn drop(&mut self) {
+        if let Ok(mut phase) = self.phase.lock() {
+            *phase = self.previous;
+        }
+    }
+}
+
+/// The first statement of a request, short: which request it was, without any parameter value.
+fn statement_label(sql: &str) -> String {
+    let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.strip_prefix("BEGIN TRANSACTION; ").unwrap_or(&text);
+    let first = text.split(';').next().unwrap_or_default().trim();
+    let mut label: String = first.chars().take(90).collect();
+    if first.chars().count() > 90 { label.push('…'); }
+    label
+}
+
+/// Whether a request only reads: no statement writes, defines or calls a function of the profile.
+fn only_reads(sql: &str) -> bool {
+    let upper = sql.to_ascii_uppercase();
+    !upper.contains("FN::") && !upper
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| matches!(word, "CREATE" | "UPDATE" | "UPSERT" | "DELETE" | "INSERT" | "RELATE" | "DEFINE"
+            | "REMOVE" | "REBUILD" | "ALTER" | "KILL" | "LIVE" | "BEGIN" | "COMMIT"))
+}
 
 #[derive(Deserialize)]
 struct Endpoint {
@@ -67,6 +146,8 @@ pub struct SurrealTrial {
     youtube_date_index: Arc<Mutex<YoutubeDateIndexReadiness>>,
     /// The retry indexes this connection had built again, so a second preparation leaves that build be.
     pub(crate) auto_retry_rebuilt: Arc<Mutex<Vec<&'static str>>>,
+    /// The step of a start this store is in, if any.
+    startup_phase: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl SurrealTrial {
@@ -130,13 +211,30 @@ impl SurrealTrial {
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_global(Some(REQUEST_TIMEOUT))
             .build()
             .into();
         Ok(Self {
             agent, port, authentication, nonce, writes: Arc::new(Mutex::new(())),
-            youtube_date_index: Arc::default(), auto_retry_rebuilt: Arc::default(),
+            youtube_date_index: Arc::default(), auto_retry_rebuilt: Arc::default(), startup_phase: Arc::default(),
         })
+    }
+
+    /// Marks the requests of this store, until the returned value is dropped, as a step of a start.
+    pub fn startup_phase(&self, name: &'static str) -> StartupPhase {
+        let previous = self.startup_phase.lock().ok().and_then(|mut phase| phase.replace(name));
+        StartupPhase { phase: Arc::clone(&self.startup_phase), previous }
+    }
+
+    /// The same store reached through another port, as a new connection would see it.
+    #[cfg(test)]
+    pub(crate) fn through_port_for_test(&self, port: u16) -> Self {
+        Self { port, auto_retry_rebuilt: Arc::default(), startup_phase: Arc::default(), ..self.clone() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn port_for_test(&self) -> u16 {
+        self.port
     }
 
     pub(crate) fn profile_nonce(&self) -> &str {
@@ -193,24 +291,33 @@ impl SurrealTrial {
     ) -> Result<Vec<Value>, String> {
         let payload = serde_json::to_vec(&json!({"id": 1, "method": "query", "params": [sql, params]}))
             .map_err(|_| "Could not encode the SurrealDB request")?;
-        let send = |token: &str| self.agent.post(format!("http://127.0.0.1:{}/rpc", self.port))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Surreal-NS", "voxvulgi_trial")
-            .header("Surreal-DB", "copy")
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .send(payload.as_slice());
-        let token = self.authentication.token()?;
-        let mut response = match send(&token) {
-            // The server rejects this request at HTTP authentication, before dispatching SQL.
-            Err(ureq::Error::StatusCode(401)) => match self.authentication.renew_rejected(&token)? {
-                Some(replacement) => send(&replacement),
-                None => Err(ureq::Error::StatusCode(401)),
-            },
-            response => response,
-        }.map_err(|error| format!("SurrealDB request failed: {error}"))?;
+        let phase = self.startup_phase.lock().ok().and_then(|phase| *phase);
+        let (timeout, tries) = if phase.is_some() { (STARTUP_REQUEST_TIMEOUT, STARTUP_READ_TRIES) } else { (REQUEST_TIMEOUT, READ_TRIES) };
+        let tries = if only_reads(sql) { tries } else { 1 };
+        let label = match phase {
+            Some(phase) => format!("{} during {phase}", statement_label(sql)),
+            None => statement_label(sql),
+        };
+        let mut attempt = 0;
+        let mut response = loop {
+            attempt += 1;
+            let _in_flight = InFlightGuard::begin(&label);
+            match self.send_query(&payload, timeout) {
+                Ok(response) => break response,
+                // A read changes nothing, so it is asked again after a pause; a write never is.
+                Err(ureq::Error::Timeout(_) | ureq::Error::Io(_) | ureq::Error::ConnectionFailed) if attempt < tries => {
+                    std::thread::sleep(Duration::from_secs(2_u64.pow(attempt)));
+                }
+                Err(ureq::Error::Timeout(_)) => return Err(format!(
+                    "SurrealDB request failed ({label}): storage is slow: no answer within {} s", timeout.as_secs())),
+                Err(error) => return Err(format!("SurrealDB request failed ({label}): {error}")),
+            }
+        };
         let body = response.body_mut().with_config().limit(max_bytes).read_to_vec()
-            .map_err(|_| "Could not read the SurrealDB response")?;
+            .map_err(|error| match error {
+                ureq::Error::Timeout(_) => format!("SurrealDB request failed ({label}): storage is slow: the answer did not arrive within {} s", timeout.as_secs()),
+                _ => "Could not read the SurrealDB response".to_owned(),
+            })?;
         let mut reply: Value = serde_json::from_slice(&body)
             .map_err(|_| "Invalid SurrealDB response")?;
         let statements = reply.get_mut("result").and_then(Value::as_array_mut)
@@ -227,5 +334,26 @@ impl SurrealTrial {
             return Err("SurrealDB statement failed".into());
         }
         Ok(statements.iter_mut().map(|statement| statement["result"].take()).collect())
+    }
+
+    fn send_query(&self, payload: &[u8], timeout: Duration) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        let send = |token: &str| self.agent.post(format!("http://127.0.0.1:{}/rpc", self.port))
+            .config().timeout_global(Some(timeout)).build()
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Surreal-NS", "voxvulgi_trial")
+            .header("Surreal-DB", "copy")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .send(payload);
+        let token = self.authentication.token().map_err(|error| ureq::Error::Io(std::io::Error::other(error)))?;
+        match send(&token) {
+            // The server rejects this request at HTTP authentication, before dispatching SQL.
+            Err(ureq::Error::StatusCode(401)) => match self.authentication.renew_rejected(&token)
+                .map_err(|error| ureq::Error::Io(std::io::Error::other(error)))? {
+                Some(replacement) => send(&replacement),
+                None => Err(ureq::Error::StatusCode(401)),
+            },
+            response => response,
+        }
     }
 }

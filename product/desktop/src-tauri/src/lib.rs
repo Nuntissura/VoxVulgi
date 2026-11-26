@@ -1002,10 +1002,15 @@ fn agent_handle_ui_request(operation: &'static str, body: &str) -> (&'static str
 
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(payload) => {
-            if serde_json::from_str::<serde_json::Value>(&payload).is_err() {
+            if let Err(error) = serde_json::from_str::<serde_json::Value>(&payload) {
+                // Says where and why, for example a lone half of an emoji, without echoing page text.
                 return (
                     "502 Bad Gateway",
-                    r#"{"error":"frontend returned invalid UI audit JSON"}"#.to_string(),
+                    serde_json::json!({
+                        "error": "frontend returned invalid UI audit JSON",
+                        "detail": error.to_string(),
+                        "payload_bytes": payload.len(),
+                    }).to_string(),
                 );
             }
             ("200 OK", payload)

@@ -306,6 +306,7 @@ pub(crate) fn require_native_origin(store: &SurrealTrial) -> Result<(), String> 
 /// content hash recorded in its verification record. Safe to repeat after an interruption:
 /// definitions use `IF NOT EXISTS` and all rows are written in one transaction.
 pub(crate) fn apply(store: &SurrealTrial, seed: &NativeProfileSeed) -> Result<String, String> {
+    let _phase = store.startup_phase("database schema");
     for request in definitions() {
         store.query(&request, json!({}))?;
     }

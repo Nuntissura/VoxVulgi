@@ -451,3 +451,236 @@ fn k14_2_the_index_of_9e3025b_is_removed_and_no_job_changes() {
         assert_eq!(one(store, "SELECT * FROM ONLY job:k14;", json!({})), before);
     });
 }
+
+/// What the proxy does to the first request whose text holds the marker.
+#[derive(Clone, Copy)]
+enum Slow {
+    /// Holds it back, as a disk under load does.
+    Delay(std::time::Duration),
+    /// Ends the connection before the server sees it.
+    Drop,
+}
+
+/// A proxy in front of the test's own server; it counts the requests with each marker it let pass.
+struct SlowProxy {
+    port: u16,
+    passed: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn slow_proxy(target: u16, rules: Vec<(&'static str, Slow)>) -> SlowProxy {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let rules = Arc::new(Mutex::new(rules));
+    let passed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&passed);
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let Ok(mut client) = client else { continue };
+            let Ok(mut server) = std::net::TcpStream::connect(("127.0.0.1", target)) else { continue };
+            let (mut client_back, mut server_back) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+            std::thread::spawn(move || { let _ = std::io::copy(&mut server_back, &mut client_back); });
+            let (rules, seen) = (Arc::clone(&rules), Arc::clone(&seen));
+            std::thread::spawn(move || {
+                let mut buffer = vec![0_u8; 1 << 20];
+                loop {
+                    let Ok(read) = client.read(&mut buffer) else { break };
+                    if read == 0 { break; }
+                    let text = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                    let rule = {
+                        let mut rules = rules.lock().unwrap();
+                        rules.iter().position(|(marker, _)| text.contains(marker)).map(|index| rules.remove(index).1)
+                    };
+                    match rule {
+                        Some(Slow::Drop) => {
+                            let _ = client.shutdown(std::net::Shutdown::Both);
+                            let _ = server.shutdown(std::net::Shutdown::Both);
+                            break;
+                        }
+                        Some(Slow::Delay(pause)) => std::thread::sleep(pause),
+                        None => {}
+                    }
+                    for marker in ["k15_read_marker", "k15_write_marker", "DEFINE TABLE"] {
+                        if text.contains(marker) { seen.lock().unwrap().push(marker.to_owned()); }
+                    }
+                    if server.write_all(&buffer[..read]).is_err() { break; }
+                }
+            });
+        }
+    });
+    SlowProxy { port, passed }
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server; about a minute"]
+fn k15_1_a_start_on_a_slow_disk_waits_retries_reads_only_and_names_the_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let profile = root.join("profile");
+    std::fs::create_dir_all(profile.join("config")).unwrap();
+    let paths = AppPaths::installed(profile, root.join("local").join("runtime"), "0.0.0").unwrap();
+    let (_server, direct) = own_server(&root, "memory");
+    // The schema of a new profile while the disk is so busy that one request takes 25 s.
+    let proxy = slow_proxy(direct.port_for_test(), vec![
+        ("DEFINE TABLE", Slow::Delay(std::time::Duration::from_secs(25))),
+        ("k15_read_marker", Slow::Drop),
+        ("k15_write_marker", Slow::Drop),
+    ]);
+    let store = direct.through_port_for_test(proxy.port);
+    let watcher = std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(18));
+        crate::surreal_trial::slowest_request()
+    });
+    let seed = crate::surreal_desktop_bootstrap::NativeProfileSeed::for_paths(&paths).unwrap();
+    let started = std::time::Instant::now();
+    crate::surreal_desktop_bootstrap::apply(&store, &seed).expect("the start waits for a slow disk");
+    assert!(started.elapsed() >= std::time::Duration::from_secs(25));
+    let (label, waited) = watcher.join().unwrap().expect("the waiting request is known while it waits");
+    assert!(label.contains("DEFINE TABLE") && label.ends_with("during database schema"), "{label}");
+    assert!(waited >= std::time::Duration::from_secs(15));
+    // A read whose connection broke is asked again.
+    assert_eq!(store.query("RETURN 'k15_read_marker';", json!({})).unwrap(), [json!("k15_read_marker")]);
+    // A write is never sent again by itself: it fails, names itself, and the server never saw it.
+    let refused = store.query("UPSERT meta:k15 SET key = 'k15', value = 'k15_write_marker' RETURN NONE;", json!({})).unwrap_err();
+    assert!(refused.starts_with("SurrealDB request failed (UPSERT meta:k15"), "{refused}");
+    assert!(one(&direct, "RETURN meta:k15.value;", json!({})).is_null());
+    let passed = proxy.passed.lock().unwrap().clone();
+    assert_eq!(passed.iter().filter(|marker| *marker == "k15_read_marker").count(), 1, "{passed:?}");
+    assert_eq!(passed.iter().filter(|marker| *marker == "k15_write_marker").count(), 0, "{passed:?}");
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k15_2_without_queue_workers_a_whole_index_build_is_marked_and_not_built_again() {
+    with_store(|store, _, _| {
+        store.prepare_auto_retry().unwrap();
+        assert!(store.mark_auto_retry_indexes_when_built(std::time::Duration::from_secs(120)).unwrap());
+        // The next start, as Safe Mode has it: a new connection, no workers.
+        let next = store.through_port_for_test(store.port_for_test());
+        next.prepare_auto_retry().unwrap();
+        assert!(next.auto_retry_rebuilt.lock().unwrap().is_empty(), "a whole build is not built again");
+        assert!(next.auto_retry_indexes_ready().unwrap());
+    });
+}
+
+/// What the conversions of a start left, counted on the store.
+fn k15_conversion_counts(store: &SurrealTrial) -> Value {
+    let rows = |sql: &str| store.query(sql, json!({})).unwrap().pop().unwrap_or(Value::Null);
+    let mut stopped = serde_json::Map::new();
+    for table in ["youtube_subscription", "instagram_subscription", "tiktok_subscription", "image_subscription"] {
+        stopped.insert(table.into(), json!({
+            "total": rows(&format!("RETURN count(SELECT VALUE vv_id FROM {table});")),
+            "stopped_by": rows(&format!("SELECT stopped_by, count() AS n FROM {table} WHERE (stopped_at_ms ?? NULL) != NULL GROUP BY stopped_by;")),
+            "held": rows(&format!("RETURN count(SELECT VALUE vv_id FROM {table} WHERE (hold_reason ?? NULL) != NULL);")),
+        }));
+    }
+    json!({
+        "subscriptions": stopped,
+        "failed_downloads": rows("SELECT auto_retry_class AS class, (auto_retry_not_before_ms ?? 0) > 0 AS next_try, count() AS n FROM job
+            WHERE status = 'failed' AND type IN ['download_direct_url', 'instagram_single_discovery_v1', 'download_image_batch']
+            GROUP BY class, next_try;"),
+        "queued_jobs": rows("SELECT ticketed, reason, count() AS n FROM (SELECT type::record('trial_worker_ticket', vv_id).attempt_no = attempt_no AS ticketed,
+            wait_reason ?? NULL AS reason FROM job WHERE status = 'queued') GROUP BY ticketed, reason;"),
+        "indexes": rows("RETURN (SELECT VALUE value FROM meta WHERE string::starts_with(key, 'index_built_'));"),
+    })
+}
+
+/// One start's conversions, called directly: no queue workers, no network.
+fn k15_convert(store: &SurrealTrial, paths: &AppPaths) -> Value {
+    let started = std::time::Instant::now();
+    let mut steps = serde_json::Map::new();
+    let mut step = |name: &str, run: &mut dyn FnMut() -> Value| {
+        let at = std::time::Instant::now();
+        let value = run();
+        eprintln!("K15 5 {name}: {:.1} s", at.elapsed().as_secs_f64());
+        steps.insert(name.into(), json!({"result": value, "seconds": at.elapsed().as_secs_f64()}));
+    };
+    step("prepare_desktop_worker_queue", &mut || { store.prepare_desktop_worker_queue().unwrap(); Value::Null });
+    step("migrated_ticket_admission_and_index_preparation", &mut || serde_json::to_value(store.desktop_prepare_legacy_queue_admission(paths).unwrap()).unwrap());
+    step("youtube_refresh_admission", &mut || serde_json::to_value(store.desktop_prepare_legacy_youtube_refreshes().unwrap()).unwrap());
+    step("prepare_trial_providers", &mut || { store.prepare_trial_providers().unwrap(); Value::Null });
+    step("prepare_auto_retry", &mut || { store.prepare_auto_retry().unwrap(); json!(store.auto_retry_rebuilt.lock().unwrap().clone()) });
+    step("stopped_conversion", &mut || json!(store.begin_desktop_run().unwrap()));
+    step("held_subscriptions_released", &mut || json!(store.release_refresh_holds(now_ms()).unwrap()));
+    step("index_build_until_marked", &mut || json!(store.mark_auto_retry_indexes_when_built(std::time::Duration::from_secs(1800)).unwrap()));
+    step("backlog_enrolment", &mut || {
+        let ids = store.auto_retry_backlog().unwrap();
+        for page in ids.chunks(200) { store.auto_retry_admit_backlog(paths, page, now_ms()).unwrap(); }
+        json!(ids.len())
+    });
+    json!({"steps": steps, "seconds": started.elapsed().as_secs_f64(), "counts": k15_conversion_counts(store)})
+}
+
+/// K15 item 5: the conversions of a start on a COPY of a real store, served by the pinned server
+/// this test starts and stops. Needs VOXVULGI_K15_STORE_COPY (the copied surrealkv folder, outside
+/// any installed profile), VOXVULGI_K15_CREDENTIALS (the copied profile's surreal_credentials.json;
+/// its values are never printed), VOXVULGI_K15_PROFILE (a scratch profile folder holding a copy of
+/// the profile's config) and VOXVULGI_K15_REPORT (where the counts go).
+#[test]
+#[ignore = "serves a copy of a real store; minutes"]
+fn k15_5_the_conversions_of_a_start_on_a_copy_of_a_real_store() {
+    use std::os::windows::process::CommandExt;
+    let Some(copy) = std::env::var_os("VOXVULGI_K15_STORE_COPY").map(std::path::PathBuf::from) else {
+        eprintln!("VOXVULGI_K15_STORE_COPY is not set");
+        return;
+    };
+    let text = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let copy = copy.canonicalize().unwrap();
+    assert!(!copy.to_string_lossy().to_lowercase().contains("com.voxvulgi.voxvulgi"), "never an installed profile");
+    assert!(!copy.to_string_lossy().contains("final_gate"), "a copy, never the gate profile itself");
+    #[derive(serde::Deserialize)]
+    struct Credentials { user: String, password: String, nonce: String }
+    let credentials: Credentials = serde_json::from_slice(&std::fs::read(text("VOXVULGI_K15_CREDENTIALS")).unwrap()).unwrap();
+    let profile = std::path::PathBuf::from(text("VOXVULGI_K15_PROFILE"));
+    let paths = AppPaths::installed(profile.clone(), profile.with_file_name("local").join("runtime"), "0.2.1").unwrap();
+    let parent = copy.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(parent.join("surreal_temporary")).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let log = std::fs::File::create(parent.join("k15_server.log")).unwrap();
+    // An own hidden console, so the server can be stopped with CTRL+C and flush its store.
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    // A test runner may ignore CTRL+C; the server must not inherit that, or it cannot be stopped gracefully.
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+    let mut server = std::process::Command::new(pinned_server())
+        .args(["start", &format!("surrealkv:{}", copy.file_name().unwrap().to_string_lossy()), &format!("--bind=127.0.0.1:{port}"),
+            &format!("--temporary-directory={}", parent.join("surreal_temporary").display()), "--deny-net", "--log=warn"])
+        .current_dir(&parent).creation_flags(CREATE_NEW_CONSOLE | BELOW_NORMAL_PRIORITY_CLASS)
+        .stdin(std::process::Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log)
+        .spawn().unwrap();
+    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).timeout_global(Some(std::time::Duration::from_secs(10))).build().into();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(900);
+    let token = loop {
+        let reply = agent.post(format!("http://127.0.0.1:{port}/rpc")).header("Accept", "application/json").header("Content-Type", "application/json")
+            .send(serde_json::to_vec(&json!({"id":1,"method":"signin","params":[{"user":credentials.user,"pass":credentials.password}]})).unwrap().as_slice())
+            .ok().and_then(|mut response| response.body_mut().read_to_string().ok())
+            .and_then(|body| serde_json::from_str::<Value>(&body).ok());
+        if let Some(token) = reply.as_ref().and_then(|reply| reply["result"].as_str()) { break token.to_owned(); }
+        assert!(std::time::Instant::now() < deadline && server.try_wait().unwrap().is_none(), "the copy's server did not answer");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    };
+    let store = SurrealTrial::connect_for_store_test(port, token, credentials.nonce).unwrap();
+    store.require_profile_identity().unwrap();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _phase = store.startup_phase("k15 conversion proof");
+        let before = k15_conversion_counts(&store);
+        let first = k15_convert(&store, &paths);
+        // A second start on the same store: a new connection, the same conversions.
+        let again = store.through_port_for_test(port);
+        let second = k15_convert(&again, &paths);
+        json!({"before": before, "first": first, "second": second})
+    }));
+    // A graceful stop, as the path-identity tool stops its server.
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../governance/scripts/wp0354_path_identity.py");
+    let signal = std::process::Command::new("python").args(["-I", "-B"]).arg(&script).args(["signal-owned", &server.id().to_string()])
+        .creation_flags(0x0800_0000).status();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while server.try_wait().unwrap().is_none() && std::time::Instant::now() < until { std::thread::sleep(std::time::Duration::from_millis(500)); }
+    let stopped = server.try_wait().unwrap().is_some();
+    if !stopped { let _ = server.kill(); let _ = server.wait(); }
+    let report = outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    let report = json!({"report": report, "graceful_stop": stopped && signal.is_ok_and(|status| status.success())});
+    std::fs::write(text("VOXVULGI_K15_REPORT"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
+}
