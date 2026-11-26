@@ -232,6 +232,18 @@ pwsh -NoProfile -File offline-installer-runtime/scripts/qualify_offline_runtime.
 
 Do not run Phase Q for an unchanged passing input identity. This phase is deliberately separate because hashing, copying, self-contained-Python assembly, import proof, and compression are the expensive work.
 
+### Running Phase Q and Phase A without slowing them down
+
+Phase Q copies about 148,000 small files (main Python 88,870, CosyVoice/voice backends 59,044) on the drive that holds the repo. Any other disk work on that drive multiplies its run time. On 2026-11-26 an agent's leftover `find`/`grep -r` searches over `.local`, `governance` and `offline-installer-runtime` kept running after their shells had exited. They took about four times the copy's file-system calls and stretched Phase Q from about 41 minutes (0.1.208, 2026-11-20) to several hours.
+
+- [VV-OFFLINE-RUN-001] While Phase Q or Phase A runs, start no other recursive search, listing, hashing, copy or test work on the drive that holds the repo (`find`, `grep -r`, `rg`, `Get-ChildItem -Recurse`, `du`, hash sweeps, store copies, load samplers, side checks). Never search `.local`: it holds copies of library stores and profiles.
+- [VV-OFFLINE-RUN-002] Take paths from this guide, `state.json`, the prepared receipt and qualification receipts, or ask the operator; do not search the tree for an ISO, runtime ID or receipt.
+- [VV-OFFLINE-RUN-003] Every command an agent starts during the run must either finish or be stopped by that agent. A command whose shell timed out or was moved to the background is stopped at once. Before starting Phase Q or Phase A and before handing back, list running `find`, `grep`, `rg`, `robocopy`, `7z`, `python` and `pwsh` processes, and stop the leftovers this session started. Processes started by others need the operator's stop approval.
+- [VV-OFFLINE-RUN-004] Run Phase Q and Phase A at Normal process priority. Lower priority only when the operator asks for it.
+- [VV-OFFLINE-RUN-005] `qualify_offline_runtime.ps1` import and model-graph probes have no time limit. They print `QUALIFICATION_IMPORT_PROBE_TICK` every 30 seconds while running, and a slow probe is watched, not killed. The 180-second limits in [VV-OFFLINE-RESUME-002] and [VV-OFFLINE-RESUME-003] apply only to that WP-0338 continuation.
+- [VV-OFFLINE-RUN-006] If Phase Q runs more than twice as long as its last recorded run, first measure which processes are using the repo drive (per-process operation counts over 10 seconds). Stop competing work under [VV-OFFLINE-RUN-003] before waiting longer or restarting. Restarting throws away completed copies.
+- [VV-OFFLINE-RUN-007] Run one Phase Q at a time, and do not start Phase A until Phase Q has written its receipt.
+
 ### Phase A — package existing inputs
 
 1. Acquire one packaging lock without stopping or disturbing unrelated processes.
@@ -313,6 +325,7 @@ No candidate may be copied, renamed, or described as released before the exact m
 - [ ] Latest published yt-dlp release identity checked through VoxVulgi before changed-input qualification.
 - [ ] One bounded VoxVulgi resolver/adapter probe bound the exact selected yt-dlp version and SHA-256, passed `--version` plus the no-network local-fixture parse, and that exact binary is present in the source tool tree.
 - [ ] yt-dlp remains inside the existing `payload_tools.7z`; no separate archive, packaging phase, or installer architecture was introduced.
+- [ ] No other search or disk work ran on the repo drive during Phase Q and Phase A, and no leftover processes from this session remain ([VV-OFFLINE-RUN-001–007]).
 - [ ] Deterministic identities recorded for every existing input without executing it.
 - [ ] Packaging invoked no app/core build, dependency build, downloader, package manager, environment creator, runtime health probe, provider, or model tool.
 - [ ] Packaging launched neither VoxVulgi nor the embedded core installer.

@@ -271,20 +271,15 @@ function Test-PythonRuntime([string]$PythonExe, [string[]]$Modules, [string]$Lab
       if (-not $child.Start()) { throw "$Label failed to start owned import probe." }
       $deadline = [Diagnostics.Stopwatch]::StartNew()
       $childId = $child.Id
-      Write-Output "QUALIFICATION_IMPORT_PROBE: $Label pid=$childId timeout_ms=$TimeoutMilliseconds"
+      Write-Output "QUALIFICATION_IMPORT_PROBE: $Label pid=$childId timeout_ms=none tick_ms=30000"
       $stdout = $child.StandardOutput.ReadToEndAsync()
       $stderr = $child.StandardError.ReadToEndAsync()
-      if (-not $child.WaitForExit($TimeoutMilliseconds)) {
-        $child.Kill($true)
-        $child.WaitForExit()
-        throw "$Label relocation/import proof timed out after $TimeoutMilliseconds milliseconds; owned probe pid=$childId terminated."
+      while (-not $child.WaitForExit(30000)) {
+        Write-Output "QUALIFICATION_IMPORT_PROBE_TICK: $Label pid=$childId running elapsed_s=$([int]$deadline.Elapsed.TotalSeconds)"
       }
-      $remainingMs = [Math]::Max(0, $TimeoutMilliseconds - [int]$deadline.ElapsedMilliseconds)
       $drain = [Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($stdout, $stderr))
-      if (-not $drain.Wait($remainingMs)) {
-        $child.StandardOutput.Close()
-        $child.StandardError.Close()
-        throw "$Label redirected output did not close within the $TimeoutMilliseconds millisecond deadline (parent pid=$childId exited; descendant ownership is unverified)."
+      while (-not $drain.Wait(30000)) {
+        Write-Output "QUALIFICATION_IMPORT_PROBE_TICK: $Label pid=$childId exited, output still open elapsed_s=$([int]$deadline.Elapsed.TotalSeconds)"
       }
       $output = $stdout.GetAwaiter().GetResult() + "`n" + $stderr.GetAwaiter().GetResult()
       if ($child.ExitCode -ne 0 -or $output -notmatch 'QUALIFIED_IMPORTS_OK') {
