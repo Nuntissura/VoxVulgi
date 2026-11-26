@@ -103,10 +103,15 @@ fn scenario(store: &SurrealTrial, paths: &AppPaths, root: &Path) {
     let config_before = config_entries(paths);
     assert!(!paths.root_aliases_config_path().exists());
 
-    // 1. A storage host that does not answer: the delete is refused within the probe bounds and
-    //    the row stays available with its stored path.
-    let started = Instant::now();
+    // 1. A network record the question did not name is refused before anything is asked of its host.
     let receipt = store.desktop_delete_library_files(paths, &["item-u".into()], "permanent", &[]).unwrap();
+    assert_eq!((receipt.deleted, receipt.failed), (0, 1));
+    assert_eq!(receipt.results[0].outcome, "network_delete_not_confirmed", "{:?}", receipt.results[0].message);
+    assert_eq!(library_rows(store), before_rows);
+    //    A confirmed one on a storage host that does not answer is refused within the probe bounds
+    //    and the row stays available with its stored path.
+    let started = Instant::now();
+    let receipt = store.desktop_delete_library_files(paths, &["item-u".into()], "permanent", &["item-u".into()]).unwrap();
     let elapsed = started.elapsed();
     assert_eq!((receipt.deleted, receipt.failed), (0, 1), "{:?}", receipt.results[0].message);
     let message = &receipt.results[0].message;
