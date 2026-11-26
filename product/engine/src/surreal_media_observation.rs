@@ -100,7 +100,14 @@ pub(crate) struct ObservedMediaPath {
 pub(crate) fn probe_stored_media_path(paths: &AppPaths, path: &str) -> ObservedMediaPath {
     let start = MediaProbeStart::begin(path);
     let (observation, source) = match crate::root_rebind::resolve_active_alias_path(paths, Path::new(path), false) {
-        Ok(candidate) => (crate::media_probe::probe_media_path_under(candidate, crate::root_rebind::active_alias_target(paths, path)), "fresh_probe"),
+        Ok(candidate) => {
+            // The alias target must answer only when the path went through it; a read that fell
+            // back to the stored path (its target is absent or does not answer) is judged by the
+            // stored path's own root, as the SQLite read was.
+            let through_alias = candidate.as_path() != Path::new(path);
+            let alias_root = crate::root_rebind::active_alias_target(paths, path).filter(|_| through_alias);
+            (crate::media_probe::probe_media_path_under(candidate, alias_root), "fresh_probe")
+        }
         Err(_) => (MediaPathObservation::Unreachable, "root_alias_resolution_failed"),
     };
     ObservedMediaPath { path: path.to_owned(), observation, source, start, duration: start.started.elapsed() }

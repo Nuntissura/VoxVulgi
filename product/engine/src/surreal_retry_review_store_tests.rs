@@ -754,3 +754,41 @@ fn k16_2_a_youtube_restore_saves_into_the_subscription_folder_as_the_sqlite_rest
         assert!(output.starts_with(&expected), "{} is not in the subscription folder {}", output.display(), expected.display());
     });
 }
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k17_a_read_falls_back_to_the_stored_path_while_a_delete_refuses_it() {
+    use crate::media_probe::MediaPathObservation;
+    with_store(|store, paths, root| {
+        prepare(store);
+        let stored_root = root.join("k17_stored");
+        let file = stored_root.join("job").join("first.mkv");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"media").unwrap();
+        library_file(store, "k17item", "https://www.youtube.com/watch?v=k17video001", &file);
+        let stored = file.to_string_lossy().into_owned();
+        let absent = root.join("k17_alias_absent").to_string_lossy().into_owned();
+        // C09: an active alias whose target folder is absent, then one whose host does not resolve.
+        for target in [absent.as_str(), r"\\k17-dead.invalid\share\root"] {
+            let aliases = crate::root_rebind::RootAliasesConfig { schema_version: 1, aliases: vec![crate::root_rebind::RootAliasRecord {
+                id: "k17".into(), from_root: stored_root.to_string_lossy().into_owned(), to_root: target.into(),
+                verified_at_ms: 1, status: "active".into(), receipt_path: String::new() }] };
+            std::fs::write(paths.root_aliases_config_path(), serde_json::to_vec(&aliases).unwrap()).unwrap();
+            // A read falls back to the stored path and finds the file there.
+            assert_eq!(store.observe_media_path_fresh(paths, &stored), MediaPathObservation::Present, "{target}");
+            // A delete does not: the copy there may be the old one.
+            let receipt = store.desktop_delete_library_files(paths, &["k17item".into()], "permanent", &[]).unwrap();
+            assert_eq!((receipt.deleted, receipt.failed), (0, 1), "{target}");
+            assert!(receipt.results[0].message.contains("may be the old one rather than your file"), "{}", receipt.results[0].message);
+            assert!(file.is_file());
+            // Nor does the settling of a deletion left half done.
+            store.query("UPDATE library_item:k17item SET file_status = 'delete_pending' RETURN NONE;", json!({})).unwrap();
+            let mut cursor = String::new();
+            let settled = store.reconcile_pending_deletes(paths, &mut cursor).unwrap();
+            assert_eq!((settled.waiting, settled.recorded, settled.released), (1, 0, 0), "{target}");
+            assert_eq!(one(store, "RETURN library_item:k17item.file_status;", json!({})), json!("delete_pending"));
+            assert!(file.is_file());
+            store.query("UPDATE library_item:k17item SET file_status = 'available' RETURN NONE;", json!({})).unwrap();
+        }
+    });
+}

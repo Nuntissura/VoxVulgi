@@ -369,8 +369,11 @@ fn installed_row_location(paths: &AppPaths, row_media_path: &str) -> Result<Path
     let resolved = resolve_active_alias_path(paths, stored, false).map_err(alias)?;
     let mapped = resolve_alias_path(&load_root_aliases(paths).map_err(alias)?.aliases, row_media_path).map_err(alias)?;
     if mapped.is_some_and(|mapped| Path::new(&mapped) != resolved) || !single_absolute_file_path(&resolved) {
+        // Unlike a read, a delete never falls back to the stored path: the copy there may be the old
+        // one rather than the operator's file.
         return Err("storage is unreachable: the active drive alias for this library folder did not answer; \
-                    file was not marked deleted".into());
+                    the copy at the stored path may be the old one rather than your file, so nothing is deleted \
+                    or settled until the alias target answers; file was not marked deleted".into());
     }
     Ok(resolved)
 }
