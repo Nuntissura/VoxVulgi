@@ -172,6 +172,16 @@ fn plain_text(error: &str) -> String {
     }).into_owned()
 }
 
+/// Whether the text holds `token` as a word of its own: a name like `my_challenge_required_fan`
+/// does not hold `challenge_required`.
+fn has_token(text: &str, token: &str) -> bool {
+    let part_of_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+    text.match_indices(token).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(part_of_name)
+            && !text[at + token.len()..].chars().next().is_some_and(part_of_name)
+    })
+}
+
 /// The HTTP status a text reports, not any number in it.
 fn http_status(text: &str) -> Option<u16> {
     static STATUS: OnceLock<Regex> = OnceLock::new();
@@ -214,13 +224,14 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
     // stopped at one. What the provider says about one post or one profile is no refusal.
     if service == "instagram" {
         // instaloader 4.15.3: `400 Bad Request - "fail" status, message "challenge_required" ...`.
-        if contains_any(&["challenge_required", "checkpoint_required", "consent_required", "checkpoint required", "requires a checkpoint"]) {
+        let tokens = |tokens: &[&str]| tokens.iter().any(|token| has_token(&text, token));
+        if tokens(&["challenge_required", "checkpoint_required", "consent_required"]) || contains_any(&["checkpoint required", "requires a checkpoint"]) {
             return ProviderFailure::refusal("challenge_checkpoint", RetryKind::Challenge,
                 "Instagram asks for a security check. Open Instagram in your browser and finish the check.");
         }
         // `401 Unauthorized - "fail" status, message "Please wait a few minutes ..."` is a block.
         if status == Some(429)
-            || contains_any(&["please wait a few minutes", "too many requests", "feedback_required", "was rate limited"])
+            || tokens(&["feedback_required"]) || contains_any(&["please wait a few minutes", "too many requests", "was rate limited"])
         {
             return ProviderFailure::refusal("rate_limit", RetryKind::Blocked, "Instagram refuses requests for now.");
         }
@@ -232,9 +243,8 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
         if contains_any(&["login required: select authenticated access", "login required: provide a cookie header inside", "login required: reconnect this subscription"]) {
             return ProviderFailure::new("authentication", RetryKind::SignIn, Some(INSTAGRAM_SIGN_IN));
         }
-        if status == Some(401) || contains_any(&[
-            "loginrequiredexception", "instagram login required", "login required to", "login_required",
-            "redirected to login page",
+        if status == Some(401) || tokens(&["login_required"]) || contains_any(&[
+            "loginrequiredexception", "instagram login required", "login required to", "redirected to login page",
         ]) {
             return ProviderFailure::refusal("authentication", RetryKind::SignIn, INSTAGRAM_SIGN_IN);
         }
@@ -250,7 +260,8 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
             return ProviderFailure::new("private_content", RetryKind::Unavailable,
                 Some("This TikTok post is private. It needs a signed-in browser that can see it."));
         }
-        if contains_any(&["may not be comfortable for some audiences", "log in for access"]) {
+        // yt-dlp raises "is requiring login" only where one video's page sends it to /login.
+        if contains_any(&["may not be comfortable for some audiences", "log in for access", "is requiring login for access"]) {
             return ProviderFailure::new("post_sign_in", RetryKind::SignIn,
                 Some("TikTok shows this post only to a signed-in account."));
         }
@@ -258,7 +269,7 @@ pub(crate) fn classify_provider_failure(service: &str, error: &str) -> ProviderF
             return ProviderFailure::new("content_unavailable", RetryKind::Unavailable,
                 Some("TikTok does not give this post out here. It may be gone."));
         }
-        if status == Some(401) || text.contains("is requiring login for access") {
+        if status == Some(401) {
             return ProviderFailure::refusal("session", RetryKind::SignIn, TIKTOK_SIGN_IN);
         }
         if status == Some(429) || text.contains("too many requests") {
@@ -407,7 +418,11 @@ mod tests {
             (Provider::Tiktok, "This user's account is likely either private or all of their videos are private. Log into an account that has access", "private_content", Unavailable, false),
             (Provider::Tiktok, "Your IP address is blocked from accessing this post", "content_unavailable", Unavailable, false),
             (Provider::Tiktok, "Video not available, status code 10204", "content_unavailable", Unavailable, false),
-            (Provider::Tiktok, "ERROR: [TikTok] 7: TikTok is requiring login for access to this content", "session", SignIn, true),
+            (Provider::Tiktok, "ERROR: [TikTok] 7: TikTok is requiring login for access to this content", "post_sign_in", SignIn, false),
+            (Provider::Tiktok, "ERROR: [TikTok] 7: Unable to download webpage: HTTP Error 401: Unauthorized", "session", SignIn, true),
+            (Provider::Instagram, "Fetching posts of my_challenge_required_fan: 404 Not Found", "content_unavailable", Unavailable, false),
+            (Provider::Instagram, "JSON Query to graphql/query: profile_checkpoint_required.x has no posts; feedback_required_club; login_required2 timed out", "network", Soon, false),
+            (Provider::Instagram, "Login error: \"fail\" status, message \"login_required\".", "authentication", SignIn, true),
             (Provider::Tiktok, "Unable to download webpage: HTTP Error 429: Too Many Requests", "ip_rate_block", Blocked, true),
             (Provider::Tiktok, "@sign_in_please: Unable to extract universal data for rehydration", "extractor_regression", Soon, false),
             (Provider::Tiktok, "https://www.tiktok.com/@pythonprogramming/video/7: something new", "unknown", Soon, false),
@@ -421,7 +436,7 @@ mod tests {
             (Provider::Youtube, "ERROR: [youtube] a: HTTP Error 404: Not Found; please report this issue on https://github.com/yt-dlp/yt-dlp/issues", "unknown", Unavailable, false),
             (Provider::Youtube, "ERROR: [youtube] a: The uploader has not made this video available in your country", "content_unavailable_or_private", Unavailable, false),
             (Provider::Tiktok, "This account is private", "private_content", Unavailable, false),
-            (Provider::Tiktok, "TikTok is requiring login for access", "session", SignIn, true),
+            (Provider::Tiktok, "TikTok is requiring login for access", "post_sign_in", SignIn, false),
             (Provider::Tiktok, "TikTok API keeps sending the same page. Try again with a different device_id", "device_app_api", Soon, false),
             (Provider::Tiktok, "failed writing the file", "storage", Local, false),
             (Provider::Tiktok, "yt-dlp executable is missing", "local_tool", Local, false),

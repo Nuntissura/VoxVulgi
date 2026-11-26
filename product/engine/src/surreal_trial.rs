@@ -65,6 +65,8 @@ pub struct SurrealTrial {
     nonce: String,
     pub(crate) writes: Arc<Mutex<()>>,
     youtube_date_index: Arc<Mutex<YoutubeDateIndexReadiness>>,
+    /// The retry indexes this connection had built again, so a second preparation leaves that build be.
+    pub(crate) auto_retry_rebuilt: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl SurrealTrial {
@@ -133,7 +135,7 @@ impl SurrealTrial {
             .into();
         Ok(Self {
             agent, port, authentication, nonce, writes: Arc::new(Mutex::new(())),
-            youtube_date_index: Arc::default(),
+            youtube_date_index: Arc::default(), auto_retry_rebuilt: Arc::default(),
         })
     }
 

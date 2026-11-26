@@ -75,6 +75,8 @@ const FIXTURES: Array<{ message: string; kind: FailureKind }> = [
   { message: "managed output is already being finalized", kind: "internal" },
   // Instagram checkpoint.
   { message: "feedback_required", kind: "instagram_checkpoint" },
+  { message: '400 Bad Request - "fail" status, message "challenge_required" when accessing', kind: "instagram_checkpoint" },
+  { message: "Fetching posts of my_challenge_required_fan", kind: "unknown" },
   // Additional Scope C classes not in the raw evidence dump but required by the catalogue.
   { message: "HTTP Error 429: Too Many Requests", kind: "youtube_blocked" },
   { message: "Sign in to confirm you're not a bot", kind: "youtube_blocked" },

@@ -2248,6 +2248,9 @@ impl NativeDesktop {
             SurrealTrial::connect(&paths.base_dir)
         }?;
         let migration = store.verified_migration()?;
+        // Before anything writes a job, also in Safe Mode: a job index that an earlier run left
+        // unfinished refuses every write to the jobs until it is built again.
+        store.prepare_auto_retry().map_err(|error| format!("SurrealDB job indexes failed to prepare: {error}"))?;
         if canceled() { return Err("Desktop startup was cancelled".into()); }
         let queue = if run_queue {
             let ownership = std::fs::OpenOptions::new().create(true).truncate(false)

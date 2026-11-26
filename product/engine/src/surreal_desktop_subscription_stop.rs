@@ -225,17 +225,23 @@ impl SurrealTrial {
         })
     }
 
+    /// Queued jobs of a track whose parameters name `id`; the caller checks the exact field.
+    pub(crate) fn queued_jobs_naming(&self, track: &str, id: &str) -> Result<Vec<Value>, String> {
+        let rows = self.query(
+            &format!("SELECT <string>vv_id AS id, type, params_json FROM job {}
+                WHERE track = $track AND status = 'queued' AND string::contains(params_json ?? '', string::slice($needle, 1));",
+                self.job_track_status_read()),
+            json!({"track":track,"needle":format!("~{id}")}),
+        )?;
+        result_rows(&rows, 0).map(|rows| rows.to_vec())
+    }
+
     /// Parks the queued jobs of a subscription that may not run; how many wait.
     fn park_subscription_jobs(&self, provider: &str, id: &str) -> Result<usize, String> {
         let (table, track, parameter) = scope(provider)?;
         let (bound, uuid) = exact_id_binding(id);
-        let rows = self.query(
-            "SELECT <string>vv_id AS id, type, params_json FROM job WITH INDEX idx_vv_job_track_status
-                WHERE track = $track AND status = 'queued' AND string::contains(params_json ?? '', string::slice($needle, 1));",
-            json!({"track":track,"needle":format!("~{id}")}),
-        )?;
         let mut entries = Vec::new();
-        for row in result_rows(&rows, 0)? {
+        for row in self.queued_jobs_naming(track, id)? {
             let Some(params) = row["params_json"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else { continue };
             if params[parameter].as_str() != Some(id) { continue; }
             let Some(job) = row["id"].as_str() else { continue };

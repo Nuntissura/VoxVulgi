@@ -15,7 +15,7 @@ use crate::library::{
 };
 use crate::surreal_media_observation::{MediaProbeStart, ObservedMediaPath};
 use crate::paths::AppPaths;
-use crate::root_rebind::{load_root_aliases, resolve_active_alias_path, resolve_alias_path};
+use crate::root_rebind::{load_root_aliases, resolve_active_alias_path, resolve_alias_path, RootAliasRecord};
 use crate::surreal_copy_destination::copied_destination_binding;
 // Copies, rehearsals and installed-profile proofs keep their worker-output rules; only the
 // installed profile (managed runtime outside the profile) acts on the library's own files.
@@ -44,8 +44,9 @@ IF $source != NULL {
             created_at_ms = created_at_ms ?? $now, updated_at_ms = $now RETURN NONE;
     };
 };
--- Other records of the same file lose it too.
-LET $same_file = SELECT VALUE vv_id FROM library_item WHERE media_path.?.lowercase() = string::lowercase($path)
+-- Other records of the same file lose it too: every spelling of it, in lower case.
+LET $same_lower = ($same_paths ?? []).map(|$same_path| string::slice($same_path, 1));
+LET $same_file = SELECT VALUE vv_id FROM library_item WHERE media_path.?.lowercase() IN $same_lower
     AND vv_id != $item_id AND file_status IN ['available', 'delete_pending'];
 LET $item_ids = array::concat([$item.vv_id], $same_file);
 LET $direct_jobs = SELECT VALUE vv_id FROM job WHERE item_id IN $item_ids AND status IN ['queued', 'running'];
@@ -121,15 +122,30 @@ CREATE type::record('library_removal_history', <string> $removal_id) SET vv_id =
     delete_method = $mode RETURN NONE;
 -- The same file under another record is gone as well; that record and its media are not left as
 -- if it were still there.
+LET $same_lower = ($same_paths ?? []).map(|$same_path| string::slice($same_path, 1));
 LET $same_file = SELECT id, vv_id, title, media_path FROM library_item
-    WHERE media_path.?.lowercase() = string::lowercase($item.media_path) AND vv_id != $item_id
+    WHERE media_path.?.lowercase() IN $same_lower AND vv_id != $item_id
         AND file_status IN ['available', 'delete_pending'];
+-- The subscriptions that listed the media of those records, for their removal history.
+LET $other_identities = SELECT library_item_id, service, media_id FROM media_source_identity
+    WHERE library_item_id IN $same_file.vv_id;
+LET $other_members = SELECT service, media_id, source_subscription_id FROM media_source_membership
+    WHERE media_id IN $other_identities.media_id;
 FOR $index IN 0..array::len($same_file) {
     LET $other = $same_file[$index];
     LET $other_removal = $removal_id + 1 + $index;
     CREATE type::record('library_removal_history', <string> $other_removal) SET vv_id = $other_removal,
         item_id = $other.vv_id, title = $other.title, media_path = $other.media_path, removed_at_ms = $now,
         delete_method = $mode RETURN NONE;
+    LET $other_keys = $other_identities.filter(|$identity| $identity.library_item_id = $other.vv_id)
+        .map(|$identity| [$identity.service, $identity.media_id]);
+    LET $other_lists = array::distinct($other_members.filter(|$row| [$row.service, $row.media_id] IN $other_keys)
+        .map(|$row| $row.source_subscription_id));
+    FOR $other_list IN $other_lists {
+        IF $other_list != NONE AND $other_list != NULL {
+            CREATE library_removal_history_source SET removal_id = $other_removal, subscription_id = $other_list RETURN NONE;
+        };
+    };
     UPDATE $other.id SET file_status = 'operator_deleted', file_status_changed_at_ms = $now,
         file_status_change_source = 'operator', file_delete_method = $mode, native_delete_nonce = NONE,
         file_redownload_authorized_job_id = NULL RETURN NONE;
@@ -277,6 +293,68 @@ fn owned_media_target(profile: &Path, stored: &Path) -> Result<(PathBuf, bool), 
 fn single_absolute_file_path(path: &Path) -> bool {
     path.is_absolute() && path.file_name().is_some()
         && path.components().all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
+}
+
+/// One spelling for the file a stored path names: through its active alias, without `\\?\` or
+/// `\\?\UNC\`, a mapped drive as its share, either slash, any case. Storage is not asked.
+fn file_key(aliases: &[RootAliasRecord], stored: &str) -> String {
+    let plain = |text: &str| {
+        let text = text.replace('/', "\\");
+        let prefixed = |prefix: &str| text.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
+        if prefixed(r"\\?\UNC\") || prefixed(r"\\.\UNC\") { format!(r"\\{}", &text[8..]) }
+        else if prefixed(r"\\?\") || prefixed(r"\\.\") { text[4..].to_owned() }
+        else { text }
+    };
+    let stored = plain(stored);
+    let mapped = resolve_alias_path(aliases, &stored).ok().flatten().unwrap_or(stored);
+    let mut text = plain(&mapped);
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if let Some(share) = mapped_drive(bytes[0].to_ascii_uppercase()) {
+            text = plain(&format!("{}{}", share.trim_end_matches(['\\', '/']), &text[2..]));
+        }
+    }
+    text.to_lowercase()
+}
+
+fn file_name_key(stored: &str) -> String {
+    stored.replace('/', "\\").rsplit('\\').next().unwrap_or_default().to_lowercase()
+}
+
+/// The share a drive letter is connected to, also while the connection is down. Nothing is asked
+/// of the share itself.
+#[cfg(all(windows, not(test)))]
+fn mapped_drive(letter: u8) -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_CONNECTION_UNAVAIL, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let local = [u16::from(letter), u16::from(b':'), 0];
+    let mut remote = [0_u16; 1024];
+    let mut length = remote.len() as u32;
+    let status = unsafe { WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut length) };
+    if status != NO_ERROR && status != ERROR_CONNECTION_UNAVAIL { return None; }
+    let end = remote.iter().position(|unit| *unit == 0).unwrap_or(remote.len());
+    (end > 0).then(|| String::from_utf16_lossy(&remote[..end]))
+}
+
+#[cfg(all(not(windows), not(test)))]
+fn mapped_drive(_letter: u8) -> Option<String> {
+    None
+}
+
+/// Tests never ask Windows: a drive is mapped only when a test says so.
+#[cfg(test)]
+fn mapped_drive(letter: u8) -> Option<String> {
+    DRIVES_FOR_TEST.lock().unwrap().iter().find(|(known, _)| *known == letter).map(|(_, share)| share.clone())
+}
+
+#[cfg(test)]
+static DRIVES_FOR_TEST: Mutex<Vec<(u8, String)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn drive_for_test(letter: u8, share: &str) {
+    let mut known = DRIVES_FOR_TEST.lock().unwrap();
+    known.retain(|(known, _)| *known != letter);
+    known.push((letter, share.to_owned()));
 }
 
 /// The SQLite desktop's `library::resolve_media_path`, without its fallback to the historical
@@ -636,10 +714,11 @@ impl SurrealTrial {
                     settled.released += 1;
                 }
                 Ok(false) => {
+                    let same_paths = self.spellings_of_file(paths, path)?;
                     let _writer = self.lock_trial_work()?;
                     self.query(FINALIZE, json!({
                         "item_id": item_id, "nonce": nonce, "literal_paths": [format!("~{path}")],
-                        "mode": row["mode"].as_str().unwrap_or("permanent"), "now": now_ms(),
+                        "mode": row["mode"].as_str().unwrap_or("permanent"), "now": now_ms(), "same_paths": same_paths,
                     }))?;
                     settled.recorded += 1;
                 }
@@ -656,8 +735,41 @@ impl SurrealTrial {
         }));
         self.query(RESERVE, json!({
             "item_id": item_id, "stored_path": format!("~{media_path}"), "nonce": Uuid::new_v4().to_string(),
-            "source": source, "mode": "permanent", "now": now_ms(),
+            "source": source, "mode": "permanent", "now": now_ms(), "same_paths": [format!("~{}", media_path.to_lowercase())],
         })).unwrap();
+    }
+
+    fn alias_records(&self, paths: &AppPaths) -> Vec<RootAliasRecord> {
+        if self_contained_profile(paths) { return Vec::new(); }
+        load_root_aliases(paths).map(|config| config.aliases).unwrap_or_default()
+    }
+
+    /// The records whose file has the name of one of `stored`, with the key of their file; every
+    /// spelling of a path keeps the file name.
+    fn records_of_files(&self, paths: &AppPaths, stored: &[String]) -> Result<Vec<(String, String, String)>, String> {
+        let names: Vec<String> = stored.iter().map(|path| format!("~{}", file_name_key(path))).collect();
+        let rows = self.query(
+            r"LET $names = $wanted.map(|$name| string::slice($name, 1));
+              SELECT <string>vv_id AS id, media_path FROM library_item WHERE file_status IN ['available', 'delete_pending']
+                AND array::last(string::split(string::replace(string::lowercase(media_path ?? ''), '/', '\\'), '\\')) IN $names;",
+            json!({"wanted": names}),
+        )?;
+        let aliases = self.alias_records(paths);
+        Ok(rows.last().and_then(Value::as_array).into_iter().flatten().filter_map(|row| {
+            let path = row["media_path"].as_str()?;
+            Some((row["id"].as_str()?.to_owned(), path.to_owned(), file_key(&aliases, path)))
+        }).collect())
+    }
+
+    /// Every stored spelling of the file `stored` names, in lower case and marked as text.
+    fn spellings_of_file(&self, paths: &AppPaths, stored: &str) -> Result<Vec<String>, String> {
+        let key = file_key(&self.alias_records(paths), stored);
+        let mut spellings: Vec<String> = self.records_of_files(paths, &[stored.to_owned()])?.into_iter()
+            .filter(|(_, _, other)| *other == key).map(|(_, path, _)| format!("~{}", path.to_lowercase())).collect();
+        spellings.push(format!("~{}", stored.to_lowercase()));
+        spellings.sort();
+        spellings.dedup();
+        Ok(spellings)
     }
 
     /// Where the files of these records are, for the confirmation of a delete. Nothing is changed.
@@ -672,22 +784,19 @@ impl SurrealTrial {
         let mut found = HashSet::new();
         for page in ids.chunks(500) {
             let rows = self.query(
-                "LET $items = SELECT <string>vv_id AS id, vv_id, media_path FROM $ids.map(|$id| type::record('library_item', $id)) WHERE vv_id != NONE;
-                 LET $lower = array::distinct($items.map(|$item| string::lowercase($item.media_path ?? '')));
-                 LET $same = SELECT <string>vv_id AS id, string::lowercase(media_path) AS path FROM library_item
-                    WHERE media_path.?.lowercase() IN $lower AND file_status IN ['available', 'delete_pending'];
-                 RETURN { items: $items, same: $same };",
+                "RETURN SELECT <string>vv_id AS id, vv_id, media_path FROM $ids.map(|$id| type::record('library_item', $id)) WHERE vv_id != NONE;",
                 json!({"ids": page}),
             )?;
-            let page = rows.last().ok_or("Missing deletion plan")?;
+            let items = rows.last().and_then(Value::as_array).ok_or("Missing deletion plan")?;
             let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-            let same: Vec<(String, String)> = page["same"].as_array().into_iter().flatten()
-                .map(|row| (text(row, "id"), text(row, "path"))).collect();
-            for item in page["items"].as_array().into_iter().flatten() {
+            let stored: Vec<String> = items.iter().map(|item| text(item, "media_path")).collect();
+            let same = self.records_of_files(paths, &stored)?;
+            let aliases = self.alias_records(paths);
+            for item in items {
                 let (id, path) = (text(item, "id"), text(item, "media_path"));
                 found.insert(id.clone());
-                let lower = path.to_lowercase();
-                if same.iter().any(|(other, path)| *path == lower && !seen.contains(other.as_str())) {
+                let key = file_key(&aliases, &path);
+                if same.iter().any(|(other, _, other_key)| *other_key == key && !seen.contains(other.as_str())) {
                     plan.shared.push(id.clone());
                 }
                 let location = if self_contained_profile(paths) { Ok(PathBuf::from(&path)) } else { installed_row_location(paths, &path) };
@@ -785,11 +894,12 @@ impl SurrealTrial {
             let source = canonical_media_source(source).map(|source| json!({
                 "service": source.service, "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
             }));
+            let same_paths = self.spellings_of_file(paths, &item.media_path)?;
             let reserve: Value = {
                 let _writer = self.lock_trial_work()?;
                 decode_projection(self.query(RESERVE, json!({
                     "item_id": item_id, "stored_path": format!("~{}", item.media_path), "nonce": nonce,
-                    "source": source, "mode": stored_mode, "now": now_ms(),
+                    "source": source, "mode": stored_mode, "now": now_ms(), "same_paths": same_paths,
                 })).map_err(|error| format!("Could not reserve media deletion. The item may be in use or changed: {error}"))?, "reserved")?
             };
             let was_pending = reserve["was_pending"].as_bool().ok_or("Invalid media deletion reservation")?;
@@ -821,6 +931,7 @@ impl SurrealTrial {
                 let _writer = self.lock_trial_work()?;
                 decode_projection(self.query(FINALIZE, json!({
                     "item_id": item_id, "nonce": nonce, "literal_paths": literal_paths, "mode": stored_mode, "now": now_ms(),
+                    "same_paths": same_paths,
                 })).map_err(|error| format!("The file is absent, but deletion finalization failed: {error}"))?, "deleted")?
             };
             if finalized["deleted"] != true { return Err("The file is absent, but the deletion receipt is missing".into()); }
@@ -937,6 +1048,21 @@ mod tests {
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, b"media").unwrap();
+    }
+
+    #[test]
+    fn k14_4_spellings_of_one_file_have_one_key() {
+        drive_for_test(b'Z', r"\\MIR\home");
+        let key = file_key(&[], r"\\MIR\home\Video\A.mkv");
+        for spelling in [r"Z:\Video\a.mkv", r"z:/video/A.MKV", r"\\?\UNC\mir\HOME\video\a.mkv", r"\\?\Z:\Video\a.mkv", r"\\mir\home\video\a.mkv"] {
+            assert_eq!(file_key(&[], spelling), key, "{spelling}");
+        }
+        for other in [r"Y:\Video\a.mkv", r"\\MIR\other\Video\a.mkv", r"Z:\Video\b.mkv"] {
+            assert_ne!(file_key(&[], other), key, "{other}");
+        }
+        let alias = RootAliasRecord { id: "a".into(), from_root: r"X:\old".into(), to_root: r"\\MIR\home".into(),
+            verified_at_ms: 1, status: "active".into(), receipt_path: String::new() };
+        assert_eq!(file_key(&[alias], r"X:\old\Video\a.mkv"), key);
     }
 
     fn text(path: &Path) -> &str {

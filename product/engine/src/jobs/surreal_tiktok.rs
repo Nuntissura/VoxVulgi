@@ -615,7 +615,7 @@ mod tests {
 
         let login = parse_refresh_items(video, b"ERROR: TikTok is requiring login for access to this content")
             .unwrap_err();
-        assert_eq!(classify_provider_failure("tiktok", &login.to_string()).class, "session");
+        assert_eq!(classify_provider_failure("tiktok", &login.to_string()).class, "post_sign_in");
     }
 
     #[test]

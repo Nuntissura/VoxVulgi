@@ -265,7 +265,8 @@ const RULES: Rule[] = [
   {
     // 11. instagram_checkpoint.
     kind: "instagram_checkpoint",
-    test: /feedback_required|challenge_required|checkpoint_required/i,
+    // A name such as `my_challenge_required_fan` is not the token.
+    test: /(?<![\w.])(?:feedback|challenge|checkpoint)_required(?![\w.])/i,
     label: "Instagram checkpoint",
     whatHappened: "Instagram is asking for a checkpoint / challenge confirmation on this account.",
     whoActs: "you",

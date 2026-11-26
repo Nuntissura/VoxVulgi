@@ -381,3 +381,73 @@ fn k13_m2_an_index_build_that_the_end_of_the_server_cut_off_is_built_again_befor
     store.prepare_auto_retry().unwrap();
     assert!(!store.auto_retry_indexes_ready().unwrap());
 }
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server on disk; about two minutes"]
+fn k14_1_reads_by_track_and_status_do_not_go_through_an_index_an_earlier_run_cut_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let profile = root.join("profile");
+    std::fs::create_dir_all(profile.join("config")).unwrap();
+    let paths = AppPaths::installed(profile, root.join("local").join("runtime"), "0.0.0").unwrap();
+    let (filler, migrated, listed) = (60_000, 150, 50);
+    let job_row = |id: String, track: &str, status: &str, params: String, rowid: Value| {
+        let mut row = json!({"id":id,"vv_id":id,"status":status,"track":track,
+            "type":"download_direct_url","params_json":params,"attempt_no":1,"created_at_ms":1_700_000_000_000_i64});
+        if !rowid.is_null() { row["vv_sqlite_rowid"] = rowid; }
+        row
+    };
+    {
+        let (_server, store) = own_server(&root, "surrealkv://store");
+        let seed = crate::surreal_desktop_bootstrap::NativeProfileSeed::for_paths(&paths).unwrap();
+        crate::surreal_desktop_bootstrap::apply(&store, &seed).unwrap();
+        for page in 0..filler / 2_000 {
+            let rows: Vec<Value> = (0..2_000).map(|index| job_row(format!("m2job{page:03}{index:05}"), "youtube_single", "failed",
+                "x".repeat(400), Value::Null)).collect();
+            store.query("INSERT INTO job $rows RETURN NONE;", json!({"rows":rows})).unwrap();
+        }
+        // Behind the rest: the queued work of the SQLite application and of a subscription.
+        let mut rows: Vec<Value> = (0..migrated).map(|index| job_row(format!("zzmig{index:05}"), "tiktok_single", "queued",
+            "{}".into(), json!(index + 1))).collect();
+        rows.extend((0..listed).map(|index| job_row(format!("zzsub{index:05}"), "tiktok_recurring", "queued",
+            json!({"subscription_id":"k14sub","url":format!("https://www.tiktok.com/@k14/video/{index}")}).to_string(), Value::Null)));
+        store.query("INSERT INTO job $rows RETURN NONE;", json!({"rows":rows})).unwrap();
+        store.prepare_auto_retry().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while one(&store, "INFO FOR INDEX idx_vv_job_track_status ON job;", json!({}))["building"]["status"] != "indexing" {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The application closes: its server ends with the build unfinished.
+    }
+    let (_server, store) = own_server(&root, "surrealkv://store");
+    eprintln!("K14 1 status after the restart: {}", one(&store, "INFO FOR INDEX idx_vv_job_track_status ON job;", json!({}))["building"]);
+    assert!(!store.auto_retry_indexes_ready().unwrap());
+    // The start prepares the indexes, then admits the queue of the SQLite application, which
+    // prepares them again while that build runs.
+    store.prepare_auto_retry().unwrap();
+    let receipt = store.desktop_prepare_legacy_queue_admission(&paths).unwrap();
+    assert_eq!(receipt.enrolled + receipt.held_by_reason.get("migrated_download").copied().unwrap_or(0), migrated,
+        "every queued job of the SQLite application is looked at: {}", serde_json::to_string(&receipt).unwrap());
+    assert_eq!(store.queued_jobs_naming("tiktok_recurring", "k14sub").unwrap().len(), listed, "a stop finds all its queued work");
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k14_2_the_index_of_9e3025b_is_removed_and_no_job_changes() {
+    with_store(|store, paths, _| {
+        // SurrealDB 4.0.1 changes no index of a table while another of its indexes is being built.
+        prepare(store);
+        retries_ready(store, paths);
+        store.query("DEFINE INDEX idx_vv_job_auto_retry ON job FIELDS auto_retry_provider, auto_retry_not_before_ms;
+            CREATE job:k14 SET vv_id='k14', status='failed', auto_retry_provider='youtube', auto_retry_not_before_ms=5 RETURN NONE;", json!({})).unwrap();
+        let before = one(store, "SELECT * FROM ONLY job:k14;", json!({}));
+        for _ in 0..2 {
+            store.prepare_auto_retry().unwrap();
+            let indexes = one(store, "INFO FOR TABLE job;", json!({}))["indexes"].clone();
+            assert!(indexes.get("idx_vv_job_auto_retry").is_none(), "{indexes}");
+            assert!(indexes.get("idx_vv_job_auto_retry_kind").is_some());
+        }
+        assert_eq!(one(store, "SELECT * FROM ONLY job:k14;", json!({})), before);
+    });
+}

@@ -154,6 +154,8 @@ impl SurrealTrial {
     ) -> Result<DesktopLegacyQueueAdmission, String> {
         self.prepare_trial_worker_queue()
             .map_err(|error| format!("Preparing copied worker tickets: {error}"))?;
+        // A job index that an earlier run left unfinished refuses every write to the jobs.
+        self.prepare_auto_retry().map_err(|error| format!("Preparing the job indexes: {error}"))?;
         let mut receipt = DesktopLegacyQueueAdmission::default();
         let installed = surreal_installed_profile(paths);
         if installed {

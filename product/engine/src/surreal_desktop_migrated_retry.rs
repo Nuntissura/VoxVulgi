@@ -316,10 +316,10 @@ impl SurrealTrial {
     pub(crate) fn admit_migrated_downloads(&self, paths: &AppPaths) -> Result<(usize, usize), String> {
         // A check of an image source starts again by the schedule.
         let rows = self.query(
-            "SELECT vv_id, vv_sqlite_rowid, type, track, params_json, attempt_no, created_at_ms, target_key, status
-                FROM job WITH INDEX idx_vv_job_track_status
+            &format!("SELECT vv_id, vv_sqlite_rowid, type, track, params_json, attempt_no, created_at_ms, target_key, status
+                FROM job {}
                 WHERE track IN $tracks AND status = 'queued' AND vv_sqlite_rowid != NONE
-                    AND type IN ['download_direct_url', 'download_image_batch'];",
+                    AND type IN ['download_direct_url', 'download_image_batch'];", self.job_track_status_read()),
             json!({"tracks":["instagram", "instagram_single", "instagram_recurring", "tiktok_single", "tiktok_recurring",
                 "other_video", "image_archive"]}),
         )?;

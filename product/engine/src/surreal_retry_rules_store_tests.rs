@@ -350,7 +350,7 @@ fn k2_a_refusal_waits_for_the_whole_provider_and_ends_with_one_canary() {
         }
         // A sign-in refusal of the canary doubles the sign-in wait.
         let before = now_ms();
-        store.finish_provider_refresh_failure(paths, &canary, Provider::Tiktok, "TikTok is requiring login for access").unwrap();
+        store.finish_provider_refresh_failure(paths, &canary, Provider::Tiktok, "Unable to download webpage: HTTP Error 401: Unauthorized").unwrap();
         let due = store.provider_waits(now_ms()).unwrap()[0].1;
         assert!((before + 12 * HOUR..=now_ms() + 12 * HOUR).contains(&due));
         let row = source(store, Provider::Tiktok, &id);

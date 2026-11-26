@@ -160,3 +160,43 @@ fn k13_m6_removing_a_duplicate_record_does_not_exclude_the_video_the_other_recor
         assert_eq!((excluded(), owner("k13video002")), (json!(1), Value::Null));
     });
 }
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn k14_4_every_spelling_of_a_deleted_file_loses_it_and_keeps_its_subscription_in_the_history() {
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let file = written(&root.join("media"), "Shared.mkv");
+        let verbatim_text = file.to_string_lossy().into_owned();
+        let text = verbatim_text.strip_prefix(r"\\?\").unwrap_or(&verbatim_text).to_owned();
+        // A drive letter that stands for the folder, as a mapped drive stands for its share.
+        crate::surreal_desktop_library::drive_for_test(b'Q', &root.join("media").to_string_lossy());
+        let aliases = crate::root_rebind::RootAliasesConfig { schema_version: 1, aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "k14".into(), from_root: r"P:\k14_old_root".into(), to_root: root.join("media").to_string_lossy().into_owned(),
+            verified_at_ms: 1, status: "active".into(), receipt_path: String::new() }] };
+        std::fs::write(paths.root_aliases_config_path(), serde_json::to_vec(&aliases).unwrap()).unwrap();
+        record(store, "first", 1, Path::new(&text));
+        record(store, "verbatim", 2, Path::new(&format!(r"\\?\{}", text.to_uppercase())));
+        record(store, "slashes", 3, Path::new(&text.replace('\\', "/")));
+        record(store, "drive", 4, Path::new(r"Q:\shared.MKV"));
+        record(store, "alias", 5, Path::new(r"P:\k14_old_root\Shared.mkv"));
+        record(store, "elsewhere", 6, &written(&root.join("other"), "Shared.mkv"));
+        store.query("UPSERT media_source_identity:youtube__k13video004 SET service='youtube', media_id='k13video004',
+                canonical_url='https://www.youtube.com/watch?v=k13video004', library_item_id='drive', repair_state='ready' RETURN NONE;
+            CREATE media_source_membership SET service='youtube', media_id='k13video004', source_subscription_id='k14_lists_it' RETURN NONE;",
+            json!({})).unwrap();
+        let ids = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        assert_eq!(store.desktop_library_delete_plan(paths, &ids(&["first"])).unwrap().shared, ids(&["first"]));
+        assert!(store.desktop_library_delete_plan(paths, &ids(&["elsewhere"])).unwrap().shared.is_empty());
+        let receipt = store.desktop_delete_library_files(paths, &ids(&["first"]), "permanent", &[]).unwrap();
+        assert_eq!(receipt.deleted, 1, "{:?}", receipt.results);
+        for other in ["verbatim", "slashes", "drive", "alias"] {
+            assert_eq!(status_of(store, other), "operator_deleted", "{other}");
+        }
+        assert_eq!(status_of(store, "elsewhere"), "available");
+        let lists = one(store, "SELECT VALUE subscription_id FROM library_removal_history_source
+            WHERE removal_id IN (SELECT VALUE vv_id FROM library_removal_history WHERE item_id = 'drive');", json!({}));
+        assert_eq!(lists, json!(["k14_lists_it"]));
+    });
+}

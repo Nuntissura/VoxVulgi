@@ -36,7 +36,9 @@ const BACKLOG_SPREAD_MS: i64 = 7 * DAY_MS;
 const BACKLOG_PAGE: usize = 200;
 const BACKLOG_STEP: Duration = Duration::from_secs(2);
 
+/// The index of 9e3025b, which nothing reads any more, is removed; no row changes.
 pub(crate) const INDEXES: &str = "
+REMOVE INDEX IF EXISTS idx_vv_job_auto_retry ON job;
 DEFINE INDEX IF NOT EXISTS idx_vv_job_auto_retry_kind ON job FIELDS auto_retry_provider, auto_retry_class, auto_retry_not_before_ms CONCURRENTLY;
 DEFINE INDEX IF NOT EXISTS idx_vv_job_track_status ON job FIELDS track, status CONCURRENTLY;
 ";
@@ -189,15 +191,18 @@ pub(crate) struct AutoRetryPass {
 
 impl SurrealTrial {
     /// Defines the indexes the retries read. A build that the end of an earlier run cut off never
-    /// ends by itself: SurrealDB 4.0.1 goes on reporting it as `indexing`. An index without the mark
-    /// of a whole build, or that is not ready at a start, is built again.
-    pub(crate) fn prepare_auto_retry(&self) -> Result<(), String> {
+    /// ends by itself: SurrealDB 4.0.1 goes on reporting it as `indexing` and refuses every write to
+    /// the jobs ("currently building"). An index without the mark of a whole build, or that is not
+    /// ready at a start, is built again, once per connection. Runs before anything writes a job.
+    pub fn prepare_auto_retry(&self) -> Result<(), String> {
         let before = self.query("INFO FOR TABLE job;", json!({}))?;
         let known: Vec<&str> = INDEX_NAMES.into_iter()
             .filter(|index| before.first().is_some_and(|table| table["indexes"][*index].is_string())).collect();
         self.query(INDEXES, json!({}))?;
         for (index, state) in self.auto_retry_index_states()? {
-            if known.contains(&index) && (state != "ready" || !self.auto_retry_index_built(index)?) {
+            let rebuilt = self.auto_retry_rebuilt.lock().map_err(|_| "Index preparation lock poisoned")?.contains(&index);
+            if !rebuilt && known.contains(&index) && (state != "ready" || !self.auto_retry_index_built(index)?) {
+                self.auto_retry_rebuilt.lock().map_err(|_| "Index preparation lock poisoned")?.push(index);
                 let _guard = self.lock_trial_work()?;
                 self.query("DELETE type::record('meta', $key) RETURN NONE;", json!({"key":built_key(index)}))?;
                 self.query(&format!("REBUILD INDEX IF EXISTS {index} ON job CONCURRENTLY;"), json!({}))?;
@@ -216,6 +221,13 @@ impl SurrealTrial {
     fn auto_retry_index_built(&self, index: &str) -> Result<bool, String> {
         let mark = self.query("SELECT VALUE value FROM ONLY type::record('meta', $key);", json!({"key":built_key(index)}))?;
         Ok(mark.first().and_then(Value::as_str) == Some("1"))
+    }
+
+    /// How a read of jobs by track and status may go: through its index once that was built whole,
+    /// before then past it. A build that an earlier run cut off holds only part of the jobs, and the
+    /// planner would read it by itself.
+    pub(crate) fn job_track_status_read(&self) -> &'static str {
+        if self.auto_retry_indexes_ready().unwrap_or(false) { "WITH INDEX idx_vv_job_track_status" } else { "WITH NOINDEX" }
     }
 
     /// Whether both indexes were built whole. The mark is written once a build that this run of the
