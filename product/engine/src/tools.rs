@@ -4263,6 +4263,11 @@ fn assign_kill_on_parent_exit(child: &std::process::Child) -> Result<isize> {
 const YOUTUBE_PO_PROVIDER_HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 const YOUTUBE_PO_PROVIDER_START_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Time a newly started helper gets to answer its health check. Node loads about 5,900 module
+/// files before it listens; after an antivirus definitions update they are re-scanned on that
+/// first load, which took over 60 s on the operator's PC (2026-11-27) and under 2 s once checked.
+const YOUTUBE_PO_PROVIDER_READINESS: std::time::Duration = std::time::Duration::from_secs(180);
+
 struct YoutubePoProviderHealthProbe {
     agent: ureq::Agent,
     port: u16,
@@ -4912,7 +4917,7 @@ fn ensure_youtube_po_provider_with(
     };
     let preparation_ms = requested.elapsed().as_millis();
     let started = std::time::Instant::now();
-    let deadline = started + std::time::Duration::from_secs(60);
+    let deadline = started + YOUTUBE_PO_PROVIDER_READINESS;
     let mut health_probe = YoutubePoProviderHealthProbe::new(port, installed.provider_version.clone());
     loop {
         if let Some(exit) = child.try_wait()? {
@@ -4929,8 +4934,8 @@ fn ensure_youtube_po_provider_with(
             let _ = child.kill();
             let _ = child.wait();
             return Err(EngineError::InstallFailed(format!(
-                "localhost PO provider child pid {} on port {port} did not become healthy during its 60-second readiness phase (preparation_ms={preparation_ms}, total_ms={}): {health_error}",
-                child.id(), requested.elapsed().as_millis(),
+                "localhost PO provider child pid {} on port {port} did not become healthy during its {}-second readiness phase (preparation_ms={preparation_ms}, total_ms={}): {health_error}",
+                child.id(), YOUTUBE_PO_PROVIDER_READINESS.as_secs(), requested.elapsed().as_millis(),
             )));
         }
         std::thread::sleep(std::time::Duration::from_millis(250));

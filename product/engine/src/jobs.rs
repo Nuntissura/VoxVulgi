@@ -262,6 +262,9 @@ pub struct YoutubeAuthPreflightResult {
     pub title: Option<String>,
     pub message: String,
     pub checked_at_ms: i64,
+    /// YouTube itself rejected the saved session (it must be signed in again). False when the test
+    /// failed for any other reason, such as the network or the YouTube helper.
+    pub session_rejected: bool,
 }
 
 // WP-0263: mirror of `YoutubeAuthPreflightResult` for the "Test saved Instagram cookies"
@@ -1929,6 +1932,7 @@ fn youtube_auth_preflight_with_store(
             title: None,
             message: "No YouTube session is configured. Choose a browser and connect, or import a YouTube-only cookie file.".to_string(),
             checked_at_ms: now_ms(),
+            session_rejected: false,
         });
     }
 
@@ -1988,6 +1992,7 @@ fn youtube_auth_preflight_with_store(
                     .map(|value| format!("YouTube accepted the connected session for: {value}"))
                     .unwrap_or_else(|| "YouTube accepted the connected session.".to_string()),
                 checked_at_ms,
+                session_rejected: false,
             })
         }
         Err(err) => {
@@ -2002,7 +2007,8 @@ fn youtube_auth_preflight_with_store(
             let checked_at_ms = now_ms();
             // Only YouTube's own rejection of the session says that it must be reconnected; being
             // offline or a missing tool says nothing about it.
-            if youtube_session_rejected(&url, &raw_error) {
+            let session_rejected = youtube_session_rejected(&url, &raw_error);
+            if session_rejected {
                 config::mark_youtube_auth_reconnect_required(paths, checked_at_ms)?;
             }
             if is_youtube_saved_cookie_rejection(&url, &raw_error) {
@@ -2020,6 +2026,7 @@ fn youtube_auth_preflight_with_store(
                 title: None,
                 message: redact_auth_credential_locators(&raw_error),
                 checked_at_ms,
+                session_rejected,
             })
         }
     }

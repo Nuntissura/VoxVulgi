@@ -227,6 +227,8 @@ type YoutubeAuthPreflightResult = {
   ok: boolean;
   message: string;
   checked_at_ms: number;
+  // YouTube itself rejected the saved session; any other failure leaves the session unjudged.
+  session_rejected?: boolean;
 };
 
 type YoutubeAuthResultState = "idle" | "success" | "failure";
@@ -2123,7 +2125,9 @@ export function OptionsPage() {
     setAuthMessage(message);
     setAuthResultState(result.ok ? "success" : "failure");
     setAuthLastVerifiedAtMs(result.ok ? result.checked_at_ms : null);
-    setAuthReconnectRequiredAtMs(result.ok ? null : result.checked_at_ms);
+    // Only YouTube's own rejection means sign in again; the engine records it the same way.
+    if (result.ok) setAuthReconnectRequiredAtMs(null);
+    else if (result.session_rejected) setAuthReconnectRequiredAtMs(result.checked_at_ms);
     setCapabilityReceipt({
       provider: "youtube",
       status: result.ok ? "success" : "failure",
@@ -2251,17 +2255,22 @@ export function OptionsPage() {
   }
 
   const authHasConfiguredSession = Boolean(authConnectedSource || authManualConfigured);
-  const authNeedsReconnect =
-    Boolean(authReconnectRequiredAtMs) || (authHasConfiguredSession && authResultState === "failure");
-  const authShowsRecovery = authNeedsReconnect || authResultState === "failure";
-  const authIsReady = authHasConfiguredSession && !authNeedsReconnect && Boolean(authLastVerifiedAtMs);
+  // Sign-in is required only when YouTube rejected the session. A test that failed for another
+  // reason (the YouTube helper, the network) leaves the session unjudged.
+  const authNeedsReconnect = Boolean(authReconnectRequiredAtMs);
+  const authTestIncomplete = authHasConfiguredSession && !authNeedsReconnect && authResultState === "failure";
+  // Browser steps help a browser session on any failure; an imported session only when rejected.
+  const authShowsRecovery = authNeedsReconnect || (authResultState === "failure" && !authManualConfigured);
+  const authIsReady = authHasConfiguredSession && !authNeedsReconnect && !authTestIncomplete && Boolean(authLastVerifiedAtMs);
   const authStatusState = authIsReady
     ? "ready"
     : authNeedsReconnect
       ? "reconnect"
-      : authHasConfiguredSession
-        ? "unchecked"
-        : "disconnected";
+      : authTestIncomplete
+        ? "incomplete"
+        : authHasConfiguredSession
+          ? "unchecked"
+          : "disconnected";
   const configuredAuthLabel = authConnectedSource
     ? youtubeBrowserLabel(authConnectedSource)
     : authManualConfigured
@@ -4253,15 +4262,19 @@ export function OptionsPage() {
               ? "Ready"
               : authNeedsReconnect
                 ? "Sign-in required"
-                : authHasConfiguredSession
-                  ? "Not checked yet"
-                  : "Not connected"}
+                : authTestIncomplete
+                  ? "Test could not finish"
+                  : authHasConfiguredSession
+                    ? "Not checked yet"
+                    : "Not connected"}
           </strong>
           <span>
             {authIsReady
               ? `YouTube accepted ${configuredAuthLabel}. Last checked ${formatAuthCheckedAt(authLastVerifiedAtMs)}.`
               : authNeedsReconnect
                 ? "YouTube rejected this session or VoxVulgi could not read it. Downloads that need this account are held until sign-in passes again."
+                : authTestIncomplete
+                  ? "VoxVulgi could not finish the YouTube test, so the saved session was neither accepted nor rejected. The reason is in the technical detail below; test again."
                 : authHasConfiguredSession
                   ? `${configuredAuthLabel} is selected, but YouTube has not verified it in this version yet.`
                   : authBrowserSource === "chrome"
