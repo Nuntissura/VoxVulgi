@@ -30,6 +30,24 @@ fn data_directory(paths: &AppPaths, provider: SignInProvider) -> std::path::Path
     paths.base_dir.join("webview_sign_in").join(provider.id())
 }
 
+/// The engine's own sentence for a refused session, without the generic error prefix.
+fn plain(error: voxvulgi_engine::EngineError) -> String {
+    match error {
+        voxvulgi_engine::EngineError::InstallFailed(message) => jobs::redact_auth_credential_locators(&message),
+        other => auth_error(other),
+    }
+}
+
+/// Removes the window's data folder once its browser process lets go of it.
+fn remove_data_directory(directory: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while std::fs::remove_dir_all(&directory).is_err() && directory.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
 fn trace(paths: &AppPaths, provider: SignInProvider, action: &str, level: &str) {
     let _ = crate::append_diagnostics_trace_row_best_effort(
         paths, "sign_in_window", json!({"provider": provider.id(), "action": action}), level,
@@ -128,8 +146,8 @@ pub(super) async fn sign_in_window_save(
 fn close(app: &tauri::AppHandle, paths: &AppPaths, provider: SignInProvider) -> bool {
     let Some(window) = app.get_webview_window(&label(provider)) else { return false; };
     let _ = window.destroy();
-    // Best effort: the browser process may still hold the folder; the next open removes it.
-    let _ = std::fs::remove_dir_all(data_directory(paths, provider));
+    // The browser process holds the folder for a moment after the window is gone.
+    remove_data_directory(data_directory(paths, provider));
     true
 }
 
@@ -149,7 +167,7 @@ fn window_cookies(provider: SignInProvider, window: &tauri::WebviewWindow) -> Re
 
 fn read_session(provider: SignInProvider, window: &tauri::WebviewWindow) -> Result<String, String> {
     // A guest window is refused before it leaves the page the operator is on.
-    sign_in_window_session(provider, window_cookies(provider, window)?).map_err(auth_error)?;
+    sign_in_window_session(provider, window_cookies(provider, window)?).map_err(plain)?;
     if let Some(settle) = provider.settle_url() {
         let target: tauri::Url = settle.parse().map_err(|_| "Invalid session address")?;
         window.navigate(target.clone()).map_err(|_| "Could not finish the sign-in window's session")?;
@@ -162,7 +180,7 @@ fn read_session(provider: SignInProvider, window: &tauri::WebviewWindow) -> Resu
         }
         std::thread::sleep(Duration::from_millis(800));
     }
-    sign_in_window_session(provider, window_cookies(provider, window)?).map_err(auth_error)
+    sign_in_window_session(provider, window_cookies(provider, window)?).map_err(plain)
 }
 
 fn save_session(
@@ -176,7 +194,7 @@ fn save_session(
                 .lock().map_err(|_| "YouTube auth operation lock is poisoned")?;
             let config_value = config::YoutubeAuthConfig {
                 netscape_cookie_json: jobs::normalize_copied_youtube_auth_cookie(paths, Some(session))
-                    .map_err(auth_error)?,
+                    .map_err(plain)?,
                 browser_cookie_source: None,
                 last_verified_at_ms: None,
                 reconnect_required_at_ms: None,
@@ -194,7 +212,7 @@ fn save_session(
                 store.desktop_replace_instagram_auth(
                     paths, Some(session), expected_generation, expected_fingerprint.as_deref(),
                 )
-            }.map_err(auth_error)?;
+            }.map_err(plain)?;
             serde_json::to_value(crate::InstagramAuthConfigStatus {
                 configured: revision.configured,
                 manual_cookie_configured: revision.manual_cookie_configured,
@@ -205,7 +223,7 @@ fn save_session(
             })
         }
         SignInProvider::Tiktok => serde_json::to_value(
-            store.desktop_replace_tiktok_auth(paths, Some(session)).map_err(auth_error)?,
+            store.desktop_replace_tiktok_auth(paths, Some(session)).map_err(plain)?,
         ),
     };
     value.map_err(|_| "Could not report the saved session".to_string())
