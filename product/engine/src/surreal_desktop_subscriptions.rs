@@ -892,10 +892,15 @@ fn copy_session_input(paths: &AppPaths, input: Option<String>) -> Result<Option<
     let relative_file = !value.contains(['\r', '\n', '=']) && candidate.extension().is_some();
     if absolute || relative_file {
         let candidate = if absolute { candidate.to_path_buf() } else { paths.base_dir.join(candidate) };
-        let file = crate::surreal_desktop_localization::localization_profile_file(
-            paths, &candidate.to_string_lossy(),
-        ).map_err(|_| "Session file must be inside the isolated profile")?;
-        return fs::read_to_string(file).map(Some).map_err(|_| "Could not read copied subscription session".into());
+        // A copy reads only inside its own profile; the installed profile reads the chosen file.
+        let file = if crate::surreal_desktop_localization::self_contained_profile(paths) {
+            crate::surreal_desktop_localization::localization_profile_file(paths, &candidate.to_string_lossy())
+                .map_err(|_| "Session file must be inside the isolated profile")?
+        } else {
+            candidate.canonicalize().map_err(|_| "The chosen session file does not exist")?
+        };
+        return crate::jobs::read_exact_saved_cookie_file(&file).map_err(|error| error.to_string())?
+            .map(Some).ok_or_else(|| "Choose a regular unlinked session file under 1 MiB".into());
     }
     Ok(Some(value))
 }
@@ -1011,6 +1016,23 @@ fn is_ordinary_path(path: &Path, directory: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subscription_session_file_is_read_inside_a_copy_and_anywhere_when_installed() {
+        let (profile, outside, local) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = profile.path().canonicalize().unwrap();
+        let external = outside.path().join("session.txt");
+        fs::write(&external, "sessionid=external_fixture").unwrap();
+        fs::write(root.join("session.txt"), "sessionid=copy_fixture").unwrap();
+        let input = |path: &Path| Some(path.to_string_lossy().into_owned());
+        let copy = AppPaths::new(root.clone());
+        assert_eq!(copy_session_input(&copy, input(&root.join("session.txt"))).unwrap().unwrap(), "sessionid=copy_fixture");
+        assert!(copy_session_input(&copy, input(&external)).unwrap_err().contains("inside the isolated profile"));
+        let installed = AppPaths::installed(root, local.path().join("runtime"), "0.2.1").unwrap();
+        assert_eq!(copy_session_input(&installed, input(&external)).unwrap().unwrap(), "sessionid=external_fixture");
+        assert!(copy_session_input(&installed, input(&outside.path().join("missing.txt"))).unwrap_err().contains("does not exist"));
+        assert_eq!(copy_session_input(&installed, Some("sessionid=pasted".into())).unwrap().unwrap(), "sessionid=pasted");
+    }
 
     #[test]
     fn subscription_projection_decodes_sqlite_and_native_flags() {

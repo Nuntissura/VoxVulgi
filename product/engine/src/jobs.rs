@@ -4732,14 +4732,24 @@ pub fn normalize_youtube_auth_cookie_for_storage(value: Option<String>) -> Resul
     normalize_youtube_auth_cookie_input(value, true)
 }
 
+/// A session file named by its path. A copy reads only a file inside its own profile; the installed
+/// profile reads the file the operator chose, wherever it is.
+pub(crate) fn chosen_session_file(paths: &AppPaths, path: &str) -> Result<PathBuf> {
+    if crate::surreal_desktop_localization::self_contained_profile(paths) {
+        return crate::surreal_desktop_localization::localization_profile_file(paths, path)
+            .map_err(|_| EngineError::InstallFailed("Choose a session file inside the isolated profile".into()));
+    }
+    Path::new(path).canonicalize()
+        .map_err(|_| EngineError::InstallFailed("The chosen session file does not exist".into()))
+}
+
 pub fn normalize_copied_youtube_auth_cookie(paths: &AppPaths, value: Option<String>) -> Result<Option<String>> {
     let Some(input) = value else { return Ok(None); };
     let trimmed = input.trim();
     if !looks_like_cookie_file_path(trimmed) {
         return normalize_youtube_auth_cookie_input(Some(input), false);
     }
-    let file = crate::surreal_desktop_localization::localization_profile_file(paths, trimmed)
-        .map_err(|_| EngineError::InstallFailed("Choose a session file inside the isolated profile".into()))?;
+    let file = chosen_session_file(paths, trimmed)?;
     let contents = read_exact_saved_cookie_file(&file)?
         .ok_or_else(|| EngineError::InstallFailed("Choose a regular unlinked session file under 1 MiB".into()))?;
     normalize_youtube_auth_cookie_input(Some(contents), false)?
@@ -4768,6 +4778,26 @@ fn copied_youtube_session_reads_only_a_bounded_unlinked_file_from_its_profile() 
     assert!(normalize_copied_youtube_auth_cookie(&paths, input(&session)).is_err());
     std::fs::File::create(&session).unwrap().set_len(SAVED_COOKIE_FILE_LIMIT + 1).unwrap();
     assert!(normalize_copied_youtube_auth_cookie(&paths, input(&session)).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn installed_youtube_session_reads_the_chosen_export_outside_the_profile() {
+    let data = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let chosen = tempfile::tempdir().unwrap();
+    let paths = AppPaths::installed(data.path().canonicalize().unwrap(), local.path().join("runtime"), "0.2.1").unwrap();
+    let folder = chosen.path().join("Export Chrome Connector");
+    std::fs::create_dir(&folder).unwrap();
+    let export = folder.join("voxvulgi_youtube_session_2026-11-27T08-01-47-105Z.json");
+    std::fs::write(&export, r#"[{"domain":".youtube.com","name":"SID","value":"installed_fixture","path":"/","secure":true,"httpOnly":true,"expirationDate":1900000000}]"#).unwrap();
+    let input = |path: &Path| Some(path.to_string_lossy().into_owned());
+    let saved = normalize_copied_youtube_auth_cookie(&paths, input(&export)).unwrap().unwrap();
+    assert!(saved.contains("installed_fixture"), "{saved}");
+    let missing = normalize_copied_youtube_auth_cookie(&paths, input(&folder.join("missing.json"))).unwrap_err();
+    assert!(missing.to_string().contains("does not exist"), "{missing}");
+    std::fs::File::create(&export).unwrap().set_len(SAVED_COOKIE_FILE_LIMIT + 1).unwrap();
+    assert!(normalize_copied_youtube_auth_cookie(&paths, input(&export)).is_err());
 }
 
 fn normalize_youtube_auth_cookie_input(value: Option<String>, allow_file: bool) -> Result<Option<String>> {

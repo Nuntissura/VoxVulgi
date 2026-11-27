@@ -1854,11 +1854,14 @@ fn config_youtube_auth_get(paths: State<'_, AppPaths>) -> Result<super::YoutubeA
 
 #[tauri::command]
 async fn youtube_chrome_connector_export(
-    paths: State<'_, AppPaths>, parent_dir: String,
+    paths: State<'_, AppPaths>, startup: State<'_, Startup>, parent_dir: String,
 ) -> Result<super::chrome_connector::ExportReceipt, String> {
     let profile = paths.base_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || export_copied_youtube_connector(&profile, &parent_dir))
-        .await.map_err(|_| "Chrome connector export worker failed".to_string())?
+    // The installed app exports into the folder the operator chose; a copy only inside its profile.
+    let installed = *startup.inner() == Startup::Installed;
+    tauri::async_runtime::spawn_blocking(move || {
+        if installed { super::chrome_connector::export(&parent_dir) } else { export_copied_youtube_connector(&profile, &parent_dir) }
+    }).await.map_err(|_| "Chrome connector export worker failed".to_string())?
 }
 
 fn export_copied_youtube_connector(profile: &Path, parent_dir: &str) -> Result<super::chrome_connector::ExportReceipt, String> {
