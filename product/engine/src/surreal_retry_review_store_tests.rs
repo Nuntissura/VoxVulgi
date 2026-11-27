@@ -452,6 +452,29 @@ fn k14_2_the_index_of_9e3025b_is_removed_and_no_job_changes() {
     });
 }
 
+#[test]
+#[ignore = "starts the pinned SurrealDB server on disk; about a minute"]
+fn k18_a_store_of_an_older_build_starts_while_its_new_job_indexes_are_first_built() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_server, store) = own_server(&root, "surrealkv://store");
+    store.query("DEFINE TABLE job SCHEMALESS; DEFINE TABLE meta SCHEMALESS;", json!({})).unwrap();
+    for page in 0..30 {
+        let rows: Vec<Value> = (0..2_000).map(|index| json!({"id":format!("k18job{page:03}{index:05}"),"status":"failed","track":"youtube_single",
+            "auto_retry_provider":"youtube","auto_retry_class":"soon","auto_retry_not_before_ms":page * 2_000 + index + 1,"params_json":"x".repeat(400)})).collect();
+        store.query("INSERT INTO job $rows RETURN NONE;", json!({"rows":rows})).unwrap();
+    }
+    // A store converted by a build before 81b5fc8: only the old retry index, none of the new ones.
+    store.query("DEFINE INDEX idx_vv_job_auto_retry ON job FIELDS auto_retry_provider, auto_retry_not_before_ms;", json!({})).unwrap();
+    // The desktop start defines the new indexes; the queue admission prepares them again while that first build runs.
+    store.prepare_auto_retry().unwrap();
+    let between = one(&store, "INFO FOR INDEX idx_vv_job_track_status ON job;", json!({}))["building"]["status"].clone();
+    assert_ne!(between, json!("ready"), "the first build still runs when the queue admission prepares the indexes");
+    store.prepare_auto_retry().expect("an index whose first build runs is not built again");
+    assert!(store.mark_auto_retry_indexes_when_built(std::time::Duration::from_secs(300)).unwrap());
+    assert!(one(&store, "INFO FOR TABLE job;", json!({}))["indexes"].get("idx_vv_job_auto_retry").is_none());
+}
+
 /// What the proxy does to the first request whose text holds the marker.
 #[derive(Clone, Copy)]
 enum Slow {
@@ -596,6 +619,8 @@ fn k15_convert(store: &SurrealTrial, paths: &AppPaths) -> Value {
         eprintln!("K15 5 {name}: {:.1} s", at.elapsed().as_secs_f64());
         steps.insert(name.into(), json!({"result": value, "seconds": at.elapsed().as_secs_f64()}));
     };
+    // The desktop start prepares the indexes before the queue, then the queue admission prepares them again.
+    step("desktop_start_index_preparation", &mut || { store.prepare_auto_retry().unwrap(); json!(store.auto_retry_rebuilt.lock().unwrap().clone()) });
     step("prepare_desktop_worker_queue", &mut || { store.prepare_desktop_worker_queue().unwrap(); Value::Null });
     step("migrated_ticket_admission_and_index_preparation", &mut || serde_json::to_value(store.desktop_prepare_legacy_queue_admission(paths).unwrap()).unwrap());
     step("youtube_refresh_admission", &mut || serde_json::to_value(store.desktop_prepare_legacy_youtube_refreshes().unwrap()).unwrap());

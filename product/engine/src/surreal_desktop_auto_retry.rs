@@ -193,13 +193,21 @@ impl SurrealTrial {
     /// Defines the indexes the retries read. A build that the end of an earlier run cut off never
     /// ends by itself: SurrealDB 4.0.1 goes on reporting it as `indexing` and refuses every write to
     /// the jobs ("currently building"). An index without the mark of a whole build, or that is not
-    /// ready at a start, is built again, once per connection. Runs before anything writes a job.
+    /// ready at a start, is built again, once per connection. An index this connection defined is
+    /// being built by it already: a rebuild during that first build is refused ("currently building").
+    /// Runs before anything writes a job.
     pub fn prepare_auto_retry(&self) -> Result<(), String> {
         let _phase = self.startup_phase("job index preparation");
         let before = self.query("INFO FOR TABLE job;", json!({}))?;
         let known: Vec<&str> = INDEX_NAMES.into_iter()
             .filter(|index| before.first().is_some_and(|table| table["indexes"][*index].is_string())).collect();
         self.query(INDEXES, json!({}))?;
+        {
+            let mut building = self.auto_retry_rebuilt.lock().map_err(|_| "Index preparation lock poisoned")?;
+            for index in INDEX_NAMES.into_iter().filter(|index| !known.contains(index)) {
+                if !building.contains(&index) { building.push(index); }
+            }
+        }
         for (index, state) in self.auto_retry_index_states()? {
             let rebuilt = self.auto_retry_rebuilt.lock().map_err(|_| "Index preparation lock poisoned")?.contains(&index);
             if !rebuilt && known.contains(&index) && (state != "ready" || !self.auto_retry_index_built(index)?) {
