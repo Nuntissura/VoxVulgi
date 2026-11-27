@@ -478,6 +478,8 @@ type SignInWindowProvider = "youtube" | "instagram" | "tiktok";
 type SignInWindowState = { open: boolean; busy: boolean; message: string };
 const SIGN_IN_WINDOW_LABELS: Record<SignInWindowProvider, string> = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" };
 const SIGN_IN_WINDOW_IDLE: SignInWindowState = { open: false, busy: false, message: "" };
+// TikTok has no sign-in test, so its save button only saves.
+const signInWindowSaveLabel = (provider: SignInWindowProvider) => provider === "tiktok" ? "Save sign-in" : "Save sign-in and test";
 const DEFAULT_JOB_RUNTIME_SETTINGS: JobRuntimeSettings = {
   youtube_single: 1,
   youtube_recurring: 1,
@@ -952,7 +954,7 @@ export function OptionsPage() {
       patchSignInWindow(provider, {
         open: true,
         busy: false,
-        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then come back and choose Save sign-in and test.`,
+        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then come back and choose ${signInWindowSaveLabel(provider)}.`,
       });
     } catch (error) {
       patchSignInWindow(provider, { busy: false, message: String(error) });
@@ -1074,7 +1076,7 @@ export function OptionsPage() {
             disabled={state.busy || !state.open}
             onClick={() => void saveSignInWindow(provider)}
           >
-            {state.busy && state.open ? "Saving…" : "Save sign-in and test"}
+            {state.busy && state.open ? "Saving…" : signInWindowSaveLabel(provider)}
           </button>
           <button
             type="button"
