@@ -817,7 +817,8 @@ pub fn instagram_profile_provider_status(paths: &AppPaths) -> InstagramProfilePr
     let pin = &pinned_dependency_manifest::manifest().instagram_profile_provider;
     let provider = instagram_provider(paths);
     let executable = provider.executable;
-    let version_matches = instagram_executable_is_pinned(&executable);
+    // A download is chosen only after the same verification, so it is not run twice.
+    let version_matches = provider.module_path.is_some() || instagram_executable_is_pinned(&executable);
     let script = embedded_instagram_enumerator_path(paths);
     let enumerator_embedded_available = !INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT.is_empty();
     let enumerator_ready = enumerator_embedded_available
