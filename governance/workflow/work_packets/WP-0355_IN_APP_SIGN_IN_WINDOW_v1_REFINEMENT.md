@@ -63,6 +63,7 @@ Rejected: storing the password (no tool accepts it; Google blocks automated entr
 | Stale credential overwrite | Another change happened since Options loaded | YouTube and Instagram saves carry the expected generation and fingerprint as today |
 | Foreground window during agent work | An agent opens the window in the operator's session | Hidden launches keep the window hidden; agents use hidden launches for proof |
 | Deadlock | Cookie read on the window thread | Async commands; cookie reads on a worker thread |
+| Sign-in lost on close | Operator signs in, then closes the sign-in window with its own close button (seen on the operator's PC, 2026-11-27 17:27); the private session is discarded | The close is intercepted: a signed-in window is saved first, then closed; Options is told the outcome by event and runs the test |
 
 Minimum controls are the engine unit tests, the shell compile and source-structure tests, and the hidden app-boundary run in the contract's acceptance list.
 

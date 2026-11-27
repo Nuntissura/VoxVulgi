@@ -7,7 +7,7 @@
 use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 use serde_json::{json, Value};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use voxvulgi_engine::{
     config, jobs,
     jobs::sign_in_window::{sign_in_window_session, SignInProvider, SignInWindowCookie},
@@ -85,6 +85,15 @@ pub(super) async fn sign_in_window_open(
         .on_navigation(|url| url.scheme() == "https")
         .build()
         .map_err(|error| format!("Could not open the sign-in window: {error}"))?;
+    // Closing the window itself after signing in is the natural end: save then, not discard.
+    let handler_app = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let app = handler_app.clone();
+            std::thread::spawn(move || finish_on_close(app, provider));
+        }
+    });
     if hidden {
         crate::hide_agent_headless_window(&window)?;
     } else {
@@ -140,6 +149,63 @@ pub(super) async fn sign_in_window_save(
             trace(&paths, provider, "save_refused", "warn");
             Err(error)
         }
+    }
+}
+
+/// The operator closed the sign-in window. A signed-in window is saved as if Save had been chosen,
+/// against the saved session as it is now; otherwise it closes without saving. Options learns the
+/// outcome through the `sign-in-window-closed` event (service, outcome and message; never a cookie).
+fn finish_on_close(app: tauri::AppHandle, provider: SignInProvider) {
+    static FINISHING: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    {
+        let Ok(mut finishing) = FINISHING.lock() else { return; };
+        if finishing.contains(&provider.id()) { return; }
+        finishing.push(provider.id());
+    }
+    let paths = app.state::<AppPaths>().inner().clone();
+    let (outcome, message) = match app.get_webview_window(&label(provider)) {
+        None => ("closed_unsaved", None),
+        Some(window) => {
+            let signed_in = window_cookies(provider, &window)
+                .is_ok_and(|cookies| sign_in_window_session(provider, cookies).is_ok());
+            if !signed_in {
+                ("closed_unsaved", None)
+            } else {
+                let store = Arc::clone(app.state::<Arc<SurrealTrial>>().inner());
+                let installed = *app.state::<Startup>().inner() == Startup::Installed;
+                let saved = read_session(provider, &window).and_then(|session| {
+                    let (generation, fingerprint) = current_revision(provider, &store, &paths)?;
+                    save_session(provider, &store, &paths, installed, session, generation, fingerprint)
+                });
+                match saved {
+                    Ok(_) => ("saved", None),
+                    Err(error) => ("save_failed", Some(error)),
+                }
+            }
+        }
+    };
+    close(&app, &paths, provider);
+    let action = match outcome { "saved" => "saved_on_close", "save_failed" => "save_failed_on_close", _ => "closed_by_operator" };
+    trace(&paths, provider, action, if outcome == "save_failed" { "warn" } else { "info" });
+    let _ = app.emit_to("main", "sign-in-window-closed", json!({
+        "provider": provider.id(), "outcome": outcome, "message": message,
+    }));
+    if let Ok(mut finishing) = FINISHING.lock() {
+        finishing.retain(|id| *id != provider.id());
+    }
+}
+
+fn current_revision(
+    provider: SignInProvider, store: &SurrealTrial, paths: &AppPaths,
+) -> Result<(Option<u64>, Option<String>), String> {
+    match provider {
+        SignInProvider::Youtube => config::youtube_auth_revision(paths)
+            .map(|revision| (Some(revision.credential_generation), Some(revision.credential_fingerprint)))
+            .map_err(plain),
+        SignInProvider::Instagram => store.desktop_instagram_auth_revision(paths)
+            .map(|revision| (Some(revision.credential_generation), Some(revision.credential_fingerprint)))
+            .map_err(plain),
+        SignInProvider::Tiktok => Ok((None, None)),
     }
 }
 

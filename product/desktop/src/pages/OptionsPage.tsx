@@ -4,6 +4,7 @@ import { formatStorageFreeSpace } from "../lib/optionsStorage";
 import { AgentManual } from "../components/AgentManual";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   MAX_FONT_SCALE_PCT,
@@ -954,7 +955,7 @@ export function OptionsPage() {
       patchSignInWindow(provider, {
         open: true,
         busy: false,
-        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then come back and choose ${signInWindowSaveLabel(provider)}.`,
+        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then choose ${signInWindowSaveLabel(provider)} here or simply close that window.`,
       });
     } catch (error) {
       patchSignInWindow(provider, { busy: false, message: String(error) });
@@ -1047,6 +1048,45 @@ export function OptionsPage() {
     }
   }
 
+  // The operator closed the sign-in window itself. The backend saved a signed-in window before
+  // closing it; reload that service's status and run its test as Save does.
+  async function onSignInWindowClosed(event: { provider: SignInWindowProvider; outcome: string; message: string | null }) {
+    const { provider, outcome } = event;
+    const label = SIGN_IN_WINDOW_LABELS[provider];
+    if (outcome === "closed_unsaved") {
+      patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in window closed before you were signed in to ${label}. Nothing was saved.` });
+      return;
+    }
+    if (outcome !== "saved") {
+      patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in was not saved: ${event.message ?? "unknown error"}` });
+      return;
+    }
+    patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in saved when the window closed. Testing it with ${label}…` });
+    try {
+      if (provider === "youtube") {
+        applyYoutubeAuthStatusReceipt(await invoke<YoutubeAuthStatusReceipt>("config_youtube_auth_get"));
+        await testCurrentYoutubeAuth();
+      } else if (provider === "instagram") {
+        applyInstagramAuthStatusReceipt(await invoke<InstagramAuthStatusReceipt>("config_instagram_auth_get"));
+        await runInstagramAuthPreflight();
+      } else {
+        setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_get"));
+      }
+      patchSignInWindow(provider, { message: `Sign-in saved when the window closed.${provider === "tiktok" ? "" : " See the test result."}` });
+    } catch (error) {
+      patchSignInWindow(provider, { message: `Sign-in saved, but its status could not be reloaded: ${String(error)}` });
+    }
+  }
+  const signInWindowClosedRef = useRef(onSignInWindowClosed);
+  signInWindowClosedRef.current = onSignInWindowClosed;
+  useEffect(() => {
+    const unlisten = listen<{ provider: SignInWindowProvider; outcome: string; message: string | null }>(
+      "sign-in-window-closed",
+      (event) => { void signInWindowClosedRef.current(event.payload); },
+    );
+    return () => { void unlisten.then((stop) => stop()); };
+  }, []);
+
   function renderSignInWindowControls(provider: SignInWindowProvider) {
     const state = signInWindows[provider];
     const label = SIGN_IN_WINDOW_LABELS[provider];
@@ -1055,8 +1095,9 @@ export function OptionsPage() {
         <div>
           <strong>Sign in inside VoxVulgi</strong>
           <span>
-            Opens a private window on {label}'s own sign-in page. Sign in there, then save. Your
-            password goes only to {label} and is never stored; the window is closed after saving.
+            Opens a private window on {label}'s own sign-in page. Sign in there, then save here or
+            just close that window: a signed-in window is saved when it closes. Your password goes
+            only to {label} and is never stored.
           </span>
         </div>
         <div className="row">
