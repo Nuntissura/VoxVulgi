@@ -27,10 +27,12 @@
   "verified_scope": [
     "Engine sign_in_window tests 3 passed; desktop test program 97 passed including only_the_main_window_reaches_app_commands; 253 contract tests and the typecheck pass.",
     "Build build3 at b2dc3b2: exit 0; setup sha256 de3d799ec8ff2d3a3712ce86158a67eb017311a91953363ae8d273d013f66e0f; portable zip sha256 dd7ea30aa9ab070097f211cb9a5fc3aefb569bd053ab727763d98e18347a1e1f; version and changelog unchanged.",
-    "Hidden run 3 on a clean profile, through the Options controls for each service: window opened, save while signed out refused and window kept, close removed the window and its data folder within 10 s, main window still answers commands, trace rows carry service and action only."
+    "Hidden run 3 on a clean profile, through the Options controls for each service: window opened, save while signed out refused and window kept, close removed the window and its data folder within 10 s, main window still answers commands, trace rows carry service and action only.",
+    "Operator test 2026-11-27 17:27 on the installed b2dc3b2 build: the YouTube window opened, the operator signed in and closed the window with its own close button; nothing was saved (the private session is discarded on close). Fix 48ee27e: the close is intercepted, a signed-in window is saved first against the current saved-session revision, Options is told by the sign-in-window-closed event and runs the test.",
+    "Build build4 at 48ee27e: exit 0; setup sha256 ff307c9bf93cd9f5268d953e1869f5bcfc02a391631aba512b9016a0af00c15b; portable zip sha256 3af33f2289e86c4637aa069f08c49b4aaf7a5db91ebb92bc0e5f4f99e04a077b. Hidden run 4: for each service the button path as in run 3, then reopen and WM_CLOSE to the hidden sign-in window: window gone, Options message 'closed before you were signed in', save disabled, data folder removed, trace action closed_by_operator; 15 trace rows, service and action only."
   ],
   "remaining_scope": [
-    "Operator live sign-in for YouTube, Instagram and TikTok in the visible app, and each service's sign-in test on the saved session; whether Google allows sign-in in the window is unknown until then."
+    "Operator live sign-in for YouTube, Instagram and TikTok on the build4 setup, saved by Save or by closing the window, and each service's sign-in test on the saved session; whether Google allows sign-in in the window is unknown until then."
   ],
   "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/"
 }
