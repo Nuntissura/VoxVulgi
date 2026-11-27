@@ -1223,6 +1223,13 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// (app version, earlier app version): the app also runs on a runtime generation qualified for
+/// the earlier version. 0.2.1 uses the runtime inputs 0.1.208 was qualified with, unchanged apart
+/// from yt-dlp, which the app's download-engine workflow updates, so installing the 0.2.1 setup
+/// keeps the installed 0.1.208 runtime (operator decision 2026-11-27, WP-0354: setup and portable
+/// builds, no offline ISO).
+const EARLIER_QUALIFIED_RUNTIME_VERSIONS: &[(&str, &str)] = &[("0.2.1", "0.1.208")];
+
 fn validate_managed_runtime_manifest(
     manifest: &ManagedRuntimeManifest,
     selected_runtime_id: &str,
@@ -1240,11 +1247,13 @@ fn validate_managed_runtime_manifest(
     }
     validate_runtime_token(&manifest.runtime_id, "manifest runtime_id")?;
     validate_runtime_token(&manifest.qualification_id, "qualification_id")?;
-    if !manifest
-        .compatible_app_versions
-        .iter()
-        .any(|version| version == "*" || version == app_version)
-    {
+    if !manifest.compatible_app_versions.iter().any(|version| {
+        version == "*"
+            || version == app_version
+            || EARLIER_QUALIFIED_RUNTIME_VERSIONS
+                .iter()
+                .any(|(app, earlier)| *app == app_version && earlier == version)
+    }) {
         return Err(format!(
             "managed runtime {} is not compatible with app version {}",
             manifest.runtime_id, app_version
@@ -1461,6 +1470,27 @@ mod managed_runtime_tests {
             }),
             "a missing managed FFmpeg must stay an absolute generation path instead of falling back to PATH"
         );
+    }
+
+    #[test]
+    fn app_0_2_1_runs_on_the_runtime_qualified_for_0_1_208_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runtime_root = dir.path().join("runtime");
+        let pointer = create_managed_runtime(&runtime_root, "runtime-1", "0.1.208");
+        activate_managed_runtime(&runtime_root, &pointer).expect("activate");
+        let paths = AppPaths::installed(dir.path().join("user"), runtime_root.clone(), "0.2.1")
+            .expect("0.2.1 keeps the 0.1.208 runtime");
+        assert_eq!(paths.runtime_mode(), RuntimeMode::ManagedOffline);
+        assert_eq!(paths.tools_dir(), runtime_root.join("generations/runtime-1/tools"));
+        let error = AppPaths::installed(dir.path().join("user"), runtime_root.clone(), "0.2.2")
+            .expect_err("another version does not inherit the 0.1.208 runtime");
+        assert!(error.contains("not compatible with app version 0.2.2"), "{error}");
+
+        let older = create_managed_runtime(&runtime_root, "runtime-2", "0.1.207");
+        activate_managed_runtime(&runtime_root, &older).expect("activate");
+        let error = AppPaths::installed(dir.path().join("user"), runtime_root, "0.2.1")
+            .expect_err("0.2.1 refuses a runtime qualified for 0.1.207");
+        assert!(error.contains("not compatible with app version 0.2.1"), "{error}");
     }
 
     #[test]
