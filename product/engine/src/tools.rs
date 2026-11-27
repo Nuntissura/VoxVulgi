@@ -752,11 +752,13 @@ fn downloaded_instagram_provider_files(paths: &AppPaths) -> (std::path::PathBuf,
     (executable, wheel)
 }
 
+/// The exact pinned size and SHA-256 identify the release. Running it is not part of the check:
+/// the PyInstaller one-file executable unpacks about 15 MB to a new temp folder on every run, which
+/// took 2.6 to over 15 seconds under antivirus scanning and failed the status at random.
 fn instagram_executable_is_pinned(executable: &Path) -> bool {
     let pin = &pinned_dependency_manifest::manifest().instagram_profile_provider;
-    std::fs::metadata(executable).is_ok_and(|metadata| metadata.len() == pin.executable_bytes)
+    std::fs::metadata(executable).is_ok_and(|metadata| metadata.is_file() && metadata.len() == pin.executable_bytes)
         && file_sha256_hex(executable).is_some_and(|hash| hash.eq_ignore_ascii_case(&pin.executable_sha256_hex))
-        && tool_version_first_line_with_arg(executable, "--version").is_some_and(|version| version.trim() == pin.version)
 }
 
 pub fn instagram_provider(paths: &AppPaths) -> InstagramProvider {
@@ -14509,6 +14511,27 @@ mod wp0355_instagram_download_tests {
         let status = instagram_profile_provider_status(&paths);
         assert!(status.installed && status.enumerator_ready, "{:?}", status.readiness_error);
         assert_eq!(file_sha256_hex(&paths.instagram_profile_provider_exe()), own_before, "the generation is unchanged");
+    }
+
+    /// Diagnostic: repeats the status check on a runtime copy that already holds the download.
+    #[test]
+    #[ignore]
+    fn instagram_status_on_a_downloaded_provider_is_stable() {
+        let generation = std::path::PathBuf::from(std::env::var_os("VOXVULGI_TEST_MANAGED_GENERATION").expect("VOXVULGI_TEST_MANAGED_GENERATION"));
+        let user = tempfile::tempdir().unwrap();
+        let paths = AppPaths::managed_for_test(user.path().to_path_buf(), generation);
+        let (executable, _) = downloaded_instagram_provider_files(&paths);
+        for round in 0..4 {
+            let started = std::time::Instant::now();
+            let mut probe = crate::cmd::command(&executable);
+            probe.arg("--version");
+            let raw = probe_version_output(&mut probe);
+            let probe_ms = started.elapsed().as_millis();
+            let status = instagram_profile_provider_status(&paths);
+            eprintln!("round {round}: probe {:?} in {probe_ms} ms; status installed={} enumerator_ready={} in {} ms; {:?}",
+                raw.as_ref().map(|output| (output.status.code(), String::from_utf8_lossy(&output.stdout).trim().to_string(), String::from_utf8_lossy(&output.stderr).chars().take(200).collect::<String>())).map_err(|error| error.to_string()),
+                status.installed, status.enumerator_ready, started.elapsed().as_millis() - probe_ms, status.readiness_error);
+        }
     }
 }
 
