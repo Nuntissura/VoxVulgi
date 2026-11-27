@@ -6,7 +6,7 @@
       "name": "youtube.auth.status",
       "read_only": true,
       "effect": "read_only",
-      "description": "Headless-only explicit isolated-root saved auth projection and credential revision for CAS; no values or file locators. Refuses production root.",
+      "description": "Not served by this build (listed under manual_commands_not_served in /agent/capabilities): the session status reader was part of the removed session-import module. Sign-in happens only in the sign-in window in Options; read the sign-in status from the YouTube sign-in section of Options, Video Archiver, through /agent/ui_audit.",
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
@@ -32,7 +32,7 @@
       "name": "youtube.auth.import_session",
       "read_only": false,
       "effect": "credential_mutation_isolated_headless",
-      "description": "Import and test the one operator-granted file in a fresh explicit disposable headless root. Before launch set VOXVULGI_AGENT_AUTH_IMPORT_FILE absolute path and VOXVULGI_AGENT_AUTH_IMPORT_SHA256. Same-open-file input <=256KiB must match grant. Refuses existing credentials and production root even with correct CAS. Read youtube.auth.status, send its generation/fingerprint and exact confirmation, then poll operation.get. Uses original Options normalizer/CAS and saved-session metadata preflight against built-in test URL; no guest retry/browser launch. No credential values or locators in request/receipts; a failed preflight preserves isolated imported session for diagnosis. Production Firefox remains untouched.",
+      "description": "Not served by this build (listed under manual_commands_not_served in /agent/capabilities): session import was removed. Sign-in happens only in the sign-in window: Options, Video Archiver, YouTube sign-in, Sign in to YouTube. No agent route accepts a cookie, session file or file path.",
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
@@ -40,10 +40,7 @@
           "bridge_token",
           "actor_id",
           "command",
-          "operation_id",
-          "confirmation",
-          "expected_credential_generation",
-          "expected_credential_fingerprint"
+          "operation_id"
         ],
         "properties": {
           "bridge_token": {
@@ -57,21 +54,6 @@
           },
           "operation_id": {
             "type": "string"
-          },
-          "confirmation": {
-            "type": "string",
-            "enum": [
-              "YOUTUBE_AUTH_IMPORT:ISOLATED"
-            ]
-          },
-          "expected_credential_generation": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "expected_credential_fingerprint": {
-            "type": "string",
-            "minLength": 64,
-            "maxLength": 64
           }
         }
       }
@@ -104,20 +86,16 @@
     },
     {
       "name": "tools.chrome_connector_export",
-      "description": "Export the exact embedded credential-free Chrome extension into a newly allocated child folder under an existing absolute parent_directory (at most4096 UTF-8 bytes). Uses the same producer as Options. Existing files are never replaced. No browser, file chooser or folder window opens; no cookies are accessed. Re-read every exported file and compare against this build before declaring success. Safe Mode refuses export.",
+      "description": "Not served by this build (listed under manual_commands_not_served in /agent/capabilities): the Chrome connector and its extension files were removed. Sign-in happens only in the sign-in window in Options.",
       "read_only": false,
       "effect": "reversible_state_change",
-      "input": {
-        "parent_directory": "existing absolute writable folder; at most4096 UTF-8 bytes"
-      },
       "input_schema": {
         "type": "object",
         "required": [
           "bridge_token",
           "actor_id",
           "operation_id",
-          "command",
-          "parent_directory"
+          "command"
         ],
         "properties": {
           "bridge_token": {
@@ -131,11 +109,6 @@
           },
           "command": {
             "const": "tools.chrome_connector_export"
-          },
-          "parent_directory": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
           }
         },
         "additionalProperties": false
@@ -2916,8 +2889,8 @@
   ],
   "topics": [
     {
-      "title": "Chrome YouTube session connector",
-      "body": "Options â†’ Video Archiver â†’ YouTube sign-in â†’ choose Chrome. Export Chrome connector folder creates a new folder containing the exact extension embedded in this build without replacing existing files or opening a browser. Agents can use tools.chrome_connector_export with an existing absolute parent_directory, bridge token, actor_id and unique operation_id; poll operation.get, then independently compare exported bytes. That route opens no windows and accesses no cookies. In the signed-in Chrome profile open chrome://extensions, enable Developer mode, Load unpacked, and choose that folder. Open VoxVulgi YouTube connector from Extensions and select Export YouTube session. Then Choose Chrome session export selects its JSON as an unsaved draft; the primary Save and test Chrome session action explicitly replaces the saved credential source using the existing credential revision check and runs the common preflight. Browser selection is a setup draft, not a saved session. Test saved session names and checks only the currently saved source; a saved Firefox result never verifies a staged Chrome import. Saved imported sessions have no recorded browser provenance. Successful YouTube preflight is required for Ready. Chrome stays open; Firefox's direct connection is unchanged. The connector reads only unpartitioned YouTube cookies after a click, performs no upload, cookie writes, background activity, or automatic credential replacement. Keep the downloaded session file private and remove its copy after import; repeat export/import after session expiry. A managed Chrome policy may forbid unpacked extensions; use an approved YouTube-only export instead. Live credential/file-picker controls remain intentionally not agent-operable. The separate youtube.auth.import_session command accepts no credential payload or locator: only a fresh disposable headless process with an explicit prelaunch file+SHA grant may import that one file through original CAS/preflight; production credentials and existing configured sessions are refused. No localhost secret receiver is exposed. Export/selection alone never proves live Chrome authentication."
+      "title": "Sign in to YouTube, Instagram and TikTok",
+      "body": "Signing in happens only in the sign-in window. In Options, open Video Archiver, Instagram Archiver or TikTok Archiver, find YouTube sign-in, Instagram sign-in or TikTok sign-in, and select Sign in to YouTube, Sign in to Instagram or Sign in to TikTok. A separate private VoxVulgi window opens on the service's own sign-in page. Sign in there, then close the window: VoxVulgi saves the sign-in when the window closes and then tests it (YouTube and Instagram). While the window is open, Save sign-in saves at once, Show sign-in window brings the window forward, and Cancel closes it without saving. A window that is not signed in saves nothing. VoxVulgi never stores or types your password, and no cookie is shown, logged or traced. Buttons such as Continue with Google open a small extra window in the same private session; it closes with the sign-in window. Whether Google accepts its sign-in in these windows is not yet verified; for TikTok, Use QR code signs in from the window without Google. Each service keeps one saved sign-in, used by every single download, batch and subscription; subscriptions and jobs have no sign-in of their own. The status reads Signed in, Signed in, not tested, Test did not finish, Sign in again or Not signed in. Test sign-in checks the saved sign-in again, and Sign out removes it. Sign in again means YouTube or Instagram refused the saved sign-in, or the TikTok sign-in expired. Test did not finish means the test could not run to the end, so the sign-in was neither accepted nor rejected; the reason is under Technical detail. Browser sign-in, browser choices, pasted cookies, imported cookie or session files and the Chrome connector are no longer available. A browser or sign-in saved by an earlier version is ignored, not deleted; work that needed it waits and asks you to sign in in Options. For agents: the sign-in controls are declared product actions in /agent/ui_audit; a hidden launch keeps the sign-in window hidden, so a real sign-in is the operator's step. youtube.auth.status, youtube.auth.import_session and tools.chrome_connector_export are not served."
     },
     {
       "title": "Using VoxVulgi",
@@ -2997,7 +2970,7 @@
     },
     {
       "title": "YouTube translated subtitles and sign-in",
-      "body": "YouTube automatic translations receive a 60-second wait before each subtitle request because immediate requests can return HTTP 429. Native/manual captions do not get this additional delay. Your selected browser sign-in remains in use after errors. After verifying that the failure cause is repaired, youtube.return_to_baseline clears the current download hold without deleting evidence or changing saved pacing."
+      "body": "YouTube automatic translations receive a 60-second wait before each subtitle request because immediate requests can return HTTP 429. Native/manual captions do not get this additional delay. Your saved sign-in remains in use after errors. After verifying that the failure cause is repaired, youtube.return_to_baseline clears the current download hold without deleting evidence or changing saved pacing."
     },
     {
       "title": "Localization through the agent bridge",

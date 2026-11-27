@@ -87,8 +87,6 @@ pub struct SurrealTrialWorkers {
 pub struct InstalledDownloadRequest {
     pub auth_cookie: Option<String>,
     pub output_dir: Option<String>,
-    pub use_browser_cookies: Option<bool>,
-    pub browser_cookie_source: Option<String>,
     pub preset_id: Option<String>,
     pub approved_missing_item_ids: Vec<String>,
 }
@@ -113,30 +111,22 @@ impl InstalledDownloadRequest {
             }.into());
         }
         if self.auth_cookie.is_some_and(|cookie| !cookie.trim().is_empty()) {
-            return Err("A sign-in cookie for one download is not supported in this build. \
-                Save the YouTube sign-in in Options > YouTube sign-in instead.".into());
+            return Err("A sign-in cookie for one download is not supported. \
+                Sign in to YouTube in Options instead.".into());
         }
         let settings = crate::jobs::SurrealInstalledSingleSettings::resolve(
-            paths, self.output_dir, self.use_browser_cookies, self.browser_cookie_source, self.preset_id,
+            paths, self.output_dir, self.preset_id,
         ).map_err(|error| error.to_string())?;
         Ok((settings, self.approved_missing_item_ids))
     }
 }
 
-/// Installed desktop only: what an Instagram, TikTok or Image Archiver request asks for that the
-/// installed workers cannot honour. Saved folders, a request's own sign-in cookie, and the browser
-/// of an Instagram or TikTok request are honoured as in SQLite (`surreal_parity_installed_sources`);
-/// an Image Archiver request has no browser sign-in, as in SQLite.
-pub fn validate_installed_provider_request(
-    lane: &str, _auth_cookie: Option<&str>, _output_dir: Option<&str>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<&str>,
-) -> Result<(), String> {
+/// Installed desktop only: the lanes whose requests the installed workers take. A saved folder is
+/// honoured as in SQLite (`surreal_parity_installed_sources`); Instagram and TikTok sign in only
+/// with the session saved from the sign-in window.
+pub fn validate_installed_provider_request(lane: &str, _output_dir: Option<&str>) -> Result<(), String> {
     if !matches!(lane, "instagram" | "tiktok" | "images") {
         return Err("Unknown download lane".into());
-    }
-    let configured = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
-    if lane == "images" && (use_browser_cookies == Some(true) || configured(browser_cookie_source)) {
-        return Err("Image Archiver requests read public pages without browser sign-in in this build.".into());
     }
     Ok(())
 }
@@ -609,16 +599,13 @@ mod installed_request_tests {
     }
 
     #[test]
-    fn provider_lanes_honour_folders_cookies_and_browsers() {
+    fn provider_lanes_honour_folders() {
         for lane in ["instagram", "tiktok", "images"] {
-            assert!(validate_installed_provider_request(lane, None, Some("  "), Some(false), None).is_ok());
-            assert!(validate_installed_provider_request(lane, None, Some("saved_folder"), None, None).is_ok());
-            assert!(validate_installed_provider_request(lane, Some("SID=synthetic"), None, None, None).is_ok());
-            for (browser, source) in [(Some(true), None), (None, Some("firefox"))] {
-                assert_eq!(validate_installed_provider_request(lane, None, None, browser, source).is_ok(), lane != "images");
-            }
+            assert!(validate_installed_provider_request(lane, Some("  ")).is_ok());
+            assert!(validate_installed_provider_request(lane, Some("saved_folder")).is_ok());
+            assert!(validate_installed_provider_request(lane, None).is_ok());
         }
-        assert!(validate_installed_provider_request("youtube", None, None, None, None).is_err());
+        assert!(validate_installed_provider_request("youtube", None).is_err());
     }
 }
 
@@ -1279,43 +1266,31 @@ fn execute_provider(
         }
         let preset = jobs::copied_youtube_refresh_preset(paths, plan)?;
         let entries = jobs::trial_legacy_youtube_refresh(
-            paths, store, plan, work.youtube_session.as_deref(), work.youtube_browser.as_deref(), canceled,
+            paths, store, plan, work.youtube_session.as_deref(), canceled,
             &|progress| store.subscription_index_progress(paths, work, progress),
         )?;
         return Ok(Completed::ProviderIndex(provider, entries, Some(preset)));
     }
     let url = work.params["url"].as_str().ok_or_else(||
         EngineError::InstallFailed("Missing enrolled provider URL".into()))?;
+    // Every Instagram and TikTok request signs in with the session saved from the sign-in window.
     let auth_required = work.params["auth_required"].as_bool().unwrap_or(false);
-    let subscription_session = if work.params["use_subscription_session"] == true {
-        Some(work.params["subscription_id"].as_str().ok_or_else(|| {
-            EngineError::InstallFailed("Missing isolated subscription session identity".into())
-        })?)
-    } else { None };
     if work.kind == provider.refresh_kind() {
         let url = provider.subscription_url(url).map_err(EngineError::InstallFailed)?;
-        // The installed desktop freezes an Instagram or TikTok subscription's folder and browser
-        // into the refresh its downloads come from, as SQLite does when it queues the refresh.
+        // The installed desktop freezes an Instagram or TikTok subscription's folder into the
+        // refresh its downloads come from, as SQLite does when it queues the refresh.
         installed::freeze_subscription_refresh(store, paths, work, !isolated && provider != Provider::Youtube)?;
         let entries = match provider {
             Provider::Youtube => jobs::trial_youtube_refresh(
                 paths, store, &url, desktop.then_some(work.youtube_session.as_deref()), canceled,
                 &|progress| store.subscription_index_progress(paths, work, progress),
             ),
-            // The installed desktop signs in with the browser saved in Options, as in SQLite.
-            Provider::Instagram => match installed::instagram_refresh(store, paths, work, &url, !isolated, canceled)? {
-                Some(entries) => Ok(entries),
-                None => jobs::trial_instagram_refresh_capabilities(
-                    paths, &url, work.params["include_posts"].as_bool().unwrap_or(true),
-                    work.params["include_reels"].as_bool().unwrap_or(true),
-                    work.params["include_stories"].as_bool().unwrap_or(false), auth_required, subscription_session, canceled,
-                ),
-            },
-            // The installed desktop signs in with the subscription's browser, as in SQLite.
-            Provider::Tiktok => match installed::tiktok_refresh(store, paths, work, &url, auth_required, !isolated, canceled)? {
-                Some(entries) => Ok(entries),
-                None => jobs::trial_tiktok_refresh(paths, &url, auth_required, canceled),
-            },
+            Provider::Instagram => jobs::trial_instagram_refresh_capabilities(
+                paths, &url, work.params["include_posts"].as_bool().unwrap_or(true),
+                work.params["include_reels"].as_bool().unwrap_or(true),
+                work.params["include_stories"].as_bool().unwrap_or(false), auth_required, canceled,
+            ),
+            Provider::Tiktok => jobs::trial_tiktok_refresh(paths, &url, auth_required, canceled),
         }?;
         return Ok(Completed::ProviderIndex(provider, entries, None));
     }
@@ -1326,10 +1301,7 @@ fn execute_provider(
         provider.single_url(url).map_err(EngineError::InstallFailed)?
     };
     if work.kind == INSTAGRAM_DISCOVERY && provider == Provider::Instagram {
-        let sources = match installed::instagram_sources(store, paths, work, &url, !isolated, canceled)? {
-            Some(sources) => sources,
-            None => jobs::trial_instagram_single_sources(paths, &url, auth_required, canceled)?,
-        };
+        let sources = jobs::trial_instagram_single_sources(paths, &url, auth_required, canceled)?;
         return Ok(Completed::ProviderIndex(provider, sources.into_iter()
             .map(|url| (url, None, None)).collect(), None));
     }
@@ -1342,12 +1314,12 @@ fn execute_provider(
             work.copied_destination.is_some(), work.youtube_session.as_deref(), isolated, canceled,
         ),
         Provider::Youtube => jobs::trial_youtube_download(paths, store, &url, &work.id, output, canceled),
-        // The installed desktop honours the request's saved folder and browser, as in SQLite.
+        // The installed desktop honours the request's saved folder, as in SQLite.
         Provider::Instagram => match installed::instagram_download(
             store, paths, work, &url, output, auth_required, !isolated, canceled,
         )? {
             Some(path) => Ok(path),
-            None => jobs::trial_instagram_download(paths, &url, &work.id, output, auth_required, subscription_session, canceled),
+            None => jobs::trial_instagram_download(paths, &url, &work.id, output, auth_required, canceled),
         },
         Provider::Tiktok => match installed::tiktok_download(
             store, paths, work, &url, output, auth_required, !isolated, canceled,

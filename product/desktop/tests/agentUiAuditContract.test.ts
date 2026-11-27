@@ -119,12 +119,16 @@ test("operator-equivalent actions require bounded stable actor attribution", () 
 test("YouTube operator controls opt into bounded semantic actions without exposing credentials", () => {
   const options = readRepoFile("src", "pages", "OptionsPage.tsx");
   const audit = readRepoFile("src", "lib", "agentUiAudit.ts");
-  assert.match(options, /data-agent-action-id="youtube\.browser-source"[\s\S]{0,180}data-agent-input-kind="select"/);
   assert.match(audit, /available_choices: inputKind === "select" \? availableChoices : null/);
   assert.match(audit, /\.slice\(0, 100\)/);
   assert.match(audit, /filter\(\(option\) => !option\.disabled\)/);
-  assert.match(options, /data-agent-action-id="youtube\.connect-selected-browser"[\s\S]{0,260}onClick=\{connectYoutubeBrowser\}/);
-  assert.match(options, /data-agent-action-id="youtube\.test-current-session"[\s\S]{0,260}onClick=\{testCurrentYoutubeAuth\}/);
+  // WP-0355: sign-in happens only in the sign-in window; the agent opens, saves, closes and tests it.
+  for (const action of ["open", "save", "close"]) {
+    assert.match(options, new RegExp(`data-agent-action-id=\\{\`\\$\\{provider\\}\\.sign-in-window\\.${action}\`\\}`));
+  }
+  assert.match(options, /data-agent-action-id=\{`\$\{provider\}\.test-current-session`\}[\s\S]{0,200}onClick=\{view\.onTest\}/);
+  assert.match(options, /onTest: \(\) => void testCurrentYoutubeAuth\(\)/);
+  assert.doesNotMatch(options, /youtube\.browser-source|youtube\.connect-selected-browser/);
   assert.match(options, /async function testCurrentYoutubeAuth\(\)[\s\S]*?invoke<YoutubeAuthPreflightResult>\("config_youtube_auth_preflight"/);
   assert.match(audit, /isSensitiveAgentInput/);
   assert.match(audit, /cookie\|token\|password\|secret\|credential/);

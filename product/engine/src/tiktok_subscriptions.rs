@@ -1,5 +1,5 @@
 use crate::paths::AppPaths;
-use crate::{jobs, EngineError, Result};
+use crate::{EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use url::Url;
@@ -113,16 +113,6 @@ pub(crate) fn normalize_upsert(req: TiktokSubscriptionUpsert) -> Result<Normaliz
         .output_dir_override
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
-    let browser_cookie_source = if req.use_browser_cookies {
-        Some(
-            jobs::normalize_browser_cookie_source(req.browser_cookie_source.as_deref())?
-                .ok_or_else(|| {
-                    EngineError::InstallFailed("choose a browser for TikTok cookies".to_string())
-                })?,
-        )
-    } else {
-        None
-    };
     let interval = req
         .refresh_interval_minutes
         .unwrap_or(DEFAULT_REFRESH_INTERVAL_MINUTES)
@@ -137,8 +127,9 @@ pub(crate) fn normalize_upsert(req: TiktokSubscriptionUpsert) -> Result<Normaliz
         source_url,
         folder_map,
         output_dir_override,
-        use_browser_cookies: req.use_browser_cookies,
-        browser_cookie_source,
+        // The session saved from the sign-in window is the only sign-in; a browser is not kept.
+        use_browser_cookies: false,
+        browser_cookie_source: None,
         active: req.active,
         interval,
         max_items,

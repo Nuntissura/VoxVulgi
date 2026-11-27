@@ -5,32 +5,28 @@
 
 pub use installed_provider_sources::InstalledProviderRequest;
 pub(crate) use installed_provider_sources::{
-    freeze_subscription_refresh, instagram_download, instagram_refresh, instagram_sources, publish_staged, run_images,
-    saved_download_folder, saved_folder, settle_request_cookie, sweep_request_cookies, tiktok_download, tiktok_refresh,
+    freeze_subscription_refresh, instagram_download, publish_staged, run_images,
+    saved_download_folder, saved_folder, settle_request_cookie, sweep_request_cookies, tiktok_download,
 };
 
-/// The installed desktop (`Startup::Installed`) honours the saved folder, browser and one-request
-/// sign-in cookie of an Instagram, TikTok or Image Archiver request, and the folders and browsers of
-/// their subscriptions, as the SQLite desktop does. Request settings are frozen into the job
-/// parameters at enqueue, like SQLite `make_params`; a request cookie is the job's own
+/// The installed desktop (`Startup::Installed`) honours the saved folder of an Instagram, TikTok or
+/// Image Archiver request and the folders of their subscriptions, as the SQLite desktop does, and
+/// an Image Archiver request's one-request cookie. Instagram and TikTok sign in only with the
+/// session saved from the sign-in window. Request settings are frozen into the job parameters at
+/// enqueue, like SQLite `make_params`; an image request cookie is the job's own
 /// `secrets/jobs/<id>.cookie.txt`, as in SQLite. Copies of a profile never reach this module.
 mod installed_provider_sources {
     use std::io::Read;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
-    use std::time::Duration;
 
     use serde_json::{json, Map, Value};
     use url::Url;
     use uuid::Uuid;
 
     use crate::image_batch::{self, ImageAcquisition, ImageBatchRequest, ImageBatchSummary};
-    use crate::jobs::surreal_instagram as instagram;
     use crate::jobs::surreal_tiktok as tiktok;
-    use crate::jobs::{
-        self, InstagramAuthMutationReceipt, InstagramAuthPreflightResult, JobRow, YtDlpDestination,
-    };
-    use crate::library::{canonical_media_source, CanonicalMediaSource};
+    use crate::jobs::{self, JobRow, YtDlpDestination};
+    use crate::library::canonical_media_source;
     use crate::paths::AppPaths;
     use crate::surreal_desktop_jobs::exact_id_binding;
     use crate::surreal_parity_runtime_settings::{installed_job_cookie_file, installed_job_sign_in, JobCookieFile};
@@ -38,9 +34,7 @@ mod installed_provider_sources {
     use crate::surreal_trial_providers::INSTAGRAM_DISCOVERY;
     use crate::surreal_trial_work_store::{now_ms, TrialWork};
     use crate::surreal_trial_workers::{validate_installed_provider_request, SurrealTrialWorkers};
-    use crate::{cmd, config, tools, EngineError, Result};
-
-    type IndexedAsset = (String, Option<String>, Option<i64>);
+    use crate::{config, EngineError, Result};
 
     /// Writes the request settings into the parameters of jobs this request created or reopened.
     /// A job that left the queue, or whose parameters changed, is not touched.
@@ -102,20 +96,18 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
     RETURN NONE;
 "#;
 
-    const SETTING_KEYS: [&str; 3] = ["output_dir", "use_browser_cookies", "browser_cookie_source"];
+    const SETTING_KEYS: [&str; 1] = ["output_dir"];
 
     fn failed(message: impl Into<String>) -> EngineError {
         EngineError::InstallFailed(message.into())
     }
 
     /// The options of one SQLite `jobs_enqueue_instagram_batch`, `jobs_enqueue_tiktok_batch` or
-    /// `jobs_enqueue_image_batch` request. For images the cookie travels in the request itself.
+    /// `jobs_enqueue_image_batch` request. Instagram and TikTok sign in only with the session saved
+    /// from the sign-in window; an image crawl's cookie travels in the request itself.
     #[derive(Default)]
     pub struct InstalledProviderRequest {
-        pub auth_cookie: Option<String>,
         pub output_dir: Option<String>,
-        pub use_browser_cookies: Option<bool>,
-        pub browser_cookie_source: Option<String>,
     }
 
     /// A folder a saved download may write to: SQLite `requested_directory` takes any absolute
@@ -148,42 +140,17 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             if crate::surreal_desktop_localization::self_contained_profile(paths) {
                 return Err("Saved download settings are available only in the installed profile".into());
             }
-            validate_installed_provider_request(
-                lane, self.auth_cookie.as_deref(), self.output_dir.as_deref(), self.use_browser_cookies,
-                self.browser_cookie_source.as_deref(),
-            )?;
+            validate_installed_provider_request(lane, self.output_dir.as_deref())?;
             let error = |error: EngineError| error.to_string();
-            // SQLite `normalize_auth_cookie` for Instagram and TikTok requests.
-            let cookie = match lane {
-                "images" => image_cookie,
-                _ => jobs::normalize_auth_cookie(self.auth_cookie).map_err(error)?,
-            };
+            let cookie = if lane == "images" { image_cookie } else { None };
             let mut folder = jobs::normalize_output_dir(self.output_dir)
                 .map(|folder| resolve_folder(paths, &folder)).transpose().map_err(error)?;
             if let (None, Some(subdir)) = (&folder, image_subdir) {
                 folder = Some(paths.effective_download_dir().map_err(|error| error.to_string())?.join("images").join(subdir));
             }
-            let browser = match lane {
-                "instagram" => jobs::browser_cookie_source_for_request(
-                    self.use_browser_cookies.unwrap_or(false), self.browser_cookie_source.as_deref(),
-                ).map_err(error)?,
-                // SQLite `enqueue_download_tiktok_batch_with_subscription`: the request's browser,
-                // else the TikTok browser saved in the provider transfer settings.
-                "tiktok" => {
-                    let saved = config::load_provider_transfer_settings(paths).map_err(error)?.tiktok_browser_cookie_source;
-                    let requested = self.browser_cookie_source.or(saved);
-                    let use_browser = self.use_browser_cookies.unwrap_or(false) || requested.is_some();
-                    jobs::browser_cookie_source_for_request(use_browser, requested.as_deref()).map_err(error)?
-                }
-                _ => None,
-            };
             let mut settings = Map::new();
             if let Some(folder) = folder {
                 settings.insert("output_dir".into(), json!(folder.to_string_lossy()));
-            }
-            if let Some(browser) = browser {
-                settings.insert("use_browser_cookies".into(), json!(true));
-                settings.insert("browser_cookie_source".into(), json!(browser));
             }
             Ok(Frozen { settings, cookie })
         }
@@ -256,8 +223,8 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
                     // into another folder.
                     self.roll_back_request(paths, &mine);
                     Err(match (rows, missing) {
-                        (Err(error), _) => format!("The request's folder or browser could not be saved, so its jobs were canceled: {error}"),
-                        (_, Some(id)) => format!("Job {id} was queued without this request's folder or browser, so the request's jobs were canceled"),
+                        (Err(error), _) => format!("The request's folder could not be saved, so its jobs were canceled: {error}"),
+                        (_, Some(id)) => format!("Job {id} was queued without this request's folder, so the request's jobs were canceled"),
                         (Ok(_), None) => unreachable!(),
                     })
                 }
@@ -270,8 +237,6 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
     struct JobRequest {
         /// The folder it saves to, shared with other downloads (SQLite `output_dir`).
         folder: Option<PathBuf>,
-        /// The browser its request or subscription named.
-        browser: Option<String>,
         /// The job whose `secrets/jobs/<id>.cookie.txt` holds the request's own cookie.
         cookie_owner: Option<String>,
         /// The Instagram discovery job that queued this download, when the cookie is that job's.
@@ -312,12 +277,10 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             let cookie_owner = own_cookie(paths, &work.id);
             let own_settings = SETTING_KEYS.iter().any(|key| !work.params[*key].is_null());
             if own_settings || work.track != "instagram_single" || work.kind != "download_direct_url" {
-                let (folder, browser) = download_settings(paths, &work.params)?;
-                return Ok(JobRequest { folder, browser, cookie_owner, discovery: None });
+                let folder = download_settings(paths, &work.params)?;
+                return Ok(JobRequest { folder, cookie_owner, discovery: None });
             }
-            // A download an Instagram post's discovery queued takes that request's folder and
-            // browser; its cookie is its own copy of the request cookie (`settle_request_cookie`),
-            // or the discovery's file until that copy exists.
+            // A download an Instagram post's discovery queued takes that request's folder.
             let (bound, uuid_reference) = exact_id_binding(&work.id);
             let parent = self.query(PARENT_REQUEST, json!({"bound": bound, "uuid_reference": uuid_reference}))
                 .map_err(failed)?;
@@ -328,36 +291,28 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             if parent["type"] != INSTAGRAM_DISCOVERY {
                 return Ok(JobRequest { cookie_owner, ..JobRequest::default() });
             }
-            let (folder, browser) = request_settings(paths, &serde_json::from_str(params)?)?;
+            let folder = request_settings(paths, &serde_json::from_str(params)?)?;
             let discovery = own_cookie(paths, id);
-            Ok(JobRequest { folder, browser, cookie_owner: cookie_owner.or_else(|| discovery.clone()), discovery })
+            Ok(JobRequest { folder, cookie_owner: cookie_owner.or_else(|| discovery.clone()), discovery })
         }
 
-        /// SQLite `instagram_subscription_output_dir` / `tiktok_subscription_output_dir` and the
-        /// browser SQLite gives a subscription's refresh and downloads. As in SQLite the refresh
-        /// freezes both (`freeze_subscription_refresh`) and its downloads take them from it; a
-        /// download migrated from SQLite keeps the folder and browser its parameters carry.
+        /// SQLite `instagram_subscription_output_dir` / `tiktok_subscription_output_dir`. As in
+        /// SQLite the refresh freezes the folder (`freeze_subscription_refresh`) and its downloads
+        /// take it from there; a download migrated from SQLite keeps the folder it carries.
         fn subscription_request(&self, paths: &AppPaths, work: &TrialWork, service: &str) -> Result<JobRequest> {
             let cookie_owner = own_cookie(paths, &work.id);
-            let (own_folder, own_browser) = download_settings(paths, &work.params)?;
+            let own_folder = download_settings(paths, &work.params)?;
             let download = work.kind == "download_direct_url";
-            if own_folder.is_some() || (!download && own_browser.is_some()) {
-                return Ok(JobRequest { folder: own_folder, browser: own_browser, cookie_owner, discovery: None });
+            if own_folder.is_some() || !download {
+                return Ok(JobRequest { folder: own_folder, cookie_owner, discovery: None });
             }
-            if download {
-                if let Some((folder, browser)) = self.frozen_refresh_settings(paths, work, service)? {
-                    return Ok(JobRequest { folder: Some(folder), browser: own_browser.or(browser), cookie_owner, discovery: None });
-                }
+            if let Some(folder) = self.frozen_refresh_settings(paths, work, service)? {
+                return Ok(JobRequest { folder: Some(folder), cookie_owner, discovery: None });
             }
             let Some(row) = self.subscription_row(service, &work.params)? else {
-                return Ok(JobRequest { folder: own_folder, browser: own_browser, cookie_owner, discovery: None });
+                return Ok(JobRequest { folder: None, cookie_owner, discovery: None });
             };
-            let folder = if download { Some(subscription_folder(paths, service, &row)?) } else { None };
-            let browser = match own_browser {
-                Some(browser) => Some(browser),
-                None => subscription_browser(paths, service, &row)?,
-            };
-            Ok(JobRequest { folder, browser, cookie_owner, discovery: None })
+            Ok(JobRequest { folder: Some(subscription_folder(paths, service, &row)?), cookie_owner, discovery: None })
         }
 
         fn subscription_row(&self, service: &str, params: &Value) -> Result<Option<Value>> {
@@ -369,10 +324,10 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             Ok(rows.first().cloned().filter(Value::is_object))
         }
 
-        /// The folder and browser the refresh that queued this download froze, if it froze them.
+        /// The folder the refresh that queued this download froze, if it froze one.
         fn frozen_refresh_settings(
             &self, paths: &AppPaths, work: &TrialWork, service: &str,
-        ) -> Result<Option<(PathBuf, Option<String>)>> {
+        ) -> Result<Option<PathBuf>> {
             let (bound, uuid_reference) = exact_id_binding(&work.id);
             let parent = self.query(PARENT_REQUEST, json!({"bound": bound, "uuid_reference": uuid_reference}))
                 .map_err(failed)?;
@@ -385,7 +340,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             let Some(folder) = params["output_dir"].as_str().map(str::trim).filter(|folder| !folder.is_empty()) else {
                 return Ok(None);
             };
-            Ok(Some((resolve_folder(paths, folder)?, jobs::normalize_browser_cookie_source(params["browser_cookie_source"].as_str())?)))
+            Ok(Some(resolve_folder(paths, folder)?))
         }
 
         /// An Instagram post request's cookie belongs to its discovery job until that job has
@@ -442,7 +397,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
     /// `images` the subscription's own subfolder; a single crawl without a folder keeps its own.
     fn image_request(paths: &AppPaths, work: &TrialWork) -> Result<JobRequest> {
         let cookie_owner = own_cookie(paths, &work.id);
-        let (folder, _) = request_settings(paths, &work.params)?;
+        let folder = request_settings(paths, &work.params)?;
         let subscription = !work.params["source_subscription_id"].is_null();
         let folder = match (folder, work.params["output_subdir"].as_str().map(str::trim).filter(|subdir| !subdir.is_empty())) {
             (Some(folder), _) => Some(folder),
@@ -451,7 +406,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             }
             _ => None,
         };
-        Ok(JobRequest { folder, browser: None, cookie_owner, discovery: None })
+        Ok(JobRequest { folder, cookie_owner, discovery: None })
     }
 
     /// SQLite `instagram_subscription_output_dir` and `tiktok_subscription_output_dir`.
@@ -472,28 +427,8 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         resolve_folder(paths, &root.join("subscriptions").join(folder_map).to_string_lossy())
     }
 
-    /// The browser SQLite gives a subscription's refresh and downloads.
-    fn subscription_browser(paths: &AppPaths, service: &str, row: &Value) -> Result<Option<String>> {
-        let flag = |value: &Value| value == &json!(true) || value == &json!(1);
-        let named = jobs::normalize_browser_cookie_source(row["browser_cookie_source"].as_str())?;
-        Ok(match service {
-            // SQLite `queue_subscription_internal`: the subscription's browser, the browser saved in
-            // Options, then the historical Firefox default of a sign-in subscription.
-            "instagram" => named.or_else(|| jobs::resolve_global_instagram_browser_source(paths))
-                .or_else(|| flag(&row["use_browser_cookies"]).then(|| "firefox".to_owned())),
-            // SQLite `queue_row` and `enqueue_tiktok_subscription_refresh_v1`: the browser of a
-            // sign-in subscription, else the TikTok browser in the provider transfer settings.
-            _ => match named.filter(|_| flag(&row["use_browser_cookies"])) {
-                Some(browser) => Some(browser),
-                None => jobs::normalize_browser_cookie_source(
-                    config::load_provider_transfer_settings(paths)?.tiktok_browser_cookie_source.as_deref(),
-                )?,
-            },
-        })
-    }
-
-    /// Writes the subscription's folder and browser into the running refresh's parameters (only
-    /// this claim's attempt), so its downloads use the folder resolved when the refresh ran, as
+    /// Writes the subscription's folder into the running refresh's parameters (only this claim's
+    /// attempt), so its downloads use the folder resolved when the refresh ran, as
     /// SQLite freezes `output_dir` into the refresh it queues. A refresh that already carries a
     /// folder (migrated from SQLite, or frozen by an earlier attempt) keeps it.
     pub(crate) fn freeze_subscription_refresh(
@@ -507,7 +442,6 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         }
         let Some(row) = store.subscription_row(service, &work.params)? else { return Ok(()) };
         let folder = subscription_folder(paths, service, &row)?;
-        let browser = subscription_browser(paths, service, &row)?;
         let (bound, uuid_reference) = exact_id_binding(&work.id);
         let binding = json!({"bound": bound, "uuid_reference": uuid_reference});
         let stored = store.query(
@@ -517,10 +451,6 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         let Some(stored) = stored.first().and_then(Value::as_str).map(str::to_owned) else { return Ok(()) };
         let mut params: Value = serde_json::from_str(&stored)?;
         params["output_dir"] = json!(folder.to_string_lossy());
-        if let Some(browser) = browser {
-            params["use_browser_cookies"] = json!(true);
-            params["browser_cookie_source"] = json!(browser);
-        }
         let mut change = binding;
         change["attempt"] = json!(work.attempt);
         change["nonce"] = json!(work.claim_nonce);
@@ -531,32 +461,28 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         Ok(())
     }
 
-    /// The saved folder (resolved like SQLite) and request browser in a job's parameters.
-    fn request_settings(paths: &AppPaths, params: &Value) -> Result<(Option<PathBuf>, Option<String>)> {
-        let folder = params["output_dir"].as_str().map(str::trim).filter(|folder| !folder.is_empty())
-            .map(|folder| resolve_folder(paths, folder)).transpose()?;
-        let browser = jobs::browser_cookie_source_for_request(
-            params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str(),
-        )?;
-        Ok((folder, browser))
+    /// The saved folder (resolved like SQLite) in a job's parameters.
+    fn request_settings(paths: &AppPaths, params: &Value) -> Result<Option<PathBuf>> {
+        params["output_dir"].as_str().map(str::trim).filter(|folder| !folder.is_empty())
+            .map(|folder| resolve_folder(paths, folder)).transpose()
     }
 
     /// The same for a download of the SQLite application, which may name a subfolder of the
     /// download folder instead.
-    fn download_settings(paths: &AppPaths, params: &Value) -> Result<(Option<PathBuf>, Option<String>)> {
-        let (folder, browser) = request_settings(paths, params)?;
+    fn download_settings(paths: &AppPaths, params: &Value) -> Result<Option<PathBuf>> {
+        let folder = request_settings(paths, params)?;
         let subdir = params["output_subdir"].as_str().map(str::trim).filter(|subdir| !subdir.is_empty());
-        let (None, Some(subdir)) = (&folder, subdir) else { return Ok((folder, browser)) };
+        let (None, Some(subdir)) = (&folder, subdir) else { return Ok(folder) };
         let relative = Path::new(subdir);
         if subdir.contains('\0') || !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
             return Err(failed("The saved subfolder must stay within the download folder"));
         }
-        Ok((Some(paths.effective_download_dir()?.join(relative)), browser))
+        Ok(Some(paths.effective_download_dir()?.join(relative)))
     }
 
     /// The folder a download's own parameters name, if any.
     pub(crate) fn saved_download_folder(paths: &AppPaths, params: &Value) -> Result<Option<PathBuf>> {
-        Ok(download_settings(paths, params)?.0)
+        download_settings(paths, params)
     }
 
     /// Installed desktop start: settles the request cookies of Instagram discovery jobs that ended
@@ -693,249 +619,8 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         }
     }
 
-    impl SurrealTrial {
-        /// Installed desktop: SQLite `replace_global_instagram_auth_cookie`, browser included.
-        pub fn desktop_replace_installed_instagram_auth(
-            &self, paths: &AppPaths, cookie: Option<String>, browser_cookie_source: Option<String>,
-            expected_generation: Option<u64>, expected_fingerprint: Option<&str>,
-        ) -> Result<InstagramAuthMutationReceipt> {
-            if crate::surreal_desktop_localization::self_contained_profile(paths) {
-                return Err(failed("Browser sign-in is available only in the installed profile"));
-            }
-            jobs::replace_global_instagram_auth_cookie_with(
-                paths, cookie, browser_cookie_source, expected_generation, expected_fingerprint,
-                |paths| self.clear_desktop_instagram_auth_block(paths),
-            )
-        }
-
-        /// Installed desktop: SQLite `instagram_auth_preflight`. A saved cookie is tested as
-        /// `desktop_instagram_auth_preflight` does; a saved browser as the SQLite desktop does.
-        pub fn desktop_installed_instagram_auth_preflight(
-            &self, paths: &AppPaths, url: Option<String>,
-        ) -> Result<InstagramAuthPreflightResult> {
-            let url = jobs::normalize_direct_url(url.as_deref().unwrap_or(jobs::DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL))?;
-            if !jobs::is_instagram_url(&url) {
-                return Err(failed("Instagram auth preflight requires an instagram.com URL"));
-            }
-            let (revision, cookie, browser) =
-                jobs::instagram_auth_snapshot_with(paths, |paths| self.clear_desktop_instagram_auth_block(paths))?;
-            if cookie.is_some() {
-                return self.desktop_instagram_auth_preflight(paths, Some(url));
-            }
-            let (ok, title, message) = match browser {
-                None => (false, None, "No saved Instagram session was found. Choose a browser to connect or paste your Instagram cookie in Options first.".to_owned()),
-                Some(source) => {
-                    let args = jobs::build_youtube_browser_auth_preflight_args(&url, &source);
-                    match jobs::run_yt_dlp(paths, &args, None, 90, None) {
-                        Ok(output) => {
-                            let title = String::from_utf8_lossy(&output.stdout).lines().map(str::trim)
-                                .find(|line| !line.is_empty()).map(str::to_owned);
-                            let message = match &title {
-                                Some(title) => format!("Instagram accepted the connected browser session for: {title}"),
-                                None => "Instagram accepted the connected browser session.".to_owned(),
-                            };
-                            (true, title, message)
-                        }
-                        Err(error) => (false, None, format!(
-                            "Instagram rejected the {source} browser session (or browser cookies could not be read). Re-authenticate in {source}. Detail: {}",
-                            jobs::redact_auth_credential_locators(&error.to_string()),
-                        )),
-                    }
-                }
-            };
-            if self.desktop_instagram_auth_revision(paths)? != revision {
-                return Err(failed("Instagram credential preflight became stale because the saved credentials changed"));
-            }
-            Ok(InstagramAuthPreflightResult {
-                ok, url, title, message, checked_at_ms: now_ms(),
-                credential_generation: revision.credential_generation,
-                credential_fingerprint: revision.credential_fingerprint,
-            })
-        }
-    }
-
-    /// A provider session imported from a browser, removed when the attempt ends.
-    struct BrowserSession(PathBuf);
-
-    impl Drop for BrowserSession {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    /// How an installed Instagram attempt signs in when it does not take the shared path.
-    enum InstagramSignIn {
-        /// The request's own cookie file, given to the enumerator as SQLite gives it.
-        Cookie(PathBuf),
-        Browser(BrowserSession),
-    }
-
-    impl InstagramSignIn {
-        fn args(&self, command: &mut Command) {
-            match self {
-                Self::Cookie(path) => command.arg("--cookie-header-file").arg(path),
-                Self::Browser(session) => command.arg("--session-file").arg(&session.0)
-                    .arg("--session-user").arg("instaloader_session"),
-            };
-        }
-    }
-
-    /// SQLite `resolve_instagram_single_post_targets`: the profile provider imports the browser's
-    /// Instagram session, which the enumerator then loads. The session file lives in the profile's
-    /// secrets folder for this attempt only. Its contents are never read, logged or copied here.
-    fn import_browser_session(paths: &AppPaths, browser: &str, canceled: &dyn Fn() -> bool) -> Result<BrowserSession> {
-        let executable = tools::ensure_instagram_profile_provider(paths)?;
-        let state_dir = paths.config_dir().join("instagram_single_resolver");
-        std::fs::create_dir_all(&state_dir)?;
-        let secrets = crate::surreal_copy_destination::isolated_child_directory(&paths.base_dir.canonicalize()?, "secrets")?;
-        let session = BrowserSession(secrets.join(format!("instagram_browser_{}.session", Uuid::new_v4().simple())));
-        let mut command = cmd::command(&executable);
-        command.arg("--quiet").arg("--load-cookies").arg(browser).arg("--sessionfile").arg(&session.0)
-            .env("LOCALAPPDATA", &state_dir);
-        let output = cmd::run_owned_output(&mut command, Duration::from_secs(180), || canceled());
-        if canceled() {
-            return Err(EngineError::JobInterruptedByShutdown);
-        }
-        if !output.is_ok_and(|output| output.status.success()) || !session.0.is_file() {
-            return Err(failed("Instagram browser session could not be imported; reconnect the selected browser in Options"));
-        }
-        Ok(session)
-    }
-
-    /// SQLite's sign-in order for an Instagram enumeration (`run_instagram_profile_enumerator`,
-    /// `resolve_instagram_single_post_targets`): the browser the request or subscription named,
-    /// else the browser saved in Options; then the job's own cookie; then the cookie saved in
-    /// Options (the shared path). A subscription session keeps the shared path.
-    fn instagram_sign_in(
-        store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, canceled: &dyn Fn() -> bool,
-    ) -> Result<(JobRequest, Option<InstagramSignIn>)> {
-        let mut request = store.installed_job_request(paths, work)?;
-        if let Some(discovery) = request.discovery.take() {
-            // A download started before its discovery's cookie was settled takes its own copy now.
-            store.settle_request_cookie(paths, &discovery);
-            request.cookie_owner = own_cookie(paths, &work.id).or_else(|| own_cookie(paths, &discovery));
-        }
-        if work.params["use_subscription_session"] == true {
-            return Ok((request, None));
-        }
-        let browser = request.browser.clone().or_else(|| jobs::resolve_global_instagram_browser_source(paths));
-        if let Some(browser) = browser {
-            let session = import_browser_session(paths, &browser, canceled)?;
-            return Ok((request, Some(InstagramSignIn::Browser(session))));
-        }
-        if let Some(owner) = request.cookie_owner.as_deref() {
-            let path = paths.job_cookie_secret_path(owner);
-            return Ok((request, Some(InstagramSignIn::Cookie(path))));
-        }
-        Ok((request, None))
-    }
-
-    /// `surreal_instagram::resolve_single`, signed in (stories included).
-    fn resolve_single(
-        paths: &AppPaths, url: &str, sign_in: &InstagramSignIn, canceled: &dyn Fn() -> bool,
-    ) -> Result<(CanonicalMediaSource, Vec<instagram::ResolvedAsset>)> {
-        let url = instagram::instagram_url(url)?;
-        let parts = instagram::segments(&url);
-        let source = instagram::canonical_instagram_source(url.as_str())?;
-        let enumeration = match parts.as_slice() {
-            [kind @ ("p" | "reel" | "reels" | "tv"), shortcode] if instagram::valid_shortcode(shortcode) => {
-                let kind = if matches!(*kind, "reel" | "reels") { "reel" } else { "post" };
-                instagram::enumerate(paths, 180, false, None, canceled, |command| {
-                    command.arg("--post-shortcode").arg(shortcode).arg("--post-kind").arg(kind);
-                    sign_in.args(command);
-                })?
-            }
-            ["stories", username, id]
-                if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && username.len() <= 30
-                    && username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_')) =>
-            {
-                instagram::enumerate(paths, 180, false, None, canceled, |command| {
-                    command.arg("--profile").arg(username).arg("--include-stories");
-                    sign_in.args(command);
-                })?
-            }
-            _ => return Err(failed("Instagram download requires a post, reel, or individual story URL")),
-        };
-        instagram::require_capabilities(&enumeration)?;
-        let parent_id = source.media_id.split(":asset:").next().unwrap_or_default();
-        let mut matching = enumeration.items.iter().filter(|item| {
-            canonical_media_source(&item.source_url)
-                .is_some_and(|candidate| candidate.service == "instagram" && candidate.media_id == parent_id)
-        });
-        let item = matching.next().ok_or_else(|| failed("Instagram provider did not return the requested media"))?;
-        if matching.next().is_some() {
-            return Err(failed("Instagram provider returned duplicate requested media"));
-        }
-        Ok((source, instagram::resolved_assets(item)?))
-    }
-
-    /// Installed worker: an Instagram profile refresh signed in with a browser or cookie. `None`
-    /// keeps the shared refresh.
-    pub(crate) fn instagram_refresh(
-        store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, url: &str, installed: bool, canceled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<IndexedAsset>>> {
-        if !installed {
-            return Ok(None);
-        }
-        let Some(sign_in) = instagram_sign_in(store, paths, work, canceled)?.1 else { return Ok(None) };
-        let (posts, reels, stories) = (
-            work.params["include_posts"].as_bool().unwrap_or(true), work.params["include_reels"].as_bool().unwrap_or(true),
-            work.params["include_stories"].as_bool().unwrap_or(false),
-        );
-        let url = instagram::instagram_url(url)?;
-        let username = jobs::instagram_username_from_url(url.as_str())
-            .filter(|_| instagram::segments(&url).len() == 1)
-            .ok_or_else(|| failed("Instagram refresh requires a profile URL"))?;
-        if !(posts || reels || stories) {
-            return Err(failed("Instagram refresh must include posts, reels, or stories"));
-        }
-        let enumeration = instagram::enumerate(paths, 10 * 60, false, None, canceled, |command| {
-            command.arg("--profile").arg(&username);
-            if posts {
-                command.arg("--include-posts");
-            }
-            if reels {
-                command.args(["--include-reels", "--public-reels-page"]);
-            }
-            if stories {
-                command.arg("--include-stories");
-            }
-            sign_in.args(command);
-        })?;
-        if !enumeration.profile.username.eq_ignore_ascii_case(&username) {
-            return Err(failed("Instagram provider returned a different profile"));
-        }
-        instagram::complete_index(enumeration).map(Some)
-    }
-
-    /// Installed worker: the downloads of one Instagram post, signed in. A request cookie stays
-    /// for the downloads this discovery queues; it is removed when none are queued.
-    pub(crate) fn instagram_sources(
-        store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, url: &str, installed: bool, canceled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<String>>> {
-        if !installed {
-            return Ok(None);
-        }
-        let Some(sign_in) = instagram_sign_in(store, paths, work, canceled)?.1 else { return Ok(None) };
-        let result = resolve_single(paths, url, &sign_in, canceled).and_then(|(source, assets)| {
-            if source.media_id.contains(":asset:") {
-                return Ok(vec![instagram::exact_asset(&source, &assets)?.source.canonical_url.clone()]);
-            }
-            Ok(assets.into_iter().map(|asset| asset.source.canonical_url).collect::<Vec<_>>())
-        });
-        // A discovery is never retried automatically: one that queues no download ends here and
-        // its request cookie goes with it, as SQLite removes a job's cookie when it ends.
-        let ends_without_downloads = match &result {
-            Ok(sources) => sources.is_empty(),
-            Err(error) => !matches!(error, EngineError::JobInterruptedByShutdown),
-        };
-        if ends_without_downloads && own_cookie(paths, &work.id).is_some() {
-            jobs::remove_job_cookie_secret(paths, &work.id);
-        }
-        result.map(Some)
-    }
-
-    /// Installed worker: one Instagram asset signed in or into a saved folder. `None` keeps the
+    /// Installed worker: one Instagram asset into a saved folder. It signs in, like every
+    /// Instagram request, only with the session saved from the sign-in window. `None` keeps the
     /// shared download.
     pub(crate) fn instagram_download(
         store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, url: &str, output: &Path,
@@ -944,26 +629,19 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         if !installed {
             return Ok(None);
         }
-        let (request, sign_in) = instagram_sign_in(store, paths, work, canceled)?;
-        if request.folder.is_none() && sign_in.is_none() {
+        let request = store.installed_job_request(paths, work)?;
+        if request.folder.is_none() {
             return Ok(None);
         }
-        let subscription = work.params["subscription_id"].as_str().filter(|_| work.params["use_subscription_session"] == true);
-        let fetch = |directory: &Path| match &sign_in {
-            Some(sign_in) => {
-                let (source, assets) = resolve_single(paths, url, sign_in, canceled)?;
-                let asset = instagram::exact_asset(&source, &assets)?;
-                jobs::transfer_trial_provider_asset(paths, &asset.download_url, &work.id, directory, canceled, asset.kind)
-            }
-            None => jobs::trial_instagram_download(paths, url, &work.id, directory, auth_required, subscription, canceled),
+        let fetch = |directory: &Path| {
+            jobs::trial_instagram_download(paths, url, &work.id, directory, auth_required, canceled)
         };
-        let result = if request.folder.is_some() { publish_staged(output, fetch) } else { fetch(output) };
-        result.map(Some)
+        publish_staged(output, fetch).map(Some)
     }
 
-    /// Installed worker: one TikTok video with the request's cookie or browser or into a saved
-    /// folder, in SQLite's order: the job's own cookie, the TikTok session saved in Options, the
-    /// browser, then the embed and yt-dlp as `trial_tiktok_download`. `None` keeps the shared download.
+    /// Installed worker: one TikTok video into a saved folder, signed in with the session saved
+    /// from the sign-in window when it needs one, then the embed and yt-dlp as
+    /// `trial_tiktok_download`. `None` keeps the shared download.
     pub(crate) fn tiktok_download(
         store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, url: &str, output: &Path,
         auth_required: bool, installed: bool, canceled: &dyn Fn() -> bool,
@@ -971,10 +649,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         if !installed {
             return Ok(None);
         }
-        let request = store.installed_job_request(paths, work)?;
-        let cookie = installed_job_sign_in(paths, &work.id, &work.params);
-        let saved = request.folder.is_some();
-        if request.browser.is_none() && !saved && cookie.is_none() {
+        if store.installed_job_request(paths, work)?.folder.is_none() {
             return Ok(None);
         }
         let (url, _) = tiktok::video_url(url).ok_or_else(|| failed("Invalid TikTok video URL"))?;
@@ -983,23 +658,12 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         }
         // A saved folder is shared with existing media: the publication follows root aliases and
         // its output lock is removed after use, as for installed YouTube downloads.
-        let ytdlp = |cookie: Option<&str>, session: Option<&Path>, browser: Option<&str>| {
-            tiktok_ytdlp(paths, url.as_str(), &work.id, output, cookie, session, browser, !saved, canceled)
-        };
-        if cookie.is_none() {
-            if auth_required {
-                match tiktok::TrialCookieFile::stage(paths) {
-                    Ok(session) => return ytdlp(None, Some(&session.0), None).map(Some),
-                    Err(error) if request.browser.is_none() => return Err(error),
-                    Err(_) => {}
-                }
-            }
-            if let Some(browser) = request.browser.as_deref() {
-                return ytdlp(None, None, Some(browser)).map(Some);
-            }
+        let ytdlp = |session: Option<&Path>| tiktok_ytdlp(paths, url.as_str(), &work.id, output, session, false, canceled);
+        if auth_required {
+            let session = tiktok::TrialCookieFile::stage(paths)?;
+            return ytdlp(Some(&session.0)).map(Some);
         }
-        // SQLite resolves the embed with the request's cookie and downloads with it.
-        let resolved = jobs::resolve_tiktok_embed_video_target(url.as_str(), cookie.as_deref());
+        let resolved = jobs::resolve_tiktok_embed_video_target(url.as_str(), None);
         if let Ok(resolved) = &resolved {
             resolved.persist_metadata()?;
         }
@@ -1008,7 +672,7 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
                 let transfer = |directory: &Path| {
                     jobs::transfer_trial_video(paths, &resolved.target.url, &work.id, directory, canceled)
                 };
-                match if saved { publish_staged(output, transfer) } else { transfer(output) } {
+                match publish_staged(output, transfer) {
                     Ok(path) => return Ok(Some(path)),
                     Err(error @ (EngineError::JobInterruptedByShutdown | EngineError::RetryableVerifiedMedia(_))) => {
                         return Err(error);
@@ -1019,52 +683,18 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
             Ok(_) => failed("TikTok embed returned an unsupported media URL"),
             Err(error) => error,
         };
-        match ytdlp(cookie.as_deref(), None, None) {
+        match ytdlp(None) {
             Err(error @ EngineError::RetryableVerifiedMedia(_)) => Err(error),
             Err(error) => Err(jobs::direct_download_fallback_error(url.as_str(), direct_error, error)),
             Ok(path) => Ok(Some(path)),
         }
     }
 
-    /// Installed worker: a TikTok profile refresh with its subscription's browser (SQLite
-    /// `expand_yt_dlp_entries_scoped_with_sleep` with the browser), when no TikTok session saved in
-    /// Options signs it in. `None` keeps the shared refresh.
-    pub(crate) fn tiktok_refresh(
-        store: &SurrealTrial, paths: &AppPaths, work: &TrialWork, url: &str, auth_required: bool, installed: bool,
-        canceled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<IndexedAsset>>> {
-        if !installed {
-            return Ok(None);
-        }
-        let Some(browser) = store.installed_job_request(paths, work)?.browser else { return Ok(None) };
-        if auth_required && store.desktop_tiktok_auth_status(paths).is_ok_and(|status| status.configured) {
-            return Ok(None);
-        }
-        let url = tiktok::source_url(url)
-            .filter(|url| tiktok::valid_handle(url.path().trim_matches('/')))
-            .ok_or_else(|| failed("Invalid TikTok profile URL"))?;
-        if canceled() {
-            return Err(EngineError::JobInterruptedByShutdown);
-        }
-        let mut args = jobs::playlist_index::flat_metadata_args(url.as_str(), None);
-        args.retain(|arg| arg != "--ignore-errors" && arg != "--no-warnings");
-        args.extend(["--abort-on-error", "--sleep-requests", "2", "--cookies-from-browser"].map(str::to_owned));
-        args.push(browser);
-        let output = jobs::run_trial_yt_dlp(paths, &args, None, jobs::YT_DLP_EXPAND_TIMEOUT_SECS, None, canceled)?;
-        if canceled() {
-            return Err(EngineError::JobInterruptedByShutdown);
-        }
-        tiktok::parse_refresh_items(&output.stdout, &output.stderr).map(Some)
-    }
-
-
-    /// `trial_ytdlp_video_download` for TikTok with a cookie, session file or browser and the
-    /// destination's isolation: the default preset and the TikTok single transfer policy, MKV
-    /// output enforced.
-    #[allow(clippy::too_many_arguments)]
+    /// `trial_ytdlp_video_download` for TikTok with the saved session file and the destination's
+    /// isolation: the default preset and the TikTok single transfer policy, MKV output enforced.
     fn tiktok_ytdlp(
-        paths: &AppPaths, url: &str, id: &str, output: &Path, cookie: Option<&str>, cookie_file: Option<&Path>,
-        browser: Option<&str>, isolated: bool, canceled: &dyn Fn() -> bool,
+        paths: &AppPaths, url: &str, id: &str, output: &Path, cookie_file: Option<&Path>,
+        isolated: bool, canceled: &dyn Fn() -> bool,
     ) -> Result<PathBuf> {
         let source = canonical_media_source(url)
             .filter(|source| source.service == "tiktok" && source.media_id.strip_prefix("video:")
@@ -1078,9 +708,9 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         let lane = settings.policy_for_track("tiktok_single");
         let sleep_interval = lane.map(|lane| lane.sleep_interval_secs).unwrap_or(preset.yt_dlp_sleep_interval);
         jobs::download_yt_dlp_url_to_library(
-            paths, &source.canonical_url, id, "tiktok", cookie,
+            paths, &source.canonical_url, id, "tiktok", None,
             YtDlpDestination::Trial { output_dir: output, canceled, youtube: None, cookie_file, isolated },
-            browser.is_some(), browser, Some(&preset.path_template), Some(&preset.filename_template),
+            Some(&preset.path_template), Some(&preset.filename_template),
             None, None, preset.yt_dlp_retries, preset.yt_dlp_fragment_retries,
             lane.map(|lane| lane.concurrent_fragments).unwrap_or(preset.yt_dlp_concurrent_fragments),
             lane.and_then(|lane| lane.limit_rate.as_deref()).or(preset.yt_dlp_limit_rate.as_deref()),

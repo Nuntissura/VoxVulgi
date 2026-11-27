@@ -1,5 +1,5 @@
 use crate::paths::AppPaths;
-use crate::{jobs, library, persistence, EngineError, Result};
+use crate::{library, persistence, EngineError, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -898,14 +898,9 @@ fn is_media_file_ext(path: &Path) -> bool {
     )
 }
 
+/// A subscription keeps no sign-in of its own and no browser: the session saved from the sign-in
+/// window is the only sign-in.
 pub(crate) fn normalize_copied_upsert(req: YoutubeSubscriptionUpsert) -> Result<NormalizedSubscriptionInput> {
-    normalize_subscription_upsert(req, jobs::normalize_auth_cookie_inline)
-}
-
-fn normalize_subscription_upsert(
-    req: YoutubeSubscriptionUpsert,
-    normalize_session: impl FnOnce(Option<String>) -> Result<Option<String>>,
-) -> Result<NormalizedSubscriptionInput> {
     let title = normalize_title(req.title)?;
     let source_url = normalize_youtube_url(req.source_url)?;
     let folder_map = req
@@ -920,10 +915,6 @@ fn normalize_subscription_upsert(
         .as_deref()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
-    let browser_cookie_source = normalize_subscription_browser_cookie_source(
-        req.use_browser_cookies,
-        req.browser_cookie_source.as_deref(),
-    )?;
     let preset_id = req
         .preset_id
         .as_deref()
@@ -948,32 +939,14 @@ fn normalize_subscription_upsert(
         folder_map,
         output_dir_override,
         library_id,
-        use_browser_cookies: req.use_browser_cookies,
-        browser_cookie_source,
-        auth_session_input: normalize_session(req.auth_session_input)?,
+        use_browser_cookies: false,
+        browser_cookie_source: None,
         clear_auth_session: req.clear_auth_session,
         active: req.active,
         preset_id,
         group_ids,
         refresh_interval_minutes: normalize_refresh_interval_minutes(req.refresh_interval_minutes),
     })
-}
-
-fn normalize_subscription_browser_cookie_source(
-    use_browser_cookies: bool,
-    source: Option<&str>,
-) -> Result<Option<String>> {
-    if !use_browser_cookies {
-        return Ok(None);
-    }
-    jobs::normalize_browser_cookie_source(source)?.map_or_else(
-        || {
-            Err(EngineError::InstallFailed(
-                "browser cookies are enabled, but no browser was selected. Choose Chrome, Firefox, Edge, or Opera.".to_string(),
-            ))
-        },
-        |browser| Ok(Some(browser)),
-    )
 }
 
 fn normalize_refresh_interval_minutes(value: Option<i64>) -> i64 {
@@ -1239,7 +1212,6 @@ pub(crate) struct NormalizedSubscriptionInput {
     pub(crate) library_id: Option<String>,
     pub(crate) use_browser_cookies: bool,
     pub(crate) browser_cookie_source: Option<String>,
-    pub(crate) auth_session_input: Option<String>,
     pub(crate) clear_auth_session: bool,
     pub(crate) active: bool,
     pub(crate) preset_id: Option<String>,

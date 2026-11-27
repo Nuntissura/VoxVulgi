@@ -6,7 +6,6 @@ use shell_paths::{shell_paths_status_impl, windows_reveal_status_is_success};
 mod desktop_bootstrap;
 mod ui_preferences;
 mod agent_snapshot;
-mod chrome_connector;
 mod install_proof;
 mod phase2_transfer_delay;
 mod startup_background;
@@ -5427,21 +5426,6 @@ mod tests {
         assert!(operations.len() < 128);
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn youtube_sign_in_browser_candidates_are_source_specific() {
-        let firefox = youtube_browser_windows_candidates("firefox");
-        let chrome = youtube_browser_windows_candidates("chrome");
-        let edge = youtube_browser_windows_candidates("edge");
-        let opera = youtube_browser_windows_candidates("opera");
-
-        assert!(firefox.iter().any(|path| path.ends_with("firefox.exe")));
-        assert!(chrome.iter().any(|path| path.ends_with("chrome.exe")));
-        assert!(edge.iter().any(|path| path.ends_with("msedge.exe")));
-        assert!(opera.iter().any(|path| path.ends_with("opera.exe")));
-        assert!(youtube_browser_windows_candidates("unsupported").is_empty());
-    }
-
     #[test]
     fn artifact_info_serializes_runtime_contract_in_snake_case() {
         let artifact = ArtifactInfo {
@@ -7549,10 +7533,11 @@ fn root_rebind_task_cancel(task_id: String) -> Result<root_rebind::RootRebindTas
     root_rebind::cancel_root_rebind_task(task_id.trim()).map_err(|error| error.to_string())
 }
 
+/// The YouTube sign-in status Options shows; `manual_cookie_configured` means a session from the
+/// sign-in window is saved. The session itself is never returned.
 #[derive(Debug, serde::Serialize)]
 struct YoutubeAuthStatus {
     manual_cookie_configured: bool,
-    browser_cookie_source: Option<String>,
     last_verified_at_ms: Option<i64>,
     reconnect_required_at_ms: Option<i64>,
     credential_generation: u64,
@@ -7571,7 +7556,6 @@ fn youtube_auth_status(
             .netscape_cookie_json
             .as_deref()
             .is_some_and(|value| !value.trim().is_empty()),
-        browser_cookie_source: config_value.browser_cookie_source.clone(),
         last_verified_at_ms: config_value.last_verified_at_ms,
         reconnect_required_at_ms: config_value.reconnect_required_at_ms,
         credential_generation: revision.credential_generation,
@@ -7601,168 +7585,14 @@ fn save_normalized_youtube_auth_locked(
     Ok(status)
 }
 
-const YOUTUBE_SIGN_IN_URL: &str = "https://www.youtube.com/";
+// ---- WP-0263: global Instagram auth in Options ----
 
-#[derive(Debug, serde::Serialize)]
-struct YoutubeSignInLaunchResult {
-    browser_source: String,
-    url: String,
-}
-
-#[cfg(windows)]
-fn youtube_browser_windows_candidates(browser_source: &str) -> Vec<std::path::PathBuf> {
-    let program_files = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from);
-    let program_files_x86 = std::env::var_os("ProgramFiles(x86)").map(std::path::PathBuf::from);
-    let local_app_data = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
-    let mut candidates = Vec::new();
-    let mut push_under = |root: &Option<std::path::PathBuf>, relative: &str| {
-        if let Some(root) = root {
-            candidates.push(root.join(relative));
-        }
-    };
-    match browser_source {
-        "firefox" => {
-            push_under(&program_files, "Mozilla Firefox/firefox.exe");
-            push_under(&program_files_x86, "Mozilla Firefox/firefox.exe");
-        }
-        "chrome" => {
-            push_under(&program_files, "Google/Chrome/Application/chrome.exe");
-            push_under(&program_files_x86, "Google/Chrome/Application/chrome.exe");
-            push_under(&local_app_data, "Google/Chrome/Application/chrome.exe");
-        }
-        "edge" => {
-            push_under(&program_files, "Microsoft/Edge/Application/msedge.exe");
-            push_under(&program_files_x86, "Microsoft/Edge/Application/msedge.exe");
-            push_under(&local_app_data, "Microsoft/Edge/Application/msedge.exe");
-        }
-        "opera" => {
-            push_under(&local_app_data, "Programs/Opera/opera.exe");
-            push_under(&program_files, "Opera/opera.exe");
-            push_under(&program_files_x86, "Opera/opera.exe");
-        }
-        _ => {}
-    }
-    candidates
-}
-
-const INSTAGRAM_SIGN_IN_URL: &str = "https://www.instagram.com/";
-
-#[derive(Debug, serde::Serialize)]
-struct InstagramSignInLaunchResult {
-    browser_source: String,
-    url: String,
-}
-
-#[cfg(windows)]
-fn launch_sign_in_in_browser(browser_source: &str, url: &str) -> Result<(), String> {
-    let executable = youtube_browser_windows_candidates(browser_source)
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            format!(
-                "Could not find {browser_source} on this computer. Open {url} in that browser yourself, sign in, then return here."
-            )
-        })?;
-    std::process::Command::new(&executable)
-        .arg(url)
-        .spawn()
-        .map_err(|err| format!("Could not open {}: {err}", executable.display()))?;
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn launch_sign_in_in_browser(browser_source: &str, url: &str) -> Result<(), String> {
-    let app = match browser_source {
-        "firefox" => "Firefox",
-        "chrome" => "Google Chrome",
-        "edge" => "Microsoft Edge",
-        "opera" => "Opera",
-        _ => return Err(format!("Unsupported browser: {browser_source}")),
-    };
-    std::process::Command::new("open")
-        .args(["-a", app, url])
-        .spawn()
-        .map_err(|err| format!("Could not open {app}: {err}"))?;
-    Ok(())
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn launch_sign_in_in_browser(browser_source: &str, url: &str) -> Result<(), String> {
-    let executable = match browser_source {
-        "firefox" => "firefox",
-        "chrome" => "google-chrome",
-        "edge" => "microsoft-edge",
-        "opera" => "opera",
-        _ => return Err(format!("Unsupported browser: {browser_source}")),
-    };
-    std::process::Command::new(executable)
-        .arg(url)
-        .spawn()
-        .map_err(|err| format!("Could not open {executable}: {err}"))?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn launch_youtube_sign_in_in_browser(browser_source: &str) -> Result<(), String> {
-    launch_sign_in_in_browser(browser_source, YOUTUBE_SIGN_IN_URL)
-}
-
-#[cfg(target_os = "macos")]
-fn launch_youtube_sign_in_in_browser(browser_source: &str) -> Result<(), String> {
-    launch_sign_in_in_browser(browser_source, YOUTUBE_SIGN_IN_URL)
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn launch_youtube_sign_in_in_browser(browser_source: &str) -> Result<(), String> {
-    launch_sign_in_in_browser(browser_source, YOUTUBE_SIGN_IN_URL)
-}
-
-#[tauri::command]
-fn youtube_auth_open_sign_in(browser_source: String) -> Result<YoutubeSignInLaunchResult, String> {
-    let browser_source = jobs::normalize_browser_cookie_source(Some(&browser_source))
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| "Choose a supported browser first.".to_string())?;
-    launch_youtube_sign_in_in_browser(&browser_source)?;
-    Ok(YoutubeSignInLaunchResult {
-        browser_source,
-        url: YOUTUBE_SIGN_IN_URL.to_string(),
-    })
-}
-
-#[tauri::command]
-fn instagram_auth_open_sign_in(
-    browser_source: String,
-) -> Result<InstagramSignInLaunchResult, String> {
-    let browser_source = jobs::normalize_browser_cookie_source(Some(&browser_source))
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| "Choose a supported browser first.".to_string())?;
-    launch_sign_in_in_browser(&browser_source, INSTAGRAM_SIGN_IN_URL)?;
-    Ok(InstagramSignInLaunchResult {
-        browser_source,
-        url: INSTAGRAM_SIGN_IN_URL.to_string(),
-    })
-}
-
-// ---- WP-0263: global Instagram auth in Options (mirrors config_youtube_auth_*) ----
-
-/// Frontend->backend payload for `config_instagram_auth_set`. `cookie` is the pasted Instagram
-/// session cookie (a `Cookie:` header string, or a browser-extension cookie JSON array — the
-/// engine normalizes both). `browser_cookie_source` is the browser to read session cookies from.
-#[derive(Debug, Clone, serde::Deserialize)]
-struct InstagramAuthConfigInput {
-    #[serde(default)]
-    cookie: Option<String>,
-    #[serde(default)]
-    browser_cookie_source: Option<String>,
-}
-
-/// Backend->frontend status for `config_instagram_auth_get` / `config_instagram_auth_set`.
-/// The secret itself is never returned; only whether a global Instagram cookie or browser session is configured.
+/// Backend->frontend status for `config_instagram_auth_get` / `config_instagram_auth_clear` and
+/// the sign-in window's save. The session itself is never returned; only whether one is saved.
 #[derive(Debug, Clone, serde::Serialize)]
 struct InstagramAuthConfigStatus {
     configured: bool,
     manual_cookie_configured: bool,
-    browser_cookie_source: Option<String>,
     credential_generation: u64,
     credential_fingerprint: String,
     cleanup_warning: Option<String>,

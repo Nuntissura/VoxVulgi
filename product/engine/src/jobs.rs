@@ -230,8 +230,6 @@ const YT_DLP_ARCHIVE_CONCURRENT_FRAGMENTS_U32: u32 = 4;
 const YT_DLP_ARCHIVE_FILE_ACCESS_RETRIES_U32: u32 = 10;
 const YT_DLP_ARCHIVE_SUB_LANGS: &str = "en.*,.*-orig";
 const DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL: &str = "https://youtu.be/wbpLhh3M6L4?si=8QuFih5T__tP1W8b";
-pub const DEFAULT_BROWSER_COOKIE_SOURCE: &str = "firefox";
-pub const SUPPORTED_BROWSER_COOKIE_SOURCES: &[&str] = &["firefox", "chrome", "edge", "opera"];
 const YT_DLP_RATE_LIMIT_RETRIES: u32 = 2;
 const YT_DLP_RATE_LIMIT_MIN_DELAY_SECS: u64 = 20;
 const YT_DLP_RATE_LIMIT_MAX_DELAY_SECS: u64 = 60;
@@ -1917,62 +1915,32 @@ fn youtube_auth_preflight_with_store(
         ));
     }
 
-    let auth_cookie = resolve_global_youtube_auth_cookie(paths);
-    // An isolated SurrealDB copy never reads a live browser. An installed profile tests the
-    // browser saved in Options when no imported cookie is saved, as the SQLite desktop does.
-    let browser_source = if auth_cookie.is_none() && (store.is_none() || surreal_installed_profile(paths)) {
-        resolve_global_youtube_browser_source(paths)
-    } else {
-        None
-    };
-    if auth_cookie.is_none() && browser_source.is_none() {
+    // The only YouTube session is the one saved from the sign-in window.
+    let Some(auth_cookie) = resolve_global_youtube_auth_cookie(paths) else {
         return Ok(YoutubeAuthPreflightResult {
             ok: false,
             url,
             title: None,
-            message: "No YouTube session is configured. Choose a browser and connect, or import a YouTube-only cookie file.".to_string(),
+            message: "No YouTube sign-in is saved. Sign in to YouTube in Options first.".to_string(),
             checked_at_ms: now_ms(),
             session_rejected: false,
         });
-    }
+    };
 
-    let mut cookie_file: Option<PathBuf> = None;
-    let (auth_key, mut args, using_browser_cookies, auth_cookie_present) =
-        if let Some(auth_cookie) = auth_cookie.as_deref() {
-            let path = write_auth_cookie_as_netscape_temp_file(paths, &url, auth_cookie)?;
-            let args = build_youtube_auth_preflight_args(&url, path.to_string_lossy().as_ref());
-            cookie_file = Some(path);
-            (
-                youtube_auth_material_key_from_cookie(auth_cookie),
-                args,
-                false,
-                true,
-            )
-        } else {
-            let source = browser_source.expect("browser source checked");
-            (
-                format!("browser:{}", source.to_ascii_lowercase()),
-                build_youtube_browser_auth_preflight_args(&url, &source),
-                true,
-                false,
-            )
-        };
+    let cookie_file = write_auth_cookie_as_netscape_temp_file(paths, &url, &auth_cookie)?;
+    let auth_key = youtube_auth_material_key_from_cookie(&auth_cookie);
+    let mut args = build_youtube_auth_preflight_args(&url, cookie_file.to_string_lossy().as_ref());
     let js_runtime_available =
-        match append_yt_dlp_runtime_args_with(paths, &mut args, &url, auth_cookie_present, store) {
+        match append_yt_dlp_runtime_args_with(paths, &mut args, &url, true, store) {
             Ok(value) => value,
             Err(error) => {
-                if let Some(cookie_file) = cookie_file.as_ref() {
-                    let _ = std::fs::remove_file(cookie_file);
-                }
+                let _ = std::fs::remove_file(&cookie_file);
                 return Err(error);
             }
         };
-    // Deliberately do not use run_yt_dlp_with_browser_cookie_retry here. A public URL could
-    // succeed on its guest retry and falsely declare the selected browser session connected.
+    // A public URL must not pass as a signed-in result, so there is no guest retry here.
     let output_res = run_yt_dlp_output_mode(paths, &args, None, 90, None, false, None, store);
-    if let Some(cookie_file) = cookie_file {
-        let _ = std::fs::remove_file(cookie_file);
-    }
+    let _ = std::fs::remove_file(&cookie_file);
 
     match output_res {
         Ok(output) => {
@@ -1996,13 +1964,7 @@ fn youtube_auth_preflight_with_store(
             })
         }
         Err(err) => {
-            let err = augment_yt_dlp_error(
-                &url,
-                err,
-                using_browser_cookies,
-                auth_cookie_present,
-                js_runtime_available,
-            );
+            let err = augment_yt_dlp_error(&url, err, true, js_runtime_available);
             let raw_error = err.to_string();
             let checked_at_ms = now_ms();
             // Only YouTube's own rejection of the session says that it must be reconnected; being
@@ -2050,18 +2012,15 @@ pub(crate) fn youtube_auth_material_key_from_cookie(cookie: &str) -> String {
 
 pub(crate) fn surreal_youtube_auth_fingerprint(paths: &AppPaths) -> Result<String> {
     let auth = surreal_youtube_saved_auth(paths)?;
-    if let Some(cookie) = auth.cookie.as_deref().filter(|_| !auth.browser_required) {
-        return Ok(youtube_auth_material_key_from_cookie(cookie));
-    }
-    Ok(match auth.browser_source.as_deref() {
-        Some(source) => format!("browser:{source}"),
+    Ok(match auth.cookie.as_deref().filter(|_| !auth.session_held) {
+        Some(cookie) => youtube_auth_material_key_from_cookie(cookie),
         None => youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_owned(),
     })
 }
 
 pub(crate) fn surreal_youtube_saved_session(paths: &AppPaths) -> Result<Option<String>> {
     let auth = surreal_youtube_saved_auth(paths)?;
-    Ok(if auth.browser_required { None } else { auth.cookie })
+    Ok(if auth.session_held { None } else { auth.cookie })
 }
 
 /// True when the SurrealDB profile is the installed application data rather than an isolated
@@ -2071,36 +2030,16 @@ pub(crate) fn surreal_installed_profile(paths: &AppPaths) -> bool {
     paths.runtime_mode() != crate::paths::RuntimeMode::Isolated
 }
 
+/// The YouTube session saved from the sign-in window. A browser saved by an earlier version is
+/// not used: the sign-in window is the only way to sign in.
 #[derive(Default)]
 pub(crate) struct SurrealYoutubeSavedAuth {
     pub cookie: Option<String>,
-    pub browser_required: bool,
-    /// Installed profiles only: jobs may read browser cookies because no imported cookie is
-    /// saved. Always false for an isolated copy and while the saved session needs reconnecting.
-    pub browser_fallback: bool,
-    /// Installed profiles only: the browser saved in Options. With `browser_fallback` it is
-    /// used for every YouTube download, like the SQLite desktop.
-    pub browser_source: Option<String>,
-}
-
-impl SurrealYoutubeSavedAuth {
-    /// Browser cookie source for one download, with the SQLite precedence: an imported cookie
-    /// wins, then the browser saved in Options, then the browser the job itself names.
-    pub(crate) fn browser_for(
-        &self, requested: bool, requested_source: Option<&str>,
-    ) -> Result<Option<String>> {
-        if !self.browser_fallback || self.cookie.is_some() {
-            return Ok(None);
-        }
-        if let Some(source) = &self.browser_source {
-            return Ok(Some(source.clone()));
-        }
-        browser_cookie_source_for_request(requested, requested_source)
-    }
+    /// YouTube rejected the saved session; work that needs it waits for a new sign-in.
+    pub session_held: bool,
 }
 
 pub(crate) fn surreal_youtube_saved_auth(paths: &AppPaths) -> Result<SurrealYoutubeSavedAuth> {
-    let installed = surreal_installed_profile(paths);
     let config_path = paths.youtube_auth_config_path();
     // As in the SQLite build, the profile and `config` folders may be junctions or links and are
     // followed; the saved config file itself must be a regular, non-redirected file.
@@ -2109,7 +2048,7 @@ pub(crate) fn surreal_youtube_saved_auth(paths: &AppPaths) -> Result<SurrealYout
         let metadata = match if file { std::fs::symlink_metadata(path) } else { std::fs::metadata(path) } {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(SurrealYoutubeSavedAuth { browser_fallback: installed, ..Default::default() });
+                return Ok(SurrealYoutubeSavedAuth::default());
             }
             Err(error) => return Err(error.into()),
         };
@@ -2124,31 +2063,12 @@ pub(crate) fn surreal_youtube_saved_auth(paths: &AppPaths) -> Result<SurrealYout
     }
     let auth = config::load_youtube_auth_config(paths)?;
     if youtube_reconnect_still_required(auth.reconnect_required_at_ms, now_ms()) {
-        return Ok(SurrealYoutubeSavedAuth { cookie: None, browser_required: true, ..Default::default() });
+        return Ok(SurrealYoutubeSavedAuth { cookie: None, session_held: true });
     }
-    // The Options import stores inline Netscape material. Never resolve saved strings as file paths.
+    // The sign-in window stores inline Netscape material. Never resolve saved strings as file paths.
     let records = auth.netscape_cookie_json.as_deref().and_then(cookie_records_from_structured_input);
     let cookie = records.and_then(|records| format_netscape_cookie_records(&filter_youtube_cookie_records(records)));
-    if installed {
-        // SQLite precedence: the imported cookie supersedes a browser saved next to it. Without
-        // a cookie, downloads fall back to the saved browser or the browser each job names.
-        let browser_source = if cookie.is_some() {
-            None
-        } else {
-            normalize_browser_cookie_source(auth.browser_cookie_source.as_deref()).ok().flatten()
-        };
-        return Ok(SurrealYoutubeSavedAuth {
-            browser_required: cookie.is_none() && browser_source.is_some(),
-            browser_fallback: cookie.is_none(),
-            browser_source,
-            cookie,
-        });
-    }
-    Ok(SurrealYoutubeSavedAuth {
-        browser_required: auth.browser_cookie_source.is_some(),
-        cookie,
-        ..Default::default()
-    })
+    Ok(SurrealYoutubeSavedAuth { cookie, session_held: false })
 }
 
 pub(crate) fn surreal_cookie_path_redirected(metadata: &std::fs::Metadata) -> bool {
@@ -2163,37 +2083,8 @@ pub(crate) fn surreal_cookie_path_redirected(metadata: &std::fs::Metadata) -> bo
     }
 }
 
+/// The copies a YouTube refresh keeps of the session it ran with, for the downloads it queued.
 pub(crate) struct SurrealYoutubeJobCookies(PathBuf);
-
-pub(crate) fn surreal_subscription_cookie(paths: &AppPaths, provider: &str, id: &str) -> Result<Option<String>> {
-    let invalid = || EngineError::InstallFailed("Invalid isolated subscription session location".into());
-    if !matches!(provider, "youtube" | "instagram") || id.is_empty()
-        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        || !paths.base_dir.is_absolute() || paths.db_dir().join("app.sqlite").exists()
-    {
-        return Err(invalid());
-    }
-    let mut directory = paths.base_dir.canonicalize()?;
-    for component in ["secrets", "subscriptions", provider] {
-        directory.push(component);
-        match std::fs::symlink_metadata(&directory) {
-            Ok(metadata) if metadata.is_dir() && !surreal_cookie_path_redirected(&metadata) => (),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            _ => return Err(invalid()),
-        }
-    }
-    let reader = SurrealYoutubeJobCookies(directory);
-    let path = reader.0.join(format!("{id}.cookie.txt"));
-    let raw = reader.read_bound(&path)?;
-    let Some(cookie) = normalize_auth_cookie_inline(raw)? else { return Ok(None); };
-    if provider == "youtube" {
-        if let Some(records) = cookie_records_from_structured_input(&cookie) {
-            return Ok(format_netscape_cookie_records(&filter_youtube_cookie_records(records)));
-        }
-        return Ok(Some(cookie));
-    }
-    Ok(netscape_cookie_text_to_header(&cookie).or(Some(cookie)))
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CopiedRefreshCredential {
@@ -2234,20 +2125,6 @@ impl SurrealYoutubeJobCookies {
             return Err(EngineError::InstallFailed("Copied YouTube job sign-in directory escaped its profile".into()));
         }
         Ok(Some(Self(canonical)))
-    }
-
-    pub(crate) fn job_ids(&self) -> Result<Vec<String>> {
-        let mut ids = Vec::new();
-        for entry in self.0.read_dir()? {
-            let entry = entry?;
-            let filename = entry.file_name();
-            if let Some(id) = filename.to_str().and_then(|name| name.strip_suffix(".cookie.txt")) {
-                if Self::canonical_id(id) && entry.file_type()?.is_file() {
-                    ids.push(id.to_owned());
-                }
-            }
-        }
-        Ok(ids)
     }
 
     pub(crate) fn refresh_credentials(&self) -> Result<Vec<(String, CopiedRefreshCredential)>> {
@@ -2341,21 +2218,6 @@ impl SurrealYoutubeJobCookies {
         Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
     }
 
-    pub(crate) fn read(&self, id: &str) -> Result<Option<String>> {
-        if !Self::canonical_id(id) {
-            return Ok(None);
-        }
-        let path = self.0.join(format!("{id}.cookie.txt"));
-        let Some(raw) = self.read_bound(&path)? else { return Ok(None); };
-        let raw = raw.trim();
-        if let Some(records) = cookie_records_from_structured_input(raw) {
-            return Ok(format_netscape_cookie_records(&filter_youtube_cookie_records(records))
-                .map(|cookie| cookie.trim().to_owned()));
-        }
-        Ok((!raw.chars().any(char::is_control) && !parse_cookie_header_pairs(raw).is_empty())
-            .then(|| raw.to_owned()))
-    }
-
     fn read_bound(&self, path: &Path) -> Result<Option<String>> {
         read_exact_saved_cookie_file(path)
     }
@@ -2428,27 +2290,9 @@ fn surreal_job_cookie_handle_matches(file: &std::fs::File, expected: &Path) -> b
     length > 0 && length < name.len() && Path::new(&std::ffi::OsString::from_wide(&name[..length])) == expected
 }
 
-fn youtube_auth_material_key(
-    paths: &AppPaths,
-    auth_cookie: Option<&str>,
-    use_browser_cookies: bool,
-    browser_cookie_source: Option<&str>,
-) -> Result<Option<String>> {
-    if let Some(global) = resolve_global_youtube_auth_cookie(paths) {
-        return Ok(Some(youtube_auth_material_key_from_cookie(&global)));
-    }
-    if let Some(source) = resolve_global_youtube_browser_source(paths) {
-        return Ok(Some(format!("browser:{}", source.to_ascii_lowercase())));
-    }
-    if let Some(cookie) = normalize_non_empty(auth_cookie) {
-        return Ok(Some(youtube_auth_material_key_from_cookie(&cookie)));
-    }
-    if use_browser_cookies {
-        let source = browser_cookie_source_for_request(true, browser_cookie_source)?
-            .unwrap_or_else(|| "browser".to_string());
-        return Ok(Some(format!("browser:{}", source.to_ascii_lowercase())));
-    }
-    Ok(None)
+/// The auth key of the YouTube session saved from the sign-in window, if any.
+fn youtube_auth_material_key(paths: &AppPaths) -> Result<Option<String>> {
+    Ok(resolve_global_youtube_auth_cookie(paths).map(|cookie| youtube_auth_material_key_from_cookie(&cookie)))
 }
 
 fn load_youtube_auth_block(paths: &AppPaths) -> Result<Option<YoutubeAuthBlockState>> {
@@ -2528,7 +2372,7 @@ fn replace_youtube_auth_config_with_cleanup<F>(
 where
     F: FnOnce(&AppPaths, &str) -> Result<()>,
 {
-    let previous_auth_key = youtube_auth_material_key(paths, None, false, None)?;
+    let previous_auth_key = youtube_auth_material_key(paths)?;
     let saved = config::replace_youtube_auth_config(
         paths,
         next,
@@ -3033,12 +2877,7 @@ fn youtube_auth_key_from_download_params_json(
     if !is_youtube_url(&url) {
         return Ok(None);
     }
-    youtube_auth_material_key(
-        paths,
-        params.auth_cookie.as_deref(),
-        params.use_browser_cookies,
-        params.browser_cookie_source.as_deref(),
-    )
+    youtube_auth_material_key(paths)
 }
 
 pub(crate) fn authorize_desktop_download_retry(paths: &AppPaths, params: &str) -> Result<String> {
@@ -4275,37 +4114,16 @@ pub(crate) fn youtube_lane_start_interval_secs(paths: &AppPaths, track: JobTrack
     base.saturating_add(bounded_runtime_jitter(jitter, salt))
 }
 
-fn youtube_scheduler_auth_fingerprint(
-    paths: &AppPaths,
-    job_id: &str,
-    params: &DownloadDirectUrlParams,
-) -> Result<String> {
-    let cookie = resolve_youtube_auth_cookie_for_job(paths, job_id, params.auth_cookie.clone())?;
-    let browser = effective_youtube_browser_source(
-        paths,
-        cookie.is_some(),
-        params.use_browser_cookies,
-        params.browser_cookie_source.as_deref(),
-    )?;
-    Ok(youtube_auth_material_key(
-        paths,
-        cookie.as_deref(),
-        browser.is_some() && cookie.is_none(),
-        browser.as_deref(),
-    )?
-    .unwrap_or_else(|| youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string()))
+/// Every YouTube job uses the session saved from the sign-in window, or none.
+fn youtube_scheduler_auth_fingerprint(paths: &AppPaths) -> Result<String> {
+    Ok(youtube_auth_material_key(paths)?
+        .unwrap_or_else(|| youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_string()))
 }
 
-pub(crate) fn youtube_selected_auth_fingerprint(
-    paths: &AppPaths,
-    job_id: &str,
-    params_json: &str,
-) -> Result<Option<String>> {
+pub(crate) fn youtube_selected_auth_fingerprint(paths: &AppPaths, params_json: &str) -> Result<Option<String>> {
     let params: DownloadDirectUrlParams = serde_json::from_str(params_json)?;
     let url = normalize_direct_url(&params.url)?;
-    is_youtube_url(&url)
-        .then(|| youtube_scheduler_auth_fingerprint(paths, job_id, &params))
-        .transpose()
+    is_youtube_url(&url).then(|| youtube_scheduler_auth_fingerprint(paths)).transpose()
 }
 
 pub(crate) fn cleanup_output_targets_for_ui(
@@ -5304,21 +5122,6 @@ fn write_auth_cookie_as_netscape_temp_file(
     Ok(cookie_path)
 }
 
-fn strip_browser_cookie_args(args: &mut Vec<String>) -> bool {
-    let mut i = 0_usize;
-    while i < args.len() {
-        if args[i] == "--cookies-from-browser" {
-            args.remove(i);
-            if i < args.len() {
-                args.remove(i);
-            }
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 fn strip_yt_dlp_option_with_value(args: &mut Vec<String>, option: &str) -> bool {
     let mut i = 0_usize;
     while i < args.len() {
@@ -5482,7 +5285,6 @@ fn run_yt_dlp_with_rate_limit_retry(
     args: &[String],
     job_id: Option<&str>,
     timeout_secs: u64,
-    using_browser_cookies: bool,
     expected_path_root: Option<&Path>,
     url: &str,
     output_res: Result<std::process::Output>,
@@ -5505,14 +5307,7 @@ fn run_yt_dlp_with_rate_limit_retry(
         retries += 1;
         let delay = yt_dlp_rate_limit_retry_delay_secs(retries - 1);
         std::thread::sleep(Duration::from_secs(delay));
-        output_res = run_yt_dlp_with_browser_cookie_retry(
-            paths,
-            args,
-            job_id,
-            timeout_secs,
-            using_browser_cookies,
-            expected_path_root,
-        );
+        output_res = run_yt_dlp(paths, args, job_id, timeout_secs, expected_path_root);
     }
 }
 
@@ -5538,20 +5333,6 @@ fn run_yt_dlp_with_dependency_refresh_retry(
     // evidence. The 403 must reach the adaptive classifier unchanged; readiness repair occurs
     // before launch when the bundled runtime is actually absent or invalid.
     Err(first_err)
-}
-
-fn run_yt_dlp_with_browser_cookie_retry(
-    paths: &AppPaths,
-    args: &[String],
-    job_id: Option<&str>,
-    timeout_secs: u64,
-    _using_browser_cookies: bool,
-    expected_path_root: Option<&Path>,
-) -> Result<std::process::Output> {
-    // Keep the selected session and its original error. An unrelated subtitle or
-    // local-tool failure is not permission to retry anonymously, and combining the
-    // anonymous login error would falsely poison the authenticated policy state.
-    run_yt_dlp(paths, args, job_id, timeout_secs, expected_path_root)
 }
 
 fn cookie_json_to_netscape(raw_json: &str) -> Option<String> {
@@ -5916,38 +5697,6 @@ fn is_playlist_candidate_url(url: &str) -> bool {
     false
 }
 
-fn use_browser_cookies_for_url(url: &str, requested: bool) -> bool {
-    let _ = url;
-    requested
-}
-
-pub fn normalize_browser_cookie_source(value: Option<&str>) -> Result<Option<String>> {
-    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    let normalized = raw.to_ascii_lowercase();
-    if SUPPORTED_BROWSER_COOKIE_SOURCES.contains(&normalized.as_str()) {
-        Ok(Some(normalized))
-    } else {
-        Err(EngineError::InstallFailed(format!(
-            "unsupported browser cookie source: {raw}. Choose firefox, chrome, edge, or opera."
-        )))
-    }
-}
-
-pub(crate) fn browser_cookie_source_for_request(
-    use_browser_cookies: bool,
-    source: Option<&str>,
-) -> Result<Option<String>> {
-    if !use_browser_cookies {
-        return Ok(None);
-    }
-    Ok(Some(
-        normalize_browser_cookie_source(source)?
-            .unwrap_or_else(|| DEFAULT_BROWSER_COOKIE_SOURCE.to_string()),
-    ))
-}
-
 fn yt_dlp_youtube_player_clients(
     auth_cookie_present: bool,
     js_runtime_available: bool,
@@ -6067,34 +5816,18 @@ fn append_yt_dlp_runtime_args_with(
 fn yt_dlp_failure_hint(
     url: &str,
     error_text: &str,
-    using_browser_cookies: bool,
     auth_cookie_present: bool,
     js_runtime_available: bool,
 ) -> Option<String> {
     let lower = error_text.to_ascii_lowercase();
-    if lower.contains("could not copy chrome cookie database") {
-        return Some(
-            "Browser-cookie access failed because Chrome's cookie database was locked. Turn off browser cookies for this run or close Chrome and retry.".to_string(),
-        );
-    }
-    if lower.contains("failed to decrypt with dpapi") {
-        return Some(
-            "Browser-cookie access failed because Windows would not let yt-dlp decrypt the Chromium cookie store. Use a fresh exported YouTube cookies.txt/Netscape cookie file, or use a browser/profile that yt-dlp can read.".to_string(),
-        );
-    }
     if is_youtube_url(url) && lower.contains("sign in to confirm") {
         if auth_cookie_present {
             return Some(
-                "VoxVulgi saved YouTube cookies were supplied, but YouTube rejected them. Re-export a fresh YouTube-only Netscape cookies.txt from the logged-in browser session and run the auth preflight before queueing another subscription batch.".to_string(),
-            );
-        }
-        if using_browser_cookies {
-            return Some(
-                "VoxVulgi asked yt-dlp to read browser cookies, but YouTube still rejected the request. Export a fresh YouTube-only Netscape cookies.txt instead of relying on live browser cookie access.".to_string(),
+                "YouTube rejected the saved sign-in. Sign in to YouTube again in Options, then test it before queueing another subscription batch.".to_string(),
             );
         }
         return Some(
-            "YouTube requested sign-in and this run did not have usable cookies. Add a fresh YouTube cookie export or enable a working browser-cookie source before retrying.".to_string(),
+            "YouTube asked for a sign-in and none is saved. Sign in to YouTube in Options, then retry.".to_string(),
         );
     }
     if is_youtube_url(url) && lower.contains("the page needs to be reloaded") {
@@ -6129,10 +5862,10 @@ fn yt_dlp_failure_hint(
         ));
     }
     if is_instagram_url(url) && lower.contains("unable to extract data") {
-        let auth_note = if auth_cookie_present || using_browser_cookies {
-            " Explicit session input is still the preferred path for profile/post expansion."
+        let auth_note = if auth_cookie_present {
+            ""
         } else {
-            " Many Instagram profile/post URLs require an explicit exported session."
+            " Many Instagram profiles and posts need a sign-in: sign in to Instagram in Options."
         };
         return Some(format!(
             "Instagram's extractor returned no usable media data for this URL.{auth_note}"
@@ -6234,20 +5967,6 @@ fn build_youtube_auth_preflight_args(url: &str, cookie_file: &str) -> Vec<String
     ]
 }
 
-pub(crate) fn build_youtube_browser_auth_preflight_args(url: &str, browser_source: &str) -> Vec<String> {
-    vec![
-        "--socket-timeout".to_string(),
-        "30".to_string(),
-        "--skip-download".to_string(),
-        "--no-warnings".to_string(),
-        "--cookies-from-browser".to_string(),
-        browser_source.to_string(),
-        "--print".to_string(),
-        "title".to_string(),
-        url.to_string(),
-    ]
-}
-
 fn yt_dlp_failure_program_detail(line: &str) -> &str {
     line.split_once(": ")
         .map(|(_, detail)| detail)
@@ -6320,7 +6039,6 @@ fn summarize_yt_dlp_failures(failures: &[String]) -> String {
 fn augment_yt_dlp_error(
     url: &str,
     err: EngineError,
-    using_browser_cookies: bool,
     auth_cookie_present: bool,
     js_runtime_available: bool,
 ) -> EngineError {
@@ -6328,13 +6046,7 @@ fn augment_yt_dlp_error(
         return err;
     }
     let base = err.to_string();
-    if let Some(hint) = yt_dlp_failure_hint(
-        url,
-        &base,
-        using_browser_cookies,
-        auth_cookie_present,
-        js_runtime_available,
-    ) {
+    if let Some(hint) = yt_dlp_failure_hint(url, &base, auth_cookie_present, js_runtime_available) {
         EngineError::InstallFailed(format!("{base} Hint: {hint}"))
     } else {
         err
@@ -7427,7 +7139,7 @@ pub(crate) fn trial_youtube_refresh(
     }
     let standalone_cookie = desktop_cookie.is_none().then(|| resolve_global_youtube_auth_cookie(paths)).flatten();
     let cookie = desktop_cookie.unwrap_or(standalone_cookie.as_deref());
-    trial_youtube_refresh_with_settings(paths, store, url, None, cookie, None, canceled, progress)
+    trial_youtube_refresh_with_settings(paths, store, url, None, cookie, canceled, progress)
 }
 
 pub(crate) fn trial_legacy_youtube_refresh(
@@ -7435,17 +7147,16 @@ pub(crate) fn trial_legacy_youtube_refresh(
     store: &crate::surreal_trial::SurrealTrial,
     plan: &crate::surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
     cookie: Option<&str>,
-    browser: Option<&str>,
     canceled: &dyn Fn() -> bool,
     progress: &dyn Fn(playlist_index::TrialIndexProgress),
 ) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
     if subscriptions::copied_youtube_refresh_url(&plan.url).as_deref() != Some(plan.url.as_str()) {
         return Err(EngineError::InstallFailed("The copied YouTube refresh source is invalid".into()));
     }
-    if plan.requires_session && cookie.is_none() && browser.is_none() {
-        return Err(EngineError::InstallFailed("This copied refresh requires an isolated YouTube session".into()));
+    if plan.requires_session && cookie.is_none() {
+        return Err(EngineError::InstallFailed("This subscription needs a YouTube sign-in. Sign in to YouTube in Options.".into()));
     }
-    trial_youtube_refresh_with_settings(paths, store, &plan.url, plan.max_items, cookie, browser, canceled, progress)
+    trial_youtube_refresh_with_settings(paths, store, &plan.url, plan.max_items, cookie, canceled, progress)
 }
 
 fn trial_youtube_refresh_with_settings(
@@ -7454,8 +7165,6 @@ fn trial_youtube_refresh_with_settings(
     url: &str,
     max_items: Option<usize>,
     cookie: Option<&str>,
-    // Installed profiles only: the browser whose session the refresh reads when no cookie is saved.
-    browser: Option<&str>,
     canceled: &dyn Fn() -> bool,
     progress: &dyn Fn(playlist_index::TrialIndexProgress),
 ) -> Result<Vec<(String, Option<String>, Option<i64>)>> {
@@ -7467,14 +7176,13 @@ fn trial_youtube_refresh_with_settings(
         args.extend(["--sleep-requests".into(), sleep_requests.to_string()]);
     }
     append_flat_playlist_runtime_args(&mut args, url, |args| {
-        append_yt_dlp_runtime_args_with(paths, args, url, cookie.is_some() || browser.is_some(), Some(store))
+        append_yt_dlp_runtime_args_with(paths, args, url, cookie.is_some(), Some(store))
     })?;
     let cookie_file = cookie.map(|cookie| write_auth_cookie_as_netscape_temp_file(paths, url, cookie))
         .transpose()?;
-    let sign_in: Vec<String> = match (&cookie_file, browser) {
-        (Some(path), _) => vec!["--cookies".into(), path.to_string_lossy().into_owned()],
-        (None, Some(browser)) => vec!["--cookies-from-browser".into(), browser.to_owned()],
-        (None, None) => Vec::new(),
+    let sign_in: Vec<String> = match &cookie_file {
+        Some(path) => vec!["--cookies".into(), path.to_string_lossy().into_owned()],
+        None => Vec::new(),
     };
     args.extend(sign_in.iter().cloned());
     let result = (|| {
@@ -7521,9 +7229,10 @@ pub(crate) fn copied_youtube_refresh_child_params(
         auth_cookie: None,
         output_subdir: None,
         output_dir: plan.output_dir.clone(),
+        // A subscription that once read a browser marks its downloads as needing a sign-in.
         use_browser_cookies: browser.as_bool() == Some(true)
             || browser.as_i64().is_some_and(|value| value != 0),
-        browser_cookie_source: plan.source_snapshot["browser_cookie_source"].as_str().map(str::to_owned),
+        browser_cookie_source: None,
         subscription_id: Some(plan.source_id.clone()),
         subscription_order: Some(ordinal),
         subscription_batch_created_at_ms: Some(cohort_ms),
@@ -9576,8 +9285,6 @@ enum TrialYtDlpProvider<'a> {
         store: &'a crate::surreal_trial::SurrealTrial,
         saved: Option<(&'a DownloadDirectUrlParams, &'a str)>,
         session: Option<&'a str>,
-        /// Installed profiles only: browser whose cookies yt-dlp reads when no session is saved.
-        browser: Option<&'a str>,
         isolated: bool,
     },
     Tiktok(Option<&'a Path>),
@@ -9615,7 +9322,7 @@ pub(crate) fn trial_youtube_download(
 ) -> Result<PathBuf> {
     let session = resolve_global_youtube_auth_cookie(paths);
     trial_ytdlp_video_download(paths, url, id, output,
-        TrialYtDlpProvider::Youtube { store, saved: None, session: session.as_deref(), browser: None, isolated: true }, canceled)
+        TrialYtDlpProvider::Youtube { store, saved: None, session: session.as_deref(), isolated: true }, canceled)
 }
 
 pub(crate) fn surreal_desktop_youtube_download(
@@ -9625,74 +9332,54 @@ pub(crate) fn surreal_desktop_youtube_download(
 ) -> Result<PathBuf> {
     let is_replacement = params["operator_deleted_replacement_item_id"].is_string();
     let copied_recurring = track == "youtube_recurring" && has_copied_destination;
+    // A job that asked for a browser in an earlier version needs the sign-in window's session.
     let requires_session = params["auth_required"] == true || params["use_browser_cookies"] == true;
-    // An installed profile authenticates like the SQLite desktop: the session the claim bound
-    // (the imported cookie) when there is one, otherwise the browser saved in Options or the
-    // browser this job names. An isolated copy never reads a live browser.
     let installed = surreal_installed_profile(paths);
-    let browser = if installed && session.is_none() {
-        surreal_youtube_saved_auth(paths)?.browser_for(
-            params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str(),
-        )?
-    } else {
-        None
-    };
-    if requires_session && session.is_none() && browser.is_none() {
+    if requires_session && session.is_none() {
         if installed {
             return Err(EngineError::InstallFailed(
-                "This download needs a YouTube sign-in. Open Options > YouTube sign-in, connect and test, then retry.".into(),
+                "This download needs a YouTube sign-in. Sign in to YouTube in Options, then retry.".into(),
             ));
         }
         if copied_recurring {
             return Err(EngineError::InstallFailed("An isolated saved YouTube session is required for this copied job".into()));
         }
     }
-    let params = surreal_desktop_youtube_params(
-        params.clone(), id, is_replacement || has_copied_destination, copied_recurring, installed,
-    )?;
+    let params = surreal_desktop_youtube_params(params.clone(), id, is_replacement || has_copied_destination)?;
     let saved = params.preset_id.is_some().then_some((&params, track));
     trial_ytdlp_video_download(
         paths, url, id, output,
-        TrialYtDlpProvider::Youtube { store, saved, session, browser: browser.as_deref(), isolated }, canceled,
+        TrialYtDlpProvider::Youtube { store, saved, session, isolated }, canceled,
     )
 }
 
-/// `installed` is true only for a profile that is not an isolated copy; it admits the browser
-/// cookie settings a migrated SQLite job carries, for single and recurring downloads alike.
+/// A browser named by a job from an earlier version is not used, so it is not refused either.
 pub(crate) fn validate_surreal_desktop_youtube_params(
-    params: &str, id: &str, has_copied_destination: bool, copied_recurring: bool, installed: bool,
+    params: &str, id: &str, has_copied_destination: bool,
 ) -> Result<()> {
-    surreal_desktop_youtube_params(
-        serde_json::from_str(params)?, id, has_copied_destination, copied_recurring, installed,
-    ).map(|_| ())
+    surreal_desktop_youtube_params(serde_json::from_str(params)?, id, has_copied_destination).map(|_| ())
 }
 
 fn surreal_desktop_youtube_params(
-    params: serde_json::Value, id: &str, has_verified_output_route: bool, copied_recurring: bool,
-    installed: bool,
+    params: serde_json::Value, id: &str, has_verified_output_route: bool,
 ) -> Result<DownloadDirectUrlParams> {
-    let params: DownloadDirectUrlParams = serde_json::from_value(params)?;
-    let browser_refused = !installed && !copied_recurring
-        && (params.use_browser_cookies || params.browser_cookie_source.is_some());
-    if browser_refused || params.auth_cookie.is_some()
+    let mut params: DownloadDirectUrlParams = serde_json::from_value(params)?;
+    if params.auth_cookie.is_some()
         || (params.output_dir.is_some() && !has_verified_output_route) || params.output_subdir.is_some()
     {
         return Err(EngineError::InstallFailed("Copied download requires an external destination or credential".into()));
     }
-    if (copied_recurring || installed) && params.use_browser_cookies {
-        browser_cookie_source_for_request(true, params.browser_cookie_source.as_deref())?;
-    }
+    params.use_browser_cookies = false;
+    params.browser_cookie_source = None;
     build_yt_dlp_output_template(id, params.output_path_template.as_deref(), params.filename_template.as_deref())?;
     Ok(params)
 }
 
-/// WP-0353 installed profiles: the folder, preset and browser settings the SQLite desktop
-/// resolves for a new Video Archiver download (`enqueue_download_direct_url_batch_with_restore`
-/// and its `make_params`), frozen into each new YouTube job like a SQLite job row.
+/// WP-0353 installed profiles: the folder and preset settings the SQLite desktop resolves for a
+/// new Video Archiver download (`enqueue_download_direct_url_batch_with_restore` and its
+/// `make_params`), frozen into each new YouTube job like a SQLite job row.
 pub(crate) struct SurrealInstalledSingleSettings {
     output_dir: Option<String>,
-    use_browser_cookies: bool,
-    browser_cookie_source: Option<String>,
     preset: config::DownloadPreset,
     default_preset: bool,
     transfer: config::ProviderTransferSettings,
@@ -9700,18 +9387,14 @@ pub(crate) struct SurrealInstalledSingleSettings {
 
 impl SurrealInstalledSingleSettings {
     pub(crate) fn resolve(
-        paths: &AppPaths, output_dir: Option<String>, use_browser_cookies: Option<bool>,
-        browser_cookie_source: Option<String>, preset_id: Option<String>,
+        paths: &AppPaths, output_dir: Option<String>, preset_id: Option<String>,
     ) -> Result<Self> {
         let output_dir = normalize_output_dir(output_dir)
             .map(|folder| surreal_installed_download_folder(paths, &folder)).transpose()?;
-        let use_browser_cookies = use_browser_cookies.unwrap_or(false);
-        let browser_cookie_source =
-            browser_cookie_source_for_request(use_browser_cookies, browser_cookie_source.as_deref())?;
         let preset = resolve_download_preset(paths, preset_id.as_deref())?;
         let default_preset = resolve_download_preset(paths, None)?.id == preset.id;
         Ok(Self {
-            output_dir, use_browser_cookies, browser_cookie_source, preset, default_preset,
+            output_dir, preset, default_preset,
             transfer: config::load_provider_transfer_settings(paths)?,
         })
     }
@@ -9721,12 +9404,10 @@ impl SurrealInstalledSingleSettings {
     }
 
     /// The first setting only the YouTube worker honours. Other links run on workers without
-    /// saved folders, presets or browser sign-in, so they refuse it rather than ignore it.
+    /// saved folders or presets, so they refuse it rather than ignore it.
     pub(crate) fn youtube_only_setting(&self) -> Option<&'static str> {
         if self.output_dir.is_some() {
             Some("The saved download folder applies only to YouTube videos in this build. Clear the folder to download other links into the video library.")
-        } else if self.use_browser_cookies {
-            Some("Browser sign-in applies only to YouTube videos in this build.")
         } else if !self.default_preset {
             Some("Download presets apply only to YouTube videos in this build. Choose the default preset to download other links.")
         } else {
@@ -9752,8 +9433,8 @@ impl SurrealInstalledSingleSettings {
             auth_cookie: None,
             output_subdir: None,
             output_dir: self.output_dir.clone(),
-            use_browser_cookies: self.use_browser_cookies,
-            browser_cookie_source: self.browser_cookie_source.clone(),
+            use_browser_cookies: false,
+            browser_cookie_source: None,
             subscription_id: None,
             subscription_order: None,
             subscription_batch_created_at_ms: None,
@@ -9775,7 +9456,7 @@ impl SurrealInstalledSingleSettings {
             subtitle_mode: preset.subtitle_mode,
         })?;
         // The worker validates the same way before it runs; refuse here instead of queueing it.
-        validate_surreal_desktop_youtube_params(&params, job_id, self.output_dir.is_some(), false, true)?;
+        validate_surreal_desktop_youtube_params(&params, job_id, self.output_dir.is_some())?;
         Ok(params)
     }
 }
@@ -9804,11 +9485,11 @@ fn trial_ytdlp_video_download(
     provider: TrialYtDlpProvider<'_>,
     canceled: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
-    let (provider, youtube, cookie_file, saved, session, browser, isolated) = match provider {
-        TrialYtDlpProvider::Youtube { store, saved, session, browser, isolated } => {
-            ("youtube", Some(store), None, saved, session, browser, isolated)
+    let (provider, youtube, cookie_file, saved, session, isolated) = match provider {
+        TrialYtDlpProvider::Youtube { store, saved, session, isolated } => {
+            ("youtube", Some(store), None, saved, session, isolated)
         }
-        TrialYtDlpProvider::Tiktok(cookie_file) => ("tiktok", None, cookie_file, None, None, None, true),
+        TrialYtDlpProvider::Tiktok(cookie_file) => ("tiktok", None, cookie_file, None, None, true),
     };
     let requested = Url::parse(url)
         .ok()
@@ -9840,7 +9521,7 @@ fn trial_ytdlp_video_download(
         return download_yt_dlp_url_to_library(
             paths, &source.canonical_url, id, provider, session,
             YtDlpDestination::Trial { output_dir: output, canceled, youtube, cookie_file, isolated },
-            browser.is_some(), browser, params.output_path_template.as_deref(), params.filename_template.as_deref(),
+            params.output_path_template.as_deref(), params.filename_template.as_deref(),
             params.format_preference.as_deref(), params.quality_preference.as_deref(),
             params.yt_dlp_retries, params.yt_dlp_fragment_retries, params.yt_dlp_concurrent_fragments,
             params.yt_dlp_limit_rate.as_deref(), params.yt_dlp_throttled_rate.as_deref(),
@@ -9856,7 +9537,7 @@ fn trial_ytdlp_video_download(
     download_yt_dlp_url_to_library(
         paths, &source.canonical_url, id, provider, session,
         YtDlpDestination::Trial { output_dir: output, canceled, youtube, cookie_file, isolated },
-        browser.is_some(), browser, Some(&preset.path_template), Some(&preset.filename_template),
+        Some(&preset.path_template), Some(&preset.filename_template),
         None, None, preset.yt_dlp_retries, preset.yt_dlp_fragment_retries,
         lane.map(|lane| lane.concurrent_fragments).unwrap_or(preset.yt_dlp_concurrent_fragments),
         lane.and_then(|lane| lane.limit_rate.as_deref()).or(preset.yt_dlp_limit_rate.as_deref()),
@@ -9875,8 +9556,6 @@ pub(crate) fn download_yt_dlp_url_to_library(
     publication_provider: &str,
     auth_cookie: Option<&str>,
     destination: YtDlpDestination<'_>,
-    use_browser_cookies: bool,
-    browser_cookie_source: Option<&str>,
     output_path_template: Option<&str>,
     filename_template: Option<&str>,
     format_preference: Option<&str>,
@@ -10021,16 +9700,6 @@ pub(crate) fn download_yt_dlp_url_to_library(
         }
     }
     let auth_cookie_present = using_cookie_file;
-
-    let mut using_browser_cookies = false;
-    if use_browser_cookies_for_url(url, use_browser_cookies) && !using_cookie_file {
-        args.push("--cookies-from-browser".to_string());
-        args.push(
-            browser_cookie_source_for_request(true, browser_cookie_source)?
-                .expect("browser source checked"),
-        );
-        using_browser_cookies = true;
-    }
     let js_runtime_available =
         match append_yt_dlp_runtime_args_with(paths, &mut args, url, auth_cookie_present, trial_youtube) {
             Ok(value) => value,
@@ -10051,30 +9720,23 @@ pub(crate) fn download_yt_dlp_url_to_library(
             false, Some(canceled), trial_youtube,
         )
     } else {
-        let output_res = run_yt_dlp_with_browser_cookie_retry(
-            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS,
-            using_browser_cookies, Some(&attempt_output_dir),
+        // A failure keeps the selected session and its original error: no anonymous retry.
+        let output_res = run_yt_dlp(
+            paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS, Some(&attempt_output_dir),
         );
         let output_res = run_yt_dlp_with_dependency_refresh_retry(
             paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS, url, output_res,
         );
         run_yt_dlp_with_rate_limit_retry(
             paths, &args, Some(job_id), YT_DLP_DOWNLOAD_TIMEOUT_SECS,
-            using_browser_cookies, Some(&attempt_output_dir), url, output_res,
+            Some(&attempt_output_dir), url, output_res,
         )
     };
     if let Some(path) = cookie_file_path {
         let _ = std::fs::remove_file(path);
     }
-    let output = output_res.map_err(|err| {
-        augment_yt_dlp_error(
-            url,
-            err,
-            using_browser_cookies,
-            auth_cookie_present,
-            js_runtime_available,
-        )
-    })?;
+    let output = output_res
+        .map_err(|err| augment_yt_dlp_error(url, err, auth_cookie_present, js_runtime_available))?;
     // The worker that executes this attempt registered where its metadata is stored. A caller
     // that is not a job attempt has no store to write to.
     if let Some(sink) = crate::surreal_provider_metadata::metadata_sink_for_current_thread() {
@@ -10224,16 +9886,6 @@ pub(crate) fn write_auth_cookie_secret_path(path: &Path, cookie_input: &str) -> 
     Ok(())
 }
 
-pub(crate) fn read_auth_cookie_secret_path(path: &Path) -> Option<String> {
-    let contents = std::fs::read_to_string(path).ok()?;
-    let trimmed = contents.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
 pub(crate) fn remove_auth_cookie_secret_path(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
@@ -10241,10 +9893,6 @@ pub(crate) fn remove_auth_cookie_secret_path(path: &Path) {
 pub(crate) fn write_job_cookie_secret(paths: &AppPaths, job_id: &str, cookie_header: &str) -> Result<()> {
     paths.ensure_dirs()?;
     write_auth_cookie_secret_path(&paths.job_cookie_secret_path(job_id), cookie_header)
-}
-
-fn read_job_cookie_secret(paths: &AppPaths, job_id: &str) -> Option<String> {
-    read_auth_cookie_secret_path(&paths.job_cookie_secret_path(job_id))
 }
 
 pub(crate) fn remove_job_cookie_secret(paths: &AppPaths, job_id: &str) {
@@ -10267,56 +9915,14 @@ fn resolve_global_youtube_auth_cookie(paths: &AppPaths) -> Option<String> {
         .flatten()
 }
 
-fn resolve_global_youtube_browser_source(paths: &AppPaths) -> Option<String> {
-    let auth_config = config::load_youtube_auth_config(paths).ok()?;
-    normalize_browser_cookie_source(auth_config.browser_cookie_source.as_deref())
-        .ok()
-        .flatten()
-}
 
-fn effective_youtube_browser_source(
-    paths: &AppPaths,
-    auth_cookie_present: bool,
-    requested: bool,
-    requested_source: Option<&str>,
-) -> Result<Option<String>> {
-    if auth_cookie_present {
-        return Ok(None);
-    }
-    if let Some(global_source) = resolve_global_youtube_browser_source(paths) {
-        return Ok(Some(global_source));
-    }
-    browser_cookie_source_for_request(requested, requested_source)
-}
+// ----- WP-0263: global Instagram auth (saved from the sign-in window, used for every Instagram op) -----
 
-fn resolve_youtube_auth_cookie_for_job(
-    paths: &AppPaths,
-    job_id: &str,
-    inline_auth_cookie: Option<String>,
-) -> Result<Option<String>> {
-    if let Some(global) = resolve_global_youtube_auth_cookie(paths) {
-        return Ok(Some(global));
-    }
-    // A newly connected global browser session supersedes auth material stamped onto
-    // older queued jobs. Otherwise a stale per-job cookie can fail after a successful
-    // browser preflight and immediately re-arm the shared auth circuit.
-    if resolve_global_youtube_browser_source(paths).is_some() {
-        return Ok(None);
-    }
-    if let Some(secret) = read_job_cookie_secret(paths, job_id) {
-        return Ok(Some(secret));
-    }
-    normalize_auth_cookie(inline_auth_cookie)
-}
-
-// ----- WP-0263: global Instagram auth (Options-pasted, used for every Instagram op) -----
-
+/// A browser saved by an earlier version is not read: the sign-in window is the only way to sign in.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct InstagramAuthDiskConfig {
     #[serde(default)]
     cookie: Option<String>,
-    #[serde(default)]
-    browser_cookie_source: Option<String>,
     #[serde(default)]
     credential_generation: u64,
     #[serde(default)]
@@ -10331,7 +9937,6 @@ struct InstagramAuthDiskConfig {
 pub struct InstagramAuthRevision {
     pub configured: bool,
     pub manual_cookie_configured: bool,
-    pub browser_cookie_source: Option<String>,
     pub credential_generation: u64,
     pub credential_fingerprint: String,
     pub cleanup_warning: Option<String>,
@@ -10341,7 +9946,6 @@ pub struct InstagramAuthRevision {
 pub struct InstagramAuthMutationReceipt {
     pub configured: bool,
     pub manual_cookie_configured: bool,
-    pub browser_cookie_source: Option<String>,
     pub credential_generation: u64,
     pub credential_fingerprint: String,
     pub cleanup_warning: Option<String>,
@@ -10385,7 +9989,6 @@ fn acquire_instagram_auth_interprocess_lock(
                 .to_string_lossy()
                 .to_ascii_lowercase(),
         ),
-        None,
     );
     let lock_name = std::ffi::OsStr::new(&format!(
         "Local\\VoxVulgiInstagramAuth-{}",
@@ -10489,27 +10092,14 @@ fn acquire_instagram_auth_interprocess_lock(
     ))
 }
 
-fn instagram_auth_credential_fingerprint(
-    cookie: Option<&str>,
-    browser_source: Option<&str>,
-) -> String {
+fn instagram_auth_credential_fingerprint(cookie: Option<&str>) -> String {
     let mut hasher = Sha256::new();
-    let mut has_any = false;
-    if let Some(value) = cookie.map(str::trim).filter(|value| !value.is_empty()) {
-        hasher.update(b"instagram-cookie\0");
-        hasher.update(value.as_bytes());
-        has_any = true;
-    }
-    if let Some(value) = browser_source
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        hasher.update(b"instagram-browser\0");
-        hasher.update(value.as_bytes());
-        has_any = true;
-    }
-    if !has_any {
-        hasher.update(b"instagram-disconnected\0");
+    match cookie.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            hasher.update(b"instagram-cookie\0");
+            hasher.update(value.as_bytes());
+        }
+        None => hasher.update(b"instagram-disconnected\0"),
     }
     hex::encode(hasher.finalize())
 }
@@ -10519,9 +10109,8 @@ fn load_instagram_auth_disk_unlocked(paths: &AppPaths) -> Result<InstagramAuthDi
     if !path.exists() {
         return Ok(InstagramAuthDiskConfig {
             cookie: None,
-            browser_cookie_source: None,
             credential_generation: 0,
-            credential_fingerprint: instagram_auth_credential_fingerprint(None, None),
+            credential_fingerprint: instagram_auth_credential_fingerprint(None),
             hold_cleanup_pending: false,
             cleanup_warning: None,
         });
@@ -10529,21 +10118,15 @@ fn load_instagram_auth_disk_unlocked(paths: &AppPaths) -> Result<InstagramAuthDi
     let contents = std::fs::read_to_string(&path)?;
     if let Ok(mut disk) = serde_json::from_str::<InstagramAuthDiskConfig>(&contents) {
         disk.cookie = normalize_auth_cookie(disk.cookie)?;
-        disk.browser_cookie_source =
-            normalize_browser_cookie_source(disk.browser_cookie_source.as_deref())?;
-        disk.credential_fingerprint = instagram_auth_credential_fingerprint(
-            disk.cookie.as_deref(),
-            disk.browser_cookie_source.as_deref(),
-        );
+        disk.credential_fingerprint = instagram_auth_credential_fingerprint(disk.cookie.as_deref());
         return Ok(disk);
     }
     // Backward compatibility: older builds stored the normalized cookie header as plain text.
     let cookie = normalize_auth_cookie(Some(contents))?;
     Ok(InstagramAuthDiskConfig {
-        credential_fingerprint: instagram_auth_credential_fingerprint(cookie.as_deref(), None),
+        credential_fingerprint: instagram_auth_credential_fingerprint(cookie.as_deref()),
         credential_generation: 0,
         cookie,
-        browser_cookie_source: None,
         hold_cleanup_pending: false,
         cleanup_warning: None,
     })
@@ -10572,11 +10155,9 @@ fn instagram_auth_revision_from_reconcile_outcome(
     outcome: InstagramAuthHoldReconcileOutcome,
 ) -> InstagramAuthRevision {
     let manual = outcome.disk.cookie.is_some();
-    let browser = outcome.disk.browser_cookie_source.clone();
     InstagramAuthRevision {
-        configured: manual || browser.is_some(),
+        configured: manual,
         manual_cookie_configured: manual,
-        browser_cookie_source: browser,
         credential_generation: outcome.disk.credential_generation,
         credential_fingerprint: outcome.disk.credential_fingerprint,
         cleanup_warning: outcome
@@ -10659,22 +10240,10 @@ fn reconcile_instagram_auth_hold(
     )
 }
 
-pub(crate) fn resolve_global_instagram_browser_source(paths: &AppPaths) -> Option<String> {
-    let _guard = instagram_auth_writer_lock().lock().ok()?;
-    normalize_browser_cookie_source(
-        load_instagram_auth_disk_unlocked(paths)
-            .ok()?
-            .browser_cookie_source
-            .as_deref(),
-    )
-    .ok()
-    .flatten()
-}
-
 pub(crate) fn instagram_auth_snapshot_with(
     paths: &AppPaths,
     clear: impl FnOnce(&AppPaths) -> Result<()>,
-) -> Result<(InstagramAuthRevision, Option<String>, Option<String>)> {
+) -> Result<(InstagramAuthRevision, Option<String>)> {
     let _guard = instagram_auth_writer_lock().lock().map_err(|_| {
         EngineError::InstallFailed("instagram auth writer lock is poisoned".to_string())
     })?;
@@ -10685,18 +10254,12 @@ pub(crate) fn instagram_auth_snapshot_with(
     let disk = load_instagram_auth_disk_unlocked(paths)?;
     let outcome = reconcile_instagram_auth_hold(paths, disk, clear);
     let cookie = outcome.disk.cookie.clone();
-    let browser = outcome.disk.browser_cookie_source.clone();
-    Ok((
-        instagram_auth_revision_from_reconcile_outcome(outcome),
-        cookie,
-        browser,
-    ))
+    Ok((instagram_auth_revision_from_reconcile_outcome(outcome), cookie))
 }
 
 pub(crate) fn replace_global_instagram_auth_cookie_with(
     paths: &AppPaths,
     cookie: Option<String>,
-    browser_cookie_source: Option<String>,
     expected_generation: Option<u64>,
     expected_fingerprint: Option<&str>,
     clear: impl FnOnce(&AppPaths) -> Result<()>,
@@ -10725,16 +10288,11 @@ pub(crate) fn replace_global_instagram_auth_cookie_with(
         ));
     }
     let cookie = normalize_auth_cookie(cookie)?;
-    let browser_cookie_source = normalize_browser_cookie_source(browser_cookie_source.as_deref())?;
     let generic_cleanup_warning = "Instagram credentials were committed, but the previous authentication hold still needs cleanup.".to_string();
     let next = InstagramAuthDiskConfig {
         credential_generation: current.credential_generation.saturating_add(1),
-        credential_fingerprint: instagram_auth_credential_fingerprint(
-            cookie.as_deref(),
-            browser_cookie_source.as_deref(),
-        ),
+        credential_fingerprint: instagram_auth_credential_fingerprint(cookie.as_deref()),
         cookie,
-        browser_cookie_source,
         hold_cleanup_pending: true,
         cleanup_warning: Some(generic_cleanup_warning.clone()),
     };
@@ -10744,7 +10302,6 @@ pub(crate) fn replace_global_instagram_auth_cookie_with(
     Ok(InstagramAuthMutationReceipt {
         configured: rev.configured,
         manual_cookie_configured: rev.manual_cookie_configured,
-        browser_cookie_source: rev.browser_cookie_source,
         credential_generation: rev.credential_generation,
         credential_fingerprint: rev.credential_fingerprint,
         cleanup_warning: rev.cleanup_warning,
@@ -10786,7 +10343,7 @@ impl crate::surreal_trial::SurrealTrial {
         expected_fingerprint: Option<&str>,
     ) -> Result<InstagramAuthMutationReceipt> {
         replace_global_instagram_auth_cookie_with(
-            paths, cookie, None, expected_generation, expected_fingerprint,
+            paths, cookie, expected_generation, expected_fingerprint,
             |paths| self.clear_desktop_instagram_auth_block(paths),
         )
     }
@@ -10795,11 +10352,14 @@ impl crate::surreal_trial::SurrealTrial {
         &self, paths: &AppPaths, url: Option<String>,
     ) -> Result<InstagramAuthPreflightResult> {
         let url = normalize_direct_url(url.as_deref().unwrap_or(DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL))?;
-        let (revision, cookie, _) = instagram_auth_snapshot_with(
+        if !is_instagram_url(&url) {
+            return Err(EngineError::InstallFailed("Instagram auth preflight requires an instagram.com URL".into()));
+        }
+        let (revision, cookie) = instagram_auth_snapshot_with(
             paths, |paths| self.clear_desktop_instagram_auth_block(paths),
         )?;
         let (ok, message) = if cookie.is_none() {
-            (false, "No saved Instagram session was found. Import an isolated session in Options first.".into())
+            (false, "No Instagram sign-in is saved. Sign in to Instagram in Options first.".into())
         } else {
             match surreal_instagram::verify_saved_session(paths, &url) {
                 Ok(()) => (true, "Instagram accepted the saved session.".into()),
@@ -13755,7 +13315,6 @@ mod tests {
                 netscape_cookie_json: Some(format!(
                     r#"[{{"domain":".youtube.com","name":"SID","value":"{value}"}}]"#
                 )),
-                browser_cookie_source: None,
                 ..Default::default()
             },
         )
@@ -14310,31 +13869,15 @@ with tempfile.TemporaryDirectory() as root:
     }
 
     #[test]
-    fn surreal_copied_youtube_refresh_uses_only_exact_local_job_sidecars() {
+    fn surreal_copied_youtube_refresh_does_not_list_a_per_job_sign_in() {
         let scratch = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
         let job = Uuid::new_v4().to_string();
-        let sibling = Uuid::new_v4().to_string();
         assert!(SurrealYoutubeJobCookies::open(&paths).unwrap().is_none());
         std::fs::create_dir_all(paths.job_secrets_dir()).unwrap();
-        let cookie_file = paths.job_cookie_secret_path(&job);
-        write_auth_cookie_secret_path(&cookie_file, "SID=synthetic-first").unwrap();
+        write_auth_cookie_secret_path(&paths.job_cookie_secret_path(&job), "SID=synthetic-job").unwrap();
         let directory = SurrealYoutubeJobCookies::open(&paths).unwrap().unwrap();
-        assert_eq!(directory.job_ids().unwrap(), vec![job.clone()]);
-        assert!(directory.read(&sibling).unwrap().is_none());
-        assert!(directory.read("../outside").unwrap().is_none());
-        let selected = directory.read(&job).unwrap().unwrap();
-        assert_eq!(selected, "SID=synthetic-first");
-        assert_ne!(youtube_auth_material_key_from_cookie(&selected), youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
-
-        let path_like = scratch.path().join("synthetic-external-cookie.txt");
-        std::fs::write(&path_like, "SID=synthetic-external").unwrap();
-        std::fs::write(paths.job_cookie_secret_path(&sibling), path_like.to_str().unwrap()).unwrap();
-        assert!(directory.read(&sibling).unwrap().is_none());
-        std::fs::remove_file(paths.job_cookie_secret_path(&sibling)).unwrap();
-        std::fs::hard_link(&path_like, paths.job_cookie_secret_path(&sibling)).unwrap();
-        assert!(directory.read(&sibling).unwrap().is_none());
-        assert_eq!(directory.read(&job).unwrap().as_deref(), Some("SID=synthetic-first"));
+        assert!(directory.refresh_credentials().unwrap().is_empty());
     }
 
     #[test]
@@ -14360,37 +13903,59 @@ with tempfile.TemporaryDirectory() as root:
     }
 
     #[test]
-    fn surreal_copied_youtube_refresh_preserves_isolated_global_precedence() {
+    fn surreal_copied_youtube_sign_in_reads_only_the_saved_session() {
         let scratch = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(scratch.path().canonicalize().unwrap());
         std::fs::create_dir_all(paths.config_dir()).unwrap();
         let cookie = r#"[{"domain":".youtube.com","name":"SID","value":"synthetic-global"}]"#;
         let mut config = crate::config::YoutubeAuthConfig {
             netscape_cookie_json: Some(cookie.into()),
-            browser_cookie_source: Some("chrome".into()),
             last_verified_at_ms: None,
             reconnect_required_at_ms: None,
         };
         crate::config::save_youtube_auth_config(&paths, &config).unwrap();
         let auth = surreal_youtube_saved_auth(&paths).unwrap();
-        assert!(auth.browser_required);
+        assert!(!auth.session_held);
         assert!(auth.cookie.as_deref().is_some_and(|cookie| cookie.contains("synthetic-global")));
-        assert!(surreal_youtube_saved_session(&paths).unwrap().is_none());
+        assert!(surreal_youtube_saved_session(&paths).unwrap().is_some_and(|cookie| cookie.contains("synthetic-global")));
 
         config.netscape_cookie_json = None;
         crate::config::save_youtube_auth_config(&paths, &config).unwrap();
         let auth = surreal_youtube_saved_auth(&paths).unwrap();
-        assert!(auth.browser_required && auth.cookie.is_none());
+        assert!(!auth.session_held && auth.cookie.is_none());
 
-        config.browser_cookie_source = None;
+        config.netscape_cookie_json = Some(cookie.into());
         config.reconnect_required_at_ms = Some(now_ms());
         crate::config::save_youtube_auth_config(&paths, &config).unwrap();
         let auth = surreal_youtube_saved_auth(&paths).unwrap();
-        assert!(auth.browser_required && auth.cookie.is_none());
+        assert!(auth.session_held && auth.cookie.is_none());
+        assert!(surreal_youtube_saved_session(&paths).unwrap().is_none());
     }
 
     #[test]
-    fn surreal_installed_youtube_sign_in_follows_sqlite_precedence() {
+    fn surreal_youtube_sign_in_ignores_a_browser_saved_by_an_older_version() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let installed = AppPaths::managed_for_test(
+            root.join("profile"), root.join("runtime").join("generations").join("test-runtime"),
+        );
+        let copy = AppPaths::new(root.join("copy"));
+        for paths in [&installed, &copy] {
+            std::fs::create_dir_all(paths.config_dir()).unwrap();
+            std::fs::write(
+                paths.youtube_auth_config_path(),
+                r#"{"browser_cookie_source":"chrome","credential_generation":1}"#,
+            )
+            .unwrap();
+            let auth = surreal_youtube_saved_auth(paths).unwrap();
+            assert!(!auth.session_held && auth.cookie.is_none());
+            assert!(surreal_youtube_saved_session(paths).unwrap().is_none());
+            assert_eq!(surreal_youtube_auth_fingerprint(paths).unwrap(), youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
+        }
+    }
+
+    #[test]
+    fn surreal_installed_youtube_sign_in_uses_the_saved_session() {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         let installed = AppPaths::managed_for_test(
@@ -14399,15 +13964,11 @@ with tempfile.TemporaryDirectory() as root:
         let copy = AppPaths::new(root.join("copy"));
         assert!(surreal_installed_profile(&installed) && !surreal_installed_profile(&copy));
 
-        // Nothing saved: an installed job reads the browser it names; a copy never reads one.
-        let auth = surreal_youtube_saved_auth(&installed).unwrap();
-        assert!(auth.browser_fallback && !auth.browser_required && auth.cookie.is_none());
-        assert_eq!(auth.browser_for(true, Some("Chrome")).unwrap().as_deref(), Some("chrome"));
-        assert_eq!(auth.browser_for(true, None).unwrap().as_deref(), Some(DEFAULT_BROWSER_COOKIE_SOURCE));
-        assert!(auth.browser_for(false, Some("chrome")).unwrap().is_none());
-        assert!(auth.browser_for(true, Some("netscape")).is_err());
-        let auth = surreal_youtube_saved_auth(&copy).unwrap();
-        assert!(!auth.browser_fallback && auth.browser_for(true, Some("chrome")).unwrap().is_none());
+        // Nothing saved: no session in either kind of profile.
+        for paths in [&installed, &copy] {
+            let auth = surreal_youtube_saved_auth(paths).unwrap();
+            assert!(!auth.session_held && auth.cookie.is_none());
+        }
 
         for paths in [&installed, &copy] {
             std::fs::create_dir_all(paths.config_dir()).unwrap();
@@ -14415,42 +13976,27 @@ with tempfile.TemporaryDirectory() as root:
         let cookie = r#"[{"domain":".youtube.com","name":"SID","value":"synthetic-global"}]"#;
         let mut config = crate::config::YoutubeAuthConfig {
             netscape_cookie_json: Some(cookie.into()),
-            browser_cookie_source: Some("chrome".into()),
             last_verified_at_ms: None,
             reconnect_required_at_ms: None,
         };
-        // Imported cookie next to a saved browser: the cookie wins when installed.
         crate::config::save_youtube_auth_config(&installed, &config).unwrap();
         let auth = surreal_youtube_saved_auth(&installed).unwrap();
-        assert!(!auth.browser_required && !auth.browser_fallback && auth.browser_source.is_none());
+        assert!(!auth.session_held);
         assert!(surreal_youtube_saved_session(&installed).unwrap().is_some_and(|cookie| cookie.contains("synthetic-global")));
-        assert!(auth.browser_for(true, Some("firefox")).unwrap().is_none());
         assert!(surreal_youtube_auth_fingerprint(&installed).unwrap().starts_with("cookie:"));
 
-        // No cookie, browser saved in Options: every download uses that browser.
-        config.netscape_cookie_json = None;
-        crate::config::save_youtube_auth_config(&installed, &config).unwrap();
-        let auth = surreal_youtube_saved_auth(&installed).unwrap();
-        assert!(auth.browser_fallback && auth.browser_required && auth.cookie.is_none());
-        assert_eq!(auth.browser_for(true, Some("firefox")).unwrap().as_deref(), Some("chrome"));
-        assert_eq!(auth.browser_for(false, None).unwrap().as_deref(), Some("chrome"));
-        assert_eq!(surreal_youtube_auth_fingerprint(&installed).unwrap(), "browser:chrome");
-
         // A sign-in that needs reconnecting holds session work in both kinds of profile.
-        config.netscape_cookie_json = Some(cookie.into());
-        config.browser_cookie_source = None;
         config.reconnect_required_at_ms = Some(now_ms());
         for paths in [&installed, &copy] {
             crate::config::save_youtube_auth_config(paths, &config).unwrap();
             let auth = surreal_youtube_saved_auth(paths).unwrap();
-            assert!(auth.browser_required && auth.cookie.is_none() && !auth.browser_fallback);
-            assert!(auth.browser_for(true, Some("firefox")).unwrap().is_none());
+            assert!(auth.session_held && auth.cookie.is_none());
         }
         assert_eq!(surreal_youtube_auth_fingerprint(&copy).unwrap(), youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
     }
 
     #[test]
-    fn surreal_desktop_youtube_params_admit_browser_settings_only_when_installed() {
+    fn surreal_desktop_youtube_params_do_not_use_browser_settings_from_earlier_jobs() {
         let id = "00000000-0000-4000-8000-000000000001";
         let job = |settings: serde_json::Value| {
             let mut params = serde_json::json!({
@@ -14460,29 +14006,26 @@ with tempfile.TemporaryDirectory() as root:
             params.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
             params
         };
-        let browser = job(serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "firefox"}));
-        // (has a verified output route, recurring ticket, installed profile)
-        assert!(surreal_desktop_youtube_params(browser.clone(), id, false, false, false).is_err());
-        assert!(surreal_desktop_youtube_params(browser.clone(), id, true, true, false).is_ok());
-        let admitted = surreal_desktop_youtube_params(browser, id, false, false, true).unwrap();
-        assert!(admitted.use_browser_cookies);
-        let named_only = job(serde_json::json!({"browser_cookie_source": "firefox"}));
-        assert!(surreal_desktop_youtube_params(named_only.clone(), id, false, false, false).is_err());
-        assert!(surreal_desktop_youtube_params(named_only, id, false, false, true).is_ok());
-        let unknown = job(serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "netscape"}));
-        assert!(surreal_desktop_youtube_params(unknown, id, false, false, true).is_err());
-        // Unchanged in both kinds of profile: inline cookies, subfolders and unverified folders.
-        for installed in [false, true] {
-            for settings in [
-                serde_json::json!({"auth_cookie": "SID=synthetic"}),
-                serde_json::json!({"output_subdir": "nested"}),
-                serde_json::json!({"output_dir": "saved_folder"}),
-            ] {
-                assert!(surreal_desktop_youtube_params(job(settings), id, false, false, installed).is_err());
+        for settings in [
+            serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "firefox"}),
+            serde_json::json!({"browser_cookie_source": "firefox"}),
+            serde_json::json!({"use_browser_cookies": true, "browser_cookie_source": "netscape"}),
+        ] {
+            for verified_route in [false, true] {
+                let admitted = surreal_desktop_youtube_params(job(settings.clone()), id, verified_route).unwrap();
+                assert!(!admitted.use_browser_cookies && admitted.browser_cookie_source.is_none());
             }
-            let saved = job(serde_json::json!({"output_dir": "saved_folder"}));
-            assert!(surreal_desktop_youtube_params(saved, id, true, false, installed).is_ok());
         }
+        // Still refused: inline cookies, subfolders and unverified folders.
+        for settings in [
+            serde_json::json!({"auth_cookie": "SID=synthetic"}),
+            serde_json::json!({"output_subdir": "nested"}),
+            serde_json::json!({"output_dir": "saved_folder"}),
+        ] {
+            assert!(surreal_desktop_youtube_params(job(settings), id, false).is_err());
+        }
+        let saved = job(serde_json::json!({"output_dir": "saved_folder"}));
+        assert!(surreal_desktop_youtube_params(saved, id, true).is_ok());
     }
 
     #[test]
@@ -14618,7 +14161,6 @@ with tempfile.TemporaryDirectory() as root:
             "ERROR: [youtube] abc123: HTTP Error 429: Too Many Requests",
             false,
             false,
-            false,
         )
         .expect("hint");
 
@@ -14640,27 +14182,10 @@ with tempfile.TemporaryDirectory() as root:
     }
 
     #[test]
-    fn yt_dlp_failure_hint_flags_locked_browser_cookie_db() {
-        let hint = yt_dlp_failure_hint(
-            "https://www.instagram.com/example/",
-            "ERROR: Could not copy Chrome cookie database.",
-            true,
-            false,
-            false,
-        )
-        .expect("hint");
-        assert!(
-            hint.contains("cookie database was locked"),
-            "unexpected hint: {hint}"
-        );
-    }
-
-    #[test]
     fn yt_dlp_failure_hint_flags_youtube_403() {
         let hint = yt_dlp_failure_hint(
             "https://www.youtube.com/watch?v=abc123",
             "ERROR: unable to download video data: HTTP Error 403: Forbidden",
-            false,
             false,
             false,
         )
@@ -14681,7 +14206,6 @@ with tempfile.TemporaryDirectory() as root:
         let hint = yt_dlp_failure_hint(
             "https://www.youtube.com/watch?v=abc123",
             "ERROR: [youtube] abc123: The page needs to be reloaded.",
-            false,
             false,
             false,
         )
@@ -14719,7 +14243,6 @@ with tempfile.TemporaryDirectory() as root:
     fn instagram_auth_hold_reconcile_reports_status_persistence_failure_without_clearing_truth() {
         let persisted = InstagramAuthDiskConfig {
             cookie: Some("sessionid=never-logged".to_string()),
-            browser_cookie_source: None,
             credential_generation: 9,
             credential_fingerprint: "fingerprint".to_string(),
             hold_cleanup_pending: true,
@@ -14789,7 +14312,6 @@ with tempfile.TemporaryDirectory() as root:
 
         let replacement = config::YoutubeAuthConfig {
             netscape_cookie_json: Some("SID=new-session".to_string()),
-            browser_cookie_source: None,
             last_verified_at_ms: None,
             reconnect_required_at_ms: None,
         };
@@ -14804,7 +14326,7 @@ with tempfile.TemporaryDirectory() as root:
             .expect("old block state")
             .is_none());
 
-        let winning_key = youtube_auth_material_key(&paths, None, false, None)
+        let winning_key = youtube_auth_material_key(&paths)
             .expect("winning key")
             .expect("configured key");
         record_youtube_auth_block(
@@ -14852,7 +14374,6 @@ with tempfile.TemporaryDirectory() as root:
             &paths,
             config::YoutubeAuthConfig {
                 netscape_cookie_json: Some("SID=new-secret-session".to_string()),
-                browser_cookie_source: None,
                 last_verified_at_ms: None,
                 reconnect_required_at_ms: None,
             },
@@ -14877,16 +14398,6 @@ with tempfile.TemporaryDirectory() as root:
         let committed_revision = config::youtube_auth_revision(&paths).expect("committed revision");
         assert!(committed_revision.credential_generation > old_revision.credential_generation);
         clear_youtube_auth_block(&paths).expect("cleanup fixture");
-    }
-
-    #[test]
-    fn configured_browser_session_error_is_preserved_without_anonymous_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = AppPaths::new(dir.path().join("app"));
-        let args = vec!["--write-link".into(), "--cookies-from-browser".into(), "firefox".into()];
-        let error = run_yt_dlp_with_browser_cookie_retry(&paths, &args, None, 1, true, None).unwrap_err().to_string();
-        assert!(error.contains("forbidden"), "{error}");
-        assert!(!error.contains("retry without browser cookies"), "original error must not be replaced by anonymous fallback: {error}");
     }
 
     #[test]
@@ -15179,53 +14690,6 @@ with tempfile.TemporaryDirectory() as root:
         assert_eq!(pairs[0].1, "abc123");
         assert_eq!(pairs[1].0, "csrftoken");
         assert_eq!(pairs[1].1, "xyz");
-    }
-
-    #[test]
-    fn strip_browser_cookie_args_removes_flag_and_value() {
-        let mut args = vec![
-            "--no-warnings".to_string(),
-            "--cookies-from-browser".to_string(),
-            "chrome".to_string(),
-            "https://example.com".to_string(),
-        ];
-        assert!(strip_browser_cookie_args(&mut args));
-        assert!(!args.iter().any(|value| value == "--cookies-from-browser"));
-        assert!(!args.iter().any(|value| value == "chrome"));
-    }
-
-    #[test]
-    fn browser_cookie_source_accepts_supported_browsers_and_defaults_to_firefox() {
-        assert_eq!(DEFAULT_BROWSER_COOKIE_SOURCE, "firefox");
-        assert_eq!(
-            normalize_browser_cookie_source(Some("firefox")).expect("firefox"),
-            Some("firefox".to_string())
-        );
-        assert_eq!(
-            normalize_browser_cookie_source(Some("chrome")).expect("chrome"),
-            Some("chrome".to_string())
-        );
-        assert_eq!(
-            normalize_browser_cookie_source(Some("EDGE")).expect("edge"),
-            Some("edge".to_string())
-        );
-        assert!(normalize_browser_cookie_source(Some("safari")).is_err());
-        assert_eq!(
-            browser_cookie_source_for_request(true, None).expect("default"),
-            Some("firefox".to_string())
-        );
-        assert_eq!(
-            browser_cookie_source_for_request(true, Some("chrome")).expect("chrome"),
-            Some("chrome".to_string())
-        );
-        assert_eq!(
-            browser_cookie_source_for_request(true, Some("opera")).expect("opera"),
-            Some("opera".to_string())
-        );
-        assert_eq!(
-            browser_cookie_source_for_request(false, None).expect("off"),
-            None
-        );
     }
 
     #[test]
@@ -16301,14 +15765,22 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         let hint = yt_dlp_failure_hint(
             "https://www.youtube.com/watch?v=Y1I5KHIMaEo",
             "ERROR: [youtube] Y1I5KHIMaEo: Sign in to confirm you're not a bot",
-            false,
             true,
             true,
         )
         .expect("hint");
+        assert!(hint.contains("rejected the saved sign-in"), "{hint}");
+        assert!(hint.contains("Sign in to YouTube again in Options"), "{hint}");
 
-        assert!(hint.contains("saved YouTube cookies were supplied"));
-        assert!(hint.contains("rejected them"));
+        let hint = yt_dlp_failure_hint(
+            "https://www.youtube.com/watch?v=Y1I5KHIMaEo",
+            "ERROR: [youtube] Y1I5KHIMaEo: Sign in to confirm you're not a bot",
+            false,
+            true,
+        )
+        .expect("hint");
+        assert!(hint.contains("Sign in to YouTube in Options"), "{hint}");
+        assert!(!hint.to_ascii_lowercase().contains("browser"), "{hint}");
     }
 
     #[test]
@@ -16329,20 +15801,6 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         assert!(args
             .iter()
             .any(|value| value == "https://www.youtube.com/watch?v=Y1I5KHIMaEo"));
-    }
-
-    #[test]
-    fn build_youtube_browser_auth_preflight_never_adds_guest_fallback() {
-        let args = build_youtube_browser_auth_preflight_args(
-            "https://www.youtube.com/watch?v=Y1I5KHIMaEo",
-            "firefox",
-        );
-
-        assert!(args
-            .windows(2)
-            .any(|pair| pair == ["--cookies-from-browser", "firefox"]));
-        assert!(!args.iter().any(|value| value == "--cookies"));
-        assert!(args.iter().any(|value| value == "--skip-download"));
     }
 
     #[test]

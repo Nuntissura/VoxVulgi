@@ -83,7 +83,7 @@ fn k13_h5_a_reopened_subscription_download_runs_without_the_check_and_the_sign_i
         assert!((now_ms() + 5 * HOUR..=now_ms() + 7 * HOUR).contains(&next_try(store, &second)), "and when");
         let refused = store.desktop_retry_job(paths, &second).unwrap_err();
         assert!(refused.contains("needs a YouTube sign-in"), "{refused}");
-        // A browser is named for it: it runs on its own session, not on the copy.
+        // A browser named for it by an earlier version is not used: it still waits for the sign-in.
         let mut params: Value = serde_json::from_str(job(store, &second)["params_json"].as_str().unwrap()).unwrap();
         params["use_browser_cookies"] = json!(true);
         params["browser_cookie_source"] = json!("firefox");
@@ -92,12 +92,10 @@ fn k13_h5_a_reopened_subscription_download_runs_without_the_check_and_the_sign_i
             "id":second,"digest":crate::surreal_copy_destination::copied_destination_binding(&params.to_string(), 1).unwrap()})).unwrap();
         make_due(store, &second);
         next_minute(store);
-        assert_eq!(pass(store, paths), [second.clone()]);
-        let row = job(store, &second);
-        assert!(row["wait_reason"].is_null());
-        let work = claim_download(store, paths, Provider::Youtube).expect("claimable on its own session");
-        assert_eq!((work.id.as_str(), work.youtube_browser.as_deref()), (second.as_str(), Some("firefox")));
-        store.cancel_trial_work(&second).unwrap();
+        assert!(pass(store, paths).is_empty(), "a browser is no sign-in");
+        assert_eq!(job(store, &second)["wait_reason"].as_str(), Some("sign_in_needed"));
+        let refused = store.desktop_retry_job(paths, &second).unwrap_err();
+        assert!(refused.contains("needs a YouTube sign-in"), "{refused}");
 
         // The history purge keeps the check of a download that is tried again.
         queue_recurring(store, paths, Provider::Youtube, &id, 3, 1);

@@ -1,5 +1,0 @@
-body { width: 340px; margin: 18px; font: 14px/1.5 system-ui, sans-serif; color: #17202a; background: #fff; }
-h1 { font-size: 20px; margin: 0 0 12px; }
-button { padding: 10px 14px; font: inherit; cursor: pointer; }
-button:disabled { cursor: wait; }
-#status { font-weight: 600; overflow-wrap: anywhere; }

@@ -186,7 +186,7 @@ pub(super) fn resolve_trial(
         );
         next_request = Instant::now() + Duration::from_secs(sleep_requests_secs.into());
         let decoded = output.and_then(|output| decode_batch(batch, &output))
-            .map_err(|error| augment_yt_dlp_error(&batch[0].url, error, false, !sign_in.is_empty(), js_runtime_available))?;
+            .map_err(|error| augment_yt_dlp_error(&batch[0].url, error, !sign_in.is_empty(), js_runtime_available))?;
         results.extend(decoded);
     }
     Ok(results)

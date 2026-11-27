@@ -12,8 +12,42 @@
     "Saving stores the service's own cookies as its saved session through the existing save paths and runs the existing sign-in test where one exists. A window that is not signed in is refused and nothing is saved.",
     "Only the main window can call app commands; a page in the sign-in window cannot.",
     "No cookie value appears in a log, trace row, error text or the Options page.",
-    "The cookie-file import, the Chrome connector and the browser-session options keep working.",
-    "Version stays 0.2.1 and BUILD_CHANGELOG.md unchanged."
+    "(Superseded 2026-11-27 by decision D-2026-11-27-sign-in-window-only) The cookie-file import, the Chrome connector and the browser-session options keep working.",
+    "Version stays 0.2.1 and BUILD_CHANGELOG.md unchanged.",
+    "Sign-in window only (D-2026-11-27-sign-in-window-only): the sign-in window opened from Options -> Video Archiver / Instagram Archiver / TikTok Archiver -> 'Sign in to <service>' is the only way to sign in to YouTube, Instagram and TikTok; it saves the service's single saved session (YouTube netscape_cookie_json, Instagram global auth cookie, TikTok saved session file).",
+    "Removed commands absent from the app's command handler: youtube_auth_open_sign_in, instagram_auth_open_sign_in, config_youtube_auth_set, config_instagram_auth_set, youtube_chrome_connector_export, tiktok_auth_import_cookie_file. Present: config_youtube_auth_clear and config_instagram_auth_clear (with the credential generation/fingerprint CAS), config_tiktok_auth_clear, config_*_auth_get, config_youtube_auth_preflight, config_instagram_auth_preflight, sign_in_window_open/save/close.",
+    "Browser sign-in, browser choices, pasted cookies, imported cookie or session files, the Chrome connector, per-subscription sessions (YouTube, Instagram; refused at save) and per-job cookies (YouTube, Instagram, TikTok; refused at enqueue) are gone; Image Archiver keeps its own request cookie.",
+    "Runtime ignores a browser, per-subscription session or per-job cookie saved by an earlier version; such a job or subscription that asked for a browser counts as needing the saved session and waits with a 'Sign in to <service> in Options' message. Saved config files are not rewritten on load.",
+    "The Instagram profile enumerator accepts the Netscape cookie text the sign-in window saves (only instagram.com cookies, sessionid required); its Python tests include the window-session and missing-sessionid cases.",
+    "Options has one sign-in section per service (status strip, one action row, collapsed technical detail, collapsed test link); TikTok has its own 'TikTok sign-in' section and its provider API fields are in a collapsed 'Provider API (advanced)'; Instagram shows 'Sign in again' only for 'login required' or 'checkpoint'; the archiver pages show no sign-in inputs and no 'Custom sign-in'/'Options sign-in' badge.",
+    "Sign-in pop-ups (window.open) open as extra windows of the same private session: https and about:blank only, closed with the sign-in window, refused app commands like the sign-in window, hidden in a hidden launch."
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-11-27-sign-in-window-only",
+      "date": "2026-11-27",
+      "operator_quotes": [
+        "unless pasting cookies still work, lets remove all the other ways to log in.",
+        "only log in through the pop up from now on"
+      ],
+      "interpretation": "'the pop up' is the in-app sign-in window.",
+      "decision": "The in-app sign-in window is the only way to sign in to YouTube, Instagram and TikTok. Browser-session sign-in, browser choices, the 'Open in <browser>' launchers, pasted cookies and imported cookie or session files, the Chrome YouTube connector, per-subscription sessions and per-job cookies are removed. One saved session (one account) per service.",
+      "supersedes": [
+        "acceptance item 'The cookie-file import, the Chrome connector and the browser-session options keep working.'",
+        "refinement scope: the fallbacks are no longer kept",
+        "VV-0355-TD-003 second sentence",
+        "VV-0355-TD-007",
+        "VV-0339-TD-001",
+        "VV-0339-TD-002",
+        "VV-0339-POLICY-001",
+        "VV-0339-POLICY-002"
+      ],
+      "spec": [
+        "governance/spec/PRODUCT_SPEC.md VV-0355-POLICY-001 to VV-0355-POLICY-007",
+        "governance/spec/TECHNICAL_DESIGN.md VV-0355-TD-008 to VV-0355-TD-026"
+      ],
+      "unverified": "Whether Google accepts its OAuth sign-in inside the app's WebView2 sign-in window or its pop-ups. YouTube's own Google sign-in did work in the window on the operator's PC (2026-11-27); TikTok's 'Use QR code' sign-in is the in-window alternative."
+    }
   ],
   "files": [
     "product/engine/src/jobs/sign_in_window.rs",
@@ -22,7 +56,32 @@
     "product/desktop/src-tauri/src/surreal_desktop_sign_in_window.rs",
     "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
     "product/desktop/src/pages/OptionsPage.tsx",
-    "product/desktop/src/App.css"
+    "product/desktop/src/App.css",
+    "product/engine/src/config.rs",
+    "product/engine/src/subscriptions.rs",
+    "product/engine/src/instagram_subscriptions.rs",
+    "product/engine/src/tiktok_subscriptions.rs",
+    "product/engine/src/jobs/surreal_instagram.rs",
+    "product/engine/src/surreal_desktop_subscriptions.rs",
+    "product/engine/src/surreal_desktop_queue_admission.rs",
+    "product/engine/src/surreal_trial_work_store.rs",
+    "product/engine/src/surreal_trial_workers.rs",
+    "product/engine/resources/tooling/instagram_profile_enumerator.py",
+    "product/engine/resources/tooling/test_instagram_trial_auth.py",
+    "product/desktop/src-tauri/src/lib.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge_manual.rs",
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/desktop/src/lib/youtubeAuthStatus.ts",
+    "product/desktop/src/lib/instagramAuthStatus.ts",
+    "product/desktop/src/lib/optionsSettingsRegistry.ts",
+    "product/desktop/src/lib/agentManual.json"
+  ],
+  "files_removed": [
+    "product/desktop/src-tauri/src/chrome_connector.rs",
+    "product/desktop/src-tauri/resources/chrome_youtube_connector/",
+    "product/desktop/tests/chromeConnector.test.mjs",
+    "product/desktop/tests/youtubeChromeConnection.test.ts"
   ],
   "verified_scope": [
     "Engine sign_in_window tests 3 passed; desktop test program 97 passed including only_the_main_window_reaches_app_commands; 253 contract tests and the typecheck pass.",
@@ -38,9 +97,17 @@
     "Build8 at c95085e: exit 0, 428 s; setup VoxVulgi_0.2.1_x64-setup.exe 404,064,988 bytes sha256 3b5c2d5f3e4523e67d490fbad3de27155d1b2a5e518fe558c0aca423afb033bc; portable zip sha256 0672d7b2596e87aa73a83472671d2ea792ff72af9083c1db53aee8a4ead15c68; version and changelog unchanged. Hidden check on the clean profile with the runtime copy (which holds the downloaded 4.16): Instagram row 'Instaloader 4.16 for profiles' within 10 s; TikTok browser selector present."
   ],
   "remaining_scope": [
-    "Operator installs build8: Instagram sign-in test with the saved window session (the first use downloads instaloader 4.16, about 15 MB); TikTok via Firefox (sign in to TikTok in Firefox with Google, choose Firefox under TikTok Browser session).",
+    "(Superseded 2026-11-27 by D-2026-11-27-sign-in-window-only: the TikTok Firefox route no longer exists) Operator installs build8: Instagram sign-in test with the saved window session (the first use downloads instaloader 4.16, about 15 MB); TikTok via Firefox (sign in to TikTok in Firefox with Google, choose Firefox under TikTok Browser session).",
+    "Operator installs the sign-in-window-only build: Instagram sign-in in the window and its test (the enumerator now accepts the window session); TikTok sign-in in the window with 'Use QR code', or 'Continue with Google' if Google accepts it in the pop-up (UNVERIFIED).",
     "Helper readiness: the cold-start time on the operator's PC is unknown beyond more than 60 s.",
-    "Open finding: %TEMP% holds about 34 GB of leftover PyInstaller _MEI folders (mostly yt-dlp); cleanup needs the operator's OK."
+    "Open finding: %TEMP% holds about 34 GB of leftover PyInstaller _MEI folders (mostly yt-dlp); cleanup needs the operator's OK.",
+    "Open finding 2026-11-27 (working tree, not committed): in OptionsPage.tsx renderSignIn both open buttons declare data-agent-action-id `${provider}.sign-in-signInWindow.open`; HEAD 3ced132 declares `${provider}.sign-in-window.open` beside `.sign-in-window.save` and `.sign-in-window.close`. Agents and hidden runs that expect the earlier ID will not match."
+  ],
+  "verification_pending": [
+    "D-2026-11-27-sign-in-window-only: desktop build with the governed script (version unchanged, changelog unchanged).",
+    "D-2026-11-27-sign-in-window-only: hidden app-boundary run with snapshots and ui_audit of the YouTube, Instagram and TikTok sign-in sections (status strip, action row, no browser or cookie-import controls, TikTok 'Provider API (advanced)' collapsed) and of the archiver pages (no sign-in inputs or sign-in badge).",
+    "D-2026-11-27-sign-in-window-only: hidden run of a sign-in pop-up opening and closing with its sign-in window.",
+    "D-2026-11-27-sign-in-window-only: operator test on the installed app: sign in to YouTube, Instagram and TikTok in the window, test, sign out; an old job or subscription that asked for a browser waits for the saved session."
   ],
   "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/"
 }

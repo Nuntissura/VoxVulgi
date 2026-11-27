@@ -42,11 +42,12 @@ test("Options registry exposes every governed module with stable unique settings
   assert.equal(new Set(OPTIONS_SETTINGS_REGISTRY.map((setting) => setting.id)).size, OPTIONS_SETTINGS_REGISTRY.length);
   // WP-0321 S4: lanes gained sleep_jitter_secs; protection tuning shrank to base/max wait.
   // WP-0322: added the subscription-export backup-folder setting.
-  assert.equal(settingsForOptionsModule("video_archiver").length, 25);
+  // WP-0355: the browser and pasted-cookie sign-in settings were removed (sign-in window only).
+  assert.equal(settingsForOptionsModule("video_archiver").length, 23);
   assert.equal(settingsForOptionsModule("jobs").length, 10);
   assert.equal(settingsForOptionsModule("diagnostics").length, 6);
-  assert.equal(settingsForOptionsModule("instagram_archiver").length, 14);
-  assert.equal(settingsForOptionsModule("tiktok_archiver").length, 15);
+  assert.equal(settingsForOptionsModule("instagram_archiver").length, 12);
+  assert.equal(settingsForOptionsModule("tiktok_archiver").length, 14);
 });
 
 test("registry rejects an available module with no governed settings", () => {
@@ -97,9 +98,6 @@ test("registry preserves existing persistence keys and command boundaries", () =
     "voxvulgi.v1.library.cleanup_quarantine_root",
     "voxvulgi.v1.library.cleanup_run_id",
     "downloads_dir_status",
-    "config_youtube_auth_set:browser_cookie_source",
-    "config_youtube_auth_set:netscape_cookie_json",
-    "config_instagram_auth_set:cookie",
     "download_presets_default_safety_patch:yt_dlp_retries",
     "antibot_pacing_set:recurring_min_interval_secs",
   ]) {
@@ -108,9 +106,9 @@ test("registry preserves existing persistence keys and command boundaries", () =
 });
 
 test("settings search uses registry metadata without mounting every module", () => {
-  const youtubeLogin = searchOptionsSettings("youtube login");
-  assert.ok(youtubeLogin.length >= 2);
-  assert.ok(youtubeLogin.every((match) => match.module.id === "video_archiver"));
+  const youtubeTest = searchOptionsSettings("youtube preflight");
+  assert.ok(youtubeTest.length >= 1);
+  assert.ok(youtubeTest.every((match) => match.module.id === "video_archiver"));
 
   const quarantine = searchOptionsSettings("quarantine rollback");
   assert.equal(quarantine[0]?.setting.id, "media-library.cleanup-quarantine-root");
@@ -155,18 +153,17 @@ test("runtime projection is authoritative for validation, dirty state, effective
   assert.equal(unavailable.dirty, false, "unknown persistence state must not be invented as a clean saved default");
   assert.equal(unavailable.invalid, true);
 
-  const secret = optionsSettingById("video-archiver.youtube-manual-cookies");
+  // No registered setting holds a credential any more (sign-in window only); the redaction
+  // contract still holds for a credential descriptor.
+  const secret = { ...optionsSettingById("video-archiver.youtube-test-url"), valueType: "secret" as const, secretClass: "credential" as const };
   assert.equal(redactOptionsSettingValue(secret, "secret-cookie-value"), "[credential configured]");
   const secretProjection = projectOptionsSettingRuntime(secret, { draftValue: true, savedBaseline: false });
   assert.equal(secretProjection.savedBaseline, null);
   assert.equal(secretProjection.effectiveRuntimeValue, "[credential configured]");
   assert.doesNotMatch(JSON.stringify(secretProjection), /secret-cookie-value/);
 
-  for (const descriptorId of [
-    "video-archiver.youtube-manual-cookies",
-    "instagram-archiver.manual-cookies",
-  ]) {
-    const descriptor = optionsSettingById(descriptorId);
+  for (const descriptorId of ["youtube", "instagram"]) {
+    const descriptor = secret;
     const replacement = projectOptionsSettingRuntime(descriptor, {
       draftValue: optionsCredentialDraftValue(true, true),
       savedBaseline: true,
@@ -183,16 +180,15 @@ test("runtime projection is authoritative for validation, dirty state, effective
     assert.doesNotMatch(JSON.stringify(replacement), /never-render-this|super-secret-value/i);
   }
 
-  const browser = optionsSettingById("video-archiver.youtube-browser-session");
-  const browserProjection = projectOptionsSettingRuntime(browser, {
-    draftValue: "chrome",
-    savedBaseline: "firefox",
-    effectiveRuntimeValue: "firefox",
-  });
-  assert.equal(browserProjection.savedBaseline, "firefox");
-  assert.equal(browserProjection.effectiveRuntimeValue, "firefox");
-  assert.equal(browserProjection.dirty, true);
-  assert.equal(redactOptionsSettingValue(browser, "chrome"), "chrome");
+  for (const removed of [
+    "video-archiver.youtube-browser-session",
+    "video-archiver.youtube-manual-cookies",
+    "instagram-archiver.browser-session",
+    "instagram-archiver.manual-cookies",
+    "tiktok-archiver.browser-cookie-source",
+  ]) {
+    assert.ok(!OPTIONS_SETTINGS_REGISTRY.some(({ id }) => id === removed), `${removed} must stay removed`);
+  }
 });
 
 test("module reset executes only declared adapters and returns truthful failure receipts", async () => {
@@ -217,7 +213,7 @@ test("module reset executes only declared adapters and returns truthful failure 
   });
   assert.equal(videoReceipt.status, "success");
   assert.ok(videoAdapters.includes("feature_root"));
-  assert.ok(videoAdapters.includes("youtube_auth"));
+  assert.ok(!videoAdapters.includes("youtube_auth"), "sign-in is not a resettable setting");
   assert.ok(videoAdapters.includes("download_preset"));
   assert.ok(videoAdapters.includes("antibot_pacing"));
   assert.ok(videoReceipt.excludedSettingIds.includes("video-archiver.youtube-test-url"));
@@ -283,8 +279,8 @@ test("Options page provides responsive semantic navigation and removes card moun
   // WP-0321 S4: the per-field adaptive overlay for subscription pacing is gone; the pacing table
   // projects the saved baseline directly.
   assert.match(source, /"video-archiver\.pacing-recurring-interval", pacingRecurringSecs, pacingBaseline\?\.recurring_min_interval_secs/);
-  assert.match(source, /markCapabilityReceiptStale\("instagram", "(?:Instagram credentials|Credential draft|Browser selection) changed after this test\."\)/);
-  assert.match(source, /markCapabilityReceiptStale\("instagram", "Instagram credentials were disconnected after this test\."\)/);
+  assert.match(source, /markCapabilityReceiptStale\("instagram", "Test target changed after this result\."\)/);
+  assert.match(source, /markCapabilityReceiptStale\("instagram", "VoxVulgi signed out of Instagram after this test\."\)/);
   assert.doesNotMatch(source, /useEffect\(\(\) => \{\s*persistLocalPreferenceDraft/);
   assert.match(source, /pacingHydrationState !== "ready"/);
   assert.match(source, /youtubeProtectionTuningHydrationState !== "ready"/);
@@ -294,7 +290,6 @@ test("Options page provides responsive semantic navigation and removes card moun
   assert.match(source, /before \{projection\?\.savedBaselineAvailable/);
   assert.match(source, /markCapabilityReceiptStale\("instagram", "Instagram credentials were reset after this test\."\)/);
   assert.match(source, /status: "stale"/);
-  assert.match(source, /ALWAYS_SURFACED_SETTING_PROJECTION_IDS/);
   assert.match(source, /applyYoutubeAuthStatusReceipt\(saved\)/);
   assert.doesNotMatch(source, /setAuthJson\(cfg\.netscape_cookie_json/);
   const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
@@ -348,10 +343,9 @@ test("YouTube hydration failure invalidates every previously authoritative auth 
   const hydrationStart = source.indexOf('invoke<YoutubeAuthStatusReceipt>(optionsPersistenceAdapterContract("youtube_auth").canonicalReaderRoute!)');
   const hydrationEnd = source.indexOf("}, [activeModule]);", hydrationStart);
   const hydration = source.slice(hydrationStart, hydrationEnd);
-  assert.match(hydration, /setAuthBrowserBaselineAvailable\(false\)/);
-  assert.match(hydration, /setAuthBrowserEffectiveAvailable\(false\)/);
-  assert.match(hydration, /setAuthConnectedSource\(null\)/);
-  assert.match(hydration, /setAuthManualConfigured\(false\)/);
+  assert.match(hydration, /setAuthSignedIn\(false\)/);
+  assert.match(hydration, /setAuthLastVerifiedAtMs\(null\)/);
+  assert.match(hydration, /setAuthReconnectRequiredAtMs\(null\)/);
   assert.match(hydration, /setAuthRevisionHydrated\(false\)/);
 });
 

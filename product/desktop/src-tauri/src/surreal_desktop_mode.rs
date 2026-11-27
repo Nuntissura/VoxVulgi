@@ -1572,16 +1572,17 @@ async fn queue_command<T: Send + 'static>(
     }).await.map_err(|error| error.to_string())?
 }
 
-fn validate_copy_download_options(
-    auth_cookie: Option<String>, output_dir: Option<String>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>,
-) -> Result<(), String> {
-    if auth_cookie.is_some_and(|value| !value.trim().is_empty())
-        || use_browser_cookies == Some(true)
-        || browser_cookie_source.is_some_and(|value| !value.trim().is_empty())
-    {
-        return Err("Use a saved isolated session for this copy".into());
+/// A YouTube, Instagram or TikTok request signs in only with the session saved from the sign-in
+/// window; a request that brings its own sign-in is refused.
+fn refuse_request_sign_in(auth_cookie: Option<&str>) -> Result<(), String> {
+    if auth_cookie.is_some_and(|value| !value.trim().is_empty()) {
+        return Err("A sign-in for one request is not supported. Sign in from Options instead.".into());
     }
+    Ok(())
+}
+
+fn validate_copy_download_options(auth_cookie: Option<&str>, output_dir: Option<String>) -> Result<(), String> {
+    refuse_request_sign_in(auth_cookie)?;
     if output_dir.is_some_and(|value| !value.trim().is_empty()) {
         return Err("Copied downloads use the isolated output directory".into());
     }
@@ -1591,21 +1592,17 @@ fn validate_copy_download_options(
 #[tauri::command]
 async fn jobs_enqueue_download_batch(
     app: tauri::AppHandle, paths: State<'_, AppPaths>, startup: State<'_, Startup>, urls: Vec<String>,
-    auth_cookie: Option<String>, output_dir: Option<String>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>, preset_id: Option<String>,
+    auth_cookie: Option<String>, output_dir: Option<String>, preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>,
 ) -> Result<Vec<jobs::JobRow>, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_enqueue_download_batch");
     let paths = paths.inner().clone();
     if *startup.inner() == Startup::Installed {
-        // Same folder, preset and browser settings as the SQLite desktop command.
-        let request = installed_download_request(
-            auth_cookie, output_dir, use_browser_cookies, browser_cookie_source, preset_id,
-            approved_missing_item_ids,
-        );
+        // Same folder and preset settings as the SQLite desktop command.
+        let request = installed_download_request(auth_cookie, output_dir, preset_id, approved_missing_item_ids);
         return queue_command(app, move |workers| workers.enqueue_installed_video_batch(&paths, urls, request)).await;
     }
-    validate_copy_download_options(auth_cookie, output_dir, use_browser_cookies, browser_cookie_source)?;
+    validate_copy_download_options(auth_cookie.as_deref(), output_dir)?;
     queue_command(app, move |workers| {
         validate_copy_preset_and_repairs(&paths, preset_id, approved_missing_item_ids)?;
         workers.enqueue_desktop_video_batch(urls)
@@ -1615,22 +1612,18 @@ async fn jobs_enqueue_download_batch(
 #[tauri::command]
 async fn jobs_enqueue_selected_download_batch(
     app: tauri::AppHandle, paths: State<'_, AppPaths>, startup: State<'_, Startup>, urls: Vec<String>,
-    auth_cookie: Option<String>, output_dir: Option<String>, use_browser_cookies: Option<bool>,
-    browser_cookie_source: Option<String>, preset_id: Option<String>,
+    auth_cookie: Option<String>, output_dir: Option<String>, preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>, mode: String,
 ) -> Result<jobs::SelectedDownloadSubmissionReceipt, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "jobs_enqueue_selected_download_batch");
     let paths = paths.inner().clone();
     if *startup.inner() == Startup::Installed {
-        let request = installed_download_request(
-            auth_cookie, output_dir, use_browser_cookies, browser_cookie_source, preset_id,
-            approved_missing_item_ids,
-        );
+        let request = installed_download_request(auth_cookie, output_dir, preset_id, approved_missing_item_ids);
         return queue_command(app, move |workers| {
             workers.enqueue_installed_selected_videos(&paths, urls, &mode, request)
         }).await;
     }
-    validate_copy_download_options(auth_cookie, output_dir, use_browser_cookies, browser_cookie_source)?;
+    validate_copy_download_options(auth_cookie.as_deref(), output_dir)?;
     queue_command(app, move |workers| {
         validate_copy_preset_and_repairs(&paths, preset_id, approved_missing_item_ids)?;
         workers.enqueue_desktop_selected_videos(&paths, urls, &mode)
@@ -1638,12 +1631,11 @@ async fn jobs_enqueue_selected_download_batch(
 }
 
 fn installed_download_request(
-    auth_cookie: Option<String>, output_dir: Option<String>, use_browser_cookies: Option<bool>,
-    browser_cookie_source: Option<String>, preset_id: Option<String>,
+    auth_cookie: Option<String>, output_dir: Option<String>, preset_id: Option<String>,
     approved_missing_item_ids: Option<Vec<String>>,
 ) -> voxvulgi_engine::surreal_trial_workers::InstalledDownloadRequest {
     voxvulgi_engine::surreal_trial_workers::InstalledDownloadRequest {
-        auth_cookie, output_dir, use_browser_cookies, browser_cookie_source, preset_id,
+        auth_cookie, output_dir, preset_id,
         approved_missing_item_ids: approved_missing_item_ids.unwrap_or_default(),
     }
 }
@@ -1651,16 +1643,17 @@ fn installed_download_request(
 /// Instagram, TikTok and Image Archiver requests: the installed profile refuses what its workers
 /// cannot honour with an installed-profile reason; copies keep their isolation refusals.
 fn validate_provider_download_options(
-    startup: Startup, lane: &str, auth_cookie: Option<String>, output_dir: Option<String>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>,
+    startup: Startup, lane: &str, auth_cookie: Option<&str>, output_dir: Option<String>,
 ) -> Result<(), String> {
     if startup == Startup::Installed {
+        if lane != "images" {
+            refuse_request_sign_in(auth_cookie)?;
+        }
         return voxvulgi_engine::surreal_trial_workers::validate_installed_provider_request(
-            lane, auth_cookie.as_deref(), output_dir.as_deref(), use_browser_cookies,
-            browser_cookie_source.as_deref(),
+            lane, output_dir.as_deref(),
         );
     }
-    validate_copy_download_options(auth_cookie, output_dir, use_browser_cookies, browser_cookie_source)
+    validate_copy_download_options(auth_cookie, output_dir)
 }
 
 fn validate_copy_preset_and_repairs(
@@ -1683,14 +1676,13 @@ async fn jobs_enqueue_instagram_batch(
     app: tauri::AppHandle, paths: State<'_, AppPaths>, state: State<'_, Arc<SurrealTrial>>,
     startup: State<'_, Startup>,
     urls: Vec<String>, auth_cookie: Option<String>, output_dir: Option<String>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>,
 ) -> Result<Vec<jobs::JobRow>, String> {
     let (store, paths) = (Arc::clone(&state), paths.inner().clone());
-    if *startup.inner() == Startup::Installed {
-        // Same folder and browser settings as the SQLite desktop command.
-        let request = voxvulgi_engine::surreal_parity_installed_sources::InstalledProviderRequest {
-            auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
-        };
+    let installed = *startup.inner() == Startup::Installed;
+    validate_provider_download_options(*startup.inner(), "instagram", auth_cookie.as_deref(), output_dir.clone())?;
+    if installed {
+        // Same folder setting as the SQLite desktop command.
+        let request = voxvulgi_engine::surreal_parity_installed_sources::InstalledProviderRequest { output_dir };
         return queue_command(app, move |workers| {
             let auth = store.desktop_instagram_auth_revision(&paths).map_err(auth_error)?;
             workers.enqueue_installed_provider_batch(
@@ -1698,9 +1690,6 @@ async fn jobs_enqueue_instagram_batch(
             )
         }).await;
     }
-    validate_provider_download_options(
-        *startup.inner(), "instagram", auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
-    )?;
     queue_command(app, move |workers| {
         let auth = store.desktop_instagram_auth_revision(&paths).map_err(auth_error)?;
         workers.enqueue_desktop_provider_batch("instagram", urls, auth.manual_cookie_configured)
@@ -1712,23 +1701,18 @@ async fn jobs_enqueue_tiktok_batch(
     app: tauri::AppHandle, state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     startup: State<'_, Startup>,
     urls: Vec<String>, auth_cookie: Option<String>, output_dir: Option<String>,
-    use_browser_cookies: Option<bool>, browser_cookie_source: Option<String>,
 ) -> Result<Vec<jobs::JobRow>, String> {
     let (store, paths) = (Arc::clone(&state), paths.inner().clone());
-    if *startup.inner() == Startup::Installed {
-        // Same folder and browser settings as the SQLite desktop command, including the TikTok
-        // browser saved in the provider transfer settings.
-        let request = voxvulgi_engine::surreal_parity_installed_sources::InstalledProviderRequest {
-            auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
-        };
+    let installed = *startup.inner() == Startup::Installed;
+    validate_provider_download_options(*startup.inner(), "tiktok", auth_cookie.as_deref(), output_dir.clone())?;
+    if installed {
+        // Same folder setting as the SQLite desktop command.
+        let request = voxvulgi_engine::surreal_parity_installed_sources::InstalledProviderRequest { output_dir };
         return queue_command(app, move |workers| {
             let auth = provider_uses_saved_session(&store, &paths, "tiktok")?;
             workers.enqueue_installed_provider_batch(&store, &paths, "tiktok", urls, auth, request)
         }).await;
     }
-    validate_provider_download_options(
-        *startup.inner(), "tiktok", auth_cookie, output_dir, use_browser_cookies, browser_cookie_source,
-    )?;
     queue_command(app, move |workers| {
         let auth = provider_uses_saved_session(&store, &paths, "tiktok")?;
         workers.enqueue_desktop_provider_batch("tiktok", urls, auth)
@@ -1745,7 +1729,7 @@ async fn jobs_enqueue_image_batch(
 ) -> Result<jobs::JobRow, String> {
     let installed = *startup.inner() == Startup::Installed;
     if !installed {
-        validate_provider_download_options(*startup.inner(), "images", auth_cookie.clone(), output_dir.clone(), None, None)?;
+        validate_provider_download_options(*startup.inner(), "images", auth_cookie.as_deref(), output_dir.clone())?;
     }
     // SQLite saves a crawl with an explicit subfolder (Pinterest) below `images`.
     let explicit_subdir = output_subdir.as_deref().is_some_and(|subdir| !subdir.trim().is_empty());
@@ -1854,78 +1838,18 @@ fn config_youtube_auth_get(paths: State<'_, AppPaths>) -> Result<super::YoutubeA
     super::youtube_auth_status(&paths, &config)
 }
 
+/// Signs VoxVulgi out of YouTube. Signing in happens only in the sign-in window.
 #[tauri::command]
-async fn youtube_chrome_connector_export(
-    paths: State<'_, AppPaths>, startup: State<'_, Startup>, parent_dir: String,
-) -> Result<super::chrome_connector::ExportReceipt, String> {
-    let profile = paths.base_dir.clone();
-    // The installed app exports into the folder the operator chose; a copy only inside its profile.
-    let installed = *startup.inner() == Startup::Installed;
-    tauri::async_runtime::spawn_blocking(move || {
-        if installed { super::chrome_connector::export(&parent_dir) } else { export_copied_youtube_connector(&profile, &parent_dir) }
-    }).await.map_err(|_| "Chrome connector export worker failed".to_string())?
-}
-
-fn export_copied_youtube_connector(profile: &Path, parent_dir: &str) -> Result<super::chrome_connector::ExportReceipt, String> {
-    let parent = Path::new(parent_dir);
-    let root = profile.canonicalize().map_err(|_| "Cannot resolve the isolated profile")?;
-    if !parent.is_absolute() {
-        return Err("Choose a folder inside the isolated profile".into());
-    }
-    let resolved = parent.canonicalize().map_err(|_| "Cannot resolve the chosen connector folder")?;
-    if !resolved.starts_with(&root) {
-        return Err("Choose a folder inside the isolated profile".into());
-    }
-    super::chrome_connector::export(&resolved.to_string_lossy())
-}
-
-#[cfg(test)]
-#[test]
-fn copied_youtube_connector_exports_only_inside_the_profile() {
-    let isolated = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    let export = |parent: &Path| export_copied_youtube_connector(isolated.path(), &parent.to_string_lossy());
-    assert!(export(outside.path()).is_err());
-    assert!(export(Path::new(".")).is_err());
-    let receipt = export(isolated.path()).unwrap();
-    let output = Path::new(&receipt.path);
-    assert_eq!(output.parent().unwrap(), isolated.path().canonicalize().unwrap());
-    assert_eq!(receipt.file_count, 6);
-    assert!(output.join("manifest.json").is_file());
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
-}
-
-#[tauri::command]
-fn config_youtube_auth_set(
+fn config_youtube_auth_clear(
     paths: State<'_, AppPaths>,
-    startup: State<'_, Startup>,
-    config_value: config::YoutubeAuthConfig,
     expected_credential_generation: Option<u64>,
     expected_credential_fingerprint: Option<String>,
 ) -> Result<super::YoutubeAuthStatus, String> {
-    // The installed profile saves the browser as the SQLite desktop does; YouTube downloads read
-    // it when no cookie is imported. A copy never reads a live browser.
-    let installed = *startup.inner() == Startup::Installed;
-    if !installed && config_value.browser_cookie_source.is_some() {
-        return Err("Use a session export from an isolated YouTube account for this copy".into());
-    }
     let _guard = super::YOUTUBE_AUTH_OPERATION_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock().map_err(|_| "YouTube auth operation lock is poisoned")?;
-    let browser_cookie_source = if installed {
-        jobs::normalize_browser_cookie_source(config_value.browser_cookie_source.as_deref()).map_err(auth_error)?
-    } else {
-        None
-    };
-    let config_value = config::YoutubeAuthConfig {
-        netscape_cookie_json: jobs::normalize_copied_youtube_auth_cookie(&paths, config_value.netscape_cookie_json)
-            .map_err(auth_error)?,
-        browser_cookie_source,
-        last_verified_at_ms: None,
-        reconnect_required_at_ms: None,
-    };
     super::save_normalized_youtube_auth_locked(
-        &paths, config_value, expected_credential_generation, expected_credential_fingerprint,
+        &paths, config::YoutubeAuthConfig::default(), expected_credential_generation, expected_credential_fingerprint,
     )
 }
 
@@ -1943,75 +1867,55 @@ async fn config_youtube_auth_preflight(
     }).await.map_err(|error| error.to_string())?
 }
 
+fn instagram_auth_status(revision: jobs::InstagramAuthRevision) -> super::InstagramAuthConfigStatus {
+    super::InstagramAuthConfigStatus {
+        configured: revision.configured,
+        manual_cookie_configured: revision.manual_cookie_configured,
+        credential_generation: revision.credential_generation,
+        credential_fingerprint: revision.credential_fingerprint,
+        cleanup_warning: revision.cleanup_warning,
+    }
+}
+
 #[tauri::command]
 async fn config_instagram_auth_get(
     store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
 ) -> Result<super::InstagramAuthConfigStatus, String> {
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        let revision = store.desktop_instagram_auth_revision(&paths).map_err(auth_error)?;
-        Ok(super::InstagramAuthConfigStatus {
-            configured: revision.configured,
-            manual_cookie_configured: revision.manual_cookie_configured,
-            browser_cookie_source: revision.browser_cookie_source,
-            credential_generation: revision.credential_generation,
-            credential_fingerprint: revision.credential_fingerprint,
-            cleanup_warning: revision.cleanup_warning,
-        })
+        store.desktop_instagram_auth_revision(&paths).map(instagram_auth_status).map_err(auth_error)
     }).await.map_err(|error| error.to_string())?
 }
 
+/// Signs VoxVulgi out of Instagram. Signing in happens only in the sign-in window.
 #[tauri::command]
-async fn config_instagram_auth_set(
-    store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, startup: State<'_, Startup>,
-    config_value: super::InstagramAuthConfigInput, expected_credential_generation: Option<u64>,
-    expected_credential_fingerprint: Option<String>,
+async fn config_instagram_auth_clear(
+    store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
+    expected_credential_generation: Option<u64>, expected_credential_fingerprint: Option<String>,
 ) -> Result<super::InstagramAuthConfigStatus, String> {
-    // The installed profile saves the browser as the SQLite desktop does; its Instagram workers
-    // read it when no cookie is saved. A copy never reads a live browser.
-    let installed = *startup.inner() == Startup::Installed;
-    if !installed && config_value.browser_cookie_source.is_some() {
-        return Err("Use a session export from an isolated Instagram account for this copy".into());
-    }
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        let revision = if installed {
-            store.desktop_replace_installed_instagram_auth(
-                &paths, config_value.cookie, config_value.browser_cookie_source,
-                expected_credential_generation, expected_credential_fingerprint.as_deref(),
-            )
-        } else {
-            store.desktop_replace_instagram_auth(
-                &paths, config_value.cookie, expected_credential_generation,
-                expected_credential_fingerprint.as_deref(),
-            )
-        }.map_err(auth_error)?;
+        let receipt = store.desktop_replace_instagram_auth(
+            &paths, None, expected_credential_generation, expected_credential_fingerprint.as_deref(),
+        ).map_err(auth_error)?;
         Ok(super::InstagramAuthConfigStatus {
-            configured: revision.configured,
-            manual_cookie_configured: revision.manual_cookie_configured,
-            browser_cookie_source: revision.browser_cookie_source,
-            credential_generation: revision.credential_generation,
-            credential_fingerprint: revision.credential_fingerprint,
-            cleanup_warning: revision.cleanup_warning,
+            configured: receipt.configured,
+            manual_cookie_configured: receipt.manual_cookie_configured,
+            credential_generation: receipt.credential_generation,
+            credential_fingerprint: receipt.credential_fingerprint,
+            cleanup_warning: receipt.cleanup_warning,
         })
     }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 async fn config_instagram_auth_preflight(
-    store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, startup: State<'_, Startup>,
-    url: Option<String>,
+    store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, url: Option<String>,
 ) -> Result<jobs::InstagramAuthPreflightResult, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "config_instagram_auth_preflight");
-    let installed = *startup.inner() == Startup::Installed;
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        // The installed profile also tests a saved browser, as the SQLite desktop does.
-        if installed {
-            store.desktop_installed_instagram_auth_preflight(&paths, url)
-        } else {
-            store.desktop_instagram_auth_preflight(&paths, url)
-        }.map_err(auth_error)
+        store.desktop_instagram_auth_preflight(&paths, url).map_err(auth_error)
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -2042,30 +1946,7 @@ async fn config_tiktok_auth_get(
     query_store(state, move |store| store.desktop_tiktok_auth_status(&paths).map_err(auth_error)).await
 }
 
-#[tauri::command]
-async fn tiktok_auth_import_cookie_file(
-    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, file_path: String,
-) -> Result<jobs::TiktokAuthStatus, String> {
-    use std::io::Read;
-    let paths = paths.inner().clone();
-    query_store(state, move |store| {
-        const LIMIT: u64 = 1024 * 1024;
-        let path = Path::new(&file_path);
-        if !path.is_absolute() {
-            return Err("Choose an absolute path to a TikTok Netscape cookie file".into());
-        }
-        let meta = std::fs::symlink_metadata(path).map_err(|_| "Cannot open the selected TikTok cookie export")?;
-        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > LIMIT {
-            return Err("Choose a regular TikTok Netscape cookie file under 1 MiB".into());
-        }
-        let mut cookies = String::new();
-        std::fs::File::open(path).map_err(|_| "Cannot open the selected TikTok cookie export")?
-            .take(LIMIT + 1).read_to_string(&mut cookies)
-            .map_err(|_| "The selected TikTok export must contain UTF-8 text")?;
-        store.desktop_replace_tiktok_auth(&paths, Some(cookies)).map_err(auth_error)
-    }).await
-}
-
+/// Signs VoxVulgi out of TikTok. Signing in happens only in the sign-in window.
 #[tauri::command]
 async fn config_tiktok_auth_clear(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
@@ -2559,7 +2440,6 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             ui_preferences::desktop_ui_preferences_set, super::window_close,
             // WP-0353: commands that need neither the SQLite app state nor the database.
             super::window_minimize, super::window_toggle_maximize,
-            super::youtube_auth_open_sign_in, super::instagram_auth_open_sign_in,
             super::admin_save_snapshot, super::admin_save_dump,
             super::tools_phase2_packs_setup_estimate, super::tools_phase2_packs_install_plan,
             super::jobs_log_retention_policy,
@@ -2743,11 +2623,12 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::tiktok_subscriptions_queue_all_active,
             self::image_subscriptions_upsert, self::image_subscriptions_archive,
             self::image_subscriptions_queue_one, self::image_subscriptions_queue_due,
-            self::config_youtube_auth_get, self::config_youtube_auth_set, self::youtube_chrome_connector_export,
+            // Sign-in happens only in the sign-in window; these read, test and clear its session.
+            self::config_youtube_auth_get, self::config_youtube_auth_clear,
             self::config_youtube_auth_preflight,
-            self::config_instagram_auth_get, self::config_instagram_auth_set,
+            self::config_instagram_auth_get, self::config_instagram_auth_clear,
             self::config_instagram_auth_preflight,
-            self::config_tiktok_auth_get, self::tiktok_auth_import_cookie_file, self::config_tiktok_auth_clear,
+            self::config_tiktok_auth_get, self::config_tiktok_auth_clear,
             sign_in_window::sign_in_window_open, sign_in_window::sign_in_window_save,
             sign_in_window::sign_in_window_close,
         ]))

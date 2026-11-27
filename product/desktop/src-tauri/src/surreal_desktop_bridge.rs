@@ -664,7 +664,7 @@ fn bridge_queue_command(
         "jobs_enqueue_download_batch" if queue.workers.saves_destinations() => serde_json::to_value(
             queue.workers.enqueue_installed_video_batch(
                 paths, bridge_strings(input, "urls")?,
-                super::installed_download_request(None, None, None, None, None, None),
+                super::installed_download_request(None, None, None, None),
             )?,
         ),
         "jobs_enqueue_download_batch" => serde_json::to_value(
@@ -852,7 +852,7 @@ fn bridge_queue_command(
 fn bridge_subscription<T: serde::de::DeserializeOwned>(input: &Value) -> Result<T, String> {
     let subscription = &input["subscription"];
     if !subscription["auth_session_input"].is_null() || subscription["clear_auth_session"] == true {
-        return Err("Edit the saved subscription session from the application".into());
+        return Err("A subscription cannot have its own sign-in. Sign in from Options instead.".into());
     }
     serde_json::from_value(subscription.clone()).map_err(|_| "Provide valid subscription settings".into())
 }

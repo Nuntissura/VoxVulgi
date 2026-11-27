@@ -222,7 +222,7 @@ impl SurrealTrial {
                 .filter(|job| is_queued_foreground(job))
                 .ok_or_else(|| format!("selected job is not queued: {id}"))?;
             if let Some(fingerprint) =
-                youtube_selected_auth_fingerprint(paths, id, &job.params_json)
+                youtube_selected_auth_fingerprint(paths, &job.params_json)
                     .map_err(|error| error.to_string())?
             {
                 if auth_fingerprint
@@ -494,7 +494,6 @@ impl SurrealTrial {
         let mut recurring: CopiedRecurring = serde_json::from_value(ticket["recurring"].clone())
             .map_err(|_| "Invalid copied recurring download ticket")?;
         let auth = surreal_youtube_saved_auth(paths).map_err(|error| crate::jobs::redact_auth_credential_locators(&error.to_string()))?;
-        let params: Value = job["params_json"].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
         let mut rebound = false;
         if let Some(credential) = &recurring.inherited_refresh_credential {
             let copy = SurrealYoutubeJobCookies::open(paths).ok().flatten()
@@ -507,11 +506,8 @@ impl SurrealTrial {
             recurring.inherited_refresh_credential = None;
             rebound = true;
         }
-        if recurring.requires_session {
-            let session = auth.cookie.is_some() && !auth.browser_required
-                || auth.browser_for(params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str()).is_ok_and(|browser| browser.is_some())
-                || crate::surreal_parity_runtime_settings::installed_job_sign_in(paths, id, &params).is_some();
-            if !session { return Err(NEEDS_YOUTUBE_SIGN_IN.into()); }
+        if recurring.requires_session && (auth.cookie.is_none() || auth.session_held) {
+            return Err(NEEDS_YOUTUBE_SIGN_IN.into());
         }
         Ok(rebound.then(|| json!(recurring)))
     }

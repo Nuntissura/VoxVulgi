@@ -1197,22 +1197,29 @@ fn k7_no_refresh_waits_silently_for_ever() {
         store.desktop_prepare_legacy_youtube_refreshes().unwrap();
         assert_eq!(job(store, &stale)["status"], "canceled");
 
-        // A subscription that reads browser cookies is checked on the installed profile.
+        // A subscription that named a browser in an earlier version does not use it: its check
+        // needs the session saved from the sign-in window, and waits for it without holding others.
         let browser = subscription(store, paths, Provider::Youtube, "browser");
         set_source(store, Provider::Youtube, &browser, json!({"use_browser_cookies":1,"browser_cookie_source":"firefox"}));
         let job_id = store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &browser);
-        forget_pacing(store, paths, Provider::Youtube);
-        let work = claim_any(store, paths, Provider::Youtube, true).expect("the browser refresh is claimed");
-        assert_eq!((work.id.as_str(), work.youtube_browser.as_deref(), work.youtube_session.as_deref()), (job_id.as_str(), Some("firefox"), None));
-        assert!(work.legacy_youtube_refresh.as_ref().unwrap().requires_session);
-        assert_eq!(work.policy_scope.as_ref().unwrap().fingerprint, "browser:firefox");
-        // Its wait belongs to that browser session and does not hold the others.
-        store.finish_provider_refresh_failure(paths, &work, Provider::Youtube, "HTTP Error 429: Too Many Requests").unwrap();
-        store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &browser);
         let other = subscription(store, paths, Provider::Youtube, "guest");
         let guest = store.enqueue_provider_refresh_for_test(paths, Provider::Youtube, &other);
         forget_pacing(store, paths, Provider::Youtube);
         assert_eq!(claim_any(store, paths, Provider::Youtube, true).expect("the guest refresh is claimed").id, guest);
+        store.cancel_trial_work(&guest).unwrap();
+        forget_pacing(store, paths, Provider::Youtube);
+        assert!(claim_any(store, paths, Provider::Youtube, true).is_none(), "no session is saved");
+        // Signed in through the window: the check runs on that session.
+        crate::config::save_youtube_auth_config(paths, &crate::config::YoutubeAuthConfig {
+            netscape_cookie_json: Some(r#"[{"domain":".youtube.com","name":"SID","value":"k7-session"}]"#.into()),
+            ..Default::default()
+        }).unwrap();
+        let session = crate::jobs::surreal_youtube_saved_session(paths).unwrap().expect("saved session");
+        forget_pacing(store, paths, Provider::Youtube);
+        let work = claim_any(store, paths, Provider::Youtube, true).expect("the refresh is claimed on the saved session");
+        assert_eq!((work.id.as_str(), work.youtube_session.as_deref()), (job_id.as_str(), Some(session.as_str())));
+        assert!(work.legacy_youtube_refresh.as_ref().unwrap().requires_session);
+        assert!(work.policy_scope.as_ref().unwrap().fingerprint.starts_with("cookie:"));
     });
 }
 

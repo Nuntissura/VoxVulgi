@@ -885,8 +885,6 @@ pub struct ProviderTransferSettings {
     #[serde(default = "ProviderTransferPolicy::youtube_recurring_default")]
     pub youtube_recurring: ProviderTransferPolicy,
     #[serde(default)]
-    pub tiktok_browser_cookie_source: Option<String>,
-    #[serde(default)]
     pub tiktok_api_hostname: Option<String>,
     #[serde(default)]
     pub tiktok_app_info: Option<String>,
@@ -904,7 +902,6 @@ impl Default for ProviderTransferSettings {
             tiktok_recurring: ProviderTransferPolicy::tiktok_recurring_default(),
             youtube_single: ProviderTransferPolicy::youtube_single_default(),
             youtube_recurring: ProviderTransferPolicy::youtube_recurring_default(),
-            tiktok_browser_cookie_source: None,
             tiktok_api_hostname: None,
             tiktok_app_info: None,
             tiktok_device_id: None,
@@ -998,12 +995,6 @@ fn normalize_provider_transfer_settings(
     settings.tiktok_recurring = normalize_provider_transfer_policy(settings.tiktok_recurring)?;
     settings.youtube_single = normalize_provider_transfer_policy(settings.youtube_single)?;
     settings.youtube_recurring = normalize_provider_transfer_policy(settings.youtube_recurring)?;
-    settings.tiktok_browser_cookie_source = normalize_optional_provider_setting(
-        settings.tiktok_browser_cookie_source,
-        "TikTok browser cookie source",
-        32,
-        |value| matches!(value, "firefox" | "chrome" | "edge" | "opera"),
-    )?;
     settings.tiktok_api_hostname = normalize_optional_provider_setting(
         settings.tiktok_api_hostname,
         "TikTok API hostname",
@@ -1360,12 +1351,12 @@ fn write_secret_token(path: &Path, token: &str) -> Result<()> {
     Ok(())
 }
 
+/// The YouTube session saved from the sign-in window. A browser saved by an earlier version is
+/// not read: the sign-in window is the only way to sign in.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct YoutubeAuthConfig {
     #[serde(default)]
     pub netscape_cookie_json: Option<String>,
-    #[serde(default)]
-    pub browser_cookie_source: Option<String>,
     #[serde(default)]
     pub last_verified_at_ms: Option<i64>,
     #[serde(default)]
@@ -1376,8 +1367,6 @@ pub struct YoutubeAuthConfig {
 struct YoutubeAuthDiskConfig {
     #[serde(default)]
     netscape_cookie_json: Option<String>,
-    #[serde(default)]
-    browser_cookie_source: Option<String>,
     #[serde(default)]
     last_verified_at_ms: Option<i64>,
     #[serde(default)]
@@ -1410,27 +1399,12 @@ fn youtube_auth_writer_lock() -> &'static Mutex<()> {
 
 fn youtube_auth_credential_fingerprint(config: &YoutubeAuthConfig) -> String {
     let mut hasher = Sha256::new();
-    match (
-        config
-            .netscape_cookie_json
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty()),
-        config
-            .browser_cookie_source
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty()),
-    ) {
-        (Some(cookie), _) => {
+    match config.netscape_cookie_json.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(cookie) => {
             hasher.update(b"manual-cookie\0");
             hasher.update(cookie.as_bytes());
         }
-        (None, Some(browser)) => {
-            hasher.update(b"browser-cookie\0");
-            hasher.update(browser.as_bytes());
-        }
-        (None, None) => hasher.update(b"disconnected\0"),
+        None => hasher.update(b"disconnected\0"),
     }
     hex::encode(hasher.finalize())
 }
@@ -1442,7 +1416,6 @@ fn youtube_auth_disk_from_parts(
     let credential_fingerprint = youtube_auth_credential_fingerprint(&config);
     YoutubeAuthDiskConfig {
         netscape_cookie_json: config.netscape_cookie_json,
-        browser_cookie_source: config.browser_cookie_source,
         last_verified_at_ms: config.last_verified_at_ms,
         reconnect_required_at_ms: config.reconnect_required_at_ms,
         credential_generation,
@@ -1467,7 +1440,6 @@ fn load_youtube_auth_disk_unlocked(paths: &AppPaths) -> Result<YoutubeAuthDiskCo
     })?;
     let config = YoutubeAuthConfig {
         netscape_cookie_json: parsed.netscape_cookie_json.clone(),
-        browser_cookie_source: parsed.browser_cookie_source.clone(),
         last_verified_at_ms: parsed.last_verified_at_ms,
         reconnect_required_at_ms: parsed.reconnect_required_at_ms,
     };
@@ -1478,7 +1450,6 @@ fn load_youtube_auth_disk_unlocked(paths: &AppPaths) -> Result<YoutubeAuthDiskCo
 fn youtube_auth_config_from_disk(disk: &YoutubeAuthDiskConfig) -> YoutubeAuthConfig {
     YoutubeAuthConfig {
         netscape_cookie_json: disk.netscape_cookie_json.clone(),
-        browser_cookie_source: disk.browser_cookie_source.clone(),
         last_verified_at_ms: disk.last_verified_at_ms,
         reconnect_required_at_ms: disk.reconnect_required_at_ms,
     }
@@ -1587,7 +1558,7 @@ fn update_youtube_auth_verification_if_current(
                 .to_string(),
         ));
     }
-    if disk.netscape_cookie_json.is_none() && disk.browser_cookie_source.is_none() {
+    if disk.netscape_cookie_json.is_none() {
         return Ok(youtube_auth_config_from_disk(&disk));
     }
     if verified {
@@ -1667,7 +1638,6 @@ mod tests {
     fn manual_auth(value: &str) -> YoutubeAuthConfig {
         YoutubeAuthConfig {
             netscape_cookie_json: Some(value.to_string()),
-            browser_cookie_source: None,
             last_verified_at_ms: None,
             reconnect_required_at_ms: None,
         }
@@ -1754,7 +1724,6 @@ mod tests {
         .is_err());
         let current = load_youtube_auth_config(&paths).expect("current auth");
         assert!(current.netscape_cookie_json.is_none());
-        assert!(current.browser_cookie_source.is_none());
         assert!(current.last_verified_at_ms.is_none());
     }
 
@@ -1839,14 +1808,8 @@ mod tests {
     fn youtube_auth_verification_state_persists_ready_and_reconnect_required() {
         let dir = tempfile::tempdir().expect("tempdir");
         let paths = AppPaths::new(dir.path().to_path_buf());
-        save_youtube_auth_config(
-            &paths,
-            &YoutubeAuthConfig {
-                browser_cookie_source: Some("firefox".to_string()),
-                ..Default::default()
-            },
-        )
-        .expect("save auth source");
+        save_youtube_auth_config(&paths, &manual_auth("SID=saved-session"))
+            .expect("save auth session");
 
         let verified = mark_youtube_auth_verified(&paths, 1234).expect("mark verified");
         assert_eq!(verified.last_verified_at_ms, Some(1234));
@@ -1857,9 +1820,32 @@ mod tests {
         assert_eq!(rejected.reconnect_required_at_ms, Some(5678));
 
         let loaded = load_youtube_auth_config(&paths).expect("reload auth");
-        assert_eq!(loaded.browser_cookie_source.as_deref(), Some("firefox"));
+        assert_eq!(
+            loaded.netscape_cookie_json.as_deref(),
+            Some("SID=saved-session")
+        );
         assert_eq!(loaded.last_verified_at_ms, None);
         assert_eq!(loaded.reconnect_required_at_ms, Some(5678));
+    }
+
+    #[test]
+    fn youtube_auth_ignores_a_browser_saved_by_an_older_version() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        let path = paths.youtube_auth_config_path();
+        std::fs::create_dir_all(path.parent().expect("auth parent")).expect("auth dir");
+        std::fs::write(
+            &path,
+            r#"{"browser_cookie_source":"firefox","credential_generation":3}"#,
+        )
+        .expect("write old auth file");
+
+        let loaded = load_youtube_auth_config(&paths).expect("load old auth file");
+        assert!(loaded.netscape_cookie_json.is_none());
+        let marked = mark_youtube_auth_verified(&paths, 1234).expect("no-op without session");
+        assert_eq!(marked.last_verified_at_ms, None);
+        let saved = std::fs::read_to_string(&path).expect("read auth file");
+        assert!(saved.contains("firefox"), "a no-op must not rewrite the file");
     }
 
     #[test]
@@ -2185,16 +2171,11 @@ mod tests {
         changed.instagram_recurring.sleep_interval_secs = 17;
         changed.tiktok_single.limit_rate = Some("750k".to_string());
         changed.tiktok_recurring.sleep_requests_secs = 9;
-        changed.tiktok_browser_cookie_source = Some("Firefox".to_string());
         changed.tiktok_api_hostname = Some("api16-normal-c-useast1a.tiktokv.com".to_string());
         changed.tiktok_device_id = Some("stable_device_01".to_string());
         let saved = save_provider_transfer_settings(&paths, &changed).expect("save");
         assert_eq!(saved.instagram_single.limit_rate.as_deref(), Some("1.5G"));
         assert_eq!(saved.tiktok_single.limit_rate.as_deref(), Some("750K"));
-        assert_eq!(
-            saved.tiktok_browser_cookie_source.as_deref(),
-            Some("firefox")
-        );
 
         let restarted = AppPaths::new(dir.path().join("app"));
         assert_eq!(

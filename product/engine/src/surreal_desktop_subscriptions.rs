@@ -277,9 +277,9 @@ impl SurrealTrial {
     }
 
     pub fn desktop_save_youtube_subscription(
-        &self, paths: &AppPaths, mut request: YoutubeSubscriptionUpsert, subscribe: bool,
+        &self, paths: &AppPaths, request: YoutubeSubscriptionUpsert, subscribe: bool,
     ) -> Result<YoutubeSubscriptionSubscribeResult, String> {
-        request.auth_session_input = copy_session_input(paths, request.auth_session_input)?;
+        refuse_own_sign_in(request.auth_session_input.as_deref())?;
         let request = subscriptions::normalize_copied_upsert(request).map_err(|error| error.to_string())?;
         if subscribe && request.id.is_some() {
             return Err("New subscription cannot specify an existing ID".into());
@@ -297,15 +297,16 @@ impl SurrealTrial {
         self.validate_subscription_library(request.library_id.as_deref())?;
         let matched = self.subscription_by_exact_source("youtube_subscription", &request.source_url)?;
         let (id, merge) = choose_subscription_id(request.id.as_deref(), matched.as_deref())?;
-        let secret = checked_session_path(paths, "youtube", &id, request.auth_session_input.is_some(), request.clear_auth_session)?;
+        let secret = checked_session_path(paths, "youtube", &id, request.clear_auth_session)?;
         let fields = json!({
             "title": text_bound(&request.title),
             "source_url": text_bound(&request.source_url),
             "folder_map": text_bound(&request.folder_map),
             "output_dir_override": request.output_dir_override.as_deref().map(text_bound),
             "library_id": request.library_id.as_deref().map(id_bound),
-            "use_browser_cookies": i64::from(request.use_browser_cookies),
-            "browser_cookie_source": request.browser_cookie_source.as_deref().map(text_bound),
+            // The session saved from the sign-in window is the only sign-in.
+            "use_browser_cookies": 0,
+            "browser_cookie_source": Value::Null,
             "active": i64::from(request.active),
             "preset_id": request.preset_id.as_deref().map(id_bound),
             "refresh_interval_minutes": request.refresh_interval_minutes,
@@ -315,7 +316,7 @@ impl SurrealTrial {
             json!({"source_status":"normal","consecutive_failures":0}),
             group_bindings(request.group_ids),
         )?;
-        apply_subscription_session(secret, request.auth_session_input.as_deref())?;
+        clear_subscription_session(secret)?;
         let subscription = self.desktop_youtube_subscription(paths, &id)?.ok_or("Missing saved YouTube subscription")?;
         Ok(YoutubeSubscriptionSubscribeResult { subscription, disposition: YoutubeSubscriptionSubscribeDisposition::Created })
     }
@@ -580,9 +581,9 @@ impl SurrealTrial {
     }
 
     pub fn desktop_save_instagram_subscription(
-        &self, paths: &AppPaths, mut request: InstagramSubscriptionUpsert, subscribe: bool,
+        &self, paths: &AppPaths, request: InstagramSubscriptionUpsert, subscribe: bool,
     ) -> Result<InstagramSubscriptionRow, String> {
-        request.auth_session_input = copy_session_input(paths, request.auth_session_input)?;
+        refuse_own_sign_in(request.auth_session_input.as_deref())?;
         let request = instagram_subscriptions::normalize_copied_upsert(request).map_err(|error| error.to_string())?;
         let known = if request.id.is_none() { self.restart_on_adding_again("instagram", &request.source_url)? } else { None };
         if let Some((id, _)) = known.filter(|(_, restarted)| subscribe || *restarted) {
@@ -594,11 +595,12 @@ impl SurrealTrial {
             return self.desktop_instagram_subscription(paths, id)?.ok_or("Missing saved Instagram subscription".into());
         }
         let (id, merge) = choose_subscription_id(request.id.as_deref(), matched.as_deref())?;
-        let secret = checked_session_path(paths, "instagram", &id, request.auth_session_input.is_some(), request.clear_auth_session)?;
+        let secret = checked_session_path(paths, "instagram", &id, request.clear_auth_session)?;
         let fields = json!({
             "title":text_bound(&request.title), "source_url":text_bound(&request.source_url),
             "folder_map":text_bound(&request.folder_map), "output_dir_override":request.output_dir_override.as_deref().map(text_bound),
-            "use_browser_cookies":i64::from(request.use_browser_cookies), "browser_cookie_source":request.browser_cookie_source.as_deref().map(text_bound),
+            // The session saved from the sign-in window is the only sign-in.
+            "use_browser_cookies":0, "browser_cookie_source":Value::Null,
             "active":i64::from(request.active), "refresh_interval_minutes":request.refresh_interval_minutes,
             "max_items_per_refresh":request.max_items_per_refresh, "include_posts":i64::from(request.include_posts),
             "include_reels":i64::from(request.include_reels), "include_stories":i64::from(request.include_stories),
@@ -606,7 +608,7 @@ impl SurrealTrial {
         self.save_provider_subscription(
             "instagram_subscription", &id, merge, fields, profile_defaults("instaloader"), Vec::new(),
         )?;
-        apply_subscription_session(secret, request.auth_session_input.as_deref())?;
+        clear_subscription_session(secret)?;
         self.desktop_instagram_subscription(paths, &id)?.ok_or_else(|| "Missing saved Instagram subscription".into())
     }
 
@@ -885,30 +887,20 @@ fn profile_defaults(provider: &str) -> Value {
     })
 }
 
-fn copy_session_input(paths: &AppPaths, input: Option<String>) -> Result<Option<String>, String> {
-    let Some(value) = input else { return Ok(None); };
-    let candidate = Path::new(value.trim());
-    let absolute = candidate.is_absolute();
-    let relative_file = !value.contains(['\r', '\n', '=']) && candidate.extension().is_some();
-    if absolute || relative_file {
-        let candidate = if absolute { candidate.to_path_buf() } else { paths.base_dir.join(candidate) };
-        // A copy reads only inside its own profile; the installed profile reads the chosen file.
-        let file = if crate::surreal_desktop_localization::self_contained_profile(paths) {
-            crate::surreal_desktop_localization::localization_profile_file(paths, &candidate.to_string_lossy())
-                .map_err(|_| "Session file must be inside the isolated profile")?
-        } else {
-            candidate.canonicalize().map_err(|_| "The chosen session file does not exist")?
-        };
-        return crate::jobs::read_exact_saved_cookie_file(&file).map_err(|error| error.to_string())?
-            .map(Some).ok_or_else(|| "Choose a regular unlinked session file under 1 MiB".into());
+/// A subscription has no sign-in of its own: the session saved from the sign-in window is the
+/// only one.
+fn refuse_own_sign_in(input: Option<&str>) -> Result<(), String> {
+    match input {
+        Some(_) => Err("A subscription cannot have its own sign-in. Sign in from Options instead.".into()),
+        None => Ok(()),
     }
-    Ok(Some(value))
 }
 
+/// The file of a subscription's own session from an earlier version, when it is to be cleared.
 fn checked_session_path(
-    paths: &AppPaths, provider: &str, id: &str, save: bool, clear: bool,
+    paths: &AppPaths, provider: &str, id: &str, clear: bool,
 ) -> Result<Option<PathBuf>, String> {
-    if !save && !clear { return Ok(None); }
+    if !clear { return Ok(None); }
     if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
         return Err("Invalid subscription ID for a saved session".into());
     }
@@ -927,21 +919,17 @@ fn checked_session_path(
     match fs::symlink_metadata(&path) {
         Ok(_) if !is_ordinary_path(&path, false) => Err("Redirected subscription session file".into()),
         Ok(_) => Ok(Some(path)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(save.then_some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err("Could not inspect subscription session file".into()),
     }
 }
 
-fn apply_subscription_session(path: Option<PathBuf>, input: Option<&str>) -> Result<(), String> {
+fn clear_subscription_session(path: Option<PathBuf>) -> Result<(), String> {
     let Some(path) = path else { return Ok(()); };
-    match input {
-        Some(input) => crate::persistence::atomic_write_private_text(&path, &format!("{input}\n"))
-            .map_err(|_| "Subscription was saved, but its session could not be written".into()),
-        None => match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err("Subscription was saved, but its session could not be cleared".into()),
-        },
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("Subscription was saved, but its earlier session could not be cleared".into()),
     }
 }
 
@@ -1018,20 +1006,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_subscription_session_file_is_read_inside_a_copy_and_anywhere_when_installed() {
-        let (profile, outside, local) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let root = profile.path().canonicalize().unwrap();
-        let external = outside.path().join("session.txt");
-        fs::write(&external, "sessionid=external_fixture").unwrap();
-        fs::write(root.join("session.txt"), "sessionid=copy_fixture").unwrap();
-        let input = |path: &Path| Some(path.to_string_lossy().into_owned());
-        let copy = AppPaths::new(root.clone());
-        assert_eq!(copy_session_input(&copy, input(&root.join("session.txt"))).unwrap().unwrap(), "sessionid=copy_fixture");
-        assert!(copy_session_input(&copy, input(&external)).unwrap_err().contains("inside the isolated profile"));
-        let installed = AppPaths::installed(root, local.path().join("runtime"), "0.2.1").unwrap();
-        assert_eq!(copy_session_input(&installed, input(&external)).unwrap().unwrap(), "sessionid=external_fixture");
-        assert!(copy_session_input(&installed, input(&outside.path().join("missing.txt"))).unwrap_err().contains("does not exist"));
-        assert_eq!(copy_session_input(&installed, Some("sessionid=pasted".into())).unwrap().unwrap(), "sessionid=pasted");
+    fn a_subscription_has_no_sign_in_of_its_own_and_an_earlier_one_can_be_cleared() {
+        assert!(refuse_own_sign_in(Some("sessionid=pasted")).unwrap_err().contains("Sign in from Options"));
+        assert!(refuse_own_sign_in(None).is_ok());
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().canonicalize().unwrap());
+        assert_eq!(checked_session_path(&paths, "instagram", "sub_1", true).unwrap(), None);
+        let earlier = paths.subscription_secrets_dir().join("instagram").join("sub_1.cookie.txt");
+        fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+        fs::write(&earlier, "sessionid=earlier_fixture").unwrap();
+        assert_eq!(checked_session_path(&paths, "instagram", "sub_1", false).unwrap(), None);
+        clear_subscription_session(checked_session_path(&paths, "instagram", "sub_1", true).unwrap()).unwrap();
+        assert!(!earlier.exists());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::image_batch::ImageBatchRequest;
 use crate::job_target_migration::download_target_key;
-use crate::jobs::{normalize_browser_cookie_source, surreal_installed_profile};
+use crate::jobs::surreal_installed_profile;
 use crate::library::{canonical_media_source, classify_direct_download_execution, CanonicalMediaSource};
 use crate::paths::AppPaths;
 use crate::surreal_desktop_jobs::exact_id_binding;
@@ -120,8 +120,8 @@ pub(crate) fn migrated_download(paths: &AppPaths, job: &Value) -> Result<Migrate
         let params = if updated == params { raw.to_owned() } else { updated.to_string() };
         return Ok(MigratedDownload { track: "image_archive".into(), params, source: None });
     }
-    if !optional(&params["browser_cookie_source"], |value| value.as_str()
-        .is_some_and(|source| normalize_browser_cookie_source(Some(source)).is_ok())) {
+    // A browser named by a migrated job is not used: the sign-in window is the only sign-in.
+    if !optional(&params["browser_cookie_source"], Value::is_string) {
         return Err("invalid_parameters");
     }
     let subscription = params["subscription_id"].as_str().map(str::trim).filter(|id| !id.is_empty());
@@ -439,7 +439,9 @@ mod tests {
         assert_eq!(reason(&instagram(json!({"output_dir":"..\\outside"}))), "explicit_output");
         assert_eq!(reason(&instagram(json!({"output_subdir":"a\\..\\..\\b"}))), "explicit_output");
         assert_eq!(reason(&instagram(json!({"output_dir":5}))), "invalid_parameters");
-        assert_eq!(reason(&instagram(json!({"browser_cookie_source":"netscape"}))), "invalid_parameters");
+        assert_eq!(reason(&instagram(json!({"browser_cookie_source":5}))), "invalid_parameters");
+        // A browser named by the SQLite application is not used, so it is not refused either.
+        assert!(migrated_download(&paths, &instagram(json!({"use_browser_cookies":true,"browser_cookie_source":"netscape"}))).is_ok());
         assert_eq!(reason(&instagram(json!({"auth_cookie":{"a":1}}))), "job_authentication");
         assert_eq!(reason(&migrated("other_video", json!({"url":"https://media.example/a.mp4","auth_cookie":"SID=synthetic"}))), "job_authentication");
         assert_eq!(reason(&migrated("other_video", json!({"url":"https://user:secret@media.example/a.mp4"}))), "unsupported_url");

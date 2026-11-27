@@ -495,7 +495,7 @@ mod installed_download_tests {
         crate::config::save_download_presets_config(&paths, &presets).unwrap();
         let folder = root.join("saved_archive").to_string_lossy().into_owned();
         let settings = SurrealInstalledSingleSettings::resolve(
-            &paths, Some(format!("  {folder} ")), Some(true), Some("Chrome".into()), Some("archive".into()),
+            &paths, Some(format!("  {folder} ")), Some("archive".into()),
         ).unwrap();
         let input = Input::parse("https://www.youtube.com/watch?v=abc123DEF45").unwrap();
         let id = Uuid::new_v4().to_string();
@@ -508,7 +508,7 @@ mod installed_download_tests {
         assert_eq!(job["output_dir"], folder.as_str());
         assert!(job["output_subdir"].is_null() && job["subscription_id"].is_null());
         assert!(job.get("auth_cookie").is_none());
-        assert_eq!((&job["use_browser_cookies"], &job["browser_cookie_source"]), (&json!(true), &json!("chrome")));
+        assert_eq!((&job["use_browser_cookies"], &job["browser_cookie_source"]), (&json!(false), &json!(null)));
         assert_eq!(job["preset_id"], "archive");
         assert_eq!((&job["yt_dlp_retries"], &job["yt_dlp_throttled_rate"]), (&json!(9), &json!("50K")));
         // Pacing comes from the YouTube single transfer policy, as in the SQLite job.
@@ -520,8 +520,8 @@ mod installed_download_tests {
         let digest = digest.unwrap();
         assert_eq!(Some(digest.clone()), copied_destination_binding(&raw, 1).unwrap());
         assert!(CopiedDestination::bind(&id, 1, &raw, &digest).is_ok());
-        assert!(crate::jobs::validate_surreal_desktop_youtube_params(&raw, &id, true, false, true).is_ok());
-        assert!(crate::jobs::validate_surreal_desktop_youtube_params(&raw, &id, false, false, true).is_err());
+        assert!(crate::jobs::validate_surreal_desktop_youtube_params(&raw, &id, true).is_ok());
+        assert!(crate::jobs::validate_surreal_desktop_youtube_params(&raw, &id, false).is_err());
         // A reopened job binds the attempt it is published at.
         let (reopened, digest) = installed_download(&settings, &input, &id, 3).unwrap();
         assert_eq!(digest, copied_destination_binding(&reopened, 3).unwrap());
@@ -532,7 +532,7 @@ mod installed_download_tests {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         let paths = installed_paths(&root);
-        let settings = SurrealInstalledSingleSettings::resolve(&paths, Some("  ".into()), None, None, None).unwrap();
+        let settings = SurrealInstalledSingleSettings::resolve(&paths, Some("  ".into()), None).unwrap();
         let youtube = Input::parse("https://youtu.be/abc123DEF45").unwrap();
         let (raw, digest) = installed_download(&settings, &youtube, "job-1", 1).unwrap();
         let job = params(&raw);
@@ -558,9 +558,8 @@ mod installed_download_tests {
         let direct = Input::parse("https://media.example/clip.mp4").unwrap();
         let folder = root.join("saved_archive").to_string_lossy().into_owned();
         for (settings, expected) in [
-            (SurrealInstalledSingleSettings::resolve(&paths, Some(folder), None, None, None), "folder"),
-            (SurrealInstalledSingleSettings::resolve(&paths, None, Some(true), None, None), "Browser sign-in"),
-            (SurrealInstalledSingleSettings::resolve(&paths, None, None, None, Some("archive".into())), "presets"),
+            (SurrealInstalledSingleSettings::resolve(&paths, Some(folder), None), "folder"),
+            (SurrealInstalledSingleSettings::resolve(&paths, None, Some("archive".into())), "presets"),
         ] {
             let error = installed_download(&settings.unwrap(), &direct, "job-3", 1).unwrap_err();
             assert!(error.contains(expected), "{error}");
@@ -641,11 +640,10 @@ mod installed_download_tests {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         let paths = installed_paths(&root);
-        let settings = SurrealInstalledSingleSettings::resolve(&paths, Some("archive_sub".into()), None, None, None).unwrap();
+        let settings = SurrealInstalledSingleSettings::resolve(&paths, Some("archive_sub".into()), None).unwrap();
         let expected = paths.host_download_dir().join("archive_sub").to_string_lossy().into_owned();
         assert_eq!(settings.output_dir(), Some(expected.as_str()));
-        assert!(SurrealInstalledSingleSettings::resolve(&paths, Some("../outside".into()), None, None, None).is_err());
-        assert!(SurrealInstalledSingleSettings::resolve(&paths, None, Some(true), Some("netscape".into()), None).is_err());
+        assert!(SurrealInstalledSingleSettings::resolve(&paths, Some("../outside".into()), None).is_err());
     }
 }
 

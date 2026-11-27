@@ -3,71 +3,42 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  optionsSettingById,
-  projectOptionsSettingRuntime,
-  redactOptionsSettingValue,
-} from "../src/lib/optionsSettingsRegistry.ts";
-import {
-  DEFAULT_YOUTUBE_BROWSER_DRAFT,
-  projectYoutubeBrowserStatus,
-  reconcileYoutubeAuthStatus,
-} from "../src/lib/youtubeAuthStatus.ts";
+import { reconcileYoutubeAuthStatus } from "../src/lib/youtubeAuthStatus.ts";
+import { reconcileInstagramAuthStatus } from "../src/lib/instagramAuthStatus.ts";
 import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
-const browserDescriptor = optionsSettingById("video-archiver.youtube-browser-session");
-const manualCookieDescriptor = optionsSettingById("video-archiver.youtube-manual-cookies");
 const desktopRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-test("connected Chrome to Disconnect clears canonical saved and effective browser state", () => {
-  const connected = reconcileYoutubeAuthStatus({
-    manual_cookie_configured: false,
-    browser_cookie_source: "chrome",
+test("the canonical status says only whether a sign-in-window session is saved", () => {
+  const signedIn = reconcileYoutubeAuthStatus({
+    manual_cookie_configured: true,
     last_verified_at_ms: 100,
     reconnect_required_at_ms: null,
     credential_generation: 7,
     credential_fingerprint: "fingerprint-7",
   });
-  assert.equal(connected.credentialGeneration, 7);
-  assert.equal(connected.credentialFingerprint, "fingerprint-7");
-  const connectedProjection = projectOptionsSettingRuntime(
-    browserDescriptor,
-    projectYoutubeBrowserStatus(connected, false),
-  );
-  assert.equal(connectedProjection.savedBaseline, "chrome");
-  assert.equal(connectedProjection.effectiveRuntimeValue, "chrome");
-  assert.equal(connectedProjection.dirty, false);
-
-  const disconnected = reconcileYoutubeAuthStatus({
-    manual_cookie_configured: false,
-    browser_cookie_source: null,
-    last_verified_at_ms: null,
-    reconnect_required_at_ms: null,
-  }, connected.browserDraftSource);
-  const disconnectedProjection = projectOptionsSettingRuntime(
-    browserDescriptor,
-    projectYoutubeBrowserStatus(disconnected, false),
-  );
-
-  assert.equal(disconnected.browserDraftSource, DEFAULT_YOUTUBE_BROWSER_DRAFT);
-  assert.equal(disconnectedProjection.savedBaselineAvailable, true);
-  assert.equal(disconnectedProjection.effectiveRuntimeAvailable, true);
-  assert.equal(disconnectedProjection.savedBaseline, null);
-  assert.equal(disconnectedProjection.effectiveRuntimeValue, null);
-  assert.equal(disconnectedProjection.dirty, false);
-  assert.equal(disconnectedProjection.invalid, false);
+  assert.deepEqual(signedIn, {
+    signedIn: true, lastVerifiedAtMs: 100, reconnectRequiredAtMs: null,
+    credentialGeneration: 7, credentialFingerprint: "fingerprint-7",
+  });
+  // A status from an earlier version that still names a browser is not signed in.
+  const earlier = reconcileYoutubeAuthStatus({ manual_cookie_configured: false, browser_cookie_source: "chrome" } as never);
+  assert.equal(earlier.signedIn, false);
+  assert.equal(earlier.credentialGeneration, null);
+  assert.equal(reconcileInstagramAuthStatus({ configured: true, manual_cookie_configured: false }).signedIn, false);
+  assert.equal(reconcileInstagramAuthStatus({ manual_cookie_configured: true }).signedIn, true);
 });
 
-test("Options sends the last canonical credential revision with every auth replacement", () => {
+test("Options sends the last canonical credential revision with every sign-out", () => {
   const options = readFileSync(join(desktopRoot, "src", "pages", "OptionsPage.tsx"), "utf8");
-  const tauri = readFileSync(join(desktopRoot, "src-tauri", "src", "lib.rs"), "utf8");
+  const tauri = readDesktopBackendSource();
   const config = readFileSync(join(desktopRoot, "..", "engine", "src", "config.rs"), "utf8");
   assert.match(options, /authRevisionRef/);
   assert.match(options, /if \(!authRevisionHydrated \|\| !expected\)[\s\S]*?YouTube sign-in status has not loaded; reload Options before changing sign-in/);
   assert.match(options, /expectedCredentialGeneration: expected\.generation/);
   assert.match(options, /expectedCredentialFingerprint: expected\.fingerprint/);
-  assert.match(options, /async function replaceYoutubeAuth/);
-  assert.equal((options.match(/config_youtube_auth_set/g) ?? []).length, 1);
+  assert.match(options, /async function clearYoutubeSignIn/);
+  assert.equal((options.match(/config_youtube_auth_clear/g) ?? []).length, 1);
   assert.match(tauri, /YOUTUBE_AUTH_OPERATION_LOCK/);
   assert.match(tauri, /expected_credential_generation/);
   assert.match(tauri, /expected_credential_fingerprint/);
@@ -75,16 +46,17 @@ test("Options sends the last canonical credential revision with every auth repla
   assert.match(config, /youtube_auth_public_mark_rejects_result_for_replaced_observed_credential/);
 });
 
-test("YouTube auth replacement commits CAS before qualified runtime-block cleanup", () => {
+test("YouTube sign-out commits CAS before qualified runtime-block cleanup", () => {
   const tauri = readDesktopBackendSource();
   const jobs = readFileSync(join(desktopRoot, "..", "engine", "src", "jobs.rs"), "utf8");
-  const setStart = tauri.indexOf("fn config_youtube_auth_set(");
-  const setCommand = tauri.slice(setStart, tauri.indexOf("#[tauri::command]", setStart));
-  assert.match(setCommand, /super::save_normalized_youtube_auth_locked\(/);
+  const clearStart = tauri.indexOf("fn config_youtube_auth_clear(");
+  const clearCommand = tauri.slice(clearStart, tauri.indexOf("#[tauri::command]", clearStart));
+  assert.ok(clearStart >= 0);
+  assert.match(clearCommand, /super::save_normalized_youtube_auth_locked\(/);
   const commandStart = tauri.indexOf("fn save_normalized_youtube_auth_locked(");
-  const commandEnd = tauri.indexOf("const YOUTUBE_SIGN_IN_URL", commandStart);
-  const command = tauri.slice(commandStart, commandEnd) + setCommand;
-  assert.ok(setStart >= 0 && commandStart >= 0 && commandEnd > commandStart);
+  const commandEnd = tauri.indexOf("// ---- WP-0263", commandStart);
+  assert.ok(commandStart >= 0 && commandEnd > commandStart);
+  const command = tauri.slice(commandStart, commandEnd) + clearCommand;
   assert.match(command, /replace_youtube_auth_config_and_clear_previous_block/);
   assert.doesNotMatch(command, /clear_youtube_auth_block\(&state\.paths\)/);
 
@@ -99,42 +71,4 @@ test("YouTube auth replacement commits CAS before qualified runtime-block cleanu
   assert.ok(casIndex >= 0 && cleanupIndex > casIndex, "CAS must complete before runtime cleanup");
   assert.match(helper, /previous_auth_key\.and_then/);
   assert.match(helper, /cleanup_warning/);
-});
-
-test("connected Chrome to manual cookies surfaces no browser and only redacted credential state", () => {
-  const manual = reconcileYoutubeAuthStatus({
-    manual_cookie_configured: true,
-    browser_cookie_source: null,
-    last_verified_at_ms: null,
-    reconnect_required_at_ms: null,
-  }, "chrome");
-  const browserProjection = projectOptionsSettingRuntime(
-    browserDescriptor,
-    projectYoutubeBrowserStatus(manual, false),
-  );
-  const manualProjection = projectOptionsSettingRuntime(manualCookieDescriptor, {
-    draftValue: manual.manualCookieConfigured,
-    savedBaseline: manual.manualCookieConfigured,
-    effectiveRuntimeValue: manual.manualCookieConfigured,
-  });
-
-  assert.equal(browserProjection.savedBaseline, null);
-  assert.equal(browserProjection.effectiveRuntimeValue, null);
-  assert.equal(manualProjection.savedBaseline, "[credential configured]");
-  assert.equal(manualProjection.effectiveRuntimeValue, "[credential configured]");
-  assert.equal(redactOptionsSettingValue(manualCookieDescriptor, "SID=never-render-this"), "[credential configured]");
-  assert.doesNotMatch(JSON.stringify({ manual, browserProjection, manualProjection }), /never-render-this|SID=/);
-});
-
-test("missing browser status field is unknown while explicit null is known unconfigured", () => {
-  const unknown = reconcileYoutubeAuthStatus({ manual_cookie_configured: false }, "chrome");
-  const unknownProjection = projectOptionsSettingRuntime(
-    browserDescriptor,
-    projectYoutubeBrowserStatus(unknown, false),
-  );
-  assert.equal(unknown.browserDraftSource, "chrome");
-  assert.equal(unknownProjection.savedBaselineAvailable, false);
-  assert.equal(unknownProjection.effectiveRuntimeAvailable, false);
-  assert.equal(unknownProjection.dirty, false);
-  assert.equal(browserDescriptor.defaultValue, null);
 });

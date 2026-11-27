@@ -19,7 +19,7 @@ pub(super) fn verify_saved_session(paths: &AppPaths, url: &str) -> Result<()> {
     let username = instagram_username_from_url(url.as_str())
         .filter(|_| segments(&url).len() == 1)
         .ok_or_else(|| provider_error("Instagram sign-in verification requires a profile URL"))?;
-    let result = enumerate(paths, 90, true, None, &|| false, |command| {
+    let result = enumerate(paths, 90, true, &|| false, |command| {
         command.arg("--profile").arg(&username);
     })?;
     if !result.profile.username.eq_ignore_ascii_case(&username) {
@@ -34,7 +34,7 @@ pub(crate) fn trial_instagram_single_sources(
     auth_required: bool,
     canceled: &dyn Fn() -> bool,
 ) -> Result<Vec<String>> {
-    let (source, assets) = resolve_single(paths, url, auth_required, None, canceled)?;
+    let (source, assets) = resolve_single(paths, url, auth_required, canceled)?;
     if source.media_id.contains(":asset:") {
         return Ok(vec![exact_asset(&source, &assets)?
             .source
@@ -53,10 +53,9 @@ pub(crate) fn trial_instagram_download(
     id: &str,
     output: &Path,
     auth_required: bool,
-    subscription_session: Option<&str>,
     canceled: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
-    let (source, assets) = resolve_single(paths, url, auth_required, subscription_session, canceled)?;
+    let (source, assets) = resolve_single(paths, url, auth_required, canceled)?;
     let asset = exact_asset(&source, &assets)?;
     transfer_trial_provider_asset(paths, &asset.download_url, id, output, canceled, asset.kind)
 }
@@ -68,7 +67,6 @@ pub(crate) fn trial_instagram_refresh_capabilities(
     include_reels: bool,
     include_stories: bool,
     auth_required: bool,
-    subscription_session: Option<&str>,
     canceled: &dyn Fn() -> bool,
 ) -> Result<Vec<IndexedAsset>> {
     let url = instagram_url(url)?;
@@ -85,7 +83,7 @@ pub(crate) fn trial_instagram_refresh_capabilities(
             "Instagram login required: select authenticated access for story refreshes",
         ));
     }
-    let enumeration = enumerate(paths, 10 * 60, auth_required, subscription_session, canceled, |command| {
+    let enumeration = enumerate(paths, 10 * 60, auth_required, canceled, |command| {
         command.arg("--profile").arg(&username);
         if include_posts {
             command.arg("--include-posts");
@@ -177,7 +175,6 @@ fn resolve_single(
     paths: &AppPaths,
     url: &str,
     auth_required: bool,
-    subscription_session: Option<&str>,
     canceled: &dyn Fn() -> bool,
 ) -> Result<(CanonicalMediaSource, Vec<ResolvedAsset>)> {
     let url = instagram_url(url)?;
@@ -190,7 +187,7 @@ fn resolve_single(
             } else {
                 "post"
             };
-            enumerate(paths, 180, auth_required, subscription_session, canceled, |command| {
+            enumerate(paths, 180, auth_required, canceled, |command| {
                 command
                     .arg("--post-shortcode")
                     .arg(shortcode)
@@ -211,7 +208,7 @@ fn resolve_single(
                     "Instagram login required: select authenticated access for story downloads",
                 ));
             }
-            enumerate(paths, 180, auth_required, subscription_session, canceled, |command| {
+            enumerate(paths, 180, auth_required, canceled, |command| {
                 command
                     .arg("--profile")
                     .arg(username)
@@ -392,13 +389,11 @@ pub(crate) fn enumerate(
     paths: &AppPaths,
     timeout_secs: u64,
     auth_required: bool,
-    subscription_session: Option<&str>,
     canceled: &dyn Fn() -> bool,
     configure: impl FnOnce(&mut Command),
 ) -> Result<InstagramProfileEnumeration> {
-    let subscription_cookie = subscription_session.map(|id| stage_subscription_cookie(paths, id)).transpose()?;
-    let global_cookie = (auth_required && subscription_cookie.is_none())
-        .then(|| trial_cookie_config_path(paths)).transpose()?;
+    // The only Instagram sign-in is the session saved from the sign-in window.
+    let global_cookie = auth_required.then(|| trial_cookie_config_path(paths)).transpose()?;
     let _slot = provider_slot(canceled)?;
     let provider = tools::ensure_instagram_provider(paths)?;
     let mut command = cmd::command(tools::python_venv_python_path(paths)?);
@@ -409,7 +404,7 @@ pub(crate) fn enumerate(
         command.env(tools::INSTALOADER_MODULE_ENV, module_path);
     }
     configure(&mut command);
-    if let Some(auth_config) = subscription_cookie.as_ref().map(|cookie| &cookie.0).or(global_cookie.as_ref()) {
+    if let Some(auth_config) = global_cookie.as_ref() {
         command.arg("--verified-auth-cookie-config").arg(auth_config);
     }
     let output = run_trial_provider_command(paths, &mut command, timeout_secs, canceled).map_err(
@@ -445,34 +440,13 @@ pub(crate) fn enumerate(
 }
 
 fn trial_cookie_config_path(paths: &AppPaths) -> Result<PathBuf> {
-    let error = || provider_error(
-        "Instagram login required: provide a cookie header inside the isolated trial profile",
-    );
+    let error = || provider_error("Instagram login required: sign in to Instagram in Options");
     let profile = paths.base_dir.canonicalize().map_err(|_| error())?;
     let auth_config = paths.instagram_global_auth_cookie_secret_path().canonicalize().map_err(|_| error())?;
     if !auth_config.starts_with(profile) || !auth_config.is_file() {
         return Err(error());
     }
     Ok(auth_config)
-}
-
-struct SubscriptionCookie(PathBuf);
-
-impl Drop for SubscriptionCookie {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-fn stage_subscription_cookie(paths: &AppPaths, id: &str) -> Result<SubscriptionCookie> {
-    let cookie = super::surreal_subscription_cookie(paths, "instagram", id)
-        .map_err(|_| provider_error("Could not read the isolated Instagram subscription session"))?
-        .ok_or_else(|| provider_error("Instagram login required: reconnect this subscription in the isolated profile"))?;
-    let parent = paths.base_dir.canonicalize()?;
-    let directory = crate::surreal_copy_destination::isolated_child_directory(&parent, "secrets")?;
-    let path = directory.join(format!("instagram_subscription_{}.cookie.txt", uuid::Uuid::new_v4()));
-    crate::persistence::atomic_write_private_text(&path, &cookie)?;
-    Ok(SubscriptionCookie(path))
 }
 
 fn provider_error(message: impl Into<String>) -> EngineError {

@@ -6,12 +6,10 @@ use uuid::Uuid;
 
 use crate::{
     job_target_migration::download_target_key,
-    jobs::{surreal_installed_profile, surreal_youtube_saved_auth, surreal_youtube_saved_session,
-        validate_surreal_desktop_youtube_params},
+    jobs::{surreal_installed_profile, surreal_youtube_saved_session, validate_surreal_desktop_youtube_params},
     library::{canonical_media_source, CanonicalMediaSource},
     paths::AppPaths,
     surreal_copy_destination::copied_destination_binding,
-    surreal_parity_runtime_settings::{installed_job_cookie_file, JobCookieFile},
     surreal_trial::SurrealTrial,
     surreal_trial_providers::Provider,
     surreal_trial_work_store::result_rows,
@@ -212,21 +210,9 @@ impl SurrealTrial {
             &format!("SELECT VALUE vv_id FROM job WHERE {YOUTUBE_PENDING} ORDER BY target_key, vv_id;"),
             json!({}),
         ).map_err(|error| format!("Reading queued copied YouTube job IDs: {error}"))?;
+        // The only YouTube session is the one saved from the sign-in window.
         let has_session = surreal_youtube_saved_session(paths).ok().flatten().is_some();
-        // Installed profiles only: without an imported cookie a download reads browser cookies,
-        // so it has a session whenever a browser is saved in Options or named by the job.
-        let saved_auth = surreal_youtube_saved_auth(paths).ok();
-        // It also has one when the job brings its own sign-in (its cookie file or a cookie in its
-        // parameters), which an installed profile uses when nothing is saved in Options.
-        let job_has_session = |job: &Value| has_session || {
-            let params = job["params_json"].as_str()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok()).unwrap_or(Value::Null);
-            saved_auth.as_ref().is_some_and(|auth| {
-                auth.browser_for(params["use_browser_cookies"] == true, params["browser_cookie_source"].as_str())
-                    .is_ok_and(|browser| browser.is_some())
-            }) || installed && (params["auth_cookie"].as_str().is_some_and(|cookie| !cookie.trim().is_empty())
-                || job["vv_id"].as_str().is_some_and(|id| installed_job_cookie_file(paths, id) == JobCookieFile::Present))
-        };
+        let job_has_session = |_: &Value| has_session;
         // Only one indexed queue scan. The parameter and transaction reads below use exact record IDs.
         let ids = result_rows(&ids, 0)?;
         for (page_index, id_page) in ids.chunks(PAGE_SIZE).enumerate() {
@@ -375,25 +361,18 @@ fn legacy_youtube_source_with_destination(
     {
         return Err("recurring_download");
     }
-    let browser = params["use_browser_cookies"].as_bool() == Some(true);
-    let auth_required = params["auth_required"].as_bool() == Some(true);
-    // A copy holds every job that asks for a browser session it cannot provide. An installed
-    // profile runs it like the SQLite desktop: on the imported cookie, else on browser cookies.
+    // A job that asked for a browser or brought its own cookie now runs on the session saved from
+    // the sign-in window, the only sign-in; it needs that session as a job that requires one does.
+    let needs_session = params["use_browser_cookies"].as_bool() == Some(true)
+        || params["auth_required"].as_bool() == Some(true)
+        || is_configured(&params["browser_cookie_source"])
+        || is_configured(&params["auth_cookie"]);
     let installed = surreal_installed_profile(paths);
-    // A job's own sign-in (its cookie file or a cookie in its parameters): an installed profile
-    // runs it like the SQLite desktop, after a sign-in saved in Options; a copy holds the job.
-    // A cookie file the bounded reader would refuse holds it in both.
-    let own_sign_in_held = if installed {
-        !matches!(params["auth_cookie"], Value::Null | Value::String(_))
-            || installed_job_cookie_file(paths, id) == JobCookieFile::Unsafe
-    } else {
-        is_configured(&params["auth_cookie"]) || !secret_is_absent(paths, id)
-    };
-    if own_sign_in_held
-        || !matches!(params["use_browser_cookies"], Value::Null | Value::Bool(_))
+    // A copy holds a single download that needs a session, and one with a cookie file of its own.
+    if !matches!(params["use_browser_cookies"], Value::Null | Value::Bool(_))
         || !matches!(params["auth_required"], Value::Null | Value::Bool(_))
-        || (!installed && !recurring && (browser || auth_required || is_configured(&params["browser_cookie_source"])))
-        || (!installed && !browser && is_configured(&params["browser_cookie_source"])) {
+        || !matches!(params["auth_cookie"], Value::Null | Value::String(_))
+        || (!installed && (!secret_is_absent(paths, id) || !recurring && needs_session)) {
         return Err("job_authentication");
     }
     let recurring = if recurring {
@@ -410,7 +389,7 @@ fn legacy_youtube_source_with_destination(
         };
         Some(CopiedRecurring {
             cohort_ms, ordinal, created_at_ms: created, parent_id: parent_id.to_owned(),
-            requires_session: browser || auth_required, inherited_refresh_credential: None,
+            requires_session: needs_session, inherited_refresh_credential: None,
         })
     } else { None };
     let raw = params["url"].as_str().ok_or("unsupported_url")?;
@@ -438,16 +417,18 @@ fn legacy_youtube_source_with_destination(
     if download_target_key(&url, None).as_deref() != job["target_key"].as_str() {
         return Err("missing_exact_identity");
     }
-    // The worker hands an installed job's own cookie over as its session, not in its parameters.
+    // An installed job's own sign-in is not used; it is not checked as a parameter either.
     let checked = match params.as_object() {
-        Some(object) if installed && object.contains_key("auth_cookie") => {
+        Some(object) if installed => {
             let mut object = object.clone();
-            object.remove("auth_cookie");
+            for key in ["auth_cookie", "use_browser_cookies", "browser_cookie_source"] {
+                object.remove(key);
+            }
             Value::Object(object).to_string()
         }
         _ => params_json.to_owned(),
     };
-    validate_surreal_desktop_youtube_params(&checked, id, destination.is_some(), recurring.is_some(), installed)
+    validate_surreal_desktop_youtube_params(&checked, id, destination.is_some())
         .map_err(|_| "invalid_parameters")?;
     Ok((source, destination, recurring))
 }
@@ -637,15 +618,17 @@ mod tests {
             assert_eq!(projection.parent_id, PARENT);
         }
 
-        // Unchanged when installed: an unsupported browser.
+        // A browser of an earlier version is not used when installed, so any name is admitted.
         let unknown = legacy_job(json!({"use_browser_cookies": true, "browser_cookie_source": "netscape"}));
-        assert_eq!(
-            legacy_youtube_source_with_destination(&installed, &unknown, true).unwrap_err(),
-            "invalid_parameters"
-        );
-        // A job's own sign-in runs when installed, as in SQLite; a copy holds it.
+        assert!(legacy_youtube_source_with_destination(&installed, &unknown, true).is_ok());
+        // A job's own cookie is not used when installed: it needs the saved session; a copy holds it.
         let inline = legacy_job(json!({"auth_cookie": "SID=synthetic"}));
         assert!(legacy_youtube_source_with_destination(&installed, &inline, true).is_ok());
+        let inline_recurring = recurring_job(json!({
+            "auth_cookie": "SID=synthetic", "output_dir": folder, "subscription_id": SUBSCRIPTION,
+        }));
+        let (_, _, projection) = legacy_youtube_source_with_destination(&installed, &inline_recurring, true).unwrap();
+        assert!(projection.unwrap().requires_session);
         assert_eq!(
             legacy_youtube_source_with_destination(&copy, &inline, true).unwrap_err(),
             "job_authentication"

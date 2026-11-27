@@ -3,8 +3,6 @@
 //! changes stored times. Requests still go out one at a time, through the schedulers' one
 //! subscription per minute and the provider waits at the claim.
 
-use std::collections::BTreeMap;
-
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -189,8 +187,8 @@ impl SurrealTrial {
         Ok(())
     }
 
-    /// Identifies the saved sign-in of a provider: the account in Options, the subscription
-    /// sessions and the browsers the subscriptions name. Only a digest is kept.
+    /// Identifies the saved sign-in of a provider: the session saved from the sign-in window.
+    /// Only a digest is kept.
     fn credential_digest(&self, paths: &AppPaths, provider: Provider) -> Result<String, String> {
         let mut digest = Sha256::new();
         match provider {
@@ -199,28 +197,12 @@ impl SurrealTrial {
                 digest.update(revision.credential_generation.to_le_bytes());
                 digest.update(revision.credential_fingerprint.as_bytes());
             }
+            // The session saved from the sign-in window is the only Instagram sign-in.
             Provider::Instagram => {
                 digest.update(std::fs::read(paths.instagram_global_auth_cookie_secret_path()).unwrap_or_default());
-                digest.update(crate::jobs::resolve_global_instagram_browser_source(paths).unwrap_or_default().as_bytes());
             }
             Provider::Tiktok => {}
         }
-        let mut sessions: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let folder = paths.base_dir.join("secrets").join("subscriptions").join(provider.name());
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                sessions.insert(entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap_or_default());
-            }
-        }
-        for (name, content) in sessions {
-            digest.update(name.as_bytes());
-            digest.update(Sha256::digest(content));
-        }
-        let browsers = self.query(&format!(
-            "SELECT <string>vv_id AS id, use_browser_cookies ?? 0 AS browser, browser_cookie_source ?? '' AS source
-             FROM {} WHERE use_browser_cookies IN [1, true] ORDER BY id;", provider.table()
-        ), json!({}))?;
-        digest.update(serde_json::to_vec(&browsers).unwrap_or_default());
         Ok(hex::encode(digest.finalize()))
     }
 

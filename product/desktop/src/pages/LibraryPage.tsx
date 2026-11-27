@@ -166,15 +166,6 @@ type ManualDeletedRedownloadReceipt = {
   batch_id: string;
 };
 
-const DEFAULT_BROWSER_COOKIE_SOURCE = "firefox";
-const browserCookieSourceOptions = [
-  { value: "", label: "Choose browser" },
-  { value: "firefox", label: "Firefox (default)" },
-  { value: "chrome", label: "Chrome" },
-  { value: "edge", label: "Edge" },
-  { value: "opera", label: "Opera" },
-];
-
 function isOperatorDeletedItem(item: LibraryItem): boolean {
   return item.file_status === "operator_deleted" || item.file_status === "delete_pending";
 }
@@ -1124,18 +1115,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     return raw === "asc" ? "asc" : "desc";
   });
   const [instagramBatchText, setInstagramBatchText] = useState("");
-  const [instagramBatchAuthCookie, setInstagramBatchAuthCookie] = useState("");
   const [instagramBatchOutputDir, setInstagramBatchOutputDir] = useState(() => {
     return safeLocalStorageGet("voxvulgi.v1.library.instagram_batch_output_dir") ?? "";
-  });
-  const [instagramBatchUseBrowserCookies, setInstagramBatchUseBrowserCookies] = useState(() => {
-    return safeLocalStorageGet("voxvulgi.v1.library.instagram_batch_use_browser_cookies") === "1";
-  });
-  const [instagramBatchBrowserCookieSource, setInstagramBatchBrowserCookieSource] = useState(() => {
-    return (
-      safeLocalStorageGet("voxvulgi.v1.library.instagram_batch_browser_cookie_source") ||
-      DEFAULT_BROWSER_COOKIE_SOURCE
-    );
   });
   const [instagramArchiverTab, setInstagramArchiverTab] = useState<
     "posts_single" | "subscriptions" | "gallery"
@@ -1167,22 +1148,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         ) ?? ""
       );
     });
-  const [instagramSubscriptionUseBrowserCookies, setInstagramSubscriptionUseBrowserCookies] =
-    useState(() => {
-      return (
-        safeLocalStorageGet(
-          "voxvulgi.v1.library.instagram_subscription_use_browser_cookies",
-        ) === "1"
-      );
-    });
-  const [instagramSubscriptionBrowserCookieSource, setInstagramSubscriptionBrowserCookieSource] =
-    useState(() => {
-      return (
-        safeLocalStorageGet(
-          "voxvulgi.v1.library.instagram_subscription_browser_cookie_source",
-        ) || DEFAULT_BROWSER_COOKIE_SOURCE
-      );
-    });
 
   const [instagramSubscriptionRefreshIntervalMinutes, setInstagramSubscriptionRefreshIntervalMinutes] =
     useState(() => {
@@ -1205,15 +1170,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
   const [tiktokArchiverTab, setTiktokArchiverTab] = useState<"single" | "subscriptions">("single");
   const [tiktokBatchText, setTiktokBatchText] = useState("");
   const [tiktokBatchOutputDir, setTiktokBatchOutputDir] = useState("");
-  const [tiktokBatchUseBrowserCookies, setTiktokBatchUseBrowserCookies] = useState(false);
-  const [tiktokBatchBrowserCookieSource, setTiktokBatchBrowserCookieSource] = useState(DEFAULT_BROWSER_COOKIE_SOURCE);
   const [tiktokSubscriptionEditId, setTiktokSubscriptionEditId] = useState<string | null>(null);
   const [tiktokSubscriptionTitle, setTiktokSubscriptionTitle] = useState("");
   const [tiktokSubscriptionUrl, setTiktokSubscriptionUrl] = useState("");
   const [tiktokSubscriptionFolderMap, setTiktokSubscriptionFolderMap] = useState("");
   const [tiktokSubscriptionOutputDir, setTiktokSubscriptionOutputDir] = useState("");
-  const [tiktokSubscriptionUseBrowserCookies, setTiktokSubscriptionUseBrowserCookies] = useState(false);
-  const [tiktokSubscriptionBrowserCookieSource, setTiktokSubscriptionBrowserCookieSource] = useState(DEFAULT_BROWSER_COOKIE_SOURCE);
   const [tiktokSubscriptionRefreshMinutes, setTiktokSubscriptionRefreshMinutes] = useState(180);
   const [tiktokSubscriptionMaxItems, setTiktokSubscriptionMaxItems] = useState(0);
   const [imageBatchUrlsText, setImageBatchUrlsText] = useState("");
@@ -2841,20 +2802,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
 
   useEffect(() => {
     safeLocalStorageSet(
-      "voxvulgi.v1.library.instagram_batch_use_browser_cookies",
-      instagramBatchUseBrowserCookies ? "1" : "0",
-    );
-  }, [instagramBatchUseBrowserCookies]);
-
-  useEffect(() => {
-    safeLocalStorageSet(
-      "voxvulgi.v1.library.instagram_batch_browser_cookie_source",
-      instagramBatchBrowserCookieSource,
-    );
-  }, [instagramBatchBrowserCookieSource]);
-
-  useEffect(() => {
-    safeLocalStorageSet(
       "voxvulgi.v1.library.instagram_subscription_folder_map",
       instagramSubscriptionFolderMap,
     );
@@ -2866,21 +2813,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
       instagramSubscriptionOutputDirOverride,
     );
   }, [instagramSubscriptionOutputDirOverride]);
-
-  useEffect(() => {
-    safeLocalStorageSet(
-      "voxvulgi.v1.library.instagram_subscription_use_browser_cookies",
-      instagramSubscriptionUseBrowserCookies ? "1" : "0",
-    );
-  }, [instagramSubscriptionUseBrowserCookies]);
-
-  useEffect(() => {
-    safeLocalStorageSet(
-      "voxvulgi.v1.library.instagram_subscription_browser_cookie_source",
-      instagramSubscriptionBrowserCookieSource,
-    );
-  }, [instagramSubscriptionBrowserCookieSource]);
-
 
   useEffect(() => {
     safeLocalStorageSet(
@@ -3441,16 +3373,12 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
           "The Instagram folder is not set up yet. Open Options to choose a folder, or type a folder to save to here.",
         );
       }
-      const effectiveBrowserCookieSource = instagramBatchUseBrowserCookies
-        ? instagramBatchBrowserCookieSource.trim() || DEFAULT_BROWSER_COOKIE_SOURCE
-        : null;
-
       const queued = await invoke<EnqueuedJobReceipt[]>("jobs_enqueue_instagram_batch", {
         urls,
-        authCookie: instagramBatchAuthCookie.trim() || null,
+        authCookie: null,
         outputDir: instagramBatchOutputDir.trim() || null,
-        useBrowserCookies: instagramBatchUseBrowserCookies,
-        browserCookieSource: effectiveBrowserCookieSource,
+        useBrowserCookies: false,
+        browserCookieSource: null,
       });
 
       setInstagramBatchText("");
@@ -3477,10 +3405,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         urls,
         authCookie: null,
         outputDir: tiktokBatchOutputDir.trim() || null,
-        useBrowserCookies: tiktokBatchUseBrowserCookies,
-        browserCookieSource: tiktokBatchUseBrowserCookies
-          ? tiktokBatchBrowserCookieSource.trim() || DEFAULT_BROWSER_COOKIE_SOURCE
-          : null,
+        useBrowserCookies: false,
+        browserCookieSource: null,
       });
       setTiktokBatchText("");
       setNotice(`Queued ${queued.length} TikTok single job${queued.length === 1 ? "" : "s"}.`);
@@ -3998,8 +3924,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setInstagramSubscriptionUrl("");
     setInstagramSubscriptionFolderMap("");
     setInstagramSubscriptionOutputDirOverride("");
-    setInstagramSubscriptionUseBrowserCookies(false);
-    setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
     setInstagramSubscriptionRefreshIntervalMinutes(180);
     setInstagramSubscriptionMaxItems(0);
     setInstagramSubscriptionIncludePosts(true);
@@ -4013,10 +3937,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setInstagramSubscriptionUrl(sub.source_url);
     setInstagramSubscriptionFolderMap(sub.folder_map);
     setInstagramSubscriptionOutputDirOverride(sub.output_dir_override ?? "");
-    setInstagramSubscriptionUseBrowserCookies(sub.use_browser_cookies);
-    setInstagramSubscriptionBrowserCookieSource(
-      sub.browser_cookie_source || DEFAULT_BROWSER_COOKIE_SOURCE,
-    );
     setInstagramSubscriptionRefreshIntervalMinutes(sub.refresh_interval_minutes);
     setInstagramSubscriptionMaxItems(sub.max_items_per_refresh);
     setInstagramSubscriptionIncludePosts(sub.include_posts);
@@ -4035,10 +3955,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         source_url: instagramSubscriptionUrl.trim(),
         folder_map: instagramSubscriptionFolderMap.trim() || null,
         output_dir_override: instagramSubscriptionOutputDirOverride.trim() || null,
-        use_browser_cookies: instagramSubscriptionUseBrowserCookies,
-        browser_cookie_source: instagramSubscriptionUseBrowserCookies
-          ? instagramSubscriptionBrowserCookieSource.trim() || DEFAULT_BROWSER_COOKIE_SOURCE
-          : null,
+        use_browser_cookies: false,
+        browser_cookie_source: null,
         auth_session_input: null,
         clear_auth_session: false,
         // Stop and Restart are their own actions; saving settings never changes them.
@@ -4178,8 +4096,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setTiktokSubscriptionUrl("");
     setTiktokSubscriptionFolderMap("");
     setTiktokSubscriptionOutputDir("");
-    setTiktokSubscriptionUseBrowserCookies(false);
-    setTiktokSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
     setTiktokSubscriptionRefreshMinutes(180);
     setTiktokSubscriptionMaxItems(0);
   }
@@ -4190,8 +4106,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
     setTiktokSubscriptionUrl(sub.source_url);
     setTiktokSubscriptionFolderMap(sub.folder_map);
     setTiktokSubscriptionOutputDir(sub.output_dir_override ?? "");
-    setTiktokSubscriptionUseBrowserCookies(sub.use_browser_cookies);
-    setTiktokSubscriptionBrowserCookieSource(sub.browser_cookie_source || DEFAULT_BROWSER_COOKIE_SOURCE);
     setTiktokSubscriptionRefreshMinutes(sub.refresh_interval_minutes);
     setTiktokSubscriptionMaxItems(sub.max_items_per_refresh);
   }
@@ -4207,10 +4121,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         source_url: tiktokSubscriptionUrl.trim(),
         folder_map: tiktokSubscriptionFolderMap.trim() || null,
         output_dir_override: tiktokSubscriptionOutputDir.trim() || null,
-        use_browser_cookies: tiktokSubscriptionUseBrowserCookies,
-        browser_cookie_source: tiktokSubscriptionUseBrowserCookies
-          ? tiktokSubscriptionBrowserCookieSource.trim() || DEFAULT_BROWSER_COOKIE_SOURCE
-          : null,
+        use_browser_cookies: false,
+        browser_cookie_source: null,
         // Stop and Restart are their own actions; saving settings never changes them.
         active: true,
         refresh_interval_minutes: Math.max(5, Math.min(10080, Math.round(tiktokSubscriptionRefreshMinutes))),
@@ -5888,7 +5800,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         <h2>Instagram posts, stories and reels</h2>
         <div style={{ color: "#4b5563", marginBottom: 8 }}>
           Paste individual Instagram post, story, or reel links to save them once. For private accounts,
-          use your connected browser sign-in. To keep a complete profile updated over time, add it in the <strong>Subscriptions</strong> tab.
+          sign in under <strong>Options &rarr; Instagram Archiver</strong>. To keep a complete profile updated over time, add it in the <strong>Subscriptions</strong> tab.
         </div>
         <textarea
           aria-label="instagram source links" data-agent-action-id="archiver.instagram.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={instagramBatchText}
@@ -5900,63 +5812,11 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         />
         <div className="row"><button type="button" disabled={busy || parsedInstagramUrlCount === 0} data-agent-action-id="archiver.instagram.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueInstagramBatch}>Download posts ({parsedInstagramUrlCount})</button></div>
         {laneActivity}
-        <details className="download-options"><summary>Sign-in and folder options</summary>
+        <details className="download-options"><summary>Folder options</summary>
         <div style={{ color: "#4b5563", marginTop: 8 }}>
           Posts are saved to <code>{defaultInstagramDownloadsDir || "-"}</code>. You can change the
           default in <strong>Options</strong>, or pick a folder just for this batch below.
         </div>
-        <div className="row">
-          <label style={{ display: "grid", gap: 6, flex: 1 }}>
-            <span title="Your Instagram sign-in, needed only for private posts or profiles.">Sign-in (optional)</span>
-            <textarea
-              value={instagramBatchAuthCookie}
-              disabled={busy}
-              onChange={(e) => setInstagramBatchAuthCookie(e.currentTarget.value)}
-              placeholder="Paste your saved Instagram sign-in, or the path to a sign-in file"
-              rows={3}
-              style={{ width: "100%", boxSizing: "border-box", resize: "vertical" }}
-            />
-          </label>
-        </div>
-        <details>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 12 }}>
-            Sign-in from your browser (optional)
-          </summary>
-          <div className="row" style={{ marginTop: 6 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={instagramBatchUseBrowserCookies}
-                disabled={busy}
-                onChange={(e) => {
-                  const checked = e.currentTarget.checked;
-                  setInstagramBatchUseBrowserCookies(checked);
-                  if (checked && !instagramBatchBrowserCookieSource.trim()) {
-                    setInstagramBatchBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-                  }
-                }}
-              />
-              <span>Use browser cookies (fallback)</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Browser</span>
-              <select
-                value={instagramBatchBrowserCookieSource}
-                disabled={busy || !instagramBatchUseBrowserCookies}
-                onChange={(e) => setInstagramBatchBrowserCookieSource(e.currentTarget.value)}
-              >
-                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div style={{ color: "#4b5563" }}>
-              Only used as a backup when the pasted sign-in above is not enough.
-            </div>
-          </div>
-        </details>
         <div className="row">
           <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
             <span>Save to folder (optional)</span>
@@ -6082,7 +5942,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
         >
         <h2>Instagram subscriptions</h2>
         <SubscriptionEntry sourceUrl={instagramSubscriptionUrl} onSourceUrlChange={setInstagramSubscriptionUrl} editing={instagramSubscriptionEditId !== null} busy={busy} onSubmit={() => void saveInstagramSubscription(instagramSubscriptionEditId === null)} onSaveOnly={() => void saveInstagramSubscription(false)} onClear={resetInstagramSubscriptionEditor} actionPrefix="archiver.instagram.subscription" sourceLabel="Paste an Instagram profile link" placeholder="https://www.instagram.com/username/" primaryLabel="Subscribe & check" description="Index all available posts first, then download new dated items newest first. Saved or deleted items stay skipped.">
-        {/* Recurring profiles use the pinned profile provider and a browser session. */}
+        {/* Recurring profiles use the pinned profile provider and the Options sign-in. */}
         <div style={{ color: "#4b5563", marginBottom: 8 }}>
           Save an Instagram profile so VoxVulgi checks it for new posts on its own. To save an
           individual post, story, or reel just once instead, use the first lane. Checking runs slowly and one profile at a
@@ -6098,8 +5958,7 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             fontSize: 13,
           }}
         >
-          Your connected Instagram browser in <strong>Options &rarr; Instagram sign-in</strong>{" "}
-          is used automatically. You can select a different signed-in browser for one profile below.
+          The Instagram sign-in from <strong>Options &rarr; Instagram Archiver</strong> is used for every profile.
         </div>
           <label className="archiver-optional-name">Name (optional)<input value={instagramSubscriptionTitle} disabled={busy} onChange={(event) => setInstagramSubscriptionTitle(event.currentTarget.value)} placeholder="Use the profile link until its name is available" /></label>
           <div className="row" style={{ marginTop: 8, flexWrap: "wrap", gap: 12 }}>
@@ -6153,39 +6012,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludePosts} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludePosts(e.currentTarget.checked)} />Posts</label>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeReels} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeReels(e.currentTarget.checked)} />Reels</label>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={instagramSubscriptionIncludeStories} disabled={busy} onChange={(e) => setInstagramSubscriptionIncludeStories(e.currentTarget.checked)} />Stories</label>
-          </div>
-          <div className="row" style={{ marginTop: 8 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={instagramSubscriptionUseBrowserCookies}
-                disabled={busy}
-                onChange={(e) => {
-                  const checked = e.currentTarget.checked;
-                  setInstagramSubscriptionUseBrowserCookies(checked);
-                  if (checked && !instagramSubscriptionBrowserCookieSource.trim()) {
-                    setInstagramSubscriptionBrowserCookieSource(DEFAULT_BROWSER_COOKIE_SOURCE);
-                  }
-                }}
-              />
-              <span>Use a profile-specific browser sign-in</span>
-            </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>Browser</span>
-              <select
-                value={instagramSubscriptionBrowserCookieSource}
-                disabled={busy || !instagramSubscriptionUseBrowserCookies}
-                onChange={(e) =>
-                  setInstagramSubscriptionBrowserCookieSource(e.currentTarget.value)
-                }
-              >
-                {browserCookieSourceOptions.filter((opt) => opt.value !== "").map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
         </SubscriptionEntry>
         {laneActivity}
@@ -6291,15 +6117,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                               {whoActsPillPresentation(classifyFailure(sub.last_error ?? sub.attention_reason)?.whoActs).label}
                             </span>
                           ) : null}
-                          {sub.auth_session_configured ? (
-                            <span className="sub-status-badge" style={{ background: "rgba(22, 101, 52, 0.10)", color: "#166534" }}>
-                              Custom sign-in
-                            </span>
-                          ) : (
-                            <span className="sub-status-badge" style={{ background: "rgba(75, 123, 176, 0.10)", color: "#2b557d" }}>
-                              Options sign-in
-                            </span>
-                          )}
                         </div>
                       </div>
 
@@ -6539,11 +6356,8 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
               <textarea aria-label="tiktok source links" data-agent-action-id="archiver.tiktok.links" data-agent-effect-class="reversible_state_change" data-agent-input-kind="text" value={tiktokBatchText} onChange={(event) => setTiktokBatchText(event.currentTarget.value)} rows={5} disabled={busy} placeholder={"https://www.tiktok.com/@creator/video/1234567890"} style={{ width: "100%", boxSizing: "border-box" }} />
               <div className="row">                <button type="button" disabled={busy || !tiktokBatchText.trim()} data-agent-action-id="archiver.tiktok.enqueue" data-agent-effect-class="reversible_state_change" onClick={enqueueTiktokBatch}>Queue TikTok videos</button></div>
               {laneActivity}
-              <details><summary>Folder and sign-in options</summary>              <div className="row">
+              <details><summary>Folder options</summary>              <div className="row">
                 <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokBatchOutputDir} onChange={(event) => setTiktokBatchOutputDir(event.currentTarget.value)} disabled={busy} style={{ width: "100%" }} /></label>
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokBatchUseBrowserCookies} onChange={(event) => setTiktokBatchUseBrowserCookies(event.currentTarget.checked)} disabled={busy} />Use browser sign-in</label>
-                {tiktokBatchUseBrowserCookies ? <select value={tiktokBatchBrowserCookieSource} onChange={(event) => setTiktokBatchBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
-
               </div></details>
             </div>
           ) : (
@@ -6558,10 +6372,6 @@ export function LibraryPage({ mode = "all", visible = true, onOpenOptions, onOpe
                 <label>Check every (minutes)<input type="number" min={5} max={10080} value={tiktokSubscriptionRefreshMinutes} onChange={(event) => setTiktokSubscriptionRefreshMinutes(Number(event.currentTarget.value))} /></label>
                 <label>Folder name<input value={tiktokSubscriptionFolderMap} onChange={(event) => setTiktokSubscriptionFolderMap(event.currentTarget.value)} /></label>
                 <label style={{ flex: 1 }}>Save to folder (optional)<input value={tiktokSubscriptionOutputDir} onChange={(event) => setTiktokSubscriptionOutputDir(event.currentTarget.value)} style={{ width: "100%" }} /></label>
-              </div>
-              <div className="row">
-                <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={tiktokSubscriptionUseBrowserCookies} onChange={(event) => setTiktokSubscriptionUseBrowserCookies(event.currentTarget.checked)} />Use browser sign-in</label>
-                {tiktokSubscriptionUseBrowserCookies ? <select value={tiktokSubscriptionBrowserCookieSource} onChange={(event) => setTiktokSubscriptionBrowserCookieSource(event.currentTarget.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="opera">Opera</option></select> : null}
               </div>
               </SubscriptionEntry>
               {laneActivity}

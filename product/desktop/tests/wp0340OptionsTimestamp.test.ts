@@ -38,6 +38,6 @@ test("all seven Options locale timestamp callsites route through Intl-free forma
   assert.doesNotMatch(source, /\.toLocale(?:String|TimeString)\s*\(|Intl\.DateTimeFormat/);
   for (const value of ["result.next_eligible_probe_at_ms", "subscriptionExport.last_export_at_ms", "capabilityReceipt.checkedAtMs", "youtubeProtectionStatus.state.next_eligible_probe_at_ms", "youtubeProtectionDemand.verified_at_ms", "transition.occurred_at_ms"])
     assert.ok(source.includes(`formatOptionsTimestamp(${value})`), value);
-  assert.ok(source.includes("Last checked ${formatAuthCheckedAt(authLastVerifiedAtMs)}"));
-  assert.ok(source.includes("Last checked ${formatAuthCheckedAt(igAuthLastVerifiedAtMs)}"));
+  assert.ok(source.includes("accepted the sign-in on ${formatAuthCheckedAt(authLastVerifiedAtMs)}"));
+  assert.ok(source.includes("accepted the sign-in on ${formatAuthCheckedAt(igAuthLastVerifiedAtMs)}"));
 });

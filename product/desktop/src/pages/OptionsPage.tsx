@@ -54,7 +54,6 @@ import {
   isOptionsModuleId,
   optionsModuleById,
   optionsPersistenceAdapterContract,
-  optionsCredentialDraftValue,
   optionsSettingById,
   projectOptionsSettingRuntime,
   previewOptionsModuleReset,
@@ -69,15 +68,11 @@ import {
   type OptionsSettingProjectionInput,
 } from "../lib/optionsSettingsRegistry";
 import {
-  DEFAULT_YOUTUBE_BROWSER_DRAFT,
-  projectYoutubeBrowserStatus,
   reconcileYoutubeAuthStatus,
   type ReconciledYoutubeAuthStatus,
   type YoutubeAuthStatusReceipt,
 } from "../lib/youtubeAuthStatus";
 import {
-  DEFAULT_INSTAGRAM_BROWSER_DRAFT,
-  projectInstagramBrowserStatus,
   reconcileInstagramAuthStatus,
   type InstagramAuthStatusReceipt,
   type ReconciledInstagramAuthStatus,
@@ -291,7 +286,6 @@ type ProviderTransferSettings = {
   instagram_recurring: ProviderTransferPolicy;
   tiktok_single: ProviderTransferPolicy;
   tiktok_recurring: ProviderTransferPolicy;
-  tiktok_browser_cookie_source: string | null;
   tiktok_api_hostname: string | null;
   tiktok_app_info: string | null;
   tiktok_device_id: string | null;
@@ -481,8 +475,17 @@ type SignInWindowProvider = "youtube" | "instagram" | "tiktok";
 type SignInWindowState = { open: boolean; busy: boolean; message: string };
 const SIGN_IN_WINDOW_LABELS: Record<SignInWindowProvider, string> = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" };
 const SIGN_IN_WINDOW_IDLE: SignInWindowState = { open: false, busy: false, message: "" };
-// TikTok has no sign-in test, so its save button only saves.
-const signInWindowSaveLabel = (provider: SignInWindowProvider) => provider === "tiktok" ? "Save sign-in" : "Save sign-in and test";
+/** What a service's sign-in strip shows. TikTok has no sign-in test, so `onTest` is absent. */
+type SignInView = {
+  state: "ready" | "reconnect" | "incomplete" | "unchecked" | "disconnected";
+  title: string;
+  detail: string;
+  signedIn: boolean;
+  busy: boolean;
+  testing?: boolean;
+  onTest?: () => void;
+  onSignOut: () => void;
+};
 const DEFAULT_JOB_RUNTIME_SETTINGS: JobRuntimeSettings = {
   youtube_single: 1,
   youtube_recurring: 1,
@@ -508,7 +511,6 @@ const DEFAULT_PROVIDER_TRANSFER_SETTINGS: ProviderTransferSettings = {
   instagram_recurring: { concurrent_fragments: 1, limit_rate: "4M", sleep_interval_secs: 3, sleep_jitter_secs: 0, sleep_requests_secs: 1 },
   tiktok_single: { concurrent_fragments: 2, limit_rate: null, sleep_interval_secs: 0, sleep_jitter_secs: 0, sleep_requests_secs: 0 },
   tiktok_recurring: { concurrent_fragments: 1, limit_rate: "6M", sleep_interval_secs: 2, sleep_jitter_secs: 0, sleep_requests_secs: 1 },
-  tiktok_browser_cookie_source: null,
   tiktok_api_hostname: null,
   tiktok_app_info: null,
   tiktok_device_id: null,
@@ -550,18 +552,6 @@ const BATCH_SETTING_KEYS: Array<{ id: string; key: keyof BatchOnImportRules }> =
   { id: "diagnostics.batch-auto-dub-preview", key: "auto_dub_preview" },
 ];
 
-const YOUTUBE_BROWSER_LABELS: Record<string, string> = {
-  firefox: "Firefox",
-  chrome: "Chrome",
-  edge: "Microsoft Edge",
-  opera: "Opera",
-};
-
-function youtubeBrowserLabel(source: string | null | undefined): string {
-  if (!source) return "your browser";
-  return YOUTUBE_BROWSER_LABELS[source] || source;
-}
-
 function formatOptionsTimestamp(timestampMs: number | null): string {
   if (timestampMs === null || !Number.isFinite(timestampMs)) return "";
   try {
@@ -593,11 +583,6 @@ function formatProjectionValue(value: unknown): string {
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
-
-const ALWAYS_SURFACED_SETTING_PROJECTION_IDS = new Set([
-  "video-archiver.youtube-browser-session",
-  "video-archiver.youtube-manual-cookies",
-]);
 
 // WP-0321 S4: profile pacing lives in DOWNLOADER_PROFILE_LANES (both YouTube lanes). This table
 // only carries the reliability fields a profile writes to the default download preset.
@@ -733,46 +718,27 @@ export function OptionsPage() {
   const [fontScaleBaseline, setFontScaleBaseline] = useState(() => getDesktopFontScaleBaseline());
   const [localPersistenceMessage, setLocalPersistenceMessage] = useState("");
 
-  const [authJson, setAuthJson] = useState("");
-  const [authImportBusy, setAuthImportBusy] = useState(false);
-  const [chromeConnectorDir, setChromeConnectorDir] = useState("");
-  const [chromeConnectorMessage, setChromeConnectorMessage] = useState("");
+  // Sign-in happens only in the sign-in window; these hold the saved sign-in's status and test.
   const [authBusy, setAuthBusy] = useState(false);
   const [authPreflightBusy, setAuthPreflightBusy] = useState(false);
   const [authPreflightUrl, setAuthPreflightUrl] = useState(DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL);
   const [authMessage, setAuthMessage] = useState("");
   const [authResultState, setAuthResultState] = useState<YoutubeAuthResultState>("idle");
-  const [authOpenBusy, setAuthOpenBusy] = useState(false);
-  const [authBrowserSource, setAuthBrowserSource] = useState(DEFAULT_YOUTUBE_BROWSER_DRAFT);
-  const [authBrowserDraftTouched, setAuthBrowserDraftTouched] = useState(false);
-  const [authConnectedSource, setAuthConnectedSource] = useState<string | null>(null);
-  const [authManualConfigured, setAuthManualConfigured] = useState(false);
-  const [authBaselineBrowserSource, setAuthBaselineBrowserSource] = useState<string | null>(null);
-  const [authBrowserBaselineAvailable, setAuthBrowserBaselineAvailable] = useState(false);
-  const [authBrowserEffectiveAvailable, setAuthBrowserEffectiveAvailable] = useState(false);
+  const [authSignedIn, setAuthSignedIn] = useState(false);
   const [authLastVerifiedAtMs, setAuthLastVerifiedAtMs] = useState<number | null>(null);
   const [authReconnectRequiredAtMs, setAuthReconnectRequiredAtMs] = useState<number | null>(null);
   const authRevisionRef = useRef<{ generation: number; fingerprint: string } | null>(null);
   const youtubeCapabilityEpochRef = useRef(0);
   const [authRevisionHydrated, setAuthRevisionHydrated] = useState(false);
-  // Global Instagram sign-in (mirrors the YouTube auth block above with browser cookie support).
-  const [igAuthJson, setIgAuthJson] = useState("");
+  // Global Instagram sign-in, saved from the sign-in window like YouTube's.
   const [igAuthBusy, setIgAuthBusy] = useState(false);
   const [igAuthPreflightBusy, setIgAuthPreflightBusy] = useState(false);
   const [igAuthPreflightUrl, setIgAuthPreflightUrl] = useState(DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL);
   const [igAuthMessage, setIgAuthMessage] = useState("");
   const [igAuthResultState, setIgAuthResultState] = useState<"idle" | "success" | "failure">("idle");
-  const [igAuthOpenBusy, setIgAuthOpenBusy] = useState(false);
-  const [igAuthBrowserSource, setIgAuthBrowserSource] = useState(DEFAULT_INSTAGRAM_BROWSER_DRAFT);
-  const [igAuthBrowserDraftTouched, setIgAuthBrowserDraftTouched] = useState(false);
-  const [igAuthConnectedSource, setIgAuthConnectedSource] = useState<string | null>(null);
-  const [igAuthManualConfigured, setIgAuthManualConfigured] = useState(false);
-  const [igAuthBaselineBrowserSource, setIgAuthBaselineBrowserSource] = useState<string | null>(null);
-  const [igAuthBrowserBaselineAvailable, setIgAuthBrowserBaselineAvailable] = useState(false);
-  const [igAuthBrowserEffectiveAvailable, setIgAuthBrowserEffectiveAvailable] = useState(false);
+  const [igAuthSignedIn, setIgAuthSignedIn] = useState(false);
   const [igAuthLastVerifiedAtMs, setIgAuthLastVerifiedAtMs] = useState<number | null>(null);
   const [igAuthReconnectRequiredAtMs, setIgAuthReconnectRequiredAtMs] = useState<number | null>(null);
-  const [igAuthConfigured, setIgAuthConfigured] = useState(false);
   const [igAuthHydrationState, setIgAuthHydrationState] = useState<"loading" | "ready" | "unavailable">("loading");
   const instagramAuthRevisionRef = useRef<{ generation: number; fingerprint: string } | null>(null);
   const instagramCapabilityEpochRef = useRef(0);
@@ -921,28 +887,13 @@ export function OptionsPage() {
     return () => { canceled = true; };
   }, [activeModule]);
 
-  async function changeTiktokSavedAuth(action: "import" | "clear") {
-    setProviderTransferBusy(true);
-    setProviderTransferMessage("");
+  async function signOutTiktok() {
+    patchSignInWindow("tiktok", { busy: true, message: "" });
     try {
-      if (action === "clear") {
-        setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_clear"));
-        return;
-      }
-      const selected = await open({
-        multiple: false,
-        directory: false,
-        title: "Choose TikTok Netscape cookie export",
-        filters: [{ name: "TikTok cookies", extensions: ["txt"] }],
-      });
-      if (typeof selected !== "string") return;
-      setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("tiktok_auth_import_cookie_file", {
-        filePath: selected,
-      }));
+      setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_clear"));
+      patchSignInWindow("tiktok", { busy: false, message: "VoxVulgi is signed out of TikTok. Your TikTok account was not changed." });
     } catch (error) {
-      setProviderTransferMessage(String(error));
-    } finally {
-      setProviderTransferBusy(false);
+      patchSignInWindow("tiktok", { busy: false, message: `Could not sign out: ${String(error)}` });
     }
   }
 
@@ -957,7 +908,7 @@ export function OptionsPage() {
       patchSignInWindow(provider, {
         open: true,
         busy: false,
-        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then choose ${signInWindowSaveLabel(provider)} here or simply close that window.`,
+        message: `Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} in the window that opened, then close it. VoxVulgi saves the sign-in when the window closes.`,
       });
     } catch (error) {
       patchSignInWindow(provider, { busy: false, message: String(error) });
@@ -999,10 +950,12 @@ export function OptionsPage() {
             url: authPreflightUrl.trim() || null,
           });
           if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
-            applyYoutubeAuthPreflightResult(result, target, "Sign-in window");
+            applyYoutubeAuthPreflightResult(result, target);
           }
           patchSignInWindow(provider, {
-            message: result.ok ? "Sign-in saved and accepted by YouTube." : "Sign-in saved, but YouTube did not accept it in the test. See the test result.",
+            message: result.ok ? "Signed in. YouTube accepted the sign-in."
+              : result.session_rejected ? "Sign-in saved, but YouTube did not accept it."
+                : "Sign-in saved. The test did not finish; the reason is in the detail below.",
           });
         } finally {
           setAuthPreflightBusy(false);
@@ -1030,14 +983,16 @@ export function OptionsPage() {
             applyInstagramAuthPreflightResult(result, target);
           }
           patchSignInWindow(provider, {
-            message: result.ok ? "Sign-in saved and accepted by Instagram." : "Sign-in saved, but Instagram did not accept it in the test. See the test result.",
+            message: result.ok ? "Signed in. Instagram accepted the sign-in."
+              : /login required|checkpoint/i.test(result.message ?? "") ? "Sign-in saved, but Instagram did not accept it."
+                : "Sign-in saved. The test did not finish; the reason is in the detail below.",
           });
         } finally {
           setIgAuthPreflightBusy(false);
         }
       } else {
         setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("sign_in_window_save", { provider }));
-        patchSignInWindow(provider, { open: false, message: "TikTok sign-in saved for Singles and subscriptions." });
+        patchSignInWindow(provider, { open: false, message: "Signed in. TikTok single videos and subscriptions use this sign-in." });
       }
     } catch (error) {
       const text = String(error);
@@ -1063,7 +1018,7 @@ export function OptionsPage() {
       patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in was not saved: ${event.message ?? "unknown error"}` });
       return;
     }
-    patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in saved when the window closed. Testing it with ${label}…` });
+    patchSignInWindow(provider, { open: false, busy: false, message: provider === "tiktok" ? "" : `Sign-in saved. Testing it with ${label}…` });
     try {
       if (provider === "youtube") {
         applyYoutubeAuthStatusReceipt(await invoke<YoutubeAuthStatusReceipt>("config_youtube_auth_get"));
@@ -1074,7 +1029,8 @@ export function OptionsPage() {
       } else {
         setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_get"));
       }
-      patchSignInWindow(provider, { message: `Sign-in saved when the window closed.${provider === "tiktok" ? "" : " See the test result."}` });
+      // The status line above now says whether the service accepted the sign-in.
+      patchSignInWindow(provider, { message: "" });
     } catch (error) {
       patchSignInWindow(provider, { message: `Sign-in saved, but its status could not be reloaded: ${String(error)}` });
     }
@@ -1089,49 +1045,79 @@ export function OptionsPage() {
     return () => { void unlisten.then((stop) => stop()); };
   }, []);
 
-  function renderSignInWindowControls(provider: SignInWindowProvider) {
-    const state = signInWindows[provider];
+  // One status strip and one row of actions per service. Signing in happens only in the sign-in
+  // window; Test and Sign out act on the session it saved.
+  function renderSignIn(provider: SignInWindowProvider, view: SignInView) {
+    const signInWindow = signInWindows[provider];
     const label = SIGN_IN_WINDOW_LABELS[provider];
     return (
-      <div className="sign-in-window-row" data-testid={`${provider}-sign-in-window`}>
-        <div>
-          <strong>Sign in inside VoxVulgi</strong>
-          <span>
-            Opens a private window on {label}'s own sign-in page. Sign in there, then save here or
-            just close that window: a signed-in window is saved when it closes. Your password goes
-            only to {label} and is never stored.
-          </span>
+      <div className="sign-in" data-testid={`${provider}-sign-in`}>
+        <div className="sign-in-status" data-state={view.state} role="status" aria-live="polite">
+          <strong>{view.title}</strong>
+          <span>{view.detail}</span>
         </div>
-        <div className="row">
-          <button
-            type="button"
-            data-agent-action-id={`${provider}.sign-in-window.open`}
-            data-agent-effect-class="reversible_state_change"
-            disabled={state.busy}
-            onClick={() => void openSignInWindow(provider)}
-          >
-            {state.open ? `Show ${label} sign-in window` : `Open ${label} sign-in window`}
-          </button>
-          <button
-            type="button"
-            data-agent-action-id={`${provider}.sign-in-window.save`}
-            data-agent-effect-class="reversible_state_change"
-            disabled={state.busy || !state.open}
-            onClick={() => void saveSignInWindow(provider)}
-          >
-            {state.busy && state.open ? "Saving…" : signInWindowSaveLabel(provider)}
-          </button>
-          <button
-            type="button"
-            data-agent-action-id={`${provider}.sign-in-window.close`}
-            data-agent-effect-class="reversible_state_change"
-            disabled={state.busy || !state.open}
-            onClick={() => void closeSignInWindow(provider)}
-          >
-            Close without saving
-          </button>
+        <div className="row sign-in-actions">
+          {signInWindow.open ? (
+            <>
+              <button
+                type="button"
+                data-agent-action-id={`${provider}.sign-in-window.save`}
+                data-agent-effect-class="reversible_state_change"
+                disabled={signInWindow.busy}
+                onClick={() => void saveSignInWindow(provider)}
+              >
+                {signInWindow.busy ? "Saving…" : "Save sign-in"}
+              </button>
+              <button
+                type="button"
+                data-agent-action-id={`${provider}.sign-in-window.open`}
+                data-agent-effect-class="reversible_state_change"
+                disabled={signInWindow.busy}
+                onClick={() => void openSignInWindow(provider)}
+              >
+                Show sign-in window
+              </button>
+              <button
+                type="button"
+                data-agent-action-id={`${provider}.sign-in-window.close`}
+                data-agent-effect-class="reversible_state_change"
+                disabled={signInWindow.busy}
+                onClick={() => void closeSignInWindow(provider)}
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-agent-action-id={`${provider}.sign-in-window.open`}
+                data-agent-effect-class="reversible_state_change"
+                disabled={signInWindow.busy || view.busy}
+                onClick={() => void openSignInWindow(provider)}
+              >
+                {view.signedIn ? "Sign in again" : `Sign in to ${label}`}
+              </button>
+              {view.onTest && view.signedIn ? (
+                <button
+                  type="button"
+                  data-agent-action-id={`${provider}.test-current-session`}
+                  data-agent-effect-class="external_probe"
+                  disabled={signInWindow.busy || view.busy}
+                  onClick={view.onTest}
+                >
+                  {view.testing ? "Testing…" : "Test sign-in"}
+                </button>
+              ) : null}
+              {view.signedIn ? (
+                <button type="button" disabled={signInWindow.busy || view.busy} onClick={view.onSignOut}>
+                  Sign out
+                </button>
+              ) : null}
+            </>
+          )}
         </div>
-        {state.message ? <p role="status" data-testid={`${provider}-sign-in-window-message`}>{state.message}</p> : null}
+        {signInWindow.message ? <p className="sign-in-message" role="status" data-testid={`${provider}-sign-in-window-message`}>{signInWindow.message}</p> : null}
       </div>
     );
   }
@@ -1487,7 +1473,6 @@ export function OptionsPage() {
       [`${provider}_single`]: { ...DEFAULT_PROVIDER_TRANSFER_SETTINGS[`${provider}_single`] },
       [`${provider}_recurring`]: { ...DEFAULT_PROVIDER_TRANSFER_SETTINGS[`${provider}_recurring`] },
       ...(provider === "tiktok" ? {
-        tiktok_browser_cookie_source: null,
         tiktok_api_hostname: null,
         tiktok_app_info: null,
         tiktok_device_id: null,
@@ -1693,14 +1678,8 @@ export function OptionsPage() {
   const [cleanupBusy, setCleanupBusy] = useState(false);
 
   function applyYoutubeAuthStatusReceipt(receipt: YoutubeAuthStatusReceipt): ReconciledYoutubeAuthStatus {
-    const next = reconcileYoutubeAuthStatus(receipt, authBrowserSource);
-    setAuthBrowserSource(next.browserDraftSource);
-    setAuthBrowserDraftTouched(false);
-    setAuthBaselineBrowserSource(next.browserBaselineSource);
-    setAuthConnectedSource(next.browserEffectiveSource);
-    setAuthBrowserBaselineAvailable(next.browserBaselineAvailable);
-    setAuthBrowserEffectiveAvailable(next.browserEffectiveAvailable);
-    setAuthManualConfigured(next.manualCookieConfigured);
+    const next = reconcileYoutubeAuthStatus(receipt);
+    setAuthSignedIn(next.signedIn);
     setAuthLastVerifiedAtMs(next.lastVerifiedAtMs);
     setAuthReconnectRequiredAtMs(next.reconnectRequiredAtMs);
     authRevisionRef.current = next.credentialGeneration != null && next.credentialFingerprint
@@ -1710,17 +1689,13 @@ export function OptionsPage() {
     return next;
   }
 
-  async function replaceYoutubeAuth(configValue: {
-    netscape_cookie_json: string | null;
-    browser_cookie_source: string | null;
-  }): Promise<YoutubeAuthStatusReceipt> {
+  async function clearYoutubeSignIn(): Promise<YoutubeAuthStatusReceipt> {
     const expected = authRevisionRef.current;
     if (!authRevisionHydrated || !expected) {
       throw new Error("YouTube sign-in status has not loaded; reload Options before changing sign-in.");
     }
     try {
-      const saved = await invoke<YoutubeAuthStatusReceipt>("config_youtube_auth_set", {
-        configValue,
+      const saved = await invoke<YoutubeAuthStatusReceipt>("config_youtube_auth_clear", {
         expectedCredentialGeneration: expected.generation,
         expectedCredentialFingerprint: expected.fingerprint,
       });
@@ -1771,7 +1746,6 @@ export function OptionsPage() {
     invoke<YoutubeAuthStatusReceipt>(optionsPersistenceAdapterContract("youtube_auth").canonicalReaderRoute!)
       .then((cfg) => {
         if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, hydrationEpoch)) return;
-        setAuthJson("");
         const next = applyYoutubeAuthStatusReceipt(cfg);
         setAuthResultState(next.reconnectRequiredAtMs ? "failure" : next.lastVerifiedAtMs ? "success" : "idle");
       })
@@ -1779,11 +1753,7 @@ export function OptionsPage() {
         if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, hydrationEpoch)) return;
         authRevisionRef.current = null;
         setAuthRevisionHydrated(false);
-        setAuthBaselineBrowserSource(null);
-        setAuthConnectedSource(null);
-        setAuthBrowserBaselineAvailable(false);
-        setAuthBrowserEffectiveAvailable(false);
-        setAuthManualConfigured(false);
+        setAuthSignedIn(false);
         setAuthLastVerifiedAtMs(null);
         setAuthReconnectRequiredAtMs(null);
         setAuthResultState("idle");
@@ -1863,7 +1833,7 @@ export function OptionsPage() {
     return () => { canceled = true; };
   }, [activeModule]);
 
-  // Reflect whether a global Instagram login / browser session is saved.
+  // Reflect whether an Instagram sign-in from the sign-in window is saved.
   useEffect(() => {
     if (activeModule !== "instagram_archiver") return;
     const hydrationEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
@@ -1871,7 +1841,6 @@ export function OptionsPage() {
     invoke<InstagramAuthStatusReceipt>(optionsPersistenceAdapterContract("instagram_auth").canonicalReaderRoute!)
       .then((cfg) => {
         if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, hydrationEpoch)) return;
-        setIgAuthJson("");
         const next = applyInstagramAuthStatusReceipt(cfg);
         setIgAuthResultState(next.reconnectRequiredAtMs ? "failure" : next.lastVerifiedAtMs ? "success" : "idle");
         if (cfg.cleanup_warning) {
@@ -1881,7 +1850,7 @@ export function OptionsPage() {
       .catch((err) => {
         if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, hydrationEpoch)) {
           setIgAuthMessage(`Error loading Instagram login status: ${String(err)}`);
-          setIgAuthConfigured(false);
+          setIgAuthSignedIn(false);
           instagramAuthRevisionRef.current = null;
           setIgAuthHydrationState("unavailable");
         }
@@ -2043,85 +2012,8 @@ export function OptionsPage() {
     }
   }
 
-  async function chooseYoutubeCookieFile() {
-    setAuthImportBusy(true);
-    try {
-      const selected = await open({ multiple: false, directory: false, title: "Choose YouTube cookie export", filters: [{ name: "YouTube cookies", extensions: ["json", "txt"] }] });
-      if (typeof selected !== "string") return;
-      setAuthJson(selected);
-      markCapabilityReceiptStale("youtube", "A cookie file is staged. Save and test to replace the saved session.");
-      setAuthMessage(authBrowserSource === "chrome"
-        ? "YouTube export selected for Chrome setup as an unsaved draft. Use Save and test Chrome session to apply and verify it."
-        : "Cookie file selected as an unsaved draft. The saved session is unchanged until Save and test manual cookies.");
-    } catch {
-      setAuthMessage("Could not choose a cookie file. Your saved session is unchanged.");
-    } finally {
-      setAuthImportBusy(false);
-    }
-  }
-
-  async function exportChromeConnector() {
-    setAuthImportBusy(true);
-    setChromeConnectorMessage("");
-    try {
-      const selected = await open({ multiple: false, directory: true, title: "Choose parent folder for Chrome connector" });
-      if (typeof selected !== "string") return;
-      const result = await invoke<{ path: string }>("youtube_chrome_connector_export", { parentDir: selected });
-      setChromeConnectorDir(result.path);
-      setChromeConnectorMessage("Connector folder exported. Load this folder in Chrome using the steps below.");
-    } catch {
-      setChromeConnectorMessage("Could not export the connector folder. Choose a writable folder and retry. Existing files were not replaced.");
-    } finally {
-      setAuthImportBusy(false);
-    }
-  }
-
-  async function saveYoutubeAuth() {
-    if (!authRevisionHydrated) {
-      setAuthMessage("YouTube credential status is unavailable. Reload Options before saving.");
-      return;
-    }
-    const importedFromChrome = authBrowserSource === "chrome";
-    const importedSourceLabel = importedFromChrome ? "Imported YouTube session (Chrome setup)" : "Saved imported YouTube session";
-    const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
-    setAuthBusy(true);
-    setAuthPreflightBusy(true);
-    setAuthMessage("");
-    const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "youtube", status: "running", checkedAtMs: Date.now(), target, message: `${importedSourceLabel}: saving and testing…` });
-    try {
-      const saved = await replaceYoutubeAuth({
-        netscape_cookie_json: authJson,
-        browser_cookie_source: null,
-      });
-      if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      setAuthJson("");
-      const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
-        url: authPreflightUrl.trim() || null,
-      });
-      if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      applyYoutubeAuthPreflightResult(result, target, importedSourceLabel);
-      if (saved.cleanup_warning) {
-        setAuthMessage((current) => `${current} Warning: ${saved.cleanup_warning}`);
-      }
-    } catch (e) {
-      if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
-        const message = `Error saving your login: ${String(e)}`;
-        setAuthMessage(message);
-        setAuthResultState("failure");
-        setCapabilityReceipt({ provider: "youtube", status: "failure", checkedAtMs: Date.now(), target, message });
-      }
-    } finally {
-      if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
-        setAuthBusy(false);
-        setAuthPreflightBusy(false);
-      }
-    }
-  }
-
-  function applyYoutubeAuthPreflightResult(result: YoutubeAuthPreflightResult, target: string, sourceLabel?: string) {
-    const detail = result.message || (result.ok ? "YouTube accepted this session." : "YouTube did not accept this session.");
-    const message = sourceLabel ? `${sourceLabel}: ${detail}` : detail;
+  function applyYoutubeAuthPreflightResult(result: YoutubeAuthPreflightResult, target: string) {
+    const message = result.message || (result.ok ? "YouTube accepted the sign-in." : "YouTube did not accept the sign-in.");
     setAuthMessage(message);
     setAuthResultState(result.ok ? "success" : "failure");
     setAuthLastVerifiedAtMs(result.ok ? result.checked_at_ms : null);
@@ -2138,29 +2030,20 @@ export function OptionsPage() {
   }
 
   async function testCurrentYoutubeAuth() {
-    const testedSourceLabel = authConnectedSource
-      ? `Saved ${youtubeBrowserLabel(authConnectedSource)} session`
-      : "Saved imported YouTube session";
     const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
     const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
     setAuthPreflightBusy(true);
     setAuthMessage("");
-    setCapabilityReceipt({
-      provider: "youtube",
-      status: "running",
-      checkedAtMs: Date.now(),
-      target,
-      message: `${testedSourceLabel}: testing…`,
-    });
+    setCapabilityReceipt({ provider: "youtube", status: "running", checkedAtMs: Date.now(), target, message: "Testing the YouTube sign-in…" });
     try {
       const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
         url: authPreflightUrl.trim() || null,
       });
       if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      applyYoutubeAuthPreflightResult(result, target, testedSourceLabel);
+      applyYoutubeAuthPreflightResult(result, target);
     } catch (error) {
       if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      const message = `Could not test the saved YouTube session: ${String(error)}`;
+      const message = `Could not test the YouTube sign-in: ${String(error)}`;
       setAuthMessage(message);
       setAuthResultState("failure");
       setCapabilityReceipt({ provider: "youtube", status: "failure", checkedAtMs: Date.now(), target, message });
@@ -2171,122 +2054,46 @@ export function OptionsPage() {
     }
   }
 
-  async function openYoutubeSignIn() {
-    setAuthOpenBusy(true);
-    setAuthMessage("");
-    try {
-      await invoke("youtube_auth_open_sign_in", { browserSource: authBrowserSource });
-      setAuthMessage(
-        authBrowserSource === "chrome"
-          ? "Chrome opened. Sign into YouTube, confirm that a normal video plays, then keep Chrome open and use the connector below to export and import its YouTube session."
-          : `${youtubeBrowserLabel(authBrowserSource)} opened. Sign into YouTube, confirm that a normal video plays, then return here. If verification says the browser is locked, close it fully and retry.`,
-      );
-      setAuthResultState("idle");
-    } catch (e) {
-      setAuthMessage(String(e));
-      setAuthResultState("failure");
-    } finally {
-      setAuthOpenBusy(false);
-    }
-  }
-
-  async function connectYoutubeBrowser() {
-    if (!authRevisionHydrated) {
-      setAuthMessage("YouTube credential status is unavailable. Reload Options before connecting.");
-      return;
-    }
-    const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
-    setAuthBusy(true);
-    setAuthPreflightBusy(true);
-    setAuthMessage(`Checking your ${authBrowserSource} YouTube session...`);
-    const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "youtube", status: "running", checkedAtMs: Date.now(), target, message: `Testing ${youtubeBrowserLabel(authBrowserSource)}…` });
-    try {
-      const saved = await replaceYoutubeAuth({
-        netscape_cookie_json: null,
-        browser_cookie_source: authBrowserSource,
-      });
-      if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      setAuthJson("");
-      const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
-        url: authPreflightUrl.trim() || null,
-      });
-      if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) return;
-      applyYoutubeAuthPreflightResult(result, target);
-      if (saved.cleanup_warning) {
-        setAuthMessage((current) => `${current} Warning: ${saved.cleanup_warning}`);
-      }
-    } catch (e) {
-      if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
-        const message = `Could not verify ${youtubeBrowserLabel(authBrowserSource)}: ${String(e)}`;
-        setAuthMessage(message);
-        setAuthResultState("failure");
-        setCapabilityReceipt({ provider: "youtube", status: "failure", checkedAtMs: Date.now(), target, message });
-      }
-    } finally {
-      if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
-        setAuthBusy(false);
-        setAuthPreflightBusy(false);
-      }
-    }
-  }
-
-  async function clearYoutubeAuth() {
-    if (!authRevisionHydrated) {
-      setAuthMessage("YouTube credential status is unavailable. Reload Options before disconnecting.");
-      return;
-    }
+  async function signOutYoutube() {
     setAuthBusy(true);
     setAuthMessage("");
     try {
-      const saved = await replaceYoutubeAuth({
-        netscape_cookie_json: null,
-        browser_cookie_source: null,
-      });
-      setAuthJson("");
+      const saved = await clearYoutubeSignIn();
       setAuthResultState("idle");
-      markCapabilityReceiptStale("youtube", "YouTube credentials were disconnected after this test.");
-      setAuthMessage(`VoxVulgi is disconnected from YouTube. Your browser and Google account were not changed.${saved.cleanup_warning ? ` Warning: ${saved.cleanup_warning}` : ""}`);
+      markCapabilityReceiptStale("youtube", "VoxVulgi signed out of YouTube after this test.");
+      patchSignInWindow("youtube", { message: `VoxVulgi is signed out of YouTube. Your Google account was not changed.${saved.cleanup_warning ? ` Warning: ${saved.cleanup_warning}` : ""}` });
     } catch (e) {
-      setAuthMessage(`Error clearing your login: ${String(e)}`);
+      setAuthMessage(`Could not sign out: ${String(e)}`);
     } finally {
       setAuthBusy(false);
     }
   }
 
-  const authHasConfiguredSession = Boolean(authConnectedSource || authManualConfigured);
-  // Sign-in is required only when YouTube rejected the session. A test that failed for another
+  // Sign in again is needed only when YouTube rejected the session. A test that failed for another
   // reason (the YouTube helper, the network) leaves the session unjudged.
   const authNeedsReconnect = Boolean(authReconnectRequiredAtMs);
-  const authTestIncomplete = authHasConfiguredSession && !authNeedsReconnect && authResultState === "failure";
-  // Browser steps help a browser session on any failure; an imported session only when rejected.
-  const authShowsRecovery = authNeedsReconnect || (authResultState === "failure" && !authManualConfigured);
-  const authIsReady = authHasConfiguredSession && !authNeedsReconnect && !authTestIncomplete && Boolean(authLastVerifiedAtMs);
-  const authStatusState = authIsReady
-    ? "ready"
-    : authNeedsReconnect
-      ? "reconnect"
-      : authTestIncomplete
-        ? "incomplete"
-        : authHasConfiguredSession
-          ? "unchecked"
-          : "disconnected";
-  const configuredAuthLabel = authConnectedSource
-    ? youtubeBrowserLabel(authConnectedSource)
-    : authManualConfigured
-      ? "manual YouTube cookies"
-      : "";
+  const authTestIncomplete = authSignedIn && !authNeedsReconnect && authResultState === "failure";
+  const authIsReady = authSignedIn && !authNeedsReconnect && !authTestIncomplete && Boolean(authLastVerifiedAtMs);
+  const youtubeSignInView: SignInView = {
+    ...(authIsReady
+      ? { state: "ready" as const, title: "Signed in", detail: `YouTube accepted the sign-in on ${formatAuthCheckedAt(authLastVerifiedAtMs)}.` }
+      : authNeedsReconnect
+        ? { state: "reconnect" as const, title: "Sign in again", detail: "YouTube no longer accepts the saved sign-in. Downloads that need it wait until you sign in again." }
+        : authTestIncomplete
+          ? { state: "incomplete" as const, title: "Test did not finish", detail: "VoxVulgi could not finish the test, so the sign-in was neither accepted nor rejected. The reason is in the detail below; test again." }
+          : authSignedIn
+            ? { state: "unchecked" as const, title: "Signed in, not tested", detail: "Test the sign-in to check that YouTube accepts it." }
+            : { state: "disconnected" as const, title: "Not signed in", detail: "Public videos download without a sign-in. Sign in for videos and subscriptions that need an account." }),
+    signedIn: authSignedIn,
+    busy: !authRevisionHydrated || authBusy || authPreflightBusy,
+    testing: authPreflightBusy,
+    onTest: () => void testCurrentYoutubeAuth(),
+    onSignOut: () => void signOutYoutube(),
+  };
 
   function applyInstagramAuthStatusReceipt(receipt: InstagramAuthStatusReceipt): ReconciledInstagramAuthStatus {
-    const next = reconcileInstagramAuthStatus(receipt, igAuthBrowserSource);
-    setIgAuthBrowserSource(next.browserDraftSource);
-    setIgAuthBrowserDraftTouched(false);
-    setIgAuthBaselineBrowserSource(next.browserBaselineSource);
-    setIgAuthConnectedSource(next.browserEffectiveSource);
-    setIgAuthBrowserBaselineAvailable(next.browserBaselineAvailable);
-    setIgAuthBrowserEffectiveAvailable(next.browserEffectiveAvailable);
-    setIgAuthConfigured(next.configured);
-    setIgAuthManualConfigured(next.manualCookieConfigured);
+    const next = reconcileInstagramAuthStatus(receipt);
+    setIgAuthSignedIn(next.signedIn);
     setIgAuthLastVerifiedAtMs(next.lastVerifiedAtMs);
     setIgAuthReconnectRequiredAtMs(next.reconnectRequiredAtMs);
     instagramAuthRevisionRef.current = next.credentialGeneration != null && next.credentialFingerprint
@@ -2296,20 +2103,13 @@ export function OptionsPage() {
     return next;
   }
 
-  async function replaceInstagramAuth(configValue: {
-    cookie: string | null;
-    browser_cookie_source: string | null;
-  }): Promise<InstagramAuthStatusReceipt> {
+  async function clearInstagramSignIn(): Promise<InstagramAuthStatusReceipt> {
     const expected = instagramAuthRevisionRef.current;
     if (igAuthHydrationState !== "ready" || !expected) {
       throw new Error("Instagram sign-in status has not loaded; reload Options before changing sign-in.");
     }
     try {
-      const saved = await invoke<InstagramAuthStatusReceipt>("config_instagram_auth_set", {
-        configValue: {
-          cookie: configValue.cookie,
-          browser_cookie_source: configValue.browser_cookie_source,
-        },
+      const saved = await invoke<InstagramAuthStatusReceipt>("config_instagram_auth_clear", {
         expectedCredentialGeneration: expected.generation,
         expectedCredentialFingerprint: expected.fingerprint,
       });
@@ -2328,11 +2128,14 @@ export function OptionsPage() {
   }
 
   function applyInstagramAuthPreflightResult(result: InstagramAuthPreflightReceipt, target: string) {
-    const message = result.message || (result.ok ? "Instagram accepted this session." : "Instagram did not accept this session.");
+    const message = result.message || (result.ok ? "Instagram accepted the sign-in." : "Instagram did not accept the sign-in.");
     setIgAuthMessage(message);
     setIgAuthResultState(result.ok ? "success" : "failure");
     setIgAuthLastVerifiedAtMs(result.ok ? Date.now() : null);
-    setIgAuthReconnectRequiredAtMs(result.ok ? null : Date.now());
+    // Only Instagram's own refusal of the session (login required, checkpoint) means sign in
+    // again; a missing tool, the network or a rate limit leaves the session unjudged.
+    if (result.ok) setIgAuthReconnectRequiredAtMs(null);
+    else if (/login required|checkpoint/i.test(message)) setIgAuthReconnectRequiredAtMs(Date.now());
     setCapabilityReceipt({
       provider: "instagram",
       status: result.ok ? "success" : "failure",
@@ -2342,126 +2145,23 @@ export function OptionsPage() {
     });
   }
 
-  async function openInstagramSignIn() {
-    setIgAuthOpenBusy(true);
-    setIgAuthMessage("");
-    try {
-      await invoke("instagram_auth_open_sign_in", { browserSource: igAuthBrowserSource });
-      setIgAuthMessage(
-        `${youtubeBrowserLabel(igAuthBrowserSource)} opened. Sign into Instagram, confirm you are logged in, then return here. If verification says the browser is locked, close it fully and retry.`,
-      );
-      setIgAuthResultState("idle");
-    } catch (e) {
-      setIgAuthMessage(String(e));
-      setIgAuthResultState("failure");
-    } finally {
-      setIgAuthOpenBusy(false);
-    }
-  }
-
-  async function connectInstagramBrowser() {
+  async function signOutInstagram() {
     if (igAuthHydrationState !== "ready") {
-      setIgAuthMessage("Instagram credential status is unavailable. Reload Options before connecting.");
-      return;
-    }
-    const capabilityEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
-    setIgAuthBusy(true);
-    setIgAuthPreflightBusy(true);
-    setIgAuthMessage(`Checking your ${igAuthBrowserSource} Instagram session...`);
-    const target = igAuthPreflightUrl.trim() || DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "instagram", status: "running", checkedAtMs: Date.now(), target, message: `Testing ${youtubeBrowserLabel(igAuthBrowserSource)}…` });
-    try {
-      const saved = await replaceInstagramAuth({
-        cookie: null,
-        browser_cookie_source: igAuthBrowserSource,
-      });
-      if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) return;
-      setIgAuthJson("");
-      const result = await invoke<InstagramAuthPreflightReceipt>("config_instagram_auth_preflight", {
-        url: igAuthPreflightUrl.trim() || null,
-      });
-      if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) return;
-      applyInstagramAuthPreflightResult(result, target);
-      if (saved.cleanup_warning) {
-        setIgAuthMessage((current) => `${current} Warning: ${saved.cleanup_warning}`);
-      }
-    } catch (e) {
-      if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
-        const message = `Could not verify ${youtubeBrowserLabel(igAuthBrowserSource)}: ${String(e)}`;
-        setIgAuthMessage(message);
-        setIgAuthResultState("failure");
-        setCapabilityReceipt({ provider: "instagram", status: "failure", checkedAtMs: Date.now(), target, message });
-      }
-    } finally {
-      if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
-        setIgAuthBusy(false);
-        setIgAuthPreflightBusy(false);
-      }
-    }
-  }
-
-  async function saveInstagramManualAuth() {
-    if (igAuthHydrationState !== "ready") {
-      setIgAuthMessage("Instagram credential status is unavailable. Reload Options before saving.");
-      return;
-    }
-    const capabilityEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
-    setIgAuthBusy(true);
-    setIgAuthPreflightBusy(true);
-    setIgAuthMessage("");
-    const target = igAuthPreflightUrl.trim() || DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "instagram", status: "running", checkedAtMs: Date.now(), target, message: "Testing saved Instagram credentials…" });
-    try {
-      const saved = await replaceInstagramAuth({
-        cookie: igAuthJson,
-        browser_cookie_source: null,
-      });
-      if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) return;
-      setIgAuthJson("");
-      const result = await invoke<InstagramAuthPreflightReceipt>("config_instagram_auth_preflight", {
-        url: igAuthPreflightUrl.trim() || null,
-      });
-      if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) return;
-      applyInstagramAuthPreflightResult(result, target);
-      if (saved.cleanup_warning) {
-        setIgAuthMessage((current) => `${current} Warning: ${saved.cleanup_warning}`);
-      }
-    } catch (e) {
-      if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
-        const message = `Error saving your login: ${String(e)}`;
-        setIgAuthMessage(message);
-        setIgAuthResultState("failure");
-        setCapabilityReceipt({ provider: "instagram", status: "failure", checkedAtMs: Date.now(), target, message });
-      }
-    } finally {
-      if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
-        setIgAuthBusy(false);
-        setIgAuthPreflightBusy(false);
-      }
-    }
-  }
-
-  async function clearInstagramAuth() {
-    if (igAuthHydrationState !== "ready") {
-      setIgAuthMessage("Instagram credential status is unavailable. Reload Options before disconnecting.");
+      setIgAuthMessage("Instagram sign-in status is unavailable. Reload Options before signing out.");
       return;
     }
     const operationEpoch = beginInstagramMutationEpoch(instagramMutationEpochRef);
     setIgAuthBusy(true);
     setIgAuthMessage("");
     try {
-      const saved = await replaceInstagramAuth({
-        cookie: null,
-        browser_cookie_source: null,
-      });
+      const saved = await clearInstagramSignIn();
       if (!isCurrentInstagramMutationEpoch(instagramMutationEpochRef, operationEpoch)) return;
-      setIgAuthJson("");
       setIgAuthResultState("idle");
-      markCapabilityReceiptStale("instagram", "Instagram credentials were disconnected after this test.");
-      setIgAuthMessage(`VoxVulgi is disconnected from Instagram. Your browser and account were not changed.${saved.cleanup_warning ? ` Warning: ${saved.cleanup_warning}` : ""}`);
+      markCapabilityReceiptStale("instagram", "VoxVulgi signed out of Instagram after this test.");
+      patchSignInWindow("instagram", { message: `VoxVulgi is signed out of Instagram. Your Instagram account was not changed.${saved.cleanup_warning ? ` Warning: ${saved.cleanup_warning}` : ""}` });
     } catch (e) {
       if (isCurrentInstagramMutationEpoch(instagramMutationEpochRef, operationEpoch)) {
-        setIgAuthMessage(`Error clearing your login: ${String(e)}`);
+        setIgAuthMessage(`Could not sign out: ${String(e)}`);
       }
     } finally {
       if (isCurrentInstagramMutationEpoch(instagramMutationEpochRef, operationEpoch)) setIgAuthBusy(false);
@@ -2470,7 +2170,7 @@ export function OptionsPage() {
 
   async function runInstagramAuthPreflight() {
     if (igAuthHydrationState !== "ready") {
-      setIgAuthMessage("Instagram credential status is unavailable. Reload Options before testing.");
+      setIgAuthMessage("Instagram sign-in status is unavailable. Reload Options before testing.");
       return;
     }
     setIgAuthPreflightBusy(true);
@@ -2478,7 +2178,7 @@ export function OptionsPage() {
     const capabilityEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
     const currentRevision = instagramAuthRevisionRef.current;
     const target = igAuthPreflightUrl.trim() || DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL;
-    setCapabilityReceipt({ provider: "instagram", status: "running", checkedAtMs: Date.now(), target, message: "Testing saved Instagram credentials…" });
+    setCapabilityReceipt({ provider: "instagram", status: "running", checkedAtMs: Date.now(), target, message: "Testing the Instagram sign-in…" });
     try {
       const result = await invoke<InstagramAuthPreflightReceipt>("config_instagram_auth_preflight", {
         url: igAuthPreflightUrl.trim() || null,
@@ -2488,7 +2188,7 @@ export function OptionsPage() {
       applyInstagramAuthPreflightResult(result, target);
     } catch (e) {
       if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
-        const message = `Error testing Instagram login: ${String(e)}`;
+        const message = `Could not test the Instagram sign-in: ${String(e)}`;
         setIgAuthMessage(message);
         setIgAuthResultState("failure");
         setCapabilityReceipt({ provider: "instagram", status: "failure", checkedAtMs: Date.now(), target, message });
@@ -2500,23 +2200,36 @@ export function OptionsPage() {
     }
   }
 
-  const igAuthHasConfiguredSession = Boolean(igAuthConnectedSource || igAuthManualConfigured || igAuthJson.trim() || igAuthConfigured);
-  const igAuthNeedsReconnect =
-    Boolean(igAuthReconnectRequiredAtMs) || (igAuthHasConfiguredSession && igAuthResultState === "failure");
-  const igAuthShowsRecovery = igAuthNeedsReconnect || igAuthResultState === "failure";
-  const igAuthIsReady = igAuthHasConfiguredSession && !igAuthNeedsReconnect && Boolean(igAuthLastVerifiedAtMs);
-  const igAuthStatusState = igAuthIsReady
-    ? "ready"
-    : igAuthNeedsReconnect
-      ? "reconnect"
-      : igAuthHasConfiguredSession
-        ? "unchecked"
-        : "disconnected";
-  const igConfiguredAuthLabel = igAuthConnectedSource
-    ? youtubeBrowserLabel(igAuthConnectedSource)
-    : igAuthManualConfigured || igAuthJson.trim()
-      ? "manual Instagram cookies"
-      : "";
+  const igAuthNeedsReconnect = Boolean(igAuthReconnectRequiredAtMs);
+  const igAuthTestIncomplete = igAuthSignedIn && !igAuthNeedsReconnect && igAuthResultState === "failure";
+  const igAuthIsReady = igAuthSignedIn && !igAuthNeedsReconnect && !igAuthTestIncomplete && Boolean(igAuthLastVerifiedAtMs);
+  const instagramSignInView: SignInView = {
+    ...(igAuthIsReady
+      ? { state: "ready" as const, title: "Signed in", detail: `Instagram accepted the sign-in on ${formatAuthCheckedAt(igAuthLastVerifiedAtMs)}.` }
+      : igAuthNeedsReconnect
+        ? { state: "reconnect" as const, title: "Sign in again", detail: "Instagram no longer accepts the saved sign-in. Work that needs it waits until you sign in again." }
+        : igAuthTestIncomplete
+          ? { state: "incomplete" as const, title: "Test did not finish", detail: "VoxVulgi could not finish the test, so the sign-in was neither accepted nor rejected. The reason is in the detail below; test again." }
+          : igAuthSignedIn
+            ? { state: "unchecked" as const, title: "Signed in, not tested", detail: "Test the sign-in to check that Instagram accepts it." }
+            : { state: "disconnected" as const, title: "Not signed in", detail: "Public profiles work without a sign-in. Private profiles, stories and some posts need one." }),
+    signedIn: igAuthSignedIn,
+    busy: igAuthHydrationState !== "ready" || igAuthBusy || igAuthPreflightBusy,
+    testing: igAuthPreflightBusy,
+    onTest: () => void runInstagramAuthPreflight(),
+    onSignOut: () => void signOutInstagram(),
+  };
+
+  const tiktokSignInView: SignInView = {
+    ...(tiktokSavedAuth?.has_unexpired_session
+      ? { state: "ready" as const, title: "Signed in", detail: "TikTok single videos and subscriptions use this sign-in." }
+      : tiktokSavedAuth?.configured
+        ? { state: "reconnect" as const, title: "Sign in again", detail: "The saved TikTok sign-in has expired." }
+        : { state: "disconnected" as const, title: "Not signed in", detail: "Public videos download without a sign-in." }),
+    signedIn: Boolean(tiktokSavedAuth?.configured),
+    busy: tiktokSavedAuth == null,
+    onSignOut: () => void signOutTiktok(),
+  };
 
   async function chooseFolder(title: string) {
     const selected = await open({
@@ -2942,54 +2655,7 @@ export function OptionsPage() {
     const path = featureRootStatus(downloadDir, feature.key)?.current_dir ?? "";
     setProjection(`${modulePrefix}.storage-root`, path, path, path, null, dirError, storageProjectionAvailable, storageProjectionAvailable);
   }
-  const youtubeBrowserProjection = projectYoutubeBrowserStatus({
-    browserDraftSource: authBrowserSource,
-    browserBaselineSource: authBaselineBrowserSource,
-    browserEffectiveSource: authConnectedSource,
-    browserBaselineAvailable: authBrowserBaselineAvailable,
-    browserEffectiveAvailable: authBrowserEffectiveAvailable,
-    manualCookieConfigured: authManualConfigured,
-    lastVerifiedAtMs: authLastVerifiedAtMs,
-    reconnectRequiredAtMs: authReconnectRequiredAtMs,
-    credentialGeneration: authRevisionRef.current?.generation ?? null,
-    credentialFingerprint: authRevisionRef.current?.fingerprint ?? null,
-  }, authBrowserDraftTouched);
-  setProjection(
-    "video-archiver.youtube-browser-session",
-    youtubeBrowserProjection.draftValue,
-    youtubeBrowserProjection.savedBaseline,
-    youtubeBrowserProjection.effectiveRuntimeValue,
-    null,
-    null,
-    youtubeBrowserProjection.savedBaselineAvailable,
-    youtubeBrowserProjection.effectiveRuntimeAvailable,
-  );
-  setProjection("video-archiver.youtube-manual-cookies", optionsCredentialDraftValue(authManualConfigured, Boolean(authJson.trim())), authManualConfigured, authManualConfigured, authJson.trim() ? "unsaved credential draft" : null, authJson.trim() ? "Credential replacement is not effective until saved." : null, authRevisionHydrated, authRevisionHydrated);
   setProjection("video-archiver.youtube-test-url", authPreflightUrl, DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL);
-  const instagramBrowserProjection = projectInstagramBrowserStatus({
-    browserDraftSource: igAuthBrowserSource,
-    browserBaselineSource: igAuthBaselineBrowserSource,
-    browserEffectiveSource: igAuthConnectedSource,
-    browserBaselineAvailable: igAuthBrowserBaselineAvailable,
-    browserEffectiveAvailable: igAuthBrowserEffectiveAvailable,
-    configured: igAuthConfigured,
-    manualCookieConfigured: igAuthManualConfigured,
-    lastVerifiedAtMs: igAuthLastVerifiedAtMs,
-    reconnectRequiredAtMs: igAuthReconnectRequiredAtMs,
-    credentialGeneration: instagramAuthRevisionRef.current?.generation ?? null,
-    credentialFingerprint: instagramAuthRevisionRef.current?.fingerprint ?? null,
-  }, igAuthBrowserDraftTouched);
-  setProjection(
-    "instagram-archiver.browser-session",
-    instagramBrowserProjection.draftValue,
-    instagramBrowserProjection.savedBaseline,
-    instagramBrowserProjection.effectiveRuntimeValue,
-    null,
-    null,
-    instagramBrowserProjection.savedBaselineAvailable,
-    instagramBrowserProjection.effectiveRuntimeAvailable,
-  );
-  setProjection("instagram-archiver.manual-cookies", optionsCredentialDraftValue(igAuthManualConfigured, Boolean(igAuthJson.trim())), igAuthManualConfigured, igAuthManualConfigured, igAuthJson.trim() ? "unsaved credential draft" : null, igAuthJson.trim() ? "Credential replacement is not effective until saved." : null, igAuthHydrationState === "ready", igAuthHydrationState === "ready");
   setProjection("instagram-archiver.test-url", igAuthPreflightUrl, DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL);
   for (const provider of ["instagram", "tiktok"] as const) {
     for (const lane of ["single", "recurring"] as const) {
@@ -3077,7 +2743,6 @@ export function OptionsPage() {
     }
   }
   for (const [id, key] of [
-    ["tiktok-archiver.browser-cookie-source", "tiktok_browser_cookie_source"],
     ["tiktok-archiver.api-hostname", "tiktok_api_hostname"],
     ["tiktok-archiver.app-info", "tiktok_app_info"],
     ["tiktok-archiver.device-id", "tiktok_device_id"],
@@ -3171,7 +2836,6 @@ export function OptionsPage() {
   const activeModuleRestartCount = activeModuleProjections.filter(({ restartPending }) => restartPending).length;
   const activeModuleUnknownCount = activeModuleProjections.filter(({ savedBaselineAvailable, effectiveRuntimeAvailable }) => !savedBaselineAvailable || !effectiveRuntimeAvailable).length;
   const surfacedActiveModuleProjections = activeModuleProjections.filter((projection) =>
-    ALWAYS_SURFACED_SETTING_PROJECTION_IDS.has(projection.settingId) ||
     projection.dirty ||
     projection.invalid ||
     projection.restartPending ||
@@ -3302,20 +2966,18 @@ export function OptionsPage() {
       return "Module folder restored to the main folder.";
     }
     if (adapter === "youtube_auth") {
-      await replaceYoutubeAuth({ netscape_cookie_json: null, browser_cookie_source: null });
-      setAuthJson("");
+      await clearYoutubeSignIn();
       setAuthResultState("idle");
-      markCapabilityReceiptStale("youtube", "YouTube credentials were reset after this test.");
-      return "YouTube credentials disconnected; browser account data was not changed.";
+      markCapabilityReceiptStale("youtube", "VoxVulgi signed out of YouTube after this test.");
+      return "VoxVulgi signed out of YouTube; the Google account was not changed.";
     }
     if (adapter === "instagram_auth") {
       markCapabilityReceiptStale("instagram", "Instagram credentials were reset after this test.");
       const operationEpoch = beginInstagramMutationEpoch(instagramMutationEpochRef);
       setIgAuthBusy(true);
       try {
-        const saved = await replaceInstagramAuth({ cookie: null, browser_cookie_source: null });
+        const saved = await clearInstagramSignIn();
         if (isCurrentInstagramMutationEpoch(instagramMutationEpochRef, operationEpoch)) {
-          setIgAuthJson("");
           setIgAuthMessage(saved.cleanup_warning
             ? `Instagram credentials disconnected. Warning: ${saved.cleanup_warning}`
             : "Instagram credentials disconnected.");
@@ -3854,48 +3516,16 @@ export function OptionsPage() {
             Lane values are floors: the higher of the lane value and the download preset applies.
           </p>
         ) : null}
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Lane</th><th>Wait between downloads (sec)</th><th>Random extra wait (sec)</th><th>Wait between requests (sec)</th><th>Pieces at once</th><th>Maximum bandwidth</th></tr></thead>
+            <tbody>{laneRows}</tbody>
+          </table>
+        </div>
         {provider === "tiktok" && providerTransferSettings ? (
-          <fieldset>
-            <legend>TikTok session and provider API</legend>
-            {tiktokSavedAuth ? (
-              <>
-                <p>
-                  {tiktokSavedAuth.has_unexpired_session ? "Session file saved for Singles and subscriptions."
-                    : tiktokSavedAuth.configured ? "The saved session file has expired." : "Public access only."}
-                </p>
-                <div>
-                  <button type="button" disabled={providerTransferBusy} onClick={() => void changeTiktokSavedAuth("import")}>
-                    Import TikTok session file
-                  </button>
-                  <button type="button" disabled={providerTransferBusy || !tiktokSavedAuth.configured}
-                    onClick={() => void changeTiktokSavedAuth("clear")}>
-                    Clear saved session
-                  </button>
-                </div>
-              </>
-            ) : null}
-            {/* The browser choice stays available beside a saved session: an account that signs in
-                with Google signs in to TikTok in Firefox, and VoxVulgi reads that session. */}
-            <>
-                <p>These defaults apply to both lanes. A subscription-specific browser selection overrides the global browser session. If you sign in to TikTok with Google, sign in in Firefox and choose Firefox here.</p>
-                <label>
-                  Browser session
-                  <select
-                    data-setting-id="tiktok-archiver.browser-cookie-source"
-                    data-testid="options-setting-tiktok-archiver.browser-cookie-source"
-                    value={providerTransferSettings.tiktok_browser_cookie_source ?? ""}
-                    disabled={providerTransferBusy}
-                    onChange={(event) => setProviderTransferSettings((current) => current ? { ...current, tiktok_browser_cookie_source: event.currentTarget.value || null } : current)}
-                  >
-                    <option value="">Public access only</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="chrome">Chrome</option>
-                    <option value="edge">Edge</option>
-                    <option value="opera">Opera</option>
-                  </select>
-                </label>
-            </>
-            {renderSignInWindowControls("tiktok")}
+          <details className="youtube-auth-detail">
+            <summary>Provider API (advanced)</summary>
+            <p>Leave these blank to use the downloader's defaults.</p>
             <div className="options-grid">
               <label>
                 API hostname (advanced)
@@ -3931,14 +3561,8 @@ export function OptionsPage() {
                 />
               </label>
             </div>
-          </fieldset>
+          </details>
         ) : null}
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Lane</th><th>Wait between downloads (sec)</th><th>Random extra wait (sec)</th><th>Wait between requests (sec)</th><th>Pieces at once</th><th>Maximum bandwidth</th></tr></thead>
-            <tbody>{laneRows}</tbody>
-          </table>
-        </div>
         <div className="row">
           <button type="button" disabled={providerTransferBusy || !providerTransferSettings} onClick={() => saveProviderTransferSettings().catch(() => undefined)}>
             {providerTransferBusy ? "Saving…" : `Save ${label} provider settings`}
@@ -4253,458 +3877,75 @@ export function OptionsPage() {
       {activeModule === "video_archiver" ? (
       <section className="options-setting-section" aria-labelledby="options-youtube-auth-heading">
         <h2 id="options-youtube-auth-heading">YouTube sign-in</h2>
-        <div className="youtube-auth-intro">
-          Sign in through the browser you normally use for YouTube. Your Google password stays in
-          that browser and is never given to VoxVulgi.
-        </div>
-        <div className="youtube-auth-status" data-state={authStatusState} role="status">
-          <strong>
-            {authIsReady
-              ? "Ready"
-              : authNeedsReconnect
-                ? "Sign-in required"
-                : authTestIncomplete
-                  ? "Test could not finish"
-                  : authHasConfiguredSession
-                    ? "Not checked yet"
-                    : "Not connected"}
-          </strong>
-          <span>
-            {authIsReady
-              ? `YouTube accepted ${configuredAuthLabel}. Last checked ${formatAuthCheckedAt(authLastVerifiedAtMs)}.`
-              : authNeedsReconnect
-                ? "YouTube rejected this session or VoxVulgi could not read it. Downloads that need this account are held until sign-in passes again."
-                : authTestIncomplete
-                  ? "VoxVulgi could not finish the YouTube test, so the saved session was neither accepted nor rejected. The reason is in the technical detail below; test again."
-                : authHasConfiguredSession
-                  ? `${configuredAuthLabel} is selected, but YouTube has not verified it in this version yet.`
-                  : authBrowserSource === "chrome"
-                    ? "Use the Chrome connector and import its YouTube session below."
-                    : "Complete the three steps below. New users do not need to export or paste cookies."}
-          </span>
-        </div>
-
-        {renderSignInWindowControls("youtube")}
-
-        {authBrowserSource === "chrome" ? (
-          <p role="status" data-testid="youtube-chrome-session-state">
-            {authJson.trim()
-              ? `Cookie export selected for Chrome setup as an unsaved draft. Save and test Chrome session to apply it. Saved session: ${configuredAuthLabel || "none"}.`
-              : authConnectedSource
-                ? `Chrome setup has not replaced the saved ${configuredAuthLabel} session. Choose a Chrome export, then Save and test Chrome session.`
-                : authManualConfigured
-                  ? "An imported YouTube session is saved. Its source browser is not recorded. Test the saved session, or choose a fresh Chrome export and save and test it."
-                  : "Chrome is selected for setup. Choose its YouTube session export, then Save and test Chrome session."}
-          </p>
-        ) : null}
-
-        <ol className="youtube-auth-steps">
-          <li>
-            <div>
-              <strong>Choose the browser you use for YouTube</strong>
-              <span>{authBrowserSource === "chrome" ? "Export from the same Chrome profile where you sign into YouTube." : "VoxVulgi must read the same browser profile where you sign in."}</span>
-            </div>
-            <select
-              id="options-setting-video-youtube-browser-session"
-              data-testid="options-setting-video-archiver.youtube-browser-session"
-              data-agent-action-id="youtube.browser-source"
-              data-agent-effect-class="reversible_state_change"
-              data-agent-input-kind="select"
-              aria-label="Browser used for YouTube"
-              aria-invalid={isSettingInvalid("video-archiver.youtube-browser-session") || undefined}
-              value={authBrowserSource}
-              onChange={(e) => {
-                setAuthBrowserSource(e.currentTarget.value);
-                setAuthBrowserDraftTouched(true);
-                markCapabilityReceiptStale("youtube", "Browser selection changed after this test.");
-              }}
-              disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy}
-            >
-              <option value="firefox">Firefox</option>
-              <option value="chrome">Chrome</option>
-              <option value="edge">Microsoft Edge</option>
-              <option value="opera">Opera</option>
-            </select>
-          </li>
-          <li>
-            <div>
-              <strong>Sign into YouTube</strong>
-              <span>
-                {authBrowserSource === "chrome" ? "In Chrome, sign in and confirm that a normal video plays. Keep Chrome open and use the connector below." : <>In the browser, sign in and confirm that a normal video plays. Then return here;
-                you can leave the browser open unless verification says it is locked.</>}
-              </span>
-            </div>
-            <button type="button" disabled={authOpenBusy} onClick={openYoutubeSignIn}>
-              {authOpenBusy ? "Opening..." : `Open YouTube in ${youtubeBrowserLabel(authBrowserSource)}`}
-            </button>
-          </li>
-          <li>
-            <div>
-              <strong>Connect VoxVulgi</strong>
-              <span>{authBrowserSource === "chrome" ? "Choose the connector's exported JSON, then save and test it here. Selecting a file alone does not connect Chrome." : "This checks the selected signed-in browser directly. A guest result cannot pass."}</span>
-            </div>
-            {authBrowserSource === "chrome" ? (
-              <div className="row">
-                <button type="button" data-testid="youtube-chrome-choose-export" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy} onClick={chooseYoutubeCookieFile}>Choose Chrome session export…</button>
-                <button type="button" data-testid="youtube-chrome-save-test" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy || !authJson.trim()} onClick={saveYoutubeAuth}>
-                  {authBusy && authPreflightBusy ? "Checking sign-in..." : "Save and test Chrome session"}
-                </button>
-              </div>
-            ) : (
-            <button
-              type="button"
-              data-agent-action-id="youtube.connect-selected-browser"
-              data-agent-effect-class="reversible_state_change"
-              disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authOpenBusy || authImportBusy}
-              onClick={connectYoutubeBrowser}
-            >
-              {authBusy && authPreflightBusy
-                ? "Checking sign-in..."
-                : authNeedsReconnect
-                  ? "Try connection again"
-                  : "I've signed in — connect and test"}
-            </button>
-            )}
-          </li>
-        </ol>
-
-        {authBrowserSource === "chrome" ? (
-          <div className="youtube-auth-detail" data-testid="youtube-chrome-connector">
-            <h3>Connect Chrome while it stays open</h3>
-            <p>Chrome on Windows can block direct cookie access through database locking or App-Bound Encryption. Use this connector to export only this Chrome profile’s YouTube session, then import it here.</p>
-            <ol>
-              <li><button type="button" disabled={authImportBusy} onClick={exportChromeConnector}>Export Chrome connector folder…</button></li>
-              <li>In Chrome, open <code>chrome://extensions</code>, enable Developer mode, choose <b>Load unpacked</b>, and select the exported folder.</li>
-              <li>Open <b>VoxVulgi YouTube connector</b> from Chrome’s Extensions menu and click <b>Export YouTube session</b>.</li>
-              <li>Use <b>Choose Chrome session export…</b> above, then <b>Save and test Chrome session</b>. This explicitly replaces the saved credential source.</li>
-            </ol>
-            {chromeConnectorDir ? <p>Connector folder: <code>{chromeConnectorDir}</code> <button type="button" onClick={() => { void openPathBestEffort(chromeConnectorDir).catch(() => setChromeConnectorMessage("Could not open the connector folder. Use the displayed path in Chrome.")); }}>Open connector folder</button></p> : null}
-            {chromeConnectorMessage ? <p role="status">{chromeConnectorMessage}</p> : null}
-            <p>The exported JSON contains your YouTube session. Keep it private and remove the downloaded copy after import. If Chrome policy prevents unpacked extensions, import an approved YouTube-only cookie export instead.</p>
-          </div>
-        ) : null}
-
-        <div className="row">
-          <button
-            type="button"
-            data-agent-action-id="youtube.test-current-session"
-            data-agent-effect-class="external_probe"
-            disabled={!authRevisionHydrated || !authHasConfiguredSession || authBusy || authPreflightBusy || authOpenBusy}
-            onClick={testCurrentYoutubeAuth}
-          >
-            {authPreflightBusy ? "Testing current sign-in…" : authBrowserSource === "chrome" ? `Test saved session (${configuredAuthLabel || "none"})` : "Test current sign-in"}
-          </button>
-        </div>
-
-        {authShowsRecovery ? (
-          <div className="youtube-auth-recovery" role="alert">
-            <strong>How to fix the sign-in</strong>
-            {authBrowserSource === "chrome" ? <p>Keep Chrome open. Use the Chrome connector above, choose its YouTube session export below, then save and test. Closing Chrome alone may not resolve App-Bound Encryption.</p> : <ol>
-              <li>Click <b>Open YouTube</b> above.</li>
-              <li>In {youtubeBrowserLabel(authBrowserSource)}, sign out of YouTube and sign back in.</li>
-              <li>Confirm that a normal YouTube video plays.</li>
-              <li>
-                Close every {youtubeBrowserLabel(authBrowserSource)} window and any background
-                {" "}{youtubeBrowserLabel(authBrowserSource)} process.
-              </li>
-              <li>Return here and click <b>Try connection again</b>.</li>
-            </ol>}
-            <span>If it still fails, use the manual YouTube-only cookie fallback below.</span>
-          </div>
-        ) : null}
-
+        <p className="sign-in-intro">
+          Sign in on YouTube's own page in a VoxVulgi window, then close the window. VoxVulgi keeps
+          the sign-in, never your password.
+        </p>
+        {renderSignIn("youtube", youtubeSignInView)}
         {authMessage ? (
           <details className="youtube-auth-detail" open={authResultState === "failure"}>
-            <summary>{authResultState === "failure" ? "Technical failure detail" : "Latest sign-in detail"}</summary>
+            <summary>{authResultState === "failure" ? "Technical detail" : "Last test"}</summary>
             <div>{authMessage}</div>
           </details>
         ) : null}
-
-        {authHasConfiguredSession ? (
-          <div className="row">
-            <button type="button" disabled={!authRevisionHydrated || authBusy} onClick={clearYoutubeAuth}>
-              Disconnect VoxVulgi
-            </button>
-          </div>
-        ) : null}
-
-        <details key={authBrowserSource === "chrome" ? "chrome-import" : "manual-import"} open={authBrowserSource === "chrome" ? true : undefined} style={{ marginTop: 10 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            {authBrowserSource === "chrome" ? "Chrome session export draft" : "Manual cookie import (advanced fallback)"}
-          </summary>
-          <div style={{ color: "#4b5563", marginTop: 8, marginBottom: 8, fontSize: 13 }}>
-            {authBrowserSource === "chrome" ? "The selected export is shown here as a draft. Use Save and test Chrome session above to apply it. You can also paste a YouTube-only JSON/cookies.txt export or its path." : <>Use this only after the normal sign-in steps fail. Export YouTube-only cookies in
-            Netscape/cookies.txt or Cookie Editor JSON format, then paste the export or its file path.</>}
-          </div>
-          <div className="row">
-            <button type="button" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy} onClick={chooseYoutubeCookieFile}>Choose YouTube cookie file…</button>
-            <span>Choosing a file stages a draft; Save and test applies it.</span>
-          </div>
-          <textarea
-            id="options-setting-video-youtube-manual-cookies"
-            data-testid="options-setting-video-archiver.youtube-manual-cookies"
-            style={{ width: "100%", height: 120, fontFamily: "monospace", fontSize: 13, marginBottom: 8 }}
-            placeholder="Paste a YouTube-only cookie export or file path."
-            title="Only YouTube sign-in details are kept. Saving this replaces the connected browser source."
-            value={authJson}
-            onChange={(e) => {
-              setAuthJson(e.target.value);
-              markCapabilityReceiptStale("youtube", "Credential draft changed after this test.");
-            }}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy}
-          />
-          {authManualConfigured && !authJson.trim() ? <p role="status">A manual credential is configured. Its saved value is redacted and is never loaded back into this field.</p> : null}
-          {authBrowserSource !== "chrome" ? <div className="row">
-            <button type="button" disabled={!authRevisionHydrated || authBusy || authPreflightBusy || authImportBusy || !authJson.trim()} onClick={saveYoutubeAuth}>
-              Save and test manual cookies
-            </button>
-          </div> : null}
-        </details>
-        <details style={{ marginTop: 12 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Test link (advanced)
-          </summary>
-          <div style={{ marginTop: 8 }}>
-            <label>
-              <span style={{ display: "block", fontWeight: 600, marginBottom: 4 }}>Video to test with</span>
-              <input
-                id="options-setting-video-youtube-test-url"
-                data-testid="options-setting-video-archiver.youtube-test-url"
-                data-agent-action-id="youtube.test-url"
-                data-agent-effect-class="reversible_state_change"
-                data-agent-input-kind="text"
-                style={{ width: "100%" }}
-                title="The app opens this YouTube link to check your saved login. Any normal YouTube link works."
-                value={authPreflightUrl}
-                onChange={(e) => {
-                  setAuthPreflightUrl(e.currentTarget.value);
-                  markCapabilityReceiptStale("youtube", "Test target changed after this result.");
-                }}
-                disabled={authPreflightBusy}
-              />
-            </label>
-          </div>
-        </details>
-        <details style={{ marginTop: 12 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Why sign-in opens in a browser
-          </summary>
-          <div style={{ color: "#4b5563", marginTop: 8, fontSize: 13 }}>
-            The old downloader uses its own proprietary YouTube authorization client. VoxVulgi's
-            download engine requires a browser session, and Google blocks normal sign-in inside
-            app-controlled login windows. Opening your normal browser is the reliable equivalent.
-            VoxVulgi reads the YouTube session only when it runs YouTube work.
-          </div>
+        <details className="youtube-auth-detail">
+          <summary>Test video (advanced)</summary>
+          <label className="sign-in-test-link">
+            <span>Video to test with</span>
+            <input
+              id="options-setting-video-youtube-test-url"
+              data-testid="options-setting-video-archiver.youtube-test-url"
+              data-agent-action-id="youtube.test-url"
+              data-agent-effect-class="reversible_state_change"
+              data-agent-input-kind="text"
+              title="Any normal YouTube video link works."
+              value={authPreflightUrl}
+              onChange={(e) => {
+                setAuthPreflightUrl(e.currentTarget.value);
+                markCapabilityReceiptStale("youtube", "Test target changed after this result.");
+              }}
+              disabled={authPreflightBusy}
+            />
+          </label>
         </details>
       </section>
       ) : null}
 
-      {/* WP-0263: global Instagram sign-in — mirrors the YouTube sign-in card above. One cookie
-          pasted here is reused for every Instagram operation (single download, subscriptions,
-          and one-time batches), so you no longer have to paste a cookie per subscription. */}
+      {/* WP-0263: global Instagram sign-in, saved from the sign-in window and used for every
+          Instagram operation (single download, subscriptions and one-time batches). */}
       {activeModule === "instagram_archiver" ? (
       <>
       {renderFeatureRootSetting("instagram")}
       <section className="options-setting-section" aria-labelledby="options-instagram-auth-heading">
         <h2 id="options-instagram-auth-heading">Instagram sign-in</h2>
-        <div style={{ color: "#4b5563", marginTop: 6, marginBottom: 12 }}>
-          Connect your Instagram browser session so VoxVulgi can download posts, reels, and stories
-          from accounts and hashtags without encountering login walls.
-        </div>
-
-        <div
-          style={{
-            marginBottom: 12,
-            padding: "8px 10px",
-            borderRadius: 8,
-            background: "rgba(180, 83, 9, 0.10)",
-            color: "#7c4a03",
-            fontSize: 13,
-          }}
-          title="Instagram (Meta) is strict about automation, so the app checks slowly and one profile at a time to keep your account safe."
-        >
-          Instagram checking is intentionally slow and passive: Meta is strict about automation, so
-          the app spaces out its checks and works one profile at a time to keep your account safe.
-        </div>
-
-        <div
-          className={`youtube-auth-status-banner youtube-auth-status-banner--${igAuthStatusState}`}
-          role="status"
-          aria-live="polite"
-        >
-          <strong>
-            {igAuthIsReady
-              ? "Ready"
-              : igAuthNeedsReconnect
-                ? "Sign-in required"
-                : igAuthHasConfiguredSession
-                  ? "Connected (not verified yet)"
-                  : "Not connected"}
-          </strong>
-          <span>
-            {igAuthIsReady
-              ? `Instagram accepted ${igConfiguredAuthLabel}. Last checked ${formatAuthCheckedAt(igAuthLastVerifiedAtMs)}.`
-              : igAuthNeedsReconnect
-                ? "Instagram rejected this session or VoxVulgi could not read it. Operations that need this account are held until sign-in passes again."
-                : igAuthHasConfiguredSession
-                  ? `${igConfiguredAuthLabel} is selected, but Instagram has not verified it in this version yet.`
-                  : "Complete the three steps below. New users do not need to export or paste cookies."}
-          </span>
-        </div>
-
-        {renderSignInWindowControls("instagram")}
-
-        <ol className="youtube-auth-steps">
-          <li>
-            <div>
-              <strong>Choose the browser you use for Instagram</strong>
-              <span>VoxVulgi must read the same browser profile where you sign in.</span>
-            </div>
-            <select
-              id="options-setting-instagram-browser-session"
-              data-testid="options-setting-instagram-archiver.browser-session"
-              aria-label="Browser used for Instagram"
-              aria-invalid={isSettingInvalid("instagram-archiver.browser-session") || undefined}
-              value={igAuthBrowserSource}
-              onChange={(e) => {
-                setIgAuthBrowserSource(e.currentTarget.value);
-                setIgAuthBrowserDraftTouched(true);
-                markCapabilityReceiptStale("instagram", "Browser selection changed after this test.");
-              }}
-              disabled={igAuthHydrationState !== "ready" || igAuthBusy || igAuthPreflightBusy || igAuthOpenBusy}
-            >
-              <option value="firefox">Firefox</option>
-              <option value="chrome">Chrome</option>
-              <option value="edge">Microsoft Edge</option>
-              <option value="opera">Opera</option>
-            </select>
-          </li>
-          <li>
-            <div>
-              <strong>Sign into Instagram</strong>
-              <span>
-                In the browser, sign into Instagram and confirm that your feed loads. Then return here;
-                you can leave the browser open unless verification says it is locked.
-              </span>
-            </div>
-            <button type="button" disabled={igAuthOpenBusy} onClick={openInstagramSignIn}>
-              {igAuthOpenBusy ? "Opening..." : `Open Instagram in ${youtubeBrowserLabel(igAuthBrowserSource)}`}
-            </button>
-          </li>
-          <li>
-            <div>
-              <strong>Connect VoxVulgi</strong>
-              <span>This checks the selected signed-in browser directly. A guest result cannot pass.</span>
-            </div>
-            <button
-              type="button"
-              disabled={igAuthHydrationState !== "ready" || igAuthBusy || igAuthPreflightBusy || igAuthOpenBusy}
-              onClick={connectInstagramBrowser}
-            >
-              {igAuthBusy && igAuthPreflightBusy
-                ? "Checking sign-in..."
-                : igAuthNeedsReconnect
-                  ? "Try connection again"
-                  : "I've signed in — connect and test"}
-            </button>
-          </li>
-        </ol>
-
-        {igAuthShowsRecovery ? (
-          <div className="youtube-auth-recovery" role="alert">
-            <strong>How to fix the sign-in</strong>
-            <ol>
-              <li>Click <b>Open Instagram</b> above.</li>
-              <li>In {youtubeBrowserLabel(igAuthBrowserSource)}, sign out of Instagram and sign back in.</li>
-              <li>Confirm that your Instagram feed loads normally.</li>
-              <li>
-                Close every {youtubeBrowserLabel(igAuthBrowserSource)} window and any background
-                {" "}{youtubeBrowserLabel(igAuthBrowserSource)} process.
-              </li>
-              <li>Return here and click <b>Try connection again</b>.</li>
-            </ol>
-            <span>If it still fails, use the manual cookie fallback below.</span>
-          </div>
-        ) : null}
-
+        <p className="sign-in-intro">
+          Sign in on Instagram's own page in a VoxVulgi window, then close the window. Every Instagram
+          download and subscription uses this sign-in. Checks run slowly, one profile at a time, to
+          keep your account safe.
+        </p>
+        {renderSignIn("instagram", instagramSignInView)}
         {igAuthMessage ? (
           <details className="youtube-auth-detail" open={igAuthResultState === "failure"}>
-            <summary>{igAuthResultState === "failure" ? "Technical failure detail" : "Latest sign-in detail"}</summary>
+            <summary>{igAuthResultState === "failure" ? "Technical detail" : "Last test"}</summary>
             <div>{igAuthMessage}</div>
           </details>
         ) : null}
-
-        {igAuthHasConfiguredSession ? (
-          <div className="row" style={{ marginTop: 8 }}>
-            <button type="button" disabled={igAuthHydrationState !== "ready" || igAuthBusy} onClick={clearInstagramAuth}>
-              Disconnect VoxVulgi
-            </button>
-          </div>
-        ) : null}
-
-        <details style={{ marginTop: 10 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Manual cookie import (advanced fallback)
-          </summary>
-          <div style={{ color: "#4b5563", marginTop: 8, marginBottom: 8, fontSize: 13 }}>
-            Use this only after browser session connection fails. Export Instagram-only cookies in
-            Netscape/cookies.txt or Cookie Editor JSON format, then paste the export or its file path.
-          </div>
-          <textarea
-            id="options-setting-instagram-manual-cookies"
-            data-testid="options-setting-instagram-archiver.manual-cookies"
-            style={{ width: "100%", height: 120, fontFamily: "monospace", fontSize: 13, marginBottom: 8 }}
-            placeholder="Paste your exported Instagram login or session cookie here."
-            title="Only Instagram sign-in details are kept. Saving this replaces the connected browser source."
-            value={igAuthJson}
-            onChange={(e) => {
-              setIgAuthJson(e.target.value);
-              markCapabilityReceiptStale("instagram", "Credential draft changed after this test.");
-            }}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={igAuthBusy || igAuthHydrationState !== "ready"}
-          />
-          {igAuthManualConfigured && !igAuthJson.trim() ? <p role="status">A manual credential is configured. Its saved value is redacted and is never loaded back into this field.</p> : null}
-          <div className="row">
-            <button type="button" disabled={igAuthBusy || igAuthHydrationState !== "ready" || !igAuthJson.trim()} onClick={saveInstagramManualAuth}>
-              Save and test manual cookies
-            </button>
-          </div>
-        </details>
-
-        <details style={{ marginTop: 12 }}>
-          <summary style={{ cursor: "pointer", color: "#4b5563", fontSize: 13 }}>
-            Test link (advanced)
-          </summary>
-          <div style={{ marginTop: 8 }}>
-            <label>
-              <span style={{ display: "block", fontWeight: 600, marginBottom: 4 }}>Profile to test with</span>
-              <input
-                id="options-setting-instagram-test-url"
-                data-testid="options-setting-instagram-archiver.test-url"
-                style={{ width: "100%" }}
-                title="The app opens this Instagram link to check your saved login. Any normal Instagram profile or post link works."
-                value={igAuthPreflightUrl}
-                onChange={(e) => {
-                  setIgAuthPreflightUrl(e.currentTarget.value);
-                  markCapabilityReceiptStale("instagram", "Test target changed after this result.");
-                }}
-                disabled={igAuthPreflightBusy || igAuthHydrationState !== "ready"}
-              />
-            </label>
-            <div className="row" style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                disabled={igAuthPreflightBusy || igAuthHydrationState !== "ready"}
-                onClick={runInstagramAuthPreflight}
-              >
-                {igAuthPreflightBusy ? "Testing..." : "Test login now"}
-              </button>
-            </div>
-          </div>
+        <details className="youtube-auth-detail">
+          <summary>Test profile (advanced)</summary>
+          <label className="sign-in-test-link">
+            <span>Profile to test with</span>
+            <input
+              id="options-setting-instagram-test-url"
+              data-testid="options-setting-instagram-archiver.test-url"
+              title="Any public Instagram profile link works."
+              value={igAuthPreflightUrl}
+              onChange={(e) => {
+                setIgAuthPreflightUrl(e.currentTarget.value);
+                markCapabilityReceiptStale("instagram", "Test target changed after this result.");
+              }}
+              disabled={igAuthPreflightBusy || igAuthHydrationState !== "ready"}
+            />
+          </label>
         </details>
       </section>
       {renderProviderTransferControls("instagram")}
@@ -5604,6 +4845,15 @@ export function OptionsPage() {
       {activeModule === "tiktok_archiver" ? (
         <>
           {renderFeatureRootSetting("tiktok")}
+          <section className="options-setting-section" aria-labelledby="options-tiktok-auth-heading">
+            <h2 id="options-tiktok-auth-heading">TikTok sign-in</h2>
+            <p className="sign-in-intro">
+              Sign in on TikTok's own page in a VoxVulgi window, then close the window. Buttons such as
+              Continue with Google open in a small extra window. Single videos and subscriptions use
+              this sign-in.
+            </p>
+            {renderSignIn("tiktok", tiktokSignInView)}
+          </section>
           {renderProviderTransferControls("tiktok")}
           <section className="options-setting-section" aria-labelledby="options-tiktok-workers-heading">
             <h2 id="options-tiktok-workers-heading">TikTok queue workers</h2>

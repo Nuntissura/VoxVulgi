@@ -44,6 +44,23 @@ def _parse_cookie_header(text):
     return cookies
 
 
+def _parse_netscape_cookies(text):
+    # The sign-in window saves Netscape cookie text; keep only Instagram's own cookies.
+    cookies = {}
+    for line in text.splitlines():
+        if line.startswith("#HttpOnly_"):
+            line = line[len("#HttpOnly_"):]
+        elif line.startswith("#") or not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) != 7:
+            return None
+        domain = fields[0].lstrip(".").lower()
+        if domain == "instagram.com" or domain.endswith(".instagram.com"):
+            cookies[fields[5]] = fields[6]
+    return cookies
+
+
 def _verify_trial_cookie(loader, path):
     required = "Instagram login required: supply a valid cookie header in the isolated trial profile"
     try:
@@ -56,9 +73,14 @@ def _verify_trial_cookie(loader, path):
             header = json.loads(header).get("cookie")
         except json.JSONDecodeError:
             raise instaloader.LoginRequiredException(required) from None
-    if not isinstance(header, str) or "\r" in header or "\n" in header:
+    if not isinstance(header, str):
         raise instaloader.LoginRequiredException(required)
-    cookies = _parse_cookie_header(header)
+    if "\r" in header or "\n" in header or "\t" in header:
+        cookies = _parse_netscape_cookies(header)
+        if cookies is None:
+            raise instaloader.LoginRequiredException(required)
+    else:
+        cookies = _parse_cookie_header(header)
     if not cookies.get("sessionid"):
         raise instaloader.LoginRequiredException(required)
     provider_errors = io.StringIO()

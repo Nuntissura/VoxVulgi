@@ -32,8 +32,8 @@ const QUEUE_BOUND: &[&str] = &[
 /// Manual commands of the SQLite dispatcher this build does not serve, and why.
 pub(super) const MANUAL_NOT_SERVED: &[(&str, &str)] = &[
     ("youtube.auth.status", "the session status reader was part of the removed session-import module"),
-    ("youtube.auth.import_session", "credential import for isolated proofs was removed with the SQLite proof owner"),
-    ("tools.chrome_connector_export", "served only as the window command youtube_chrome_connector_export"),
+    ("youtube.auth.import_session", "sign-in happens only in the sign-in window in Options; session import was removed"),
+    ("tools.chrome_connector_export", "the Chrome connector was removed; sign-in happens only in the sign-in window in Options"),
     ("library.relocate", "no SurrealDB store function relocates one item by hash-confirmed path yet"),
     ("tools.phase2_transfer_delay.arm", "the transfer-delay proof hook has no SurrealDB owner"),
     ("tools.phase2_transfer_delay.status", "the transfer-delay proof hook has no SurrealDB owner"),
@@ -339,7 +339,7 @@ fn write(
             let queue = queue.as_ref().ok_or("Queue workers are disabled in safe mode")?;
             let rows = if queue.workers.saves_destinations() {
                 json(queue.workers.enqueue_installed_video_batch(paths, urls, super::super::installed_download_request(
-                    None, field(request, "output_dir").as_str().map(str::to_string), None, None,
+                    None, field(request, "output_dir").as_str().map(str::to_string),
                     field(request, "preset_id").as_str().map(str::to_string), None,
                 ))?)?
             } else {

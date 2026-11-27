@@ -32,8 +32,6 @@ pub(crate) struct TrialWork {
     pub params: Value,
     pub copied_destination: Option<CopiedDestination>,
     pub youtube_session: Option<String>,
-    /// Installed profiles only: the browser a refresh without a saved session reads.
-    pub youtube_browser: Option<String>,
     pub policy_scope: Option<ProviderPolicyScope>,
     pub legacy_youtube_refresh: Option<LegacyYoutubeRefresh>,
     pub(crate) claim_nonce: String,
@@ -195,12 +193,7 @@ WHERE target.type = 'youtube_subscription_refresh_v1' AND target.track = 'youtub
     AND target.status = 'queued' AND target.attempt_no = attempt_no
     AND (target.media_retry_not_before_ms ?? 0) <= $now AND (target.trial_wait_until_ms ?? 0) <= $now
     AND ($allow_guest OR legacy_youtube_refresh.requires_session)
-    AND fn::vv_legacy_youtube_refresh_ready(legacy_youtube_refresh, $now,
-        IF legacy_youtube_refresh.use_subscription_session = true {
-            string::concat('~', <string>legacy_youtube_refresh.source_id) IN $subscription_sessions
-        } ELSE { $has_session OR (
-        string::trim(legacy_youtube_refresh.secret_marker_json ?? '') = 'true'
-        AND job_id IN $sidecar_jobs) })
+    AND fn::vv_legacy_youtube_refresh_ready(legacy_youtube_refresh, $now, $has_session)
 ORDER BY priority_order, cohort_ms, source_order, created_at_ms, job_id LIMIT $candidate_limit;
 "#;
 
@@ -742,7 +735,7 @@ impl TrialWork {
     pub(crate) fn for_test(id: &str, kind: &str, params: Value, claim_nonce: &str) -> Self {
         Self {
             id: id.into(), attempt: 1, kind: kind.into(), track: String::new(), params,
-            copied_destination: None, youtube_session: None, youtube_browser: None, policy_scope: None,
+            copied_destination: None, youtube_session: None, policy_scope: None,
             legacy_youtube_refresh: None, claim_nonce: claim_nonce.into(), policy_canary: false,
             policy_version: 0, batch_id: Value::Null,
         }
@@ -907,14 +900,14 @@ impl SurrealTrial {
         &self, paths: &AppPaths, now: i64, auth: &SurrealYoutubeSavedAuth,
     ) -> Result<(Option<(Value, Option<String>)>, bool), String> {
         let global = auth.cookie.as_deref();
-        let directory = if global.is_none() && !auth.browser_required {
+        let directory = if global.is_none() && !auth.session_held {
             SurrealYoutubeJobCookies::open(paths).ok().flatten()
         } else {
             None
         };
         let credentials = directory.as_ref().and_then(|directory| directory.refresh_credentials().ok())
             .unwrap_or_default();
-        let held_scopes = if !credentials.is_empty() || auth.browser_required && global.is_some() {
+        let held_scopes = if !credentials.is_empty() {
             self.copied_youtube_policy_holds(now)?
         } else {
             std::collections::HashSet::new()
@@ -922,10 +915,9 @@ impl SurrealTrial {
         let anonymous_held = held_scopes.contains(crate::youtube_protection::ANONYMOUS_AUTH_FINGERPRINT);
         let mut candidate = None;
         let mut cookie = None;
-        // An installed profile without an imported cookie runs session downloads on browser
-        // cookies, like the SQLite desktop; an isolated copy waits for a saved session.
+        // Session downloads wait for the session saved from the sign-in window.
         let installed = crate::jobs::surreal_installed_profile(paths);
-        let requirements: &[bool] = if (global.is_some() && !auth.browser_required) || auth.browser_fallback {
+        let requirements: &[bool] = if global.is_some() && !auth.session_held {
             &[false, true]
         } else if anonymous_held {
             &[]
@@ -1099,50 +1091,29 @@ impl SurrealTrial {
             return Err("Copied recurring download has no isolated destination binding".into());
         }
         let global = youtube_auth.as_ref().and_then(|auth| auth.cookie.as_ref());
+        // The session saved from the sign-in window (or a refresh's copy of it) is the only one.
         let youtube_session = job_cookie.or_else(|| youtube_auth.as_ref()
-            .filter(|auth| legacy_youtube_refresh.is_some() || !auth.browser_required)
+            .filter(|auth| legacy_youtube_refresh.is_some() || !auth.session_held)
             .and_then(|auth| auth.cookie.clone()));
         let installed = desktop.is_some_and(crate::jobs::surreal_installed_profile);
         let youtube_download = kind == VIDEO && track.starts_with("youtube_");
-        // Installed profiles, SQLite order for a YouTube download: the saved global cookie, then
-        // the saved browser, then the job's own cookie file, then the cookie in its parameters.
-        // It is bound here, so the cooldown scope, canary and session checks below use it.
-        let youtube_session = match (youtube_paths, youtube_auth.as_ref()) {
-            (Some(paths), Some(auth)) if installed && youtube_download && youtube_session.is_none()
-                && auth.cookie.is_none() && auth.browser_source.is_none() && !auth.browser_required =>
-            {
-                crate::surreal_parity_runtime_settings::installed_job_sign_in(paths, &id, &params)
-            }
-            _ => youtube_session,
-        };
         if installed && youtube_download {
-            // The worker hands the job's sign-in over as its session, never in the parameters.
+            // A job's own sign-in from an earlier version is not used.
             if let Some(object) = params.as_object_mut() {
-                object.remove("auth_cookie");
+                for key in ["auth_cookie", "use_browser_cookies", "browser_cookie_source"] {
+                    object.remove(key);
+                }
             }
         }
         let using_global_youtube_session = youtube_session.as_ref().is_some_and(|cookie| global == Some(cookie));
-        // Installed profiles only: a download with no saved session reads the browser saved in
-        // Options or the browser the job names. `browser_for` is always `None` for a copy.
-        let job: &Value = &params;
-        let youtube_browser = match youtube_auth.as_ref() {
-            // A refresh reads the browser saved in Options, else the one its subscription names.
-            Some(auth) if installed && legacy_youtube_refresh.is_some() && youtube_session.is_none() =>
-                legacy_youtube_refresh.as_ref().and_then(|plan| plan.browser(auth)),
-            Some(auth) if youtube_download && youtube_session.is_none() => auth.browser_for(
-                job["use_browser_cookies"] == true, job["browser_cookie_source"].as_str(),
-            ).unwrap_or(None),
-            _ => None,
-        };
         // A download that needs a sign-in while the saved one needs reconnecting is still claimed
         // and fails with an actionable message, so it never stalls the lane behind it. Recurring
         // session downloads are not offered by the candidate query in that state.
-        let has_session = youtube_session.is_some() || youtube_browser.is_some();
+        let has_session = youtube_session.is_some();
         let policy_scope = youtube_paths.map(|paths| ProviderPolicyScope {
             provider: Provider::Youtube,
             operation: crate::youtube_protection::POLICY_STATE_OPERATION,
             fingerprint: youtube_session.as_deref().map(youtube_auth_material_key_from_cookie)
-                .or_else(|| youtube_browser.as_deref().map(|source| format!("browser:{source}")))
                 .unwrap_or_else(|| crate::youtube_protection::ANONYMOUS_AUTH_FINGERPRINT.to_owned()),
             epoch: crate::youtube_protection::runtime_epoch_for_paths(paths),
         }).or_else(|| gate.as_ref().map(|gate| ProviderPolicyScope::whole_provider(gate.provider)));
@@ -1154,7 +1125,6 @@ impl SurrealTrial {
             params,
             copied_destination,
             youtube_session,
-            youtube_browser,
             policy_scope,
             legacy_youtube_refresh,
             claim_nonce: Uuid::new_v4().simple().to_string(),
@@ -1354,7 +1324,6 @@ impl SurrealTrial {
                 .map_err(|_| "Invalid worker parameters")?,
             copied_destination: None,
             youtube_session: None,
-            youtube_browser: None,
             policy_scope: None,
             legacy_youtube_refresh: None,
             claim_nonce: String::new(),

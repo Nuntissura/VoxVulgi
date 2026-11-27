@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    jobs::{redact_auth_credential_locators, surreal_subscription_cookie, surreal_youtube_saved_auth, youtube_auth_material_key_from_cookie,
-        SurrealYoutubeJobCookies, SurrealYoutubeSavedAuth},
+    jobs::{redact_auth_credential_locators, surreal_youtube_saved_auth, youtube_auth_material_key_from_cookie,
+        SurrealYoutubeSavedAuth},
     paths::AppPaths,
     provider_retry_rules::ProviderFailure,
     subscriptions::copied_youtube_refresh_url,
@@ -19,8 +19,6 @@ use crate::{
 };
 
 const REFRESH_PAGE: usize = 64;
-/// Refreshes looked at for one whose browser can be used.
-const BROWSER_CANDIDATES: usize = 16;
 
 /// The SQLite runner's subscription-enumeration pacing (`recurring_dispatch_interval_secs`):
 /// after a refresh is dispatched, the next one waits `antibot_recurring_min_interval_secs` plus a
@@ -207,8 +205,6 @@ pub(crate) struct LegacyYoutubeRefresh {
     pub source_snapshot: Value,
     pub params_sha256: String,
     pub requires_session: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub use_subscription_session: bool,
     pub manual_order: Option<usize>,
     pub intent_revision: u64,
     pub cohort_ms: i64,
@@ -264,22 +260,13 @@ struct SavedIntent {
     manual: bool,
 }
 
-impl LegacyYoutubeRefresh {
-    /// Installed profiles only: the browser whose session this refresh reads without a cookie.
-    pub(crate) fn browser(&self, auth: &SurrealYoutubeSavedAuth) -> Option<String> {
-        let flag = &self.source_snapshot["use_browser_cookies"];
-        let requested = flag.as_bool() == Some(true) || flag.as_i64().is_some_and(|value| value != 0);
-        auth.browser_for(requested, self.source_snapshot["browser_cookie_source"].as_str()).ok().flatten()
-    }
-}
-
 impl SurrealTrial {
     pub(crate) fn prepare_legacy_youtube_refresh_functions(&self) -> Result<(), String> {
         self.query(SOURCE_FUNCTIONS, json!({})).map(|_| ())
     }
 
     pub(crate) fn desktop_scheduled_youtube_plan(
-        &self, paths: &AppPaths, job: &Value, source: &Value, manual: bool,
+        &self, job: &Value, source: &Value, manual: bool,
     ) -> Result<LegacyYoutubeRefresh, String> {
         let request = job["params_json"].as_str().and_then(|raw| serde_json::from_str(raw).ok())
             .ok_or("Invalid scheduled YouTube refresh parameters")?;
@@ -293,9 +280,6 @@ impl SurrealTrial {
         if manual {
             plan.manual_order = Some(usize::try_from(plan.created_at_ms).unwrap_or_default());
         }
-        plan.use_subscription_session = surreal_subscription_cookie(paths, "youtube", &plan.source_id)
-            .map_err(|_| "Could not read the isolated YouTube subscription session")?.is_some();
-        plan.requires_session |= plan.use_subscription_session;
         Ok(plan)
     }
 
@@ -314,7 +298,7 @@ impl SurrealTrial {
         if self.copied_refresh_paced(paths, now)? {
             return Ok(None);
         }
-        let candidate = self.copied_refresh_candidate_unpaced(paths, now, auth, allow_ambient_guest)?;
+        let candidate = self.copied_refresh_candidate_unpaced(now, auth, allow_ambient_guest)?;
         if let Some(job_id) = candidate.as_ref().and_then(|(row, _)| row["job_id"].as_str()) {
             let mut pacing = REFRESH_PACING.lock().map_err(|_| "The refresh pacing lock is poisoned")?;
             if let Some(pacing) = pacing.get_mut(&paths.base_dir) {
@@ -391,73 +375,23 @@ impl SurrealTrial {
     }
 
     fn copied_refresh_candidate_unpaced(
-        &self, paths: &AppPaths, now: i64, auth: &SurrealYoutubeSavedAuth, allow_ambient_guest: bool,
+        &self, now: i64, auth: &SurrealYoutubeSavedAuth, allow_ambient_guest: bool,
     ) -> Result<Option<(Value, Option<String>)>, String> {
+        // The only session is the one saved from the sign-in window. A refresh that once used a
+        // browser, its subscription's own session or a job cookie runs on it too.
         let has_session = auth.cookie.is_some();
-        let directory = if has_session { None } else { SurrealYoutubeJobCookies::open(paths).ok().flatten() };
-        let sidecar_jobs = directory.as_ref().and_then(|directory| directory.job_ids().ok()).unwrap_or_default();
-        let subscription_scopes = self.query(
-            "SELECT legacy_youtube_refresh.source_id AS source_id FROM trial_worker_ticket
-             WITH INDEX idx_vv_refresh_session_scope WHERE dispatch_queue='copied_refresh'
-             AND legacy_youtube_refresh.use_subscription_session=true
-             AND type::record('job',job_id).status='queued';", json!({}))?;
-        let subscription_scopes = result_rows(&subscription_scopes, 0)?;
-        // Without a saved cookie an installed profile refreshes on browser cookies.
-        let browser_fallback = auth.browser_fallback && crate::jobs::surreal_installed_profile(paths);
-        let held_scopes = if sidecar_jobs.is_empty() && subscription_scopes.is_empty() && !has_session && !browser_fallback {
-            HashSet::new()
-        } else {
-            self.copied_youtube_policy_holds(now)?
-        };
+        let held_scopes = if has_session { self.copied_youtube_policy_holds(now)? } else { HashSet::new() };
         let global_eligible = auth.cookie.as_ref()
             .is_some_and(|cookie| !held_scopes.contains(&youtube_auth_material_key_from_cookie(cookie)));
-        let browser_held = |browser: &str| held_scopes.contains(&format!("browser:{browser}"));
-        let global_browser = browser_fallback && auth.browser_source.as_deref().is_some_and(|browser| !browser_held(browser));
-        let mut subscription_cookies = HashMap::new();
-        for row in subscription_scopes {
-            let Some(id) = row["source_id"].as_str() else { continue; };
-            if !subscription_cookies.contains_key(id) {
-                if let Some(cookie) = surreal_subscription_cookie(paths, "youtube", id).ok().flatten() {
-                    if !held_scopes.contains(&youtube_auth_material_key_from_cookie(&cookie)) {
-                        subscription_cookies.insert(id.to_owned(), cookie);
-                    }
-                }
-            }
-        }
         let rows = self.query(COPIED_REFRESH_CANDIDATE, json!({
-            "now":now,"has_session":global_eligible || browser_fallback,"sidecar_jobs":sidecar_jobs,
-            "subscription_sessions":subscription_cookies.keys().map(|id| format!("~{id}")).collect::<Vec<_>>(),
-            "allow_guest":global_eligible || global_browser || !has_session && !auth.browser_required
+            "now":now,"has_session":global_eligible,
+            "allow_guest":global_eligible || !has_session && !auth.session_held
                 && allow_ambient_guest && !held_scopes.contains(youtube_protection::ANONYMOUS_AUTH_FINGERPRINT),
-            "candidate_limit":sidecar_jobs.len().saturating_add(subscription_cookies.len())
-                .saturating_add(if browser_fallback { BROWSER_CANDIDATES } else { 1 }),
+            "candidate_limit":1,
         }))?;
-        for row in result_rows(&rows, 1)? {
-            let plan = &row["legacy_youtube_refresh"];
-            if plan["use_subscription_session"] == true {
-                if let Some(cookie) = plan["source_id"].as_str().and_then(|id| subscription_cookies.get(id)) {
-                    return Ok(Some((row.clone(), Some(cookie.clone()))));
-                }
-                continue;
-            }
-            if global_eligible || row["legacy_youtube_refresh"]["requires_session"] == false {
-                return Ok(Some((row.clone(), None)));
-            }
-            if browser_fallback {
-                let browser = serde_json::from_value::<LegacyYoutubeRefresh>(plan.clone()).ok()
-                    .and_then(|plan| plan.browser(auth));
-                if browser.is_some_and(|browser| !browser_held(&browser)) {
-                    return Ok(Some((row.clone(), None)));
-                }
-            }
-            let id = row["job_id"].as_str().ok_or("Copied YouTube refresh has no job ID")?;
-            if let Some(cookie) = directory.as_ref().and_then(|directory| directory.read(id).ok().flatten()) {
-                if !held_scopes.contains(&youtube_auth_material_key_from_cookie(&cookie)) {
-                    return Ok(Some((row.clone(), Some(cookie))));
-                }
-            }
-        }
-        Ok(None)
+        Ok(result_rows(&rows, 1)?.iter()
+            .find(|row| global_eligible || row["legacy_youtube_refresh"]["requires_session"] == false)
+            .map(|row| (row.clone(), None)))
     }
 
     pub(crate) fn copied_youtube_policy_holds(&self, now: i64) -> Result<HashSet<String>, String> {
@@ -659,7 +593,6 @@ fn make_plan(
         source_snapshot: source["snapshot"].clone(),
         params_sha256: hex::encode(Sha256::digest(raw.as_bytes())),
         requires_session: browser || secret,
-        use_subscription_session: false,
         manual_order,
         intent_revision: intent.revision,
         cohort_ms: row["batch_id"].as_str().and_then(|batch| cohorts.get(batch).copied()).unwrap_or(created_at_ms),

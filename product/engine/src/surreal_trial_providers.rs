@@ -300,11 +300,9 @@ impl SurrealTrial {
         let source = rows.first().filter(|source| source["vv_id"].as_str() == Some(subscription_id))
             .ok_or("Copied subscription was not found")?;
         check_refresh_source(source, provider == Provider::Youtube, true)?;
+        // A subscription that once used a browser sign-in now needs the sign-in window's session.
         let auth_required = auth_required || (provider != Provider::Youtube
-            && (flag(&source["use_browser_cookies"]) || flag(&source["include_stories"])))
-            || provider == Provider::Instagram
-                && crate::jobs::surreal_subscription_cookie(paths, "instagram", subscription_id)
-                    .map_err(|_| "Could not read the isolated Instagram subscription session")?.is_some();
+            && (flag(&source["use_browser_cookies"]) || flag(&source["include_stories"])));
         if let Some(existing) = rows.get(1).filter(|row| row.is_object()) {
             if let Some(receipt) = self.active_provider_refresh(existing, auth_required)? {
                 return Ok(receipt);
@@ -419,13 +417,6 @@ impl SurrealTrial {
             params["source_display_name"] = json!(title);
             params["preset_id"] = source["preset_id"].clone();
             params["output_dir"] = json!(youtube_destination);
-        } else if let Some((paths, id)) = paths.zip(source_id).filter(|_| provider == Provider::Instagram) {
-            if crate::jobs::surreal_subscription_cookie(paths, "instagram", id)
-                .map_err(|_| "Could not read the isolated Instagram subscription session")?.is_some()
-            {
-                params["auth_required"] = json!(true);
-                params["use_subscription_session"] = json!(true);
-            }
         }
         let job = json!({
             "vv_id":id, "type":kind, "track":track, "lane":lane, "status":"queued",
@@ -434,8 +425,7 @@ impl SurrealTrial {
             "batch_id":batch_id,"params_json":params.to_string(),
         });
         let youtube_plan = youtube_source.map(|source| self.desktop_scheduled_youtube_plan(
-            paths.ok_or("Scheduled refresh has no isolated profile")?, &job, source,
-            admission == RefreshAdmission::DesktopManual))
+            &job, source, admission == RefreshAdmission::DesktopManual))
             .transpose()?;
         self.query(ENQUEUE_PARENT, json!({
             "id":id, "job":job, "now":now, "provider":provider.name(), "source_table":provider.table(),
@@ -728,8 +718,7 @@ impl SurrealTrial {
                 json!({
                     "url":canonical,"canonical_source_url":canonical,
                     "provider":provider.adapter(),"subscription_id":subscription,"title":title,
-                    "auth_required":work.params["auth_required"].as_bool().unwrap_or(false),
-                    "use_subscription_session":work.params["use_subscription_session"].as_bool().unwrap_or(false)
+                    "auth_required":work.params["auth_required"].as_bool().unwrap_or(false)
                 }).to_string()
             };
             let copied_recurring = legacy.map(|plan| crate::surreal_desktop_jobs::CopiedRecurring {

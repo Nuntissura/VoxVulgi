@@ -65,6 +65,27 @@ class TrialAuthenticationTests(unittest.TestCase):
         self.assertTrue(result["source_complete"])
         self.assertNotIn("session-account", json.dumps(result))
 
+    def test_sign_in_window_session_reaches_the_requested_profile(self):
+        # The sign-in window saves Netscape cookie text; only Instagram's own cookies are used.
+        netscape = "\n".join([
+            "# Netscape HTTP Cookie File",
+            ".instagram.com\tTRUE\t/\tTRUE\t1893456000\tsessionid\tfixture",
+            "#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t1893456000\tcsrftoken\tcsrf",
+            ".facebook.com\tTRUE\t/\tTRUE\t1893456000\tc_user\tforeign",
+        ])
+        self.config.write_text(json.dumps({"cookie": netscape}), encoding="utf-8")
+        self.login.return_value = "session-account"
+        result = self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        self.context.update_cookies.assert_called_once_with({"sessionid": "fixture", "csrftoken": "csrf"})
+        self.assertTrue(result["source_complete"])
+
+    def test_sign_in_window_session_without_sessionid_is_refused(self):
+        netscape = ".instagram.com\tTRUE\t/\tTRUE\t1893456000\tcsrftoken\tcsrf"
+        self.config.write_text(json.dumps({"cookie": netscape}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Instagram login required"):
+            self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        self.login.assert_not_called()
+
     def test_rate_limit_is_retryable_without_echoing_session_detail(self):
         self.config.write_text("sessionid=fixture", encoding="utf-8")
         self.login.side_effect = lambda: print("429 fixture-session-account", file=sys.stderr)

@@ -10,38 +10,65 @@ function readRepoFile(...parts: string[]): string {
   return readFileSync(join(root, ...parts), "utf8");
 }
 
-test("browser-cookie source defaults to Firefox while Chrome and Edge remain selectable", () => {
+function blockAfter(source: string, marker: string, end: string): string {
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1, `missing ${marker}`);
+  const stop = source.indexOf(end, start);
+  assert.notEqual(stop, -1, `missing end of ${marker}`);
+  return source.slice(start, stop);
+}
+
+const noneSignInCamel = /authCookie:\s*null,[\s\S]*useBrowserCookies:\s*false,\s*browserCookieSource:\s*null,/;
+const noneSignInSnake = /use_browser_cookies:\s*false,\s*browser_cookie_source:\s*null,/;
+
+test("archiver page offers no browser or pasted sign-in; Options sign-in is the only way", () => {
   const librarySource = readRepoFile("src", "pages", "LibraryPage.tsx");
-  const optionsStart = librarySource.indexOf("const browserCookieSourceOptions");
-  const optionsEnd = librarySource.indexOf("function ThumbnailPreview", optionsStart);
-  const optionsBlock = librarySource.slice(optionsStart, optionsEnd);
+
+  for (const gone of [
+    "browserCookieSourceOptions",
+    "DEFAULT_BROWSER_COOKIE_SOURCE",
+    "instagramBatchAuthCookie",
+    "instagramBatchUseBrowserCookies",
+    "instagramSubscriptionUseBrowserCookies",
+    "tiktokBatchUseBrowserCookies",
+    "tiktokSubscriptionUseBrowserCookies",
+    "instagram_batch_use_browser_cookies",
+    "instagram_batch_browser_cookie_source",
+    "instagram_subscription_use_browser_cookies",
+    "instagram_subscription_browser_cookie_source",
+    "Use browser sign-in",
+    "Use browser cookies",
+    "profile-specific browser sign-in",
+    "Paste your saved Instagram sign-in",
+    "connected browser",
+    '<option value="firefox">',
+  ]) {
+    assert.equal(librarySource.includes(gone), false, `archiver page must not contain ${gone}`);
+  }
 
   assert.match(
     librarySource,
-    /const\s+DEFAULT_BROWSER_COOKIE_SOURCE\s*=\s*"firefox";/,
-    "Library browser-cookie source default must stay Firefox",
+    /The Instagram sign-in from <strong>Options &rarr; Instagram Archiver<\/strong> is used for every profile\./,
   );
-  assert.match(optionsBlock, /\{\s*value:\s*"firefox",\s*label:\s*"Firefox \(default\)"\s*\}/);
-  assert.match(optionsBlock, /\{\s*value:\s*"chrome",\s*label:\s*"Chrome"\s*\}/);
-  assert.match(optionsBlock, /\{\s*value:\s*"edge",\s*label:\s*"Edge"\s*\}/);
+});
+
+test("Instagram and TikTok enqueue and subscription saves always send no sign-in", () => {
+  const librarySource = readRepoFile("src", "pages", "LibraryPage.tsx");
+
+  assert.match(blockAfter(librarySource, '"jobs_enqueue_instagram_batch"', "});"), noneSignInCamel);
+  assert.match(blockAfter(librarySource, '"jobs_enqueue_tiktok_batch"', "});"), noneSignInCamel);
   assert.match(
-    librarySource,
-    /instagram_batch_browser_cookie_source"\)\s*\|\|\s*DEFAULT_BROWSER_COOKIE_SOURCE/s,
-    "blank or missing Instagram batch browser source must initialize to Firefox",
-  );
-  assert.match(
-    librarySource,
-    /instagram_subscription_browser_cookie_source"[\s\S]{0,160}\|\|\s*DEFAULT_BROWSER_COOKIE_SOURCE/,
-    "blank or missing subscription browser source must initialize to Firefox",
+    blockAfter(librarySource, "const payload: InstagramSubscriptionUpsert = {", "};"),
+    noneSignInSnake,
   );
   assert.match(
-    librarySource,
-    /browserCookieSource:\s*effectiveBrowserCookieSource/,
-    "Instagram batch enqueue should send the normalized browser source",
+    blockAfter(librarySource, "const payload: TiktokSubscriptionUpsert = {", "};"),
+    noneSignInSnake,
   );
-  assert.match(
-    librarySource,
-    /browser_cookie_source:\s*instagramSubscriptionUseBrowserCookies[\s\S]{0,180}DEFAULT_BROWSER_COOKIE_SOURCE/,
-    "Instagram subscription save should persist Firefox when the source is blank",
-  );
+
+  const editInstagram = blockAfter(librarySource, "function editInstagramSubscription(", "async function saveInstagramSubscription");
+  const editTiktok = blockAfter(librarySource, "function editTiktokSubscription(", "async function saveTiktokSubscription");
+  for (const editor of [editInstagram, editTiktok]) {
+    assert.doesNotMatch(editor, /use_browser_cookies|browser_cookie_source/);
+  }
 });

@@ -10,18 +10,26 @@ function readRepoFile(...parts: string[]): string {
   return readFileSync(join(root, ...parts), "utf8");
 }
 
-test("YouTube Options leads with browser sign-in and exact recovery steps", () => {
+// WP-0355: the operator signs in to YouTube, Instagram and TikTok only in the sign-in window.
+test("Options signs in to every service only through the sign-in window", () => {
   const source = readRepoFile("src", "pages", "OptionsPage.tsx");
-
-  assert.match(source, /Open YouTube in \$\{youtubeBrowserLabel\(authBrowserSource\)\}/);
-  assert.match(source, /I've signed in — connect and test/);
-  assert.match(source, /Sign-in required/);
-  assert.match(source, /sign out of YouTube and sign back in/);
-  assert.match(source, /Confirm that a normal YouTube video plays/);
-  assert.match(source, /Close every \{youtubeBrowserLabel\(authBrowserSource\)\} window/);
-  assert.match(source, /Try connection again/);
-  assert.match(source, /Manual cookie import \(advanced fallback\)/);
-  assert.match(source, /Save and test manual cookies/);
+  for (const provider of ["youtube", "instagram", "tiktok"]) {
+    assert.match(source, new RegExp(`renderSignIn\\("${provider}", ${provider}SignInView\\)`));
+  }
+  assert.match(source, /invoke\("sign_in_window_open", \{ provider \}\)/);
+  assert.match(source, /"sign_in_window_save"/);
+  assert.match(source, /"sign-in-window-closed"/);
+  assert.match(source, /Sign in again/);
+  assert.match(source, /Test did not finish/);
+  for (const removed of [
+    /youtube_auth_open_sign_in|instagram_auth_open_sign_in/,
+    /config_youtube_auth_set|config_instagram_auth_set/,
+    /youtube_chrome_connector_export|tiktok_auth_import_cookie_file/,
+    /Manual cookie import|Save and test manual cookies|Browser session/,
+    /<textarea/,
+  ]) {
+    assert.doesNotMatch(source, removed);
+  }
 });
 
 test("YouTube connection truth persists verification and reconnect timestamps", () => {
@@ -40,11 +48,13 @@ test("YouTube connection truth persists verification and reconnect timestamps", 
   assert.match(jobsSource, /save_youtube_auth_block\(paths, &state\)\?;[\s\S]{0,120}mark_youtube_auth_reconnect_required\(paths, now\)/);
 });
 
-test("YouTube sign-in launcher targets the selected browser instead of silently changing profiles", () => {
+test("the desktop backend serves no other way to sign in", () => {
   const tauriSource = readRepoFile("src-tauri", "src", "lib.rs");
-
-  assert.match(tauriSource, /fn youtube_auth_open_sign_in\(browser_source: String\)/);
-  assert.match(tauriSource, /normalize_browser_cookie_source\(Some\(&browser_source\)\)/);
-  assert.match(tauriSource, /launch_youtube_sign_in_in_browser\(&browser_source\)/);
-  assert.match(tauriSource, /Could not find \{browser_source\} on this computer/);
+  const modeSource = readRepoFile("src-tauri", "src", "surreal_desktop_mode.rs");
+  assert.doesNotMatch(tauriSource, /fn youtube_auth_open_sign_in|fn instagram_auth_open_sign_in|launch_sign_in_in_browser|mod chrome_connector/);
+  assert.doesNotMatch(modeSource, /fn config_youtube_auth_set|fn config_instagram_auth_set|fn tiktok_auth_import_cookie_file|fn youtube_chrome_connector_export/);
+  assert.match(modeSource, /fn config_youtube_auth_clear\(/);
+  assert.match(modeSource, /fn config_instagram_auth_clear\(/);
+  assert.match(modeSource, /fn config_tiktok_auth_clear\(/);
+  assert.match(modeSource, /A sign-in for one request is not supported\. Sign in from Options instead\./);
 });

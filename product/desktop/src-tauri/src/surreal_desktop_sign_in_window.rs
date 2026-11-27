@@ -4,10 +4,16 @@
 //! then closes the window so the session is never used from it again. The page in this window gets
 //! no app commands: its label is in no capability. No cookie is logged, traced or returned.
 
-use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager, State};
+use tauri::{
+    webview::{NewWindowFeatures, NewWindowResponse},
+    Emitter, Manager, State,
+};
 use voxvulgi_engine::{
     config, jobs,
     jobs::sign_in_window::{sign_in_window_session, SignInProvider, SignInWindowCookie},
@@ -28,6 +34,51 @@ fn label(provider: SignInProvider) -> String {
 
 fn data_directory(paths: &AppPaths, provider: SignInProvider) -> std::path::PathBuf {
     paths.base_dir.join("webview_sign_in").join(provider.id())
+}
+
+fn popup_prefix(provider: SignInProvider) -> String {
+    format!("{}-popup-", label(provider))
+}
+
+/// Only web pages over https load in a sign-in window; a new pop-up starts on about:blank.
+fn allowed_page(url: &tauri::Url) -> bool {
+    url.scheme() == "https" || url.as_str() == "about:blank"
+}
+
+type PopupHandler = Box<dyn Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + Sync>;
+
+/// Sign-in pages open pop-ups of their own, such as "Continue with Google". Each one opens as a
+/// window of the same private session, so a sign-in finished there reaches the sign-in window.
+fn popups(app: tauri::AppHandle, provider: SignInProvider, hidden: bool) -> PopupHandler {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    Box::new(move |url, features| {
+        if !allowed_page(&url) {
+            return NewWindowResponse::Deny;
+        }
+        let label = format!("{}{}", popup_prefix(provider), NEXT.fetch_add(1, Ordering::Relaxed));
+        let Ok(blank) = "about:blank".parse() else { return NewWindowResponse::Deny; };
+        let built = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(blank))
+            .window_features(features)
+            .title(format!("Sign in to {} - VoxVulgi", provider.label()))
+            .incognito(true)
+            .visible(!hidden)
+            .focused(!hidden)
+            .on_navigation(allowed_page)
+            .on_new_window(popups(app.clone(), provider, hidden))
+            .build();
+        match built {
+            Ok(window) => {
+                if hidden {
+                    let _ = crate::hide_agent_headless_window(&window);
+                }
+                if let Some(paths) = app.try_state::<AppPaths>() {
+                    trace(&paths, provider, "popup_opened", "info");
+                }
+                NewWindowResponse::Create { window }
+            }
+            Err(_) => NewWindowResponse::Deny,
+        }
+    })
 }
 
 /// The engine's own sentence for a refused session, without the generic error prefix.
@@ -83,6 +134,7 @@ pub(super) async fn sign_in_window_open(
         .visible(false)
         .focused(false)
         .on_navigation(|url| url.scheme() == "https")
+        .on_new_window(popups(app.clone(), provider, hidden))
         .build()
         .map_err(|error| format!("Could not open the sign-in window: {error}"))?;
     // Closing the window itself after signing in is the natural end: save then, not discard.
@@ -122,20 +174,19 @@ pub(super) async fn sign_in_window_close(
 #[tauri::command]
 pub(super) async fn sign_in_window_save(
     app: tauri::AppHandle, store: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
-    startup: State<'_, Startup>, provider: String, expected_credential_generation: Option<u64>,
+    provider: String, expected_credential_generation: Option<u64>,
     expected_credential_fingerprint: Option<String>,
 ) -> Result<Value, String> {
     let provider = self::provider(&provider)?;
     let window = app.get_webview_window(&label(provider))
         .ok_or("The sign-in window is not open. Open it and sign in first.")?;
-    let installed = *startup.inner() == Startup::Installed;
     let (store, paths) = (Arc::clone(&store), paths.inner().clone());
     let worker_paths = paths.clone();
     // Cookie reads block on the window's own thread, so they run on a worker thread.
     let saved = tauri::async_runtime::spawn_blocking(move || {
         let session = read_session(provider, &window)?;
         save_session(
-            provider, &store, &worker_paths, installed, session,
+            provider, &store, &worker_paths, session,
             expected_credential_generation, expected_credential_fingerprint,
         )
     }).await.map_err(|_| "Sign-in save worker failed".to_string())?;
@@ -172,10 +223,9 @@ fn finish_on_close(app: tauri::AppHandle, provider: SignInProvider) {
                 ("closed_unsaved", None)
             } else {
                 let store = Arc::clone(app.state::<Arc<SurrealTrial>>().inner());
-                let installed = *app.state::<Startup>().inner() == Startup::Installed;
                 let saved = read_session(provider, &window).and_then(|session| {
                     let (generation, fingerprint) = current_revision(provider, &store, &paths)?;
-                    save_session(provider, &store, &paths, installed, session, generation, fingerprint)
+                    save_session(provider, &store, &paths, session, generation, fingerprint)
                 });
                 match saved {
                     Ok(_) => ("saved", None),
@@ -210,6 +260,12 @@ fn current_revision(
 }
 
 fn close(app: &tauri::AppHandle, paths: &AppPaths, provider: SignInProvider) -> bool {
+    let prefix = popup_prefix(provider);
+    for (popup_label, popup) in app.webview_windows() {
+        if popup_label.starts_with(&prefix) {
+            let _ = popup.destroy();
+        }
+    }
     let Some(window) = app.get_webview_window(&label(provider)) else { return false; };
     let _ = window.destroy();
     // The browser process holds the folder for a moment after the window is gone.
@@ -250,7 +306,7 @@ fn read_session(provider: SignInProvider, window: &tauri::WebviewWindow) -> Resu
 }
 
 fn save_session(
-    provider: SignInProvider, store: &SurrealTrial, paths: &AppPaths, installed: bool, session: String,
+    provider: SignInProvider, store: &SurrealTrial, paths: &AppPaths, session: String,
     expected_generation: Option<u64>, expected_fingerprint: Option<String>,
 ) -> Result<Value, String> {
     let value = match provider {
@@ -261,7 +317,6 @@ fn save_session(
             let config_value = config::YoutubeAuthConfig {
                 netscape_cookie_json: jobs::normalize_copied_youtube_auth_cookie(paths, Some(session))
                     .map_err(plain)?,
-                browser_cookie_source: None,
                 last_verified_at_ms: None,
                 reconnect_required_at_ms: None,
             };
@@ -270,19 +325,12 @@ fn save_session(
             )?)
         }
         SignInProvider::Instagram => {
-            let revision = if installed {
-                store.desktop_replace_installed_instagram_auth(
-                    paths, Some(session), None, expected_generation, expected_fingerprint.as_deref(),
-                )
-            } else {
-                store.desktop_replace_instagram_auth(
-                    paths, Some(session), expected_generation, expected_fingerprint.as_deref(),
-                )
-            }.map_err(plain)?;
+            let revision = store.desktop_replace_instagram_auth(
+                paths, Some(session), expected_generation, expected_fingerprint.as_deref(),
+            ).map_err(plain)?;
             serde_json::to_value(crate::InstagramAuthConfigStatus {
                 configured: revision.configured,
                 manual_cookie_configured: revision.manual_cookie_configured,
-                browser_cookie_source: revision.browser_cookie_source,
                 credential_generation: revision.credential_generation,
                 credential_fingerprint: revision.credential_fingerprint,
                 cleanup_warning: revision.cleanup_warning,

@@ -1,5 +1,5 @@
 use crate::paths::AppPaths;
-use crate::{jobs, EngineError, Result};
+use crate::{EngineError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use url::Url;
@@ -102,15 +102,10 @@ pub fn instagram_subscription_output_dir(
         .join(sanitize_folder_map(&sub.folder_map)))
 }
 
+/// A subscription keeps no sign-in of its own and no browser: the session saved from the sign-in
+/// window is the only sign-in.
 pub(crate) fn normalize_copied_upsert(
     req: InstagramSubscriptionUpsert,
-) -> Result<NormalizedInstagramSubscriptionInput> {
-    normalize_subscription_upsert(req, jobs::normalize_auth_cookie_inline)
-}
-
-fn normalize_subscription_upsert(
-    req: InstagramSubscriptionUpsert,
-    normalize_session: impl FnOnce(Option<String>) -> Result<Option<String>>,
 ) -> Result<NormalizedInstagramSubscriptionInput> {
     let title = normalize_title(req.title)?;
     let source_url = normalize_instagram_url(req.source_url)?;
@@ -130,8 +125,6 @@ fn normalize_subscription_upsert(
         source_url,
         folder_map,
         output_dir_override: normalize_output_dir(req.output_dir_override),
-        use_browser_cookies: req.use_browser_cookies,
-        auth_session_input: normalize_session(req.auth_session_input)?,
         clear_auth_session: req.clear_auth_session,
         active: req.active,
         refresh_interval_minutes: normalize_refresh_interval_minutes(req.refresh_interval_minutes),
@@ -139,28 +132,7 @@ fn normalize_subscription_upsert(
         include_posts: req.include_posts,
         include_reels: req.include_reels,
         include_stories: req.include_stories,
-        browser_cookie_source: normalize_instagram_browser_cookie_source(
-            req.use_browser_cookies,
-            req.browser_cookie_source.as_deref(),
-        )?,
     })
-}
-
-fn normalize_instagram_browser_cookie_source(
-    use_browser_cookies: bool,
-    source: Option<&str>,
-) -> Result<Option<String>> {
-    if !use_browser_cookies {
-        return Ok(None);
-    }
-    jobs::normalize_browser_cookie_source(source)?.map_or_else(
-        || {
-            Err(EngineError::InstallFailed(
-                "browser cookies are enabled, but no browser was selected. Choose Chrome, Firefox, Edge, or Opera.".to_string(),
-            ))
-        },
-        |browser| Ok(Some(browser)),
-    )
 }
 
 fn normalize_refresh_interval_minutes(value: Option<i64>) -> i64 {
@@ -264,9 +236,6 @@ pub(crate) struct NormalizedInstagramSubscriptionInput {
     pub(crate) source_url: String,
     pub(crate) folder_map: String,
     pub(crate) output_dir_override: Option<String>,
-    pub(crate) use_browser_cookies: bool,
-    pub(crate) browser_cookie_source: Option<String>,
-    pub(crate) auth_session_input: Option<String>,
     pub(crate) clear_auth_session: bool,
     pub(crate) active: bool,
     pub(crate) refresh_interval_minutes: i64,

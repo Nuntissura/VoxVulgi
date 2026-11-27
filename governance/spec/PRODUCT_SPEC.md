@@ -1,5 +1,17 @@
 # VoxVulgi — Product Spec (Rebuild; Cross-Platform; Local-First)
 
+## Sign-in through the in-app sign-in window only (WP-0355)
+
+Operator decision 2026-11-27: "unless pasting cookies still work, lets remove all the other ways to log in.", then "only log in through the pop up from now on" ("the pop up" is the in-app sign-in window). Design: `TECHNICAL_DESIGN.md` VV-0355-TD-008 to VV-0355-TD-026.
+
+- [VV-0355-POLICY-001] The in-app sign-in window is the only way to sign in to YouTube, Instagram and TikTok. It opens from Options → Video Archiver / Instagram Archiver / TikTok Archiver → "Sign in to <service>". VoxVulgi never stores or types a password.
+- [VV-0355-POLICY-002] Each service has one saved session (one account), used by every single download, batch and subscription of that service.
+- [VV-0355-POLICY-003] Browser sign-in, browser choices, pasted cookies, imported cookie or session files, the Chrome connector, per-subscription sign-ins and per-job sign-ins are not offered for YouTube, Instagram or TikTok. Image Archiver keeps its own request cookie.
+- [VV-0355-POLICY-004] A browser, subscription sign-in or job cookie saved by an earlier version is ignored, not deleted. Work that relied on one waits for the saved session and tells the operator to sign in in Options.
+- [VV-0355-POLICY-005] Options shows one sign-in section per service: a status (Signed in, Signed in, not tested, Test did not finish, Sign in again, Not signed in), one action row (Sign in / Sign in again, Test sign-in for YouTube and Instagram, Sign out; Save sign-in, Show sign-in window and Cancel while the window is open) and collapsed technical detail. The archiver pages show no sign-in controls.
+- [VV-0355-POLICY-006] "Sign in again" means YouTube or Instagram itself refused the saved session, or the saved TikTok session expired; a YouTube or Instagram test that could not finish shows "Test did not finish".
+- [VV-0355-POLICY-007] Sign-in pop-ups of the service's page (for example "Continue with Google") open in the same private session as the sign-in window and close with it. UNVERIFIED: whether Google accepts its sign-in there. TikTok's "Use QR code" sign-in is the in-window alternative.
+
 ## YouTube source admission (WP-0344)
 
 - [VV-0344-POLICY-001] Adding a YouTube channel or playlist reports an already-known canonical source and skips saving or indexing it again. Preserve the existing subscription, settings, lifecycle, and jobs.
@@ -77,7 +89,7 @@ Initial language focus: **Korean + Japanese → English**.
 - Downloading: provider layer + batch URL ingest:
   - direct HTTP/HTTPS media URLs (strict schemes; best-effort),
   - YouTube (and many webpage video links) via `yt-dlp`, with a supported local JavaScript runtime available when current upstream extraction requires it,
-  - Instagram batch ingest (posts/reels/stories/profiles) that expands into media targets (optional session cookie header for private content),
+  - Instagram batch ingest (posts/reels/stories/profiles) that expands into media targets (private content uses the saved Instagram sign-in; the optional session cookie header is superseded by VV-0355-POLICY-003, 2026-11-27),
   - provenance captured per ingest (provider + source URL),
   - every successful downloaded library item also receives durable canonical lineage for service, origin kind, execution track, originating job/batch, and subscription when applicable; this lineage survives terminal-job cleanup,
   - `Downloaded single videos` is a backend-defined canonical projection of one-off single-video lineage, never a path/URL guess; subscription, playlist, channel, and unclassified imported outputs remain preserved but do not enter that projection.
@@ -108,7 +120,7 @@ Initial language focus: **Korean + Japanese → English**.
   - operator-submitted YouTube work, background YouTube subscription work, Instagram, other video services, Image Archive, and Localization Studio use independent durable tracks so a backlog in one does not consume another track's worker budget,
   - a manually submitted YouTube batch remains foreground work even when one URL is a playlist/channel; its downloaded members keep their truthful `playlist`/`channel` origin rather than being presented as individual singles,
   - the foreground and background YouTube tracks may each make progress, but every aggregate YouTube process start passes through one shared randomized pacing/auth gate,
-  - all YouTube single downloads use the same conservative effective download profile as subscription children: one concurrent fragment, the configured 5-10 second pre-download delay, and the same retry, throttling, browser-session, and auth-circuit behavior,
+  - all YouTube single downloads use the same conservative effective download profile as subscription children: one concurrent fragment, the configured 5-10 second pre-download delay, and the same retry, throttling, saved-session (VV-0355-POLICY-002), and auth-circuit behavior,
   - foreground YouTube starts lead when both tracks become eligible, while bounded alternating fairness keeps subscriptions draining in the background,
   - a YouTube account/rate hold leaves both YouTube tracks queued and actionable while Instagram, other video, Image Archive, and Localization Studio remain dispatchable.
 - Shared storage-root behavior:
@@ -126,12 +138,12 @@ Initial language focus: **Korean + Japanese → English**.
   - the separate archive window should focus on URL ingest, presets/templates, subscription groups, and subscriptions,
   - archive windows should not duplicate Localization Studio ingest controls or global storage-root configuration blocks.
 - Authenticated archive-session support:
-  - login-required YouTube and Instagram workflows must support explicit operator-provided session material,
-  - accepted operator inputs should include raw cookie headers, Netscape cookie files, browser-export JSON cookie blobs, and explicit cookie-file paths,
-  - authenticated-session inputs must be reusable across one-shot batches and saved subscriptions where the operator chooses,
-  - browser-profile cookie fallback must remain explicit, optional, and clearly disclosed when used,
-  - YouTube Options must provide a goal-led supported-browser sign-in flow: open YouTube in the selected normal browser, let the user sign in there, then run an exact-source test; cookie terminology and manual export stay in an advanced fallback,
-  - Google OAuth must not be presented as media-download authentication because yt-dlp requires cookies, and Google login must not run in an app-controlled embedded WebView,
+  - (superseded by VV-0355-POLICY-001, 2026-11-27) login-required YouTube and Instagram workflows use the session saved from the in-app sign-in window,
+  - (superseded by VV-0355-POLICY-003, 2026-11-27) cookie headers, Netscape cookie files, browser-export JSON cookie blobs and cookie-file paths are no longer accepted,
+  - (superseded by VV-0355-POLICY-002, 2026-11-27) the one saved session serves one-shot batches and saved subscriptions alike; there is no per-batch or per-subscription choice,
+  - (superseded by VV-0355-POLICY-003, 2026-11-27) the browser-profile cookie fallback was removed,
+  - (superseded by VV-0355-POLICY-001 and VV-0355-POLICY-005, 2026-11-27) the supported-browser sign-in flow and the advanced manual cookie export were replaced by the sign-in window and one sign-in section per service,
+  - Google OAuth must not be presented as media-download authentication because yt-dlp requires cookies. (The former clause "Google login must not run in an app-controlled embedded WebView" is superseded by VV-0355-POLICY-001 and VV-0355-POLICY-007, 2026-11-27.)
   - YouTube connection state must distinguish configured-but-unverified, verified-ready, and reconnect-required; a rejected preflight or corroborated runtime rejection must remain visibly reconnect-required after restart until a new exact-source test passes,
   - a rejected global YouTube session must be shown as one actionable account state and must hold queued recurring YouTube work instead of multiplying the same account failure across the queue.
 - Instagram archive additions:
@@ -268,8 +280,8 @@ Initial language focus: **Korean + Japanese → English**.
 - (retired by WP-0354: SQLite runtime removed) The bounded SQLite runtime (read-only admission, serialized FIFO writer admission, overload/cancellation/shutdown receipts, WAL health, passive checkpoint) no longer exists and has no replacement requirement.
 - [VV-0338-POLICY-001] Subscription activity, library title hydration and localization summaries must preserve complete canonical results while avoiding unrelated job-payload scans and reader reservations spanning nested reads or filesystem work; retain the frozen reader limits and admission timeout. (WP-0354: the reader limits and admission timeout were SQLite runtime bounds and no longer exist.)
 
-- [VV-0339-POLICY-001] Chrome sign-in offers a shipped YouTube-only, explicit-gesture cookie-export connector and discoverable file import while Chrome stays open; preserve Firefox's direct connection and require explicit Save and test before replacing a saved credential source.
-- [VV-0339-POLICY-002] Connector export must not replace existing files, silently install an extension, read unrelated browser domains, upload cookies, or report successful YouTube authentication from file selection/export alone.
+- [VV-0339-POLICY-001] Superseded by VV-0355-POLICY-001 and VV-0355-POLICY-003 (2026-11-27): the Chrome cookie-export connector, its file import and the Firefox browser connection were removed.
+- [VV-0339-POLICY-002] Retired with the Chrome connector (VV-0355-POLICY-003, 2026-11-27).
 - "Export diagnostics bundle" (logs + job metadata + redacted config).
 - Recovery UX:
   - a **Safe Mode** startup path to open the app without auto-refresh or heavy background work (so users can export/manage data even when providers regress).
@@ -505,8 +517,8 @@ Current implementation status:
 - The Library subscription surface should treat mapped output folders and continuity tracking as separate concepts: output overrides decide where media lands, while dedupe / "already downloaded" state is app-managed and may be seeded or merged from imported archive files.
 - **Instagram Archiver** is the dedicated home for direct Instagram archive runs plus recurring archive targets.
 - **Options** is the discoverable home for shared storage-root configuration and related global path behavior. Feature roots consolidated into a single table (Feature/Path/Status/Actions) instead of 4 separate cards. YouTube auth improved with help text and clear button.
-- Operator decision 2026-10-03: the current WP-0266/WP-0267 browser-choice, three-step YouTube sign-in/verification/recovery wizard and advanced manual cookie fallback formally replace WP-0169's historical three authentication radio buttons. Preserve authentication selection/help intent; root consolidation and free-space requirements remain unchanged.
-- Browser-cookie auth and recovery flows default to Firefox because that is the operator's current browser session. Automated credential validation and operator-environment testing use Firefox only and must not launch, inspect, or source credentials from another browser; other product-supported sources remain outside this environment's automated test path.
+- Operator decision 2026-10-03: the current WP-0266/WP-0267 browser-choice, three-step YouTube sign-in/verification/recovery wizard and advanced manual cookie fallback formally replace WP-0169's historical three authentication radio buttons. Preserve authentication selection/help intent; root consolidation and free-space requirements remain unchanged. (The wizard and the manual cookie fallback are superseded by VV-0355-POLICY-001 and VV-0355-POLICY-005, operator decision 2026-11-27; root consolidation and free-space requirements remain unchanged.)
+- (superseded by VV-0355-POLICY-003, 2026-11-27) Browser-cookie auth, its Firefox default and Firefox-only automated credential validation were removed; no browser is launched, inspected or read for credentials.
 - **Localization Studio** Workflow Map buttons grouped into 4 categories (Captions & Translation, Voice & Dubbing, Quality & Review, Advanced) instead of a flat button row.
 - **Built-in visual debugger**: deterministic snapshot tool that captures the active worksurface to `governance/snapshots/` for AI orchestrators; supports subfolder and label for organized captures; triggered by Ctrl+Shift+S hotkey or `window.__voxVulgiRequestSnapshot()`.
 - Canonical relocation through `library.relocate` requires the exact prior stored path and verified copied-file SHA256. It updates metadata only; preserve source media until independently verifying the new canonical path and bytes. (WP-0336)
@@ -726,7 +738,7 @@ Jobs and all archivers use a shared title-first activity list with canonical pag
 
 - [VV-0319-POLICY-008] An explicit controlled retry may advance the current download cooldown probe no earlier than five minutes after the latest outcome; retain cooldown mode, exclusive canary lease, pacing, quality validation and history, and never clear other holds. Expose the same action in Options and the authenticated agent command catalog.
 
-- [VV-0319-POLICY-009] YouTube automatic translated captions receive a minimum 60-second subtitle-request wait; do not apply this additional wait to selections containing only original/manual captions. Preserve the configured browser session and original failure instead of silently retrying anonymously.
+- [VV-0319-POLICY-009] YouTube automatic translated captions receive a minimum 60-second subtitle-request wait; do not apply this additional wait to selections containing only original/manual captions. Preserve the configured browser session and original failure instead of silently retrying anonymously. (VV-0355-POLICY-002, 2026-11-27: the configured session is the saved sign-in-window session; no browser session exists.)
 
 - [VV-0320-POLICY-001] Video, Instagram, and TikTok archivers expose two pacing lanes with separate Options values: single item and recurring subscription, each carrying wait-between-downloads, a random extra wait (jitter), request delay, fragment concurrency, and an optional bandwidth cap. YouTube lane values (`youtube_single`, `youtube_recurring`) are authoritative: they are never merged with a preset floor or overridden by a runtime overlay. Image archive and Localization Studio remain single-lane. (WP-0321 S4, operator authorized 2026-09-23, superseding the prior floor-merge wording.)
 - [VV-0320-POLICY-002] One YouTube block (429, or a bot-check page that is not a saved-cookie rejection) enters cooldown for the sign-in identity; the cooldown is shared by downloads and subscription checks (one block state per identity, not per operation or lane). The first wait doubles after each failed automatic test download up to the longest wait; a successful test or manual return-to-normal resets the escalation to normal. (WP-0321 S4, operator authorized 2026-09-23, superseding the prior per-operation cautious/conservative/hold ladder.)

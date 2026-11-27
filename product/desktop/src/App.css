@@ -1455,102 +1455,59 @@ input[type="checkbox"] {
   margin-top: 10px;
 }
 
-.youtube-auth-intro {
-  margin: 6px 0 12px;
+/* WP-0355: sign-in for YouTube, Instagram and TikTok. One status strip and one row of actions
+   per service; sign-in happens only in the sign-in window. A strip, not a card. */
+.sign-in-intro {
+  margin: 6px 0 10px;
   color: var(--ink-soft);
 }
 
-.youtube-auth-status {
+.sign-in-status {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px 12px;
-  margin: 10px 0 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: var(--panel-radius-tight);
-  background: linear-gradient(154deg, #eef2f6 0%, #dde3ea 60%, #cfd6df 100%);
+  gap: 4px 12px;
+  padding: 6px 0 6px 12px;
+  border-left: 4px solid #8a97a8;
 }
 
-.youtube-auth-status > strong {
+.sign-in-status > strong {
   font-size: 0.98rem;
 }
 
-.youtube-auth-status[data-state="ready"] > strong {
+.sign-in-status > span {
+  color: var(--ink-soft);
+}
+
+.sign-in-status[data-state="ready"] {
+  border-left-color: #2f855a;
+}
+
+.sign-in-status[data-state="ready"] > strong {
   color: #166534;
 }
 
-.youtube-auth-status[data-state="reconnect"] {
-  border-color: rgba(162, 72, 93, 0.62);
-  background: linear-gradient(170deg, rgba(255, 245, 247, 0.9), rgba(246, 214, 223, 0.72));
+.sign-in-status[data-state="reconnect"] {
+  border-left-color: #a2485d;
 }
 
-.youtube-auth-status[data-state="reconnect"] > strong {
+.sign-in-status[data-state="reconnect"] > strong {
   color: #991b1b;
 }
 
-.youtube-auth-steps {
-  list-style: none;
-  counter-reset: youtube-auth-step;
+.sign-in-status[data-state="incomplete"],
+.sign-in-status[data-state="unchecked"] {
+  border-left-color: #b7791f;
+}
+
+.sign-in-message {
   margin: 8px 0 0;
-  padding: 0;
-}
-
-.youtube-auth-steps > li {
-  counter-increment: youtube-auth-step;
-  display: grid;
-  grid-template-columns: minmax(250px, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0 12px 42px;
-  border-top: 1px solid rgba(103, 118, 136, 0.24);
-  position: relative;
-}
-
-.youtube-auth-steps > li::before {
-  content: counter(youtube-auth-step);
-  position: absolute;
-  left: 4px;
-  top: 13px;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  color: #f4f8ff;
-  background: #52647a;
-  font-weight: 800;
-}
-
-.youtube-auth-steps > li > div {
-  display: grid;
-  gap: 3px;
-}
-
-.youtube-auth-steps > li > div > span {
   color: var(--ink-soft);
   font-size: 0.84rem;
 }
 
-.youtube-auth-recovery {
-  color: #6c1f30;
-  border-left: 4px solid rgba(162, 72, 93, 0.76);
-  padding: 10px 12px;
-  margin: 10px 0;
-  background: linear-gradient(90deg, rgba(255, 240, 244, 0.88), rgba(255, 240, 244, 0.18));
-}
-
-.youtube-auth-recovery ol {
-  margin: 8px 0;
-  padding-left: 22px;
-}
-
-.youtube-auth-recovery li + li {
-  margin-top: 4px;
-}
-
 .youtube-auth-detail {
-  margin-top: 8px;
+  margin-top: 10px;
   overflow-wrap: anywhere;
 }
 
@@ -1566,46 +1523,14 @@ input[type="checkbox"] {
   font-size: 0.78rem;
 }
 
-/* WP-0355: in-app sign-in strip; a row like the steps below it, not a card. */
-.sign-in-window-row {
+.sign-in-test-link {
   display: grid;
-  grid-template-columns: minmax(250px, 1fr) auto;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 12px 0;
-  border-top: 1px solid rgba(103, 118, 136, 0.24);
+  gap: 4px;
+  margin-top: 8px;
 }
 
-.sign-in-window-row > div:first-child {
-  display: grid;
-  gap: 3px;
-}
-
-.sign-in-window-row > div:first-child > span,
-.sign-in-window-row > p {
-  color: var(--ink-soft);
-  font-size: 0.84rem;
-}
-
-.sign-in-window-row > p {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-
-@media (max-width: 760px) {
-  .sign-in-window-row {
-    grid-template-columns: 1fr;
-  }
-
-  .youtube-auth-steps > li {
-    grid-template-columns: 1fr;
-    align-items: start;
-  }
-
-  .youtube-auth-steps > li > button,
-  .youtube-auth-steps > li > select {
-    width: 100%;
-  }
+.sign-in-test-link > input {
+  width: 100%;
 }
 
 .kv {

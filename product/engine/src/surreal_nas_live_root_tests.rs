@@ -169,7 +169,7 @@ fn k11_installed_file_work_on_the_test_root() {
         created.adopt_folder(&output);
         store.cancel_trial_work(&work.id).unwrap();
         let saved = created.folder("saved_folder");
-        let settings = crate::jobs::SurrealInstalledSingleSettings::resolve(paths, Some(text(&saved)), None, None, None).unwrap();
+        let settings = crate::jobs::SurrealInstalledSingleSettings::resolve(paths, Some(text(&saved)), None).unwrap();
         store.enqueue_installed_video_urls(
             vec!["https://www.youtube.com/watch?v=k11video001".into()], &settings, &Default::default()).unwrap();
         let work = claim_next_single(store, paths, "youtube_single").expect("the saved download is claimed");
