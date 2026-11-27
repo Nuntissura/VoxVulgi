@@ -1,0 +1,33 @@
+{
+  "id": "WP-0355",
+  "version": 1,
+  "title": "Sign-in window inside VoxVulgi for YouTube, Instagram and TikTok",
+  "status": "IN_PROGRESS",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0355_IN_APP_SIGN_IN_WINDOW_v1_REFINEMENT.md",
+  "research": "../../research/2026-11-27_in_app_sign_in_research.md",
+  "acceptance": [
+    "Options offers 'Sign in inside VoxVulgi' for YouTube, Instagram and TikTok: open the window, save the sign-in and test, close without saving. No new card UI.",
+    "The window is private, has its own data folder, shows the service's own sign-in page, and is closed and its folder removed after saving. No password is stored or typed by the app.",
+    "Saving stores the service's own cookies as its saved session through the existing save paths and runs the existing sign-in test where one exists. A window that is not signed in is refused and nothing is saved.",
+    "Only the main window can call app commands; a page in the sign-in window cannot.",
+    "No cookie value appears in a log, trace row, error text or the Options page.",
+    "The cookie-file import, the Chrome connector and the browser-session options keep working.",
+    "Version stays 0.2.1 and BUILD_CHANGELOG.md unchanged."
+  ],
+  "files": [
+    "product/engine/src/jobs/sign_in_window.rs",
+    "product/engine/src/jobs.rs",
+    "product/engine/src/jobs/surreal_tiktok.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_sign_in_window.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
+    "product/desktop/src/pages/OptionsPage.tsx",
+    "product/desktop/src/App.css"
+  ],
+  "verified_scope": [],
+  "remaining_scope": [
+    "Hidden app-boundary run for the three services.",
+    "Operator live sign-in for YouTube, Instagram and TikTok in the visible app; whether Google allows sign-in in the window is unknown until then."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/"
+}

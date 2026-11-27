@@ -1566,7 +1566,37 @@ input[type="checkbox"] {
   font-size: 0.78rem;
 }
 
+/* WP-0355: in-app sign-in strip; a row like the steps below it, not a card. */
+.sign-in-window-row {
+  display: grid;
+  grid-template-columns: minmax(250px, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(103, 118, 136, 0.24);
+}
+
+.sign-in-window-row > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+
+.sign-in-window-row > div:first-child > span,
+.sign-in-window-row > p {
+  color: var(--ink-soft);
+  font-size: 0.84rem;
+}
+
+.sign-in-window-row > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 @media (max-width: 760px) {
+  .sign-in-window-row {
+    grid-template-columns: 1fr;
+  }
+
   .youtube-auth-steps > li {
     grid-template-columns: 1fr;
     align-items: start;

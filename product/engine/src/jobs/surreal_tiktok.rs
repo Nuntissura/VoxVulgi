@@ -391,7 +391,7 @@ fn read_saved_session(secrets: &Path) -> Result<SavedSession> {
         .map_or(SavedSession::Unusable, SavedSession::Ready))
 }
 
-fn import_session(raw: &str) -> Result<String> {
+pub(super) fn import_session(raw: &str) -> Result<String> {
     let invalid = || EngineError::InstallFailed(
         "Use a Netscape cookie export containing only TikTok cookies and at least one unexpired row.".into(),
     );

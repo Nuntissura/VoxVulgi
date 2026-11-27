@@ -23,6 +23,8 @@ mod first_launch;
 mod bridge;
 #[path = "surreal_desktop_provider_probe.rs"]
 mod provider_probe;
+#[path = "surreal_desktop_sign_in_window.rs"]
+mod sign_in_window;
 // SurrealDB-native replacements for shared commands (see the note in the first file).
 include!("surreal_desktop_commands.rs");
 include!("surreal_desktop_commands_jobs_read.rs");
@@ -2017,6 +2019,21 @@ fn auth_error(error: voxvulgi_engine::EngineError) -> String {
     jobs::redact_auth_credential_locators(&error.to_string())
 }
 
+/// App commands answer the main window only. The sign-in window shows remote pages, and Tauri
+/// checks its access list for plugin commands only: without this gate a page loaded in any other
+/// window could call the app's commands.
+fn main_window_commands<R: tauri::Runtime>(
+    commands: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() != "main" {
+            invoke.resolver.reject("This window cannot use VoxVulgi commands");
+            return true;
+        }
+        commands(invoke)
+    }
+}
+
 #[tauri::command]
 async fn config_tiktok_auth_get(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
@@ -2537,7 +2554,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             app.manage(DesktopStartupWorker(Mutex::new(Some(worker))));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(main_window_commands(tauri::generate_handler![
             super::desktop_bootstrap_status, ui_preferences::desktop_ui_preferences_snapshot,
             ui_preferences::desktop_ui_preferences_set, super::window_close,
             // WP-0353: commands that need neither the SQLite app state nor the database.
@@ -2731,7 +2748,9 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::config_instagram_auth_get, self::config_instagram_auth_set,
             self::config_instagram_auth_preflight,
             self::config_tiktok_auth_get, self::tiktok_auth_import_cookie_file, self::config_tiktok_auth_clear,
-        ])
+            sign_in_window::sign_in_window_open, sign_in_window::sign_in_window_save,
+            sign_in_window::sign_in_window_close,
+        ]))
         .build(context)?
         .run(|app, event| {
             if matches!(&event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {

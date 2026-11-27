@@ -473,6 +473,11 @@ type DownloaderProfileId = "fastest" | "balanced" | "gentle" | "safest";
 const DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL = "https://youtu.be/wbpLhh3M6L4?si=8QuFih5T__tP1W8b";
 // WP-0263: Instagram global sign-in preflight uses a public profile URL by default.
 const DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL = "https://www.instagram.com/instagram/";
+// WP-0355: sign-in window inside the app; the backend reads its session after the operator signs in.
+type SignInWindowProvider = "youtube" | "instagram" | "tiktok";
+type SignInWindowState = { open: boolean; busy: boolean; message: string };
+const SIGN_IN_WINDOW_LABELS: Record<SignInWindowProvider, string> = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" };
+const SIGN_IN_WINDOW_IDLE: SignInWindowState = { open: false, busy: false, message: "" };
 const DEFAULT_JOB_RUNTIME_SETTINGS: JobRuntimeSettings = {
   youtube_single: 1,
   youtube_recurring: 1,
@@ -805,6 +810,9 @@ export function OptionsPage() {
     configured: boolean;
     has_unexpired_session: boolean;
   } | null>(null);
+  const [signInWindows, setSignInWindows] = useState<Record<SignInWindowProvider, SignInWindowState>>({
+    youtube: SIGN_IN_WINDOW_IDLE, instagram: SIGN_IN_WINDOW_IDLE, tiktok: SIGN_IN_WINDOW_IDLE,
+  });
   const [providerTransferBaseline, setProviderTransferBaseline] = useState<ProviderTransferSettings | null>(null);
   const [providerTransferBusy, setProviderTransferBusy] = useState(false);
   const [providerTransferMessage, setProviderTransferMessage] = useState("");
@@ -931,6 +939,156 @@ export function OptionsPage() {
     } finally {
       setProviderTransferBusy(false);
     }
+  }
+
+  function patchSignInWindow(provider: SignInWindowProvider, patch: Partial<SignInWindowState>) {
+    setSignInWindows((current) => ({ ...current, [provider]: { ...current[provider], ...patch } }));
+  }
+
+  async function openSignInWindow(provider: SignInWindowProvider) {
+    patchSignInWindow(provider, { busy: true, message: "" });
+    try {
+      await invoke("sign_in_window_open", { provider });
+      patchSignInWindow(provider, {
+        open: true,
+        busy: false,
+        message: `Sign-in window opened. Sign in to ${SIGN_IN_WINDOW_LABELS[provider]} there, then come back and choose Save sign-in and test.`,
+      });
+    } catch (error) {
+      patchSignInWindow(provider, { busy: false, message: String(error) });
+    }
+  }
+
+  async function closeSignInWindow(provider: SignInWindowProvider) {
+    patchSignInWindow(provider, { busy: true });
+    try {
+      await invoke("sign_in_window_close", { provider });
+      patchSignInWindow(provider, { open: false, busy: false, message: "Sign-in window closed. Nothing was saved." });
+    } catch (error) {
+      patchSignInWindow(provider, { busy: false, message: String(error) });
+    }
+  }
+
+  // Saves the session of the sign-in window through the backend, then runs the same test as a
+  // saved session. The session itself never passes through this page.
+  async function saveSignInWindow(provider: SignInWindowProvider) {
+    patchSignInWindow(provider, { busy: true, message: "" });
+    try {
+      if (provider === "youtube") {
+        const expected = authRevisionRef.current;
+        if (!authRevisionHydrated || !expected) {
+          throw new Error("YouTube sign-in status has not loaded; reload Options before changing sign-in.");
+        }
+        const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
+        const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
+        const saved = await invoke<YoutubeAuthStatusReceipt>("sign_in_window_save", {
+          provider,
+          expectedCredentialGeneration: expected.generation,
+          expectedCredentialFingerprint: expected.fingerprint,
+        });
+        applyYoutubeAuthStatusReceipt(saved);
+        patchSignInWindow(provider, { open: false, message: "Sign-in saved. Testing it with YouTube…" });
+        setAuthPreflightBusy(true);
+        try {
+          const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
+            url: authPreflightUrl.trim() || null,
+          });
+          if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
+            applyYoutubeAuthPreflightResult(result, target, "Sign-in window");
+          }
+          patchSignInWindow(provider, {
+            message: result.ok ? "Sign-in saved and accepted by YouTube." : "Sign-in saved, but YouTube did not accept it in the test. See the test result.",
+          });
+        } finally {
+          setAuthPreflightBusy(false);
+        }
+      } else if (provider === "instagram") {
+        const expected = instagramAuthRevisionRef.current;
+        if (igAuthHydrationState !== "ready" || !expected) {
+          throw new Error("Instagram sign-in status has not loaded; reload Options before changing sign-in.");
+        }
+        const capabilityEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
+        const target = igAuthPreflightUrl.trim() || DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL;
+        const saved = await invoke<InstagramAuthStatusReceipt>("sign_in_window_save", {
+          provider,
+          expectedCredentialGeneration: expected.generation,
+          expectedCredentialFingerprint: expected.fingerprint,
+        });
+        applyInstagramAuthStatusReceipt(saved);
+        patchSignInWindow(provider, { open: false, message: "Sign-in saved. Testing it with Instagram…" });
+        setIgAuthPreflightBusy(true);
+        try {
+          const result = await invoke<InstagramAuthPreflightReceipt>("config_instagram_auth_preflight", {
+            url: igAuthPreflightUrl.trim() || null,
+          });
+          if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
+            applyInstagramAuthPreflightResult(result, target);
+          }
+          patchSignInWindow(provider, {
+            message: result.ok ? "Sign-in saved and accepted by Instagram." : "Sign-in saved, but Instagram did not accept it in the test. See the test result.",
+          });
+        } finally {
+          setIgAuthPreflightBusy(false);
+        }
+      } else {
+        setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("sign_in_window_save", { provider }));
+        patchSignInWindow(provider, { open: false, message: "TikTok sign-in saved for Singles and subscriptions." });
+      }
+    } catch (error) {
+      const text = String(error);
+      patchSignInWindow(provider, {
+        message: `Sign-in was not saved: ${text}`,
+        ...(text.includes("is not open") ? { open: false } : {}),
+      });
+    } finally {
+      patchSignInWindow(provider, { busy: false });
+    }
+  }
+
+  function renderSignInWindowControls(provider: SignInWindowProvider) {
+    const state = signInWindows[provider];
+    const label = SIGN_IN_WINDOW_LABELS[provider];
+    return (
+      <div className="sign-in-window-row" data-testid={`${provider}-sign-in-window`}>
+        <div>
+          <strong>Sign in inside VoxVulgi</strong>
+          <span>
+            Opens a private window on {label}'s own sign-in page. Sign in there, then save. Your
+            password goes only to {label} and is never stored; the window is closed after saving.
+          </span>
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            data-agent-action-id={`${provider}.sign-in-window.open`}
+            data-agent-effect-class="reversible_state_change"
+            disabled={state.busy}
+            onClick={() => void openSignInWindow(provider)}
+          >
+            {state.open ? `Show ${label} sign-in window` : `Open ${label} sign-in window`}
+          </button>
+          <button
+            type="button"
+            data-agent-action-id={`${provider}.sign-in-window.save`}
+            data-agent-effect-class="reversible_state_change"
+            disabled={state.busy || !state.open}
+            onClick={() => void saveSignInWindow(provider)}
+          >
+            {state.busy && state.open ? "Saving…" : "Save sign-in and test"}
+          </button>
+          <button
+            type="button"
+            data-agent-action-id={`${provider}.sign-in-window.close`}
+            data-agent-effect-class="reversible_state_change"
+            disabled={state.busy || !state.open}
+            onClick={() => void closeSignInWindow(provider)}
+          >
+            Close without saving
+          </button>
+        </div>
+        {state.message ? <p role="status" data-testid={`${provider}-sign-in-window-message`}>{state.message}</p> : null}
+      </div>
+    );
   }
 
   async function refreshYoutubeProtectionStatuses(
@@ -3684,6 +3842,7 @@ export function OptionsPage() {
                 </label>
               </>
             )}
+            {renderSignInWindowControls("tiktok")}
             <div className="options-grid">
               <label>
                 API hostname (advanced)
@@ -4068,6 +4227,8 @@ export function OptionsPage() {
           </span>
         </div>
 
+        {renderSignInWindowControls("youtube")}
+
         {authBrowserSource === "chrome" ? (
           <p role="status" data-testid="youtube-chrome-session-state">
             {authJson.trim()
@@ -4335,6 +4496,8 @@ export function OptionsPage() {
                   : "Complete the three steps below. New users do not need to export or paste cookies."}
           </span>
         </div>
+
+        {renderSignInWindowControls("instagram")}
 
         <ol className="youtube-auth-steps">
           <li>

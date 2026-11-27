@@ -55,6 +55,7 @@ pub(crate) use search_groups::{job_group_key, BlankJobGroups};
 pub(crate) mod playlist_index;
 #[path = "provider_index.rs"]
 mod provider_index;
+pub mod sign_in_window;
 pub(crate) mod surreal_tiktok;
 pub use surreal_tiktok::TiktokAuthStatus;
 pub(crate) use surreal_tiktok::{trial_tiktok_download, trial_tiktok_refresh};
