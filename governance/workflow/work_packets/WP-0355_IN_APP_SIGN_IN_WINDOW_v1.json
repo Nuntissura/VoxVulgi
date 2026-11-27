@@ -24,10 +24,13 @@
     "product/desktop/src/pages/OptionsPage.tsx",
     "product/desktop/src/App.css"
   ],
-  "verified_scope": [],
+  "verified_scope": [
+    "Engine sign_in_window tests 3 passed; desktop test program 97 passed including only_the_main_window_reaches_app_commands; 253 contract tests and the typecheck pass.",
+    "Build build3 at b2dc3b2: exit 0; setup sha256 de3d799ec8ff2d3a3712ce86158a67eb017311a91953363ae8d273d013f66e0f; portable zip sha256 dd7ea30aa9ab070097f211cb9a5fc3aefb569bd053ab727763d98e18347a1e1f; version and changelog unchanged.",
+    "Hidden run 3 on a clean profile, through the Options controls for each service: window opened, save while signed out refused and window kept, close removed the window and its data folder within 10 s, main window still answers commands, trace rows carry service and action only."
+  ],
   "remaining_scope": [
-    "Hidden app-boundary run for the three services.",
-    "Operator live sign-in for YouTube, Instagram and TikTok in the visible app; whether Google allows sign-in in the window is unknown until then."
+    "Operator live sign-in for YouTube, Instagram and TikTok in the visible app, and each service's sign-in test on the saved session; whether Google allows sign-in in the window is unknown until then."
   ],
   "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/"
 }
