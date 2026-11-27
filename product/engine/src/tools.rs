@@ -730,12 +730,81 @@ pub fn stage_instagram_profile_enumerator(paths: &AppPaths) -> Result<std::path:
     Ok(script)
 }
 
-fn instagram_profile_enumerator_version(paths: &AppPaths) -> Option<String> {
+/// The instaloader the app runs: the runtime's own copy when it is the pinned release; for a managed
+/// runtime whose copy is older, the verified download of the pinned release kept beside the runtime
+/// (its Python module comes from the downloaded wheel, put first on the enumerator's path).
+pub struct InstagramProvider {
+    pub executable: std::path::PathBuf,
+    pub module_path: Option<std::path::PathBuf>,
+}
+
+/// Read by the enumerator script, which puts this wheel first on its import path.
+pub const INSTALOADER_MODULE_ENV: &str = "VOXVULGI_INSTALOADER_MODULE";
+
+fn downloaded_instagram_provider_files(paths: &AppPaths) -> (std::path::PathBuf, std::path::PathBuf) {
+    let manifest = pinned_dependency_manifest::manifest();
+    let directory = paths.instagram_provider_downloads_dir().join(&manifest.instagram_profile_provider.version);
+    let mut executable = directory.join("instaloader");
+    if cfg!(windows) {
+        executable.set_extension("exe");
+    }
+    let wheel = directory.join(format!("instaloader-{}-py3-none-any.whl", manifest.instagram_profile_enumerator.version));
+    (executable, wheel)
+}
+
+fn instagram_executable_is_pinned(executable: &Path) -> bool {
+    let pin = &pinned_dependency_manifest::manifest().instagram_profile_provider;
+    std::fs::metadata(executable).is_ok_and(|metadata| metadata.len() == pin.executable_bytes)
+        && file_sha256_hex(executable).is_some_and(|hash| hash.eq_ignore_ascii_case(&pin.executable_sha256_hex))
+        && tool_version_first_line_with_arg(executable, "--version").is_some_and(|version| version.trim() == pin.version)
+}
+
+pub fn instagram_provider(paths: &AppPaths) -> InstagramProvider {
+    let own = paths.instagram_profile_provider_exe();
+    if paths.managed_offline() && !instagram_executable_is_pinned(&own) {
+        let pin = &pinned_dependency_manifest::manifest().instagram_profile_enumerator;
+        let (executable, wheel) = downloaded_instagram_provider_files(paths);
+        if exact_regular_file_matches(&wheel, pin.file_bytes, &pin.sha256_hex) && instagram_executable_is_pinned(&executable) {
+            return InstagramProvider { executable, module_path: Some(wheel) };
+        }
+    }
+    InstagramProvider { executable: own, module_path: None }
+}
+
+/// Downloads the pinned instaloader release and wheel for a managed runtime whose own copy is not
+/// the pinned one, verifying the exact pinned sizes and hashes. The runtime generation is untouched.
+fn download_instagram_provider(paths: &AppPaths) -> Result<()> {
+    static DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = DOWNLOAD.lock().map_err(|_| EngineError::InstallFailed("Instagram provider download lock is poisoned".into()))?;
+    let manifest = pinned_dependency_manifest::manifest();
+    let (pin, module) = (&manifest.instagram_profile_provider, &manifest.instagram_profile_enumerator);
+    let (executable, wheel) = downloaded_instagram_provider_files(paths);
+    let directory = executable.parent().ok_or_else(|| EngineError::InstallFailed("Instagram provider folder is invalid".into()))?;
+    std::fs::create_dir_all(directory)?;
+    if !instagram_executable_is_pinned(&executable) {
+        let archive = directory.join(format!("instaloader-{}.zip", pin.version));
+        download_verified_file(&pin.url, &archive, pin.file_bytes, &pin.sha256_hex, "Instagram profile provider")?;
+        extract_zip_strip_prefix(&archive, directory, "")?;
+        let _ = std::fs::remove_file(&archive);
+        if !instagram_executable_is_pinned(&executable) {
+            return Err(EngineError::InstallFailed(format!(
+                "the downloaded Instagram profile provider {} failed byte/version verification", pin.version,
+            )));
+        }
+    }
+    download_verified_file(&module.url, &wheel, module.file_bytes, &module.sha256_hex, "Instagram profile enumerator wheel")
+}
+
+fn instagram_profile_enumerator_version(paths: &AppPaths, module_path: Option<&Path>) -> Option<String> {
     let python = python_venv_python_path(paths).ok()?;
-    let output = crate::cmd::command(python)
-        .args(["-c", "import instaloader; print(instaloader.__version__)"])
-        .owned_output()
-        .ok()?;
+    let mut command = crate::cmd::command(python);
+    // Same import order as the enumerator script (the runtime Python ignores PYTHONPATH).
+    command.args(["-c", "import os, sys\nif os.environ.get('VOXVULGI_INSTALOADER_MODULE'): sys.path.insert(0, os.environ['VOXVULGI_INSTALOADER_MODULE'])\nimport instaloader; print(instaloader.__version__)"])
+        .env("PYTHONNOUSERSITE", "1");
+    if let Some(module_path) = module_path {
+        command.env(INSTALOADER_MODULE_ENV, module_path);
+    }
+    let output = command.owned_output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -746,20 +815,13 @@ fn instagram_profile_enumerator_version(paths: &AppPaths) -> Option<String> {
 
 pub fn instagram_profile_provider_status(paths: &AppPaths) -> InstagramProfileProviderStatus {
     let pin = &pinned_dependency_manifest::manifest().instagram_profile_provider;
-    let executable = paths.instagram_profile_provider_exe();
-    let size_matches = std::fs::metadata(&executable)
-        .map(|metadata| metadata.len() == pin.executable_bytes)
-        .unwrap_or(false);
-    let hash_matches = size_matches
-        && file_sha256_hex(&executable)
-            .is_some_and(|hash| hash.eq_ignore_ascii_case(&pin.executable_sha256_hex));
-    let version_matches = hash_matches
-        && tool_version_first_line_with_arg(&executable, "--version")
-            .is_some_and(|version| version.trim() == pin.version);
+    let provider = instagram_provider(paths);
+    let executable = provider.executable;
+    let version_matches = instagram_executable_is_pinned(&executable);
     let script = embedded_instagram_enumerator_path(paths);
     let enumerator_embedded_available = !INSTAGRAM_PROFILE_ENUMERATOR_SCRIPT.is_empty();
     let enumerator_ready = enumerator_embedded_available
-        && instagram_profile_enumerator_version(paths)
+        && instagram_profile_enumerator_version(paths, provider.module_path.as_deref())
             .is_some_and(|version| version == pinned_dependency_manifest::manifest().instagram_profile_enumerator.version);
     InstagramProfileProviderStatus {
         installed: version_matches,
@@ -883,9 +945,21 @@ pub fn install_instagram_profile_provider(
 }
 
 pub fn ensure_instagram_profile_provider(paths: &AppPaths) -> Result<std::path::PathBuf> {
-    let status = instagram_profile_provider_status(paths);
+    ensure_instagram_provider(paths).map(|provider| provider.executable)
+}
+
+/// Ready provider, downloading the pinned release first when a managed runtime carries another one.
+pub fn ensure_instagram_provider(paths: &AppPaths) -> Result<InstagramProvider> {
+    let mut status = instagram_profile_provider_status(paths);
+    if !(status.installed && status.enumerator_ready)
+        && paths.managed_offline()
+        && !instagram_executable_is_pinned(&paths.instagram_profile_provider_exe())
+    {
+        download_instagram_provider(paths)?;
+        status = instagram_profile_provider_status(paths);
+    }
     if status.installed && status.enumerator_ready {
-        return Ok(paths.instagram_profile_provider_exe());
+        return Ok(instagram_provider(paths));
     }
     Err(EngineError::InstallFailed(
         status
@@ -14375,6 +14449,65 @@ mod tests {
         assert_eq!(kokoro_cache_repo(&managed), generation.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
         assert_ne!(kokoro_cache_repo(&managed), base.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
         assert_eq!(kokoro_cache_repo(&AppPaths::new(base.clone())), base.join("cache/huggingface/hub/models--hexgrad--Kokoro-82M"));
+    }
+}
+
+#[cfg(test)]
+mod wp0355_instagram_download_tests {
+    use super::*;
+
+    /// Needs the pinned instaloader release: set VOXVULGI_TEST_INSTALOADER_DIR to a folder holding
+    /// the pinned `instaloader.exe` and wheel (it runs `instaloader --version`).
+    #[test]
+    #[ignore]
+    fn a_managed_runtime_with_another_instaloader_uses_only_a_verified_download() {
+        let source = std::path::PathBuf::from(std::env::var_os("VOXVULGI_TEST_INSTALOADER_DIR").expect("VOXVULGI_TEST_INSTALOADER_DIR"));
+        let module = &pinned_dependency_manifest::manifest().instagram_profile_enumerator;
+        let wheel_name = format!("instaloader-{}-py3-none-any.whl", module.version);
+        let directory = tempfile::tempdir().unwrap();
+        let generation = directory.path().join("runtime/generations/runtime-1");
+        let paths = AppPaths::managed_for_test(directory.path().join("user"), generation);
+        // The runtime's own copy is another release.
+        std::fs::create_dir_all(paths.instagram_profile_provider_dir()).unwrap();
+        std::fs::write(paths.instagram_profile_provider_exe(), b"older instaloader").unwrap();
+        assert_eq!(instagram_provider(&paths).executable, paths.instagram_profile_provider_exe());
+        assert!(instagram_provider(&paths).module_path.is_none());
+
+        let (executable, wheel) = downloaded_instagram_provider_files(&paths);
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::copy(source.join("instaloader.exe"), &executable).unwrap();
+        // Without the verified wheel the download is not used.
+        assert_eq!(instagram_provider(&paths).executable, paths.instagram_profile_provider_exe());
+        std::fs::write(&wheel, b"tampered wheel").unwrap();
+        assert!(instagram_provider(&paths).module_path.is_none());
+        std::fs::copy(source.join(&wheel_name), &wheel).unwrap();
+        let provider = instagram_provider(&paths);
+        assert_eq!(provider.executable, executable);
+        assert_eq!(provider.module_path.as_deref(), Some(wheel.as_path()));
+        // A tampered download executable is refused again.
+        std::fs::write(&executable, b"tampered executable").unwrap();
+        assert_eq!(instagram_provider(&paths).executable, paths.instagram_profile_provider_exe());
+        // An isolated profile never uses a download.
+        assert!(instagram_provider(&AppPaths::new(directory.path().join("isolated"))).module_path.is_none());
+    }
+
+    /// Downloads from the pinned GitHub and PyPI addresses. Set VOXVULGI_TEST_MANAGED_GENERATION to
+    /// a scratch copy of a managed runtime generation whose instaloader is another release; the
+    /// download lands in that copy's runtime root, never in the generation itself.
+    #[test]
+    #[ignore]
+    fn a_managed_runtime_with_another_instaloader_downloads_the_pinned_release_and_is_ready() {
+        let generation = std::path::PathBuf::from(std::env::var_os("VOXVULGI_TEST_MANAGED_GENERATION").expect("VOXVULGI_TEST_MANAGED_GENERATION"));
+        let user = tempfile::tempdir().unwrap();
+        let paths = AppPaths::managed_for_test(user.path().to_path_buf(), generation.clone());
+        assert!(!instagram_executable_is_pinned(&paths.instagram_profile_provider_exe()));
+        let own_before = file_sha256_hex(&paths.instagram_profile_provider_exe());
+        let provider = ensure_instagram_provider(&paths).expect("pinned provider after download");
+        assert!(provider.executable.starts_with(paths.instagram_provider_downloads_dir()));
+        assert!(provider.module_path.is_some());
+        let status = instagram_profile_provider_status(&paths);
+        assert!(status.installed && status.enumerator_ready, "{:?}", status.readiness_error);
+        assert_eq!(file_sha256_hex(&paths.instagram_profile_provider_exe()), own_before, "the generation is unchanged");
     }
 }
 

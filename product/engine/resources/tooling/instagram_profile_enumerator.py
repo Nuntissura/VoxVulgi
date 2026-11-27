@@ -2,9 +2,15 @@ import argparse
 from contextlib import redirect_stderr
 import io
 import json
+import os
 import sys
 from itertools import islice
 from datetime import timezone
+
+# The app's verified download of the pinned instaloader wheel, when the runtime carries another
+# release. The runtime Python ignores PYTHONPATH (its ._pth file), so the path is added here.
+if os.environ.get("VOXVULGI_INSTALOADER_MODULE"):
+    sys.path.insert(0, os.environ["VOXVULGI_INSTALOADER_MODULE"])
 
 import instaloader
 

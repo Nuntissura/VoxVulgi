@@ -3873,9 +3873,11 @@ export function OptionsPage() {
                   </button>
                 </div>
               </>
-            ) : (
-              <>
-                <p>These defaults apply to both lanes. A subscription-specific browser selection overrides the global browser session.</p>
+            ) : null}
+            {/* The browser choice stays available beside a saved session: an account that signs in
+                with Google signs in to TikTok in Firefox, and VoxVulgi reads that session. */}
+            <>
+                <p>These defaults apply to both lanes. A subscription-specific browser selection overrides the global browser session. If you sign in to TikTok with Google, sign in in Firefox and choose Firefox here.</p>
                 <label>
                   Browser session
                   <select
@@ -3892,8 +3894,7 @@ export function OptionsPage() {
                     <option value="opera">Opera</option>
                   </select>
                 </label>
-              </>
-            )}
+            </>
             {renderSignInWindowControls("tiktok")}
             <div className="options-grid">
               <label>

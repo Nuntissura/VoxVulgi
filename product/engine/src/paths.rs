@@ -366,6 +366,12 @@ impl AppPaths {
         self.runtime_root.join("download_engines")
     }
 
+    /// Writable, app-managed download of the pinned Instagram provider for a managed runtime whose
+    /// own copy is not the pinned release (WP-0355). Lives with the runtime, like the download engines.
+    pub fn instagram_provider_downloads_dir(&self) -> PathBuf {
+        self.runtime_root.join("tool_downloads").join("instagram_profile_provider")
+    }
+
     pub fn runtime_mode(&self) -> RuntimeMode {
         self.runtime_mode
     }
@@ -1224,10 +1230,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// (app version, earlier app version): the app also runs on a runtime generation qualified for
-/// the earlier version. 0.2.1 uses the runtime inputs 0.1.208 was qualified with, unchanged apart
-/// from yt-dlp, which the app's download-engine workflow updates, so installing the 0.2.1 setup
-/// keeps the installed 0.1.208 runtime (operator decision 2026-11-27, WP-0354: setup and portable
-/// builds, no offline ISO).
+/// the earlier version. The 0.1.208 runtime differs from what 0.2.1 pins in yt-dlp (the
+/// download-engine workflow updates it) and in instaloader (4.15.3 against the 4.16 pin; the app
+/// downloads the pinned release, see `tools::ensure_instagram_provider`), so installing the 0.2.1
+/// setup keeps the installed 0.1.208 runtime (operator decision 2026-11-27, WP-0354/WP-0355: setup
+/// and portable builds, no offline ISO).
 const EARLIER_QUALIFIED_RUNTIME_VERSIONS: &[(&str, &str)] = &[("0.2.1", "0.1.208")];
 
 fn validate_managed_runtime_manifest(

@@ -400,11 +400,14 @@ pub(crate) fn enumerate(
     let global_cookie = (auth_required && subscription_cookie.is_none())
         .then(|| trial_cookie_config_path(paths)).transpose()?;
     let _slot = provider_slot(canceled)?;
-    tools::ensure_instagram_profile_provider(paths)?;
+    let provider = tools::ensure_instagram_provider(paths)?;
     let mut command = cmd::command(tools::python_venv_python_path(paths)?);
     command
         .arg(tools::stage_instagram_profile_enumerator(paths)?)
         .env("PYTHONNOUSERSITE", "1");
+    if let Some(module_path) = provider.module_path {
+        command.env(tools::INSTALOADER_MODULE_ENV, module_path);
+    }
     configure(&mut command);
     if let Some(auth_config) = subscription_cookie.as_ref().map(|cookie| &cookie.0).or(global_cookie.as_ref()) {
         command.arg("--verified-auth-cookie-config").arg(auth_config);
