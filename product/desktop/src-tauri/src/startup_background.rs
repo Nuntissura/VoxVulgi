@@ -891,7 +891,8 @@ pub(super) fn start(
     let startup_for_thread = Arc::clone(startup);
     let paths_for_bundle = paths.clone();
     std::thread::spawn(move || {
-        let _verification = verification;
+        let verification_gate = verification;
+        let warm_store = Arc::clone(&store);
         let (startup, paths) = (&startup_for_thread, &paths_for_bundle);
         hydration_step(startup, paths, "bundle_discovery", "running", Some("running"), None);
         hydration_step(startup, paths, "bundle_application", "running", None, None);
@@ -964,9 +965,23 @@ pub(super) fn start(
             startup, paths, "provider_attestation_publish",
             if verification.is_ok() { "ready" } else { "error" }, None, verification.as_ref().err().cloned(),
         );
+        let verified = verification.is_ok();
         let (phase, error) = offline_provider_verification_startup_outcome(verification);
         hydration_step(startup, paths, phase, phase, Some(phase), error);
+        // YouTube work may start now; the helper start below does not hold it.
+        drop(verification_gate);
+        if verified && youtube_sign_in_saved(paths) {
+            let _ = tools::warm_trial_youtube_po_provider(paths, &warm_store);
+        }
     });
+}
+
+/// A YouTube sign-in is saved and YouTube has not rejected it, so the helper will be needed.
+fn youtube_sign_in_saved(paths: &AppPaths) -> bool {
+    voxvulgi_engine::config::load_youtube_auth_config(paths).is_ok_and(|auth| {
+        auth.netscape_cookie_json.as_deref().is_some_and(|cookie| !cookie.trim().is_empty())
+            && auth.reconnect_required_at_ms.is_none()
+    })
 }
 
 #[cfg(test)]

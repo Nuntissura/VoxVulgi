@@ -1500,6 +1500,10 @@ input[type="checkbox"] {
   border-left-color: #b7791f;
 }
 
+.sign-in-status[data-state="testing"] {
+  border-left-color: #2b6cb0;
+}
+
 .sign-in-message {
   margin: 8px 0 0;
   color: var(--ink-soft);

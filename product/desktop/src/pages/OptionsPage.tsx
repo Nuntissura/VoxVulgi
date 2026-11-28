@@ -69,8 +69,10 @@ import {
 } from "../lib/optionsSettingsRegistry";
 import {
   reconcileYoutubeAuthStatus,
+  youtubeAuthTestProgressText,
   type ReconciledYoutubeAuthStatus,
   type YoutubeAuthStatusReceipt,
+  type YoutubeAuthTestProgress,
 } from "../lib/youtubeAuthStatus";
 import {
   reconcileInstagramAuthStatus,
@@ -477,7 +479,7 @@ const SIGN_IN_WINDOW_LABELS: Record<SignInWindowProvider, string> = { youtube: "
 const SIGN_IN_WINDOW_IDLE: SignInWindowState = { open: false, busy: false, message: "" };
 /** What a service's sign-in strip shows. TikTok has no sign-in test, so `onTest` is absent. */
 type SignInView = {
-  state: "ready" | "reconnect" | "incomplete" | "unchecked" | "disconnected";
+  state: "ready" | "reconnect" | "incomplete" | "unchecked" | "disconnected" | "testing";
   title: string;
   detail: string;
   signedIn: boolean;
@@ -721,6 +723,33 @@ export function OptionsPage() {
   // Sign-in happens only in the sign-in window; these hold the saved sign-in's status and test.
   const [authBusy, setAuthBusy] = useState(false);
   const [authPreflightBusy, setAuthPreflightBusy] = useState(false);
+  // Each test run's number; only the latest run clears Testing (the capability epoch also
+  // changes when the tab is left, so it cannot).
+  const youtubeTestRunRef = useRef(0);
+  const instagramTestRunRef = useRef(0);
+  // While the test runs: what it waits for and how long it has run, read once a second.
+  const [authTestStartedAtMs, setAuthTestStartedAtMs] = useState(0);
+  const [authTestProgress, setAuthTestProgress] = useState<YoutubeAuthTestProgress | null>(null);
+  const [authTestNowMs, setAuthTestNowMs] = useState(0);
+  useEffect(() => {
+    if (!authPreflightBusy) {
+      setAuthTestProgress(null);
+      return;
+    }
+    const started = Date.now();
+    setAuthTestStartedAtMs(started);
+    setAuthTestNowMs(started);
+    let active = true;
+    const read = () => {
+      setAuthTestNowMs(Date.now());
+      invoke<YoutubeAuthTestProgress | null>("config_youtube_auth_preflight_progress")
+        .then((progress) => { if (active && progress) setAuthTestProgress(progress); })
+        .catch(() => undefined);
+    };
+    read();
+    const timer = window.setInterval(read, 1000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [authPreflightBusy]);
   const [authPreflightUrl, setAuthPreflightUrl] = useState(DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL);
   const [authMessage, setAuthMessage] = useState("");
   const [authResultState, setAuthResultState] = useState<YoutubeAuthResultState>("idle");
@@ -944,6 +973,7 @@ export function OptionsPage() {
         });
         applyYoutubeAuthStatusReceipt(saved);
         patchSignInWindow(provider, { open: false, message: "Sign-in saved. Testing it with YouTube…" });
+        ++youtubeTestRunRef.current;
         setAuthPreflightBusy(true);
         try {
           const result = await invoke<YoutubeAuthPreflightResult>("config_youtube_auth_preflight", {
@@ -974,6 +1004,7 @@ export function OptionsPage() {
         });
         applyInstagramAuthStatusReceipt(saved);
         patchSignInWindow(provider, { open: false, message: "Sign-in saved. Testing it with Instagram…" });
+        ++instagramTestRunRef.current;
         setIgAuthPreflightBusy(true);
         try {
           const result = await invoke<InstagramAuthPreflightReceipt>("config_instagram_auth_preflight", {
@@ -2031,6 +2062,7 @@ export function OptionsPage() {
 
   async function testCurrentYoutubeAuth() {
     const capabilityEpoch = beginYoutubeCapabilityEpoch(youtubeCapabilityEpochRef);
+    const run = ++youtubeTestRunRef.current;
     const target = authPreflightUrl.trim() || DEFAULT_YOUTUBE_AUTH_PREFLIGHT_URL;
     setAuthPreflightBusy(true);
     setAuthMessage("");
@@ -2048,8 +2080,11 @@ export function OptionsPage() {
       setAuthResultState("failure");
       setCapabilityReceipt({ provider: "youtube", status: "failure", checkedAtMs: Date.now(), target, message });
     } finally {
-      if (isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) {
+      // The run that set Testing clears it. Leaving the tab during the test makes its result
+      // stale, but the test still ended; the status strip reloads the saved result.
+      if (youtubeTestRunRef.current === run) {
         setAuthPreflightBusy(false);
+        if (!isCurrentYoutubeCapabilityEpoch(youtubeCapabilityEpochRef, capabilityEpoch)) settleRunningReceipt("youtube");
       }
     }
   }
@@ -2075,10 +2110,12 @@ export function OptionsPage() {
   const authTestIncomplete = authSignedIn && !authNeedsReconnect && authResultState === "failure";
   const authIsReady = authSignedIn && !authNeedsReconnect && !authTestIncomplete && Boolean(authLastVerifiedAtMs);
   const youtubeSignInView: SignInView = {
-    ...(authIsReady
+    ...(authPreflightBusy
+      ? { state: "testing" as const, title: "Testing the sign-in", detail: youtubeAuthTestProgressText(authTestProgress, authTestStartedAtMs, authTestNowMs) }
+      : authIsReady
       ? { state: "ready" as const, title: "Signed in", detail: `YouTube accepted the sign-in on ${formatAuthCheckedAt(authLastVerifiedAtMs)}.` }
       : authNeedsReconnect
-        ? { state: "reconnect" as const, title: "Sign in again", detail: "YouTube no longer accepts the saved sign-in. Downloads that need it wait until you sign in again." }
+        ? { state: "reconnect" as const, title: "Sign in again", detail: "YouTube does not accept the saved sign-in. Downloads that need it wait until you sign in again." }
         : authTestIncomplete
           ? { state: "incomplete" as const, title: "Test did not finish", detail: "VoxVulgi could not finish the test, so the sign-in was neither accepted nor rejected. The reason is in the detail below; test again." }
           : authSignedIn
@@ -2176,6 +2213,7 @@ export function OptionsPage() {
     setIgAuthPreflightBusy(true);
     setIgAuthMessage("");
     const capabilityEpoch = beginInstagramCapabilityEpoch(instagramCapabilityEpochRef);
+    const run = ++instagramTestRunRef.current;
     const currentRevision = instagramAuthRevisionRef.current;
     const target = igAuthPreflightUrl.trim() || DEFAULT_INSTAGRAM_AUTH_PREFLIGHT_URL;
     setCapabilityReceipt({ provider: "instagram", status: "running", checkedAtMs: Date.now(), target, message: "Testing the Instagram sign-in…" });
@@ -2194,8 +2232,10 @@ export function OptionsPage() {
         setCapabilityReceipt({ provider: "instagram", status: "failure", checkedAtMs: Date.now(), target, message });
       }
     } finally {
-      if (isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) {
+      // As for YouTube: the run that set Testing clears it, also after the tab was left.
+      if (instagramTestRunRef.current === run) {
         setIgAuthPreflightBusy(false);
+        if (!isCurrentInstagramCapabilityEpoch(instagramCapabilityEpochRef, capabilityEpoch)) settleRunningReceipt("instagram");
       }
     }
   }
@@ -2918,6 +2958,14 @@ export function OptionsPage() {
       setSettingsSearch("");
       setSearchActiveIndex(0);
     }
+  }
+
+  // A test whose result was dropped because the tab was left still ended: its receipt must not
+  // stay "Running".
+  function settleRunningReceipt(provider: OptionsCapabilityReceipt["provider"]) {
+    setCapabilityReceipt((receipt) => receipt?.provider === provider && receipt.status === "running"
+      ? { ...receipt, status: "stale", message: "The test ended while another tab was open. The status above shows its saved result." }
+      : receipt);
   }
 
   function markCapabilityReceiptStale(provider: OptionsCapabilityReceipt["provider"], message: string) {

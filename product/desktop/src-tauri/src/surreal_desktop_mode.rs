@@ -1867,6 +1867,12 @@ async fn config_youtube_auth_preflight(
     }).await.map_err(|error| error.to_string())?
 }
 
+/// The phase of the running YouTube sign-in test; Options shows it while the test runs.
+#[tauri::command]
+fn config_youtube_auth_preflight_progress() -> Option<jobs::YoutubeAuthPreflightProgress> {
+    jobs::youtube_auth_preflight_progress()
+}
+
 fn instagram_auth_status(revision: jobs::InstagramAuthRevision) -> super::InstagramAuthConfigStatus {
     super::InstagramAuthConfigStatus {
         configured: revision.configured,
@@ -2625,7 +2631,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::image_subscriptions_queue_one, self::image_subscriptions_queue_due,
             // Sign-in happens only in the sign-in window; these read, test and clear its session.
             self::config_youtube_auth_get, self::config_youtube_auth_clear,
-            self::config_youtube_auth_preflight,
+            self::config_youtube_auth_preflight, self::config_youtube_auth_preflight_progress,
             self::config_instagram_auth_get, self::config_instagram_auth_clear,
             self::config_instagram_auth_preflight,
             self::config_tiktok_auth_get, self::config_tiktok_auth_clear,
@@ -2752,6 +2758,10 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
         "apply_offline_bundle_if_present(paths, &resource_dir)",
         "tools::verify_trial_youtube_po_provider_installation(&verification_paths, &store)",
         "publish_provider_verification_progress(startup, paths, &progress);",
+        // The helper starts early only after the verification ended and released YouTube work.
+        "drop(verification_gate);",
+        "if verified && youtube_sign_in_saved(paths) {",
+        "tools::warm_trial_youtube_po_provider(paths, &warm_store);",
     ]);
 }
 

@@ -4849,6 +4849,28 @@ pub(crate) fn ensure_trial_youtube_po_provider(
     })
 }
 
+/// Starts the YouTube helper after the startup verification, so the first YouTube test or
+/// download does not wait for it. Runs the same authenticated start as YouTube work; a helper
+/// that is already running is reused. Records how long the start took.
+pub fn warm_trial_youtube_po_provider(
+    paths: &AppPaths,
+    store: &crate::surreal_trial::SurrealTrial,
+) -> Result<()> {
+    let started = std::time::Instant::now();
+    let result = ensure_trial_youtube_po_provider(paths, store);
+    let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    let (level, details) = match &result {
+        Ok(status) => ("info", serde_json::json!({
+            "outcome": "running", "elapsed_ms": elapsed_ms, "helper_startup_ms": status.startup_ms,
+        })),
+        Err(error) => ("warn", serde_json::json!({
+            "outcome": "failed", "elapsed_ms": elapsed_ms, "error": error.to_string(),
+        })),
+    };
+    crate::diagnostics::emit_trace_event(paths, "youtube_helper_warm_start", level, details);
+    result.map(|_| ())
+}
+
 pub fn probe_trial_youtube_po_provider(
     paths: &AppPaths,
     store: &crate::surreal_trial::SurrealTrial,

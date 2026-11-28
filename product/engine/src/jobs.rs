@@ -1903,7 +1903,110 @@ pub fn surreal_youtube_auth_preflight(
     youtube_auth_preflight_with_store(paths, url, Some(store))
 }
 
+/// What the running YouTube sign-in test is waiting for, so Options can say it while it runs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct YoutubeAuthPreflightProgress {
+    pub started_at_ms: i64,
+    /// `preparing`, `starting_helper`, `verifying_helper` or `asking_youtube`. (A trace key that
+    /// contains "file" is redacted, so no phase name does.)
+    pub phase: &'static str,
+    pub phase_started_at_ms: i64,
+}
+
+struct YoutubeAuthPreflightRun {
+    progress: YoutubeAuthPreflightProgress,
+    thread: std::thread::ThreadId,
+    started: std::time::Instant,
+    phase_started: std::time::Instant,
+    durations_ms: Vec<(&'static str, u64)>,
+}
+
+impl YoutubeAuthPreflightRun {
+    fn close_phase(&mut self) {
+        let elapsed = self.phase_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        self.durations_ms.push((self.progress.phase, elapsed));
+    }
+}
+
+fn youtube_auth_preflight_slot() -> &'static std::sync::Mutex<Option<YoutubeAuthPreflightRun>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<YoutubeAuthPreflightRun>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(Default::default)
+}
+
+/// The phase of the YouTube sign-in test running in this process, if one is running.
+pub fn youtube_auth_preflight_progress() -> Option<YoutubeAuthPreflightProgress> {
+    youtube_auth_preflight_slot().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref().map(|run| run.progress.clone())
+}
+
+/// Moves the running test to `phase`. Only the thread running the test moves it, so a download
+/// that runs at the same time does not.
+fn youtube_auth_preflight_enter(phase: &'static str) {
+    let mut slot = youtube_auth_preflight_slot().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(run) = slot.as_mut().filter(|run| run.thread == std::thread::current().id()) else { return };
+    if run.progress.phase == phase {
+        return;
+    }
+    run.close_phase();
+    run.progress.phase = phase;
+    run.progress.phase_started_at_ms = now_ms();
+    run.phase_started = std::time::Instant::now();
+}
+
+/// Publishes the test's phase while it runs and, when it ends, writes one trace row with the time
+/// each phase took.
+struct YoutubeAuthPreflightPhases<'a> {
+    paths: &'a AppPaths,
+    outcome: &'static str,
+}
+
+impl<'a> YoutubeAuthPreflightPhases<'a> {
+    fn begin(paths: &'a AppPaths) -> Self {
+        let started_at_ms = now_ms();
+        let now = std::time::Instant::now();
+        *youtube_auth_preflight_slot().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(YoutubeAuthPreflightRun {
+            progress: YoutubeAuthPreflightProgress { started_at_ms, phase: "preparing", phase_started_at_ms: started_at_ms },
+            thread: std::thread::current().id(),
+            started: now,
+            phase_started: now,
+            durations_ms: Vec::new(),
+        });
+        Self { paths, outcome: "error" }
+    }
+}
+
+impl Drop for YoutubeAuthPreflightPhases<'_> {
+    fn drop(&mut self) {
+        let run = youtube_auth_preflight_slot().lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let Some(mut run) = run else { return };
+        run.close_phase();
+        let phases: serde_json::Map<String, serde_json::Value> = run.durations_ms.iter()
+            .map(|(phase, ms)| (format!("{phase}_ms"), serde_json::json!(ms))).collect();
+        append_engine_diagnostics_trace_row_best_effort(self.paths, "youtube_auth_preflight_phases", "info", serde_json::json!({
+            "outcome": self.outcome,
+            "total_ms": run.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            "phases": phases,
+        }));
+    }
+}
+
 fn youtube_auth_preflight_with_store(
+    paths: &AppPaths,
+    url: Option<String>,
+    store: Option<&crate::surreal_trial::SurrealTrial>,
+) -> Result<YoutubeAuthPreflightResult> {
+    let mut phases = YoutubeAuthPreflightPhases::begin(paths);
+    let result = youtube_auth_preflight_phased(paths, url, store);
+    phases.outcome = match &result {
+        Ok(found) if found.ok => "accepted",
+        Ok(found) if found.session_rejected => "rejected",
+        Ok(_) => "not_finished",
+        Err(_) => "error",
+    };
+    result
+}
+
+fn youtube_auth_preflight_phased(
     paths: &AppPaths,
     url: Option<String>,
     store: Option<&crate::surreal_trial::SurrealTrial>,
@@ -1927,9 +2030,24 @@ fn youtube_auth_preflight_with_store(
         });
     };
 
-    let cookie_file = write_auth_cookie_as_netscape_temp_file(paths, &url, &auth_cookie)?;
     let auth_key = youtube_auth_material_key_from_cookie(&auth_cookie);
+    // yt-dlp uses a session as a YouTube account only when it holds these cookies; without them a
+    // public video still plays signed out, so the test below would pass without an account.
+    if !youtube_session_has_account_cookies(&auth_cookie_to_netscape_text(&url, &auth_cookie)?) {
+        let checked_at_ms = now_ms();
+        config::mark_youtube_auth_reconnect_required(paths, checked_at_ms)?;
+        return Ok(YoutubeAuthPreflightResult {
+            ok: false,
+            url,
+            title: None,
+            message: YOUTUBE_SESSION_WITHOUT_ACCOUNT.to_string(),
+            checked_at_ms,
+            session_rejected: true,
+        });
+    }
+    let cookie_file = write_auth_cookie_as_netscape_temp_file(paths, &url, &auth_cookie)?;
     let mut args = build_youtube_auth_preflight_args(&url, cookie_file.to_string_lossy().as_ref());
+    youtube_auth_preflight_enter("starting_helper");
     let js_runtime_available =
         match append_yt_dlp_runtime_args_with(paths, &mut args, &url, true, store) {
             Ok(value) => value,
@@ -1938,11 +2056,25 @@ fn youtube_auth_preflight_with_store(
                 return Err(error);
             }
         };
+    youtube_auth_preflight_enter("verifying_helper");
     // A public URL must not pass as a signed-in result, so there is no guest retry here.
     let output_res = run_yt_dlp_output_mode(paths, &args, None, 90, None, false, None, store);
     let _ = std::fs::remove_file(&cookie_file);
 
     match output_res {
+        // yt-dlp goes on signed out, with only a warning, when YouTube drops the account cookies.
+        Ok(output) if yt_dlp_reported_account_cookies_invalid(&output.stderr) => {
+            let checked_at_ms = now_ms();
+            config::mark_youtube_auth_reconnect_required(paths, checked_at_ms)?;
+            Ok(YoutubeAuthPreflightResult {
+                ok: false,
+                url,
+                title: None,
+                message: YOUTUBE_SESSION_COOKIES_INVALID.to_string(),
+                checked_at_ms,
+                session_rejected: true,
+            })
+        }
         Ok(output) => {
             clear_youtube_auth_block_for_key(paths, &auth_key)?;
             let title = String::from_utf8_lossy(&output.stdout)
@@ -5953,12 +6085,51 @@ fn append_yt_dlp_limit_rate_option(args: &mut Vec<String>, limit_rate: Option<&s
     }
 }
 
+const YOUTUBE_SESSION_WITHOUT_ACCOUNT: &str =
+    "The saved sign-in holds no YouTube account, so YouTube would treat VoxVulgi as signed out. Sign in to YouTube again.";
+const YOUTUBE_SESSION_COOKIES_INVALID: &str =
+    "YouTube no longer accepts the saved sign-in; yt-dlp continued signed out. Sign in to YouTube again.";
+
+/// True when the Netscape cookie text holds the cookies that make yt-dlp use it as a YouTube
+/// account: `LOGIN_INFO` and one of the SAPISID cookies (yt-dlp `_has_auth_cookies`). Only names
+/// and domains are read.
+fn youtube_session_has_account_cookies(netscape: &str) -> bool {
+    let mut login_info = false;
+    let mut sapisid = false;
+    for line in netscape.lines() {
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 7 {
+            continue;
+        }
+        let domain = fields[0].trim().trim_start_matches('.').to_ascii_lowercase();
+        if domain != "youtube.com" && !domain.ends_with(".youtube.com") {
+            continue;
+        }
+        match fields[5].trim() {
+            "LOGIN_INFO" => login_info = true,
+            "SAPISID" | "__Secure-1PAPISID" | "__Secure-3PAPISID" => sapisid = true,
+            _ => {}
+        }
+    }
+    login_info && sapisid
+}
+
+/// yt-dlp's warning when YouTube cleared the account cookies during the run (yt-dlp
+/// `_request_webpage`); the run then continues signed out.
+fn yt_dlp_reported_account_cookies_invalid(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr).contains("account cookies are no longer valid")
+}
+
 fn build_youtube_auth_preflight_args(url: &str, cookie_file: &str) -> Vec<String> {
+    // Warnings stay on: yt-dlp reports a session YouTube dropped only as a warning.
     vec![
         "--socket-timeout".to_string(),
         "30".to_string(),
         "--skip-download".to_string(),
-        "--no-warnings".to_string(),
         "--cookies".to_string(),
         cookie_file.to_string(),
         "--print".to_string(),
@@ -6955,6 +7126,7 @@ fn run_yt_dlp_output_mode(
             None,
             None,
         );
+        youtube_auth_preflight_enter("asking_youtube");
         let launch_started = std::time::Instant::now();
         let output = match trial_canceled {
             Some(canceled) => run_trial_provider_command(paths, &mut cmd, timeout_secs, canceled),
@@ -15801,6 +15973,29 @@ VV_MEDIA_POST:{"requested_subtitles":null}"#;
         assert!(args
             .iter()
             .any(|value| value == "https://www.youtube.com/watch?v=Y1I5KHIMaEo"));
+        // yt-dlp reports a session YouTube dropped only as a warning.
+        assert!(!args.iter().any(|value| value == "--no-warnings"));
+    }
+
+    #[test]
+    fn youtube_session_counts_as_an_account_only_with_yt_dlp_account_cookies() {
+        let cookie = |domain: &str, name: &str| format!("{domain}\tTRUE\t/\tTRUE\t1830000000\t{name}\tx\n");
+        let signed_out = format!("# Netscape HTTP Cookie File\n{}", cookie(".youtube.com", "PREF"));
+        assert!(!youtube_session_has_account_cookies(&signed_out));
+        let login_only = format!("{}{}", cookie(".youtube.com", "LOGIN_INFO"), cookie(".youtube.com", "PREF"));
+        assert!(!youtube_session_has_account_cookies(&login_only));
+        let google_only = format!("{}{}", cookie(".google.com", "LOGIN_INFO"), cookie(".google.com", "SAPISID"));
+        assert!(!youtube_session_has_account_cookies(&google_only));
+        let account = format!(
+            "#HttpOnly_{}{}",
+            cookie(".youtube.com", "LOGIN_INFO"),
+            cookie("www.youtube.com", "__Secure-3PAPISID"),
+        );
+        assert!(youtube_session_has_account_cookies(&account));
+        assert!(yt_dlp_reported_account_cookies_invalid(
+            b"WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated",
+        ));
+        assert!(!yt_dlp_reported_account_cookies_invalid(b"WARNING: [youtube] Some formats are missing"));
     }
 
     #[test]

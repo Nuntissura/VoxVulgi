@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { reconcileYoutubeAuthStatus } from "../src/lib/youtubeAuthStatus.ts";
+import { reconcileYoutubeAuthStatus, youtubeAuthTestProgressText } from "../src/lib/youtubeAuthStatus.ts";
 import { reconcileInstagramAuthStatus } from "../src/lib/instagramAuthStatus.ts";
 import { readDesktopBackendSource } from "./support/desktopBackendSource.ts";
 
@@ -71,4 +71,37 @@ test("YouTube sign-out commits CAS before qualified runtime-block cleanup", () =
   assert.ok(casIndex >= 0 && cleanupIndex > casIndex, "CAS must complete before runtime cleanup");
   assert.match(helper, /previous_auth_key\.and_then/);
   assert.match(helper, /cleanup_warning/);
+});
+
+test("the running test says what it waits for and how long it has run", () => {
+  assert.equal(youtubeAuthTestProgressText(null, 1_000, 4_500), "Testing… 3 s");
+  assert.equal(
+    youtubeAuthTestProgressText({ started_at_ms: 900, phase: "starting_helper", phase_started_at_ms: 950 }, 1_000, 13_000),
+    "Starting the YouTube helper… 12 s",
+  );
+  assert.equal(
+    youtubeAuthTestProgressText({ started_at_ms: 0, phase: "asking_youtube", phase_started_at_ms: 5_000 }, 0, 61_999),
+    "Waiting for YouTube's answer… 61 s",
+  );
+  assert.equal(youtubeAuthTestProgressText({ started_at_ms: 0, phase: "later", phase_started_at_ms: 0 }, 0, 2_000), "Testing… 2 s");
+  const options = readFileSync(join(desktopRoot, "src", "pages", "OptionsPage.tsx"), "utf8");
+  assert.match(options, /invoke<YoutubeAuthTestProgress \| null>\("config_youtube_auth_preflight_progress"\)/);
+  assert.match(readDesktopBackendSource(), /self::config_youtube_auth_preflight_progress/);
+});
+
+test("a test run clears its own Testing state even when the tab was left during the test", () => {
+  const options = readFileSync(join(desktopRoot, "src", "pages", "OptionsPage.tsx"), "utf8").replace(/\r\n/g, "\n");
+  for (const [fn, ref, setter, provider] of [
+    ["async function testCurrentYoutubeAuth()", "youtubeTestRunRef", "setAuthPreflightBusy(false);", "youtube"],
+    ["async function runInstagramAuthPreflight()", "instagramTestRunRef", "setIgAuthPreflightBusy(false);", "instagram"],
+  ]) {
+    const start = options.indexOf(fn);
+    assert.ok(start >= 0, fn);
+    const body = options.slice(start, options.indexOf("\n  }\n", start));
+    assert.match(body, new RegExp(`const run = \\+\\+${ref}\\.current;`));
+    const tail = body.slice(body.lastIndexOf("} finally {"));
+    // Leaving the tab changes the capability epoch, so the epoch must not decide whether Testing ends.
+    assert.match(tail, new RegExp(`if \\(${ref}\\.current === run\\) \\{\\n\\s+${setter.replace(/[()]/g, "\\$&")}`));
+    assert.match(tail, new RegExp(`settleRunningReceipt\\("${provider}"\\)`));
+  }
 });
