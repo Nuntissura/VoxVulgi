@@ -57,7 +57,7 @@ pub(crate) mod playlist_index;
 mod provider_index;
 pub mod sign_in_window;
 pub(crate) mod surreal_tiktok;
-pub use surreal_tiktok::TiktokAuthStatus;
+pub use surreal_tiktok::{TiktokAuthPreflightResult, TiktokAuthStatus};
 pub(crate) use surreal_tiktok::{trial_tiktok_download, trial_tiktok_refresh};
 pub(crate) mod surreal_instagram;
 #[path = "jobs_dub_render.rs"]

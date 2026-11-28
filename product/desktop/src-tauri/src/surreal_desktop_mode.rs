@@ -1952,6 +1952,17 @@ async fn config_tiktok_auth_get(
     query_store(state, move |store| store.desktop_tiktok_auth_status(&paths).map_err(auth_error)).await
 }
 
+/// "Test sign-in" for TikTok: asks TikTok whether the saved session is signed in.
+#[tauri::command]
+async fn config_tiktok_auth_preflight(
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
+) -> Result<jobs::TiktokAuthPreflightResult, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "config_tiktok_auth_preflight");
+    let (store, paths) = (Arc::clone(&state), paths.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || store.desktop_tiktok_auth_preflight(&paths).map_err(auth_error))
+        .await.map_err(|error| error.to_string())?
+}
+
 /// Signs VoxVulgi out of TikTok. Signing in happens only in the sign-in window.
 #[tauri::command]
 async fn config_tiktok_auth_clear(
@@ -2634,7 +2645,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::config_youtube_auth_preflight, self::config_youtube_auth_preflight_progress,
             self::config_instagram_auth_get, self::config_instagram_auth_clear,
             self::config_instagram_auth_preflight,
-            self::config_tiktok_auth_get, self::config_tiktok_auth_clear,
+            self::config_tiktok_auth_get, self::config_tiktok_auth_clear, self::config_tiktok_auth_preflight,
             sign_in_window::sign_in_window_open, sign_in_window::sign_in_window_save,
             sign_in_window::sign_in_window_close,
         ]))

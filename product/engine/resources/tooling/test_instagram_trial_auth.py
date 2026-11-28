@@ -36,6 +36,11 @@ class TrialAuthenticationTests(unittest.TestCase):
             LoginRequiredException=ValueError,
         )
         self.errors = io.StringIO()
+        # Instagram's account endpoint; no test reaches the network.
+        self.current_user = Mock(return_value=(None, None))
+        stub = patch.object(enumerator, "_instagram_current_user", self.current_user)
+        stub.start()
+        self.addCleanup(stub.stop)
 
     def enumerate_profile(self, *args):
         output = io.StringIO()
@@ -93,6 +98,64 @@ class TrialAuthenticationTests(unittest.TestCase):
             self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
         self.profile_lookup.assert_not_called()
         self.assertNotIn("fixture-session-account", self.errors.getvalue())
+
+    def please_wait(self):
+        # instaloader 4.16 word for word: Instagram's answer to a session it does not treat as
+        # signed in (checked 2026-11-28 with no cookies and with an invented session).
+        print(
+            'Error when checking if logged in: JSON Query to graphql/query: 401 Unauthorized - "fail" status, '
+            'message "Please wait a few minutes before you try again." when accessing https://www.instagram.com/graphql/query',
+            file=sys.stderr,
+        )
+
+    def test_please_wait_with_require_login_is_a_signed_out_session(self):
+        self.config.write_text("sessionid=fixture;csrftoken=csrf", encoding="utf-8")
+        self.login.side_effect = self.please_wait
+        self.current_user.return_value = ("signed_out", None)
+        with self.assertRaisesRegex(ValueError, "^Instagram login required: Instagram says the saved sign-in is not signed in"):
+            self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        self.assertEqual(self.current_user.call_args.args[0], {"sessionid": "fixture", "csrftoken": "csrf"})
+        self.profile_lookup.assert_not_called()
+
+    def test_account_endpoint_accepts_a_session_the_graphql_check_missed(self):
+        self.config.write_text("sessionid=fixture", encoding="utf-8")
+        self.login.side_effect = self.please_wait
+        self.current_user.return_value = ("signed_in", "session-account")
+        result = self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        self.assertEqual(self.context.username, "session-account")
+        self.assertTrue(result["source_complete"])
+        self.assertNotIn("session-account", json.dumps(result))
+
+    def test_account_endpoint_rate_limit_is_retryable(self):
+        self.config.write_text("sessionid=fixture", encoding="utf-8")
+        self.login.side_effect = self.please_wait
+        self.current_user.return_value = ("rate_limited", None)
+        with self.assertRaisesRegex(RuntimeError, r"^Instagram session verification was rate limited$"):
+            self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+
+    def test_a_verified_session_does_not_ask_the_account_endpoint(self):
+        self.config.write_text("sessionid=fixture", encoding="utf-8")
+        self.login.return_value = "session-account"
+        self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        self.current_user.assert_not_called()
+
+    def test_rejected_sign_in_names_only_the_http_status(self):
+        self.config.write_text("sessionid=fixture", encoding="utf-8")
+        self.login.side_effect = lambda: print(
+            "Error when checking if logged in: 403 Forbidden - fixture-session-account when accessing https://x",
+            file=sys.stderr,
+        )
+        with self.assertRaises(ValueError) as caught:
+            self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("Instagram login required: "))
+        self.assertIn("HTTP 403", message)
+        self.assertNotIn("fixture-session-account", message)
+
+    def test_no_signed_in_account_is_named_as_the_reason(self):
+        self.config.write_text("sessionid=fixture", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "no signed-in account for the saved sign-in"):
+            self.enumerate_profile("--verified-auth-cookie-config", str(self.config))
 
     def test_public_profile_does_not_check_a_session(self):
         self.assertTrue(self.enumerate_profile()["source_complete"])

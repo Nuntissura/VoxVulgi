@@ -809,7 +809,13 @@ export function OptionsPage() {
   const [tiktokSavedAuth, setTiktokSavedAuth] = useState<{
     configured: boolean;
     has_unexpired_session: boolean;
+    last_verified_at_ms?: number | null;
+    rejected_at_ms?: number | null;
   } | null>(null);
+  // TikTok "Test sign-in": busy while it runs; incomplete when TikTok's answer decided nothing.
+  const [tiktokTestBusy, setTiktokTestBusy] = useState(false);
+  const [tiktokTestIncomplete, setTiktokTestIncomplete] = useState(false);
+  const tiktokTestRunRef = useRef(0);
   const [signInWindows, setSignInWindows] = useState<Record<SignInWindowProvider, SignInWindowState>>({
     youtube: SIGN_IN_WINDOW_IDLE, instagram: SIGN_IN_WINDOW_IDLE, tiktok: SIGN_IN_WINDOW_IDLE,
   });
@@ -916,8 +922,29 @@ export function OptionsPage() {
     return () => { canceled = true; };
   }, [activeModule]);
 
+  // Asks TikTok whether the saved sign-in is signed in, then reloads the saved status, which
+  // keeps an accepted or refused result for this sign-in.
+  async function testTiktokAuth() {
+    const run = ++tiktokTestRunRef.current;
+    setTiktokTestBusy(true);
+    setTiktokTestIncomplete(false);
+    try {
+      const result = await invoke<{ ok: boolean; session_rejected: boolean; message: string }>("config_tiktok_auth_preflight");
+      setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_get"));
+      const incomplete = !result.ok && !result.session_rejected;
+      setTiktokTestIncomplete(incomplete);
+      patchSignInWindow("tiktok", { message: incomplete ? result.message : "" });
+    } catch (error) {
+      setTiktokTestIncomplete(true);
+      patchSignInWindow("tiktok", { message: `Could not test the TikTok sign-in: ${String(error)}` });
+    } finally {
+      if (tiktokTestRunRef.current === run) setTiktokTestBusy(false);
+    }
+  }
+
   async function signOutTiktok() {
     patchSignInWindow("tiktok", { busy: true, message: "" });
+    setTiktokTestIncomplete(false);
     try {
       setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_clear"));
       patchSignInWindow("tiktok", { busy: false, message: "VoxVulgi is signed out of TikTok. Your TikTok account was not changed." });
@@ -1023,7 +1050,8 @@ export function OptionsPage() {
         }
       } else {
         setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("sign_in_window_save", { provider }));
-        patchSignInWindow(provider, { open: false, message: "Signed in. TikTok single videos and subscriptions use this sign-in." });
+        patchSignInWindow(provider, { open: false, message: "" });
+        await testTiktokAuth();
       }
     } catch (error) {
       const text = String(error);
@@ -1049,7 +1077,7 @@ export function OptionsPage() {
       patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in was not saved: ${event.message ?? "unknown error"}` });
       return;
     }
-    patchSignInWindow(provider, { open: false, busy: false, message: provider === "tiktok" ? "" : `Sign-in saved. Testing it with ${label}…` });
+    patchSignInWindow(provider, { open: false, busy: false, message: `Sign-in saved. Testing it with ${label}…` });
     try {
       if (provider === "youtube") {
         applyYoutubeAuthStatusReceipt(await invoke<YoutubeAuthStatusReceipt>("config_youtube_auth_get"));
@@ -1059,6 +1087,10 @@ export function OptionsPage() {
         await runInstagramAuthPreflight();
       } else {
         setTiktokSavedAuth(await invoke<NonNullable<typeof tiktokSavedAuth>>("config_tiktok_auth_get"));
+        patchSignInWindow(provider, { message: "" });
+        // testTiktokAuth leaves the reason of a test that did not finish in the message.
+        await testTiktokAuth();
+        return;
       }
       // The status line above now says whether the service accepted the sign-in.
       patchSignInWindow(provider, { message: "" });
@@ -2247,7 +2279,7 @@ export function OptionsPage() {
     ...(igAuthIsReady
       ? { state: "ready" as const, title: "Signed in", detail: `Instagram accepted the sign-in on ${formatAuthCheckedAt(igAuthLastVerifiedAtMs)}.` }
       : igAuthNeedsReconnect
-        ? { state: "reconnect" as const, title: "Sign in again", detail: "Instagram no longer accepts the saved sign-in. Work that needs it waits until you sign in again." }
+        ? { state: "reconnect" as const, title: "Sign in again", detail: "Instagram does not accept the saved sign-in. Work that needs it waits until you sign in again." }
         : igAuthTestIncomplete
           ? { state: "incomplete" as const, title: "Test did not finish", detail: "VoxVulgi could not finish the test, so the sign-in was neither accepted nor rejected. The reason is in the detail below; test again." }
           : igAuthSignedIn
@@ -2261,13 +2293,23 @@ export function OptionsPage() {
   };
 
   const tiktokSignInView: SignInView = {
-    ...(tiktokSavedAuth?.has_unexpired_session
-      ? { state: "ready" as const, title: "Signed in", detail: "TikTok single videos and subscriptions use this sign-in." }
-      : tiktokSavedAuth?.configured
-        ? { state: "reconnect" as const, title: "Sign in again", detail: "The saved TikTok sign-in has expired." }
-        : { state: "disconnected" as const, title: "Not signed in", detail: "Public videos download without a sign-in." }),
+    ...(tiktokTestBusy
+      ? { state: "testing" as const, title: "Testing the sign-in", detail: "Asking TikTok whether the saved sign-in is signed in…" }
+      : !tiktokSavedAuth?.configured
+        ? { state: "disconnected" as const, title: "Not signed in", detail: "Public videos download without a sign-in." }
+        : !tiktokSavedAuth.has_unexpired_session
+          ? { state: "reconnect" as const, title: "Sign in again", detail: "The saved TikTok sign-in has expired." }
+          : tiktokSavedAuth.rejected_at_ms
+            ? { state: "reconnect" as const, title: "Sign in again", detail: "TikTok does not accept the saved sign-in. Downloads that need it wait until you sign in again." }
+            : tiktokTestIncomplete
+              ? { state: "incomplete" as const, title: "Test did not finish", detail: "VoxVulgi could not finish the test, so the sign-in was neither accepted nor rejected. The reason is below; test again." }
+              : tiktokSavedAuth.last_verified_at_ms
+                ? { state: "ready" as const, title: "Signed in", detail: `TikTok accepted the sign-in on ${formatAuthCheckedAt(tiktokSavedAuth.last_verified_at_ms)}.` }
+                : { state: "unchecked" as const, title: "Signed in, not tested", detail: "Test the sign-in to check that TikTok accepts it." }),
     signedIn: Boolean(tiktokSavedAuth?.configured),
-    busy: tiktokSavedAuth == null,
+    busy: tiktokSavedAuth == null || tiktokTestBusy,
+    testing: tiktokTestBusy,
+    onTest: () => void testTiktokAuth(),
     onSignOut: () => void signOutTiktok(),
   };
 

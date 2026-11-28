@@ -3,6 +3,7 @@ from contextlib import redirect_stderr
 import io
 import json
 import os
+import re
 import sys
 from itertools import islice
 from datetime import timezone
@@ -61,8 +62,66 @@ def _parse_netscape_cookies(text):
     return cookies
 
 
+_CURRENT_USER_URL = "https://www.instagram.com/api/v1/accounts/current_user/?edit=true"
+
+
+def _instagram_current_user(cookies, user_agent):
+    """Asks Instagram's own account endpoint about the session, because instaloader drops the
+    answer's `require_login` flag. Signed out, Instagram answers 401 {"message": "Please wait a
+    few minutes before you try again.", "require_login": true, "status": "fail"} (checked
+    2026-11-28 with no cookies and with an invented session). Returns ("signed_in", username),
+    ("signed_out", None), ("rate_limited", None) or (None, None) when the answer decides nothing."""
+    import requests
+
+    headers = {
+        "User-Agent": user_agent,
+        "X-IG-App-ID": "936619743392459",
+        "X-Requested-With": "XMLHttpRequest",
+        "Referer": "https://www.instagram.com/",
+    }
+    if cookies.get("csrftoken"):
+        headers["X-CSRFToken"] = cookies["csrftoken"]
+    try:
+        response = requests.get(_CURRENT_USER_URL, headers=headers, cookies=cookies, allow_redirects=False, timeout=30)
+    except Exception:
+        return None, None
+    if response.status_code == 429:
+        return "rate_limited", None
+    if response.is_redirect and "/accounts/login" in response.headers.get("location", ""):
+        return "signed_out", None
+    try:
+        body = response.json()
+    except ValueError:
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+    user = body.get("user")
+    if response.status_code == 200 and isinstance(user, dict) and user.get("username"):
+        return "signed_in", user["username"]
+    if body.get("require_login") is True:
+        return "signed_out", None
+    return None, None
+
+
+def _login_required(detail):
+    # Only the HTTP status and fixed phrases are passed on: instaloader's own text can name the
+    # signed-in account.
+    status = re.search(r"\b([45]\d\d) [a-z]", detail)
+    if detail == "require_login":
+        reason = "Instagram says the saved sign-in is not signed in"
+    elif "redirected to login page" in detail:
+        reason = "Instagram sent the sign-in check to its login page"
+    elif status:
+        reason = f"Instagram answered the sign-in check with HTTP {status.group(1)}"
+    elif detail.strip():
+        reason = "the sign-in check failed"
+    else:
+        reason = "Instagram reported no signed-in account for the saved sign-in"
+    return f"Instagram login required: {reason}. Sign in to Instagram in Options again."
+
+
 def _verify_trial_cookie(loader, path):
-    required = "Instagram login required: supply a valid cookie header in the isolated trial profile"
+    required = "Instagram login required: no Instagram sign-in is saved. Sign in to Instagram in Options."
     try:
         with open(path, "r", encoding="utf-8") as source:
             header = source.read().strip()
@@ -95,11 +154,19 @@ def _verify_trial_cookie(loader, path):
         detail = provider_errors.getvalue().lower()
         if any(reason in detail for reason in ("challenge", "checkpoint", "consent_required")):
             raise RuntimeError("Instagram requires a checkpoint in the supplied trial session")
-        if any(reason in detail for reason in ("429", "rate limit", "too many requests")):
-            raise RuntimeError("Instagram session verification was rate limited")
         if any(reason in detail for reason in ("timeout", "timed out", "connection", "500 ", "502 ", "503 ", "504 ")):
             raise RuntimeError("Instagram session verification encountered a network error")
-        raise instaloader.LoginRequiredException(required)
+        # instaloader's check reports Instagram's signed-out answer (401 "Please wait a few
+        # minutes …") without its require_login flag; Instagram's account endpoint decides.
+        verdict, username = _instagram_current_user(cookies, getattr(loader.context, "user_agent", ""))
+        if verdict == "signed_in":
+            loader.context.username = username
+            return
+        if verdict == "signed_out":
+            raise instaloader.LoginRequiredException(_login_required("require_login"))
+        if verdict == "rate_limited" or any(reason in detail for reason in ("429", "rate limit", "too many requests")):
+            raise RuntimeError("Instagram session verification was rate limited")
+        raise instaloader.LoginRequiredException(_login_required(detail))
     loader.context.username = account
 
 

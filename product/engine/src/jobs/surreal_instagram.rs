@@ -416,10 +416,9 @@ pub(crate) fn enumerate(
         },
     )?;
     if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
         return Err(provider_error(format!(
             "Instagram provider failed: {}",
-            detail.trim().chars().take(1500).collect::<String>()
+            instagram_provider_failure(&String::from_utf8_lossy(&output.stderr))
         )));
     }
     let line = output
@@ -453,12 +452,43 @@ fn provider_error(message: impl Into<String>) -> EngineError {
     EngineError::InstallFailed(message.into())
 }
 
+/// The enumerator's error line (`{"error", "type"}`) without the Python traceback after it;
+/// other output is passed on as it was, shortened.
+fn instagram_provider_failure(stderr: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Failure {
+        error: String,
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    }
+    stderr.lines()
+        .find_map(|line| serde_json::from_str::<Failure>(line.trim()).ok())
+        .map(|failure| match failure.kind {
+            Some(kind) => format!("{kind}: {}", failure.error),
+            None => failure.error,
+        })
+        .unwrap_or_else(|| stderr.trim().to_owned())
+        .chars().take(1500).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn provider_failure_shows_the_error_line_without_the_traceback() {
+        let stderr = "{\"error\": \"Instagram session verification was rate limited\", \"type\": \"RuntimeError\"}\n\
+            Traceback (most recent call last):\n  File \"enumerator.py\", line 342, in <module>\n    main()\n\
+            RuntimeError: Instagram session verification was rate limited\n";
+        assert_eq!(
+            instagram_provider_failure(stderr),
+            "RuntimeError: Instagram session verification was rate limited",
+        );
+        assert_eq!(instagram_provider_failure("  plain failure \n"), "plain failure");
+    }
 
     fn carousel() -> Value {
         json!({

@@ -403,6 +403,10 @@ mod tests {
             (Provider::Instagram, "Source incomplete: Instagram capability enumeration failed: reels: LoginRequiredException: Login required to access reels from a private Instagram profile", "private_content", Unavailable, false),
             (Provider::Instagram, "Instagram login required: reconnect this subscription in the isolated profile", "authentication", SignIn, false),
             (Provider::Instagram, "LoginRequiredException: Instagram login required: supply a valid cookie header in the isolated trial profile", "authentication", SignIn, true),
+            // The enumerator's messages since 2026-11-28 (VV-0355-TD-033), as the provider error passes them on.
+            (Provider::Instagram, "Instagram provider failed: LoginRequiredException: Instagram login required: Instagram answered the sign-in check with HTTP 403. Sign in to Instagram in Options again.", "authentication", SignIn, true),
+            (Provider::Instagram, "Instagram provider failed: LoginRequiredException: Instagram login required: Instagram says the saved sign-in is not signed in. Sign in to Instagram in Options again.", "authentication", SignIn, true),
+            (Provider::Instagram, "Instagram provider failed: RuntimeError: Instagram session verification was rate limited", "rate_limit", Blocked, true),
             (Provider::Tiktok, "TikTok login required for isolated trial: provide a valid TikTok cookie file in this trial profile", "session", SignIn, false),
             // A word in a name, an address or a path decides nothing.
             (Provider::Instagram, "ProfileNotExistsException: Profile challenge_accepted does not exist.", "content_unavailable", Unavailable, false),

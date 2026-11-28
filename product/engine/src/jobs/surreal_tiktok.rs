@@ -10,16 +10,57 @@ use std::io::{self, Read, Write};
 
 const SESSION_FILENAME: &str = "tiktok_trial.cookies.txt";
 const SESSION_MAX_BYTES: u64 = 1024 * 1024;
+/// The last sign-in test, bound to the session it tested by the session's SHA-256.
+const CHECK_FILENAME: &str = "tiktok_auth_check.json";
+/// TikTok's own account endpoint. Signed out it answers `{"data":{"error_code":13,
+/// "name":"session_expired",…},"message":"error"}` (checked 2026-11-28); signed in, `message`
+/// is "success" and `data` names the account (JDownloader `TiktokCom.java`, xiadown,
+/// omniget).
+const ACCOUNT_INFO_URL: &str =
+    "https://www.tiktok.com/passport/web/account/info/?aid=1988&app_name=tiktok_web&device_platform=web_pc";
+const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct TiktokAuthStatus {
     pub configured: bool,
     pub has_unexpired_session: bool,
+    /// When TikTok last accepted this saved session in a sign-in test.
+    pub last_verified_at_ms: Option<i64>,
+    /// When TikTok last refused this saved session in a sign-in test.
+    pub rejected_at_ms: Option<i64>,
+}
+
+/// The result of "Test sign-in" for TikTok. Never contains a cookie or the account name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TiktokAuthPreflightResult {
+    pub ok: bool,
+    /// TikTok itself refused the saved session.
+    pub session_rejected: bool,
+    pub message: String,
+    pub checked_at_ms: i64,
 }
 
 impl crate::surreal_trial::SurrealTrial {
     pub fn desktop_tiktok_auth_status(&self, paths: &AppPaths) -> Result<TiktokAuthStatus> {
         saved_session_status(paths)
+    }
+
+    /// Asks TikTok whether the saved session is signed in.
+    pub fn desktop_tiktok_auth_preflight(&self, paths: &AppPaths) -> Result<TiktokAuthPreflightResult> {
+        tiktok_auth_preflight(paths, |cookie| {
+            let response = ureq::Agent::new_with_config(
+                ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build(),
+            )
+                .get(ACCOUNT_INFO_URL)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Referer", "https://www.tiktok.com/")
+                .header("User-Agent", BROWSER_USER_AGENT)
+                .header("Cookie", cookie)
+                .call()
+                .map_err(|error| format!("Could not reach TikTok: {error}"))?;
+            response.into_body().read_to_string().map_err(|error| format!("Could not read TikTok's answer: {error}"))
+        })
     }
 
     pub fn desktop_replace_tiktok_auth(
@@ -251,6 +292,8 @@ impl SavedSession {
         TiktokAuthStatus {
             configured: !matches!(self, Self::Missing),
             has_unexpired_session: matches!(self, Self::Ready(_)),
+            last_verified_at_ms: None,
+            rejected_at_ms: None,
         }
     }
 }
@@ -260,7 +303,107 @@ fn saved_session_status(paths: &AppPaths) -> Result<TiktokAuthStatus> {
         Some(secrets) => read_saved_session(&secrets)?,
         None => SavedSession::Missing,
     };
-    Ok(session.status())
+    let mut status = session.status();
+    if let SavedSession::Ready(scoped) = &session {
+        if let Some(check) = read_check(paths).filter(|check| check.session_sha256 == session_sha256(scoped)) {
+            if check.accepted {
+                status.last_verified_at_ms = Some(check.checked_at_ms);
+            } else {
+                status.rejected_at_ms = Some(check.checked_at_ms);
+            }
+        }
+    }
+    Ok(status)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SessionCheck {
+    session_sha256: String,
+    checked_at_ms: i64,
+    accepted: bool,
+}
+
+fn session_sha256(scoped: &str) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(scoped.as_bytes()))
+}
+
+fn read_check(paths: &AppPaths) -> Option<SessionCheck> {
+    serde_json::from_slice(&fs::read(paths.config_dir().join(CHECK_FILENAME)).ok()?).ok()
+}
+
+fn write_check(paths: &AppPaths, check: &SessionCheck) -> Result<()> {
+    fs::create_dir_all(paths.config_dir())?;
+    crate::persistence::atomic_write_text(&paths.config_dir().join(CHECK_FILENAME), &serde_json::to_string(check)?)?;
+    Ok(())
+}
+
+/// What TikTok's account endpoint said about the session.
+#[derive(Debug, PartialEq, Eq)]
+enum AccountAnswer {
+    SignedIn,
+    SignedOut,
+    Unclear(String),
+}
+
+fn account_answer(body: &str) -> AccountAnswer {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return AccountAnswer::Unclear("TikTok's answer was not the account information".into());
+    };
+    let data = &value["data"];
+    let names_account = ["username", "user_id_str", "user_id"].iter().any(|key| match &data[*key] {
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        serde_json::Value::Number(_) => true,
+        _ => false,
+    });
+    if value["message"] == "success" && names_account {
+        return AccountAnswer::SignedIn;
+    }
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_ascii_lowercase();
+    if data["error_code"] == 13 || text("name") == "session_expired"
+        || text("description").contains("session expired") || text("description").contains("log in")
+    {
+        return AccountAnswer::SignedOut;
+    }
+    AccountAnswer::Unclear(format!(
+        "TikTok answered the sign-in check without an account (message \"{}\")",
+        value["message"].as_str().unwrap_or("none").chars().take(60).collect::<String>(),
+    ))
+}
+
+/// The TikTok sign-in test. `fetch` sends the Cookie header to TikTok's account endpoint and
+/// returns the answer's body, or the reason it could not.
+fn tiktok_auth_preflight(
+    paths: &AppPaths,
+    fetch: impl FnOnce(&str) -> std::result::Result<String, String>,
+) -> Result<TiktokAuthPreflightResult> {
+    let checked_at_ms = now_ms();
+    let not_saved = |message: &str| TiktokAuthPreflightResult {
+        ok: false, session_rejected: false, message: message.into(), checked_at_ms,
+    };
+    let Some(secrets) = secret_directory(paths, false)? else {
+        return Ok(not_saved("No TikTok sign-in is saved. Sign in to TikTok in Options first."));
+    };
+    let SavedSession::Ready(scoped) = read_saved_session(&secrets)? else {
+        return Ok(not_saved("The saved TikTok sign-in has expired. Sign in to TikTok again."));
+    };
+    let cookie = netscape_cookie_text_to_records(&scoped).into_iter()
+        .filter(|record| record.path == "/" || "/passport/web/account/info/".starts_with(record.path.as_str()))
+        .map(|record| format!("{}={}", record.name, record.value))
+        .collect::<Vec<_>>().join("; ");
+    let answer = match fetch(&cookie) {
+        Ok(body) => account_answer(&body),
+        Err(reason) => AccountAnswer::Unclear(reason),
+    };
+    let (ok, session_rejected, message) = match answer {
+        AccountAnswer::SignedIn => (true, false, "TikTok accepted the saved sign-in.".to_owned()),
+        AccountAnswer::SignedOut => (false, true, "TikTok does not accept the saved sign-in (session expired). Sign in to TikTok again.".to_owned()),
+        AccountAnswer::Unclear(reason) => (false, false, redact_auth_credential_locators(&reason)),
+    };
+    if ok || session_rejected {
+        write_check(paths, &SessionCheck { session_sha256: session_sha256(&scoped), checked_at_ms, accepted: ok })?;
+    }
+    Ok(TiktokAuthPreflightResult { ok, session_rejected, message, checked_at_ms })
 }
 
 fn replace_saved_session(paths: &AppPaths, input: Option<&str>) -> Result<TiktokAuthStatus> {
@@ -537,10 +680,13 @@ mod tests {
     fn surreal_tiktok_saved_session_reopens_and_rejects_bad_replacements() {
         let profile = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(profile.path().to_path_buf());
-        let missing = TiktokAuthStatus { configured: false, has_unexpired_session: false };
+        let status = |configured, has_unexpired_session| TiktokAuthStatus {
+            configured, has_unexpired_session, last_verified_at_ms: None, rejected_at_ms: None,
+        };
+        let missing = status(false, false);
         assert_eq!(saved_session_status(&paths).unwrap(), missing);
         assert!(!paths.secrets_dir().exists());
-        let saved = TiktokAuthStatus { configured: true, has_unexpired_session: true };
+        let saved = status(true, true);
         assert_eq!(replace_saved_session(&paths, Some(SAVED_TIKTOK_FIXTURE)).unwrap(), saved);
         let restarted = AppPaths::new(profile.path().to_path_buf());
         assert_eq!(saved_session_status(&restarted).unwrap(), saved);
@@ -560,11 +706,52 @@ mod tests {
         assert_eq!(fs::read_to_string(&staged.0).unwrap(), SAVED_TIKTOK_FIXTURE);
         drop(staged);
         fs::write(&source, SAVED_TIKTOK_FIXTURE.replace("\t0\t", "\t1\t")).unwrap();
-        assert_eq!(saved_session_status(&restarted).unwrap(),
-            TiktokAuthStatus { configured: true, has_unexpired_session: false });
+        assert_eq!(saved_session_status(&restarted).unwrap(), status(true, false));
         assert!(TrialCookieFile::stage(&restarted).is_err());
         assert_eq!(replace_saved_session(&restarted, None).unwrap(), missing);
         assert_eq!(saved_session_status(&restarted).unwrap(), missing);
+    }
+
+    #[test]
+    fn tiktok_account_answer_accepts_only_a_named_account() {
+        // TikTok's signed-out answer, word for word (2026-11-28).
+        let signed_out = r#"{"data":{"description":"session expired, please sign in again","error_code":13,"name":"session_expired"},"message":"error"}"#;
+        assert_eq!(account_answer(signed_out), AccountAnswer::SignedOut);
+        assert_eq!(account_answer(r#"{"data":{"username":"fixture","user_id_str":"1"},"message":"success"}"#), AccountAnswer::SignedIn);
+        assert_eq!(account_answer(r#"{"data":{"user_id":7},"message":"success"}"#), AccountAnswer::SignedIn);
+        // "success" without an account is not a sign-in.
+        assert!(matches!(account_answer(r#"{"data":{},"message":"success"}"#), AccountAnswer::Unclear(_)));
+        assert!(matches!(account_answer("<html>blocked</html>"), AccountAnswer::Unclear(_)));
+    }
+
+    #[test]
+    fn tiktok_sign_in_test_sends_the_saved_cookies_and_remembers_its_result_per_session() {
+        let profile = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(profile.path().to_path_buf());
+        let not_saved = tiktok_auth_preflight(&paths, |_| unreachable!("no request without a session")).unwrap();
+        assert!(!not_saved.ok && !not_saved.session_rejected);
+        replace_saved_session(&paths, Some(SAVED_TIKTOK_FIXTURE)).unwrap();
+        let accepted = tiktok_auth_preflight(&paths, |cookie| {
+            assert_eq!(cookie, "sessionid=synthetic-fixture");
+            Ok(r#"{"data":{"username":"fixture-account"},"message":"success"}"#.into())
+        }).unwrap();
+        assert!(accepted.ok && !accepted.message.contains("fixture-account"));
+        let status = saved_session_status(&paths).unwrap();
+        assert_eq!((status.last_verified_at_ms, status.rejected_at_ms), (Some(accepted.checked_at_ms), None));
+        let rejected = tiktok_auth_preflight(&paths, |_| Ok(
+            r#"{"data":{"error_code":13,"name":"session_expired"},"message":"error"}"#.into(),
+        )).unwrap();
+        assert!(!rejected.ok && rejected.session_rejected);
+        let status = saved_session_status(&paths).unwrap();
+        assert_eq!((status.last_verified_at_ms, status.rejected_at_ms), (None, Some(rejected.checked_at_ms)));
+        // A network failure decides nothing and leaves the last result.
+        let offline = tiktok_auth_preflight(&paths, |_| Err("Could not reach TikTok: timeout".into())).unwrap();
+        assert!(!offline.ok && !offline.session_rejected);
+        assert_eq!(saved_session_status(&paths).unwrap().rejected_at_ms, Some(rejected.checked_at_ms));
+        // A new sign-in starts untested.
+        replace_saved_session(&paths, Some(&SAVED_TIKTOK_FIXTURE.replace("synthetic-fixture", "other"))).unwrap();
+        let status = saved_session_status(&paths).unwrap();
+        assert_eq!((status.last_verified_at_ms, status.rejected_at_ms), (None, None));
     }
 
     #[test]

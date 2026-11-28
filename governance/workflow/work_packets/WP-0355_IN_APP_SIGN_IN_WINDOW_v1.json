@@ -24,7 +24,9 @@
     "While the YouTube test runs, its status strip reads 'Testing the sign-in' with the step it waits for and its seconds; the trace row youtube_auth_preflight_phases records outcome, total and each phase.",
     "The YouTube test reports 'Sign in again' for a saved session without LOGIN_INFO and a SAPISID cookie, and when yt-dlp warns that the account cookies are no longer valid.",
     "Leaving a service's Options tab during its test never leaves 'Testing…' behind (YouTube and Instagram).",
-    "After the startup helper verification, a saved YouTube sign-in starts the helper (trace row youtube_helper_warm_start)."
+    "After the startup helper verification, a saved YouTube sign-in starts the helper (trace row youtube_helper_warm_start).",
+    "TikTok has Test sign-in; a refused session shows 'Sign in again', an accepted one 'Signed in' with the date, and the result stays with that saved session.",
+    "The Instagram test reports 'Sign in again' with 'Instagram says the saved sign-in is not signed in' when Instagram's answer carries require_login, and the receipt shows no Python traceback."
   ],
   "decisions": [
     {
@@ -80,6 +82,23 @@
         "VV-0355-TD-020",
         "VV-0355-POLICY-007 UNVERIFIED clause"
       ]
+    },
+    {
+      "id": "D-2026-11-28-instagram-check-tiktok-test",
+      "date": "2026-11-28",
+      "operator_quotes": [
+        "Instagram test receipt Failed · 2026-11-28 04:12:18 UTC … Instagram login required: supply a valid cookie header in the isolated trial profile",
+        "there is no way to see if tiktok sign in works",
+        "check my running app"
+      ],
+      "interpretation": "The Instagram test must say why Instagram refused the sign-in, and TikTok needs a Test sign-in like YouTube and Instagram.",
+      "decision": "When instaloader's check names no account, the Instagram check asks Instagram's current_user endpoint, whose require_login flag decides 'Sign in again'; the receipt shows the enumerator's error line without the traceback. TikTok gets Test sign-in against its passport account endpoint; the result is kept per saved session.",
+      "rules": [
+        "VV-0355-POLICY-012",
+        "VV-0355-POLICY-013",
+        "VV-0355-TD-033",
+        "VV-0355-TD-034"
+      ]
     }
   ],
   "files": [
@@ -131,7 +150,11 @@
     "2026-11-28 cause, read-only on the installed app: trace shows YouTube tests of 67 s, 29.5 s, 71 s and 131 s and an Instagram test that ended after 28 s; the live Options page showed YouTube 'Signed in' with its button still 'Testing…'. The run's finally cleared Testing only while the capability epoch was current, and leaving the tab changes it.",
     "2026-11-28 hidden run on the previous build (desktop.exe ec21571d…78a6): a PREF-only session with no account passed the YouTube test as 'YouTube accepted' in 7.4 s and 6.9 s. yt-dlp 2026.11.23 source (yt_dlp/extractor/youtube/_base.py) treats cookies as an account only with LOGIN_INFO and a SAPISID cookie, and only warns when YouTube drops them; the test ran with --no-warnings.",
     "2026-11-28 final build desktop.exe f9e39d3b…7dd5, setup d5b72006…3404 (403,999,607 bytes), portable zip d45495ab…e1f8; version 0.2.1 and protected files unchanged. Hidden runs: invented account cookies rejected (15.7 s with the tab left at 6.9 s, button back to 'Test sign-in', receipt stale; 10.6 s second run via yt-dlp's warning); PREF-only session rejected in 4 ms; snapshots show 'Testing the sign-in · Waiting for YouTube's answer… 9 s' and then 'Sign in again'. Proof: product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/youtube_test_timing/summary.md.",
-    "2026-11-28: the agent-ID finding of 2026-11-27 is resolved; renderSignIn declares ${provider}.sign-in-window.open/save/close and ${provider}.test-current-session (checked in OptionsPage.tsx)."
+    "2026-11-28: the agent-ID finding of 2026-11-27 is resolved; renderSignIn declares ${provider}.sign-in-window.open/save/close and ${provider}.test-current-session (checked in OptionsPage.tsx).",
+    "2026-11-28 running app, read-only: build with youtube_helper_warm_start 45.6 s (helper 43.9 s) after startup; YouTube test accepted in 18.7 s (helper step 6.2 s, YouTube 11.6 s) under the account check; TikTok tab had no test; the Instagram receipt of 04:12:18 UTC followed a new sign-in.",
+    "2026-11-28 Instagram probe with the app's pinned instaloader 4.16 wheel and runtime Python: no cookies and an invented session both get 401 {\"message\":\"Please wait a few minutes before you try again.\",\"require_login\":true,\"status\":\"fail\"} from the GraphQL login check and from accounts/current_user; the enumerator's _instagram_current_user returns signed_out for both. So the operator's 'login required' most likely was Instagram not treating the saved session as signed in; the real cause for the operator's session is not proven.",
+    "2026-11-28 TikTok: the passport account endpoint answers signed out with {\"data\":{\"description\":\"session expired, please sign in again\",\"error_code\":13,\"name\":\"session_expired\"},\"message\":\"error\"} (no cookies and an invented sessionid). Signed-in shape from JDownloader TiktokCom.java, xiadown and omniget.",
+    "2026-11-28 final build desktop.exe 8f5cef2d…b86c, setup 4888d1ff…657c (404,045,503 bytes), portable 8b658ad4…6c97; hidden run with invented sessions against the real services: Instagram 'Sign in again' with 'Instagram says the saved sign-in is not signed in' and no traceback; TikTok 'Sign in again'. Proof: product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/youtube_test_timing/summary.md (topic instagram-tiktok)."
   ],
   "remaining_scope": [
     "(Superseded 2026-11-27 by D-2026-11-27-sign-in-window-only: the TikTok Firefox route no longer exists) Operator installs build8: Instagram sign-in test with the saved window session (the first use downloads instaloader 4.16, about 15 MB); TikTok via Firefox (sign in to TikTok in Firefox with Google, choose Firefox under TikTok Browser session).",
@@ -144,7 +167,8 @@
     "D-2026-11-27-sign-in-window-only: hidden app-boundary run with snapshots and ui_audit of the YouTube, Instagram and TikTok sign-in sections (status strip, action row, no browser or cookie-import controls, TikTok 'Provider API (advanced)' collapsed) and of the archiver pages (no sign-in inputs or sign-in badge).",
     "D-2026-11-27-sign-in-window-only: hidden run of a sign-in pop-up opening and closing with its sign-in window.",
     "D-2026-11-27-sign-in-window-only: operator test on the installed app: sign in to YouTube, Instagram and TikTok in the window, test, sign out; an old job or subscription that asked for a browser waits for the saved session.",
-    "D-2026-11-28-youtube-test: operator installs the final build, restarts, checks the youtube_helper_warm_start trace row, tests YouTube and Instagram (switching tabs during a test), and reads youtube_auth_preflight_phases for the real account."
+    "D-2026-11-28-youtube-test: operator installs the final build, restarts, checks the youtube_helper_warm_start trace row, tests YouTube and Instagram (switching tabs during a test), and reads youtube_auth_preflight_phases for the real account.",
+    "D-2026-11-28-instagram-check-tiktok-test: operator installs the build, tests Instagram and TikTok with the real sign-ins; the signed-in answers of Instagram's current_user endpoint and TikTok's account endpoint are verified only then."
   ],
   "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0355/"
 }

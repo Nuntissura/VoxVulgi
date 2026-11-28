@@ -58,3 +58,22 @@ test("the desktop backend serves no other way to sign in", () => {
   assert.match(modeSource, /fn config_tiktok_auth_clear\(/);
   assert.match(modeSource, /A sign-in for one request is not supported\. Sign in from Options instead\./);
 });
+
+// 2026-11-28: TikTok has a Test sign-in like YouTube and Instagram (VV-0355-TD-034).
+test("TikTok's sign-in can be tested and its status says what TikTok answered", () => {
+  const options = readRepoFile("src", "pages", "OptionsPage.tsx");
+  const modeSource = readRepoFile("src-tauri", "src", "surreal_desktop_mode.rs");
+  const tiktokSource = readRepoFile("..", "engine", "src", "jobs", "surreal_tiktok.rs");
+  assert.match(modeSource, /fn config_tiktok_auth_preflight\(/);
+  assert.match(modeSource, /self::config_tiktok_auth_preflight/);
+  assert.match(tiktokSource, /passport\/web\/account\/info\//);
+  assert.match(options, /invoke<\{ ok: boolean; session_rejected: boolean; message: string \}>\("config_tiktok_auth_preflight"\)/);
+  const view = options.slice(options.indexOf("const tiktokSignInView: SignInView = {"));
+  const body = view.slice(0, view.indexOf("\n  };"));
+  for (const text of ["Testing the sign-in", "Not signed in", "Sign in again", "Test did not finish", "Signed in, not tested", "TikTok accepted the sign-in on"]) {
+    assert.ok(body.includes(text), text);
+  }
+  assert.match(body, /onTest: \(\) => void testTiktokAuth\(\)/);
+  // A TikTok sign-in saved from the window is tested right away, as for YouTube and Instagram.
+  assert.equal((options.match(/await testTiktokAuth\(\);/g) ?? []).length, 2);
+});
