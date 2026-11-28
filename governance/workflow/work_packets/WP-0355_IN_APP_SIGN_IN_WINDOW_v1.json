@@ -58,7 +58,8 @@
       "operator_quotes": [
         "youtube sign in did not work, stuck in test, i did sign in on instagram and tiktok",
         "Yes, fix it",
-        "i also noticed instagram is still testing the sign in"
+        "i also noticed instagram is still testing the sign in",
+        "Keep it"
       ],
       "interpretation": "'Yes, fix it' answers the proposal to show what the YouTube test waits for and to start the YouTube helper in the background after startup when a YouTube sign-in is saved.",
       "decision": "The YouTube test shows its step and elapsed seconds and records each phase in the trace; the helper starts after the startup verification when a YouTube sign-in is saved; a test run clears its own Testing state; the YouTube test passes only for a session YouTube treats as an account (yt-dlp's account-cookie rule and its 'no longer valid' warning).",
@@ -74,7 +75,7 @@
         "VV-0355-TD-031",
         "VV-0355-TD-032"
       ],
-      "scope_note": "The account check (TD-028, TD-029) was not in the approved proposal; it was added because the hidden run showed the test reporting 'accepted' for a session without an account. Operator waiver requested.",
+      "scope_note": "The account check (TD-028, TD-029) was not in the approved proposal; it was added because the hidden run showed the test reporting 'accepted' for a session without an account. Operator approved keeping it on 2026-11-28 ('Keep it').",
       "supersedes": [
         "VV-0355-TD-020",
         "VV-0355-POLICY-007 UNVERIFIED clause"
