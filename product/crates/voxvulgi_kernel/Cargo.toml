@@ -1,0 +1,10 @@
+[package]
+name = "voxvulgi_kernel"
+description = "Sourcebook kernel (WP-0359): ids, time, typed errors, store port, schema guard, lock order, save gate, command descriptor, journal entry"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

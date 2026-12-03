@@ -1,0 +1,114 @@
+//! The restore report (VV-0364-TD-017): per kind, per rung, the counted cases and the source.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use voxvulgi_journal::{SourceIdentity, SourceSummary};
+
+/// The journaled kinds restore carries, by wire name.
+pub const KINDS: [&str; 4] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed"];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct KindCounts {
+    pub in_copy: u64,
+    pub restored: u64,
+    pub already: u64,
+    pub kept: u64,
+    pub not_matched: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RestoreReport {
+    pub dry_run: bool,
+    /// The source check (its `voided` set left empty).
+    pub source: SourceSummary,
+    pub per_kind: BTreeMap<String, KindCounts>,
+    /// Items mapped per rung: item_id, hash, source, path.
+    pub mapped_by: BTreeMap<String, u64>,
+    pub ambiguous: u64,
+    pub ladder_disagreements: u64,
+    /// The first 20 disagreements: `{item_id, rung, chosen, other_rung, other}` (ids only).
+    pub disagreement_sample: Vec<Value>,
+    pub collided: u64,
+    pub needs_hashing: u64,
+    pub hashed: u64,
+    pub registered: u64,
+    pub file_missing: u64,
+    pub hash_mismatch: u64,
+    pub removed_not_registered: u64,
+    pub busy_chunks: u64,
+    pub last_seq_used: u64,
+    /// At most 50 unmatched source items by key (never note text).
+    pub unmatched_sample: Vec<SourceIdentity>,
+    pub elapsed_ms: u64,
+}
+
+impl RestoreReport {
+    pub(crate) fn new(dry_run: bool, mut source: SourceSummary) -> RestoreReport {
+        source.voided.clear();
+        let last_seq_used = source.last_good_seq;
+        RestoreReport {
+            dry_run,
+            source,
+            per_kind: KINDS.iter().map(|k| ((*k).to_owned(), KindCounts::default())).collect(),
+            mapped_by: ["item_id", "hash", "source", "path"].iter().map(|r| ((*r).to_owned(), 0)).collect(),
+            ambiguous: 0,
+            ladder_disagreements: 0,
+            disagreement_sample: Vec::new(),
+            collided: 0,
+            needs_hashing: 0,
+            hashed: 0,
+            registered: 0,
+            file_missing: 0,
+            hash_mismatch: 0,
+            removed_not_registered: 0,
+            busy_chunks: 0,
+            last_seq_used,
+            unmatched_sample: Vec::new(),
+            elapsed_ms: 0,
+        }
+    }
+
+    pub(crate) fn kind(&mut self, kind: &str) -> &mut KindCounts {
+        self.per_kind.entry(kind.to_owned()).or_default()
+    }
+
+    /// The counts of a `sourcebook_run` trace row: no path, no note text, no item key.
+    pub fn trace_counts(&self) -> Value {
+        json!({
+            "dry_run": self.dry_run,
+            "per_kind": self.per_kind,
+            "mapped_by": self.mapped_by,
+            "ambiguous": self.ambiguous, "ladder_disagreements": self.ladder_disagreements, "collided": self.collided,
+            "needs_hashing": self.needs_hashing, "hashed": self.hashed, "registered": self.registered,
+            "file_missing": self.file_missing, "hash_mismatch": self.hash_mismatch,
+            "removed_not_registered": self.removed_not_registered, "busy_chunks": self.busy_chunks,
+            "last_seq_used": self.last_seq_used, "source_lines": self.source.lines,
+            "damage": self.source.damage.is_some(), "torn_tail": self.source.torn_tail,
+            "unmatched": self.unmatched_sample.len(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp0364_report_trace_counts_carry_no_keys() {
+        let summary = SourceSummary {
+            segments: 1, bytes: 10, lines: 3, last_good_seq: 3, head_sha: "a".repeat(64), damage: None, torn_tail: false,
+            bound_store_id: None, lines_per_kind: BTreeMap::new(), voided: [2].into_iter().collect(),
+        };
+        let mut report = RestoreReport::new(true, summary);
+        assert!(report.source.voided.is_empty(), "voided is not reported");
+        assert_eq!(report.last_seq_used, 3);
+        report.unmatched_sample.push(SourceIdentity { item_id: "x".into(), media_path: Some("secret/path.jpg".into()), ..SourceIdentity::default() });
+        report.kind("note.text").in_copy = 4;
+        let counts = report.trace_counts().to_string();
+        assert!(!counts.contains("secret") && !counts.contains("\"x\""), "{counts}");
+        assert_eq!(report.per_kind.len(), 4);
+        assert_eq!(serde_json::to_value(&report).unwrap()["per_kind"]["note.text"]["in_copy"], 4);
+    }
+}

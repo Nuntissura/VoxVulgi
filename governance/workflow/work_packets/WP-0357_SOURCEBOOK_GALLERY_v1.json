@@ -1,0 +1,565 @@
+{
+  "id": "WP-0357",
+  "version": 1,
+  "title": "Sourcebook packet 1: the new gallery over library pictures and videos, with the tile cache in crate voxvulgi_tiles",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0357_SOURCEBOOK_GALLERY_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 1 (WP-0357)",
+    "SOURCEBOOK_PLAN.md topic packet-0-results (spikes 3, 4, 6)",
+    "SOURCEBOOK_PLAN.md topic age-rule ('Names and what VoxVulgi keeps')",
+    "SOURCEBOOK_PLAN.md Appendix A (UI), Appendix E row 'Tiles', Appendix G (crates)",
+    "SOURCEBOOK_PLAN.md decisions E15, E16, E17, O3, O4, O5",
+    "PRODUCT_SPEC.md VV-0356-POLICY-001..011, 013, 039..041, 043",
+    "TECHNICAL_DESIGN.md VV-0356-TD-001, 002, 004, 006, 007, 045, 049, 050, 051, 052"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "the media gallery is in dire need of a revamp/refactor",
+        "name, date, location and other meta data should be held by vv, and shown in the galery. together with its notes and tags",
+        "All defaults"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-wp0357-lead",
+      "date": "2026-12-03",
+      "by": "lead (WP-0356 plan owner), within operator decisions O1 to O5",
+      "decision": [
+        "1. New top-level page `sourcebook` in the top bar between Media Library and Jobs/Queue. Packet 1 shows only the Gallery tab; New, Calendar and Subjects appear with their own packets, never as disabled placeholders.",
+        "2. Gallery over existing library items, pictures and videos (measured 2026-12-03: 1 picture, 162,896 videos), fast at that size. Packet 1 filters: All, Pictures, Videos, Favourites, 'Find in these pictures', sorted newest first. Person, event, when, where, tag and album filters arrive with their packets and are not shown before.",
+        "3. Caption under each tile: what the library knows today (title, source or origin, date), with an on/off switch. Who, event and where fill in with packets 5 and 6.",
+        "4. Viewer: dark, fills the window, previous/next, slideshow, the metadata block of what the library knows (title, source and page link where known, date, size, kind, scrape id only where one exists), favourite. Videos play with the existing library player (MediaLibraryPlayback), else 'Open in your player'. Hide, notes and tags arrive in packets 3 and 4.",
+        "5. Favourites stay on today's storage: the UI preference key `voxvulgi.v1.library.favorites` (plan v2 decision 10).",
+        "6. Tile cache in the new crate `voxvulgi_tiles` under `product/crates/`, in the workspace `product/Cargo.toml` (members crates/*, exclude engine, library-query, desktop/src-tauri). The crate names no engine type. Budgets: 480 px JPEG tiles, single flight per item, 2 workers for tiles in view plus 1 ahead worker at most 5 a second, at most 8 requests in flight, queue 256, 5 GB cap with least-recently-used eviction off the request path, no tile written below 20 GB free on the cache volume, no database write per tile. Cache folder is a setting with 'Move folder…' like the diagnostics trace folder; default is the app-data cache folder; no hardcoded drive letter.",
+        "7. Tiles reach the WebView through one asynchronous custom URI scheme handled in src-tauri, addressed by item id and tier, never base64 over IPC. Snapshot fidelity is a proof item.",
+        "8. A 'tiles settled' signal: the gallery exposes whether every visible tile has loaded; the snapshot path waits for it with a timeout.",
+        "9. `library_thumbnail_data_url` gets an InvokeTimer (spike 4 finding).",
+        "10. New code in `product/desktop/src/features/sourcebook/` and `product/desktop/src/shared/`. `LibraryPage.tsx` is not edited; the list-first spec line is not changed.",
+        "11. Every control declares the data-agent contract; mock-up ids reused where they fit; no card UI; no agent event changes tab, scroll, selection or focus.",
+        "12. Manual: one topic 'Sourcebook: gallery' in agentManual.json, plain text; the '?' on the tab opens it.",
+        "13. Version 0.2.1 and BUILD_CHANGELOG.md unchanged; proof build `governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1`; operator compile rules (foreign cargo/rustc/link check and wait, warm cargo_cache, bundled runs, -j 4).",
+        "14. Proof on a hidden isolated profile on D: with fixture pictures copied (never written) from the old job's accepted folder."
+      ],
+      "spec": [
+        "SOURCEBOOK_PLAN.md E15 (tile cache in packet 1, crate voxvulgi_tiles)",
+        "TECHNICAL_DESIGN.md VV-0356-TD-051, VV-0356-TD-052"
+      ]
+    },
+    {
+      "decision": "Lead: in packet 1 \"All\" shows every available library item, audio and subtitle files included; those tiles show the neutral \"No preview\" box with the kind word. A pictures-and-videos predicate arrives with the engine port in packet 3 (WP-0359).",
+      "id": "D-2026-12-03-wp0357-all-kind",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: the tile cache default folder is AppPaths cache_dir/sourcebook_tiles (app data), protected by the 20 GB free-space guard and movable with \"Move folder…\". This amends VV-0356-POLICY-041 and VV-0356-TD-051 for tiles only, through a VV-0357 rule; the picture store, staging and journal stay on the data disk as planned.",
+      "id": "D-2026-12-03-wp0357-cache-default",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: tile cache files are named by the opaque library item id. Tiles are cache derivatives, not stored pictures; the id carries no person, event, date, place, source or job, so VV-0356-POLICY-004/005 hold. A VV-0357 rule says so.",
+      "id": "D-2026-12-03-wp0357-tile-names",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: if the cold bench (30 tiles within 3,000 ms) fails, try in order: ffmpeg speed options (verify -lowres or equivalent on the pinned/PATH ffmpeg first); then in-process decode through the Windows Imaging Component via the windows crate already in Cargo.lock, only if no new package enters the lockfile. Never a third view worker (Appendix E budget). If both fail, stop at the gate and report.",
+      "id": "D-2026-12-03-wp0357-bench-fallback",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: P16 (A27) runs on a fresh copy of the live store taken while the operator's VoxVulgi is closed, exactly as WP-0356 MT-04 (live listing identical before and after, copy deleted afterwards). If VoxVulgi is open at that time, P16 waits and A27 stays open.",
+      "id": "D-2026-12-03-wp0357-scale-proof",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: the search field is labelled \"Find\" (placeholder: title, source, uploader…), because the existing query also matches path, URL, uploader, codec and tag. Replaces \"Find in these pictures\" in packet 1.",
+      "id": "D-2026-12-03-wp0357-find-label",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: accepted as proposed: cache setting in Options > Diagnostics; the favourite race with a mounted Media Library is recorded and accepted until Milestone 3 A; the native snapshot path waits for tiles in WP-0358; size slider included; no Undo in packet 1; spec rules (S0) land before product code.",
+      "id": "D-2026-12-03-wp0357-open-items",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: nothing is committed until the operator asks. MT-01 and MT-02 leave their changes in the working tree; S1 runs on the working tree when both report done.",
+      "id": "D-2026-12-03-wp0357-no-commits",
+      "date": "2026-12-03"
+    },
+    {
+      "decision": "Lead: A25 is re-measured with at least 30 tiles in the first view, set through the product's own size control (/agent/ui_action set_value on sb-gallery-size) before the cold run, because the 800x600 hidden window holds only 24 tiles at the default size and tiles 25-30 were ahead-priority. The criterion is unchanged: the 30th tile ready within 3,000 ms of the first request.",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0357-a25-view"
+    },
+    {
+      "decision": "Lead: A27 (first screen within 2,000 ms on the 163,108-item live-store copy) FAILED in WP-0357: library_collection_snapshot alone takes 2.0-2.3 s and All's first rows 6.4 s. These are existing engine commands that the old Media Library also uses; packet 1 may not edit the engine (Milestone 1 rule). A27 moves to WP-0359 (packet 3), where the gallery gets its own index-backed first-page query through the store port. Recorded as moved, not passed.",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0357-a27-moved"
+    },
+    {
+      "decision": "Lead: remediation pass for D-1 to D-7 and the missing favourite tests (A11): frontend fixes in MT-02 scope, D-6 path fix in MT-01 scope, then rebuild and rerun only the affected proofs (P03 with the A25 view rule, P04, P09, P10, P12, a D-6 check, and a P02 audit regression).",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0357-remediation"
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (backend) and MT-02 (frontend). Neither side changes it without updating this file first.",
+    "tile_scheme": {
+      "scheme_name": "vvtile",
+      "registered_by": "MT-01: tauri::Builder::register_asynchronous_uri_scheme_protocol in product/desktop/src-tauri/src/surreal_desktop_mode.rs run(), handler function in product/desktop/src-tauri/src/sourcebook_tiles.rs",
+      "url_on_windows": "http://vvtile.localhost/t480/<itemId>?v=<8 lowercase hex>&p=<view|ahead>",
+      "frontend_builder": "base = convertFileSrc(\"\", \"vvtile\") (returns http://vvtile.localhost/ on Windows, verified in tauri-2.10.2 scripts/core.js:13-19); url = base + \"t480/\" + encodeURIComponent(itemId) + \"?v=\" + v + \"&p=\" + p",
+      "path": "exactly two segments: tier, item id. Tier in packet 1: only `t480`. Item id: 1 to 128 characters of [A-Za-z0-9_-] after percent-decoding; anything else is 400.",
+      "query": {
+        "v": "required; fnv1a32 of the UTF-8 bytes of the item's `media_path` exactly as returned by library_query_rows (no trimming), 8 lowercase hex digits. Part of the cache key, so a moved or re-imported file gets a new tile and a new URL.",
+        "p": "required; `view` for a tile mounted by the grid (visible rows plus the VirtualCollection overscan), `ahead` for prefetch. Not part of the cache key."
+      },
+      "fnv1a32_test_vectors": [
+        {
+          "input": "",
+          "v": "811c9dc5"
+        },
+        {
+          "input": "a",
+          "v": "e40c292c"
+        },
+        {
+          "input": "foobar",
+          "v": "bf9cf968"
+        },
+        {
+          "input": "D:\\Media\\clip.mkv",
+          "v": "8c719b3b",
+          "note": "single backslashes in the value"
+        },
+        {
+          "input": "\\\\nas\\영상\\도리 01.mkv",
+          "v": "07e29dee",
+          "note": "value starts with two backslashes; non-ASCII hashed as UTF-8"
+        }
+      ],
+      "method": "GET only; any other method is 405. No preflight is needed: the frontend sends a plain GET with no custom request headers.",
+      "caller_check": "Only the webview labelled `main` (UriSchemeContext::webview_label, tauri-2.10.2 app.rs:2330) is served; any other webview (for example the sign-in window) gets 403 with no body.",
+      "cors": "Every response from the main webview carries `Access-Control-Allow-Origin: http://tauri.localhost` (the app origin; the UI preference migration already pins it, uiPreferences.ts:34) only when the request's Origin equals it, plus `Vary: Origin` and `Access-Control-Expose-Headers: X-VV-Tile`. Never `*`.",
+      "responses": [
+        {
+          "status": 200,
+          "body": "JPEG bytes",
+          "headers": "Content-Type: image/jpeg; Cache-Control: private, max-age=31536000, immutable; X-VV-Tile: hit | generated | copied | uncached"
+        },
+        {
+          "status": 400,
+          "when": "bad tier, item id, v or p",
+          "headers": "Cache-Control: no-store; X-VV-Tile: bad_request"
+        },
+        {
+          "status": 403,
+          "when": "webview label is not main"
+        },
+        {
+          "status": 404,
+          "when": "item unknown, media missing, media outside an isolated profile, or generation failed",
+          "headers": "Cache-Control: no-store; X-VV-Tile: unknown_item | no_media | outside_profile | failed"
+        },
+        {
+          "status": 405,
+          "when": "method is not GET"
+        },
+        {
+          "status": 503,
+          "when": "database not ready yet (store, AppPaths or Startup not managed), queue of 256 full, or shutting down",
+          "headers": "Cache-Control: no-store; Retry-After: 1; X-VV-Tile: not_ready | busy | shutting_down"
+        }
+      ],
+      "meaning_of_X-VV-Tile_200": {
+        "hit": "read from the tile cache",
+        "generated": "made by ffmpeg now and written to the cache",
+        "copied": "taken from the item's existing readable 480 px thumbnail file and written to the cache (no ffmpeg)",
+        "uncached": "made now but not written because the cache volume has less than 20 GB free or the cache folder is unavailable"
+      },
+      "threading": "The handler returns at once and does all file, store and ffmpeg work off the protocol callback thread (UNVERIFIED which thread wry calls it on; treated as the UI thread)."
+    },
+    "commands": [
+      {
+        "name": "sourcebook_tile_cache_status",
+        "invoke": "invoke<TileCacheStatus>(\"sourcebook_tile_cache_status\")",
+        "args": {},
+        "returns": "TileCacheStatus"
+      },
+      {
+        "name": "sourcebook_tile_cache_dir_set",
+        "invoke": "invoke<TileCacheStatus>(\"sourcebook_tile_cache_dir_set\", { path, createIfMissing: true })",
+        "args": {
+          "path": "string, absolute folder chosen by the operator",
+          "createIfMissing": "boolean"
+        },
+        "returns": "TileCacheStatus",
+        "effect": "writes `<config dir>/sourcebook_tile_cache_dir.txt`; new tiles go to the new folder; existing tiles are neither moved nor deleted; errors are plain strings like diagnostics_trace_dir_set"
+      },
+      {
+        "name": "sourcebook_tile_cache_dir_use_default",
+        "invoke": "invoke<TileCacheStatus>(\"sourcebook_tile_cache_dir_use_default\", { createIfMissing: true })",
+        "args": {
+          "createIfMissing": "boolean"
+        },
+        "returns": "TileCacheStatus",
+        "effect": "removes the override file; default folder is `<app data>/cache/sourcebook_tiles` (AppPaths::cache_dir().join(\"sourcebook_tiles\"))"
+      }
+    ],
+    "TileCacheStatus": {
+      "current_dir": "string",
+      "default_dir": "string",
+      "using_default": "boolean",
+      "exists": "boolean",
+      "cap_bytes": "number (5000000000)",
+      "used_bytes": "number (from the in-memory index; 0 until index_ready)",
+      "tile_count": "number",
+      "index_ready": "boolean",
+      "free_bytes": "number | null (cache volume)",
+      "min_free_bytes": "number (20000000000)",
+      "writing_paused": "boolean (true below min_free_bytes or folder unavailable)",
+      "counters": "{ hit: number, generated: number, copied: number, uncached: number, no_media: number, failed: number, busy: number } since process start"
+    },
+    "existing_commands_used_by_MT-02_unchanged": [
+      "library_collection_snapshot { options: { file_status: \"available\", media_type: \"all\" | \"image\" | \"video\" | \"favorites\", query: string | null, sort_by: \"date\", direction: \"desc\", favorite_item_ids: string[] | null }, includeGrouping: false, requestId, spanId } through lib/libraryCollection.ts libraryCollectionReader",
+      "library_query_rows { itemIds, requestId, spanId } through createLibraryCollection().loadPage",
+      "media_asset_allow { itemId, path } through components/archiver/MediaLibraryPlayback.tsx (viewer)",
+      "shell_open_path through lib/pathOpener.ts openPathBestEffort ('Open in your player', operator only)",
+      "@tauri-apps/plugin-opener openUrl (page link, operator only)",
+      "desktop_ui_preferences_set through lib/persist.ts readLocalStorageBaseline / verifiedLocalStorageSet (favourites, captions, tile size)"
+    ],
+    "trace_rows_written_by_MT-01": [
+      "sourcebook_tile_ready: one per cold tile (generated, copied or uncached): { item_id, tier, priority, requested_at_ms, started_at_ms, ready_at_ms, source: \"copied\" | \"ffmpeg\" | \"ffmpeg_lowres\", bytes, written }",
+      "sourcebook_tile_failed: { item_id, tier, reason }",
+      "sourcebook_tile_summary: at most every 10 s while tiles are requested: { counters, queue_depth, in_progress, used_bytes, tile_count, writing_paused }",
+      "sourcebook_tile_evicted: one per eviction run: { removed_files, removed_bytes, used_bytes_after }",
+      "sourcebook_tile_writes_paused / sourcebook_tile_writes_resumed: { free_bytes, min_free_bytes, dir_available }",
+      "command_started / command_completed / command_slow for library_thumbnail_data_url and the three sourcebook_tile_cache_* commands (InvokeTimer)"
+    ],
+    "settled_signal_owned_by_MT-02": {
+      "grid_attributes": "the grid scroll region (data-agent-scroll-region=\"true\", aria-label \"Pictures and videos\", data-testid \"sb-gallery-grid\") carries data-tiles-settled=\"true|false\", data-tiles-visible, data-tiles-loaded, data-tiles-no-preview, data-tiles-failed, data-tiles-pending, and the class `sb-tiles-settled` while settled (class_name is reported by /agent/ui_audit)",
+      "window_global": "window.__voxVulgiGalleryTiles() returns { mounted: boolean, visible_page: boolean, settled: boolean, visible: number, loaded: number, no_preview: number, failed: number, pending: number, generation: number } or null when the page was never opened",
+      "dump": "App.tsx buildVisualDebuggerDump adds `gallery_tiles` = window.__voxVulgiGalleryTiles?.() ?? null",
+      "settled_definition": "the Sourcebook page is visible, the row pages covering the grid's visible rows are loaded, and every tile intersecting the grid viewport is in a terminal state: picture shown (img load of its blob URL), 'No preview' (404) or failed (network error or 5 retries of 503). Pending = not terminal. A filter or scroll change increments generation and clears settled until the new view is terminal.",
+      "snapshot_wait": "the frontend snapshot paths (agent-snapshot-request listener and window.__voxVulgiRequestSnapshot) await waitForGalleryTilesSettled(3000) before captureVisualDebuggerCanvas when the Sourcebook page is visible; the wait is capped at 3,000 ms because lib.rs agent_handle_snapshot re-emits the request every 5 s; the outcome is logged as one console line '[Sourcebook] snapshot tiles settled=<bool> waited_ms=<n>'."
+    },
+    "agent_ids": {
+      "navigation": "navigation.sourcebook (read_only), same pattern as navigation.media_library",
+      "page_and_tab": "sb-page-gallery (data-testid on the page root), sb-tab-gallery (role tab, aria-selected), sb-help-gallery (read_only, opens the manual topic in place)",
+      "gallery": "sb-gallery-kind-all, sb-gallery-kind-pictures, sb-gallery-kind-videos, sb-gallery-kind-favourites (read_only, aria-pressed); sb-gallery-find (input kind text, read_only); sb-gallery-captions (checkbox, reversible_state_change); sb-gallery-size (range, input kind text, reversible_state_change); sb-gallery-slideshow (read_only); sb-gallery-grid (scroll region, data-testid); sb-gallery-tile.<itemId> (read_only, opens the viewer)",
+      "viewer": "sb-viewer (data-testid, dialog), sb-viewer-close, sb-viewer-previous, sb-viewer-next, sb-viewer-slideshow (read_only), sb-viewer-favourite (reversible_state_change), sb-viewer-help (read_only); sb-viewer-position and sb-viewer-facts are data-testid only; 'Open in your player' and 'open the page it came from' carry NO data-agent-action-id because they start an external program or browser",
+      "options": "Options > Diagnostics > Gallery tile cache: data-testid options-setting-diagnostics.tile-cache-root on 'Move folder…'; like the diagnostics trace folder buttons these carry no data-agent-action-id because they open a native folder dialog"
+    },
+    "preference_keys": {
+      "voxvulgi.v1.library.favorites": "existing; JSON array of item ids; written by Sourcebook only through verifiedLocalStorageSet with expected = the value read just before",
+      "voxvulgi.v1.sourcebook.gallery.captions": "\"1\" or \"0\", default \"1\"",
+      "voxvulgi.v1.sourcebook.gallery.tile_size": "integer pixels 100..320, default 168 (mock-up value)"
+    }
+  },
+  "acceptance": [
+    "A01. The top bar shows a 'Sourcebook' button between 'Media Library' and 'Jobs/Queue' with data-agent-action-id 'navigation.sourcebook' and effect read_only. POST /agent/navigate {\"page\":\"sourcebook\"} returns 200 and GET /agent/state then reports current_page 'sourcebook'; window.__voxVulgiNavigate('sourcebook') and the stored last page work as for the other pages.",
+    "A02. The Sourcebook page shows the title, one tab 'Gallery' and a '?' button. No New, Calendar or Subjects tab, no person, event, when, where, tag or album filter, no Hidden filter, no selection bar, no note, tag or hide control exists in packet 1, disabled or otherwise.",
+    "A03. The gallery lists library items with file status available, newest first (sort_by date, direction desc), through the existing library_collection_snapshot and library_query_rows commands in pages of 200 rows (usePagedRows) inside one VirtualCollection grid, which is the page's only scroller.",
+    "A04. Kind buttons All, Pictures, Videos and Favourites map to media_type all, image, video and favorites (favorites with favorite_item_ids from the favourites key); exactly one is pressed; 'Find' (lead decision find-label) passes its text as the existing query predicate after 250 ms without typing; a change of kind or text resets the grid to the top and shows the new total as 'N items'.",
+    "A05. Under each tile, with Captions on, plain text shows the title and a line 'source label · download date' (source label from canonical_service: YouTube, Instagram, TikTok, else 'Local file'; date from created_at_ms in local time); with Captions off no caption renders; the choice survives a restart through the preference key voxvulgi.v1.sourcebook.gallery.captions. No who, event or where text appears.",
+    "A06. A video tile shows a play mark and its length (m:ss or h:mm:ss from duration_ms, nothing when unknown); a favourite tile shows a star; a tile without a picture shows a neutral 'No preview' box with the kind word, never a broken image.",
+    "A07. Activating a tile opens the viewer: a dark layer covering the whole window, the picture (MediaLibraryPlayback image) over its 480 px tile, or the video in MediaLibraryPlayback; previous and next buttons and the Left and Right keys move through the whole current result set; Esc and the close button return to the grid at the same scroll position; the position reads 'i / N' where N is the filtered total.",
+    "A08. The viewer's metadata block shows Title, Source (source label, plus 'open the page it came from' only when source_uri is http or https), Downloaded (date), Size (width x height when known; length for videos), Kind (Picture or Video), and a Scrape id row only when the item has a scrape id; in packet 1 no item has one, so the row never renders.",
+    "A09. A video in the viewer either reaches 'can play' (the viewer stage reports data-playback-state='ready') or shows the existing fallback line, and in both cases an 'Open in your player' button (openPathBestEffort) is present; that button and the page link carry no data-agent-action-id.",
+    "A10. Slideshow (gallery button and viewer button) shows the current view's pictures in order every 4 seconds, skips videos, stops at the last picture, and Pause, Esc or any navigation button stops it; the viewer reports data-slideshow='on|off'.",
+    "A11. The favourite button toggles the item in voxvulgi.v1.library.favorites by reading the current value and writing with verifiedLocalStorageSet and that value as expected; it shows 'Saving…' until the receipt and 'Saved' after it; on a compare-and-set mismatch it re-reads and retries once, on any other failure it shows the error and leaves the star unchanged; a value over the 1 MiB preference limit is refused with a message. The Favourites kind then lists exactly the favourite items.",
+    "A12. Gallery tiles load only through the vvtile scheme as specified under interface.tile_scheme; the bytes are fetched into same-origin blob URLs (fetch, then URL.createObjectURL), at most 8 requests in flight, tiles in view first, ahead tiles for the next two screens only after the view is settled and at most 5 a second, a view request starts only after its tile stayed mounted 120 ms, and leaving tiles abort their fetch; blob URLs are kept in an LRU of at most 600 and revoked on eviction when not displayed. No file under src/features/sourcebook or src/shared invokes library_thumbnail_data_url or builds a base64 data URL for tiles.",
+    "A13. The crate product/crates/voxvulgi_tiles exists in the workspace product/Cargo.toml (members crates/*, exclude engine, library-query, desktop/src-tauri); it has no build script, no dependency on voxvulgi_engine and no third-party dependency; src-tauri depends on it by path. The engine and library-query Cargo.lock files are unchanged and src-tauri's Cargo.lock gains only the voxvulgi_tiles package entry and one dependency line.",
+    "A14. The crate makes JPEG tiles at most 480 px wide (ffmpeg scale='min(480,iw)':-2, -q:v 3, -frames:v 1, as ffmpeg.rs:243-244), single flight per cache key, 2 workers for view requests and 1 worker for ahead requests at most 5 starts a second (each worker serves only its own priority), a bounded queue of 256 (beyond it the shell answers 503 busy), atomic writes (.part then rename), a 5,000,000,000-byte cap with least-recently-used eviction down to 4,500,000,000 bytes on a maintenance thread, and no tile written while the cache volume has less than 20,000,000,000 bytes free or the folder is unavailable (the tile is still returned, X-VV-Tile uncached). Eviction deletes only files whose names match the tile pattern inside the two-level cache layout and never follows a reparse point.",
+    "A15. The tile path writes nothing to the database: sourcebook_tiles.rs and the crate never call desktop_ensure_thumbnail_path, set_library_thumbnail_path or lock_trial_work; the only store call per cold tile is the read desktop_get_library_item.",
+    "A16. Media rules equal today's thumbnail rules: only the installed profile (Startup::Installed) reads media outside the profile, through library::resolve_media_path; isolated profiles read only files accepted by localization_profile_file; an item's recorded thumbnail is reused (copied) only when readable under the same rule; ffmpeg runs with -nostdin -y -protocol_whitelist file, CREATE_NO_WINDOW and a 10 s kill timeout; a still JPEG whose header says it is at least twice 480 px wide is decoded with -lowres k (largest k up to 3 keeping at least 480 px), falling back to a plain run on failure.",
+    "A17. The cache folder is a setting in Options > Diagnostics > 'Gallery tile cache' with 'Move folder…', 'Use default folder' and 'Open folder', showing the folder, used of 5 GB, free space and 'Tiles are not saved: less than 20 GB free' when paused, exactly following the diagnostics trace folder pattern (OptionsPage.tsx:1621-1650, 5029-5040); it is registered as setting diagnostics.tile-cache-root; the override lives in <config dir>/sourcebook_tile_cache_dir.txt; no product code contains a drive letter or user-profile path for it.",
+    "A18. The gallery exposes the settled signal exactly as interface.settled_signal_owned_by_MT-02 describes, and both frontend snapshot paths wait for it at most 3,000 ms before capture.",
+    "A19. A hidden-profile snapshot of the gallery taken through the frontend path (POST /agent/snapshot with scroll_top 0) right after navigation, with no agent-side wait, shows picture pixels in every tile that the same moment's ui_audit reports in the grid viewport (100% of tiles with a picture; 'No preview' boxes counted apart).",
+    "A20. library_thumbnail_data_url starts an InvokeTimer named 'library_thumbnail_data_url', so command_started and command_completed rows for it appear in the diagnostics trace; its result is unchanged.",
+    "A21. Every button, input, select and tile in the Sourcebook page and viewer declares data-agent-action-id and data-agent-effect-class (inputs also data-agent-input-kind) except the two external-launch controls named in interface.agent_ids; no element uses a card class or a bordered box as section separator; no Sourcebook file subscribes to a backend event (no import of @tauri-apps/api/event) or calls focus(), scrollTo or scrollIntoView outside an operator click or key handler; no Sourcebook or shared file uses dangerouslySetInnerHTML or innerHTML.",
+    "A22. agentManual.json gains one topic titled 'Sourcebook: gallery' in plain text (what the page shows, kinds, find, captions, viewer keys and buttons, slideshow, favourites, videos, the tile cache folder setting, and for agents the page id sourcebook, the grid scroll region and the settled signal); the '?' button opens that topic's text in place without leaving the page; /agent/manual and Options > User manual show it.",
+    "A23. product/desktop/src/pages/LibraryPage.tsx is byte-identical to the base commit; the 19 test files that read it as text pass unchanged; the PRODUCT_SPEC.md list-first line ('Media Library is list-first ...' in section 8.1) is unchanged.",
+    "A24. Startup order is unchanged (VV-STARTUP-001..004): the scheme is registered on the builder but answers 503 not_ready until the store, AppPaths and Startup are managed in publish; tile workers start lazily on the first request after that; at exit, tile workers are stopped and joined (ffmpeg children killed, at most 2 s) before the SurrealDB runtime shuts down (VV-DBRUNTIME-005); the existing wp0354 startup-order tests pass unchanged.",
+    "A25. On the hidden isolated profile with 250 fixture pictures and 2 fixture videos and an empty tile cache, the 30th tile of the first gallery view is ready within 3,000 ms of the first tile request (sourcebook_tile_ready rows: 30th ready_at_ms minus the first requested_at_ms), cross-checked against the tile files' creation times.",
+    "A26. Scrolling the grid from the first to the last of the 252 items and back through /agent/ui_action scroll_surface produces no freeze_detected row, ui_audit at the end reports the last item's collection_position equal to the total, and a snapshot there after the settled signal shows tiles with pixels.",
+    "A27. With a copy of the operator's live store (taken while VoxVulgi is closed, as WP-0356 MT-04) opened by --agent-headless, the gallery's first screen of rows for All, Pictures and Videos completes in at most 2,000 ms each (InvokeTimer rows of library_collection_snapshot plus the first library_query_rows); tiles there are expected to show 'No preview' because an isolated profile never reads media outside itself.",
+    "A28. All proof runs are hidden (IsWindowVisible false for the app window), raise no window, start no external player or browser, show no console window for ffmpeg, and never write to the operator's app data or under the old job's folders; the fixture source folder listing (names, sizes, times) is identical before and after.",
+    "A29. The proof build is governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1; /agent/state reports app_version 0.2.1; the product version files and governance/release/BUILD_CHANGELOG.md hash the same before and after.",
+    "A30. Spec additions land before product code: PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gain a section '## Sourcebook gallery (WP-0357)' with rules VV-0357-POLICY-NNN and VV-0357-TD-NNN covering the page placement, the vvtile scheme and URL, the crate boundary and budgets, the cache folder setting and its default, the settled signal, and the favourites storage; no existing rule text is removed (amendments are added as new rules that name the rule they amend).",
+    "A31. A proof bundle exists at product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/ with summary.md and evidence.json naming every command, request and result, plus the operator smoke to run at the next stop."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0357-MT-01",
+      "title": "Backend: workspace, crate voxvulgi_tiles, vvtile protocol, cache folder commands, InvokeTimer, page list entry, Rust tests",
+      "status": "DONE",
+      "status_note": "Implemented in the working tree, uncommitted (lead decision no-commits). Acceptance refs A01 (Rust), A12 (server), A13-A16, A20, A24 have MT-03 evidence. D-6 fixed in the remediation (plain path to ffmpeg, failed keys answered from memory until v changes); rerun D-6 check PASS.",
+      "owner_scope": "Rust only. Never edits a file listed under MT-02 or MT-03.",
+      "depends_on": [
+        "WP-0357-MT-03 step S0 (spec rules) landed"
+      ],
+      "files_create": [
+        "product/Cargo.toml",
+        "product/Cargo.lock (generated by the first cargo run in product/)",
+        "product/crates/voxvulgi_tiles/Cargo.toml",
+        "product/crates/voxvulgi_tiles/src/lib.rs",
+        "product/crates/voxvulgi_tiles/src/*.rs (submodules as needed, for example key.rs, fnv.rs, jpeg_header.rs, generate.rs, queue.rs, index.rs, evict.rs)",
+        "product/crates/voxvulgi_tiles/tests/*.rs (optional integration tests, including the ignored bench)",
+        "product/desktop/src-tauri/src/sourcebook_tiles.rs"
+      ],
+      "files_edit": [
+        "product/desktop/src-tauri/Cargo.toml: add `voxvulgi_tiles = { path = \"../../crates/voxvulgi_tiles\" }`",
+        "product/desktop/src-tauri/Cargo.lock: only the generated voxvulgi_tiles entry and dependency line",
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs: `#[path = \"sourcebook_tiles.rs\"] mod sourcebook_tiles;` next to the other #[path] modules (lines 19-27); one builder line `.register_asynchronous_uri_scheme_protocol(sourcebook_tiles::SCHEME, sourcebook_tiles::handle)` in run() after .on_window_event; the three commands in generate_handler (as `sourcebook_tiles::sourcebook_tile_cache_status`, ... like sign_in_window::*); `sourcebook_tiles::shutdown(Duration::from_secs(2));` in the RunEvent::Exit arm after the queue workers stop and before the DesktopSurrealRuntime shutdown",
+        "product/desktop/src-tauri/src/surreal_desktop_commands_library.rs: first line of library_thumbnail_data_url `let _timer = super::InvokeTimer::start(paths.inner().clone(), \"library_thumbnail_data_url\");` and nothing else",
+        "product/desktop/src-tauri/src/lib.rs: add \"sourcebook\" to the `valid` page list in agent_handle_navigate (lines 477-487) after \"media_library\"; nothing else in lib.rs"
+      ],
+      "crate_api": {
+        "rule": "Names no engine type. The shell resolves an item to a source and hands the crate paths and numbers only.",
+        "types": [
+          "TileConfig { root: PathBuf, ffmpeg: PathBuf, cap_bytes: u64 = 5_000_000_000, evict_to_bytes: u64 = 4_500_000_000, min_free_bytes: u64 = 20_000_000_000, view_workers: usize = 2, ahead_workers: usize = 1, ahead_per_second: u32 = 5, queue_capacity: usize = 256, ffmpeg_timeout: Duration = 10 s }",
+          "Tier::T480 (path segment \"t480\")",
+          "TileKey { item_id: String, tier: Tier, version: String } with TileKey::parse validating item id [A-Za-z0-9_-]{1,128} and version [0-9a-f]{8}",
+          "Priority::View | Priority::Ahead",
+          "TileSource::Copy(PathBuf) (an existing 480 px thumbnail) | TileSource::Media { path: PathBuf, seek_seconds: f64, still_jpeg: bool }",
+          "Resolution::Source(TileSource, actual_version: String) | Resolution::UnknownItem | Resolution::NoMedia | Resolution::OutsideProfile",
+          "TileOutcome::Ready { bytes: Vec<u8>, kind: Hit | Generated | Copied | Uncached } | NotFound(reason) | Failed(reason) | Busy | ShuttingDown",
+          "trait TileGenerator: Send + Sync { fn generate(&self, source: &TileSource, timeout: Duration) -> Result<Vec<u8>, String>; } with FfmpegGenerator as the shipped implementation (tests inject fakes)",
+          "free space is a callback supplied by the shell: Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync> (the shell implements it with windows-sys GetDiskFreeSpaceExW; feature Win32_Storage_FileSystem is already enabled in src-tauri)",
+          "trace callback supplied by the shell: Arc<dyn Fn(TileEvent) + Send + Sync>, where TileEvent is a crate enum with plain fields (Ready, Failed, Summary, Evicted, WritesPaused, WritesResumed); the crate writes no JSON itself (no serde dependency); the shell turns each event into the trace rows listed in interface.trace_rows_written_by_MT-01"
+        ],
+        "calls": [
+          "TileCache::new(config, generator, free_space, trace) -> TileCache (spawns nothing until first use)",
+          "TileCache::request(key, priority, resolve: Box<dyn FnOnce() -> Resolution + Send>, done: Box<dyn FnOnce(TileOutcome) + Send>): cache hit answered on the calling blocking thread; a miss joins an in-flight job for the same key (single flight) or is queued; resolve runs on the worker thread",
+          "TileCache::set_root(PathBuf) / root() / status() -> TileCacheStatus fields of interface.TileCacheStatus",
+          "TileCache::shutdown(timeout): stops accepting, kills running ffmpeg children, joins workers and the maintenance thread"
+        ],
+        "layout": "<root>/<2 lowercase hex of fnv1a32(item_id) high byte>/<item_id>.<tier>.<version>.jpg, temporary <name>.part in the same folder; .part files older than 1 hour are removed by the index scan",
+        "index": "built on the maintenance thread by scanning the two-level layout (off the request path); holds size and last access (seeded from file modification time, updated in memory on hit and write); eviction runs on the same thread when used_bytes exceeds cap_bytes"
+      },
+      "shell_rules": [
+        "sourcebook_tiles.rs holds: SCHEME = \"vvtile\"; handle(ctx, request, responder) that checks label, method and URL, then moves everything to tauri::async_runtime::spawn_blocking; a OnceLock<TileCache> created on the first request after app.try_state::<Arc<SurrealTrial>>(), ::<AppPaths>() and ::<Startup>() are all present (else 503 not_ready); the resolve closure (desktop_get_library_item, external_media = Startup::Installed, resolve_media_path or localization_profile_file, thumbnail_timestamp_seconds-equivalent seek: min(10% of duration, 5 s), still_jpeg from the .jpg/.jpeg extension, Copy source only when item.thumbnail_path is readable under the same rule); the three commands with InvokeTimer; root resolution from <config dir>/sourcebook_tile_cache_dir.txt else AppPaths::cache_dir().join(\"sourcebook_tiles\"); pub(super) fn shutdown(timeout).",
+        "Pure helpers (parse_request, response headers by outcome, allowed origin, fnv) are plain functions so they are unit-tested without an app.",
+        "No database write, no lock_trial_work, no call to desktop_ensure_thumbnail_path."
+      ],
+      "tests_to_add": [
+        "Crate (cargo test in product/): key parsing and layout names; fnv1a32 vectors from interface.tile_scheme.fnv1a32_test_vectors; JPEG header width parse (baseline and progressive SOF, truncated input) and lowres choice; single flight (two requests, one generate call); view before ahead ordering and ahead start rate at most 5 a second (fake clock or measured over 2 s); queue capacity 256 then Busy; atomic write leaves no .part on success or failure; generator failure writes nothing; free-space guard below 20 GB returns Uncached and writes nothing; folder unavailable returns Uncached; eviction LRU order down to 4.5 GB with decoy non-tile files and a reparse point left untouched; shutdown joins within the timeout with a slow fake generator; ffmpeg argument builder contains -nostdin, -protocol_whitelist file, -frames:v 1, scale='min(480,iw)':-2, -q:v 3 and -lowres only for still JPEGs; on Windows the command carries CREATE_NO_WINDOW; manifest test: crate Cargo.toml has no voxvulgi_engine, no build key and no [dependencies] entries.",
+        "Crate, ignored bench `bench_cold_30_fixture_tiles` (env VV_TILE_BENCH_DIR = a folder of the fixture JPEGs, VV_TILE_BENCH_FFMPEG = ffmpeg path): 30 cold tiles with 2 view workers; prints ms to the 30th tile; MT-01 records it in wp_runs/WP-0357/mt01/bench.txt. Gate: at most 3,000 ms. If it fails, stop and report to the lead before MT-03 (open decision 4); do not raise worker counts on your own.",
+        "src-tauri (cargo test --lib wp0357): wp0357_tile_request_parsing (valid URL, bad tier, bad id characters, percent-encoded slash, dot-dot, missing or bad v, bad p, 129-character id); wp0357_tile_response_headers (200, 404, 503 headers exactly as interface.tile_scheme.responses; ACAO only for http://tauri.localhost; Vary and Expose headers); wp0357_tile_refuses_other_webviews (403 for a label other than main); wp0357_tile_refuses_non_get (405); wp0357_tile_dir_override_roundtrip (tempdir AppPaths: set, status, use default, override file name, default under cache_dir); wp0357_isolated_profile_reads_only_profile_media (NormalCopy and an outside path resolve to OutsideProfile); wp0357_tiles_never_write_store (source text of sourcebook_tiles.rs has no desktop_ensure_thumbnail_path, set_library_thumbnail_path or lock_trial_work); wp0357_library_thumbnail_data_url_is_timed (source text); wp0357_exit_stops_tiles_before_store (source order in the Exit arm); wp0357_navigate_accepts_sourcebook (agent_handle_navigate with page sourcebook is not 400)."
+      ],
+      "verification": [
+        "Before each cargo run: list cargo, rustc and link processes not started by you; if any, wait and re-check; record the check.",
+        "One bundled script, offline, -j 4, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache: (1) `cargo test --offline -j 4` in product/; (2) `cargo test --offline -j 4 --lib wp0357` and `cargo test --offline -j 4 --lib wp0354_surreal_startup_keeps_database_gate_before_background_surfaces wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window` in product/desktop/src-tauri (cargo accepts one filter per run; bundle as consecutive commands in one script); (3) the ignored bench once.",
+        "Lockfile check: git diff of product/engine/Cargo.lock and product/library-query/Cargo.lock is empty; src-tauri Cargo.lock diff is only the voxvulgi_tiles entry and dependency line.",
+        "Logs and bench into product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/mt01/.",
+        "Commit MT-01 alone; no edit outside the files above."
+      ],
+      "acceptance_refs": [
+        "A01 (Rust part)",
+        "A12 (server part)",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A20",
+        "A24"
+      ]
+    },
+    {
+      "id": "WP-0357-MT-02",
+      "title": "Frontend: Sourcebook page, gallery, viewer, tile loader, settled signal, favourites, cache folder setting UI, manual topic, frontend tests",
+      "status": "DONE",
+      "status_note": "Implemented in the working tree, uncommitted. Remediation fixed D-1 to D-5 and D-7 and added the favourite compare-and-set and 1 MiB tests (165/165, tsc); rerun P02, P04, P09, P10, P12 and the D-5 check PASS (wp_runs/WP-0357/remediation_rerun/).",
+      "owner_scope": "TypeScript, CSS, agentManual.json and frontend tests only. Never edits a file listed under MT-01 or MT-03. LibraryPage.tsx is read-only.",
+      "depends_on": [
+        "WP-0357-MT-03 step S0 (spec rules) landed"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/SourcebookPage.tsx (page root data-testid sb-page-gallery, title, tab strip with only Gallery, '?' help, viewer host)",
+        "product/desktop/src/features/sourcebook/Gallery.tsx (kind buttons, find, captions switch, size slider, slideshow button, 'N items', VirtualCollection grid)",
+        "product/desktop/src/features/sourcebook/GalleryTile.tsx",
+        "product/desktop/src/features/sourcebook/Viewer.tsx",
+        "product/desktop/src/features/sourcebook/SourcebookHelp.tsx (renders the 'Sourcebook: gallery' topic body from agentManual.json as plain text in an in-place panel)",
+        "product/desktop/src/features/sourcebook/galleryModel.ts (pure: kind to predicates, caption lines, source label, duration text, viewer facts, slideshow next index, action ids)",
+        "product/desktop/src/features/sourcebook/sourcebook.css (follows governance/mockups/WP-0356/mockups.css; no card classes)",
+        "product/desktop/src/shared/tiles/tileUrl.ts (TILE_SCHEME, tileUrl(itemId, mediaPath, priority), fnv1a32)",
+        "product/desktop/src/shared/tiles/tileLoader.ts (fetch to blob URL, 8 in flight, view first, ahead gated by settled and 5 a second, 120 ms mount delay, AbortController, 503 retry 250 ms doubling to 2 s at most 5 times, LRU of 600 blob URLs)",
+        "product/desktop/src/shared/tiles/tilesSettled.ts (tile state registry, counts, generation, waitForGalleryTilesSettled(timeoutMs), installs window.__voxVulgiGalleryTiles)",
+        "product/desktop/src/shared/tiles/tileCacheStatus.ts (TileCacheStatus type and invoke wrappers for the three commands)",
+        "product/desktop/src/shared/favourites.ts (read and compare-and-set toggle over voxvulgi.v1.library.favorites with readLocalStorageBaseline and verifiedLocalStorageSet)",
+        "product/desktop/tests/wp0357SourcebookModel.test.ts",
+        "product/desktop/tests/wp0357TileLoader.test.ts",
+        "product/desktop/tests/wp0357SourcebookRender.test.ts (jsdom, as tests/mediaLibraryToolbar.test.ts)",
+        "product/desktop/tests/wp0357SourcebookContract.test.ts (source-text guards)"
+      ],
+      "files_edit": [
+        "product/desktop/src/App.tsx: add \"sourcebook\" to type AppPage (207-216) and parseStoredPage (846-861); lazy import of SourcebookPage like LibraryPage (194-197); contentByPage entry `sourcebook: <SourcebookPage visible={page === \"sourcebook\"} />`; nav button between Media Library and Jobs/Queue in module-navigation-right (4325-4338) with data-agent-action-id=\"navigation.sourcebook\" data-agent-effect-class=\"read_only\"; in the agent-snapshot-request listener (3609-3645) and window.__voxVulgiRequestSnapshot (3517-3531) await waitForGalleryTilesSettled(3000) before captureVisualDebuggerCanvas when the Sourcebook page is visible; buildVisualDebuggerDump (105-130) adds gallery_tiles. captureVisualDebuggerCanvas (156-184) itself is not changed.",
+        "product/desktop/src/pages/OptionsPage.tsx: a 'Gallery tile cache' section in the diagnostics module right after the Diagnostics trace section (5029-5040), with handlers modelled on chooseDiagnosticsTraceRoot and useDefaultDiagnosticsTraceRoot (1621-1650); invokes stay in OptionsPage.tsx",
+        "product/desktop/src/lib/optionsSettingsRegistry.ts: setting diagnostics.tile-cache-root (module diagnostics, section 'Gallery tile cache', valueType path, persistence tauri_command key sourcebook_tile_cache_status with aliases sourcebook_tile_cache_dir_set and sourcebook_tile_cache_dir_use_default), modelled on line 379",
+        "product/desktop/src/lib/agentManual.json: one topic { title: 'Sourcebook: gallery', body } appended to topics",
+        "product/desktop/tests/optionsSettingsRegistry.test.ts: diagnostics setting count 6 to 7 (line 49) and the two new set commands added to the 'sole frontend writer' list (389-399); no other change"
+      ],
+      "reuse_not_edit": [
+        "lib/libraryCollection.ts (libraryCollectionReader, createLibraryCollection)",
+        "lib/usePagedRows.ts (pageSize 200)",
+        "components/VirtualCollection.tsx (grid with columns, data-agent-scroll-region, aria-posinset)",
+        "components/archiver/MediaLibraryPlayback.tsx (viewer picture and video)",
+        "components/archiver/libraryTypes.ts (LibraryItem)",
+        "lib/persist.ts (safeLocalStorageGet, readLocalStorageBaseline, verifiedLocalStorageSet, UI_PREFERENCES_CHANGED)",
+        "lib/pathOpener.ts (openPathBestEffort)"
+      ],
+      "behaviour_notes": [
+        "The page never scrolls; the grid is the only scroller and fills the content area below the two strips.",
+        "Video playback state: native capture-phase listeners for canplay and error on the viewer stage set data-playback-state (media events do not bubble; capture phase reaches ancestors).",
+        "Favourites are re-read when the page becomes visible and on the UI_PREFERENCES_CHANGED window event; that only updates stars, never scroll, selection, tab or focus.",
+        "Tile size slider: input type range 100..320, step 4, default 168, declared data-agent-input-kind text; columns = floor(grid width / (size + gap)).",
+        "The viewer shows the item's 480 px tile (blob URL) under the full picture so a snapshot of the viewer has pixels even when the asset-protocol image is not drawn by html2canvas."
+      ],
+      "tests_to_add": [
+        "wp0357SourcebookModel.test.ts: kind to predicates (all, image, video, favorites with ids, query passthrough, file_status available, sort date desc); caption lines and source labels; duration text; viewer facts include no Scrape id row without a scrape id and include it with one; slideshow next index skips videos and stops at the end; action ids match ^[a-z0-9][a-z0-9._-]{2,127}$ (classifySafeAgentActions rule).",
+        "wp0357TileLoader.test.ts: fnv1a32 vectors from interface.tile_scheme.fnv1a32_test_vectors; tileUrl shape with a stubbed convertFileSrc; at most 8 in flight; view before ahead; ahead only after settled and at most 5 a second; 120 ms mount delay; abort on unmount; 503 retry with backoff then failed; 404 becomes no_preview; LRU revokes at 601; settled counts and generation; waitForGalleryTilesSettled resolves true when settled and false at the timeout; the snapshot wait constant is below 5,000 ms.",
+        "wp0357SourcebookRender.test.ts (jsdom, invoke and fetch stubbed): page shows one tab and no later-packet controls; every button, input and select has data-agent-action-id and data-agent-effect-class except the two external-launch controls; kind buttons set aria-pressed; captions switch hides captions; a tile opens the viewer; previous and next and Esc; favourite shows Saving then Saved only after the stubbed receipt and keeps the star on failure; the '?' shows the manual topic text.",
+        "wp0357SourcebookContract.test.ts: LibraryPage.tsx not imported by any file under src/features/sourcebook or src/shared; no library_thumbnail_data_url, base64 or data:image in those files; no @tauri-apps/api/event import, dangerouslySetInnerHTML or innerHTML there; no 'card' class name there; App.tsx has navigation.sourcebook between navigation.media_library and navigation.jobs; App.tsx awaits waitForGalleryTilesSettled before captureVisualDebuggerCanvas in both snapshot paths; agentManual.json has exactly one topic titled 'Sourcebook: gallery' that mentions sourcebook, sb-gallery-grid and settled."
+      ],
+      "verification": [
+        "One targeted node run from product/desktop: `node --import tsx --test` over tests/wp0357*.test.ts, tests/optionsSettingsRegistry.test.ts, tests/agentManual.test.ts, tests/freezeContainmentContract.test.ts, tests/agentUiAuditContract.test.ts and the 19 LibraryPage text-reading files listed in the refinement topic current-state.",
+        "`npm run build` once (tsc and vite).",
+        "`git diff --exit-code -- product/desktop/src/pages/LibraryPage.tsx` is empty.",
+        "Logs into product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/mt02/.",
+        "Commit MT-02 alone; no edit outside the files above."
+      ],
+      "acceptance_refs": [
+        "A01 (frontend part)",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09 (frontend part)",
+        "A10",
+        "A11",
+        "A12 (client part)",
+        "A17 (UI part)",
+        "A18",
+        "A21",
+        "A22",
+        "A23 (LibraryPage untouched)"
+      ]
+    },
+    {
+      "id": "WP-0357-MT-03",
+      "title": "Spec rules first, then integrated tests, core build and hidden-app proof",
+      "status": "DONE",
+      "status_note": "S0 done; S1 passed; S2-S4 ran (P01-P16); remediation rerun 2026-12-03: governed core build (hashes unchanged), fresh hidden profile, P02, P03 (a25-view: 2,282 ms), P04, P09, P10, P12, D-6 and D-5 checks PASS; profiles deleted; S5 done. A27 moved to WP-0359. summary.md is written by the lead from the MT-03 report (harness refuses subagent writes of summary.md).",
+      "owner_scope": "Governance files, the build, the hidden proof and the proof bundle. Edits no product code; a defect found here goes back to MT-01 or MT-02 as a note in the proof bundle.",
+      "steps": [
+        "S0 (before MT-01 and MT-02 write code): add '## Sourcebook gallery (WP-0357)' to governance/spec/PRODUCT_SPEC.md and governance/spec/TECHNICAL_DESIGN.md with VV-0357-POLICY-NNN and VV-0357-TD-NNN rules per A30, additions only; mark the task-board row WP-0357 IN_PROGRESS with links to this contract and its refinement.",
+        "S1 integration: after MT-01 and MT-02 report done (working tree, uncommitted), one bundled run with the operator compile rules (foreign cargo/rustc/link check and wait, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, -j 4, offline): crate tests in product/; src-tauri `cargo test --lib` filters wp0357, the two wp0354 startup tests and agent_control (agentManual.json is include_str'd at agent_control.rs:5); the MT-02 node run; then `$env:CARGO_BUILD_JOBS = '4'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0357`. Hash product version files and governance/release/BUILD_CHANGELOG.md before and after.",
+        "S2 profile: VOXVULGI_AGENT_HEADLESS_BASE_DIR = D:\\VoxVulgi_wp0357_profiles\\<UTC stamp> (no spaces, not under AppData); start product/desktop/build_target/Current/release/desktop.exe --surreal-installed-profile-proof once to create the store, close it (WM_CLOSE to its own hidden window as WP-0356 spike 6, else taskkill /T /F on its own PID tree only), copy the pinned runtime/surrealdb/surreal.exe to <profile>/tools/surrealdb/surreal.exe, start desktop.exe --agent-headless hidden; confirm /agent/state agent_headless true and app_version 0.2.1; save /agent/capabilities and /agent/manual.",
+        "S3 fixtures: copy (never move) the 250 files of wp_runs/WP-0356/fixture_list.csv from the intake_accepted folder named in the job topology (as WP-0356 hidden_app_setup.md) into <profile>/wp0357_media/; list the source folder (names, sizes, times) before and after; make two 5-second test videos in the profile with PATH ffmpeg (testsrc, H.264, one .mkv and one .mp4); import all 252 through POST /agent/command jobs_enqueue_import_local {path, add_to_localization_workspace: false, apply_batch_on_import: false} with a unique operation_id each; keep the receipts.",
+        "S4 proofs P01 to P15 below, each with its raw requests and answers saved; then write summary.md and evidence.json; stop the app (own PID only) and delete the profile after the evidence is written.",
+        "S5 governance close-out: update CLAUDE.md and AGENTS.md identically (Headless Agent Bridge table: valid pages gain sourcebook); task board row; WP status DONE only when every acceptance item has its evidence, else IN_PROGRESS with remaining_scope."
+      ],
+      "proof_items": [
+        "P01 navigate: POST /agent/navigate {page: sourcebook} is 200; /agent/state current_page sourcebook. (A01)",
+        "P02 audit: POST /agent/ui_audit lists navigation.sourcebook and every gallery id of interface.agent_ids with product_action_id and effect_class, and no later-packet control. (A02, A21)",
+        "P03 cold tiles: with an empty tile cache, navigate and read sourcebook_tile_ready rows: 30th ready_at_ms minus first requested_at_ms at most 3,000 ms; cross-check tile file creation times in <profile>/cache/sourcebook_tiles. (A25, A14)",
+        "P04 snapshot fidelity without agent wait: in the same first navigation as P03 (cold cache), immediately POST /agent/snapshot {subfolder: WP-0357, label: gallery_cold, scroll_top: 0}; inspect the PNG and count tiles with pixels against the same moment's ui_audit; the console line '[Sourcebook] snapshot tiles settled=' is in the dump. (A18, A19)",
+        "P05 settled signal: dump gallery_tiles and the grid's class_name before and after loading; settled false then true. (A18)",
+        "P06 scroll: scroll_surface over the grid in steps to the end and back; ui_audit at the end shows collection_position = 252; no freeze_detected row in the window; snapshot at the end after settled. (A26)",
+        "P07 filters: Pictures shows 250, Videos 2, All 252, Find with a fixture title word narrows the total; totals equal library_collection_snapshot through /agent/command with the same options. (A03, A04)",
+        "P08 captions: switch off and on through ui_action; snapshot each; preference key in <profile>/config/ui_preferences_v1.json. (A05)",
+        "P09 viewer: open a picture tile; next, next, previous change the position text as expected; Esc returns; snapshot of the viewer. (A07, A08)",
+        "P10 video: open the MKV and the MP4; record data-playback-state for each; 'Open in your player' present and never activated. (A09)",
+        "P11 slideshow: start, wait 9 s, position advanced by at least 2 pictures and no video shown; stop. (A10)",
+        "P12 favourite round trip: favourite on, 'Saved' shown, <profile>/config/ui_preferences_v1.json lists the id, Favourites total 1; favourite off, the id gone, total 0. (A11)",
+        "P13 thumbnail timing: navigate media_library, select Grid view as WP-0356 spike 3; diagnostics trace shows command_completed rows for library_thumbnail_data_url. (A20)",
+        "P14 quiet and safe: app window IsWindowVisible false throughout; no new visible top-level window; ffmpeg processes have no main window; nothing written to %APPDATA%\\com.voxvulgi.voxvulgi; fixture source listing identical. (A28)",
+        "P15 untouched and versioned: LibraryPage.tsx hash equals the base commit; the 19 text-reading tests passed in S1; app_version 0.2.1; version files and BUILD_CHANGELOG.md hashes equal. (A23, A29)",
+        "P16 scale (needs the operator's VoxVulgi closed; see open decision 5): copy the live store into a second isolated profile, open it with --agent-headless, navigate sourcebook, measure first screen rows for All, Pictures and Videos from InvokeTimer rows; delete the copy after. (A27)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only)",
+        "governance/workflow/TASK_BOARD.md (row WP-0357)",
+        "governance/workflow/work_packets/WP-0357_SOURCEBOOK_GALLERY_v1.json (status, verified_scope, remaining_scope)",
+        "CLAUDE.md and AGENTS.md (valid page list only, identical change)"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/summary.md",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/evidence.json",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/hidden_app_setup.md",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/p01_navigate/ ... p16_scale/"
+      ],
+      "operator_smoke_at_next_stop": "Open Sourcebook in the installed app; scroll the gallery fast to the bottom and back; open a picture and a video; run a slideshow; favourite one item and find it under Favourites in Sourcebook and in Media Library; move the tile cache folder to the data disk in Options > Diagnostics.",
+      "acceptance_refs": [
+        "A19",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-01 and MT-02 touch disjoint files and may run at the same time after S0. Their only shared facts are under `interface`. If either needs a change there, it stops, the lead updates this file, and both re-read it. A fresh git worktree needs the pinned runtime/surrealdb/surreal.exe resource for the src-tauri build script (VV-0356-TD-052).",
+  "files": [
+    "product/Cargo.toml",
+    "product/Cargo.lock",
+    "product/crates/voxvulgi_tiles/",
+    "product/desktop/src-tauri/Cargo.toml",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/sourcebook_tiles.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_commands_library.rs",
+    "product/desktop/src-tauri/src/lib.rs",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/shared/",
+    "product/desktop/src/App.tsx",
+    "product/desktop/src/pages/OptionsPage.tsx",
+    "product/desktop/src/lib/optionsSettingsRegistry.ts",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0357SourcebookModel.test.ts",
+    "product/desktop/tests/wp0357TileLoader.test.ts",
+    "product/desktop/tests/wp0357SourcebookRender.test.ts",
+    "product/desktop/tests/wp0357SourcebookContract.test.ts",
+    "product/desktop/tests/optionsSettingsRegistry.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/workflow/TASK_BOARD.md",
+    "CLAUDE.md",
+    "AGENTS.md"
+  ],
+  "files_never_touched": [
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/engine/ (no engine file changes in this packet)",
+    "product/library-query/",
+    "governance/release/BUILD_CHANGELOG.md",
+    "product version files (package.json, tauri.conf.json, src-tauri/Cargo.toml version field)"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0357/",
+  "verified_scope": [
+    "S0 spec rules: PRODUCT_SPEC.md VV-0357-POLICY-001..023, TECHNICAL_DESIGN.md VV-0357-TD-001..028 (2026-12-03)",
+    "S1 (2026-12-03, working tree): crate tests 33 passed + 1 ignored bench; src-tauri wp0357 + 2 wp0354 + agent_control 13 passed; frontend 24 files 157 passed; build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0357 exit 0; version files and BUILD_CHANGELOG.md hashes equal before, after and at end of run (wp_runs/WP-0357/s1/)",
+    "PASS with hidden-app evidence (wp_runs/WP-0357/evidence.json): A01-A26 and A28-A30; A06, A07, A09, A11, A16 (D-6), A19 and A25 from the remediation rerun (evidence.json remediation_rerun)",
+    "Remediation rerun (2026-12-03): build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0357 exit 0, desktop.exe SHA-256 186C080B39A2EF1BD9EAB2DBF4730833D88665DFFD5CE788616149FFFCB4E47B, version files and BUILD_CHANGELOG.md hashes unchanged; P03 30th cold tile 2,282 ms with 30 view tiles at size 100; P04 snapshot right after the first navigation 6/6 tiles with pixels; P09 viewer over the whole window with its controls visible; P10 sb-playback-ready for MKV and MP4; P12 including un-favouriting in Favourites; D-6 WebP-named .jpg tile and no repeated failures",
+    "A27 recorded as MOVED to WP-0359 (D-2026-12-03-wp0357-a27-moved), not passed: measured 8,655 / 2,716 / 2,206 ms on the live-store copy",
+    "A31: evidence.json present; summary.md written by the lead from the MT-03 rerun report",
+    "S5: CLAUDE.md and AGENTS.md valid page list gains sourcebook (identical one-line change); task-board row updated"
+  ],
+  "remaining_scope": [
+    "A27 first-screen time at full library size continues in WP-0359 (index-backed first-page query)",
+    "Operator smoke at the next stop (operator_smoke_at_next_stop)",
+    "Commit when the operator asks (lead decision no-commits)"
+  ]
+}

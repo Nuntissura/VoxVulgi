@@ -1,0 +1,913 @@
+{
+  "id": "WP-0364",
+  "version": 1,
+  "title": "Sourcebook packet 8: safety copy restore into a fresh profile (identity ladder, fill-only writes, damage stop, repeatable), journal binding to its store, the removal check, picture hashing and scrape ids, the standalone rebuild crate vv, and the Facial folder from the gallery view (G3 for every kind that exists now)",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0364_SOURCEBOOK_RESTORE_REBUILD_FACIAL_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md Part 1 item 6 (a safety copy, a tested restore, a folder for Facial; every file and folder name is only a scrape id)",
+    "SOURCEBOOK_PLAN.md topic age-rule 'Names and what VoxVulgi keeps' (operator rulings O1 to O5: names are scrape ids only; no readable copy; the Facial folder is a junk pre-filter and the operator then picks by hand; no training sets; no age filter)",
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 8 (WP-0364: 'Fresh-profile drill; every name a scrape id; the Facial folder holds exactly the chosen pictures'; needs 3) and gate G3 ('the restore drill passes for every journaled kind before any hash-named file; packets 4, 5, 6, 9, 12 and 15 extend and rerun it'); thin order 0, 1, 2, 3, 8, 4, 5, 9",
+    "SOURCEBOOK_PLAN.md Appendix C (journal keyed by hash and path, by service and media id, else caller-made id; removals by a bounded daily check and at shutdown; restore operator-started and repeatable), Appendix B 'Hand-off' (one neutral list keyed by file fingerprint; version one makes the Facial folder only), Appendix E rows Save, Journal, Disks, Journal copies, Shutdown, Appendix F manual topic 7, Appendix G crate row 'vv' (packet 8: standalone rebuild; read client from 10; agent client from 15)",
+    "round_3/data_model.md topic m9-journal and spike D4 (restore into a fresh profile: equal counts, 0 lost updates, 0 removed pictures returned, second restore adds 0 rows); round_3/runtime_reliability.md topic journal (restore 200 lines per transaction, checks named files, adoption path, facts re-attached by hash, unmatched counted; Check = operator-started compare)",
+    "round_3/architecture_delivery.md packet 6 row (= this packet; its 'Make a readable copy' is removed by O3 and stays removed); round_3/critique_red_team.md S5 (removals); round_3/critique_scope_feasibility.md (G3 per kind; operator subscription rows read-only to Sourcebook, restore never creates, changes or deletes them)",
+    "context/06_facial_digest.md (Facial reads a folder; sha256 is the cross-app join key; identity_dedup caps at 20,000 images; Facial runs are copy-only; Facial has no provenance-manifest import)",
+    "PRODUCT_SPEC.md VV-0356-POLICY-004 to 006, 013, 014, 036, 037, 041; VV-0359-POLICY-008 to 013, 020",
+    "TECHNICAL_DESIGN.md VV-0356-TD-002, 010, 013, 020 to 024, 048, 049, 053; VV-0359-TD-001, 002, 010, 021 to 025, 027, 038, 039, 043",
+    "WP-0359 contract (interface block; decisions journal-format, journal-location, repair, register-by-hash, deferrals) and its remaining_scope note: the mirror's sbj_status.json keeps last_checkpoint_seq 0, so restore reads checkpoints from segments",
+    "Evidence: wp_runs/WP-0359/d1d2_rerun/p08_replay/journal_primary/sbj_00000001.jsonl (156 lines; every note and hide key has hash null, service null, media_id null, item_id = the profile's library item id and media_path in \\\\?\\ form)"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) and O2 to O5. Packet 8 brings the tested restore, the standalone rebuild and the Facial folder. The lead relays the operator's go to start this packet (2026-12-03)."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "no names event dates or locations in name, just a scrape id",
+        "there is no facial training hand off. i manually select images facial just pre filters the rubish."
+      ],
+      "note": "O3 and O4 bind every name this packet creates and the purpose of the Facial folder."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule, carried from WP-0359 (decision standing-rule)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-wp0364-lead",
+      "date": "2026-12-03",
+      "by": "contract author for the lead, within operator decision O1; lead to confirm",
+      "decision": [
+        "1. Scope: (a) restore of the safety copy into this profile, operator-started, preview first, repeatable, from a folder chosen by the operator; (b) the store binding that stops a profile from repairing or extending a safety copy that belongs to another library; (c) the removal check (deferred here by D-2026-12-03-wp0359-deferrals); (d) picture hashing, so pictures get their scrape id; (e) the standalone rebuild crate `vv`; (f) the Facial folder made from the gallery's current view; (g) Options and gallery UI, manual topic 7; (h) the fresh-profile drill (gate G3) for every kind that exists now: note.text, item.hidden_everywhere, item.hash and the new item.removed.",
+        "2. Non-goals: no 'readable copy' or export named by people, events, dates or places (O3); no training set (O4); no change to Facial and no reading back of Facial decisions (Milestone 3 C); no hash-named picture store, capture or adoption of job 0007 (packets 9 and 11); no tags, subjects or events (their packets extend the restore and rerun G3); no change to the Media Library page; no engine file; no live-store copy.",
+        "3. New crates instead of growing the host (the host is about 3,100 source lines and may not pass 5,000): `voxvulgi_restore` (restore, removal check and hashing drivers over the store port and host traits), `voxvulgi_handoff` (file work of the Facial folder: content sniff, scrape id, folder id, link or copy, placement list), `vv` (standalone rebuild binary). Only the host names the engine.",
+        "4. Microtasks with disjoint files: MT-01 kernel, annotations, journal, voxvulgi_handoff, vv and the crate skeletons and workspace lock (S1); MT-02 voxvulgi_restore, the host and the desktop shell wiring; MT-03 frontend and manual; MT-04 spec rules and mock-up first (S0), then build and hidden-app proofs.",
+        "5. Operator compile rules: check for another agent's cargo, rustc or link and wait; warm product/desktop/build_target/cargo_cache; -j 4; CARGO_NET_OFFLINE=true; bundled test and build runs. Version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing committed until the operator asks. No GPU. Hidden launches only."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-standing-rule",
+      "date": "2026-12-03",
+      "by": "lead, relaying the operator (carried from WP-0359)",
+      "decision": "No microtask runs a command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE or /MOV, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than an in-memory test server the microtask started. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0364/, to isolated profiles and copies the microtask creates, and to the cargo target cache. Proof profiles and copies stay in place and are listed in summary.md under 'Left for the lead'. Product code that this packet adds deletes nothing either, with one named exception: the Facial folder builder removes the `.part` link or file it created itself in the same run (decision facial-placement); tests create only new folders under the cargo target and delete nothing."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-skeleton-first",
+      "date": "2026-12-03",
+      "by": "contract author, from WP-0359 decision skeleton-first; lead to confirm",
+      "decision": "Cargo rewrites product/Cargo.lock when a member manifest changes, so MT-01 step S1 writes the three new manifests (interface.crates: voxvulgi_restore, voxvulgi_handoff, vv) with minimal src files, edits the host manifest's [dependencies] to add voxvulgi_restore and voxvulgi_handoff by path, and resolves product/Cargo.lock once with `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/. Only local packages may be added; any version change stops the microtask. After S1 no microtask edits a crate manifest or product/Cargo.lock. MT-02 resolves product/desktop/src-tauri/Cargo.lock once (local packages voxvulgi_restore and voxvulgi_handoff only) and saves the diff; lock_compare.py of WP-0359 (wp_runs/WP-0359/mt01/lock_compare.py, copied into wp_runs/WP-0364/mt01/) passes before and after."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-hash",
+      "date": "2026-12-03",
+      "by": "contract author, from the repo and the research topic; lead to confirm",
+      "decision": "The content hash is SHA-256 from sha2 0.10.9 (already in the engine, the journal chain, register-by-hash and image_batch.rs), lowercase hex. It beat BLAKE3: BLAKE3 is faster in software on large inputs, but it would add new packages to both locks, Facial and the old job ledgers key pictures by sha256 (the cross-app join key of the Facial digest), and picture hashing is bounded by disk and NAS reads, not by the hash. sha2 0.11 documents runtime SHA-NI use; whether 0.10.9 uses it on this CPU is UNVERIFIED, so MT-02 records the measured MB/s of the hashing run (A18)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-scrape-id",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0356-POLICY-006 and VV-0356-TD-013; lead to confirm",
+      "decision": "A picture's scrape id is the full lowercase hex SHA-256 of its file bytes (64 characters); the same bytes always give the same id and two different pictures never share one (a truncated or shorter form could collide). Its type is taken from the bytes, not the file extension: JPEG (FF D8 FF) 'jpg', PNG 'png', GIF 'gif', WebP (RIFF....WEBP) 'webp', BMP 'bmp', TIFF 'tif', otherwise the source extension lowercased if it is 2 to 5 ASCII letters or digits, else 'bin'; so `<scrape id>.<type>` is one name per picture whatever the original extension. The scrape id is stored as sb_item.hash (no new field). Videos get no scrape id in this packet (hashing 162,896 videos is not feasible; they are identified by service and media id or path)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-identity-ladder",
+      "date": "2026-12-03",
+      "by": "contract author, from the code (items.rs IDENTITY_SQL, register.rs, media_source_identity keyed `<service>__<media_id>`) and the evidence journal; lead to confirm",
+      "decision": [
+        "Restore maps each source item (the item_id of the old profile) to an item of this profile by the first rung that finds one: (1) item_id, when this library has a library_item with that exact id (vv_id values are UUIDs, so an equal id means the store descends from the source store); (2) content hash: an sb_item row with that hash (idx_sb_item_hash) whose library item exists, after this profile's own pictures were hashed (decision restore-run step 3); (3) service and media id: the record media_source_identity:`<service>__<media_id>` and its library_item_id (filled by the engine's downloads, surreal_desktop_downloads.rs:21; whether every archiver item has one is UNVERIFIED, so the report counts items per rung); (4) media path, normalised (decision path-normalisation) and compared through idx_vv_library_import_path with both the verbatim and the ordinary form, as register.rs does.",
+        "The identity of a source item is folded from all of its lines, not taken from one line: for each key field (hash, service, media_id, media_path) the latest non-null value over its value and repair lines. So the note lines already written with hash null map by the hash of a later item.hash line of the same item_id (WP-0359 wrote no hash: its lines map by item_id, service and media id, or path).",
+        "Within a rung, several targets are ordered: file_status 'available' first, then oldest created_at_ms, then smallest id; the first wins and the item is counted 'ambiguous'. When a lower rung would pick another item than the winning rung, the item is counted 'ladder_disagreement' (first 20 listed by ids). When two source items map to one target, per field the value of the later source line wins and the other is counted 'collided'.",
+        "Alternatives beaten: path first (breaks on every drive move and re-download), line-local keys only (WP-0359's hash-null lines would never map by hash), item_id only (useless in a fresh store)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-path-normalisation",
+      "date": "2026-12-03",
+      "by": "contract author, from register.rs `ordinary`, the engine's import match and the research topic; lead to confirm",
+      "decision": "Paths are compared after: (1) the operator's path prefix changes, at most 8 pairs {from, to}, longest matching `from` first, compared normalised (this handles a drive letter change or a NAS share mapped as a letter); (2) `\\\\?\\UNC\\server\\share` to `\\\\server\\share` and `\\\\?\\C:\\` to `C:\\`; (3) '/' to '\\', repeated separators collapsed, a trailing separator dropped; (4) lowercase with str::to_lowercase, the same fold as the engine's index `media_path.?.lowercase()`. 8.3 short names are not expanded (library paths are stored canonical, long form; GetLongPathName would need file system calls). Normalisation is a pure function in voxvulgi_restore with a table test; product code holds no drive letter (GLOBAL-PORTABILITY)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-store-binding",
+      "date": "2026-12-03",
+      "by": "contract author, from schema.rs plan_repair (a row-less key voids every live line of it) and the operator's reinstall modes; lead to confirm",
+      "decision": [
+        "Risk found in the code: when a profile whose store is new (database lost, or a fresh store) opens an old safety copy as its primary (the data-root override in config survived), the startup repair finds no sb rows for the old item ids and appends void lines for every live tail line, and later saves append new-store lines into the old chain. The old history is then damaged by the profile that should restore it.",
+        "Control: the schema step defines `sb_meta` and creates the record sb_meta:store {store_id: UUID v4, created_at_ms} once. Every checkpoint line's `after` gains \"store_id\" (an additive key; seq, chain and kinds unchanged), so the last checkpoint names the store the journal belongs to. At open: journal store_id equal: bound, repair runs as today. Journal without a store_id (written before this packet): adopted when the store has at least one sb_item or sb_note row or the journal has no value line, and a checkpoint with the store_id is appended at once; otherwise foreign. Journal store_id different: foreign. A foreign journal is opened read-only in effect: no repair, no void, no append, no checkpoint at shutdown; saves are off with the reason 'This safety copy belongs to another library. Restore from it, or start a new safety copy (Options > Diagnostics > Sourcebook safety copy).'; journal.status reports binding 'foreign'.",
+        "Alternatives beaten: no guard (damages the restore source), a new journal kind 'store.bind' (needs a scan for the last one; the checkpoint already is found at open), a field in sbj_status.json (the mirror's status file is known to lag, WP-0359 remaining_scope)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-start-new",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "A dedicated window command `sourcebook_data_dir_start_new {path, createIfMissing}` (Options button 'Start new safety copy…', like the existing folder commands not a registry command and without data-agent-action-id) is served only while the current journal is foreign or unavailable. The chosen data root must be absent or empty (a folder with any entry is refused); its `safety_copy/` starts empty and bound to this store; the override file points to it; the old folder is left as it is. The mirror goes to `<app data>/sourcebook/safety_copy_mirror/` when that folder is empty or holds the same chain (its first line equals the primary's), else to the first `safety_copy_mirror_<n>` (n = 2, 3, ...) that is empty or absent; the old mirror is left as it is. journal.status names the mirror folder in use."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-restore-journaling",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Restore writes the folded facts (one value per item and field), not the old history, as ordinary lines of their kinds through the normal save sequence into this profile's own bound journal, with actor 'restore' and a fresh operation id per chunk. So this profile's safety copy alone can restore it later (a chain restore, A29), and a second restore writes no line because nothing differs. Alternatives beaten: no journal lines (the new profile's safety copy could not restore itself), id-mapping lines over the old journal (every later restore would have to chain mappings), copying the old journal (doubles history and mixes stores)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-restore-fill",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "A field is written only when this profile has no value for it: for sb_item fields, the row is absent or its field_save has no entry for the field; for a note, no sb_note row. If this profile already has the same value it is counted 'already'; if it has another value it is 'kept' and never overwritten. The conditional commit (VV-0359-TD-017) guards against a change between read and commit: a stale chunk is planned again from fresh reads (at most 3 times, then the chunk is reported 'busy' and the run continues). Alternative beaten: last writer wins (would overwrite what the operator typed in the new profile)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-restore-damage",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "The restore reads its source twice, read-only (pass 1 checks every line and collects voided seqs; pass 2 folds). It never skips a damaged line: at the first non-canonical line, chain break, seq gap, missing segment number or duplicate key, reading stops. Preview reports the segment, line and seq. A run without allow_partial then fails and writes nothing; with allow_partial it restores only from the lines before the damage and the report says which seq was last used. An incomplete final line without '\\n' (a crash during an append) is not damage: it was never written and is reported torn_tail. The source's sbj_status.json is never read (it may lag); checkpoints come from the segments. Alternative beaten: skipping damaged lines (later lines can depend on voids inside the damage)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-restore-source",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "The source is a folder holding sbj_<8 digits>.jsonl segments (a primary, a mirror or any copy). The restore opens files for reading only (std File::open shares read, write and delete on Windows, so a live writer elsewhere is not blocked), never creates, renames or writes anything in it, and refuses this profile's current primary and mirror folders. Isolated profiles refuse a source or pictures folder outside the profile. A source larger than 4 GiB of segments is refused with a plain message (start value)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-restore-run",
+      "date": "2026-12-03",
+      "by": "contract author, from round_3/runtime_reliability.md topic journal and Appendix E; lead to confirm",
+      "decision": [
+        "Restore is a background run in the host, started by `sourcebook.restore.preview` (dry run, effect read) or `sourcebook.restore.run` (effect write; its operation_id is the run id), observed by `sourcebook.run.status` and stopped by `sourcebook.run.cancel`. One restore, preview or Facial run at a time per process (a second start answers BUSY with the running run id); the removal check and picture hashing never start while a restore runs.",
+        "Phases: (1) check the source (pass 1); (2) fold facts and identities (pass 2); (3) when the source holds any hash fact, hash this profile's pictures that have none (the hashing driver of decision picture-hashing, with this run's progress, no file limit); (4) map every source item through the ladder in batches of 200 reads; (5) register pictures (decision registration); (6) write: chunks of at most 200 journal lines and 262,144 journal bytes per save through the save sequence, 50 ms pause between chunks so other saves and cancel get in; (7) report.",
+        "Cancel is honoured between chunks and between files (ends within 1,000 ms after the current chunk or file); written chunks stay (each is atomic) and a rerun completes the rest. Preview runs phases 1, 2 and 4 and the read-only part of 5 and reports what the run would write; it writes nothing (hashing in preview is skipped and the items that need it are counted 'needs hashing').",
+        "Report per kind (note.text, item.hidden_everywhere, item.hash, item.removed): in the safety copy, restored, already, kept, not matched; plus mapped per rung, ambiguous, ladder_disagreement, collided, registered, file missing, hash mismatch, removed not registered, busy chunks, last seq used, torn_tail, damage, source head SHA and bound store id; the first 50 unmatched items by key (no note text). The last 20 run reports stay in memory; each run writes one `sourcebook_run` trace row with counts only."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-registration",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0356-TD-023 and register.rs; lead to confirm",
+      "decision": "Restore registers a picture only for a source item that is not matched, has a hash fact, is not folded removed, and whose file exists in the optional pictures folder as `<first 3 hex>/<hash>.<type>` or `<hash>.<type>` (the scrape-id layout of VV-0356-TD-013 and of a Facial folder); the file is hashed again and must equal its name, else 'hash mismatch' and it is left untouched. Registration goes through register_by_hash (VV-0359-TD-038: no Localization workspace, no batch automation, single flight per hash), which writes the item.hash line. A folded-removed item is never registered (spike D4: 0 removed pictures returned). The only engine rows restore can create are those the engine's local import writes for a registered picture (its library item and its finished import job row); restore never changes or deletes an engine row and never touches subscription rows, other jobs or the old library."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-removal-check",
+      "date": "2026-12-03",
+      "by": "contract author, from E3, VV-0356-TD-021 and the engine's file_status values; lead to confirm",
+      "decision": [
+        "Removed means: the item's library row is gone (the archive admin deletes rows, surreal_parity_archive_admin.rs:103) or its file_status is 'operator_deleted' (surreal_desktop_library/files.rs:149, :167). 'missing' and 'delete_pending' are not removed (a NAS can come back; a delete can be undone, files.rs:91). An item marked removed whose library row is 'available' again (re-download, files.rs:188) is marked not removed. No file system call is made; only rows are read.",
+        "Scope: items with an sb_item row or an sb_note row (Sourcebook's own items). New journal kind item.removed, field removed (sb_item.removed exists from WP-0359), chunks of at most 200 through the save sequence; an item whose library row is gone gets its key from its media_source_identity rows and sb_item hash, media_path null.",
+        "Budget (start values): the daily walk reads sb_item and sb_note keys by id in chunks of 500 with point reads of library_item, at most 20,000 ids or 5,000 ms of store time per run, and resumes next run from a cursor kept in sb_meta:upkeep; the first run is 10 minutes after start, then every 24 hours while VoxVulgi is open, not in Safe Mode and never while a restore runs. At shutdown, before the checkpoint, one window of at most 500 ms reads library_item rows with file_status 'operator_deleted' changed since this start (through idx_vv_library_status_created, LIMIT 500) and marks those that have Sourcebook rows; it is skipped when the save gate is busy. `sourcebook.removed.check` starts a run at once.",
+        "Alternative beaten: 'journaled when Sourcebook next lists it' (E3 loser; a restore would resurrect a deletion not yet listed)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-picture-hashing",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Pictures (the kind rule 'image', file_status 'available') without an sb_item hash are hashed by a bounded background run: one file at a time, streamed with a 1 MiB buffer, no lock of any kind held while reading (VV-DBRUNTIME-003), at most 2,000 files, 2 GiB or 10 minutes per run (start values), files over 512 MiB skipped and counted, unreadable files counted; then item.hash lines in chunks of at most 200 through the save sequence. Isolated profiles hash only files inside the profile. The run follows the removal check in the same daily slot; `sourcebook.pictures.hash {max_files?}` starts one at once; the restore and the Facial folder hash what they need inside their own runs. Alternatives beaten: hashing every picture at start (slow start, NAS reads during startup), hashing only on demand (the scrape id row and the hash rung would stay empty)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-vv",
+      "date": "2026-12-03",
+      "by": "contract author, from plan Appendix G and VV-0356-TD-002; lead to confirm",
+      "decision": [
+        "`vv` is a small binary crate (product/crates/vv, binary vv.exe) with no engine, no store and no network: dependencies voxvulgi_kernel, voxvulgi_journal, serde and serde_json only. It reads a safety-copy folder (primary, mirror or copy) with the same read-only reader and fold as the restore.",
+        "Commands: `vv verify <folder>` prints one JSON object (segments, lines, last good seq, head SHA, damage or null, torn_tail, bound store id, lines per kind) and exits 0 when intact, 2 when damaged, 1 on a usage or read error; `vv rebuild <folder> --out <folder> [--allow-partial]` writes the neutral facts file `<out>/<head SHA>.jsonl` (canonical JSON lines through the journal crate's encoder: one header line {v, kind 'vv.facts', head_sha, last_seq, partial, items}, then one line per item {identity {hash, service, media_id, media_path, item_id}, facts {<kind>: {after, seq, at_ms}}} sorted by item_id), created with create_new, never inside the source folder, never over an existing file (an identical existing file is reported 'already there'; a different one is refused); `vv show <folder> --hash <hex> | --service <s> --media-id <id> | --item-id <id>` prints that item's facts.",
+        "Names: the only name vv creates is `<head SHA>.jsonl`; no person, event, date, place, source or job appears in it (O3). There is no readable copy.",
+        "Running it: agents and the operator run `cargo run --offline -p vv -- verify <folder>` from product/ or the built product/desktop/build_target/cargo_cache/release/vv.exe; it is not shipped in the installed app in this packet (open decision 1, operator question 1). The read client (packet 10) and agent client (packet 15) land in this crate later."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-facial-input",
+      "date": "2026-12-03",
+      "by": "contract author, from O4 and the Facial digest; lead to confirm",
+      "decision": "The Facial folder is made from the pictures of the gallery's current view (All, Pictures or Favourites, with its Find text), because Facial pre-filters junk before the operator picks by hand (O4), so its input is a broad set, not a hand-picked one. The set is the view's canonical set, walked server-side through sourcebook.gallery.page to its end (never the rendered or loaded subset; VV-SOT-004), keeping kind 'image' only; videos are left out and counted. The Hidden view is refused ('Hidden pictures are not sent to Facial'). More than 20,000 pictures is refused with 'Narrow the view with Find or Favourites' (Facial's identity_dedup cap). Alternatives beaten: Favourites only (hand-picked, the step Facial comes before), the visible selection (no selection bar yet; would be a rendered subset), albums (WP-0360; they can become a view later)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-facial-folder-id",
+      "date": "2026-12-03",
+      "by": "contract author, from O3; lead to confirm",
+      "decision": "The folder's scrape id is the SHA-256 (lowercase hex) of its member scrape ids, sorted and unique, each followed by '\\n'. The same set always gives the same folder, so making it again adds nothing, and another set gives another folder. Path: `<sourcebook data root>/handoff/<folder id>/`; files inside are `<scrape id>.<type>`; no `<3 hex>` level (Facial reads one flat folder). `handoff` is a fixed infrastructure root name like `safety_copy`, carrying no person, event, date, place, source or job (new rule clarifying VV-0356-POLICY-004). Alternatives beaten: a random or run id (not idempotent), a date (O3)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-facial-placement",
+      "date": "2026-12-03",
+      "by": "contract author, from the research topic (CreateHardLinkW, std::fs::rename); lead to confirm",
+      "decision": [
+        "For each chosen picture: hard-link the library file to `<candidate>.part` inside the folder, where the candidate is the item's stored scrape id or, when it has none, the SHA-256 of the source read just before (std::fs::hard_link, which fails if the name exists); when the link fails with ERROR_NOT_SAME_DEVICE (17), ERROR_INVALID_FUNCTION (1, exFAT and FAT), ERROR_NOT_SUPPORTED (50) or ERROR_TOO_MANY_LINKS (1142), copy instead into a `.part` file opened with create_new. Then hash the `.part` bytes, take the name from that hash, place it with std::fs::hard_link(part, final) (fails if final exists; std::fs::rename is never used because it replaces an existing file on Windows) and remove the builder's own `.part`. The name therefore always equals the placed bytes; if the hash differs from sb_item.hash the new hash is written (item.hash).",
+        "A final name that already exists is 'already there' when its size equals the source size (with verify true it is hashed); otherwise 'conflict', left untouched and reported. Two chosen items with equal bytes give one file ('same picture twice').",
+        "Placement list: `<sourcebook data root>/handoff/<folder id>.json`, canonical JSON {v: 1, folder_id, made_at_ms, pictures: [{scrape_id, type, bytes, how: 'link' or 'copy'}]}, written once at the end of the first complete run (through `.part` then hard_link) and never rewritten. It keeps only scrape ids (no item ids, names, paths). On a later run, a picture the list names that is no longer in the folder (Facial or the operator removed it) is left out and counted 'removed since'; it is not put back.",
+        "Hard links share bytes with the library picture: deleting a file in the folder is safe, editing one in place edits the library picture (Facial runs are copy-only per the digest). The manual says so (operator question 2)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-ui",
+      "date": "2026-12-03",
+      "by": "contract author, from build_rules.md 'No More Cards' and plan Appendix A; lead to confirm",
+      "decision": [
+        "Options > Diagnostics > 'Sourcebook safety copy' (the WP-0359 section) gains, in a new component `features/sourcebook/SafetyCopyPanel.tsx` rendered there: 'Check now' (journal.verify; one line 'Safety copy matches the records: N facts' or 'N differences' with the first ones); 'Restore from a safety copy…' as an inline disclosure (no modal, no card): 'Choose folder…' (native picker), optional 'Pictures folder…', optional path changes (up to 8 from/to rows under 'More'), 'Preview', then 'Restore', a progress line with 'Cancel', and a report table (kind rows; columns In the safety copy, Restored, Already there, Kept, Not found); the foreign state sentence with 'Start new safety copy…'; an 'Upkeep' line (removed items last checked, pictures with a scrape id N of M) with 'Run now'. Screen word 'Safety copy' (plan Appendix A).",
+        "Sourcebook gallery toolbar: 'Send to Facial…' (disabled in Hidden) opens one inline status line under the toolbar: 'Make a Facial folder with the N pictures of this view? Videos are left out.' with 'Make folder' and 'Cancel'; then 'Placing i of N…' with 'Cancel'; then 'Facial folder ready: N pictures (L linked, C copied).' with the folder path, 'Open folder' (external launch, not agent-operable, like VV-0357-POLICY-011) and 'Copy path'. Component `features/sourcebook/FacialFolderBar.tsx`.",
+        "Viewer: the existing 'Scrape id' row (VV-0357-POLICY-010) now shows for hashed pictures because gallery rows carry scrape_id.",
+        "A static mock-up governance/mockups/WP-0364/safety_copy_and_facial.html is written in MT-04 S0 before MT-03 starts; it is a guide for MT-03, not an operator gate."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0364-no-live-copy",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Every proof runs on isolated profiles with fixture media (the 250 JPEGs of wp_runs/WP-0356/fixture_list.csv and two test videos, as WP-0357 and WP-0359). No live-store copy is needed: the removal check reads only Sourcebook-keyed rows and the hashing touches pictures (1 on the live library). The operator's %APPDATA%\\com.voxvulgi.voxvulgi is only listed (names, sizes, times) before and after."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-no-authority-text",
+      "date": "2026-12-03",
+      "by": "contract author, as WP-0359 decision no-authority-text; lead to confirm",
+      "decision": "No rule in CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md changes; restore, the Facial folder and vv are described in /agent/capabilities and the manual topic 'Safety copy and Facial folder' (open decision 3)."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-no-commits",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree on top of the uncommitted WP-0357, WP-0358 and WP-0359 changes, which no microtask reverts."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-lead-confirm",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "The lead confirms every contract-author decision above and settles the open decisions with their defaults: (1) vv.exe is not shipped in the installer in this packet; it runs from the repo build and packet 10 decides shipping. (2) Facial folder files are hard links when on the same volume, else copies: Facial sorts copy-only and its bulk actions move, copy, rename or recycle files, none of which changes the library picture's bytes (context/06_facial_digest.md lines 33, 40, 94); only an outside editor saving in place would, and the manual says so. (3) No repo authority text. (4) Upkeep start values stand; the proof records the hashing rate. (5) No Removed view in this packet. (6) The row-gone removal case is proven by a store test only. Status set to IN_PROGRESS."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-s0-conflicts",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "S0 conflicts settled (VV-0364-POLICY-031, VV-0364-TD-038): (1) heading stays 'standalone rebuild' as in A38. (2) The foreign sentence becomes 'This safety copy belongs to another library. Start a new safety copy; then you can restore from the old folder.' (3) The panel gets 'Restore the part before the damage' (sb-safety-restore-partial, reversible_state_change) calling sourcebook.restore.run with allow_partial true, shown only after damage was reported. (4) Upkeep Run now is disabled while saves are off and while a restore runs. (5) The extra amendments and POLICY-025 (drill passes before the Facial folder counts as delivered) are accepted. MT-03 implements (2) to (4); MT-04 proves them."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-mt01-deviations",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "MT-01's deviations are accepted: lock_compare allow-list gains the three local crates; a held hash counts as present for the fill rule; restore planners cap a chunk at 200 lines or 262,144 bytes (TOO_LARGE); sniff maps 'part' and 'json' to 'bin'; when both link steps fail with an unsupported-link code (exFAT, FAT), the bytes are copied into the final name with create_new, never rename and never overwrite (A23's hard_link-only placement holds on NTFS and ReFS; this is the 'else copies' of lead-confirm item 2); damage is reported at the changed line; vv requires an existing --out folder and exits 1 for no match, 2 for damage. The additive helpers outside the interface are accepted as non-interface API."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-bridge-test",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Exception to files_never_touched: MT-02 may change only the expected write count in product/desktop/src-tauri/src/surreal_desktop_bridge.rs test wp0359_writes_follow_actions_enabled from 2 to 6, because this packet adds the four write commands of interface.commands (restore.run, facial.make, removed.check, pictures.hash) to the same registry. No other line of that file changes; MT-04 checks the diff of that file is exactly this one line."
+    },
+    {
+      "id": "D-2026-12-03-wp0364-d1-d2-f3",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Remediation after MT-04's first run. D1 (confirmed by the lead: schema.rs RepairItemRow and read_rows at :193-:297 read hidden_everywhere and hash but not removed): MT-02 makes the startup repair read sb_item.removed in both places so plan_repair keeps item.removed lines, and adds a restart-after-removal store test; no other change. D2: sourcebook.run.status error stays {code, message} (the SbError shape used by every command); MT-03 types it so and shows the message (code in a data attribute for agents), never '[object Object]'. F3: MT-03 checks what SafetyCopyPanel does at mount during a running restore (run pickup, polling, report rendering) and removes avoidable mount work; MT-04 then reruns the first Options mount during a restore; A37 passes if no freeze_detected row appears in three such mounts. MT-04 then reruns P03 (restart after removal, verify equal), a restore from a post-restart copy (removed picture not registered), P09 damaged and Facial error states, and the bundled tests."
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (pure crates), MT-02 (restore crate, host, shell), MT-03 (frontend) and MT-04 (specs, mock-up, proofs). No microtask changes it without the lead updating this file first; then every microtask re-reads it. Rust signatures are normative for names, argument types and return types; private helpers are free.",
+    "crates": {
+      "workspace": "product/Cargo.toml unchanged (members crates/*). Every new crate: version.workspace = true, edition.workspace = true, publish = false, no build.rs, no [features], no absolute path; src/ at most 5,000 lines.",
+      "voxvulgi_handoff": "[dependencies] serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\", sha2 = \"0.10.9\", hex = \"0.4.3\". Nothing else (no kernel, no engine).",
+      "voxvulgi_restore": "[dependencies] voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_handoff (paths ../voxvulgi_*), serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\".",
+      "vv": "[package] name = \"vv\"; [[bin]] name = \"vv\", path = \"src/main.rs\"; [dependencies] voxvulgi_kernel, voxvulgi_journal (paths), serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\". No network, store or engine crate.",
+      "voxvulgi_sourcebook_host": "[dependencies] gains voxvulgi_restore = { path = \"../voxvulgi_restore\" } and voxvulgi_handoff = { path = \"../voxvulgi_handoff\" } (MT-01 S1 writes these two lines); nothing else changes.",
+      "unchanged": "voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal and voxvulgi_tiles manifests; product/engine (every file); src-tauri/Cargo.toml.",
+      "locks": "product/Cargo.lock and product/desktop/src-tauri/Cargo.lock gain only local packages (vv only in the workspace lock); product/engine/Cargo.lock and product/library-query/Cargo.lock byte-identical; no version change of any registry or git package.",
+      "size_note": "The host's src/ is about 3,100 lines before this packet and about 4,200 after; the workspace-rules test reports the counts. Packet 5 starts voxvulgi_sourcebook so the host does not reach 5,000."
+    },
+    "kernel": {
+      "entry_kind": "EntryKind gains `#[serde(rename = \"item.removed\")] ItemRemoved` with field() Some(\"removed\") and as_str \"item.removed\"; value_kind_for_field(\"removed\") is ItemRemoved. No other kind is added; the line version stays v 1."
+    },
+    "annotations": {
+      "schema": "SCHEMA gains, as its last statement, \"DEFINE TABLE IF NOT EXISTS sb_meta TYPE NORMAL SCHEMALESS PERMISSIONS NONE;\". sb_meta records: sb_meta:store {store_id, created_at_ms} (written once by the host's schema step) and sb_meta:upkeep {removed_cursor, removed_last_run_ms, hash_last_run_ms} (operational, not journaled).",
+      "rows": "ItemRow gains `#[serde(default)] pub removed: bool` and `#[serde(default)] pub field_save: BTreeMap<String, String>`; READ_ITEMS_SQL selects removed and field_save too.",
+      "planners": "pub fn plan_removed_set(items: &[(ItemIdentity, Option<ItemRow>, bool)], ctx: &SaveContext) -> Result<PlanOutcome, SbError> (1 to 200; unchanged left out; one item.removed entry per change; a new row gets item_created_at_ms from the identity, 0 when the library row is gone). pub fn plan_hashes_set(items: &[(ItemIdentity, Option<ItemRow>, String)], ctx: &SaveContext) -> Result<PlanOutcome, SbError> (1 to 200, the chunk form of plan_hash_set). #[derive(Debug, Clone, Default)] pub struct RestoreItemFields { pub hidden_everywhere: Option<bool>, pub hash: Option<String>, pub removed: Option<bool> }. #[derive(Debug, Clone, Default, Serialize)] pub struct RestoreTally { pub written: BTreeMap<String, u64>, pub already: BTreeMap<String, u64>, pub kept: BTreeMap<String, u64> } (keys are kind wire names). pub fn plan_restore_items(items: &[(ItemIdentity, Option<ItemRow>, RestoreItemFields)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError> and pub fn plan_restore_notes(items: &[(ItemIdentity, Option<NoteRow>, String)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError>: decision restore-fill; at most 200 items and MAX_CHUNK_BYTES; one entry per written field."
+    },
+    "journal": {
+      "checkpoint_store_id": "pub fn Journal::set_store_id(&self, store_id: &str); pub fn Journal::bound_store_id(&self) -> Option<String> (the store_id of the last checkpoint found at open or written since). Every checkpoint written after set_store_id carries after {\"last_seq\", \"rows\", \"store_id\"}; older checkpoints lack the key.",
+      "source_reader": "#[derive(Debug, Clone, Serialize)] pub struct Damage { pub segment: String, pub line_in_segment: u64, pub seq: u64, pub reason: String }. #[derive(Debug, Clone, Serialize)] pub struct SourceSummary { pub segments: u64, pub bytes: u64, pub lines: u64, pub last_good_seq: u64, pub head_sha: String, pub damage: Option<Damage>, pub torn_tail: bool, pub bound_store_id: Option<String>, pub lines_per_kind: BTreeMap<String, u64>, pub voided: BTreeSet<u64> }. pub fn check_source(dir: &Path, max_bytes: u64) -> Result<SourceSummary, JournalError> (pass 1; read-only; only files named sbj_<8 digits>.jsonl in number order; sbj_status.json never read; stops at the first damage). pub fn fold_source(dir: &Path, summary: &SourceSummary, visit: &mut dyn FnMut(&Line)) -> Result<(), JournalError> (pass 2; visits value, repair and checkpoint lines up to summary.last_good_seq, skipping voided ones).",
+      "item_fold": "#[derive(Debug, Clone, Default, Serialize)] pub struct SourceIdentity { pub item_id: String, pub hash: Option<String>, pub service: Option<String>, pub media_id: Option<String>, pub media_path: Option<String> }. #[derive(Debug, Clone, Serialize)] pub struct ItemFacts { pub identity: SourceIdentity, pub values: BTreeMap<EntryKind, FoldValue> }. #[derive(Default)] pub struct ItemFolder; impl ItemFolder { pub fn push(&mut self, line: &Line); pub fn finish(self) -> BTreeMap<String, ItemFacts>; } (values = last non-void value per (item, kind), repair lines under the kind of their field; identity = latest non-null per key field). Test: on a copy of the WP-0359 evidence journal its values equal journal::fold.",
+      "canonical": "pub fn encode_canonical(value: &serde_json::Value) -> Result<Vec<u8>, JournalError> (handshake_canonical_json::jcs_bytes, refuses integers above 9,007,199,254,740,991)."
+    },
+    "handoff": {
+      "api": "pub fn sniff_type(head: &[u8], source_extension: Option<&str>) -> String (decision scrape-id). pub fn sha256_file(path: &Path, cancel: &dyn Fn() -> bool) -> std::io::Result<(String, u64)> (streamed, 1 MiB buffer). pub fn is_scrape_id(text: &str) -> bool (64 lowercase hex). pub fn folder_id(scrape_ids: &[String]) -> String (decision facial-folder-id). #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)] #[serde(rename_all = \"snake_case\")] pub enum How { Link, Copy }. pub struct Placer { linker: Box<dyn Fn(&Path, &Path) -> std::io::Result<()> + Send + Sync> } (production linker std::fs::hard_link; tests inject failures by raw OS error code). #[derive(Debug, Clone, Serialize)] pub enum Placed { Placed { scrape_id: String, file_type: String, bytes: u64, how: How }, AlreadyThere { scrape_id: String }, Conflict { name: String }, RemovedSince { scrape_id: String }, Unreadable { reason: String } }. impl Placer { pub fn place(&self, source: &Path, folder: &Path, expected: Option<&str>, verify: bool) -> Placed; } pub struct PlacementList { pub v: u32, pub folder_id: String, pub made_at_ms: i64, pub pictures: Vec<ListedPicture> } with pub fn read(root: &Path, folder_id: &str) -> std::io::Result<Option<PlacementList>> and pub fn write_once(&self, root: &Path) -> std::io::Result<bool>.",
+      "names": "Allowed names this crate creates: `<64 hex>.<type>`, `<64 hex>.part` (own temp), `<64 hex>/` (folder), `<64 hex>.json`, `<64 hex>.json.part` (own temp). A test asserts every created name matches these patterns."
+    },
+    "restore": {
+      "traits": "pub trait Saver: Send + Sync { fn save(&self, command: &'static str, items: usize, cancel: &CancelFlag, plan: &mut dyn FnMut() -> Result<PlanOutcome, SbError>) -> Result<SaveSummary, SbError>; } (the host's save sequence with actor 'restore' or 'voxvulgi'; SaveSummary {applied: bool, seqs: Vec<u64>, retries: u32}). pub trait Registrar: Send + Sync { fn register(&self, path: &Path, sha256: &str, size: u64) -> Result<String, SbError>; } (host: register_by_hash). pub trait PictureSource: Send + Sync { fn pictures_without_hash(&self, after: Option<&str>, limit: usize) -> Result<Vec<(String, String)>, SbError>; } (host: item id and media path of available pictures lacking sb_item.hash, by the gallery kind rule and idx_sb_library_kind_ext). pub struct Env<'a> { pub port: &'a dyn StorePort, pub saver: &'a dyn Saver, pub registrar: &'a dyn Registrar, pub pictures: &'a dyn PictureSource, pub isolated_root: Option<PathBuf>, pub now_ms: &'a dyn Fn() -> i64 }.",
+      "paths": "pub fn normalise_path(path: &str) -> String; #[derive(Debug, Clone, Deserialize)] pub struct PathPrefix { pub from: String, pub to: String }; pub fn apply_prefixes(path: &str, prefixes: &[PathPrefix]) -> String.",
+      "restore": "#[derive(Debug, Clone, Deserialize)] pub struct RestoreInput { pub source_dir: String, pub pictures_dir: Option<String>, #[serde(default)] pub path_prefixes: Vec<PathPrefix>, #[serde(default)] pub allow_partial: bool }. #[derive(Debug, Clone, Serialize)] pub struct RestoreReport { pub dry_run: bool, pub source: SourceSummary (without voided), pub per_kind: BTreeMap<String, KindCounts {in_copy, restored, already, kept, not_matched}>, pub mapped_by: BTreeMap<String, u64> (item_id, hash, source, path), pub ambiguous: u64, pub ladder_disagreements: u64, pub collided: u64, pub needs_hashing: u64, pub hashed: u64, pub registered: u64, pub file_missing: u64, pub hash_mismatch: u64, pub removed_not_registered: u64, pub busy_chunks: u64, pub last_seq_used: u64, pub unmatched_sample: Vec<SourceIdentity> (at most 50), pub elapsed_ms: u64 }. pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<RestoreReport, SbError>. #[derive(Debug, Clone, Serialize)] pub struct Progress { pub phase: &'static str, pub done: u64, pub total: u64 }.",
+      "upkeep": "pub fn run_removed_check(env: &Env, mode: RemovedMode { Daily { max_ids: usize, max_store_ms: u64 }, Shutdown { since_ms: i64, max_ms: u64 } }, cancel: &CancelFlag) -> Result<RemovedReport { checked, marked_removed, marked_present, cursor_done: bool, elapsed_ms }, SbError>. pub fn run_picture_hashing(env: &Env, limits: HashLimits { max_files: usize, max_bytes: u64, max_ms: u64, max_file_bytes: u64 }, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<HashReport { hashed, bytes, skipped_large, unreadable, outside_profile, mb_per_s }, SbError>. Start values: daily 20,000 ids, 5,000 ms; shutdown 500 ms; hashing 2,000 files, 2 GiB, 600,000 ms, 512 MiB per file."
+    },
+    "host": {
+      "modules": "New: binding.rs (sb_meta:store, adopt or foreign, start_new, mirror folder choice), runs.rs (run table: one restore, preview or Facial run at a time; last 20 reports; status and cancel), restore_host.rs (Saver, Registrar and PictureSource implementations; restore commands), facial.rs (view walk, hashing, folder build via voxvulgi_handoff), upkeep.rs (daily schedule with an injected clock, shutdown window). Edited: lib.rs, registry.rs, schema.rs (binding after the DEFINEs, before the repair), journal_service.rs (status fields, row_fields with removed, shutdown order, start_new), gallery.rs (rows carry scrape_id from sb_item.hash), items.rs (identity read that tolerates a missing library row for removals).",
+      "api": "impl Host { pub fn start_upkeep(self: &Arc<Self>) /* daily thread; called from publish only when the queue runs (not in Safe Mode) */; pub fn data_dir_start_new(&self, path: &str, create_if_missing: bool) -> Result<DataDirStatus, SbError>; } DataDirStatus gains binding: \"bound\" | \"adopted\" | \"foreign\" | \"unavailable\", store_id, mirror_dir already present. Host::shutdown order: refuse new commands; cancel runs (they stop at a chunk or file boundary); wait for in-flight saves (unchanged 2 s); removal shutdown window (at most 500 ms, skipped when the gate is busy or the journal is foreign); checkpoint (with store_id); final mirror catch-up; join threads.",
+      "trace_rows": "sourcebook_binding {binding, journal_last_seq, adopted}; sourcebook_run {run_id, kind, state, phase, counts, elapsed_ms}; sourcebook_removed_check {mode, checked, marked_removed, marked_present, elapsed_ms}; sourcebook_pictures_hash {hashed, bytes, mb_per_s, skipped_large, unreadable}; sourcebook_facial {pictures, linked, copied, already, conflicts, removed_since}. No note text, no media path, no folder path, no token."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.restore.preview",
+        "effect": "read",
+        "input": "RestoreInput",
+        "output": "{run_id}",
+        "rules": "Starts a dry-run restore run (decision restore-run); BUSY when a restore, preview or Facial run is running; validation errors (missing folder, current primary or mirror, outside an isolated profile, over 4 GiB, more than 8 path prefixes) answer INVALID_INPUT at once with a plain sentence."
+      },
+      {
+        "name": "sourcebook.restore.run",
+        "effect": "write",
+        "input": "RestoreInput; operation_id required (it is the run id)",
+        "output": "{run_id}",
+        "rules": "Saves must be on (bound journal); the same operation_id with the same input returns the existing run, with another input OPERATION_REUSED."
+      },
+      {
+        "name": "sourcebook.facial.preview",
+        "effect": "read",
+        "input": "{view: \"all\"|\"pictures\"|\"favourites\", query: string|null, favourite_ids: string[] (view favourites only)}",
+        "output": "{pictures, videos_left_out, need_hashing, over_limit: bool, folder_id: string|null (when every picture already has a hash), elapsed_ms}"
+      },
+      {
+        "name": "sourcebook.facial.make",
+        "effect": "write",
+        "input": "as preview plus verify: bool (default false); operation_id required (the run id)",
+        "output": "{run_id}",
+        "rules": "Report: {folder_id, folder_path, pictures, placed_now, already, linked, copied, conflicts, removed_since, same_picture_twice, videos_left_out, unreadable, bytes_copied}."
+      },
+      {
+        "name": "sourcebook.removed.check",
+        "effect": "write",
+        "input": "{}; operation_id required",
+        "output": "{run_id}"
+      },
+      {
+        "name": "sourcebook.pictures.hash",
+        "effect": "write",
+        "input": "{max_files: 1..20000 (default 2000)}; operation_id required",
+        "output": "{run_id}"
+      },
+      {
+        "name": "sourcebook.run.status",
+        "effect": "read",
+        "input": "{run_id: string|null}",
+        "output": "one run {run_id, kind, state: \"running\"|\"done\"|\"failed\"|\"cancelled\", phase, progress, started_at_ms, ended_at_ms, report, error} or {runs: [the last 20]}"
+      },
+      {
+        "name": "sourcebook.run.cancel",
+        "effect": "read",
+        "input": "{run_id}",
+        "output": "{cancelled: bool, state}",
+        "rules": "Like sourcebook.operation.cancel, control without data change; the run ends within 1,000 ms after its current chunk or file."
+      },
+      {
+        "name": "sourcebook.journal.status",
+        "effect": "read",
+        "input": "{}",
+        "output": "as WP-0359 plus {binding, store_id, mirror_dir, upkeep: {removed_last_run_ms, hash_last_run_ms, pictures_hashed, pictures_total}}"
+      }
+    ],
+    "window_commands": {
+      "sourcebook_data_dir_start_new": "{path: string, createIfMissing: bool} -> DataDirStatus (decision start-new); added to the main-window command list next to the three WP-0359 data-folder commands in surreal_desktop_mode.rs; plain-sentence error string on refusal."
+    },
+    "frontend": {
+      "ids": "Options panel: sb-safety-check, sb-safety-restore-open, sb-safety-restore-preview, sb-safety-restore-run, sb-safety-restore-cancel, sb-safety-restore-more, sb-safety-upkeep-run (each with data-agent-effect-class; preview and check read_only, run and upkeep reversible_state_change); the folder pickers and 'Start new safety copy…' carry no data-agent-action-id (like the WP-0359 folder buttons); report table rows data-testid sb-safety-report-<kind>. Gallery: sb-gallery-facial (read_only, disabled in Hidden), sb-gallery-facial-make (reversible_state_change), sb-gallery-facial-cancel, sb-gallery-facial-copy-path; 'Open folder' has no action id (external launch).",
+      "api": "sourcebookApi.ts gains typed wrappers for the commands above and pollRun(runId) (every 500 ms while the panel is mounted, stops on a terminal state).",
+      "manual_topic": "agentManual.json gains the topic 'Safety copy and Facial folder' (plan manual topic 7): what the safety copy holds and what it does not (library rows, subscriptions, jobs); Check now; Restore (preview first, never overwrites what this profile has, repeatable, damage stops it, the foreign-copy sentence and Start new safety copy); removed items; scrape ids; the Facial folder (pictures of the current view, folder named by a scrape id, hard link or copy, editing a linked file edits the library picture, removed files are not put back); vv (verify, rebuild, show; how to run it from the repo); the agent commands with operation_id."
+    }
+  },
+  "acceptance": [
+    "A01. product/crates holds exactly voxvulgi_tiles, voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_sourcebook_host, voxvulgi_restore, voxvulgi_handoff and vv; each new crate inherits version and edition, is publish = false, has no build.rs and no [features], and its src/ has at most 5,000 lines; the updated workspace-rules test passes and fails a planted violation in a temp copy.",
+    "A02. Only voxvulgi_sourcebook_host names voxvulgi_engine; vv depends only on voxvulgi_kernel, voxvulgi_journal, serde and serde_json; voxvulgi_handoff only on serde, serde_json, sha2 and hex; every manifest equals interface.crates; no manifest holds an absolute path or a drive letter.",
+    "A03. Lockfiles: product/Cargo.lock and product/desktop/src-tauri/Cargo.lock gain only the local packages of interface.crates.locks; product/engine/Cargo.lock and product/library-query/Cargo.lock are byte-identical; no registry or git package changes version; lock_compare.py passes; diffs saved.",
+    "A04. The kind item.removed (field removed) encodes, decodes, folds, repairs and verifies like the WP-0359 kinds; the existing kinds and the line format (v 1) are unchanged; a WP-0359 journal still opens.",
+    "A05. check_source never creates, writes, renames or locks a file (folder listing with sizes and times identical before and after; works on a read-only copy and while a live Journal appends to the same folder); reads only sbj_<8 digits>.jsonl in number order and never sbj_status.json; reports as damage at the first bad line a changed byte, a seq gap, a missing segment number, a swapped line, a duplicate key and non-canonical bytes; an incomplete last line is torn_tail, not damage; checkpoints and the bound store id come from segments.",
+    "A06. ItemFolder: values equal journal::fold on a copy of the WP-0359 evidence journal (d1d2_rerun/p08_replay/journal_primary); a note line written with hash null gets the hash of a later item.hash line of the same item_id; void and repair lines behave as in fold.",
+    "A07. Store binding: the schema step creates sb_meta:store once (a second start keeps the same store_id); checkpoints carry store_id; a fresh profile binds; a WP-0359 journal with a store holding sb rows is adopted (one checkpoint with store_id appended); a journal with value lines opened by a store with no sb rows, or a journal bound to another store_id, is foreign: no repair, void, append or shutdown checkpoint (the primary folder's segment SHA-256 values identical before and after a start and a close), saves off with the decision's sentence, journal.status binding 'foreign'. Host store tests plus the hidden proof P02.",
+    "A08. Start new safety copy: refused unless the journal is foreign or unavailable; refuses a folder with any entry; the new primary starts empty and bound; the old primary and the old mirror are byte-identical afterwards; the mirror moves to the first free safety_copy_mirror_<n> when the old mirror holds another chain.",
+    "A09. Path normalisation passes a table test (verbatim, UNC verbatim, forward slashes, mixed case, repeated and trailing separators, prefix changes longest first, at most 8 pairs) and product code holds no drive letter.",
+    "A10. Identity ladder on a pinned test server with engine-shaped rows (library_item, media_source_identity, sb_item): each rung maps alone; item_id wins over hash over service and media id over path; ambiguous, ladder_disagreement and collided cases are counted as decided; items not found are listed in unmatched_sample without note text.",
+    "A11. Fill rule: a field this profile lacks is written; an equal value counts already; another value counts kept and is not overwritten (row bytes before and after); a change between read and commit re-plans; restored lines carry actor 'restore' and their kind; this profile's journal.verify answers equal after every restore.",
+    "A12. Restore writes in saves of at most 200 lines and 262,144 journal bytes with a 50 ms pause between them; on the fixture each restore chunk holds the save gate under 250 ms (sourcebook_save rows); cancel ends the run within 1,000 ms after the current chunk with written chunks kept; a second restore, preview or Facial start while one runs answers BUSY with the running run id.",
+    "A13. Preview writes nothing (sb_item, sb_note and library_item counts, the journal's last seq and the profile listing unchanged) and its per-kind counts equal those of the run that follows, apart from items marked needs hashing.",
+    "A14. Damage: on a copy with one changed byte at line k, preview reports the segment, line and seq k; a run without allow_partial fails and writes nothing; with allow_partial it uses only lines before k and reports last_seq_used k-1; `vv verify` reports the same damage and exits 2.",
+    "A15. Registration only from the pictures folder, only for unmatched items with a hash fact that are not removed, only when the file is at `<3 hex>/<hash>.<type>` or `<hash>.<type>` and hashes equal to its name, through register_by_hash (0 Localization workspace rows); a mismatching file is counted and left byte-identical.",
+    "A16. Restore changes only sb_item, sb_note and sb_meta rows plus, for registered pictures, the library items and finished import job rows the engine's import writes (library and job counts rise by exactly the registered count); the four subscription lists (YouTube, Instagram, TikTok, image) read through the bridge are identical before and after; no row is deleted.",
+    "A17. Removal check: removed is operator_deleted or library row gone, back to not removed when available again; scope Sourcebook-keyed items; daily run 500-id chunks within 20,000 ids or 5,000 ms and resumes from its cursor; first run 10 minutes after start then every 24 h, never in Safe Mode or during a restore (injected-clock tests); shutdown window at most 500 ms before the checkpoint, skipped when the gate is busy (source-order test); item.removed lines through the save sequence.",
+    "A18. Picture hashing: pictures without a hash, one file at a time, 1 MiB buffer, no save gate or engine lock held while reading (lock-order counter 0; a test shows the gate free during a read), per-run limits as decided, files over 512 MiB skipped, isolated profiles only inside the profile; item.hash in chunks of at most 200; the measured MB/s is recorded in the bundle.",
+    "A19. Scrape id and type: sniff_type and sha256_file table tests (JPEG, PNG, GIF, WebP, BMP, TIFF, unknown); gallery rows carry scrape_id for hashed pictures; the viewer shows the 'Scrape id' row with the 64-character id for a hashed picture and none for a video.",
+    "A20. vv: verify, rebuild and show behave as decided; it opens no socket and starts no process (source test: no std::net, std::process::Command or store use in its sources); writes only `<head SHA>.jsonl` with create_new outside the source folder, never over a different file; rerun reports 'already there'; its per-kind counts on the source journal equal the in-app preview's in-copy counts.",
+    "A21. Facial set: the folder's pictures are the canonical set of the view walked server-side to its end, pictures only, videos counted, Hidden refused, more than 20,000 refused; a store test with 1,050 rows and a hidden row proves the walk is not bounded by one page.",
+    "A22. Folder id = SHA-256 of the sorted unique scrape ids each followed by '\\n'; the same view twice gives the same folder and the second run places 0 files and writes no list; another set gives another folder.",
+    "A23. Placement: hard link on the same volume; copy after ERROR_NOT_SAME_DEVICE, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED or ERROR_TOO_MANY_LINKS (injected linker tests); the name always equals the SHA-256 of the placed bytes; final names appear only by hard_link (no std::fs::rename in the crate, source test); an existing different file is a conflict and stays byte-identical; the builder removes only its own `.part` names.",
+    "A24. Placement list: written once at `handoff/<folder id>.json`, scrape ids only; a picture it names that is missing from the folder is counted removed since and not put back (test sets this up by writing a list for a file that was never placed; nothing is deleted).",
+    "A25. Hidden proof: for the Pictures view narrowed by Find on the fixture profile, the folder's file names equal the scrape ids of the view's pictures read independently (gallery.page walk, then SHA-256 of each source file by the proof script), each file's SHA-256 equals its name, same-volume files are hard links of the library files (fsutil hardlink list), and a rerun adds nothing.",
+    "A26. Names: a scan of every file and folder created under each proof profile's sourcebook data root, handoff root and every vv output folder finds only the allowed names (64-hex ids with a type or .json, 3-hex folders, sbj_<8 digits>.jsonl, sbj_status.json, and the fixed roots safety_copy, handoff, safety_copy_mirror and safety_copy_mirror_<n>); no person, event, date, place, source or job name.",
+    "A27. Fresh-profile drill (G3, spike D4): profile A gets at least 100 note saves (clears and undos included), 100 hide and unhide changes, hashes for its pictures and one removal (one picture's file_status set to 'operator_deleted' on A's own isolated store while A is closed; the 'library row gone' case is proven by a store test, open decision 6); B, a fresh profile with part of the fixture media imported and the rest in a pictures folder in scrape-id layout (A's removed pictures included), restores from a copy of A's primary: per kind the folded counts equal B's rows, every folded value is on its mapped item (0 lost updates), 0 removed pictures are registered or shown, B's journal.verify is equal, and a second restore changes 0 rows and adds 0 journal lines.",
+    "A28. Partly filled profile C (some notes and hides typed before the restore): those are kept and counted kept, the rest restored, a rerun changes nothing.",
+    "A29. Chain: profile D restored from a copy of B's primary has the same facts per identity as B.",
+    "A30. Scale (host store test, #[ignore], run by MT-04): 10,000 library items and 20,000 facts restore within 120 s on the pinned test server, every chunk holding the gate under 250 ms; elapsed and peak working set recorded.",
+    "A31. Options: Check now, the restore disclosure (choose folder, pictures folder, path changes, preview, restore, cancel, report table), the foreign sentence with Start new safety copy, and the Upkeep line work on the hidden app through ui_audit and ui_action by their ids (folder pickers through the commands' inputs); no card class; snapshots opened and judged.",
+    "A32. Gallery: Send to Facial shows the count line, makes the folder, shows progress and the ready line with the path; it is disabled in Hidden; Open folder declares no agent action; snapshots opened and judged.",
+    "A33. The manual topic 'Safety copy and Facial folder' has interface.frontend.manual_topic's content and shows in /agent/manual and Options > User manual; agentManual.json stays valid JSON; the Sourcebook '?' help names Send to Facial.",
+    "A34. Registry: /agent/capabilities lists the new commands with effects; write commands follow actions_enabled; seat_commands stays empty; the WP-0359 registry test is updated for the new names and every existing bridge and manual test passes, including the pinned command_mutation_gate/manual::serves shape.",
+    "A35. Startup: the binding runs inside the schema step after the DEFINEs and before the repair, within the existing 2,000 ms repair budget; the wp0354 and wp0359 startup-order tests pass unchanged; Safe Mode starts with no upkeep thread and restore still works; 5 starts of this build and 5 of the WP-0359 build on isolated profiles differ by at most 2,000 ms in mean.",
+    "A36. Shutdown order follows interface.host.api (source-order test); a close during a restore leaves the journal ending with a checkpoint, verify equal on the next start, and a rerun completes the restore.",
+    "A37. Window live during a restore and a Facial run on the hidden app: /agent/health answers within 3 s every 2 s, /agent/ui_audit answers, a viewer note save shows Saved, worker_alive rows at most 35 s apart and no freeze_detected row.",
+    "A38. Spec rules land before product code (S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' directly above '## Sourcebook crates, safety copy and notes (WP-0359)' with VV-0364-POLICY-NNN and VV-0364-TD-NNN rules covering every decision; rules that amend VV-0356-POLICY-004, VV-0357-POLICY-010, VV-0359-POLICY-013, VV-0359-POLICY-020, VV-0359-TD-010, VV-0359-TD-021, VV-0359-TD-023, VV-0359-TD-025, VV-0359-TD-027, VV-0359-TD-039 and VV-0359-TD-043 name them; no existing text removed. The mock-up file exists before MT-03 starts.",
+    "A39. Build: governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0364 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0 after the foreign-compiler check; /agent/state app_version 0.2.1; version files and BUILD_CHANGELOG.md hash the same before and after; desktop.exe SHA-256 recorded.",
+    "A40. Quiet and safe: every launch hidden (IsWindowVisible false throughout), no keyboard, mouse or computer-use input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing identical before and after, only processes the proof started are stopped (WM_CLOSE first), no command of the standing rule ran (scripts saved in the bundle).",
+    "A41. Proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/ holds summary.md and evidence.json naming every command, request and answer, the drill tables, the name scan, the hashing rate, the operator smoke for the next stop and 'Left for the lead'; the run's bridge token appears in no bundle file.",
+    "A42. Nothing committed; the WP-0357, WP-0358 and WP-0359 working-tree changes are still present; no file outside the microtasks' lists changed (git status before and after saved).",
+    "A43. The Media Library is untouched: LibraryPage.tsx, product/engine/src (every file) and surreal_desktop_commands_library.rs byte-identical to before this packet; their text-reading tests pass."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0364-MT-01",
+      "title": "Pure crates: kernel kind item.removed, annotations planners and sb_meta, journal read-only source reader, item fold, store id in checkpoints and canonical encoder, crate voxvulgi_handoff, crate vv; the crate skeletons and the workspace lock (S1)",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_kernel/**, voxvulgi_annotations/**, voxvulgi_journal/**, voxvulgi_handoff/**, vv/**, the voxvulgi_restore skeleton and the two host manifest lines (S1 only), product/Cargo.lock (S1 only), its own wp_runs folder. Never edits a file of MT-02, MT-03 or MT-04.",
+      "depends_on": [
+        "WP-0364-MT-04 step S0 landed",
+        "Precondition: `git status --short product/Cargo.toml product/Cargo.lock product/crates` shows only the WP-0357 and WP-0359 files; anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_handoff/{Cargo.toml, src/lib.rs, src/sniff.rs, src/hash.rs, src/place.rs, src/list.rs, tests/names.rs}",
+        "product/crates/vv/{Cargo.toml, src/main.rs, src/facts.rs, tests/cli.rs}",
+        "product/crates/voxvulgi_restore/{Cargo.toml, src/lib.rs} (S1 skeleton only: `//! WP-0364 MT-02 fills this crate.`)",
+        "product/crates/voxvulgi_journal/src/source.rs, src/item_fold.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/mt01/ (run_tests.ps1, lock_compare.py copy, lock diffs, logs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_kernel/src/journal_entry.rs, tests/workspace_rules.rs (crate list, dependency table, vv rules)",
+        "product/crates/voxvulgi_annotations/src/{schema.rs, items.rs, notes.rs, plan.rs, lib.rs} and a new src/restore.rs",
+        "product/crates/voxvulgi_journal/src/{lib.rs, file.rs (checkpoint store_id), fold.rs (item.removed)}",
+        "product/crates/voxvulgi_sourcebook_host/Cargo.toml (S1: two dependency lines only)",
+        "product/Cargo.lock (S1 resolution only)"
+      ],
+      "steps": [
+        "S1 skeleton: write the manifests of voxvulgi_restore, voxvulgi_handoff and vv and minimal src files; add the two host dependency lines; save product/Cargo.lock to mt01/lock_before/; run `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/; diff the lock (local packages only, else stop); tell the lead S1 is done.",
+        "S2 kernel: EntryKind::ItemRemoved and tests; workspace_rules.rs for the eight crates, the vv dependency rule and the size report.",
+        "S3 annotations: sb_meta in SCHEMA, ItemRow fields, plan_removed_set, plan_hashes_set, plan_restore_items, plan_restore_notes with unit tests (fill rule, chunk limits, tallies).",
+        "S4 journal: checkpoint store_id, check_source and fold_source (two passes, read-only), ItemFolder, encode_canonical; tests including the evidence-journal equality (copy the evidence file into the test's own folder under the cargo target; never read it in place for writing).",
+        "S5 voxvulgi_handoff: sniff_type, sha256_file, folder_id, Placer with injected linker, PlacementList; tests in temp folders under the cargo target; a names test.",
+        "S6 vv: the three commands, exit codes, create_new output; tests on a copied journal and on a damaged copy.",
+        "S7 run the bundled tests; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "kernel: wp0364_item_removed_wire_name_and_field; workspace_rules: wp0364_crate_list, wp0364_vv_has_no_store_or_network_dependency, wp0364_handoff_dependencies",
+        "annotations: wp0364_plan_removed_set_unchanged_left_out; wp0364_plan_hashes_set_chunk_200; wp0364_restore_fill_writes_only_absent_fields; wp0364_restore_tally_already_and_kept; wp0364_restore_chunk_bytes_limit",
+        "journal: wp0364_checkpoint_carries_store_id; wp0364_check_source_is_read_only; wp0364_check_source_finds_each_damage; wp0364_torn_tail_is_not_damage; wp0364_status_file_ignored; wp0364_reader_beside_live_writer; wp0364_item_fold_equals_fold_on_evidence; wp0364_identity_from_later_hash_line",
+        "handoff: wp0364_sniff_types; wp0364_sha256_file_streams; wp0364_folder_id_is_set_hash; wp0364_place_link_then_copy_on_each_error_code; wp0364_place_never_overwrites; wp0364_place_name_from_placed_bytes; wp0364_list_written_once; wp0364_removed_since_not_put_back; wp0364_names_are_scrape_ids; wp0364_no_rename_in_crate",
+        "vv: wp0364_vv_verify_exit_codes; wp0364_vv_rebuild_create_new_and_already_there; wp0364_vv_refuses_out_inside_source; wp0364_vv_show_by_hash_service_item"
+      ],
+      "verification": [
+        "Before each cargo run: list cargo, rustc and link processes not started by this task; if any, wait 60 s and re-check; log each check (WP-0357 mt01/run_tests.ps1 Wait-ForeignCompilers pattern).",
+        "mt01/run_tests.ps1: CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true; in product/: `cargo test --offline -j 4 -p voxvulgi_kernel -p voxvulgi_annotations -p voxvulgi_journal -p voxvulgi_handoff -p vv` (0xC0000139: Common-Controls manifest sidecar method of WP-0357/WP-0359).",
+        "Logs into wp_runs/WP-0364/mt01/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A14",
+        "A19",
+        "A20",
+        "A22",
+        "A23",
+        "A24"
+      ]
+    },
+    {
+      "id": "WP-0364-MT-02",
+      "title": "Crate voxvulgi_restore (paths, ladder, restore run, removal check, hashing drivers); host binding, runs, restore, Facial and upkeep wiring, gallery scrape_id, registry; desktop shell lines; Rust store tests",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_restore/** (after S1), product/crates/voxvulgi_sourcebook_host/src/** and tests/**, product/desktop/src-tauri/src/sourcebook_commands.rs, the listed lines of surreal_desktop_mode.rs, product/desktop/src-tauri/Cargo.lock (resolution only), its own wp_runs folder. Never edits MT-01, MT-03 or MT-04 files. No frontend file, no engine file.",
+      "depends_on": [
+        "WP-0364-MT-01 step S1 done; MT-02 compiles against interface signatures and reruns when MT-01 reports done",
+        "Precondition: git status of every files_edit entry shows only the known WP-0357 to WP-0359 changes; anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_restore/src/{paths.rs, ladder.rs, run.rs, report.rs, removed.rs, hashing.rs}",
+        "product/crates/voxvulgi_sourcebook_host/src/{binding.rs, runs.rs, restore_host.rs, facial.rs, upkeep.rs}",
+        "product/crates/voxvulgi_sourcebook_host/tests/{store_binding.rs, store_restore.rs, store_removed.rs, store_hashing.rs, store_facial.rs, restore_scale.rs (#[ignore])}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/mt02/ (run_tests.ps1, lock diff, logs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/src/{lib.rs, registry.rs, schema.rs, journal_service.rs, gallery.rs, items.rs}",
+        "product/desktop/src-tauri/src/sourcebook_commands.rs (sourcebook_data_dir_start_new; capabilities follow the registry)",
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs: the start_new window command in the main-window list next to the WP-0359 folder commands, and `self.sourcebook.start_upkeep();` in publish only where the queue runs. Nothing else.",
+        "product/desktop/src-tauri/Cargo.lock (cargo resolution, local packages only)"
+      ],
+      "steps": [
+        "S1 precondition record; lock diff before.",
+        "S2 voxvulgi_restore: paths, ladder over StorePort (SQL constants: library_item by ids, sb_item by hash, media_source_identity by key, library_item by lowercased path), run (phases, chunks, pause, cancel, preview), report, removed, hashing; unit tests with a fake StorePort and fake traits.",
+        "S3 host: binding in the schema step (after DEFINEs, before the repair; foreign skips repair), start_new and mirror folder choice, runs table, restore_host traits and commands, upkeep schedule with injected clock and shutdown window, Facial run (view walk through gallery::page, hashing, voxvulgi_handoff placement, item.hash on a changed hash), gallery rows scrape_id, items identity without a library row, registry entries and the updated registry test.",
+        "S4 store tests on the pinned test server (store_harness.rs pattern): binding states, ladder rungs, fill rule, preview no-write, damage, registration, removal states, hashing chunks, Facial set walk over 1,050 rows, scale test (#[ignore]).",
+        "S5 shell: sourcebook_commands.rs and the two surreal_desktop_mode.rs lines; resolve the src-tauri lock; source-order test for start_upkeep only with the queue and for the shutdown order.",
+        "S6 run the bundled tests; fix until green; leave changes uncommitted; hand MT-04 the new test names."
+      ],
+      "tests_to_add": [
+        "restore unit: wp0364_paths_table; wp0364_prefix_longest_first; wp0364_ladder_precedence; wp0364_ladder_ambiguous_and_disagreement; wp0364_collided_later_line_wins; wp0364_preview_writes_nothing; wp0364_chunks_200_lines_256k; wp0364_cancel_between_chunks; wp0364_damage_stops_and_partial; wp0364_registration_rules; wp0364_removed_definition; wp0364_hashing_limits_and_no_lock_while_reading",
+        "host unit: wp0364_binding_adopt_or_foreign; wp0364_foreign_skips_repair_and_append; wp0364_start_new_refuses_nonempty_and_bound; wp0364_mirror_folder_choice; wp0364_runs_one_at_a_time; wp0364_upkeep_schedule_injected_clock; wp0364_shutdown_order; wp0364_registry_new_commands",
+        "host store: wp0364_store_binding_states; wp0364_restore_each_rung; wp0364_restore_fill_and_rerun_zero; wp0364_restore_partly_filled_kept; wp0364_restore_registers_only_from_pictures_dir; wp0364_restore_never_touches_engine_rows_except_registration; wp0364_removed_check_states_and_budget; wp0364_hashing_writes_chunks; wp0364_facial_walks_full_view; wp0364_restore_scale_10000 (#[ignore])",
+        "src-tauri: wp0364_start_upkeep_only_with_queue (source test); wp0364_start_new_window_command_registered; existing wp0354, wp0358 and wp0359 tests unchanged and green"
+      ],
+      "verification": [
+        "Foreign compiler check before each cargo run (as MT-01).",
+        "mt02/run_tests.ps1, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, offline, -j 4: (1) product/: `cargo test --offline -j 4 -p voxvulgi_restore -p voxvulgi_sourcebook_host` (store tests need the pinned product/desktop/src-tauri/runtime/surrealdb/surreal.exe); (2) product/desktop/src-tauri: `cargo test --offline -j 4 --lib --no-run`, then the copied test executable with the Common-Controls manifest sidecar and filters `wp0364 wp0359 wp0358 wp0357 wp0354 surreal_desktop_bridge_tests agent_ui_request_validation agent_bridge_cleanup agent_control --test-threads=1`.",
+        "Node (read-only of tests): `node --import tsx --test tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/freezeContainmentContract.test.ts tests/wp0358BridgeDocs.test.ts tests/wp0359SourcebookContract.test.ts`.",
+        "Lock evidence saved; lock_compare.py passes; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A03",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A21",
+        "A30",
+        "A34",
+        "A35",
+        "A36"
+      ]
+    },
+    {
+      "id": "WP-0364-MT-03",
+      "title": "Frontend: SafetyCopyPanel in Options, FacialFolderBar in the gallery, api wrappers and run polling, manual topic 7, frontend tests",
+      "status": "DONE",
+      "owner_scope": "The frontend files and tests listed here and agentManual.json. Never edits Rust, specs or another microtask's files. LibraryPage.tsx untouched.",
+      "depends_on": [
+        "WP-0364-MT-04 step S0 landed (spec rules and the mock-up)",
+        "interface.commands, interface.window_commands and interface.frontend fixed; MT-03 works against a fake invoke until MT-02 is done"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/SafetyCopyPanel.tsx",
+        "product/desktop/src/features/sourcebook/FacialFolderBar.tsx",
+        "product/desktop/tests/wp0364SafetyCopyPanel.test.ts (jsdom: check, preview, run, cancel, report table, foreign sentence, upkeep line, ids)",
+        "product/desktop/tests/wp0364FacialFolderBar.test.ts (count line, make, progress, ready line, Hidden disabled, Open folder without action id)",
+        "product/desktop/tests/wp0364SourcebookContract.test.ts (no card class; no innerHTML; ids match the action id pattern; manual topic present; no library_collection_snapshot or library_query_rows in the new files)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/mt03/ (logs)"
+      ],
+      "files_edit": [
+        "product/desktop/src/pages/OptionsPage.tsx (one import and one <SafetyCopyPanel/> element inside the existing 'Sourcebook safety copy' section; nothing else)",
+        "product/desktop/src/features/sourcebook/Gallery.tsx (FacialFolderBar in the toolbar and its status line)",
+        "product/desktop/src/features/sourcebook/sourcebookApi.ts (wrappers, pollRun)",
+        "product/desktop/src/features/sourcebook/galleryModel.ts (SB_IDS additions)",
+        "product/desktop/src/features/sourcebook/SourcebookHelp.tsx (one sentence on Send to Facial)",
+        "product/desktop/src/features/sourcebook/sourcebook.css (panel and bar; no card class)",
+        "product/desktop/src/lib/agentManual.json (topic 'Safety copy and Facial folder')"
+      ],
+      "steps": [
+        "S1 api wrappers and pollRun against a fake invoke, with tests.",
+        "S2 SafetyCopyPanel following the mock-up; OptionsPage insertion.",
+        "S3 FacialFolderBar; Gallery insertion; help sentence; css.",
+        "S4 manual topic.",
+        "S5 run the bundled node tests and the type check; leave changes uncommitted."
+      ],
+      "verification": [
+        "From product/desktop: `node --import tsx --test tests/wp0364SafetyCopyPanel.test.ts tests/wp0364FacialFolderBar.test.ts tests/wp0364SourcebookContract.test.ts tests/wp0359SourcebookNotesHide.test.ts tests/wp0359GalleryCollection.test.ts tests/wp0359SourcebookContract.test.ts tests/wp0357SourcebookContract.test.ts tests/wp0357SourcebookModel.test.ts tests/wp0357SourcebookRender.test.ts tests/optionsSettingsRegistry.test.ts tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/freezeContainmentContract.test.ts` plus the LibraryPage text tests listed in the WP-0357 refinement.",
+        "`npx tsc --noEmit -p .` from product/desktop.",
+        "`node -e \"JSON.parse(require('fs').readFileSync('src/lib/agentManual.json','utf8'))\"` succeeds; `git diff --quiet -- src/pages/LibraryPage.tsx` succeeds.",
+        "Logs into wp_runs/WP-0364/mt03/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A19",
+        "A31",
+        "A32",
+        "A33",
+        "A43"
+      ]
+    },
+    {
+      "id": "WP-0364-MT-04",
+      "title": "Spec rules and mock-up first (S0); then integration run, governed core build, hidden-app proofs P01 to P12, proof bundle and close-out",
+      "status": "DONE",
+      "owner_scope": "Spec sections, the mock-up, this contract's status fields, the proof bundle. Edits no product code; a defect goes back to its owning microtask as a note in the bundle. The TASK_BOARD row is the lead's.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S1 onward: WP-0364-MT-01, MT-02 and MT-03 report done"
+      ],
+      "steps": [
+        "S0 (first, before product code): add '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' directly above '## Sourcebook crates, safety copy and notes (WP-0359)' in PRODUCT_SPEC.md (VV-0364-POLICY-001 onward) and TECHNICAL_DESIGN.md (VV-0364-TD-001 onward), additions only, naming every amended rule of A38; write governance/mockups/WP-0364/safety_copy_and_facial.html (static, plain HTML and CSS, the Options panel states: idle, preview report, running, done, damaged, foreign; the gallery line states: confirm, placing, ready). Tell the lead S0 is done.",
+        "S1 integration: one bundled run of the MT-01, MT-02 and MT-03 test lists, plus the ignored scale test (A30), under the operator compile rules; then `$env:CARGO_BUILD_JOBS='4'; $env:CARGO_NET_OFFLINE='true'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0364`; hash package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; record desktop.exe SHA-256; build vv with `cargo build --offline -j 4 -p vv --release` in product/.",
+        "S2 profiles: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; profiles under D:\\VoxVulgi_wp0364_profiles\\<UTC stamp>\\{A,B,C,D,foreign} (no spaces); bootstrap each with --surreal-installed-profile-proof, copy the pinned surreal.exe into <profile>/tools/surrealdb/, then --agent-headless hidden with VOXVULGI_AGENT_HEADLESS_BASE_DIR set; confirm /agent/state agent_headless true and app_version 0.2.1; token held in memory only. Fixture media: the 250 JPEGs of wp_runs/WP-0356/fixture_list.csv copied (never moved) from the intake_accepted folder named in WP-0356 hidden_app_setup.md, plus two 5-second test videos made with PATH ffmpeg, imported through jobs_enqueue_import_local as WP-0357.",
+        "S3 proofs P01 to P12 below, raw requests and answers saved.",
+        "S4 evidence: copy each profile's diagnostics_trace.jsonl and journal folders into the bundle; token search (zero hits); name scan (A26); evidence.json and summary.md (if the harness refuses summary.md, return its text to the lead); stop own processes only (WM_CLOSE); listing of %APPDATA%\\com.voxvulgi.voxvulgi after; 'Left for the lead' with path and size of every profile and copy.",
+        "S5 close-out: WP status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; verified_scope and acceptance_verdicts in this file. Nothing committed."
+      ],
+      "proof_items": [
+        "P01 launch, /agent/capabilities (new commands with effects; writes only while actions_enabled), /agent/manual topic. (A33, A34, A39)",
+        "P02 binding: A fresh binds (journal.status bound, checkpoint store_id); 'foreign' profile = a fresh profile whose config/sourcebook_data_dir.txt points to a copy of A's data root: binding foreign, saves off with the sentence, segment SHA-256 of that copy identical after start and close; Start new safety copy through the window command path proven by MT-02 tests and by the panel's state on the hidden app (the native picker is not driven); mirror folder choice. (A07, A08, A35)",
+        "P03 source profile A: at least 100 note saves (clears and undos included), 100 hide and unhide changes through sourcebook commands; sourcebook.pictures.hash; then close A (WM_CLOSE), start the pinned surreal.exe --unauthenticated on A's own proof-owned store folder and run one UPDATE setting one picture's file_status to 'operator_deleted' (no DELETE; the 'row gone' case is MT-02's store test, open decision 6), stop that server, reopen A hidden, sourcebook.removed.check; journal.verify equal; vv verify and vv rebuild on a copy of A's primary. (A17, A18, A20)",
+        "P04 fresh profile B: import 150 fixture pictures and one video; add one image subscription row (image_subscriptions_upsert with a loopback URL, then image_subscriptions_stop) so the subscription identity check has a row; save the four subscription lists; put the other 100 pictures (A's removed picture among them) into <B>/wp0364_pictures/<3 hex>/<scrape id>.<type> by copy; restore preview from a copy of A's primary with that pictures folder; restore run; second run; drill tables per kind; gallery Hidden view and Pictures count; journal.verify. (A11, A12, A13, A15, A16, A27)",
+        "P05 partly filled profile C: type notes and hides on some items before restoring from the same copy; kept counts; rerun. (A28)",
+        "P06 chain profile D from a copy of B's primary; facts per identity equal B. (A29)",
+        "P07 damage: a copy of A's primary with one changed byte at line k (the copy is a new file; the original copy is not edited): preview, run without and with allow_partial, vv verify. (A14)",
+        "P08 Facial folder on B: Pictures view narrowed by a Find word; preview, make, rerun; independent set check and SHA-256 of every file; fsutil hardlink list on three files; second view gives another folder. (A21, A22, A23, A24, A25)",
+        "P09 UI through ui_audit and ui_action on B: Options panel (Check now, restore disclosure states, report table, Upkeep), gallery Send to Facial states, viewer Scrape id row; snapshots and dumps opened and judged against the mock-up. (A19, A31, A32)",
+        "P10 window live during a restore of a larger copy and during a Facial run: health every 2 s, ui_audit, a viewer note save, worker_alive and freeze rows; close during a restore and restart. (A36, A37)",
+        "P11 start time: 5 starts of the WP-0359 build (old_versions) and 5 of this build on isolated profiles; Safe Mode profile: no upkeep thread (trace), restore preview works. (A35)",
+        "P12 quiet and safe checks across the run, names scan, versions, working tree, Media Library files byte-identical. (A26, A40, A41, A42, A43)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/work_packets/WP-0364_SOURCEBOOK_RESTORE_REBUILD_FACIAL_v1.json (status, microtask statuses, verified_scope, remaining_scope, acceptance_verdicts, defects)"
+      ],
+      "files_create": [
+        "governance/mockups/WP-0364/safety_copy_and_facial.html",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/summary.md, evidence.json, hidden_app_setup.md, s1/, p01_launch/ ... p12_quiet/, raw/, scripts/"
+      ],
+      "operator_smoke_at_next_stop": "Installed app: Options > Diagnostics > Sourcebook safety copy: press Check now and read 'Safety copy matches the records'; press Run now on the Upkeep line and see 'pictures with a scrape id 1 of 1'; open Restore from a safety copy…, choose the safety copy's own folder and read the refusal sentence (this profile's own copy cannot be its restore source). Sourcebook > Gallery > Pictures: open the picture and see its Scrape id row; press Send to Facial…, Make folder, then Open folder and see one file named by a 64-character id. Options > User manual > 'Safety copy and Facial folder'.",
+      "acceptance_refs": [
+        "A07",
+        "A13",
+        "A14",
+        "A17",
+        "A18",
+        "A20",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31",
+        "A32",
+        "A35",
+        "A36",
+        "A37",
+        "A38",
+        "A39",
+        "A40",
+        "A41",
+        "A42",
+        "A43"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-04 S0 first. Then MT-01 S1 (skeletons, host manifest lines, workspace lock) alone. Then MT-01 (S2 onward), MT-02 and MT-03 in parallel on disjoint files; their only shared facts are under interface. Any needed change to interface, a crate manifest or a lock stops the microtask; the lead updates this file and every microtask re-reads it. MT-04 S1 starts when MT-01, MT-02 and MT-03 report done.",
+  "files": [
+    "product/crates/voxvulgi_kernel/",
+    "product/crates/voxvulgi_annotations/",
+    "product/crates/voxvulgi_journal/",
+    "product/crates/voxvulgi_handoff/",
+    "product/crates/voxvulgi_restore/",
+    "product/crates/vv/",
+    "product/crates/voxvulgi_sourcebook_host/",
+    "product/Cargo.lock",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/sourcebook_commands.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/pages/OptionsPage.tsx",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0364SafetyCopyPanel.test.ts",
+    "product/desktop/tests/wp0364FacialFolderBar.test.ts",
+    "product/desktop/tests/wp0364SourcebookContract.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0364/",
+    "governance/workflow/work_packets/WP-0364_SOURCEBOOK_RESTORE_REBUILD_FACIAL_v1.json",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/"
+  ],
+  "files_never_touched": [
+    "product/Cargo.toml",
+    "product/crates/voxvulgi_tiles/",
+    "product/engine/ (every file, Cargo.toml and Cargo.lock included)",
+    "product/library-query/ (Cargo.lock included)",
+    "product/desktop/src-tauri/Cargo.toml, tauri.conf.json, package.json and every src-tauri/src file except sourcebook_commands.rs and the two listed lines of surreal_desktop_mode.rs (surreal_desktop_bridge.rs included: the registry reaches the bridge without an edit)",
+    "product/desktop/src/pages/LibraryPage.tsx and every frontend file not listed under MT-03",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md (decision no-authority-text)",
+    "governance/workflow/TASK_BOARD.md (the lead's)",
+    "offline-installer-runtime/",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only) and ~/.cargo",
+    "historical work packets and proof bundles of other WPs (the WP-0359 evidence journal is read and copied, never edited)",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings only)",
+    "the old scrape job folders (the fixture JPEGs are copied, never moved)"
+  ],
+  "open_decisions": [
+    "1. (operator question 1) Ship vv.exe inside the installed app? Default: no in this packet; agents and the operator run it from the repo build; the read client of packet 10 decides shipping, because a new executable in the installer is an installer change.",
+    "2. (operator question 2) Facial folder files are hard links when on the same disk as the library picture: deleting one is safe, editing one in place edits the library picture. Default: hard link, copy only when a link is not possible (plan wording). Alternative: always copy (safe from in-place edits, costs disk space and time).",
+    "3. Repo authority text: none (decision no-authority-text). Alternative: a short 'Safety copy, restore and vv' note in CLAUDE.md and AGENTS.md.",
+    "4. Upkeep start values (daily 20,000 ids or 5 s; hashing 2,000 files, 2 GiB or 10 min per run; shutdown window 500 ms) stand until a live measurement; the proof records the hashing rate.",
+    "5. Removed and the gallery: removed items already drop out of the gallery (file_status not available); no 'Removed' view in this packet.",
+    "6. The 'row gone' removal case is proven by a store test, not on a hidden profile (the standing rule forbids deleting a row on a proof profile's store)."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/",
+  "verified_scope": [
+    "WP-0364-MT-04 S0 done 2026-12-03 (MT-04 remains IN_PROGRESS for S1 to S5): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gained '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' directly above '## Sourcebook crates, safety copy and notes (WP-0359)' with VV-0364-POLICY-001 to 030 and VV-0364-TD-001 to 037, additions only (git diff --numstat: 35 and 42 added lines, 0 removed; CRLF kept); mock-up governance/mockups/WP-0364/safety_copy_and_facial.html (states #idle #preview #running #done #damaged #foreign #facial-confirm #facial-placing #facial-ready #facial-hidden #facial-over), rendered headless at 1280x800 to wp_runs/WP-0364/mockups/safety_copy_and_facial_<state>_1280x800.png and judged (A38 evidence; verdict left to S5).",
+    "WP-0364-MT-04 S1 to S5 run 2026-12-03 (proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/, evidence.json; summary.md text returned to the lead because the harness refused the file): bundled tests green (crates, scale 23,451 ms, src-tauri 65, node 277, tsc); governed core build exit 0, desktop.exe C13CA092552CA2B6C83C099819B538787403D716A8D1A612FC8FABD721F66AFF, version files and BUILD_CHANGELOG.md unchanged; vv.exe 226B90D8…; hidden-app proofs P01 to P12 on isolated profiles under D:\\VoxVulgi_wp0364_profiles\\20261203T203906Z: binding and foreign copy, drill A->B (0 differences, 0 removed pictures back), partly filled C, chain D, damage and partial restore, Facial folder with independent set check and hard links, UI states snapshotted, close during a restore, start time, Safe Mode, quiet checks; acceptance: 39 PASS, 2 FAIL (A04, A17: defect D1), 2 OPEN (A37, A41).",
+    "WP-0364-MT-04 remediation rerun 2026-12-03 (decision D-2026-12-03-wp0364-d1-d2-f3; product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/rem/, evidence.json remediation_rerun): host tests, src-tauri wp0364, node 282/282, tsc green; governed core build exit 0, desktop.exe 9AA7ED2B3EA22833523F9F565589528BDCC7607AD49BD4A74C4C5D8EE10B435A, version files and BUILD_CHANGELOG.md unchanged; D1 re-proven on new source A2 (removal line survives the restart repair, verify equal) and a post-restart copy restored into fresh G0 (Removed 1, removed picture not registered); F3: three first Options mounts during running restores with 0 freeze_detected rows; D2: BUSY messages shown in the Upkeep line and the Facial line (no [object Object]); profile A reopened: its D1-era void stays, verify still unequal, nothing changed by hand. Acceptance: 42 PASS, A41 OPEN for the lead."
+  ],
+  "remaining_scope": [
+    "A41: the lead accepts summary.md and evidence.json; operator smoke at the next stop.",
+    "Profile A (proof only) keeps the void written by the D1 build; no product journal outside the proof profiles ran the D1 build (it was never installed)."
+  ],
+  "acceptance_verdicts": {
+    "A01": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (workspace-rules tests incl. wp0364_crate_list green); MT-01 evidence mt01/"
+    },
+    "A02": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (wp0364_vv_has_no_store_or_network_dependency, wp0364_handoff_dependencies); s1/lock_delta.json"
+    },
+    "A03": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/lock_delta.json (only voxvulgi_handoff, voxvulgi_restore, vv added, all local, no registry change), s1/lock_compare.json pass, s1/product_Cargo.lock.diff, s1/src-tauri_Cargo.lock.diff; engine and library-query locks equal to before"
+    },
+    "A04": {
+      "verdict": "PASS",
+      "evidence": "remediation rerun: A2 restart after a removal check: repair read 35 lines, voided 0, item.removed seq 34 live, journal.verify equal (rem/a2_after_restart_d1_check.json); host test wp0364_removed_lines_survive_restart_repair green (rem/host_test.log)"
+    },
+    "A05": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (wp0364_check_source_* tests); vv on a copy left the source byte-identical (p03_source_a/vv_a_copy1_result.json source_unchanged true)"
+    },
+    "A06": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (wp0364_item_fold_equals_fold_on_evidence, wp0364_identity_from_later_hash_line)"
+    },
+    "A07": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p02_binding: A binds (store_id 25685d37… in every checkpoint, same across starts), sb_meta:store on A's store; foreign profile: binding foreign, saves off with the POLICY-031 sentence, note.set and removed.check refused, copy's segment SHA-256 identical after start and close (foreign_compare.json); host store test store_binding.rs green"
+    },
+    "A08": {
+      "verdict": "PASS",
+      "evidence": "store test wp0364_store_binding_states (start_new refuses a non-empty folder, starts empty and bound) and wp0364_mirror_folder_choice green (s1); hidden foreign profile uses safety_copy_mirror_2 while the default mirror holds another chain; native picker not driven"
+    },
+    "A09": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (wp0364_paths_table, wp0364_prefix_longest_first, wp0364_product_code_holds_no_drive_letter); hidden path rung with one prefix pair maps the video (p04 mapped_by path 1)"
+    },
+    "A10": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/crates_test.log (wp0364_ladder_*, wp0364_restore_each_rung); hidden: mapped_by hash 150, path 1 (p04_restore_b/b_preview2_result.json)"
+    },
+    "A11": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p05_partly_c (5 notes and 3 hides kept, values unchanged, c_kept_check.json), p04/p05/p06 reruns add 0 lines; journal.verify equal on B, C, D, E after restores"
+    },
+    "A12": {
+      "verdict": "PASS",
+      "evidence": "restore chunk save rows hold_ms max 75 (B) and 14 (F) < 250 ms (profiles_evidence/B|F trace sourcebook_save command sourcebook.restore.run); cancel and BUSY by tests wp0364_cancel_between_chunks, wp0364_runs_one_at_a_time (s1)"
+    },
+    "A13": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p04_restore_b: preview writes nothing (journal last seq, library count and safety-copy files unchanged); preview after hashing per_kind equals run1 per_kind exactly; the preview before hashing differs only by needs_hashing 100"
+    },
+    "A14": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p07_damage: preview reports sbj_00000001.jsonl line 330 seq 330; run without allow_partial fails INVALID_INPUT, nothing written; partial run uses lines before 330 (last_seq_used 329); vv verify exit 2 with the same damage"
+    },
+    "A15": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p04: 99 registered from the scrape-id pictures folder, removed picture not registered (removed_not_registered 1), hash_mismatch 0; Localization rows by test wp0364_registration_rules / wp0364_restore_registers_only_from_pictures_dir (s1)"
+    },
+    "A16": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p04: library 151 -> 250 and succeeded import jobs 151 -> 250 (+99 = registered); four subscription lists identical before and after (subs_*_subscriptions.json, image list holds the loopback row)"
+    },
+    "A17": {
+      "verdict": "PASS",
+      "evidence": "remediation rerun: removal check marks 1 removed; the line survives the restart repair; a copy taken after the restart restored into fresh G0 shows Removed 1 in the preview and run, removed_not_registered 1, 0 removed shown (rem/g0_preview_result.json, g0_run_result.json, g0_drill.json, g0_preview_ui_table_*.png)"
+    },
+    "A18": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p03 hashing 250 files 169.6 MB at 103.95 MB/s, B 153.77 MB/s (C, D in evidence.json); one file at a time, no lock while reading by test wp0364_hashing_limits_and_no_lock_while_reading"
+    },
+    "A19": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p09_ui/viewer_pictures_scrape_id_*.png shows the 64-character Scrape id row; viewer_videos has none (ui_viewer.json); sniff and sha256 table tests green"
+    },
+    "A20": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p03_source_a vv: verify exit 0, rebuild writes only <head SHA>.jsonl, rerun 'already there', --out inside the source refused (exit 1), source unchanged; facts per kind 63/92/250/1 equal the preview in_copy counts; source test wp0364_vv_sources_open_no_socket_process_or_store"
+    },
+    "A21": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p08: set = the Pictures view walked to its end (14 pictures for Find i0005), Hidden refused (422); store test wp0364_facial_walks_full_view (1,050 rows) green"
+    },
+    "A22": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p08: folder name = independent SHA-256 of sorted ids, reported folder_id equal; rerun placed 0 and did not rewrite the list; view i0002 gives another folder"
+    },
+    "A23": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p08: 14 linked, 0 copied on one volume; fsutil hardlink list shows the library file for 3 files; injected linker tests green (s1)"
+    },
+    "A24": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p08: handoff/<folder id>.json written once at make (mtime) and not rewritten by the rerun; removed-since by test wp0364_removed_since_not_put_back"
+    },
+    "A25": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p08_facial/b_i0005_result.json: names equal the independently computed scrape ids, every file's SHA-256 equals its name, hard links confirmed, rerun adds nothing"
+    },
+    "A26": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p12_quiet/name_scan.json: 281 entries under 23 roots, 0 not allowed"
+    },
+    "A27": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p04 drill (0 differences, 0 removed back) plus the remediation rerun with a post-restart copy (rem/g0_drill.json: 0 differences, removed item not registered)"
+    },
+    "A28": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p05_partly_c: kept 5 notes and 3 hides, already 3+3, rerun restored 0 and added 0 lines"
+    },
+    "A29": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p06_chain_d/chain_compare.json: 250 identities, 0 differences between D and B"
+    },
+    "A30": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/scale_test.log: 10,000 items restore elapsed 23,451 ms, 100 chunks, max hold 158 ms; peak working set 74.6 MiB (s1/scale_peak_ws.json)"
+    },
+    "A31": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p09_ui: Check now -> 'Safety copy matches the records: 400 facts.', Upkeep Run now -> 'Upkeep done…', disclosure open/close, report table rows by data-testid, foreign sentence with Start new safety copy… (p02), progress line with Cancel during a run; folder pickers through the commands' inputs; no card class (panel_view card_class_elements empty); snapshots opened and judged"
+    },
+    "A32": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p09_ui/ui_facial.json and gallery_facial_{confirm,placing,ready,hidden}_*.png: count line, Placing 0 of 6, ready line with path, Open folder without an action id, disabled in Hidden"
+    },
+    "A33": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p01_launch/A_result.json manual_has_topic true; agentManual.json parses; manual and help tests green (s1/node_tests.log)"
+    },
+    "A34": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p01_launch/A_result.json: 8 new commands with effects (4 writes), seat_commands []; wp0359_writes_follow_actions_enabled (6 / 0) and bridge/manual tests green (s1/src_tauri_tests.log); actions-off not reachable on a hidden profile (note in defects_for_lead.md)"
+    },
+    "A35": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p11_start: WP-0359 build mean 1,651.6 ms vs this build 1,897.6 ms (diff 246 ms <= 2,000); schema step 39 ms with binding (trace sourcebook_schema); Safe Mode: no sourcebook_upkeep row, preview works (safe_mode_result.json); startup-order tests green (s1)"
+    },
+    "A36": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p10_live: WM_CLOSE during a restore (register phase, 40 of 100); primary and mirror end with checkpoint seq 45; verify equal after restart; rerun completed (p07_damage/e_partial_rerun_result.json); shutdown-order test green"
+    },
+    "A37": {
+      "verdict": "PASS",
+      "evidence": "remediation rerun: three fresh starts G1-G3, restore running (register phase) at the first Options mount: 0 freeze_detected rows in each, long tasks at most 225 ms, health 50/51/51 all 200 (max 194 ms), worker_alive <= 30.1 s apart (rem/f3c_G1|G2|G3_f3.json); earlier E partial and F runs also 0"
+    },
+    "A38": {
+      "verdict": "PASS",
+      "evidence": "S0 (verified_scope); mock-up PNGs wp_runs/WP-0364/mockups/ compared with the hidden-app snapshots: same states and layout, extra 'Restore the part before the damage' (POLICY-031) and 'Close' on the ready line"
+    },
+    "A39": {
+      "verdict": "PASS",
+      "evidence": "s1: build exit 0 after the foreign-compiler check, desktop.exe C13CA092552CA2B6C83C099819B538787403D716A8D1A612FC8FABD721F66AFF, file version 0.2.1, /agent/state app_version 0.2.1, protected hashes equal (s1/hashes_before.txt = hashes_after.txt)"
+    },
+    "A40": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p12_quiet/monitor_summary.json: 38 monitors, 4,187 samples, 0 with a visible app window, 0 with foreground in the app tree; %APPDATA% listing identical; 38 WM_CLOSE closes, 0 forced; scripts saved in scripts/"
+    },
+    "A41": {
+      "verdict": "PASS",
+      "evidence": "summary.md (written by the lead from MT-04's reports; the harness refuses subagent summary writes), evidence.json with the remediation_rerun section; token scan 0 hits."
+    },
+    "A42": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/p12_quiet/git_status_before.txt equals git_status_after.txt; HEAD cbcfbb1 unchanged; nothing committed"
+    },
+    "A43": {
+      "verdict": "PASS",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/s1/a43_media_library.txt: LibraryPage.tsx equals HEAD, surreal_desktop_commands_library.rs differs from HEAD only by the WP-0357 InvokeTimer line, no product/engine file newer than this packet's refinement; LibraryPage text tests green"
+    }
+  },
+  "defects": [
+    {
+      "id": "WP-0364-D1",
+      "owner": "WP-0364-MT-02",
+      "severity": "blocking",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_sourcebook_host/src/schema.rs (RepairItemRow, read_rows)",
+      "what": "startup repair voided live item.removed lines",
+      "fix": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/mt02/d1/schema.rs.diff",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/rem/a2_after_restart_d1_check.json, rem/g0_drill.json"
+    },
+    {
+      "id": "WP-0364-D2",
+      "owner": "WP-0364-MT-03",
+      "severity": "minor",
+      "status": "fixed and re-proven (message); data-error-code proven by jsdom tests",
+      "where": "desktop/src/features/sourcebook/sourcebookApi.ts, SafetyCopyPanel.tsx, FacialFolderBar.tsx",
+      "what": "run.status error {code,message} was printed as a string",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0364/rem/d2_G4_facial2.json, rem/d2_G5_d2_upkeep.json"
+    }
+  ]
+}

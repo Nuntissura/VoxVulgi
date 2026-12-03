@@ -1680,9 +1680,18 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "voxvulgi_kernel",
  "voxvulgi_library_query",
  "windows-sys 0.59.0",
  "zip 0.6.6",
+]
+
+[[package]]
+name = "voxvulgi_kernel"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

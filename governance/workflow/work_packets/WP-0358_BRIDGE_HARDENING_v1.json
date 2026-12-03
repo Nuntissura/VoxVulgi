@@ -1,0 +1,732 @@
+{
+  "id": "WP-0358",
+  "version": 1,
+  "title": "Sourcebook packet 2: bridge hardening (token on navigate, snapshot and dump; Host and Origin checks; no wildcard cross-origin header; body, header and connection caps; freeze route limits; seat-key check with an empty allow-list)",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0358_BRIDGE_HARDENING_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md topic bridge-hardening (rule texts VV-BRIDGE-001..005, proof, honest limit)",
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 2 (WP-0358, needs 0) and the 'Every packet' proof line",
+    "SOURCEBOOK_PLAN.md Appendix E row 'Bridge' (16 connections; 16 KiB body, 128 KiB on the command route) and Appendix F (seats: files in app data, VoxVulgi keeps only a hash, made in packet 10; never-list)",
+    "SOURCEBOOK_PLAN.md decisions F13 (headless proof routes keep today's rules) and E6 (fixture host on isolated profiles only; not used by this packet), Appendix G 'Beside the open packets' (packet 2 edits lib.rs and the bridge file, after WP-0355's build)",
+    "round_3/agent_tooling.md topic bridge-hardening-packet (route table, callers, text to change); round_2/agent_tooling.md topic verified-facts V8 and narrow-permission",
+    "TECHNICAL_DESIGN.md VV-0356-TD-039 (bridge hardening becomes repo authority text in WP-0358), VV-0356-TD-041 (seat files, hash, actor), VV-0356-TD-042 (bridge budgets)",
+    "PRODUCT_SPEC.md VV-0356-POLICY-030, 031, 039 (agents hand in; no agent event changes tab, scroll, selection or focus) and section 8 line 'Headless agent bridge' (line 607)",
+    "WP-0357 contract decision D-2026-12-03-wp0357-open-items (one item handed to WP-0358; see open decision 1 in the refinement)"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "The operator approved the Sourcebook plan with all defaults (decision O1); packet 2 is the plan's bridge-hardening packet."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-wp0358-lead",
+      "date": "2026-12-03",
+      "by": "lead (WP-0356 plan owner), within operator decision O1",
+      "decision": [
+        "1. Scope exactly as the plan's bridge-hardening topic. navigate, snapshot and dump require the bridge token on every profile, with the same mechanism as ui_audit, ui_action and command: `bridge_token` in the JSON body. Host must be 127.0.0.1:<port> or localhost:<port>; Origin absent or the app's own; no wildcard cross-origin header anywhere; body cap 16 KiB on every route and 128 KiB on /agent/command; at most 16 concurrent connections; freeze_dump at most once per 10 s; freeze_event only the listed event names, with worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall (lead decision freeze-event-limit); /agent/command accepts the full token or a seat key, and the seat allow-list is empty until WP-0366 (packet 10) creates seats; the check and the key-file format are built now so packet 10 only adds creation and the allow-list. GET routes (health, state, capabilities, manual, jobs_tracks, subscriptions_activity, provider_verify GET, localization_offline_proof GET) stay token-free; freeze_event and freeze_dump stay token-free (they must work when the app is broken); headless-only proof routes (localization_offline_proof POST, subscription_status, provider_verify POST) keep today's rules (F13).",
+        "2. Refusals are plain: a JSON body {\"error\": <plain sentence>, \"code\": <code>} with the HTTP status of interface.refusals; every refusal writes one diagnostics trace row (interface.refusal_trace_row) with no token, seat key or body content.",
+        "3. No behaviour change for a correct caller except supplying the token on navigate, snapshot and dump. Every repo caller and every live document that shows a token-free call to navigate, snapshot or dump is updated in this packet.",
+        "4. Same packet: the rule text VV-BRIDGE-001..005 (interface.rule_text, worded to what the code does) goes identically into CLAUDE.md and AGENTS.md (endpoint table and example updated), build_rules.md and PROJECT_CODEX.md; PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gain a section '## Bridge hardening (WP-0358)' with VV-0358-POLICY-NNN and VV-0358-TD-NNN rules, added above the WP-0357 section; the built-in manual agentManual.json gets the plan's manual topic 2 'Agents and the bridge'. The honest limit (any program of the same Windows user can read the token file) is stated in each.",
+        "5. Proof on a hidden isolated profile as WP-0357: each old hole replayed and refused; documented flows pass with the token; the installer's tokenless localization proof call still reaches its handler on a headless profile; vvfreeze.cmd and vvwatch.cmd still work against the hidden app; the freeze worker keeps reporting worker_alive rows; no window shown. Plus unit tests for each refusal path.",
+        "6. Operator compile rules for whoever builds: check for another agent's cargo, rustc or link process and wait; warm product/desktop/build_target/cargo_cache; -j 4; offline; bundled runs. Builds keep version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing is committed until the operator asks.",
+        "7. Microtasks: MT-01 Rust bridge code and tests (no frontend change is needed, see D-2026-12-03-wp0358-no-frontend); MT-02 documents and spec (S0 first, before MT-01 edits code); MT-03 build and hidden proof. MT-01 and MT-02 touch disjoint files and run in parallel after S0."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0358-guard-placement",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code; lead to confirm",
+      "decision": "Transport checks (connection permits, bounded head read, Host, Origin, OPTIONS, body and header caps, deadline, drain, CORS echo, Retry-After) live in one new module `product/desktop/src-tauri/src/agent_bridge_guard.rs`, declared in lib.rs, called from lib.rs `spawn_agent_bridge` and `handle_agent_request`. Route checks (token on token routes, seat-key credentials on /agent/command, freeze rate gates) run in `surreal_desktop_bridge.rs` `bridge_route`, never inside the handlers, so direct handler callers keep working unchanged: the in-app 'Capture freeze report now' IPC command `agent_freeze_dump_now` (lib.rs:7026-7034) and the WP-0357 test `wp0357_navigate_accepts_sourcebook` (sourcebook_tiles.rs:793-795). `surreal_desktop_mode.rs` is not edited (it only re-exports `bridge_route`, line 46)."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-app-origin",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code; lead to confirm",
+      "decision": "The app's own origin is exactly `http://tauri.localhost`: ui_preferences.rs:14 pins it (`const ORIGIN`), tauri.conf.json sets no useHttpsScheme, and WP-0357 proved it at runtime (the vvtile scheme answers fetch() from the main webview only with that origin echoed, VV-0357-TD-007, and tiles loaded in hidden proofs P03/P04). In builds with debug assertions (tauri dev, devUrl http://localhost:1420, tauri.conf.json:8) `http://localhost:1420` is also accepted; release builds accept only `http://tauri.localhost`. Comparison is exact and case-sensitive on the serialized origin; `null`, `https://tauri.localhost`, a trailing slash or any other value is refused."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-transport-extras",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code; lead to confirm",
+      "decision": "Three transport holes found in handle_agent_request are closed with the body cap because they defeat it: (a) today the body buffer is allocated from the client's Content-Length (`vec![0u8; content_length]`, lib.rs:351) on every route except three, so one request with a huge Content-Length can exhaust memory; (b) the request line and headers are read with unbounded `read_line` (lib.rs:313-339); (c) a client that trickles bytes keeps a connection open indefinitely because only per-read 5 s timeouts exist (lib.rs:272). Fix: request line plus headers at most 16,384 bytes and 100 header lines (431 headers_too_large); request head and body must arrive within 10 s of accept (408 request_timeout); Transfer-Encoding on a request is refused (411 length_required); a missing, duplicate or unparsable Content-Length on a request with a body is 400 bad_request (a POST without Content-Length and without Transfer-Encoding has an empty body, as today)."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-freeze-gates",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code; lead to confirm",
+      "decision": "freeze_dump: one slot; a request is refused 429 while another dump on the bridge is in flight or within 10 s after the last successful (200) dump; a dump that fails (non-200, e.g. 503 before the app is ready) releases the slot. freeze_event: `event` is required and must be one of the four names the handler accepts today and the worker sends (freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; lib.rs:1046-1055, freezeDetector.worker.ts:171); a missing event is no longer defaulted to freeze_detected (lib.rs:1039-1045) but refused 400 unknown_event; at most 2 validly named events are accepted in any sliding 1,000 ms window, the next is 429 rate_limited and writes no event row (it is counted in the coalesced refusal row). Shape errors (invalid JSON, unknown name) are answered before the rate gate and do not consume it. CLAUDE.md and AGENTS.md list all four names (today they list three)."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-refusal-rows",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code; lead to confirm",
+      "decision": "'Every refusal writes one trace row' is bounded so a flood cannot turn into a trace flood: at most one `agent_bridge_refused` row per (code, path) per 1,000 ms and at most 10 such rows per 1,000 ms overall; refusals not written are counted and reported in the next written row for the same (code, path) as `suppressed`. 404 for an unserved path and handler-level errors (400 invalid json, 409, 422, 503) are not refusals and write no row, as today."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-seat-format",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code and plan Appendix F; lead to confirm",
+      "decision": "Seat key: `vvseat1.<seat>.<secret>` where seat matches ^[a-z][a-z0-9-]{1,30}$ and secret is 64 lowercase hex characters (two UUID v4 simple forms, as the bridge token at lib.rs:236-240). Seat file written by packet 10: `<active profile root>/agent_seats/<seat>.json` = {\"schema\":\"voxvulgi.agent_seat.v1\",\"seat\":\"agent-1\",\"seat_key\":\"vvseat1.agent-1.<64 hex>\",\"created_at_ms\":<int>}; the client finds the port in agent_bridge_port.txt and never reads agent_bridge.json. VoxVulgi's own record of a seat holds only {seat, key_sha256 (lowercase hex SHA-256 of the whole key string, sha2 already in src-tauri Cargo.toml:33), enabled, created_at_ms}; where packet 10 stores it is packet 10's decision. Packet 2 ships the parser, the verifier (constant-time comparison of the SHA-256), a SeatRegistry with no seats, and `SEAT_ALLOWED_COMMANDS: &[&str] = &[]`."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-actor",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "VV-BRIDGE-005 is made true in code now: bridge_command derives the actor (seat: the seat name, verified; full token: actor_id as sent, unverified) and passes `actor_verified` to manual::handle, whose persisted receipts gain the field `actor_verified` (additive). Underscore commands store no actor today (V8) and still store none. request_hash keeps stripping bridge_token and also strips seat_key, so a stored receipt never holds either and an operation retried across the upgrade keeps its hash."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-no-frontend",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the code",
+      "decision": "No frontend file changes. navigate, snapshot and dump forward only named fields to the WebView (agent-navigate: page, item_id, section_id, lib.rs:512-525; agent-snapshot-request: subfolder, label, scroll_top through emit_agent_snapshot_request, lib.rs:803; agent-dump-request: subfolder, label, lib.rs:845-851), so the token check sits entirely in Rust and the token never reaches the WebView. The only browser caller, the freeze worker (freezeDetector.worker.ts:170-195), posts token-free freeze_event from the app origin and keeps working unchanged."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-proof-tools",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the scripts",
+      "decision": "No repo script calls navigate, snapshot or dump, so no script changes. vv_freeze.ps1 reads only %APPDATA%\\com.voxvulgi.voxvulgi (lines 14-16): MT-03 names the isolated profile folder `com.voxvulgi.voxvulgi` under a stamp folder on D: and runs vvfreeze.cmd in a child process whose APPDATA is that stamp folder (the app itself resolves app data through Windows known folders, surreal_desktop_mode.rs:2054, so the override reaches only the script). vvwatch.cmd runs with -AppDataDir <profile> -TargetProcessId <pid> and -OutputRoot inside the proof bundle, because its default output root is under the operator's %APPDATA%."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-installer-proof",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "The offline installer's call (test_offline_full_installer_runtime.ps1:1003, tokenless POST /agent/localization_offline_proof through Invoke-Bridge, lines 776-788) is proven in two ways: a unit test that bridge_route adds no token gate to that route, and a hidden-app replay of the same request shape (Invoke-WebRequest, NoProxy, JSON body without a token) on both `--surreal-installed-profile-proof` and `--agent-headless` profiles with a media_path that does not exist, which must reach the handler's own answer (400 'media_path cannot be opened'), never a guard refusal; GET status must answer 200. A full 202 flight needs the offline runtime and voice packs and is exercised by the next offline installer acceptance run (operator stop), not by this packet."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-docs-scope",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Spec files get additions only (WP-0357 convention): PRODUCT_SPEC.md line 607 ('Headless agent bridge') and TECHNICAL_DESIGN.md VV-0356-TD-039 stay as written and are amended by named VV-0358 rules. CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md and agentManual.json are edited in place. Historical work packets and proof bundles that show token-free calls (WP-0171, WP-0209 ... WP-0290; git-ignored wp_runs scripts such as wp_runs/WP-0357/scripts/*.py) are history and are not edited. The manual topic 'Quiet startup and discovery' loses its sentence about `--agent-background`, a flag no code parses (only the state field exists, lib.rs:202 and 454), because that topic is rewritten for the token anyway."
+    },
+    {
+      "id": "D-2026-12-03-wp0358-no-commits",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. MT-01 and MT-02 leave their changes in the working tree on top of WP-0357's uncommitted changes (lib.rs page list line 'sourcebook', surreal_desktop_mode.rs, the new Sourcebook files), which no microtask reverts."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0358-native-snapshot-moved",
+      "decision": "Lead: the native snapshot path waiting for gallery tiles on the visible installed app (handed over by D-2026-12-03-wp0357-open-items) is snapshot quality, not bridge security; it moves to WP-0360 (packet 4), which touches the gallery again. Not in WP-0358."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0358-freeze-event-limit",
+      "decision": "Lead: freeze_detected and freeze_recovered are exempt from the 2-per-second limit so freeze evidence is never dropped; the 2-per-second limit applies to worker_alive and heartbeat_source_acknowledged; an overall ceiling of 20 freeze_event requests per second applies to all names against flooding. Over-limit requests get 429 rate_limited and are counted."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0358-confirmed",
+      "decision": "Lead: confirmed as proposed by the contract: app origin exactly http://tauri.localhost (http://localhost:1420 only in debug builds); the extra transport limits (16 KiB headers, 10 s request deadline, Transfer-Encoding refused, buffers never sized from an unchecked Content-Length); transport checks in the guard module and route checks in bridge_route; freeze_dump slot held only for a successful dump; seat-key format vvseat1.<seat>.<64 hex> with only the SHA-256 kept and an empty allow-list; the proof method for vvfreeze (child APPDATA), vvwatch (-OutputRoot in the bundle) and the installer call shape (handler's own 400 on both headless kinds). Nothing is committed until the operator asks."
+    },
+    {
+      "decision": "Lead: D1 fix: the agent_bridge_refused row field that names the refused route is called route, not path, because the diagnostics trace redaction blanks every key containing \"path\" (lib.rs sensitive_key). The global redaction is not changed. A test must write a refusal row through the real trace writer and read route back. Then rebuild and replay the P02 rows only.",
+      "id": "D-2026-12-03-wp0358-d1-route-field",
+      "date": "2026-12-03"
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (code) and MT-02 (documents). Neither side changes it without updating this file first. MT-02 copies rule_text verbatim (identical in every file it names).",
+    "routes": [
+      {
+        "method": "GET",
+        "path": "/agent/health",
+        "today": "no token",
+        "after": "no token",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/state",
+        "today": "no token",
+        "after": "no token",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/capabilities",
+        "today": "no token",
+        "after": "no token; gains bridge_limits, seat_commands and per-endpoint seat_key",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/manual",
+        "today": "no token",
+        "after": "no token",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/jobs_tracks",
+        "today": "no token",
+        "after": "no token",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/subscriptions_activity",
+        "today": "no token",
+        "after": "no token",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/provider_verify",
+        "today": "no token; headless without queue workers (provider_probe)",
+        "after": "unchanged (F13)",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/provider_verify",
+        "today": "bridge_token checked in provider_probe::start; headless without queue workers",
+        "after": "unchanged rules (F13); the central gate also answers token_required first",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "GET",
+        "path": "/agent/localization_offline_proof",
+        "today": "no token; isolated headless profile only",
+        "after": "unchanged (F13)",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/localization_offline_proof",
+        "today": "no token; headless, VOXVULGI_AGENT_HEADLESS_BASE_DIR match, queue workers",
+        "after": "unchanged (F13); the offline installer's tokenless call keeps working",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/subscription_status",
+        "today": "no token; headless only; own 16 KiB check",
+        "after": "unchanged (F13)",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/navigate",
+        "today": "no token",
+        "after": "bridge_token on every profile",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/snapshot",
+        "today": "no token",
+        "after": "bridge_token on every profile",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/dump",
+        "today": "no token",
+        "after": "bridge_token on every profile",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/ui_audit",
+        "today": "bridge_token, constant-time",
+        "after": "unchanged; seat keys refused",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/ui_action",
+        "today": "bridge_token, constant-time; live-action switch",
+        "after": "unchanged; seat keys refused",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/command",
+        "today": "bridge_token, plain != compare (surreal_desktop_bridge.rs:458-461)",
+        "after": "bridge_token (constant-time) or seat_key (allow-list empty until WP-0366); both present is 400",
+        "body_cap_bytes": 131072
+      },
+      {
+        "method": "POST",
+        "path": "/agent/freeze_event",
+        "today": "no token; 4 names; missing event defaults to freeze_detected",
+        "after": "no token; event required, one of 4 names; worker_alive and heartbeat_source_acknowledged at most 2 per sliding second; freeze_detected and freeze_recovered exempt; at most 20 freeze_event requests per second overall (lead decision freeze-event-limit)",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "POST",
+        "path": "/agent/freeze_dump",
+        "today": "no token",
+        "after": "no token; at most one successful dump per 10 s on the bridge; IPC button unaffected",
+        "body_cap_bytes": 16384
+      },
+      {
+        "method": "OPTIONS",
+        "path": "any",
+        "today": "204 with Access-Control-Allow-Origin: *",
+        "after": "204; CORS headers only for the app origin; foreign Origin 403",
+        "body_cap_bytes": 16384
+      }
+    ],
+    "every_request": {
+      "order": [
+        "1. accept: take a connection permit (at most 16 accepted and not yet closed); else 503 too_many_connections written from the accept thread (no new thread), then close",
+        "2. read request line and headers: at most 16,384 bytes and 100 header lines (431 headers_too_large); malformed request line 400 bad_request; deadline 10 s from accept for head and body (408 request_timeout)",
+        "3. Host: exactly one Host header equal (ASCII case-insensitive) to `127.0.0.1:<port>` or `localhost:<port>`, port = the accepted socket's local port; missing or duplicate Host 400 host_refused; any other value 421 host_refused",
+        "4. Origin: absent, or exactly one Origin header equal to an allowed origin; else 403 origin_refused (OPTIONS included)",
+        "5. OPTIONS: 204 No Content with the CORS headers below",
+        "6. body: Transfer-Encoding present 411 length_required; missing/duplicate/unparsable Content-Length with a body 400 bad_request; Content-Length above the route cap 413 body_too_large, decided before any body byte is read or any buffer of that size is allocated",
+        "7. read the body within the deadline",
+        "8. bridge_route: route resolve (404 unchanged); token gate for routes flagged bridge_token except /agent/command (403 token_required; non-object or unparsable JSON body 400 bad_request); /agent/command credentials (token or seat key); freeze_event shape then rate gate; freeze_dump slot",
+        "9. handler, unchanged"
+      ],
+      "allowed_origins_release": [
+        "http://tauri.localhost"
+      ],
+      "allowed_origins_debug_assertions_only": [
+        "http://localhost:1420"
+      ],
+      "cors_headers_when_origin_allowed": "Access-Control-Allow-Origin: <the request's Origin, echoed>; Vary: Origin; Access-Control-Allow-Methods: GET, POST, OPTIONS; Access-Control-Allow-Headers: Content-Type; Access-Control-Max-Age: 86400. Sent on every response to that origin, refusals included.",
+      "cors_headers_when_origin_absent": "none",
+      "wildcard": "No `Access-Control-Allow-Origin: *` anywhere under product/desktop/src-tauri/src.",
+      "drain": "A refusal sent before the request body is read is followed by shutdown of the write side and a bounded drain (at most 1,000 ms and 1 MiB) so the client receives the status instead of a reset; the 17th-connection refusal reads only what is already buffered (non-blocking) and never waits.",
+      "retry_after": "429 and 503 too_many_connections carry `retry_after_ms` in the body and a `Retry-After: <ceil seconds>` header (too_many_connections: 1)."
+    },
+    "limits": {
+      "max_connections": 16,
+      "max_body_bytes": 16384,
+      "command_max_body_bytes": 131072,
+      "max_header_bytes": 16384,
+      "max_header_lines": 100,
+      "request_deadline_ms": 10000,
+      "freeze_dump_min_interval_ms": 10000,
+      "freeze_event_max_per_second": 2,
+      "freeze_event_rate_limited_names": [
+        "worker_alive",
+        "heartbeat_source_acknowledged"
+      ],
+      "freeze_event_exempt_names": [
+        "freeze_detected",
+        "freeze_recovered"
+      ],
+      "freeze_event_overall_max_per_second": 20,
+      "freeze_event_names": [
+        "freeze_detected",
+        "freeze_recovered",
+        "worker_alive",
+        "heartbeat_source_acknowledged"
+      ],
+      "refusal_rows_per_code_and_path_per_second": 1,
+      "refusal_rows_per_second_total": 10
+    },
+    "refusals": [
+      {
+        "code": "token_required",
+        "status": "403 Forbidden",
+        "when": "missing, wrong or empty bridge_token on navigate, snapshot, dump, ui_audit, ui_action, provider_verify POST, or on /agent/command without a seat key"
+      },
+      {
+        "code": "seat_refused",
+        "status": "403 Forbidden",
+        "when": "seat_key malformed, unknown, wrong secret or seat disabled (with no seats every seat key)"
+      },
+      {
+        "code": "not_permitted",
+        "status": "403 Forbidden",
+        "when": "valid seat, command not in SEAT_ALLOWED_COMMANDS (empty in this packet)"
+      },
+      {
+        "code": "actor_mismatch",
+        "status": "403 Forbidden",
+        "when": "valid seat and actor_id present and different from the seat name"
+      },
+      {
+        "code": "host_refused",
+        "status": "400 Bad Request (missing or duplicate Host) / 421 Misdirected Request (other value)",
+        "when": "Host rule of every_request step 3"
+      },
+      {
+        "code": "origin_refused",
+        "status": "403 Forbidden",
+        "when": "Origin present and not allowed, duplicate Origin, or Origin null"
+      },
+      {
+        "code": "body_too_large",
+        "status": "413 Payload Too Large",
+        "when": "Content-Length above the route cap"
+      },
+      {
+        "code": "headers_too_large",
+        "status": "431 Request Header Fields Too Large",
+        "when": "request line plus headers above 16,384 bytes or more than 100 header lines"
+      },
+      {
+        "code": "length_required",
+        "status": "411 Length Required",
+        "when": "Transfer-Encoding header present"
+      },
+      {
+        "code": "bad_request",
+        "status": "400 Bad Request",
+        "when": "malformed request line; missing, duplicate or unparsable Content-Length with a body; token-route body not a JSON object; both bridge_token and seat_key on /agent/command"
+      },
+      {
+        "code": "request_timeout",
+        "status": "408 Request Timeout",
+        "when": "head and body not complete within 10 s of accept"
+      },
+      {
+        "code": "rate_limited",
+        "status": "429 Too Many Requests",
+        "when": "freeze_dump slot busy or within 10 s of the last successful bridge dump; third worker_alive or heartbeat_source_acknowledged within 1,000 ms, or a 21st freeze_event of any name within 1,000 ms (freeze_detected and freeze_recovered are exempt from the per-name limit only)"
+      },
+      {
+        "code": "too_many_connections",
+        "status": "503 Service Unavailable",
+        "when": "17th connection while 16 are open"
+      },
+      {
+        "code": "unknown_event",
+        "status": "400 Bad Request",
+        "when": "freeze_event without event or with a name outside freeze_event_names; body keeps today's error text 'unsupported freeze/heartbeat event' and adds the code"
+      }
+    ],
+    "refusal_body": "{\"error\":\"<plain sentence naming what to do>\",\"code\":\"<code>\"} plus retry_after_ms for 429 and 503 too_many_connections; never the token, the seat key or any part of the request body.",
+    "refusal_trace_row": {
+      "event": "agent_bridge_refused",
+      "level": "warn",
+      "details": "{code, status (number), method, route (the served route path, else \"other\"; named route, not path, because the diagnostics trace redacts every key containing \"path\": D1, lead decision d1-route-field), origin (only for origin_refused, at most 128 chars), host (only for host_refused, at most 128 chars), content_length (only for body_too_large), in_flight (only for too_many_connections), retry_after_ms (only for rate_limited), suppressed (refusals of this code and path not written since the last row)}",
+      "writer": "crate::append_diagnostics_trace_row_best_effort with the AppState paths when the app handle is available; dropped silently otherwise (the bridge starts only after database readiness, surreal_desktop_mode.rs:2292)",
+      "never": "token, seat key, request body, header values other than Origin and Host"
+    },
+    "seat_key": {
+      "format": "vvseat1.<seat>.<secret>; seat ^[a-z][a-z0-9-]{1,30}$; secret ^[0-9a-f]{64}$",
+      "request_field": "seat_key in the JSON body of POST /agent/command, instead of bridge_token",
+      "seat_file_written_by_wp0366": "<active profile root>/agent_seats/<seat>.json = {\"schema\":\"voxvulgi.agent_seat.v1\",\"seat\":\"<seat>\",\"seat_key\":\"<key>\",\"created_at_ms\":<int>}",
+      "voxvulgi_record": "{seat, key_sha256 (lowercase hex SHA-256 of the whole key string), enabled, created_at_ms}; storage chosen by WP-0366",
+      "verifier": "parse, find the seat by name, constant-time compare of SHA-256(key) with key_sha256, require enabled; then actor rule; then SEAT_ALLOWED_COMMANDS",
+      "allow_list_in_this_packet": [],
+      "actor_rule": "seat requests act as the seat name; an actor_id that differs is actor_mismatch; a missing actor_id becomes the seat name",
+      "where_accepted": "only /agent/command; a seat_key on any other POST route is ignored, so the route answers token_required"
+    },
+    "capabilities_additions": {
+      "endpoints[].bridge_token": "true for /agent/navigate, /agent/snapshot, /agent/dump (and unchanged true for ui_audit, ui_action, command, provider_verify POST)",
+      "endpoints[].seat_key": "true only for /agent/command",
+      "endpoints[].description": "navigate '{bridge_token,page,item_id?,section_id?}; no desktop focus.'; snapshot '{bridge_token,subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds.'; dump '{bridge_token,subfolder?,label?}; state and console dump path.'; command adds 'or seat_key'; freeze_event 'Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall.'; freeze_dump '{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung.'",
+      "bridge_limits": "the interface.limits object plus allowed_origins (the list this build accepts)",
+      "seat_commands": "[] (SEAT_ALLOWED_COMMANDS)"
+    },
+    "receipts": "manual::handle(request, actor_verified) adds \"actor_verified\": true|false to persisted receipts; request_hash strips bridge_token and seat_key",
+    "pinned_source_shapes_MT-01_must_keep": [
+      "tests/dependencyInstallContract.test.ts:322-331: inside lib.rs fn spawn_agent_bridge, `std::thread::spawn(move || { handle_agent_request` (the call stays the first statement of the closure; pass the permit as an argument)",
+      "tests/agentUiAuditContract.test.ts:56-75: endpoint(BridgeRoute::UiAudit/UiAction, ..., true,; lib.rs keeps `\"bridge_token\": action_token`, `constant_time_token_eq`, `object.remove(\"bridge_token\")`, `let supplied_token = parsed ... if !token_matches`, agent_handle_state without bridge_token, agent_bridge_marker_owned_by_process",
+      "tests/agentManual.test.ts:113-127: `command_mutation_gate\\([\\s\\S]{0,200}return refusal;\\s*\\}\\s*if manual::serves\\(` in bridge_command; `object.remove(\"bridge_token\")` in surreal_desktop_bridge_manual.rs; BRIDGE_READS/BRIDGE_QUEUE_WRITES list shapes",
+      "tests/wp0313StartupObservabilityContract.test.ts:64-80 and tests/freezeContainmentContract.test.ts:793: heartbeat and enrich_freeze_event_invoke_context code in lib.rs",
+      "surreal_desktop_mode.rs wp0354 tests: `super::spawn_agent_bridge(&profile);` stays in surreal_desktop_mode.rs (not edited)",
+      "sourcebook_tiles.rs:793-795: crate::agent_handle_navigate(body) without a token still answers 200 (the gate is in bridge_route, not in the handler)"
+    ],
+    "rule_text": [
+      "[VV-BRIDGE-001] POST /agent/navigate, /agent/snapshot, /agent/dump, /agent/ui_audit, /agent/ui_action and /agent/command need the bridge token as \"bridge_token\" in the JSON body on every profile; /agent/command also takes a seat key (VV-BRIDGE-004). GET routes, /agent/freeze_event and /agent/freeze_dump need none. The headless-only proof routes keep their own rules: /agent/localization_offline_proof and /agent/subscription_status take no token; POST /agent/provider_verify takes the token.",
+      "[VV-BRIDGE-002] The bridge answers only when Host is 127.0.0.1:<port> or localhost:<port> and Origin is absent or the app's own (http://tauri.localhost). It sends no wildcard cross-origin header; it echoes only the app's own origin. Limits: body 16 KiB (128 KiB on /agent/command), headers 16 KiB, 16 connections at once, 10 s to send a request, /agent/freeze_dump once per 10 s, /agent/freeze_event with the names freeze_detected, freeze_recovered, worker_alive and heartbeat_source_acknowledged: worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, at most 20 freeze_event requests a second overall. A refusal is JSON {\"error\",\"code\"} and writes an agent_bridge_refused row to the diagnostics trace, without the token or the request body.",
+      "[VV-BRIDGE-003] On the operator's normal app, navigate, ui_action and a snapshot with scroll_top change what the operator sees: use them only when the operator asked for a live look in this session; otherwise use an isolated --agent-headless profile.",
+      "[VV-BRIDGE-004] A seat key (vvseat1.<seat>.<64 hex>, in <app data>/agent_seats/<seat>.json) works only on /agent/command and reaches only the commands in seat_commands of /agent/capabilities (none until WP-0366 creates seats) and the GET routes; VoxVulgi keeps only a hash of it. Sourcing agents use their seat and never read agent_bridge.json.",
+      "[VV-BRIDGE-005] A seat's actor is the seat name; a request whose actor_id differs is refused. With the full token, actor_id is self-declared and receipts record it with actor_verified false.",
+      "Honest limit: any program running as the same Windows user can read agent_bridge.json and its token. The token, the Host and Origin checks and seats stop web pages, mistakes and injected instructions, not a local program that goes looking for the file."
+    ],
+    "doc_example": "PORT and TOKEN from the PID-checked agent_bridge.json, then: curl -s -X POST http://127.0.0.1:$PORT/agent/navigate -H 'Content-Type: application/json' -d \"{\\\"bridge_token\\\":\\\"$TOKEN\\\",\\\"page\\\":\\\"video_ingest\\\"}\" (same for snapshot and dump with subfolder and label)"
+  },
+  "acceptance": [
+    "A01. POST /agent/navigate, /agent/snapshot and /agent/dump on every profile answer 403 with code token_required when bridge_token is missing, empty, wrong or the true token plus one character, and 400 bad_request when the body is not a JSON object; the refused navigate leaves /agent/state current_page unchanged and a refused snapshot or dump writes no file and emits no WebView event. With the correct token each answers exactly as today (same status and body shape).",
+    "A02. The token comparison for every token route, /agent/command included, is constant-time (constant_time_token_eq); the plain `!=` compare at surreal_desktop_bridge.rs:458-461 is gone. The token never appears in any response, WebView event payload, receipt or trace row.",
+    "A03. ui_audit, ui_action and provider_verify POST keep requiring the token with unchanged rules (live-action switch, headless gates); their token refusals now also carry code token_required and status 403.",
+    "A04. POST /agent/command accepts the full token or a seat_key: both present is 400 bad_request; with no seats every seat key (well-formed or not) is 403 seat_refused; with a one-seat registry injected in a unit test, a wrong secret or a disabled seat is seat_refused, a differing actor_id is actor_mismatch, any command is not_permitted because SEAT_ALLOWED_COMMANDS is empty, and the seat key is absent from request_hash input, receipts and trace rows.",
+    "A05. Manual mutation receipts written through the full token carry \"actor_verified\": false; a unit test shows a seat-derived actor would carry true and act as the seat name.",
+    "A06. Token-free routes stay token-free with unchanged answers: GET health, state, capabilities, manual, jobs_tracks, subscriptions_activity, provider_verify, localization_offline_proof; POST freeze_event and freeze_dump. Headless-only proof routes keep today's rules exactly (F13): POST localization_offline_proof and subscription_status take no token and keep their headless gates and bodies; the existing unit tests subscription_status_is_headless_only and localization_proof_is_headless_only pass unchanged.",
+    "A07. Host: exactly one Host equal (ASCII case-insensitive) to 127.0.0.1:<port> or localhost:<port> is served; missing or duplicate Host is 400 host_refused; any other value (another name, another port, [::1]:<port>) is 421 host_refused.",
+    "A08. Origin: absent is served; `http://tauri.localhost` is served; `http://localhost:1420` is served only in builds with debug assertions; any other value, `null`, `https://tauri.localhost`, a trailing slash or two Origin headers is 403 origin_refused, OPTIONS included.",
+    "A09. No source file under product/desktop/src-tauri/src contains `Access-Control-Allow-Origin: *`. A response to an allowed Origin carries Access-Control-Allow-Origin equal to that origin, Vary: Origin, Allow-Methods GET, POST, OPTIONS, Allow-Headers Content-Type and Max-Age 86400; a response to a request without Origin carries no CORS header; OPTIONS from the app origin is 204 with those headers.",
+    "A10. Body caps: Content-Length above 16,384 on any route other than /agent/command, or above 131,072 on /agent/command, is 413 body_too_large decided before any body byte is read and before any buffer of that size is allocated; exactly 16,384 (131,072) is not refused by the cap. Transfer-Encoding is 411 length_required; a missing, duplicate or unparsable Content-Length on a request with a body is 400 bad_request; a POST with neither header has an empty body as today.",
+    "A11. Head limits: request line plus headers above 16,384 bytes or above 100 header lines is 431 headers_too_large; a request whose head and body are not complete 10 s after accept is 408 request_timeout and its connection permit is released.",
+    "A12. Connections: at most 16 accepted connections are open at once; the 17th gets 503 too_many_connections with Retry-After 1 written from the accept thread without spawning a thread, and is closed; every exit path of a connection thread releases its permit (RAII), so after the 16 close a new connection is served.",
+    "A13. freeze_dump on the bridge: a second request while a dump runs or within 10 s after the last successful dump is 429 rate_limited with retry_after_ms and Retry-After; a failed dump releases the slot; after 10 s it succeeds again. The in-app 'Capture freeze report now' (agent_freeze_dump_now) is not limited.",
+    "A14. freeze_event: event is required and must be freeze_detected, freeze_recovered, worker_alive or heartbeat_source_acknowledged, else 400 unknown_event (body keeps the text 'unsupported freeze/heartbeat event' plus the code) and no event row; invalid JSON stays 400 {\"error\":\"invalid json\"}; worker_alive and heartbeat_source_acknowledged are accepted at most 2 in any 1,000 ms window and freeze_detected and freeze_recovered are exempt from that limit, while at most 20 freeze_event requests of any name are accepted per 1,000 ms; the next is 429 rate_limited and writes no event row (lead decision freeze-event-limit).",
+    "A15. Every refusal of interface.refusals writes an agent_bridge_refused trace row with the fields of interface.refusal_trace_row, coalesced to at most one row per (code, path) per second and 10 rows per second overall with a suppressed count; no row contains the token, a seat key or body text. 404 for an unserved path writes no row, as today.",
+    "A16. /agent/capabilities shows bridge_token true for navigate, snapshot and dump, seat_key true only for /agent/command, the descriptions of interface.capabilities_additions, a bridge_limits object equal to interface.limits plus allowed_origins, and seat_commands []. No GET reply contains the token.",
+    "A17. A correct caller sees no other change: success statuses and bodies of every route are as today; the source shapes in interface.pinned_source_shapes_MT-01_must_keep still match (their node tests pass unchanged); the existing bridge unit tests pass with only these expectation updates: navigate, snapshot and dump join the token-flag and token-refusal loops, and the unknown freeze_event body gains its code; wp0357_navigate_accepts_sourcebook passes unchanged; startup order is unchanged (VV-STARTUP-001..004: the two wp0354 startup tests pass and surreal_desktop_mode.rs is not edited).",
+    "A18. Unit tests exist and pass for each refusal path and limit: token_required on the three routes, constant-time compare, Host rules, Origin rules (release and debug lists), CORS headers and the no-wildcard source check, body caps at limit and limit+1 for a 16 KiB route and /agent/command, 411, 400 Content-Length cases, 431, 408 with a trickling reader, connection permits 16/17 and release, freeze_dump slot with an injected clock, freeze_event names and sliding window with an injected clock, seat-key parse, empty registry, injected one-seat registry (seat_refused, actor_mismatch, not_permitted), both credentials 400, refusal-row fields and coalescing, capabilities additions, tokenless localization proof and subscription_status reaching their handlers.",
+    "A19. Spec rules land before product code (S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Bridge hardening (WP-0358)' directly above '## Sourcebook gallery (WP-0357)', with VV-0358-POLICY-NNN and VV-0358-TD-NNN rules covering every decision of this contract; no existing rule text is removed; the rules naming PRODUCT_SPEC.md line 'Headless agent bridge' and VV-0356-TD-039 say how they are amended and adopted.",
+    "A20. CLAUDE.md and AGENTS.md are byte-identical after the edit and carry interface.rule_text verbatim in a subsection '### Bridge rules (WP-0358)' of 'Headless Agent Bridge (WP-0171)', the endpoint table rows of navigate, snapshot, dump (bridge_token in the body column), command (or seat_key), freeze_event (four names; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall) and freeze_dump (once per 10 s), the discovery paragraph naming every token route, and the example of interface.doc_example; the Freeze Report 'Direct HTTP' line notes once per 10 s and 429. build_rules.md (Headless Build Verification) and PROJECT_CODEX.md (Built-in agent manual; VV-CODEX-MANUAL-001's navigate example gains bridge_token) carry the same rule text verbatim. No live document shows a token-free call to navigate, snapshot or dump.",
+    "A21. agentManual.json: the endpoint entries for navigate, snapshot and dump name bridge_token; command names seat_key; freeze_event and freeze_dump state their limits; a new topic titled 'Agents and the bridge' says in plain text which routes need the token, Host and Origin, the limits, the refusal codes, seats (none until WP-0366), the normal-app rule of VV-BRIDGE-003 and the honest limit; the topics 'Quiet startup and discovery', 'Navigation and visual inspection' and 'Interaction and availability' say navigate, snapshot and dump need the token, and the sentence about --agent-background is removed. /agent/manual and Options > User manual show it.",
+    "A22. Hidden proof, old holes replayed and refused on an --agent-headless profile: navigate, snapshot and dump without a token (403 token_required; current_page unchanged; no new snapshot or dump file); a foreign Origin on GET /agent/state, POST /agent/navigate with the token and OPTIONS (403 origin_refused, no CORS header); Host evil.example:<port> (421) and no Host (400); a 16,385-byte navigate body and a 131,073-byte command body (413); a 17th connection while 16 idle ones are open (503 too_many_connections or closed with no served answer; health served again after they close); freeze_dump twice within 10 s (200 then 429); an unknown freeze_event name (400 unknown_event) and a third valid event within a second (429); a seat_key with no seats (403 seat_refused); every one with its agent_bridge_refused row in the profile's diagnostics_trace.jsonl.",
+    "A23. Hidden proof, documented flows pass with the token: navigate (sourcebook; options with section_id options-manual) with /agent/state confirming; snapshot (scroll_top 0) giving a PNG that MT-03 opens and inspects; dump giving a path; ui_audit giving an inventory; ui_action on a read_only control giving a receipt; /agent/command jobs_list and a manual mutation (queue.pause on the already paused queue) with a unique operation_id whose receipt shows actor_verified false and whose state is read back independently through jobs_queue_control_get and operation.get. A request carrying Origin http://tauri.localhost receives that origin echoed.",
+    "A24. Hidden proof, the offline installer's tokenless call shape (Invoke-WebRequest, NoProxy, JSON body without a token) to POST /agent/localization_offline_proof with a media_path that does not exist reaches the handler's own 400 'media_path cannot be opened' on both a --surreal-installed-profile-proof and an --agent-headless profile, and GET /agent/localization_offline_proof answers 200; tokenless POST /agent/subscription_status with an unknown id reaches its handler's own answer.",
+    "A25. Hidden proof, tools: vvfreeze.cmd (child APPDATA set to the profile's parent, decision proof-tools) exits 0 and writes freeze_report_latest.json under the profile's trace folder; a second run within 10 s exits non-zero naming 429; vvwatch.cmd -AppDataDir <profile> -TargetProcessId <pid> -TargetStartedAtMs <ms> -TargetExecutablePath <exe> -OutputRoot <bundle>/p_vvwatch -DurationSeconds 20 -IntervalSeconds 2 -NoPathProbe reports health_ok and state_ok true on every sample.",
+    "A26. Hidden proof, freeze worker: over at least 5 minutes of the run, worker_alive rows arrive at most 35 s apart, each followed by heartbeat_source_acknowledged, and no agent_bridge_refused row with path /agent/freeze_event has code origin_refused or host_refused (rate_limited rows inside the deliberate P02 window are allowed and named).",
+    "A27. Quiet and safe: every proof launch is hidden (IsWindowVisible false for the app's top-level window throughout; no new visible top-level window); no keyboard, mouse or computer-use input; nothing is written to %APPDATA%\\com.voxvulgi.voxvulgi (listing of names, sizes and times identical before and after); only processes the proof started are stopped.",
+    "A28. The proof build is governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0358 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true; /agent/state reports app_version 0.2.1; product version files and governance/release/BUILD_CHANGELOG.md hash the same before and after.",
+    "A29. A proof bundle exists at product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/ with summary.md and evidence.json naming every command, request (headers included) and answer, plus the operator smoke to run at the next stop; the token value appears in no file of the bundle (search for the run's token returns zero hits before the profile is deleted).",
+    "A30. Nothing is committed until the operator asks; WP-0357's uncommitted working-tree changes are still present after MT-01 and MT-02 (lib.rs page list keeps 'sourcebook')."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0358-MT-01",
+      "title": "Rust: transport guard module, token gate on navigate/snapshot/dump, command credentials with the seat check, freeze gates, refusal rows, capabilities, receipts, Rust tests",
+      "status": "DONE 2026-12-03 (wp_runs/WP-0358/mt01: 54/54 Rust incl. wp0358_refusal_row_survives_trace_redaction, 213/213 node); defect D1 fixed (details.route, D-2026-12-03-wp0358-d1-route-field, VV-0358-TD-022) and re-proven by MT-03 d1_rerun",
+      "owner_scope": "Rust only, plus its own run logs. Never edits a file listed under MT-02 or MT-03. No frontend change (decision no-frontend).",
+      "depends_on": [
+        "WP-0358-MT-02 step S0 (spec sections) landed",
+        "Precondition: `git status` shows no uncommitted change in lib.rs, surreal_desktop_bridge.rs or surreal_desktop_bridge_manual.rs other than WP-0357's (lib.rs: the one 'sourcebook' line); if another agent's change is there (for example WP-0355), stop and report to the lead"
+      ],
+      "files_create": [
+        "product/desktop/src-tauri/src/agent_bridge_guard.rs (transport: bounded head reader with deadline, Host and Origin checks, allowed origins by cfg(debug_assertions), route body caps, CORS header builder, Retry-After helper, drain, ConnectionPermits (16) with an RAII permit, refusal type with code, status and JSON body, refusal-row coalescer with an injectable sink and clock; route helpers: token gate, FreezeDumpGate and FreezeEventGate with injectable clocks, seat-key parser, SeatRegistry (empty in production, injectable in tests), SEAT_ALLOWED_COMMANDS = &[]; #[cfg(test)] mod tests with wp0358_* tests)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/mt01/run_tests.ps1 (copy of wp_runs/WP-0357/mt01/run_tests.ps1 with WP-0358 filters) and its logs"
+      ],
+      "files_edit": [
+        "product/desktop/src-tauri/src/lib.rs: `mod agent_bridge_guard;` beside the other module declarations; spawn_agent_bridge accept loop (lines 269-280): take a permit, refuse the 17th from the accept thread, keep `std::thread::spawn(move || { handle_agent_request(&mut stream, permit` shape; handle_agent_request (309-379): use the guard for head read, Host, Origin, OPTIONS, caps, drain, CORS echo and Retry-After, then surreal_desktop_mode::bridge_route as today; delete the wildcard header block (368-376) and its comment; agent_handle_freeze_event (1033-1101): split into a parse step (event required, four names, today's bodies plus code unknown_event) and the unchanged write step so bridge_route can rate-gate between them. Nothing else in lib.rs; constant_time_token_eq, validate_agent_ui_request, the handlers' bodies and agent_freeze_dump_now stay as they are.",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs: BRIDGE_ENDPOINTS flags true and descriptions for navigate, snapshot, dump (88-90), descriptions for command, freeze_event, freeze_dump; bridge_route (110-137): token gate for flagged routes except Command, freeze_event parse then FreezeEventGate, freeze_dump FreezeDumpGate around agent_handle_freeze_dump (release on non-200), refusal rows; bridge_capabilities: per-endpoint seat_key, bridge_limits, seat_commands; bridge_command (454-474): credentials (constant-time token or seat key, both 400), actor derivation, keep the pinned `command_mutation_gate(...) return refusal; } if manual::serves(` shape, pass actor_verified to manual::handle; tests: extend token loops to navigate/snapshot/dump, unknown-event body with code, new wp0358_* tests that need bridge_route",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge_manual.rs: handle(request, actor_verified) writes \"actor_verified\" into receipts; request_hash also removes seat_key (keep `object.remove(\"bridge_token\")` text); test for both"
+      ],
+      "files_read_only": [
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs (re-export line 46; not edited)",
+        "product/desktop/src-tauri/src/surreal_desktop_provider_probe.rs (its own token check stays)",
+        "product/desktop/src-tauri/src/sourcebook_tiles.rs (CORS echo pattern VV-0357-TD-007; wp0357 navigate test)",
+        "product/desktop/src-tauri/src/ui_preferences.rs:14 (ORIGIN)",
+        "product/desktop/src/lib/freezeDetector.worker.ts, product/desktop/tests/*.test.ts that read Rust source"
+      ],
+      "steps": [
+        "1. Precondition check (depends_on); record `git status --short` of the three Rust files in mt01/precondition.txt.",
+        "2. Write agent_bridge_guard.rs as pure functions and small structs first, with its wp0358_* unit tests (injected clocks, sinks, registries and in-memory readers; a loopback TcpListener on 127.0.0.1:0 only where a socket is needed).",
+        "3. Wire lib.rs and surreal_desktop_bridge.rs per files_edit; keep every pinned source shape.",
+        "4. manual receipts and request_hash.",
+        "5. Run the bundled test script (verification) and fix until green; do not touch MT-02 files."
+      ],
+      "tests_to_add": [
+        "agent_bridge_guard.rs: wp0358_host_rules; wp0358_origin_rules_release_and_debug; wp0358_cors_headers_echo_only_allowed_origin; wp0358_no_wildcard_cors_in_sources (scans every .rs under src-tauri/src for `Access-Control-Allow-Origin: *`); wp0358_body_caps_at_limit_and_over (16,384/16,385 on /agent/navigate; 131,072/131,073 on /agent/command; no allocation of the claimed size: decision before reading); wp0358_transfer_encoding_and_content_length_rules; wp0358_header_caps_bytes_and_lines; wp0358_request_deadline_with_trickling_reader; wp0358_connection_permits_16_17_and_release (including release on panic of the holder); wp0358_freeze_dump_slot (in flight, within 10 s, failed releases, after 10 s); wp0358_freeze_event_window (2 then 429, after 1,000 ms ok, shape errors do not consume); wp0358_seat_key_parse; wp0358_empty_registry_refuses_every_seat; wp0358_one_seat_registry_rules (seat_refused wrong secret and disabled, actor_mismatch, not_permitted with the empty allow-list, actor defaults to the seat name); wp0358_refusal_body_and_codes (each code: status, JSON with error and code, retry_after_ms where due, no token); wp0358_refusal_rows_fields_and_coalescing (50 identical refusals in 1 s give 1 row then suppressed 49; overall 10 per second)",
+        "surreal_desktop_bridge.rs: wp0358_navigate_snapshot_dump_need_the_token (missing, empty, wrong, token+x 403 token_required; non-object 400; navigate with the token 200 navigated; snapshot and dump with the token reach their handler, checked through the gate function so no 30 s wait); wp0358_command_credentials (both 400; seat key with no seats 403 seat_refused; constant-time compare used, source check); wp0358_capabilities_additions; wp0358_headless_proof_routes_keep_rules (tokenless localization proof and subscription_status get their existing handler bodies, never token_required); wp0358_token_never_in_responses_or_events (source check that navigate, snapshot and dump emit only named fields); extend token_routes_refuse_a_missing_or_wrong_token and capabilities_list_only_served_routes_and_never_the_token to navigate, snapshot and dump; update the unknown-event expectation in freeze_and_read_routes_reach_their_handlers_without_a_token",
+        "surreal_desktop_bridge_manual.rs: wp0358_receipt_records_actor_verified; wp0358_request_hash_strips_seat_key"
+      ],
+      "verification": [
+        "Before each cargo run: list cargo, rustc and link processes not started by this task; if any, wait 60 s and re-check; log each check (as wp_runs/WP-0357/mt01/run_tests.ps1 Wait-ForeignCompilers).",
+        "One bundled script wp_runs/WP-0358/mt01/run_tests.ps1, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, --offline, -j 4: `cargo test --offline -j 4 --lib --no-run` in product/desktop/src-tauri, then run the copied test executable with the Common-Controls v6 manifest sidecar (the plain test exe fails with 0xC0000139 on this machine, WP-0354/WP-0357) with filters `wp0358 surreal_desktop_bridge_tests agent_ui_request_validation agent_bridge_cleanup agent_control wp0357_navigate_accepts_sourcebook wp0354_surreal_startup_keeps_database_gate_before_background_surfaces wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window --test-threads=1`.",
+        "Node (read-only of tests, from product/desktop): `node --import tsx --test tests/dependencyInstallContract.test.ts tests/agentUiAuditContract.test.ts tests/agentManual.test.ts tests/wp0313StartupObservabilityContract.test.ts tests/freezeContainmentContract.test.ts tests/retryStopRules.test.ts tests/selectedDownloadStart.test.ts` (these read lib.rs, surreal_desktop_bridge.rs or surreal_desktop_bridge_manual.rs as text).",
+        "No lockfile change: git diff of product/desktop/src-tauri/Cargo.lock and Cargo.toml shows nothing new from this microtask (sha2, uuid and windows-sys are already dependencies).",
+        "Logs into wp_runs/WP-0358/mt01/; leave changes uncommitted."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18"
+      ]
+    },
+    {
+      "id": "WP-0358-MT-02",
+      "title": "Documents: spec sections first (S0), then CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md, agentManual.json and a docs contract test",
+      "status": "DONE: S0 spec (VV-0358-POLICY-001..013, VV-0358-TD-001..021) at 2026-12-03T10:08:34Z; CLAUDE.md and AGENTS.md identical (sha256 dadc0256...), build_rules.md, PROJECT_CODEX.md, agentManual.json (34 topics, --agent-background removed), wp0358BridgeDocs.test.ts; node 36/36; no script caller found (wp_runs/WP-0358/mt02/callers.txt)",
+      "owner_scope": "Governance and documentation files, agentManual.json and one new frontend test file. Never edits a file listed under MT-01 or MT-03 (TASK_BOARD.md only in S0).",
+      "depends_on": [],
+      "steps": [
+        "S0 (first, before MT-01 edits code): add '## Bridge hardening (WP-0358)' directly above '## Sourcebook gallery (WP-0357)' in governance/spec/PRODUCT_SPEC.md (VV-0358-POLICY-001 onward: token routes; token-free routes and F13; Host and Origin and no wildcard; limits; freeze route limits and the unaffected in-app button; refusals and trace rows; seats and their format with the empty allow-list until WP-0366; actor rule; normal-app live looks; honest limit; one rule amending section 8 'Headless agent bridge' (line 607) and adopting VV-0356-TD-039; no change for correct callers) and in governance/spec/TECHNICAL_DESIGN.md (VV-0358-TD-001 onward: module placement; request order of interface.every_request; allowed origins and their source; CORS headers; caps and statuses of interface.refusals; permits and accept-thread refusal; deadline and drain; token gate in bridge_route not handlers; command credentials and constant time; seat key format, record, verifier, registry; actor_verified and request_hash; freeze gates; refusal row schema and coalescing; capabilities additions; Retry-After; no frontend change; startup order unchanged); additions only. Set the TASK_BOARD.md row WP-0358 to IN_PROGRESS with links to this contract and its refinement. Tell the lead S0 is done.",
+        "S1: CLAUDE.md and AGENTS.md (identical edit; compare bytes after): in 'Headless Agent Bridge (WP-0171)': the Discovery paragraph 'Treat bridge_token as a per-process secret ...' names navigate, snapshot, dump, ui_audit, ui_action and command; endpoint table rows per A20 (navigate body `{\"bridge_token\":\"<sidecar-token>\",\"page\":\"video_ingest\"}`, snapshot and dump likewise; freeze_event accepted values four names, worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall; freeze_dump once per 10 s; command 'or seat_key (none until WP-0366)'); new subsection '### Bridge rules (WP-0358)' with interface.rule_text verbatim; Example section per interface.doc_example (read PORT and TOKEN from the PID-checked agent_bridge.json); 'Freeze Report (WP-0221)' Direct HTTP line notes once per 10 s and 429.",
+        "S2: build_rules.md, under Headless Build Verification: the route list (lines 21-23) notes that navigate, snapshot and dump need bridge_token; add interface.rule_text verbatim. PROJECT_CODEX.md: VV-CODEX-MANUAL-001 example becomes `{\"bridge_token\":\"<sidecar-token>\",\"page\":\"options\",\"section_id\":\"options-manual\"}`; add interface.rule_text verbatim under 'Built-in agent manual'.",
+        "S3: product/desktop/src/lib/agentManual.json per A21 (endpoint descriptions equal to interface.capabilities_additions descriptions where given; new topic 'Agents and the bridge'; three topics amended; --agent-background sentence removed). Valid JSON; the file is include_str!'d by agent_control.rs:5.",
+        "S4: repo callers: re-run the caller search (refinement topic current-state, 'Callers') and record in mt02/callers.txt that no script calls navigate, snapshot or dump and which callers were checked; no script is edited unless that search finds one (then stop and tell the lead).",
+        "S5: add product/desktop/tests/wp0358BridgeDocs.test.ts: CLAUDE.md and AGENTS.md byte-identical; each of CLAUDE.md, AGENTS.md, build_rules.md and PROJECT_CODEX.md contains every line of interface.rule_text; no line in those four files or agentManual.json shows a POST to /agent/navigate, /agent/snapshot or /agent/dump whose body lacks bridge_token; agentManual.json endpoints for navigate, snapshot and dump mention bridge_token and command mentions seat_key; exactly one topic titled 'Agents and the bridge' that mentions bridge_token, Origin, 16 KiB, freeze_dump and seat; no manual text mentions --agent-background; PRODUCT_SPEC.md and TECHNICAL_DESIGN.md have '## Bridge hardening (WP-0358)' before '## Sourcebook gallery (WP-0357)'."
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/TASK_BOARD.md (row WP-0358 only, S0)",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "build_rules.md",
+        "PROJECT_CODEX.md",
+        "product/desktop/src/lib/agentManual.json"
+      ],
+      "files_create": [
+        "product/desktop/tests/wp0358BridgeDocs.test.ts",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/mt02/ (callers.txt, test logs)"
+      ],
+      "verification": [
+        "From product/desktop: `node --import tsx --test tests/wp0358BridgeDocs.test.ts tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/wp0357SourcebookContract.test.ts` (the last two read agentManual.json or the manual topics).",
+        "`node -e \"JSON.parse(require('fs').readFileSync('src/lib/agentManual.json','utf8'))\"` succeeds.",
+        "Byte compare CLAUDE.md and AGENTS.md (fc /b or Get-FileHash) equal.",
+        "Logs into wp_runs/WP-0358/mt02/; leave changes uncommitted."
+      ],
+      "acceptance_refs": [
+        "A19",
+        "A20",
+        "A21"
+      ]
+    },
+    {
+      "id": "WP-0358-MT-03",
+      "title": "Integrated tests, core build, hidden-app proof, proof bundle and close-out",
+      "status": "DONE 2026-12-03: first build and hidden proof P01-P08 PASS (A15 failed on D1); D1 rerun: rebuild 0.2.1 (desktop.exe FBCE0D45...BB24D3, protected hashes identical), fresh hidden profile, P02 46 cases + coalescing with details.route, P01, P03, P07 all PASS; A15 PASS; summary.md text handed to the lead (harness refuses subagent writes). Proof: wp_runs/WP-0358/evidence.json",
+      "owner_scope": "The build, the hidden proof, the proof bundle and the close-out governance edits. Edits no product code; a defect found here goes back to MT-01 or MT-02 as a note in the bundle.",
+      "depends_on": [
+        "WP-0358-MT-01 done",
+        "WP-0358-MT-02 done"
+      ],
+      "steps": [
+        "S1 integration: one bundled run with the operator compile rules (foreign cargo/rustc/link check and wait; CARGO_TARGET_DIR product/desktop/build_target/cargo_cache; -j 4; offline): MT-01's run_tests.ps1 filters, the MT-01 node list and the MT-02 node list; then `$env:CARGO_BUILD_JOBS='4'; $env:CARGO_NET_OFFLINE='true'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0358`. Hash product version files (package.json, tauri.conf.json, src-tauri/Cargo.toml) and governance/release/BUILD_CHANGELOG.md before and after; record desktop.exe SHA-256.",
+        "S2 profiles: listing of %APPDATA%\\com.voxvulgi.voxvulgi (names, sizes, times) before. Profile A = D:\\VoxVulgi_wp0358_profiles\\<UTC stamp>\\com.voxvulgi.voxvulgi (no spaces, not under AppData); VOXVULGI_AGENT_HEADLESS_BASE_DIR = profile A; start build_target/Current/release/desktop.exe --surreal-installed-profile-proof hidden (Start-Process -WindowStyle Hidden or ProcessStartInfo CreateNoWindow); run P04 (installer call shape) on it; close it (WM_CLOSE to its own hidden window, else taskkill /PID <own pid> /T /F); copy the pinned runtime/surrealdb/surreal.exe to <profile A>/tools/surrealdb/surreal.exe; start desktop.exe --agent-headless hidden on profile A; confirm /agent/state agent_headless true and app_version 0.2.1; save /agent/capabilities and /agent/manual. Token from the PID-checked agent_bridge.json, held in memory only; never written to the bundle.",
+        "S3 proofs P01 to P08 below with raw requests (headers included) and answers saved; raw-socket requests (System.Net.Sockets.TcpClient) where a header must be absent, duplicated or oversized.",
+        "S4 evidence: copy the profile's diagnostics_trace.jsonl and freeze_reports into the bundle; search every bundle file for the run's token (zero hits) before stopping the app; write evidence.json and summary.md (if the harness refuses summary.md for a subagent, return its text to the lead); stop own processes only; listing of %APPDATA%\\com.voxvulgi.voxvulgi after; remove the profile folders (Recycle Bin) after the evidence is written.",
+        "S5 close-out: WP status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; TASK_BOARD.md row WP-0358; verified_scope in this file. Nothing committed."
+      ],
+      "proof_items": [
+        "P01 launch and capabilities: state (agent_headless, app_version 0.2.1); capabilities show the A16 additions. (A16, A28)",
+        "P02 old holes refused, each with its trace row: navigate, snapshot and dump without a token and with a wrong token (state current_page unchanged; governance/snapshots/WP-0358 listing unchanged); foreign Origin http://evil.example on GET /agent/state, on POST /agent/navigate with the token and on OPTIONS /agent/freeze_event; Origin null; Host evil.example:<port>; no Host; 16,385-byte navigate body; 131,073-byte command body; Transfer-Encoding: chunked; 16 idle raw connections then a 17th, then health after closing them; freeze_dump twice within 10 s through vvfreeze.cmd and once more after 10 s; freeze_event with event panel_switch, without event, and three valid heartbeat_source_acknowledged events within 1 s (synthetic details, isolated trace); /agent/command with a seat_key and no token; with both credentials. (A01, A04, A07-A15, A22)",
+        "P03 documented flows with the token per A23, including the Origin http://tauri.localhost echo; open and inspect the snapshot PNG against the Sourcebook page state. (A23, A09)",
+        "P04 installer call shape on profile A under --surreal-installed-profile-proof and again under --agent-headless per A24. (A06, A24)",
+        "P05 vvfreeze.cmd (child APPDATA = the stamp folder) and vvwatch.cmd (-AppDataDir, -TargetProcessId, -OutputRoot inside the bundle) per A25. (A25)",
+        "P06 freeze worker over at least 5 minutes per A26. (A26)",
+        "P07 quiet and safe per A27 (Win32 IsWindowVisible of the app's top-level windows sampled through the run; app-data listing before and after). (A27)",
+        "P08 versions and lockfiles: hashes per A28; WP-0357 working-tree lines still present (A30)."
+      ],
+      "files_edit": [
+        "governance/workflow/TASK_BOARD.md (row WP-0358, S5)",
+        "governance/workflow/work_packets/WP-0358_BRIDGE_HARDENING_v1.json (status, verified_scope, remaining_scope, microtask statuses)"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/summary.md",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/evidence.json",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/hidden_app_setup.md",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/s1/, p01_launch/ ... p08_versions/, raw/"
+      ],
+      "operator_smoke_at_next_stop": "Installed app: Diagnostics > Diagnostics trace > Freeze events > 'Capture freeze report now' twice in a row (both work; the in-app button is not limited); run vvfreeze.cmd against the running app; open Options > User manual and read 'Agents and the bridge'; the next offline installer acceptance run passes its localization proof step (tokenless call).",
+      "acceptance_refs": [
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-02 step S0 first. Then MT-01 and MT-02 run at the same time on disjoint files; their only shared facts are under `interface`. If either needs a change there, it stops, the lead updates this file, and both re-read it. MT-03 starts when both report done.",
+  "files": [
+    "product/desktop/src-tauri/src/agent_bridge_guard.rs",
+    "product/desktop/src-tauri/src/lib.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge_manual.rs",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0358BridgeDocs.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/workflow/TASK_BOARD.md",
+    "governance/workflow/work_packets/WP-0358_BRIDGE_HARDENING_v1.json",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "build_rules.md",
+    "PROJECT_CODEX.md",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/"
+  ],
+  "files_never_touched": [
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_provider_probe.rs",
+    "product/desktop/src-tauri/src/sourcebook_tiles.rs",
+    "product/desktop/src-tauri/Cargo.toml and Cargo.lock",
+    "product/desktop/src/ (every file except src/lib/agentManual.json), including src/lib/freezeDetector.worker.ts, src/lib/freezeDetector.ts and src/App.tsx",
+    "governance/scripts/vv_freeze.ps1, governance/scripts/vv_watch.ps1, product/desktop/src-tauri/watcher/*, vvfreeze.cmd, vvwatch.cmd",
+    "offline-installer-runtime/ (scripts and GUIDE.md)",
+    "product/engine/, product/library-query/, product/crates/",
+    "historical work packets and proof bundles of other WPs",
+    "governance/release/BUILD_CHANGELOG.md",
+    "product version files (package.json, tauri.conf.json, src-tauri/Cargo.toml version field)"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0358/",
+  "verified_scope": [
+    "2026-12-03 MT-03 governed core build: build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0358, CARGO_BUILD_JOBS 4, offline; exit 0; desktop.exe SHA-256 B56DEB878A675F0A4113D3D906E3083F6C4EEE6CD25487198CA67FB9E788ADBB; package.json, tauri.conf.json, Cargo.toml, Cargo.lock and BUILD_CHANGELOG.md hashes identical before and after (wp_runs/WP-0358/s1).",
+    "MT-01 Rust 53/53 and node tests, MT-02 node 36/36 reused: inputs unchanged since those runs.",
+    "Hidden isolated profiles (--surreal-installed-profile-proof bootstrap, then --agent-headless) under D:\\VoxVulgi_wp0358_profiles (deleted to the Recycle Bin after the evidence): P01 launch and capabilities additions; P02 46 old holes refused with the right status and code plus live coalescing; P03 documented flows with the token incl. snapshot PNGs opened and judged, actor_verified false receipts read back, app-origin CORS echo; P04 installer tokenless call shape reaches the handlers on both kinds; P05 vvfreeze (200, 429, 200) and vvwatch against the hidden app; P06 19 worker_alive rows over 541 s, max gap 30.1 s, all acknowledged; P07 no visible window, no focus, operator app data unchanged (867,231 entries); P08 versions and WP-0357 working tree kept.",
+    "2026-12-03 D1 rerun (wp_runs/WP-0358/d1_rerun): rebuild exit 0, desktop.exe SHA-256 FBCE0D452125509CE46BB45C857BBC87172B9AAF67294351319F3ED160BB24D3, protected hashes identical; fresh hidden profile; P02 46 cases (44 refusals each with a row whose details.route is the served route or \"other\", no \"<redacted>\"), live coalescing 0 then 4, no token/seat key/body text; P01 capabilities, P03 token flows (navigate, snapshot, dump, ui_audit, ui_action, command, queue.pause receipt) and P07 quiet all PASS.",
+    "Acceptance: every item A01-A30 PASS; A29 needs only summary.md written from MT-03's text"
+  ],
+  "remaining_scope": [
+    "Operator smoke at the next stop (summary.md)",
+    "Commit when the operator asks"
+  ],
+  "acceptance_verdicts": {
+    "A01": "PASS: P02 navigate/snapshot/dump missing, empty, wrong, token+1 char -> 403 token_required; non-object 400 bad_request; current_page unchanged; no snapshot/dump file (p02_refusals/token_refusal_side_effects.json); with the token 200 (P03); no WebView event: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A02": "PASS: constant-time compare and the removed != : MT-01 unit tests (mt01/test_run_log.txt, 53/53); token absent from every answer (token_in_answer false in every saved exchange), the stored receipt and the trace (raw/token_search.json zero hits, trace copied before the search)",
+    "A03": "PASS: MT-01 unit tests (mt01/test_run_log.txt, 53/53) (ui_audit, ui_action, provider_verify POST refusals carry token_required/403); ui_audit and ui_action with the token served in P03",
+    "A04": "PASS: P02 command_seat_key_no_seats and _malformed 403 seat_refused, command_token_and_seat_key 400 bad_request; one-seat registry rules: MT-01 unit tests (mt01/test_run_log.txt, 53/53); seat key absent from rows (row check)",
+    "A05": "PASS: P03 queue.pause receipt, operation.get and the stored receipt file carry actor_verified false; seat-derived true: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A06": "PASS: P01 token-free GETs 200 without the token; P04 tokenless localization_offline_proof and subscription_status reach their handlers on both headless kinds; freeze_event (worker) and freeze_dump (vvfreeze) token-free; headless-only unit tests: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A07": "PASS: P02 host_evil_example/other_port/ipv6/without_port 421, host_missing/duplicate 400; P03 localhost:<port> and LOCALHOST:<port> served",
+    "A08": "PASS: P02 evil.example, null, https://tauri.localhost, trailing slash, duplicate, http://localhost:1420 (release) -> 403 origin_refused incl. OPTIONS; app origin served (P03); debug list: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A09": "PASS: no 'Access-Control-Allow-Origin: *' under src-tauri/src (grep); P03 app-origin GET/OPTIONS(204)/POST echo the origin with Vary, Methods, Headers, Max-Age 86400; no CORS header without Origin; refusals to foreign origins carry none",
+    "A10": "PASS: P02 16,385 navigate and 131,073 command -> 413, Content-Length 99,999,999,999 with no body -> 413 from the header alone; chunked 411; duplicate/unparsable Content-Length 400; P03 exactly 16,384 and 131,072 served",
+    "A11": "PASS: P02 101 header lines and 17,000-byte header -> 431; incomplete head -> 408 at the deadline; permits released (16 idle accepted afterwards)",
+    "A12": "PASS: P02 16 idle connections accepted silently, 17th -> 503 too_many_connections Retry-After 1 (in_flight 16 in the row), health 200 after closing them; accept-thread write and RAII: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A13": "PASS: P05 vvfreeze 200, 429 within 10 s (row rate_limited), 200 after 10 s; failed dump releases the slot: MT-01 unit tests (mt01/test_run_log.txt, 53/53); in-app button: unit test + operator smoke",
+    "A14": "PASS: P02 panel_switch and missing event 400 unknown_event with the kept text, no panel_switch row; invalid json 400 {error: invalid json}; 2 then 429 for heartbeat_source_acknowledged and for worker_alive; 20 freeze_recovered then 429",
+    "A15": "PASS: D1 rerun (d1_rerun/p02_refusals): all 44 refusal cases of the 46 P02 cases (the other two: invalid JSON and a 404, which are not refusals and write no row) write a row whose details.route equals the served route or \"other\", no \"<redacted>\" value and no path key; code, status, method, origin/host/content_length/in_flight/retry_after_ms where due; suppressed count; live coalescing 0 then 4; no token, seat key or body text; 404 writes no row; unit test wp0358_refusal_row_survives_trace_redaction (mt01, 54/54)",
+    "A16": "PASS: P01 capabilities checks (token flags, seat_key only on command, descriptions, bridge_limits equal to the contract plus allowed_origins [http://tauri.localhost], seat_commands [], no token in any GET)",
+    "A17": "PASS: MT-01 unit tests (mt01/test_run_log.txt, 53/53) incl. pinned source-shape node tests (mt01/node_tests.log) and wp0354 startup tests; P03 success answers as documented",
+    "A18": "PASS: MT-01 unit tests (mt01/test_run_log.txt, 53/53)",
+    "A19": "PASS: MT-02 (mt02/node_tests.log 36/36, wp0358BridgeDocs.test.ts)",
+    "A20": "PASS: MT-02; CLAUDE.md and AGENTS.md SHA-256 DADC02566826E331E673D12241D5D09548F07AAD40B92FEF6652314648C5E5A9 (both, 2026-12-03 after the proof)",
+    "A21": "PASS: MT-02 node tests; P01 /agent/manual contains 'Agents and the bridge' and no --agent-background; P03 Options > User manual audit contains the topic",
+    "A22": "PASS: P02 (first run) and the D1 rerun on fresh --agent-headless profiles: 46 cases refused with the right status and code, each with its row (route checked in the rerun)",
+    "A23": "PASS: P03 (31 checks) incl. snapshot PNG opened and judged",
+    "A24": "PASS: P04 on both kinds: POST 400 'media_path cannot be opened', GET 200, subscription_status 400 'YouTube subscription not found' (handler)",
+    "A25": "PASS: P05: vvfreeze exit 0 + latest report under the profile trace folder, run 2 exit 1 naming 429; vvwatch exit 0, health_ok and state_ok true on all samples (bound with start time and exe path, note N1)",
+    "A26": "PASS: P06: 19 worker_alive rows over 541 s, max gap 30,108 ms, every one acknowledged; no origin/host refusal of the worker; no worker pair hit the P02 bursts",
+    "A27": "PASS: P07: IsWindowVisible false for the app windows in 1,022 samples, foreground never in the app tree, app-data listing identical (867,231 entries), only own PIDs stopped (WM_CLOSE)",
+    "A28": "PASS: first build and the D1 rebuild exit 0 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true; app_version 0.2.1; protected hashes identical both times; final desktop.exe SHA-256 FBCE0D452125509CE46BB45C857BBC87172B9AAF67294351319F3ED160BB24D3",
+    "A29": "PASS: evidence.json (with d1_rerun) and raw files present; token search zero hits in the first run (210 files) and the rerun bundle; summary.md text returned to the lead",
+    "A30": "PASS: nothing committed; lib.rs:443 'sourcebook' present; git status shows WP-0357 files (p08_versions/working_tree_after.txt)"
+  },
+  "defects": [
+    {
+      "id": "D1",
+      "acceptance": [
+        "A15"
+      ],
+      "owner": "WP-0358-MT-01",
+      "symptom": "Every persisted agent_bridge_refused row carries details.path \"<redacted>\" instead of the served route path or \"other\" (all 46 P02 rows, the coalescing rows, and the P05 freeze_dump row).",
+      "cause": "agent_bridge_guard.rs:234-241 (row_details) names the field \"path\"; agent_bridge_guard.rs:320-323 writes it through crate::append_diagnostics_trace_row_best_effort, whose redaction (lib.rs:2214-2234 sensitive_key: any key containing \"path\") replaces the value at lib.rs:2446-2447. MT-01's unit test wp0358_refusal_rows_fields_and_coalescing uses an injected sink, so it never passed through the redaction.",
+      "evidence": [
+        "p02_refusals/result.json (contract_row_path per case)",
+        "raw/diagnostics_trace.jsonl"
+      ],
+      "impact": "The trace no longer tells which route was refused; coalescing itself is keyed on the real path in memory and works (coalescing_result.json). No token, seat key or body leaked.",
+      "not_fixed_by": "MT-03 (changes no product code)",
+      "persisted_paths_seen": [
+        "<redacted>"
+      ],
+      "status": "FIXED and re-proven",
+      "fix": "details.route replaces details.path (D-2026-12-03-wp0358-d1-route-field, VV-0358-TD-022); proof d1_rerun/"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+mod agent_bridge_guard;
 mod agent_control;
 mod library_query_rows;
 mod shell_paths;
@@ -266,13 +267,19 @@ fn spawn_agent_bridge(app_data_dir: &std::path::Path) {
 
         let _ = listener.set_nonblocking(false);
 
+        // WP-0358: at most 16 open connections; the 17th is refused from this thread, no spawn.
+        let permits = agent_bridge_guard::ConnectionPermits::new(agent_bridge_guard::MAX_CONNECTIONS);
         for stream in listener.incoming() {
             match stream {
                 Ok(mut stream) => {
+                    let Some(permit) = permits.try_acquire() else {
+                        agent_bridge_guard::refuse_connection(&mut stream, permits.in_flight());
+                        continue;
+                    };
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                     std::thread::spawn(move || {
-                        handle_agent_request(&mut stream);
+                        handle_agent_request(&mut stream, permit);
                     });
                 }
                 Err(_) => continue,
@@ -306,76 +313,33 @@ fn cleanup_agent_bridge_files() {
 #[cfg(not(windows))]
 fn spawn_watcher_supervisor(_resource_dir: &std::path::Path, _app_data_dir: &std::path::Path) {}
 
-fn handle_agent_request(stream: &mut std::net::TcpStream) {
-    use std::io::{BufRead, BufReader, Read, Write};
+/// One bridge connection (WP-0358 request order, VV-0358-TD-002): the guard reads the head within
+/// its caps and the 10 s deadline from accept, checks Host and Origin, answers OPTIONS (WP-0224:
+/// the freeze-detector Worker's `Content-Type: application/json` preflight), decides the body cap
+/// from Content-Length before reading, then `bridge_route` answers. CORS headers echo only the
+/// app's own origin. The permit is released when this returns or unwinds.
+fn handle_agent_request(stream: &mut std::net::TcpStream, permit: agent_bridge_guard::ConnectionPermit) {
+    use std::io::Write;
 
-    let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| return_dummy_stream()));
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
+    let deadline = permit.deadline();
+    let local_port = stream.local_addr().map(|address| address.port()).unwrap_or(0);
+    let Ok(mut input) = stream.try_clone() else {
         return;
-    }
-    let parts: Vec<&str> = request_line.trim().split_whitespace().collect();
-    if parts.len() < 2 {
-        return;
-    }
-    let method = parts[0];
-    let path = parts[1];
-
-    // Read headers to find Content-Length
-    let mut content_length: usize = 0;
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
-            break;
-        }
-        let lower = header.to_ascii_lowercase();
-        if lower.starts_with("content-length:") {
-            content_length = lower
-                .trim_start_matches("content-length:")
-                .trim()
-                .parse()
-                .unwrap_or(0);
-        }
-    }
-
-    let agent_body_limit = if path == "/agent/command" {
-        128 * 1024
-    } else {
-        16 * 1024
     };
-    if matches!(path, "/agent/command" | "/agent/ui_audit" | "/agent/ui_action") && content_length > agent_body_limit {
-        let _ = stream.write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let Some(reply) = agent_bridge_guard::answer(
+        &mut input,
+        local_port,
+        deadline,
+        surreal_desktop_mode::bridge_route,
+    ) else {
         return;
-    }
-    // Read body
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        let _ = reader.read_exact(&mut body);
-    }
-    let body_str = String::from_utf8_lossy(&body);
-
-    // WP-0224: handle CORS preflight (OPTIONS) for every route — Workers in
-    // the WebView post `Content-Type: application/json` which triggers a
-    // browser preflight. Returning 404 here was silently blocking the
-    // follow-up POST and producing the v0.1.18-v0.1.22 "Worker alive but
-    // never reaches the bridge" pattern.
-    let (status, response_body) = if method == "OPTIONS" {
-        ("204 No Content", String::new())
-    } else {
-        surreal_desktop_mode::bridge_route(method, path, &body_str)
     };
-
-    // WP-0224: add CORS headers to every response so the freeze-detector
-    // Worker (origin `http://tauri.localhost`) can POST to the bridge on
-    // `127.0.0.1:<port>`. Localhost-only listener means `*` is safe.
-    let response = format!(
-        "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n{}",
-        status,
-        response_body.len(),
-        response_body
-    );
-    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.write_all(reply.text.as_bytes());
     let _ = stream.flush();
+    if reply.drain {
+        agent_bridge_guard::shutdown_and_drain(stream);
+    }
+    drop(permit);
 }
 
 fn agent_headless_app_paths() -> Result<AppPaths, (&'static str, String)> {
@@ -439,11 +403,6 @@ fn agent_localization_offline_proof_status() -> &'static Mutex<AgentLocalization
         .get_or_init(|| Mutex::new(AgentLocalizationOfflineProofStatus::default()))
 }
 
-fn return_dummy_stream() -> std::net::TcpStream {
-    // This should never actually be called — it exists to satisfy the type system
-    std::net::TcpStream::connect("127.0.0.1:1").unwrap()
-}
-
 fn agent_handle_state() -> String {
     let state = agent_bridge_state().lock().unwrap();
     serde_json::json!({
@@ -481,6 +440,7 @@ fn agent_handle_navigate(body: &str) -> (&'static str, String) {
         "tiktok_archive",
         "image_archive",
         "media_library",
+        "sourcebook",
         "jobs",
         "diagnostics",
         "options",
@@ -1029,46 +989,54 @@ fn agent_handle_ui_request(operation: &'static str, body: &str) -> (&'static str
 // when the WebView main thread stops answering pings, so the report path
 // must not depend on Tauri IPC (which routes through the very thread we are
 // trying to observe).
-fn agent_handle_freeze_event(body: &str) -> (&'static str, String) {
-    let parsed: serde_json::Value = match serde_json::from_str(body) {
-        Ok(v) => v,
-        Err(_) => return ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string()),
-    };
+//
+// WP-0358: split into a parse step and the write step so `bridge_route` rate-gates validly
+// named events between them; a rate-limited event is never enriched or written.
+struct AgentFreezeEvent {
+    event: String,
+    details: serde_json::Value,
+    level: String,
+}
+
+enum AgentFreezeEventRejection {
+    /// Answered as today: 400 `{"error":"invalid json"}`.
+    InvalidJson,
+    /// `event` missing or not one of the four names: refusal `unknown_event`.
+    UnknownEvent,
+}
+
+fn agent_parse_freeze_event(body: &str) -> Result<AgentFreezeEvent, AgentFreezeEventRejection> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| AgentFreezeEventRejection::InvalidJson)?;
 
     let event = parsed
         .get("event")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("freeze_detected")
+        .filter(|s| agent_bridge_guard::FREEZE_EVENT_NAMES.contains(s))
+        .ok_or(AgentFreezeEventRejection::UnknownEvent)?
         .to_string();
-    if event != "freeze_detected"
-        && event != "freeze_recovered"
-        && event != "worker_alive"
-        && event != "heartbeat_source_acknowledged"
-    {
-        return (
-            "400 Bad Request",
-            r#"{"error":"unsupported freeze/heartbeat event"}"#.to_string(),
-        );
-    }
-
-    let mut details = parsed
+    let details = parsed
         .get("details")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    if event == "freeze_detected" || event == "freeze_recovered" {
-        enrich_freeze_event_invoke_context(&mut details);
-    }
-    if event == "worker_alive" {
-        enrich_heartbeat_ingress(&event, &mut details);
-    }
     let level = parsed
         .get("level")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("warn")
         .to_string();
+    Ok(AgentFreezeEvent { event, details, level })
+}
+
+fn agent_write_freeze_event(request: AgentFreezeEvent) -> (&'static str, String) {
+    let AgentFreezeEvent { event, mut details, level } = request;
+    if event == "freeze_detected" || event == "freeze_recovered" {
+        enrich_freeze_event_invoke_context(&mut details);
+    }
+    if event == "worker_alive" {
+        enrich_heartbeat_ingress(&event, &mut details);
+    }
 
     if let Some(app) = AGENT_APP_HANDLE.get() {
         if let Some(state) = app.try_state::<AppState>() {

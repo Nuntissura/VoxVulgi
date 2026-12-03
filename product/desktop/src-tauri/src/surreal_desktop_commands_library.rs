@@ -67,6 +67,7 @@ async fn library_thumbnail_data_url(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, app: tauri::AppHandle,
     item_id: Option<String>, itemId: Option<String>,
 ) -> Result<Option<String>, String> {
+    let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_thumbnail_data_url");
     let item_id = item_id.or(itemId).map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
         .ok_or_else(|| "missing required key itemId".to_string())?;
     // Only the installed profile may open media outside the profile folder (NAS library);

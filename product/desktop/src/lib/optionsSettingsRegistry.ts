@@ -36,6 +36,8 @@ export type OptionsPersistenceAdapterId =
   | "jobs_terminal_retention"
   | "batch_on_import"
   | "diagnostics_trace_root"
+  | "sourcebook_tile_cache_root"
+  | "sourcebook_data_root"
   | "subscription_export"
   | "transient";
 export type OptionsSecretClass = "none" | "credential";
@@ -67,6 +69,10 @@ export const OPTIONS_PERSISTENCE_ADAPTER_CONTRACTS: Readonly<Record<OptionsPersi
   jobs_terminal_retention: { canonicalReaderRoute: "jobs_terminal_retention_get", writerRoutes: ["jobs_terminal_retention_set"], structuredReceipt: "canonical_value" },
   batch_on_import: { canonicalReaderRoute: "config_batch_on_import_get", writerRoutes: ["config_batch_on_import_set"], structuredReceipt: "canonical_value" },
   diagnostics_trace_root: { canonicalReaderRoute: "diagnostics_trace_dir_status", writerRoutes: ["diagnostics_trace_dir_set", "diagnostics_trace_dir_use_default"], structuredReceipt: "status" },
+  // WP-0357: Sourcebook gallery tile cache folder.
+  sourcebook_tile_cache_root: { canonicalReaderRoute: "sourcebook_tile_cache_status", writerRoutes: ["sourcebook_tile_cache_dir_set", "sourcebook_tile_cache_dir_use_default"], structuredReceipt: "status" },
+  // WP-0359: Sourcebook data folder (the safety copy's primary folder).
+  sourcebook_data_root: { canonicalReaderRoute: "sourcebook_data_dir_status", writerRoutes: ["sourcebook_data_dir_set", "sourcebook_data_dir_use_default"], structuredReceipt: "status" },
   // WP-0322: daily subscription-export backup folder + on-demand export.
   subscription_export: { canonicalReaderRoute: "subscriptions_export_settings_get", writerRoutes: ["subscriptions_export_settings_set"], structuredReceipt: "status", capabilityRoute: "subscriptions_export_now" },
   transient: { canonicalReaderRoute: null, writerRoutes: [], structuredReceipt: null },
@@ -377,6 +383,8 @@ export const OPTIONS_SETTINGS_REGISTRY: readonly OptionsSettingDescriptor[] = [
   })),
   setting({ id: "jobs.terminal-retention-days", module: "jobs", section: "Job history retention", label: "Delete finished job history after (days, 0 = keep forever)", help: "Applied by the scheduler's idle tick to succeeded, failed, and canceled rows; queued and running jobs are never touched.", keywords: ["jobs", "queue", "retention", "history", "purge", "cleanup"], valueType: "integer", persistence: { source: "tauri_command", adapter: "jobs_terminal_retention", key: "jobs_terminal_retention_set:days" }, defaultValue: 30, validation: { min: 0, max: 3650 } }),
   setting({ id: "diagnostics.trace-root", module: "diagnostics", section: "Diagnostics trace", label: "Diagnostics trace folder", help: "Folder used for structured traces and freeze reports.", keywords: ["diagnostics", "trace", "freeze", "folder", "logs"], valueType: "path", persistence: { source: "tauri_command", adapter: "diagnostics_trace_root", key: "diagnostics_trace_dir_status", aliases: ["diagnostics_trace_dir_set", "diagnostics_trace_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
+  setting({ id: "diagnostics.tile-cache-root", module: "diagnostics", section: "Gallery tile cache", label: "Gallery tile cache folder", help: "Folder for the small pictures the Sourcebook gallery shows; at most 5 GB, and nothing is saved there while less than 20 GB is free.", keywords: ["sourcebook", "gallery", "tiles", "thumbnails", "cache", "folder"], valueType: "path", persistence: { source: "tauri_command", adapter: "sourcebook_tile_cache_root", key: "sourcebook_tile_cache_status", aliases: ["sourcebook_tile_cache_dir_set", "sourcebook_tile_cache_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
+  setting({ id: "diagnostics.sourcebook-data-root", module: "diagnostics", section: "Sourcebook safety copy", label: "Sourcebook safety-copy folder", help: "Folder for the safety copy of Sourcebook notes and hide; a mirror stays in app data. Moving it copies and checks every safety-copy file and leaves the old folder as it is.", keywords: ["sourcebook", "safety copy", "journal", "notes", "hide", "backup", "folder"], valueType: "path", persistence: { source: "tauri_command", adapter: "sourcebook_data_root", key: "sourcebook_data_dir_status", aliases: ["sourcebook_data_dir_set", "sourcebook_data_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
   ...[
     ["auto-asr", "Run captions after import", "auto_asr"],
     ["auto-translate", "Run translation after import", "auto_translate"],

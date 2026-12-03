@@ -1,0 +1,225 @@
+//! vv: standalone rebuild of a Sourcebook safety copy (WP-0364, VV-0364-TD-027).
+//!
+//! No engine, no store, no network, no other process: it reads a safety-copy folder (a primary, a
+//! mirror or any copy) with the journal crate's read-only reader and item fold, and writes at most
+//! one file, `<head SHA>.jsonl`, never inside the source folder and never over another file.
+//!
+//! ```text
+//! vv verify <folder>
+//! vv rebuild <folder> --out <folder> [--allow-partial]
+//! vv show <folder> (--hash <hex> | --service <s> --media-id <id> | --item-id <id>)
+//! ```
+//! Exit codes: 0 intact (or done), 2 the copy is damaged, 1 usage or read error (`show`: also no
+//! item found). Run it from `product/` with `cargo run --offline -p vv -- verify <folder>`.
+
+mod facts;
+
+use facts::{read_facts, Facts};
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage:\n  vv verify <folder>\n  vv rebuild <folder> --out <folder> [--allow-partial]\n  vv show <folder> (--hash <hex> | --service <s> --media-id <id> | --item-id <id>)";
+
+fn print(value: &Value) {
+    println!("{}", serde_json::to_string(value).unwrap_or_else(|_| "{}".into()));
+}
+
+fn fail(message: &str) -> ExitCode {
+    eprintln!("vv: {message}");
+    ExitCode::from(1)
+}
+
+fn usage(message: &str) -> ExitCode {
+    eprintln!("vv: {message}\n{USAGE}");
+    ExitCode::from(1)
+}
+
+struct Args {
+    command: String,
+    folder: PathBuf,
+    options: Vec<(String, Option<String>)>,
+}
+
+fn parse(raw: Vec<String>) -> Result<Args, String> {
+    let mut raw = raw.into_iter();
+    let command = raw.next().ok_or("no command")?;
+    let folder = PathBuf::from(raw.next().ok_or("no folder")?);
+    let mut options = Vec::new();
+    while let Some(flag) = raw.next() {
+        match flag.as_str() {
+            "--allow-partial" => options.push((flag, None)),
+            "--out" | "--hash" | "--service" | "--media-id" | "--item-id" => {
+                let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
+                options.push((flag, Some(value)));
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    Ok(Args { command, folder, options })
+}
+
+impl Args {
+    fn get(&self, flag: &str) -> Option<&str> {
+        self.options.iter().find(|(f, _)| f == flag).and_then(|(_, v)| v.as_deref())
+    }
+    fn has(&self, flag: &str) -> bool {
+        self.options.iter().any(|(f, _)| f == flag)
+    }
+    fn only(&self, allowed: &[&str]) -> Result<(), String> {
+        match self.options.iter().find(|(f, _)| !allowed.contains(&f.as_str())) {
+            Some((f, _)) => Err(format!("{f} does not apply to {}", self.command)),
+            None => Ok(()),
+        }
+    }
+}
+
+fn summary_value(facts: &Facts) -> Value {
+    let s = &facts.summary;
+    json!({
+        "segments": s.segments,
+        "bytes": s.bytes,
+        "lines": s.lines,
+        "last_good_seq": s.last_good_seq,
+        "head_sha": s.head_sha,
+        "damage": s.damage,
+        "torn_tail": s.torn_tail,
+        "bound_store_id": s.bound_store_id,
+        "lines_per_kind": s.lines_per_kind,
+        "facts_per_kind": facts.facts_per_kind(),
+        "items": facts.items.len(),
+    })
+}
+
+fn verify(args: &Args) -> ExitCode {
+    if let Err(e) = args.only(&[]) {
+        return usage(&e);
+    }
+    match read_facts(&args.folder) {
+        Ok(facts) => {
+            print(&summary_value(&facts));
+            if facts.summary.damage.is_some() { ExitCode::from(2) } else { ExitCode::SUCCESS }
+        }
+        Err(e) => fail(&format!("the safety copy cannot be read: {e}")),
+    }
+}
+
+/// `inner` is `outer` or inside it (both resolved).
+fn within(inner: &Path, outer: &Path) -> bool {
+    inner.starts_with(outer)
+}
+
+fn rebuild(args: &Args) -> ExitCode {
+    if let Err(e) = args.only(&["--out", "--allow-partial"]) {
+        return usage(&e);
+    }
+    let Some(out) = args.get("--out") else { return usage("rebuild needs --out <folder>") };
+    let (Ok(source), Ok(out)) = (fs::canonicalize(&args.folder), fs::canonicalize(out)) else {
+        return fail("the safety-copy folder and the --out folder must both exist");
+    };
+    if !out.is_dir() {
+        return fail("--out must be a folder");
+    }
+    if within(&out, &source) {
+        return fail("--out must not be the safety-copy folder or inside it; vv never writes into a safety copy");
+    }
+    let facts = match read_facts(&source) {
+        Ok(f) => f,
+        Err(e) => return fail(&format!("the safety copy cannot be read: {e}")),
+    };
+    if let Some(damage) = &facts.summary.damage {
+        if !args.has("--allow-partial") {
+            print(&json!({"result": "damaged", "damage": damage, "last_good_seq": facts.summary.last_good_seq}));
+            eprintln!("vv: the safety copy is damaged; nothing was written (use --allow-partial for the lines before the damage)");
+            return ExitCode::from(2);
+        }
+    }
+    let bytes = match facts.file_bytes() {
+        Ok(b) => b,
+        Err(e) => return fail(&format!("the facts cannot be encoded: {e}")),
+    };
+    let name = format!("{}.jsonl", facts.summary.head_sha);
+    let path = out.join(&name);
+    let report = |result: &str| {
+        json!({
+            "result": result,
+            "file": name,
+            "head_sha": facts.summary.head_sha,
+            "last_seq": facts.summary.last_good_seq,
+            "partial": facts.summary.damage.is_some(),
+            "items": facts.items.len(),
+            "facts_per_kind": facts.facts_per_kind(),
+        })
+    };
+    match OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut file) => {
+            if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                return fail(&format!("{name} could not be written: {e}"));
+            }
+            print(&report("written"));
+            ExitCode::SUCCESS
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match fs::read(&path) {
+            Ok(existing) if existing == bytes => {
+                print(&report("already there"));
+                ExitCode::SUCCESS
+            }
+            _ => fail(&format!("{name} already exists in --out with other content; it is left as it is")),
+        },
+        Err(e) => fail(&format!("{name} could not be created: {e}")),
+    }
+}
+
+fn show(args: &Args) -> ExitCode {
+    if let Err(e) = args.only(&["--hash", "--service", "--media-id", "--item-id"]) {
+        return usage(&e);
+    }
+    let (hash, service, media_id, item_id) = (args.get("--hash"), args.get("--service"), args.get("--media-id"), args.get("--item-id"));
+    let by_source = service.is_some() || media_id.is_some();
+    let ways = [hash.is_some(), by_source, item_id.is_some()].iter().filter(|w| **w).count();
+    if ways != 1 || by_source && (service.is_none() || media_id.is_none()) {
+        return usage("show needs exactly one of --hash, --service with --media-id, or --item-id");
+    }
+    let facts = match read_facts(&args.folder) {
+        Ok(f) => f,
+        Err(e) => return fail(&format!("the safety copy cannot be read: {e}")),
+    };
+    let found: Vec<Value> = facts
+        .items
+        .values()
+        .filter(|f| {
+            let id = &f.identity;
+            match (hash, item_id) {
+                (Some(h), _) => id.hash.as_deref() == Some(&h.to_ascii_lowercase()),
+                (_, Some(i)) => id.item_id == i,
+                _ => id.service.as_deref() == service && id.media_id.as_deref() == media_id,
+            }
+        })
+        .map(|f| facts.item_value(f))
+        .collect();
+    let none = found.is_empty();
+    print(&json!({"items": found, "damage": facts.summary.damage, "last_good_seq": facts.summary.last_good_seq}));
+    if facts.summary.damage.is_some() {
+        ExitCode::from(2)
+    } else if none {
+        eprintln!("vv: no item of the safety copy matches");
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn main() -> ExitCode {
+    let args = match parse(std::env::args().skip(1).collect()) {
+        Ok(a) => a,
+        Err(e) => return usage(&e),
+    };
+    match args.command.as_str() {
+        "verify" => verify(&args),
+        "rebuild" => rebuild(&args),
+        "show" => show(&args),
+        other => usage(&format!("unknown command {other}")),
+    }
+}

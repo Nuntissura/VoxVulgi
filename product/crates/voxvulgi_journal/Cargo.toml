@@ -1,0 +1,14 @@
+[package]
+name = "voxvulgi_journal"
+description = "Sourcebook safety copy (WP-0359): RFC 8785 journal lines, hash chain, segments, checkpoint, mirror, fold"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"
+handshake_canonical_json = { git = "https://github.com/Nuntissura/assets.git", rev = "388f29fb7a152a0131f87fdae44ea7b558aac776" }

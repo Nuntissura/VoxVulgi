@@ -1,0 +1,202 @@
+import type { LibraryItem } from "../../components/archiver/libraryTypes";
+
+export type GalleryKind = "all" | "pictures" | "videos" | "favourites" | "hidden";
+export type MediaKind = "image" | "video" | "audio" | "other";
+/**
+ * A gallery row: lean from sourcebook.gallery.page (sb_full false: no canonical service, title as stored, a
+ * `kind`), or full from sourcebook.gallery.rows (the engine's hydrated library row, sb_full true).
+ */
+export type GalleryItem = LibraryItem & { scrape_id?: string | null; sb_hidden?: boolean; sb_has_note?: boolean; sb_full?: boolean; kind?: MediaKind | null };
+
+export const SB_IDS = {
+  navigation: "navigation.sourcebook",
+  tab: "sb-tab-gallery",
+  help: "sb-help-gallery",
+  helpClose: "sb-help-gallery-close",
+  find: "sb-gallery-find",
+  captions: "sb-gallery-captions",
+  size: "sb-gallery-size",
+  slideshow: "sb-gallery-slideshow",
+  viewerClose: "sb-viewer-close",
+  viewerPrevious: "sb-viewer-previous",
+  viewerNext: "sb-viewer-next",
+  viewerSlideshow: "sb-viewer-slideshow",
+  viewerFavourite: "sb-viewer-favourite",
+  viewerHelp: "sb-viewer-help",
+  viewerHelpClose: "sb-viewer-help-close",
+  viewerNote: "sb-viewer-note",
+  viewerNoteSave: "sb-viewer-note-save",
+  viewerNoteUndo: "sb-viewer-note-undo",
+  viewerNoteReload: "sb-viewer-note-reload",
+  viewerHide: "sb-viewer-hide",
+  viewerUnhide: "sb-viewer-unhide",
+  viewerHideUndo: "sb-viewer-hide-undo",
+  // WP-0364 interface.frontend.ids (Options > Diagnostics > Sourcebook safety copy; gallery Send to Facial…).
+  safetyCheck: "sb-safety-check",
+  safetyRestoreOpen: "sb-safety-restore-open",
+  safetyRestorePreview: "sb-safety-restore-preview",
+  safetyRestoreRun: "sb-safety-restore-run",
+  safetyRestorePartial: "sb-safety-restore-partial",
+  safetyRestoreCancel: "sb-safety-restore-cancel",
+  safetyRestoreMore: "sb-safety-restore-more",
+  safetyUpkeepRun: "sb-safety-upkeep-run",
+  facial: "sb-gallery-facial",
+  facialMake: "sb-gallery-facial-make",
+  facialCancel: "sb-gallery-facial-cancel",
+  facialCopyPath: "sb-gallery-facial-copy-path",
+} as const;
+
+/** "All" is pictures and videos only (WP-0359 lead decision all-kind); "Hidden" lists the items hidden everywhere. */
+export const GALLERY_KINDS: ReadonlyArray<{ kind: GalleryKind; label: string; mediaType: "all" | "image" | "video" | "favorites" | "hidden"; actionId: string }> = [
+  { kind: "all", label: "All", mediaType: "all", actionId: "sb-gallery-kind-all" },
+  { kind: "pictures", label: "Pictures", mediaType: "image", actionId: "sb-gallery-kind-pictures" },
+  { kind: "videos", label: "Videos", mediaType: "video", actionId: "sb-gallery-kind-videos" },
+  { kind: "favourites", label: "Favourites", mediaType: "favorites", actionId: "sb-gallery-kind-favourites" },
+  { kind: "hidden", label: "Hidden", mediaType: "hidden", actionId: "sb-gallery-kind-hidden" },
+];
+
+export const CAPTIONS_KEY = "voxvulgi.v1.sourcebook.gallery.captions";
+export const TILE_SIZE_KEY = "voxvulgi.v1.sourcebook.gallery.tile_size";
+export const TILE_SIZE = { min: 100, max: 320, step: 4, default: 168 } as const;
+export const SLIDESHOW_INTERVAL_MS = 4_000;
+export const FIND_DELAY_MS = 250;
+
+/** Same pattern as classifySafeAgentActions; ids outside it are not agent-operable. */
+export const AGENT_ACTION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,127}$/;
+export const tileActionId = (itemId: string) => `sb-gallery-tile.${itemId}`;
+
+/** WP-0357 collection predicates; the gallery reads through galleryCollection.ts since WP-0359. */
+export function galleryPredicates(kind: GalleryKind, query: string, favouriteIds: readonly string[]) {
+  const mediaType = GALLERY_KINDS.find((entry) => entry.kind === kind)?.mediaType ?? "all";
+  return {
+    fileStatus: "available",
+    mediaType,
+    query: query.trim() ? query : null,
+    sortBy: "date",
+    direction: "desc",
+    favoriteItemIds: kind === "favourites" ? [...favouriteIds] : null,
+  };
+}
+
+const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "svg", "avif", "heic"];
+const AUDIO_EXTENSIONS = ["mp3", "wav", "flac", "aac", "m4a", "ogg"];
+const VIDEO_EXTENSIONS = ["mp4", "mkv", "webm", "mov", "avi"];
+
+function extensionOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  return dot >= 0 ? path.slice(dot + 1).toLowerCase() : "";
+}
+
+/** Mirrors the engine's media_kind (surreal_desktop_library.rs) so a tile matches the kind filters. */
+export function mediaKind(item: Pick<LibraryItem, "media_path" | "width" | "height" | "video_codec" | "audio_codec"> & { kind?: string | null }): MediaKind {
+  // A lean page row carries the server's kind (the same rule); full rows are classified here.
+  if (item.kind === "image" || item.kind === "video" || item.kind === "audio" || item.kind === "other") return item.kind;
+  const extension = extensionOf(item.media_path ?? "");
+  if (IMAGE_EXTENSIONS.includes(extension)) return "image";
+  if (AUDIO_EXTENSIONS.includes(extension)) return "audio";
+  if ((item.width != null && item.height != null) || item.video_codec || VIDEO_EXTENSIONS.includes(extension)) return "video";
+  if (item.audio_codec) return "audio";
+  return "other";
+}
+
+export const kindWord = (kind: MediaKind) => ({ image: "Picture", video: "Video", audio: "Audio", other: "File" })[kind];
+export const hasTile = (kind: MediaKind) => kind === "image" || kind === "video";
+
+export function sourceLabel(item: Pick<LibraryItem, "canonical_service">): string {
+  switch ((item.canonical_service ?? "").toLowerCase()) {
+    case "youtube": return "YouTube";
+    case "instagram": return "Instagram";
+    case "tiktok": return "TikTok";
+    default: return "Local file";
+  }
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * "1,284": digits grouped by commas without Intl. Options must not initialize a locale formatter while it
+ * renders (WP-0340 measured 1.8 s for a cold Date.toLocaleString there), and the panel lives in Options.
+ */
+export function groupDigits(value: number | null | undefined): string {
+  const number = Number(value ?? 0);
+  if (!Number.isFinite(number)) return "0";
+  const sign = number < 0 ? "-" : "";
+  return sign + String(Math.trunc(Math.abs(number))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** Local-time date such as "29 Nov 2026". */
+export function formatDay(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return "";
+  const date = new Date(ms);
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+export function itemTitle(item: Pick<LibraryItem, "title" | "media_path">): string {
+  const title = (item.title ?? "").trim();
+  if (title) return title;
+  const path = item.media_path ?? "";
+  return path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1) || "Untitled";
+}
+
+export function captionLines(item: GalleryItem): { title: string; line: string } {
+  // A lean row has no canonical service yet; its line shows the date alone until the full row arrives.
+  const source = item.sb_full === false ? "" : sourceLabel(item);
+  return { title: itemTitle(item), line: [source, formatDay(item.created_at_ms)].filter(Boolean).join(" · ") };
+}
+
+/** m:ss or h:mm:ss; empty when the length is unknown. */
+export function durationText(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return "";
+  const total = Math.round(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+export type ViewerFact = { label: string; value: string; link?: string };
+
+export function pageLink(sourceUri: string | null | undefined): string | null {
+  const value = (sourceUri ?? "").trim();
+  return /^https?:\/\//i.test(value) ? value : null;
+}
+
+/** What the library knows about one item, in the viewer's order (A08). */
+export function viewerFacts(item: GalleryItem): ViewerFact[] {
+  const kind = mediaKind(item);
+  const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "";
+  const length = kind === "video" ? durationText(item.duration_ms) : "";
+  const link = pageLink(item.source_uri);
+  const facts: ViewerFact[] = [
+    { label: "Title", value: itemTitle(item) },
+    { label: "Source", value: sourceLabel(item), ...(link ? { link } : {}) },
+    { label: "Downloaded", value: formatDay(item.created_at_ms) || "Not known" },
+    { label: "Size", value: [dimensions, length].filter(Boolean).join(" · ") || "Not known" },
+    { label: "Kind", value: kindWord(kind) },
+  ];
+  const scrapeId = (item.scrape_id ?? "").trim();
+  if (scrapeId) facts.push({ label: "Scrape id", value: scrapeId });
+  return facts;
+}
+
+export type SlideStep = { kind: "show"; index: number } | { kind: "wait"; index: number } | null;
+
+/** The next picture after `from`, skipping videos and other kinds; null at the end; "wait" when a row is not loaded yet. */
+export function nextSlideshowIndex(from: number, total: number, kindAt: (index: number) => MediaKind | undefined): SlideStep {
+  for (let index = Math.max(-1, from) + 1; index < total; index += 1) {
+    const kind = kindAt(index);
+    if (kind === undefined) return { kind: "wait", index };
+    if (kind === "image") return { kind: "show", index };
+  }
+  return null;
+}
+
+export function tileColumns(gridWidth: number, tileSize: number, gap: number): number {
+  return Math.max(1, Math.floor(gridWidth / (tileSize + gap)));
+}
+
+export function clampTileSize(value: unknown): number {
+  const size = Math.round(Number(value));
+  if (!Number.isFinite(size)) return TILE_SIZE.default;
+  return Math.min(TILE_SIZE.max, Math.max(TILE_SIZE.min, size));
+}

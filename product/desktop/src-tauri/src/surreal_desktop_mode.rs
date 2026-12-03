@@ -25,6 +25,10 @@ mod bridge;
 mod provider_probe;
 #[path = "surreal_desktop_sign_in_window.rs"]
 mod sign_in_window;
+#[path = "sourcebook_tiles.rs"]
+mod sourcebook_tiles;
+#[path = "sourcebook_commands.rs"]
+mod sourcebook_commands;
 // SurrealDB-native replacements for shared commands (see the note in the first file).
 include!("surreal_desktop_commands.rs");
 include!("surreal_desktop_commands_jobs_read.rs");
@@ -2133,6 +2137,7 @@ struct NativeDesktop {
     store: Arc<SurrealTrial>,
     migration: VerifiedMigration,
     queue: Option<DesktopQueue>,
+    sourcebook: Arc<voxvulgi_sourcebook_host::Host>,
     #[cfg(windows)]
     runtime: Option<DesktopSurrealRuntime>,
 }
@@ -2171,6 +2176,9 @@ impl NativeDesktop {
         // Before anything writes a job, also in Safe Mode: a job index that an earlier run left
         // unfinished refuses every write to the jobs until it is built again.
         store.prepare_auto_retry().map_err(|error| format!("SurrealDB job indexes failed to prepare: {error}"))?;
+        // WP-0359: Sourcebook tables and the safety-copy repair, also in Safe Mode, before any
+        // queue work; a failing DEFINE fails the start through the `db_schema` error path.
+        let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;
         // The mark of a whole build is written whether or not queue workers run (Safe Mode), so
         // the next start builds nothing again.
         {
@@ -2207,7 +2215,7 @@ impl NativeDesktop {
             )?;
             Some(DesktopQueue { workers, _ownership: ownership })
         } else { None };
-        Ok(Self { store: Arc::new(store), migration, queue, #[cfg(windows)] runtime })
+        Ok(Self { store: Arc::new(store), migration, queue, sourcebook, #[cfg(windows)] runtime })
     }
 
     fn publish(
@@ -2219,6 +2227,9 @@ impl NativeDesktop {
         let safe_mode = self.queue.is_none();
         if let Some(queue) = self.queue { app.manage(queue); }
         app.manage(Arc::clone(&self.store));
+        app.manage(Arc::clone(&self.sourcebook));
+        self.sourcebook.start_background();
+        if !safe_mode { self.sourcebook.start_upkeep(); }
         {
             let mut state = super::agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.agent_headless = startup.hidden();
@@ -2326,6 +2337,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                 }
             }
         })
+        .register_asynchronous_uri_scheme_protocol(sourcebook_tiles::SCHEME, sourcebook_tiles::handle)
         .setup(move |app| {
             // The engine reports storage probes, provider metadata writes and queue maintenance
             // through this sink. It appends rows to the diagnostics trace of the profile its
@@ -2648,6 +2660,11 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::config_tiktok_auth_get, self::config_tiktok_auth_clear, self::config_tiktok_auth_preflight,
             sign_in_window::sign_in_window_open, sign_in_window::sign_in_window_save,
             sign_in_window::sign_in_window_close,
+            sourcebook_tiles::sourcebook_tile_cache_status, sourcebook_tiles::sourcebook_tile_cache_dir_set,
+            sourcebook_tiles::sourcebook_tile_cache_dir_use_default,
+            sourcebook_commands::sourcebook_invoke, sourcebook_commands::sourcebook_data_dir_status,
+            sourcebook_commands::sourcebook_data_dir_set, sourcebook_commands::sourcebook_data_dir_use_default,
+            sourcebook_commands::sourcebook_data_dir_start_new,
         ]))
         .build(context)?
         .run(|app, event| {
@@ -2662,6 +2679,8 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                 if let Some(queue) = app.try_state::<DesktopQueue>() {
                     queue.workers.stop();
                 }
+                sourcebook_tiles::shutdown(Duration::from_secs(2));
+                sourcebook_commands::shutdown(app, Duration::from_secs(2));
                 if let Some(store) = app.try_state::<Arc<ui_preferences::Store>>() {
                     if let Err(error) = store.close_and_drain(Duration::from_secs(30)) {
                         eprintln!("UI preference shutdown incomplete: {error}");
@@ -2734,6 +2753,7 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
     ordered(&initialize, &[
         "first_launch::start_installed(",
         "let migration = store.verified_migration()?;",
+        "sourcebook_commands::schema_step(",
         "store.prepare_desktop_worker_queue()",
         "store.desktop_prepare_legacy_queue_admission(paths)",
         // K1: the startup checks are expected before a worker can claim anything.
@@ -2802,3 +2822,52 @@ fn wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window() {
     let failure = &run[run.find("let native = match outcome {").unwrap()..];
     assert!(failure.find("eprintln!(\"VoxVulgi startup failed: {error}\");").unwrap() < failure.find("\"db_schema\", \"error\"").unwrap());
 }
+
+/// WP-0359 (A16): the Sourcebook schema step runs in the database-ready phase outside the queue
+/// block, so Safe Mode (no queue) defines the Sourcebook tables too.
+#[cfg(test)]
+#[test]
+fn wp0359_sourcebook_schema_step_runs_outside_the_queue_block() {
+    let source = include_str!("surreal_desktop_mode.rs").replace("
+", "
+");
+    let initialize = &source[source.find("
+    fn initialize(").unwrap()..source.find("
+    fn publish(").unwrap()];
+    let schema = initialize.find("let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;").expect("schema step call");
+    let auto_retry = initialize.find("store.prepare_auto_retry()").unwrap();
+    let queue = initialize.find("let queue = if run_queue {").unwrap();
+    assert!(auto_retry < schema && schema < queue, "after prepare_auto_retry, before the queue block");
+    assert_eq!(initialize.matches("sourcebook_commands::schema_step(").count(), 1);
+    // Publication manages the host after the store and starts only its file-reading mirror thread.
+    let publish = &source[source.find("
+    fn publish(").unwrap()..source.find("
+pub(super) fn run(").unwrap()];
+    let store = publish.find("app.manage(Arc::clone(&self.store));").unwrap();
+    let host = publish.find("app.manage(Arc::clone(&self.sourcebook));").unwrap();
+    let background = publish.find("self.sourcebook.start_background();").unwrap();
+    let bridge = publish.find("super::spawn_agent_bridge(&profile);").unwrap();
+    assert!(store < host && host < background && background < bridge);
+    // The four window commands exist only for the main webview (main_window_commands).
+    let handler = &source[source.find(".invoke_handler(main_window_commands(tauri::generate_handler![").unwrap()..];
+    for command in ["sourcebook_commands::sourcebook_invoke", "sourcebook_commands::sourcebook_data_dir_status",
+        "sourcebook_commands::sourcebook_data_dir_set", "sourcebook_commands::sourcebook_data_dir_use_default"] {
+        assert!(handler[..handler.find("]))").unwrap()].contains(command), "{command}");
+    }
+}
+
+/// WP-0359 (A17, VV-DBRUNTIME-005): the Exit arm stops Sourcebook after the queue workers and
+/// before the owned SurrealDB server.
+#[cfg(test)]
+#[test]
+fn wp0359_exit_arm_stops_sourcebook_before_the_store() {
+    let source = include_str!("surreal_desktop_mode.rs").replace("
+", "
+");
+    let exit_arm = &source[source.find("if matches!(event, tauri::RunEvent::Exit) {").unwrap()..];
+    let queue = exit_arm.find("queue.workers.stop();").unwrap();
+    let sourcebook = exit_arm.find("sourcebook_commands::shutdown(app, Duration::from_secs(2));").unwrap();
+    let store = exit_arm.find("runtime.shutdown()").unwrap();
+    assert!(queue < sourcebook && sourcebook < store);
+}
+

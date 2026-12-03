@@ -1,0 +1,12 @@
+[package]
+name = "voxvulgi_handoff"
+description = "Sourcebook hand-off (WP-0364): type sniff, streamed SHA-256, scrape ids, Facial folder id, link-or-copy placement, placement list"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

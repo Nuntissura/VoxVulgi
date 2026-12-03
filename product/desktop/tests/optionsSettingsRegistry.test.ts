@@ -45,7 +45,7 @@ test("Options registry exposes every governed module with stable unique settings
   // WP-0355: the browser and pasted-cookie sign-in settings were removed (sign-in window only).
   assert.equal(settingsForOptionsModule("video_archiver").length, 23);
   assert.equal(settingsForOptionsModule("jobs").length, 10);
-  assert.equal(settingsForOptionsModule("diagnostics").length, 6);
+  assert.equal(settingsForOptionsModule("diagnostics").length, 8);
   assert.equal(settingsForOptionsModule("instagram_archiver").length, 12);
   assert.equal(settingsForOptionsModule("tiktok_archiver").length, 14);
 });
@@ -391,7 +391,7 @@ test("Options is the sole frontend writer for every registry-owned command famil
   const jobsSource = readRepoFile("src", "pages", "JobsPage.tsx");
   const diagnosticsSource = readRepoFile("src", "pages", "DiagnosticsPage.tsx");
   const appSource = readRepoFile("src", "App.tsx");
-  for (const command of ["jobs_track_runtime_set", "config_batch_on_import_set", "diagnostics_trace_dir_set", "diagnostics_trace_dir_use_default"]) {
+  for (const command of ["jobs_track_runtime_set", "config_batch_on_import_set", "diagnostics_trace_dir_set", "diagnostics_trace_dir_use_default", "sourcebook_tile_cache_dir_set", "sourcebook_tile_cache_dir_use_default", "sourcebook_data_dir_set", "sourcebook_data_dir_use_default"]) {
     assert.match(optionsSource, new RegExp(command));
     assert.doesNotMatch(jobsSource, new RegExp(command));
     assert.doesNotMatch(diagnosticsSource, new RegExp(command));

@@ -6,6 +6,7 @@ use voxvulgi_engine::{jobs, library, paths::AppPaths, subscriptions, surreal_tri
 use voxvulgi_engine::localization_offline_proof::OfflineLocalizationProofRequest;
 
 use crate as desktop;
+use crate::agent_bridge_guard as guard;
 #[path = "surreal_desktop_bridge_manual.rs"]
 mod manual;
 use super::{library_ids, provider_uses_saved_session, queue_provider_subscription, queue_provider_subscriptions, DesktopQueue, MIGRATION, PROFILE_KIND};
@@ -85,15 +86,15 @@ const BRIDGE_ENDPOINTS: &[BridgeEndpoint] = &[
     endpoint(BridgeRoute::SubscriptionsActivity, "GET", "/agent/subscriptions_activity", false, "YouTube subscription refresh activity."),
     endpoint(BridgeRoute::ProviderVerifyStatus, "GET", "/agent/provider_verify", false, "Headless without queue workers: provider verification progress."),
     endpoint(BridgeRoute::ProviderVerifyStart, "POST", "/agent/provider_verify", true, "Headless without queue workers: {bridge_token,actor_id,operation_id}; start provider verification."),
-    endpoint(BridgeRoute::Navigate, "POST", "/agent/navigate", false, "{page, section_id?}; no desktop focus."),
-    endpoint(BridgeRoute::Snapshot, "POST", "/agent/snapshot", false, "{subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds."),
-    endpoint(BridgeRoute::Dump, "POST", "/agent/dump", false, "{subfolder?,label?}; state and console dump path."),
+    endpoint(BridgeRoute::Navigate, "POST", "/agent/navigate", true, "{bridge_token,page,item_id?,section_id?}; no desktop focus."),
+    endpoint(BridgeRoute::Snapshot, "POST", "/agent/snapshot", true, "{bridge_token,subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds."),
+    endpoint(BridgeRoute::Dump, "POST", "/agent/dump", true, "{bridge_token,subfolder?,label?}; state and console dump path."),
     endpoint(BridgeRoute::UiAudit, "POST", "/agent/ui_audit", true, "{bridge_token,limit?,include_offscreen?}; semantic UI inventory."),
     endpoint(BridgeRoute::UiAction, "POST", "/agent/ui_action", true, "{bridge_token,audit_id,action,actor_id,expected_product_action_id,...}; audited safe UI actions."),
-    endpoint(BridgeRoute::Command, "POST", "/agent/command", true, "{bridge_token,actor_id,operation_id,command,input}; only the commands listed by /agent/capabilities. Queue and export commands follow `actions_enabled`."),
+    endpoint(BridgeRoute::Command, "POST", "/agent/command", true, "{bridge_token or seat_key,actor_id,operation_id,command,input}; only the commands listed by /agent/capabilities. Queue and export commands follow `actions_enabled`."),
     endpoint(BridgeRoute::SubscriptionStatus, "POST", "/agent/subscription_status", false, "Headless only: {id,status}; status deleted or normal, attributed to assistant; subscription, video, metadata and history records are kept; returns the updated row and the canceled refresh-job count."),
-    endpoint(BridgeRoute::FreezeEvent, "POST", "/agent/freeze_event", false, "Worker telemetry ingress; not a user action."),
-    endpoint(BridgeRoute::FreezeDump, "POST", "/agent/freeze_dump", false, "{limit?,note?}; freeze report, written even while the WebView is hung."),
+    endpoint(BridgeRoute::FreezeEvent, "POST", "/agent/freeze_event", false, "Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall."),
+    endpoint(BridgeRoute::FreezeDump, "POST", "/agent/freeze_dump", false, "{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung."),
     endpoint(BridgeRoute::LocalizationProofStatus, "GET", "/agent/localization_offline_proof", false, "Isolated headless profile only: offline localization proof state, run ID and summary."),
     endpoint(BridgeRoute::LocalizationProofStart, "POST", "/agent/localization_offline_proof", false, "Isolated headless profile with queue workers and a running queue: {media_path,asr_lang?,proof_run_id,proof_started_at_ms}; media inside the profile; runs the offline localization proof on the desktop job queue."),
 ];
@@ -101,17 +102,32 @@ const BRIDGE_ENDPOINTS: &[BridgeEndpoint] = &[
 /// SQLite-variant routes this build answers with 404, and why.
 const BRIDGE_UNAVAILABLE_ENDPOINTS: &[(&str, &str, &str)] = &[];
 
+fn resolve_endpoint(method: &str, path: &str) -> Option<&'static BridgeEndpoint> {
+    BRIDGE_ENDPOINTS.iter().find(|endpoint| endpoint.method == method && endpoint.path == path)
+}
+
+#[cfg(test)]
 fn resolve_route(method: &str, path: &str) -> Option<BridgeRoute> {
-    BRIDGE_ENDPOINTS.iter()
-        .find(|endpoint| endpoint.method == method && endpoint.path == path)
-        .map(|endpoint| endpoint.route)
+    resolve_endpoint(method, path).map(|endpoint| endpoint.route)
+}
+
+/// WP-0358 token gate: every route flagged `bridge_token` except `/agent/command`, whose
+/// credentials (token or seat key) `bridge_command` checks. Never inside the handlers.
+fn route_gate(endpoint: &BridgeEndpoint, body: &str) -> Result<(), guard::Refusal> {
+    if endpoint.bridge_token && endpoint.route != BridgeRoute::Command {
+        guard::token_gate(body, desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn bridge_route(method: &str, path: &str, body: &str) -> (&'static str, String) {
-    let Some(route) = resolve_route(method, path) else {
+    let Some(endpoint) = resolve_endpoint(method, path) else {
         return ("404 Not Found", json!({"error":"This route is not served by this build; GET /agent/capabilities lists the served routes"}).to_string());
     };
-    match route {
+    if let Err(refusal) = route_gate(endpoint, body) {
+        return guard::refuse(refusal, method, path);
+    }
+    match endpoint.route {
         BridgeRoute::Health => ("200 OK", json!({"status":"ok"}).to_string()),
         BridgeRoute::State => ("200 OK", desktop::agent_handle_state()),
         BridgeRoute::Capabilities => ("200 OK", bridge_capabilities().to_string()),
@@ -129,11 +145,30 @@ pub(crate) fn bridge_route(method: &str, path: &str, body: &str) -> (&'static st
         BridgeRoute::SubscriptionStatus => bridge_subscription_status(body),
         // WP-0221: both write files under the effective trace folder and run on the bridge
         // thread, so the report is still produced while the WebView main thread is frozen.
-        BridgeRoute::FreezeEvent => desktop::agent_handle_freeze_event(body),
-        BridgeRoute::FreezeDump => desktop::agent_handle_freeze_dump(body),
+        // WP-0358: freeze_event shape first, then its rate gate; freeze_dump under its slot. The
+        // in-app "Capture freeze report now" calls the dump handler directly, unlimited.
+        BridgeRoute::FreezeEvent => bridge_freeze_event(body),
+        BridgeRoute::FreezeDump => guard::gated_freeze_dump(|| desktop::agent_handle_freeze_dump(body))
+            .unwrap_or_else(|refusal| guard::refuse(refusal, method, path)),
         BridgeRoute::LocalizationProofStatus => bridge_localization_proof_status(),
         BridgeRoute::LocalizationProofStart => bridge_localization_proof_start(body),
     }
+}
+
+fn bridge_freeze_event(body: &str) -> (&'static str, String) {
+    let event = match desktop::agent_parse_freeze_event(body) {
+        Ok(event) => event,
+        Err(desktop::AgentFreezeEventRejection::InvalidJson) => {
+            return ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string());
+        }
+        Err(desktop::AgentFreezeEventRejection::UnknownEvent) => {
+            return guard::refuse(guard::Refusal::unknown_event(), "POST", "/agent/freeze_event");
+        }
+    };
+    if let Err(refusal) = guard::admit_freeze_event(&event.event) {
+        return guard::refuse(refusal, "POST", "/agent/freeze_event");
+    }
+    desktop::agent_write_freeze_event(event)
 }
 
 fn bridge_capabilities() -> Value {
@@ -156,7 +191,9 @@ fn bridge_capabilities() -> Value {
         })
         .map(|endpoint| json!({
             "method": endpoint.method, "path": endpoint.path,
-            "bridge_token": endpoint.bridge_token, "description": endpoint.description,
+            "bridge_token": endpoint.bridge_token,
+            "seat_key": endpoint.route == BridgeRoute::Command,
+            "description": endpoint.description,
         }))
         .collect();
     let unavailable: Vec<Value> = BRIDGE_UNAVAILABLE_ENDPOINTS.iter()
@@ -176,6 +213,8 @@ fn bridge_capabilities() -> Value {
         },
         "endpoints": endpoints,
         "unavailable_endpoints": unavailable,
+        "bridge_limits": guard::bridge_limits(),
+        "seat_commands": guard::SEAT_ALLOWED_COMMANDS,
         "commands": BRIDGE_READS, "queue_commands": if workers_enabled { BRIDGE_QUEUE_WRITES } else { &[] },
         "export_commands": BRIDGE_EXPORTS,
         "command_request": {
@@ -192,6 +231,9 @@ fn bridge_capabilities() -> Value {
         "manual_commands_not_served": manual::MANUAL_NOT_SERVED.iter()
             .map(|(name, reason)| json!({"name": name, "reason": reason})).collect::<Vec<_>>(),
         "manual_command_catalog_supported": true,
+        // WP-0359: the Sourcebook registry; writes listed only while actions are enabled, the
+        // proof command only on the isolated --agent-headless profile.
+        "sourcebook_commands": super::sourcebook_commands::capabilities(actions_enabled),
         "manual_note": "The manual is the shared product document. Its dotted commands listed in `manual_commands` and `manual_mutation_commands` are served by POST /agent/command with their fields inside `input` or at the top level; those in `manual_commands_not_served` and any endpoint absent from `endpoints` are not served by this build.",
         "provider_verify": provider_verify.then_some("/agent/provider_verify"),
         "coverage": "partial_native_desktop",
@@ -253,6 +295,7 @@ fn live_actions_enabled(headless: bool, live_actions_env_enabled: bool) -> bool 
 
 fn bridge_command_mutates(command: &str) -> bool {
     BRIDGE_QUEUE_WRITES.contains(&command) || BRIDGE_EXPORTS.contains(&command) || manual::mutates(command)
+        || super::sourcebook_commands::mutates(command)
 }
 
 /// Reads always pass; queue writes and exports get the SQLite refusal when live actions are off.
@@ -452,13 +495,20 @@ fn bridge_localization_proof_start(body: &str) -> (&'static str, String) {
 }
 
 fn bridge_command(body: &str) -> (&'static str, String) {
-    let Ok(request) = serde_json::from_str::<Value>(body) else {
-        return ("400 Bad Request", json!({"error":"Invalid command request"}).to_string());
+    bridge_command_with(body, &guard::PRODUCTION_SEATS)
+}
+
+/// WP-0358: the full token (constant time; `actor_id` self-declared, unverified) or a seat key
+/// (the actor is the seat name, verified; `SEAT_ALLOWED_COMMANDS`); both present is 400.
+fn bridge_command_with(body: &str, seats: &guard::SeatRegistry) -> (&'static str, String) {
+    let mut request = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    let actor_verified = match guard::command_credentials(
+        &mut request, desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str), seats, guard::SEAT_ALLOWED_COMMANDS,
+    ) {
+        Ok(actor_verified) => actor_verified,
+        Err(refusal) => return guard::refuse(refusal, "POST", "/agent/command"),
     };
-    let token = request["bridge_token"].as_str();
-    if token.is_none() || token != desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str) {
-        return ("403 Forbidden", json!({"error":"Invalid bridge token"}).to_string());
-    }
+    let request = request;
     let operation = request["operation_id"].as_str().unwrap_or_default();
     if uuid::Uuid::parse_str(operation).is_err()
         || request["actor_id"].as_str().is_none_or(|actor| actor.is_empty() || actor.len() > 80)
@@ -470,7 +520,10 @@ fn bridge_command(body: &str) -> (&'static str, String) {
         return refusal;
     }
     if manual::serves(request["command"].as_str().unwrap_or_default()) {
-        return manual::handle(&request);
+        return manual::handle(&request, actor_verified);
+    }
+    if super::sourcebook_commands::serves(request["command"].as_str().unwrap_or_default()) {
+        return super::sourcebook_commands::bridge_dispatch(&request, actor_verified);
     }
     let result = (|| -> Result<Value, String> {
         let app = desktop::AGENT_APP_HANDLE.get().ok_or("VoxVulgi is still starting")?;
@@ -966,7 +1019,7 @@ mod surreal_desktop_bridge_tests {
         ]});
         assert_eq!(current_attempt_job(&detail, "j").unwrap()["status"], "running");
         assert_eq!(current_attempt_job(&detail, "missing"), None);
-        for route in ["/agent/ui_audit", "/agent/ui_action", "/agent/command"] {
+        for route in ["/agent/ui_audit", "/agent/ui_action", "/agent/command", "/agent/navigate", "/agent/snapshot", "/agent/dump"] {
             assert!(advertised.iter().any(|endpoint| endpoint["path"] == route && endpoint["bridge_token"] == true));
         }
         for body in [capabilities.to_string(), bridge_route("GET", "/agent/capabilities", "").1,
@@ -990,6 +1043,13 @@ mod surreal_desktop_bridge_tests {
     #[test]
     fn token_routes_refuse_a_missing_or_wrong_token() {
         let token = bridge_token();
+        for path in ["/agent/navigate", "/agent/snapshot", "/agent/dump"] {
+            for body in [json!({}), json!({"bridge_token": "wrong"}), json!({"bridge_token": format!("{token}x")})] {
+                let (status, response) = bridge_route("POST", path, &body.to_string());
+                assert_eq!(status, "403 Forbidden", "{path} {body}");
+                assert!(!response.contains(token));
+            }
+        }
         for path in ["/agent/ui_audit", "/agent/ui_action"] {
             for body in [json!({}), json!({"bridge_token": "wrong"}), json!({"bridge_token": format!("{token}x")})] {
                 let (status, response) = bridge_route("POST", path, &body.to_string());
@@ -1022,8 +1082,9 @@ mod surreal_desktop_bridge_tests {
     fn freeze_and_read_routes_reach_their_handlers_without_a_token() {
         assert_eq!(bridge_route("POST", "/agent/freeze_event", "not json"),
             ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string()));
-        assert_eq!(bridge_route("POST", "/agent/freeze_event", r#"{"event":"panel_switch"}"#),
-            ("400 Bad Request", r#"{"error":"unsupported freeze/heartbeat event"}"#.to_string()));
+        let (status, body) = bridge_route("POST", "/agent/freeze_event", r#"{"event":"panel_switch"}"#);
+        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()),
+            ("400 Bad Request", json!({"error":"unsupported freeze/heartbeat event","code":"unknown_event"})));
         // Accepted events and the dump need the running application state.
         for (path, body) in [
             ("/agent/freeze_event", r#"{"event":"freeze_detected","details":{"ping_id":1}}"#),
@@ -1082,6 +1143,252 @@ mod surreal_desktop_bridge_tests {
             .lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         assert_eq!(status.state, "idle");
         assert!(status.run_id.is_none());
+    }
+
+    fn parsed(response: &(&'static str, String)) -> Value {
+        serde_json::from_str(&response.1).unwrap()
+    }
+
+    #[test]
+    fn wp0358_navigate_snapshot_dump_need_the_token() {
+        let token = bridge_token();
+        for path in ["/agent/navigate", "/agent/snapshot", "/agent/dump"] {
+            for body in [json!({"page": "jobs"}), json!({"bridge_token": "", "page": "jobs"}),
+                json!({"bridge_token": "wrong", "page": "jobs"}), json!({"bridge_token": format!("{token}x"), "page": "jobs"}),
+                json!({"seat_key": format!("vvseat1.agent-1.{}", "a".repeat(64)), "page": "jobs"})] {
+                let response = bridge_route("POST", path, &body.to_string());
+                assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("token_required")), "{path} {body}");
+                assert!(!response.1.contains(token));
+            }
+            for body in ["", "not json", "[]", "\"jobs\""] {
+                let response = bridge_route("POST", path, body);
+                assert_eq!((response.0, parsed(&response)["code"].as_str()), ("400 Bad Request", Some("bad_request")), "{path} {body}");
+            }
+            // With the token the gate passes (checked on the gate so snapshot and dump do not wait).
+            let endpoint = resolve_endpoint("POST", path).unwrap();
+            assert!(endpoint.bridge_token);
+            assert_eq!(route_gate(endpoint, &json!({"bridge_token": token}).to_string()), Ok(()));
+        }
+        // Navigate with the token answers exactly as before.
+        let response = bridge_route("POST", "/agent/navigate", &json!({"bridge_token": token, "page": "sourcebook"}).to_string());
+        assert_eq!(response.0, "200 OK");
+        assert_eq!(parsed(&response), json!({"navigated": "sourcebook", "item_id": null, "section_id": null}));
+        assert!(!response.1.contains(token));
+        // Snapshot with the token reaches its handler (its own quick 400 for an unsupported mode).
+        let response = bridge_route("POST", "/agent/snapshot", &json!({"bridge_token": token, "mode": "other"}).to_string());
+        assert_eq!(response, ("400 Bad Request", json!({"error":"Unsupported snapshot mode or viewport scroll argument"}).to_string()));
+        // ui_audit, ui_action and provider_verify POST refuse with the same code.
+        for path in ["/agent/ui_audit", "/agent/ui_action", "/agent/provider_verify"] {
+            let response = bridge_route("POST", path, &json!({"bridge_token": "wrong"}).to_string());
+            assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("token_required")), "{path}");
+        }
+    }
+
+    #[test]
+    fn wp0358_command_credentials() {
+        let token = bridge_token();
+        let seat_key = format!("vvseat1.agent-1.{}", "a".repeat(64));
+        let request = |extra: Value| {
+            let mut body = json!({"actor_id": "test.agent", "operation_id": OPERATION, "command": "jobs_list", "input": {}});
+            for (key, value) in extra.as_object().unwrap() { body[key] = value.clone(); }
+            bridge_route("POST", "/agent/command", &body.to_string())
+        };
+        let both = request(json!({"bridge_token": token, "seat_key": seat_key}));
+        assert_eq!((both.0, parsed(&both)["code"].as_str()), ("400 Bad Request", Some("bad_request")));
+        for key in [json!(seat_key), json!("vvseat1.bad"), json!("")] {
+            let response = request(json!({"seat_key": key}));
+            assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("seat_refused")), "{key}");
+            assert!(!response.1.contains(&seat_key));
+        }
+        for extra in [json!({}), json!({"bridge_token": ""}), json!({"bridge_token": "wrong"}), json!({"bridge_token": format!("{token}x")})] {
+            let response = request(extra.clone());
+            assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("token_required")), "{extra}");
+        }
+        let response = bridge_route("POST", "/agent/command", "not json");
+        assert_eq!((response.0, parsed(&response)["code"].as_str()), ("400 Bad Request", Some("bad_request")));
+        // The full token still reaches the command (no running app in a unit test).
+        assert_eq!(request(json!({"bridge_token": token})).0, "422 Unprocessable Entity");
+        // An injected one-seat registry: the empty allow-list refuses every command.
+        let registry = guard::SeatRegistry::with_seats(vec![guard::SeatRecord {
+            seat: "agent-1".into(), key_sha256: guard::seat_key_sha256(&seat_key), enabled: true, created_at_ms: 0,
+        }]);
+        let body = json!({"seat_key": seat_key, "operation_id": OPERATION, "command": "jobs_list", "input": {}}).to_string();
+        let response = bridge_command_with(&body, &registry);
+        assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("not_permitted")));
+        let body = json!({"seat_key": seat_key, "actor_id": "agent-2", "operation_id": OPERATION, "command": "jobs_list"}).to_string();
+        assert_eq!(parsed(&bridge_command_with(&body, &registry))["code"], "actor_mismatch");
+        // Source check: the plain compare is gone and the command route uses the constant-time path.
+        let source = include_str!("surreal_desktop_bridge.rs");
+        let command = &source[source.find("fn bridge_command_with").unwrap()..source.find("/// The job's current attempt").unwrap()];
+        assert!(!command.contains(concat!("token ", "!=")), "plain token compare");
+        assert!(command.contains("guard::command_credentials("));
+        let guard_source = include_str!("agent_bridge_guard.rs");
+        assert!(guard_source.contains("crate::constant_time_token_eq(expected.as_bytes(), supplied.as_bytes())"));
+    }
+
+    #[test]
+    fn wp0358_capabilities_additions() {
+        let capabilities = bridge_capabilities();
+        let advertised = capabilities["endpoints"].as_array().unwrap();
+        for endpoint in advertised {
+            assert_eq!(endpoint["seat_key"], endpoint["path"] == "/agent/command", "{endpoint}");
+        }
+        let description = |path: &str| advertised.iter().find(|endpoint| endpoint["path"] == path).unwrap()["description"].clone();
+        assert_eq!(description("/agent/navigate"), "{bridge_token,page,item_id?,section_id?}; no desktop focus.");
+        assert_eq!(description("/agent/snapshot"), "{bridge_token,subfolder?,label?,scroll_top?,mode?}; saved PNG path, up to 30 seconds.");
+        assert_eq!(description("/agent/dump"), "{bridge_token,subfolder?,label?}; state and console dump path.");
+        assert!(description("/agent/command").as_str().unwrap().contains("or seat_key"));
+        assert_eq!(description("/agent/freeze_event"), "Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall.");
+        assert_eq!(description("/agent/freeze_dump"), "{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung.");
+        assert_eq!(capabilities["seat_commands"], json!([]));
+        assert_eq!(capabilities["bridge_limits"], json!({
+            "max_connections": 16, "max_body_bytes": 16384, "command_max_body_bytes": 131072,
+            "max_header_bytes": 16384, "max_header_lines": 100, "request_deadline_ms": 10000,
+            "freeze_dump_min_interval_ms": 10000, "freeze_event_max_per_second": 2,
+            "freeze_event_rate_limited_names": ["worker_alive", "heartbeat_source_acknowledged"],
+            "freeze_event_exempt_names": ["freeze_detected", "freeze_recovered"],
+            "freeze_event_overall_max_per_second": 20,
+            "freeze_event_names": ["freeze_detected", "freeze_recovered", "worker_alive", "heartbeat_source_acknowledged"],
+            "refusal_rows_per_code_and_path_per_second": 1, "refusal_rows_per_second_total": 10,
+            "allowed_origins": guard::allowed_origins(),
+        }));
+        // The guard's served-path list (trace rows) is exactly this route table's paths.
+        let mut table: Vec<&str> = BRIDGE_ENDPOINTS.iter().map(|endpoint| endpoint.path).collect();
+        table.sort_unstable();
+        table.dedup();
+        let mut guarded = guard::BRIDGE_PATHS.to_vec();
+        guarded.sort_unstable();
+        assert_eq!(table, guarded);
+        for endpoint in BRIDGE_ENDPOINTS {
+            assert_eq!(guard::body_cap(endpoint.path), if endpoint.route == BridgeRoute::Command { 131_072 } else { 16_384 });
+        }
+    }
+
+    #[test]
+    fn wp0358_headless_proof_routes_keep_rules() {
+        // Tokenless calls reach their handlers' own answers, never a token refusal (F13); the
+        // offline installer's localization proof call shape included.
+        let installer = r#"{"media_path":"D:\\missing\\proof.mkv","asr_lang":"ko","proof_run_id":"r","proof_started_at_ms":1}"#;
+        for (method, path, body) in [
+            ("POST", "/agent/localization_offline_proof", installer),
+            ("GET", "/agent/localization_offline_proof", ""),
+            ("POST", "/agent/subscription_status", r#"{"id":"unknown","status":"deleted"}"#),
+        ] {
+            let endpoint = resolve_endpoint(method, path).unwrap();
+            assert!(!endpoint.bridge_token, "{method} {path}");
+            assert_eq!(route_gate(endpoint, body), Ok(()));
+            let response = bridge_route(method, path, body);
+            assert_eq!(response.0, "403 Forbidden", "{method} {path}");
+            assert!(parsed(&response).get("code").is_none(), "{method} {path}: {}", response.1);
+        }
+        // Token-free reads and freeze routes stay token-free.
+        for (method, path) in [("GET", "/agent/health"), ("GET", "/agent/state"), ("GET", "/agent/capabilities"),
+            ("GET", "/agent/manual"), ("GET", "/agent/jobs_tracks"), ("GET", "/agent/subscriptions_activity"),
+            ("GET", "/agent/provider_verify"), ("POST", "/agent/freeze_event"), ("POST", "/agent/freeze_dump")] {
+            assert!(!resolve_endpoint(method, path).unwrap().bridge_token, "{method} {path}");
+        }
+        assert_eq!(bridge_route("GET", "/agent/health", ""), ("200 OK", json!({"status":"ok"}).to_string()));
+    }
+
+    #[test]
+    fn wp0358_freeze_event_shape_then_rate() {
+        // Shape errors are answered before the rate gate and never consume it.
+        for _ in 0..5 {
+            assert_eq!(bridge_route("POST", "/agent/freeze_event", "not json"),
+                ("400 Bad Request", r#"{"error":"invalid json"}"#.to_string()));
+            for body in [r#"{"details":{}}"#, r#"{"event":"panel_switch"}"#, r#"{"event":""}"#, r#"{"event":7}"#] {
+                let response = bridge_route("POST", "/agent/freeze_event", body);
+                assert_eq!((response.0, parsed(&response)["code"].as_str()), ("400 Bad Request", Some("unknown_event")), "{body}");
+                assert_eq!(parsed(&response)["error"], "unsupported freeze/heartbeat event");
+            }
+        }
+        // At most two heartbeat events in a sliding second: the next is 429 rate_limited.
+        let mut limited = None;
+        for _ in 0..3 {
+            let response = bridge_route("POST", "/agent/freeze_event", r#"{"event":"heartbeat_source_acknowledged","details":{}}"#);
+            if response.0 != "503 Service Unavailable" {
+                limited = Some(response);
+                break;
+            }
+        }
+        let limited = limited.expect("a third heartbeat event within a second is refused");
+        let body = parsed(&limited);
+        assert_eq!((limited.0, body["code"].as_str()), ("429 Too Many Requests", Some("rate_limited")));
+        assert!(body["retry_after_ms"].as_u64().is_some_and(|ms| (1..=1_000).contains(&ms)));
+        // Freeze evidence is exempt from that window (it reaches the handler, 503 without an app).
+        assert_eq!(bridge_route("POST", "/agent/freeze_event", r#"{"event":"freeze_detected"}"#).0, "503 Service Unavailable");
+    }
+
+    #[test]
+    fn wp0358_token_never_in_responses_or_events() {
+        // navigate, snapshot and dump forward only named fields to the WebView.
+        let lib = include_str!("lib.rs");
+        for name in ["fn agent_handle_navigate", "fn agent_handle_dump", "fn emit_agent_snapshot_request"] {
+            let start = lib.find(name).unwrap();
+            let block = &lib[start..start + lib[start..].find("\n}\n").unwrap()];
+            assert!(!block.contains("bridge_token"), "{name}");
+            let mut rest = block;
+            let mut emits = 0;
+            while let Some(at) = rest.find(".emit(") {
+                let call = &rest[at..at + rest[at..].find(");").unwrap()];
+                assert!(!call.contains("parsed") && !call.contains("body"), "{name} forwards the request: {call}");
+                emits += 1;
+                rest = &rest[at + 6..];
+            }
+            assert!(emits > 0, "{name}");
+        }
+        let snapshot = &lib[lib.find("fn agent_handle_snapshot").unwrap()..];
+        let snapshot = &snapshot[..snapshot.find("\n}\n").unwrap()];
+        assert!(!snapshot.contains(".emit(") && snapshot.contains("emit_agent_snapshot_request(&subfolder, &label, scroll_top)"));
+    }
+
+    #[test]
+    fn wp0359_bridge_dispatch_after_manual_branch() {
+        let source = include_str!("surreal_desktop_bridge.rs").replace("
+", "
+");
+        let command = &source[source.find("fn bridge_command_with").unwrap()..source.find("/// The job's current attempt").unwrap()];
+        // The pinned shape of tests/agentManual.test.ts stays: the gate, then the manual branch.
+        let gate = command.find("command_mutation_gate(request[\"command\"].as_str().unwrap_or_default(), actions_enabled)").unwrap();
+        let manual = command.find("if manual::serves(").unwrap();
+        let sourcebook = command.find("if super::sourcebook_commands::serves(").unwrap();
+        let matched = command.find("let output = match request[\"command\"].as_str() {").unwrap();
+        assert!(gate < manual && manual < sourcebook && sourcebook < matched);
+        assert!(command.contains("return super::sourcebook_commands::bridge_dispatch(&request, actor_verified);"));
+        // A Sourcebook command reaches the registry (no running app: NOT_READY 503 with its code).
+        let token = bridge_token();
+        let body = json!({"bridge_token": token, "actor_id": "test.agent", "operation_id": OPERATION,
+            "command": "sourcebook.journal.status", "input": {}}).to_string();
+        let response = bridge_route("POST", "/agent/command", &body);
+        assert_eq!(response.0, "503 Service Unavailable");
+        assert_eq!(parsed(&response)["code"], "NOT_READY");
+        assert!(!response.1.contains(token));
+        // The seat allow-list stays empty.
+        assert!(guard::SEAT_ALLOWED_COMMANDS.is_empty());
+    }
+
+    #[test]
+    fn wp0359_writes_follow_actions_enabled() {
+        let refusal = ("403 Forbidden",
+            r#"{"error":"live actions explicitly disabled; inspection remains available"}"#.to_string());
+        for command in ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.proof.hold_lock"] {
+            assert!(bridge_command_mutates(command), "{command}");
+            assert_eq!(command_mutation_gate(command, false), Err(refusal.clone()), "{command}");
+            assert_eq!(command_mutation_gate(command, true), Ok(()), "{command}");
+        }
+        for command in ["sourcebook.gallery.page", "sourcebook.gallery.count", "sourcebook.item.get",
+            "sourcebook.operation.cancel", "sourcebook.journal.status", "sourcebook.journal.verify"] {
+            assert!(!bridge_command_mutates(command), "{command}");
+            assert_eq!(command_mutation_gate(command, false), Ok(()), "{command}");
+        }
+        // Capabilities list the registry: no proof command outside --agent-headless (a unit test
+        // is no headless profile), each entry {name, effect, summary}.
+        let capabilities = bridge_capabilities();
+        let listed = capabilities["sourcebook_commands"].as_array().unwrap();
+        assert!(listed.iter().all(|entry| entry["name"] != "sourcebook.proof.hold_lock"));
+        assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.gallery.page" && entry["effect"] == "read"));
+        let writes = listed.iter().filter(|entry| entry["effect"] == "write").count();
+        assert_eq!(writes, if capabilities["actions_enabled"] == true { 6 } else { 0 });
     }
 }
 

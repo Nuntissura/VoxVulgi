@@ -1,0 +1,145 @@
+{
+  "id": "WP-0356",
+  "version": 1,
+  "title": "Sourcebook packet 0: spec sections, mock-ups, asset discovery and the first spikes",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0356_SOURCEBOOK_PACKET_0_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "i want vox vulgi to be the manager and bookkeeper of that work. and provide the tools agents can use.",
+        "we create a calender. place every public known event, show, appearence, photoshoot, undisclosed, on a timeline.",
+        "the problem i encountered whas mainly agents that did only surface look up and only went digging deep after pushing really hard.",
+        "the calender idea sticks, all older plans are abandonned. and we restart scrapejobs or restructure existing to comform with the new methods your teams proposes.",
+        "All defaults"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-sourcebook-defaults",
+      "date": "2026-12-03",
+      "operator_quotes": [
+        "All defaults"
+      ],
+      "decision": "The eight operator questions in governance/research/sourcing_manager_planning_20261203/OPERATOR_QUESTIONS.md take their defaults: accept the home-connection risk with stop-at-first-sign; first subject Summer (Lee Eunseo) of ODD YOUTH; gallery before calendar; name Sourcebook; start beside the open packets WP-0351 to WP-0355; older jobs later, newest first; X only after asking again.",
+      "spec": [
+        "governance/research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md decision O1"
+      ]
+    },
+    {
+      "id": "D-2026-12-03-names-scrape-id",
+      "date": "2026-12-03",
+      "operator_quotes": [
+        "no names event dates or locations in name, just a scrape id"
+      ],
+      "decision": "Every file and folder Sourcebook names carries only an opaque scrape id (files <scrape id>.<type> in opaque <3 hex> folders; hand-off folders named by a hand-off scrape id). No person, event, date, place, source or job in any name. The planned 'Make a readable copy' feature is removed.",
+      "supersedes": [
+        "SOURCEBOOK_PLAN.md readable copy (rounds 1 to 3)",
+        "operator question 6"
+      ],
+      "spec": [
+        "SOURCEBOOK_PLAN.md decision O3"
+      ]
+    },
+    {
+      "id": "D-2026-12-03-collection-all-ages",
+      "date": "2026-12-03",
+      "operator_quotes": [
+        "strip that ruling out of the plans. i want all images from predebut to current time."
+      ],
+      "decision": "Books, gallery, calendar, safety copy and exports keep every picture from pre-debut to now, with no age filter anywhere.",
+      "supersedes": [
+        "SOURCEBOOK_PLAN.md F15"
+      ],
+      "spec": [
+        "SOURCEBOOK_PLAN.md decisions O2 and O4"
+      ]
+    },
+    {
+      "id": "D-2026-12-03-facial-prefilter-and-metadata",
+      "date": "2026-12-03",
+      "operator_quotes": [
+        "there is no facial training hand off. i manually select images facial just pre filters the rubish.",
+        "name, date, location and other meta data should be held by vv, and shown in the galery. together with its notes and tags"
+      ],
+      "decision": "The Facial folder is a junk pre-filter; the operator selects pictures by hand afterward; VoxVulgi builds no training sets. VoxVulgi holds who, event, when (date, precision, confirmed or by date), where (venue and city), source and page, original title, size and scrape id for every item, never in file names, and the gallery shows them with the item's notes and tags: a caption line under each tile (on or off), the full block in the viewer, and filters by person, event, date range, place, tag and album.",
+      "supersedes": [
+        "SOURCEBOOK_PLAN.md training hand-off and its age exception"
+      ],
+      "spec": [
+        "SOURCEBOOK_PLAN.md decisions O4 and O5"
+      ]
+    }
+  ],
+  "acceptance": [
+    "PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain a section '## Sourcebook (WP-0356)' with stable rule IDs (VV-0356-POLICY-NNN, VV-0356-TD-NNN) for: scope and screens; names are scrape ids only; the collection keeps every picture with no age filter; VoxVulgi holds who, event, when, where and source for every item and the gallery shows them with notes and tags; the Facial folder is a junk pre-filter; colours come only from what VoxVulgi measured; one process-wide gate per site and manual actions honour waits; agents hand in, VoxVulgi fetches; journal and restore before any scrape-id-named file; Sourcebook never alters image-source rows it does not own. Existing spec text is not removed.",
+    "Static HTML mock-ups of Gallery, Viewer, Calendar, Subject and New exist under governance/mockups/WP-0356/, show only states the first subject can reach, show who, when, where, source, notes and tags under items, use no card UI, and are inspected in a hidden browser with a screenshot per screen.",
+    "An asset discovery run through the create-assets skill is recorded for the private-address table, canonical JSON, and any gallery, viewer, tag or note component; the result says reuse, extend or none, per candidate.",
+    "Spikes 1, 2, 3, 4, 6, 7 and 12 of SOURCEBOOK_PLAN.md (readiness checklist) each have an evidence folder under wp_runs/WP-0356/spike_NN/ with what was measured, the pass value and the result. Spikes 5 and 8 to 11 are carried by their packets.",
+    "Spike 1's result selects the normal or thin packet order; the choice is written into SOURCEBOOK_PLAN.md and the task board.",
+    "The live profile is read only: through read-only bridge commands when the operator's VoxVulgi is open, or (amended 2026-12-03, the app was closed) by copying the live database folder while VoxVulgi is closed and querying the copy with the pinned SurrealDB tool on a loopback port (spikes 1, 2, 7). Nothing is written to the operator's library, subscriptions, settings or jobs; the copy is deleted after the evidence is written.",
+    "All spike code lives in the throwaway worktree VoxVulgi_wt_spikes on branch spike/wp-0356, which is never merged; the main checkout changes only by governance files and evidence.",
+    "Task-board rows exist for WP-0357 to WP-0371 as BACKLOG, each linking its plan section; full contracts are written when each packet starts.",
+    "No GPU work. Version stays 0.2.1 and governance/release/BUILD_CHANGELOG.md is unchanged."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0356-MT-01",
+      "title": "Spec sections in PRODUCT_SPEC.md and TECHNICAL_DESIGN.md",
+      "status": "DONE: PRODUCT_SPEC.md VV-0356-POLICY-001..043 and TECHNICAL_DESIGN.md VV-0356-TD-001..055 (TD-051..055 from spike results); additions only"
+    },
+    {
+      "id": "WP-0356-MT-02",
+      "title": "Static HTML mock-ups and hidden-browser screenshots",
+      "status": "DONE: five static mock-ups in governance/mockups/WP-0356/, ten headless screenshots, inspected by agent and lead"
+    },
+    {
+      "id": "WP-0356-MT-03",
+      "title": "Asset discovery run (create-assets)",
+      "status": "DONE: asset bootstrap UPDATED at origin 388f29fb after the stale checkout and installed catalog copy were repaired on the operator's instruction; verdicts a-h in wp_runs/WP-0356/asset_discovery/summary.md; lead decisions E18-E22 in SOURCEBOOK_PLAN.md"
+    },
+    {
+      "id": "WP-0356-MT-04",
+      "title": "Spikes 1, 2, 7 on a copy of the live database taken while VoxVulgi is closed (read-only on the live profile)",
+      "status": "DONE: spike 1 FAIL (1 picture of 163,108 items; thin order), spike 2 PASS (13 YouTube subscriptions, max 1,291 items), spike 7 PASS (index 0.5 s, 200 rows 5.5 ms); live store byte-identical before and after; copy deleted"
+    },
+    {
+      "id": "WP-0356-MT-05",
+      "title": "Spikes 3, 4 on a hidden --agent-headless profile with fixture pictures",
+      "status": "DONE: spike 3 PASS once tiles load (200/200; cold 153/200), spike 4 FAIL (30 cold tiles 9.5 s; tile cache moves into packet 1)"
+    },
+    {
+      "id": "WP-0356-MT-06",
+      "title": "Spikes 6, 12 in the throwaway worktree (empty crate consumed by the engine; hard-link and local-import fixture)",
+      "status": "DONE: spike 6 PASS (lockfiles gain only the local crate; cargo check engine and src-tauri pass; start with an added table +11 ms), spike 12 PASS with a design change (own register-by-hash function)"
+    },
+    {
+      "id": "WP-0356-MT-07",
+      "title": "Order decision from spike 1; task-board rows WP-0357 to WP-0371",
+      "status": "DONE: thin order chosen from spike 1 and written into the plan; board rows WP-0357 to WP-0371 written"
+    }
+  ],
+  "files": [
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0356/",
+    "governance/workflow/TASK_BOARD.md",
+    "governance/research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0356/",
+  "verified_scope": [
+    "Spec sections (MT-01)",
+    "Mock-ups (MT-02)",
+    "Spikes 1, 2, 3, 4, 6, 7, 12 with evidence (MT-04 to MT-06)",
+    "Order decision: thin order (MT-07)",
+    "Board rows WP-0357 to WP-0371",
+    "Asset discovery (MT-03), 2026-12-03"
+  ],
+  "remaining_scope": [
+    "Commit when the operator asks"
+  ]
+}

@@ -1,0 +1,448 @@
+//! Workspace rules of the Sourcebook crates (WP-0359 A01, A02, A04; VV-0356-TD-003/004/005;
+//! WP-0364 A01, A02, VV-0364-TD-001/002: eight crates, voxvulgi_restore, voxvulgi_handoff and vv):
+//! the exact crate set, dependencies equal to the contract, only the host names the engine, no
+//! build script, no [features], no absolute path, at most 5,000 lines of src per crate, and no
+//! copied canonical-JSON functions anywhere under product/ (outside build output).
+//!
+//! Each rule is a function over a crates folder, so a planted violation in a temp copy proves the
+//! rule fails (wp0359_rules_fail_planted_violations).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MAX_SRC_LINES: usize = 5_000;
+
+fn engine() -> String {
+    ["voxvulgi", "_engine"].concat()
+}
+
+fn crates_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates folder").to_path_buf()
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n")
+}
+
+/// The exact dependency lines of interface.crates (whitespace removed), per crate and section.
+fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>>> {
+    let serde = r#"serde={version="1",features=["derive"]}"#;
+    let serde_json = r#"serde_json="1""#;
+    let kernel = r#"voxvulgi_kernel={path="../voxvulgi_kernel"}"#;
+    let annotations = r#"voxvulgi_annotations={path="../voxvulgi_annotations"}"#;
+    let journal = r#"voxvulgi_journal={path="../voxvulgi_journal"}"#;
+    let restore = r#"voxvulgi_restore={path="../voxvulgi_restore"}"#;
+    let handoff = r#"voxvulgi_handoff={path="../voxvulgi_handoff"}"#;
+    BTreeMap::from([
+        ("voxvulgi_tiles", BTreeMap::new()),
+        ("voxvulgi_kernel", BTreeMap::from([("dependencies", vec![serde, serde_json])])),
+        ("voxvulgi_annotations", BTreeMap::from([("dependencies", vec![kernel, serde, serde_json])])),
+        (
+            "voxvulgi_journal",
+            BTreeMap::from([(
+                "dependencies",
+                vec![
+                    kernel,
+                    serde,
+                    serde_json,
+                    r#"sha2="0.10.9""#,
+                    r#"hex="0.4.3""#,
+                    r#"handshake_canonical_json={git="https://github.com/Nuntissura/assets.git",rev="388f29fb7a152a0131f87fdae44ea7b558aac776"}"#,
+                ],
+            )]),
+        ),
+        (
+            "voxvulgi_sourcebook_host",
+            BTreeMap::from([
+                (
+                    "dependencies",
+                    vec![
+                        kernel,
+                        annotations,
+                        journal,
+                        restore,
+                        handoff,
+                        r#"voxvulgi_engine={path="../../engine"}"#,
+                        serde,
+                        serde_json,
+                        r#"sha2="0.10.9""#,
+                        r#"hex="0.4.3""#,
+                        r#"uuid={version="1.18.1",features=["v4"]}"#,
+                    ],
+                ),
+                ("dev-dependencies", vec![r#"tempfile="3.20.0""#]),
+            ]),
+        ),
+        (
+            "voxvulgi_restore",
+            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, handoff, serde, serde_json])]),
+        ),
+        (
+            "voxvulgi_handoff",
+            BTreeMap::from([("dependencies", vec![serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#])]),
+        ),
+        ("vv", BTreeMap::from([("dependencies", vec![kernel, journal, serde, serde_json])])),
+    ])
+}
+
+/// Sections of a manifest: name -> non-empty, non-comment lines without whitespace.
+fn sections(manifest: &str) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut current = String::new();
+    for line in manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if line.starts_with('[') {
+            current = line.trim_matches(|c| c == '[' || c == ']').to_owned();
+            out.entry(current.clone()).or_default();
+        } else {
+            out.entry(current.clone()).or_default().push(line.split_whitespace().collect());
+        }
+    }
+    out
+}
+
+fn crate_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    out.sort();
+    out
+}
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rs_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn check_crate_set_and_dependencies(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let contract = contract();
+    let names: Vec<String> = crate_dirs(root).into_iter().map(|(n, _)| n).collect();
+    let expected: Vec<String> = contract.keys().map(|k| k.to_string()).collect();
+    if names != expected {
+        problems.push(format!("crates folder holds {names:?}, expected {expected:?}"));
+    }
+    for (name, dir) in crate_dirs(root) {
+        let Some(want) = contract.get(name.as_str()) else { continue };
+        let manifest = sections(&read(&dir.join("Cargo.toml")));
+        for (section, lines) in &manifest {
+            let is_dependency_section = section.contains("dependencies");
+            if !is_dependency_section {
+                continue;
+            }
+            let wanted: Vec<String> = want.get(section.as_str()).map(|v| v.iter().map(|s| s.to_string()).collect()).unwrap_or_default();
+            let mut have = lines.clone();
+            let mut wanted_sorted = wanted.clone();
+            have.sort();
+            wanted_sorted.sort();
+            if have != wanted_sorted {
+                problems.push(format!("{name} [{section}] is {have:?}, the contract says {wanted_sorted:?}"));
+            }
+        }
+        for section in want.keys() {
+            if !manifest.contains_key(*section) {
+                problems.push(format!("{name} lacks [{section}]"));
+            }
+        }
+    }
+    problems
+}
+
+fn check_only_host_names_engine(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let needle = engine();
+    for (name, dir) in crate_dirs(root) {
+        let mut files = vec![dir.join("Cargo.toml")];
+        rs_files(&dir.join("src"), &mut files);
+        for file in files {
+            if read(&file).contains(&needle) && name != "voxvulgi_sourcebook_host" {
+                problems.push(format!("{} names the engine", file.display()));
+            }
+        }
+    }
+    problems
+}
+
+fn check_no_build_scripts_features_or_absolute_paths(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, dir) in crate_dirs(root) {
+        if dir.join("build.rs").exists() {
+            problems.push(format!("{name} has build.rs"));
+        }
+        let text = read(&dir.join("Cargo.toml"));
+        let manifest = sections(&text);
+        let package = manifest.get("package").cloned().unwrap_or_default();
+        for required in ["version.workspace=true", "edition.workspace=true", "publish=false"] {
+            if !package.iter().any(|l| l == required) {
+                problems.push(format!("{name} [package] lacks {required}"));
+            }
+        }
+        if package.iter().any(|l| l.starts_with("build=")) {
+            problems.push(format!("{name} sets a build script"));
+        }
+        if manifest.keys().any(|s| s == "features" || s.starts_with("target.")) {
+            problems.push(format!("{name} has [features] or target sections"));
+        }
+        let bytes = text.as_bytes();
+        for (i, window) in bytes.windows(3).enumerate() {
+            let drive = window[0].is_ascii_alphabetic() && window[1] == b':' && (window[2] == b'\\' || window[2] == b'/');
+            let preceded = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+            if drive && !preceded {
+                problems.push(format!("{name} manifest has a drive path near byte {i}"));
+            }
+        }
+        for quoted in text.split('"').skip(1).step_by(2) {
+            if quoted.starts_with('/') || quoted.starts_with('\\') || quoted.starts_with('~') {
+                problems.push(format!("{name} manifest has an absolute path {quoted:?}"));
+            }
+        }
+    }
+    problems
+}
+
+fn check_crate_size(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, dir) in crate_dirs(root) {
+        let mut files = Vec::new();
+        rs_files(&dir.join("src"), &mut files);
+        let lines: usize = files.iter().map(|f| read(f).lines().count()).sum();
+        if lines > MAX_SRC_LINES {
+            problems.push(format!("{name} src has {lines} lines (limit {MAX_SRC_LINES}); report it to the lead for a split"));
+        }
+    }
+    problems
+}
+
+/// Source lines of each crate's src/ (the size report of VV-0364-TD-001).
+fn crate_sizes(root: &Path) -> BTreeMap<String, usize> {
+    crate_dirs(root)
+        .into_iter()
+        .map(|(name, dir)| {
+            let mut files = Vec::new();
+            rs_files(&dir.join("src"), &mut files);
+            (name, files.iter().map(|f| read(f).lines().count()).sum())
+        })
+        .collect()
+}
+
+/// Names that would make vv reach a store, a network or another process (VV-0364-TD-027).
+const VV_FORBIDDEN_DEPENDENCIES: [&str; 9] = ["surreal", "reqwest", "hyper", "tokio", "ureq", "curl", "tauri", "rusqlite", "voxvulgi_sourcebook_host"];
+const VV_FORBIDDEN_SOURCE: [&str; 4] = ["std::net", "process::Command", "TcpStream", "UdpSocket"];
+
+fn check_vv_isolated(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let dir = root.join("vv");
+    let manifest = sections(&read(&dir.join("Cargo.toml")));
+    let bin = manifest.get("bin").cloned().unwrap_or_default();
+    if !(bin.iter().any(|l| l == r#"name="vv""#) && bin.iter().any(|l| l == r#"path="src/main.rs""#)) {
+        problems.push(format!("vv [[bin]] is {bin:?}, expected name vv and path src/main.rs"));
+    }
+    for (section, lines) in &manifest {
+        if !section.contains("dependencies") {
+            continue;
+        }
+        for line in lines {
+            if line.contains(&engine()) || VV_FORBIDDEN_DEPENDENCIES.iter().any(|f| line.contains(f)) {
+                problems.push(format!("vv [{section}] names {line}"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rs_files(&dir.join("src"), &mut files);
+    if files.is_empty() {
+        problems.push("vv has no src files".into());
+    }
+    for file in files {
+        let text = read(&file);
+        for needle in VV_FORBIDDEN_SOURCE.iter().copied().chain([engine().as_str(), "voxvulgi_annotations", "StorePort"]) {
+            if text.contains(needle) {
+                problems.push(format!("{} uses {needle}", file.display()));
+            }
+        }
+    }
+    problems
+}
+
+fn check_no_copied_canonical_json(product: &Path) -> Vec<String> {
+    let needles = [["fn jcs", "_bytes"].concat(), ["fn jcs", "_from_slice"].concat()];
+    let skip = ["build_target", "target", "node_modules", ".git", "dist"];
+    let mut problems = Vec::new();
+    let mut stack = vec![product.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !skip.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if name.ends_with(".rs") {
+                let text = read(&path);
+                for needle in &needles {
+                    if text.contains(needle.as_str()) {
+                        problems.push(format!("{} defines `{needle}`", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+fn assert_none(problems: Vec<String>) {
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn wp0359_crate_dependencies_match_contract() {
+    assert_none(check_crate_set_and_dependencies(&crates_dir()));
+}
+
+#[test]
+fn wp0359_only_host_names_engine() {
+    assert_none(check_only_host_names_engine(&crates_dir()));
+}
+
+#[test]
+fn wp0359_no_build_scripts_or_absolute_paths() {
+    assert_none(check_no_build_scripts_features_or_absolute_paths(&crates_dir()));
+}
+
+#[test]
+fn wp0359_crate_size_limit() {
+    assert_none(check_crate_size(&crates_dir()));
+}
+
+#[test]
+fn wp0359_no_copied_canonical_json() {
+    let product = crates_dir().parent().expect("product folder").to_path_buf();
+    assert!(product.join("Cargo.toml").exists(), "product workspace at {}", product.display());
+    assert_none(check_no_copied_canonical_json(&product));
+}
+
+#[test]
+fn wp0364_crate_list() {
+    let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        [
+            "voxvulgi_annotations",
+            "voxvulgi_handoff",
+            "voxvulgi_journal",
+            "voxvulgi_kernel",
+            "voxvulgi_restore",
+            "voxvulgi_sourcebook_host",
+            "voxvulgi_tiles",
+            "vv"
+        ]
+    );
+    // the size report (every crate's src/ stays under 5,000 lines)
+    let sizes = crate_sizes(&crates_dir());
+    for (name, lines) in &sizes {
+        println!("size report: {name} src {lines} lines");
+        assert!(*lines <= MAX_SRC_LINES, "{name} src has {lines} lines");
+    }
+    assert_eq!(sizes.len(), 8);
+}
+
+#[test]
+fn wp0364_vv_has_no_store_or_network_dependency() {
+    assert_none(check_vv_isolated(&crates_dir()));
+}
+
+#[test]
+fn wp0364_handoff_dependencies() {
+    let manifest = sections(&read(&crates_dir().join("voxvulgi_handoff").join("Cargo.toml")));
+    let mut deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    deps.sort();
+    assert_eq!(deps, [r#"hex="0.4.3""#, r#"serde={version="1",features=["derive"]}"#, r#"serde_json="1""#, r#"sha2="0.10.9""#]);
+    assert!(manifest.keys().filter(|s| s.contains("dependencies")).count() == 1, "no dev or build dependencies");
+    // only the host names voxvulgi_restore and voxvulgi_handoff besides restore itself
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let text = read(&dir.join("Cargo.toml"));
+        if text.contains("voxvulgi_restore") && !["voxvulgi_restore", "voxvulgi_sourcebook_host"].contains(&name.as_str()) {
+            panic!("{name} depends on voxvulgi_restore");
+        }
+        if text.contains("voxvulgi_handoff") && !["voxvulgi_handoff", "voxvulgi_restore", "voxvulgi_sourcebook_host"].contains(&name.as_str()) {
+            panic!("{name} depends on voxvulgi_handoff");
+        }
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn wp0359_rules_fail_planted_violations() {
+    // A temp copy inside the cargo target folder (left in place: tests delete nothing).
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0359_planted_{}_{nanos}", std::process::id()));
+    let crates = root.join("crates");
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let to = crates.join(&name);
+        fs::create_dir_all(&to).unwrap();
+        fs::copy(dir.join("Cargo.toml"), to.join("Cargo.toml")).unwrap();
+        copy_tree(&dir.join("src"), &to.join("src"));
+    }
+    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+    // the clean copy passes every rule
+    assert_none(check_crate_set_and_dependencies(&crates));
+    assert_none(check_only_host_names_engine(&crates));
+    assert_none(check_no_build_scripts_features_or_absolute_paths(&crates));
+    assert_none(check_crate_size(&crates));
+    assert_none(check_no_copied_canonical_json(&root));
+    assert_none(check_vv_isolated(&crates));
+
+    // vv reaching the network or a store is found (manifest and source)
+    let vv = crates.join("vv");
+    let vv_manifest = read(&vv.join("Cargo.toml"));
+    fs::write(vv.join("Cargo.toml"), format!("{vv_manifest}reqwest = \"0.12\"\n")).unwrap();
+    fs::write(vv.join("src").join("net.rs"), "use std::net::TcpStream;\n").unwrap();
+    let problems = check_vv_isolated(&crates);
+    assert!(problems.iter().any(|p| p.contains("reqwest")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("std::net")), "{problems:?}");
+    assert!(!check_crate_set_and_dependencies(&crates).is_empty(), "a vv dependency outside the contract");
+
+    let kernel = crates.join("voxvulgi_kernel");
+    let manifest = read(&kernel.join("Cargo.toml"));
+    // engine named outside the host, and a dependency not in the contract
+    fs::write(kernel.join("Cargo.toml"), format!("{manifest}{} = {{ path = \"../../engine\" }}\n", engine())).unwrap();
+    assert!(!check_only_host_names_engine(&crates).is_empty());
+    assert!(!check_crate_set_and_dependencies(&crates).is_empty());
+    // build script, [features], a drive path and an absolute path
+    fs::write(kernel.join("build.rs"), "fn main() {}\n").unwrap();
+    fs::write(kernel.join("Cargo.toml"), format!("{manifest}x = {{ path = \"C:/x\" }}\ny = {{ path = \"/x\" }}\n[features]\na = []\n")).unwrap();
+    let problems = check_no_build_scripts_features_or_absolute_paths(&crates);
+    for expected in ["build.rs", "[features]", "drive path", "absolute path"] {
+        assert!(problems.iter().any(|p| p.contains(expected)), "{expected} not found in {problems:?}");
+    }
+    // oversize src
+    fs::write(kernel.join("src").join("big.rs"), "//\n".repeat(MAX_SRC_LINES + 1)).unwrap();
+    assert!(!check_crate_size(&crates).is_empty());
+    // an extra crate folder
+    fs::create_dir_all(crates.join("voxvulgi_extra")).unwrap();
+    assert!(check_crate_set_and_dependencies(&crates).iter().any(|p| p.contains("voxvulgi_extra")));
+    // a copied canonical-JSON function
+    fs::write(root.join("copied.rs"), format!("pub {}(v: &[u8]) {{}}\n", ["fn jcs", "_bytes"].concat())).unwrap();
+    assert!(!check_no_copied_canonical_json(&root).is_empty());
+}

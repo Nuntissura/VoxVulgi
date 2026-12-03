@@ -1,0 +1,6 @@
+[package]
+name = "voxvulgi_tiles"
+description = "Sourcebook gallery tile cache (WP-0357): 480 px JPEG tiles, single flight, bounded queue, LRU eviction"
+version.workspace = true
+edition.workspace = true
+publish = false

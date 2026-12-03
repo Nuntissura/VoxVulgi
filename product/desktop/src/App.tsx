@@ -49,6 +49,7 @@ import {
   safeSessionStorageSet,
 } from "./lib/persist";
 import { installFreezeDetector, setFreezeDetectorPage } from "./lib/freezeDetector";
+import { GALLERY_SNAPSHOT_SETTLE_MS, isGalleryPageCurrentOrPending, logGallerySnapshotSettle, waitForGalleryTilesSettled } from "./shared/tiles/tilesSettled";
 import {
   buildAgentUiAudit,
   performAgentUiAction,
@@ -125,6 +126,7 @@ function buildVisualDebuggerDump(): Record<string, unknown> {
     localstorage_voxvulgi: ls,
     ui_preferences: { hydrated: preferenceSnapshot.hydrated, revision: preferenceSnapshot.revision, pending_count: preferenceSnapshot.pending_count, last_write_error: preferenceSnapshot.last_write_error, hydration_started_ms: preferenceSnapshot.hydration_started_ms, hydration_finished_ms: preferenceSnapshot.hydration_finished_ms },
     mounted_section_ids: mountedSectionIds,
+    gallery_tiles: window.__voxVulgiGalleryTiles?.() ?? null,
     console_buffer: consoleBuffer.slice(),
   };
 }
@@ -195,6 +197,10 @@ const LibraryPage = lazy(async () => {
   const mod = await import("./pages/LibraryPage");
   return { default: mod.LibraryPage };
 });
+const SourcebookPage = lazy(async () => {
+  const mod = await import("./features/sourcebook/SourcebookPage");
+  return { default: mod.SourcebookPage };
+});
 const SubtitleEditorPage = lazy(async () => {
   const mod = await import("./pages/SubtitleEditorPage");
   return { default: mod.SubtitleEditorPage };
@@ -211,6 +217,7 @@ type AppPage =
   | "tiktok_archive"
   | "image_archive"
   | "media_library"
+  | "sourcebook"
   | "jobs"
   | "diagnostics"
   | "options";
@@ -851,6 +858,7 @@ function parseStoredPage(raw: string | null): AppPage {
     case "tiktok_archive":
     case "image_archive":
     case "media_library":
+    case "sourcebook":
     case "jobs":
     case "diagnostics":
     case "options":
@@ -3516,6 +3524,8 @@ function App() {
     // @ts-ignore
     window.__voxVulgiRequestSnapshot = async (subfolder?: string, label?: string) => {
       try {
+        const settleStartedAt = performance.now();
+        if (isGalleryPageCurrentOrPending()) logGallerySnapshotSettle(await waitForGalleryTilesSettled(GALLERY_SNAPSHOT_SETTLE_MS), settleStartedAt);
         const canvas = await captureVisualDebuggerCanvas();
         const base64Data = canvas.toDataURL("image/png");
         return await invoke<string>("admin_save_snapshot", {
@@ -3628,6 +3638,8 @@ function App() {
                 });
               }
             }
+            const settleStartedAt = performance.now();
+            if (isGalleryPageCurrentOrPending()) logGallerySnapshotSettle(await waitForGalleryTilesSettled(GALLERY_SNAPSHOT_SETTLE_MS), settleStartedAt);
             const canvas = await captureVisualDebuggerCanvas();
             const base64Data = canvas.toDataURL("image/png");
             const absPath = await invoke<string>("admin_save_snapshot", {
@@ -4145,6 +4157,7 @@ function App() {
           onOpenLocalization={(itemId) => openLocalizationItem(itemId)}
         />
       ),
+      sourcebook: <SourcebookPage visible={page === "sourcebook"} />,
       jobs: <JobsPage visible={page === "jobs"} />,
       diagnostics: <DiagnosticsPage visible={page === "diagnostics"} />,
       options: <OptionsPage />,
@@ -4328,6 +4341,13 @@ function App() {
                   type="button"
                 >
                   Media Library
+                </button>
+                <button
+                  className={page === "sourcebook" ? "active" : ""}
+                  data-agent-action-id="navigation.sourcebook" data-agent-effect-class="read_only" onClick={() => switchPage("sourcebook")}
+                  type="button"
+                >
+                  Sourcebook
                 </button>
                 <button
                   className={page === "jobs" ? "active" : ""}

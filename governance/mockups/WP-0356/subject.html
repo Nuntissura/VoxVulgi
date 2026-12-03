@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourcebook mock-up: Subject (example data)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+<header class="topbar">
+  <span class="brand">VoxVulgi</span>
+  <nav class="appnav" aria-label="VoxVulgi pages">
+    <button type="button" data-agent-id="app-nav-localization">Localization Studio</button>
+    <button type="button" data-agent-id="app-nav-video-archiver">Video Archiver</button>
+    <button type="button" data-agent-id="app-nav-instagram-archiver">Instagram Archiver</button>
+    <button type="button" data-agent-id="app-nav-tiktok-archiver">TikTok Archiver</button>
+    <button type="button" data-agent-id="app-nav-image-archive">Image Archive</button>
+    <button type="button" data-agent-id="app-nav-media-library">Media Library</button>
+    <button type="button" data-agent-id="app-nav-sourcebook" class="active" aria-current="page">Sourcebook</button>
+    <button type="button" data-agent-id="app-nav-jobs">Jobs/Queue</button>
+    <button type="button" data-agent-id="app-nav-diagnostics">Diagnostics</button>
+    <button type="button" data-agent-id="app-nav-options">Options</button>
+  </nav>
+</header>
+<div class="sb-head">
+  <span class="sb-title">Sourcebook</span>
+  <nav class="tabs" aria-label="Sourcebook tabs">
+    <a href="new.html" data-agent-id="sb-tab-new">New</a>
+    <a href="calendar.html" data-agent-id="sb-tab-calendar">Calendar</a>
+    <a href="gallery.html" data-agent-id="sb-tab-gallery">Gallery</a>
+    <a href="subject.html" data-agent-id="sb-tab-subjects" aria-current="page">Subjects</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="example-flag" data-agent-id="sb-example-data-flag">Example data: mock-up, nothing here is real</span>
+  <button type="button" class="help" data-agent-id="sb-help-subjects" aria-label="Help for this tab">?</button>
+</div>
+<main class="page" data-agent-id="sb-page-subjects">
+<div class="strip">
+  <label class="vh" for="s-subject">Subject</label>
+  <select id="s-subject" data-agent-id="sb-subject-picker"><option>Summer (ODD YOUTH)</option><option>ODD YOUTH (group)</option></select>
+  <button type="button" data-agent-id="sb-subject-new">+ New subject</button>
+  <span class="spacer"></span>
+  <a class="linkbtn" href="calendar.html" data-agent-id="sb-subject-open-calendar">Open her calendar</a>
+  <a class="linkbtn" href="gallery.html" data-agent-id="sb-subject-open-gallery">Open her gallery</a>
+</div>
+<div class="subject-head">
+  <span class="ph v2"><span class="ph-label">portrait</span></span>
+  <div>
+    <h1 class="names">Summer <span class="hangul" lang="ko">이은서</span><span class="latin">Lee Eunseo</span></h1>
+    <div class="line">
+      <span>Member of <a href="#" data-agent-id="sb-subject-open-group">ODD YOUTH</a></span>
+      <span>Born <strong>2005-08-01</strong> <span class="muted small">(example)</span></span>
+      <span class="muted">Also known as: Eunseo, 은서</span>
+      <button type="button" class="btn-small" data-agent-id="sb-subject-edit">Edit names and dates</button>
+    </div>
+    <div class="lcd" data-agent-id="sb-subject-counts">
+      <span><strong>1,204</strong> pictures</span><span class="sep">|</span><span><strong>96</strong> videos</span><span class="sep">|</span>
+      <span><strong>47</strong> events</span><span class="sep">|</span><span>next: Year-end music festival stage, Sat 6 Dec</span>
+    </div>
+    <div class="note"><label for="s-note">Note</label><input type="text" id="s-note" value="Main dancer. Check the fan sign pictures for the white dress." data-agent-id="sb-subject-note"><span class="small muted" data-agent-id="sb-subject-note-state">Saved</span></div>
+  </div>
+</div>
+<div class="scroller" data-agent-id="sb-subject-lists" tabindex="0" aria-label="Archives and sources">
+<h2 class="section">Archives you already have <button type="button" class="btn-small" data-agent-id="sb-subject-link-archive">Link an archive&hellip;</button> <span class="muted small" style="text-transform:none;letter-spacing:0;font-weight:400">Linking starts no download; the archiver keeps fetching as before.</span></h2>
+<table class="list" data-agent-id="sb-subject-archives">
+  <thead><tr><th>Account</th><th>Service</th><th>What enters her book</th><th>Items</th><th>Last checked</th><th></th></tr></thead>
+  <tbody>
+    <tr><td>ODD YOUTH official (example)</td><td>YouTube</td><td>Group account: only items whose title names her, or that you add</td><td>96 videos</td><td>30 Nov, 14:05</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-archive-youtube-unlink">Unlink</button></td></tr>
+    <tr><td>ODD YOUTH official (example)</td><td>Instagram</td><td>Group account: posts and reels naming her; stories left out</td><td>410 posts</td><td>30 Nov, 09:30</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-archive-instagram-unlink">Unlink</button></td></tr>
+    <tr><td>ODD YOUTH official (example)</td><td>TikTok</td><td>Group account: only items naming her</td><td>133 videos</td><td>30 Nov, 11:12</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-archive-tiktok-unlink">Unlink</button></td></tr>
+    <tr class="unlinked"><td>Another subscription you have (example)</td><td>YouTube</td><td>Not linked</td><td>58 videos</td><td>30 Nov, 16:40</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-archive-youtube-2-link">Link</button></td></tr>
+  </tbody>
+</table>
+<h2 class="section">Sources</h2>
+<table class="list" data-agent-id="sb-subject-sources">
+  <thead><tr><th>Source</th><th>Kind</th><th>State</th><th>Read back to</th><th></th></tr></thead>
+  <tbody>
+    <tr class="group"><td colspan="5">Reachable: 6 (VoxVulgi can read these)</td></tr>
+    <tr><td>ODD YOUTH official (YouTube)</td><td>Linked archive</td><td><span class="state green">Read to its end</span></td><td>first upload, 1 Mar 2025 &middot; last full read 30 Nov</td><td class="act"></td></tr>
+    <tr><td>ODD YOUTH official (Instagram)</td><td>Linked archive</td><td><span class="state green">Read to its end</span></td><td>first post, 4 Mar 2025 &middot; last full read 30 Nov</td><td class="act"></td></tr>
+    <tr><td>ODD YOUTH official (TikTok)</td><td>Linked archive</td><td><span class="state green">Read to its end</span></td><td>first video, 10 Mar 2025 &middot; last full read 30 Nov</td><td class="act"></td></tr>
+    <tr><td>Wikimedia Commons</td><td>Public site</td><td><span class="state green">Read to its end</span></td><td>312 files, oldest 14 Sep 2026 &middot; last full read 30 Nov</td><td class="act"></td></tr>
+    <tr><td>asiachan</td><td>Public site</td><td><span class="state wait">Waiting: refused us at 09:42; next try 14:20</span></td><td>first post, 2 Apr 2025 &middot; last full read 30 Nov</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-source-asiachan-details">Details</button></td></tr>
+    <tr><td>Newsen</td><td>Public site</td><td><span class="state green">Read to its end</span></td><td>first article, 1 Mar 2025 &middot; last full read 30 Nov</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-source-newsen-pause">Pause</button></td></tr>
+    <tr class="group"><td colspan="5">Out of reach: 21 (known, but VoxVulgi cannot read them in this version)</td></tr>
+    <tr><td>Fan accounts on X</td><td>21 accounts</td><td><span class="oor">Out of reach: 21</span></td><td>&ndash;</td><td class="act"><span class="muted small">Never makes anything green</span></td></tr>
+    <tr><td colspan="5" class="muted small">Mentioned, not listed: 12 sites and @names seen on pages VoxVulgi read. <a href="#" data-agent-id="sb-subject-mentioned-details">Details</a></td></tr>
+    <tr class="group"><td colspan="5">Proposed: 1 (suggested by an agent; counts for nothing until you accept)</td></tr>
+    <tr><td>A fan picture site (example)</td><td>Suggested by agent seat 1</td><td><span class="state plain">Test read: her name on 2 of 12 items</span></td><td>&ndash;</td><td class="act"><button type="button" class="btn-small" data-agent-id="sb-subject-proposed-1-accept">Accept</button> <button type="button" class="btn-small" data-agent-id="sb-subject-proposed-1-reject">Reject</button></td></tr>
+  </tbody>
+</table>
+</div>
+</main>
+</div>
+</body>
+</html>

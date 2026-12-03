@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourcebook mock-up: New (example data)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+<header class="topbar">
+  <span class="brand">VoxVulgi</span>
+  <nav class="appnav" aria-label="VoxVulgi pages">
+    <button type="button" data-agent-id="app-nav-localization">Localization Studio</button>
+    <button type="button" data-agent-id="app-nav-video-archiver">Video Archiver</button>
+    <button type="button" data-agent-id="app-nav-instagram-archiver">Instagram Archiver</button>
+    <button type="button" data-agent-id="app-nav-tiktok-archiver">TikTok Archiver</button>
+    <button type="button" data-agent-id="app-nav-image-archive">Image Archive</button>
+    <button type="button" data-agent-id="app-nav-media-library">Media Library</button>
+    <button type="button" data-agent-id="app-nav-sourcebook" class="active" aria-current="page">Sourcebook</button>
+    <button type="button" data-agent-id="app-nav-jobs">Jobs/Queue</button>
+    <button type="button" data-agent-id="app-nav-diagnostics">Diagnostics</button>
+    <button type="button" data-agent-id="app-nav-options">Options</button>
+  </nav>
+</header>
+<div class="sb-head">
+  <span class="sb-title">Sourcebook</span>
+  <nav class="tabs" aria-label="Sourcebook tabs">
+    <a href="new.html" data-agent-id="sb-tab-new" aria-current="page">New</a>
+    <a href="calendar.html" data-agent-id="sb-tab-calendar">Calendar</a>
+    <a href="gallery.html" data-agent-id="sb-tab-gallery">Gallery</a>
+    <a href="subject.html" data-agent-id="sb-tab-subjects">Subjects</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="example-flag" data-agent-id="sb-example-data-flag">Example data: mock-up, nothing here is real</span>
+  <button type="button" class="help" data-agent-id="sb-help-new" aria-label="Help for this tab">?</button>
+</div>
+<main class="page" data-agent-id="sb-page-new">
+<div class="newcols">
+<div class="scroller" data-agent-id="sb-new-list" tabindex="0" aria-label="What is new">
+  <div class="since" data-agent-id="sb-new-since">While you were away: <strong>since yesterday 22:10</strong></div>
+  <div class="sentences">
+    <p>VoxVulgi fetched waiting links on 2 sites and found <strong>46 new pictures</strong> for <strong>5 events</strong>.</p>
+    <p>One site refused a request, so VoxVulgi stopped reading it until 14:20.</p>
+    <p><strong>5 things</strong> wait for you below.</p>
+  </div>
+  <h2 class="section">Waiting for you</h2>
+  <ul class="waitlist" data-agent-id="sb-new-waiting">
+    <li><span class="msg"><span class="state wait">Waiting</span> asiachan refused a request at 09:42; next try 14:20.</span><button type="button" class="btn-small" data-agent-id="sb-new-wait-1-details">Details</button></li>
+    <li><span class="msg"><span class="state wait">Waiting</span> You handed in 4 links on a site VoxVulgi has never read; it needs your yes first.</span><button type="button" class="btn-small btn-primary" data-agent-id="sb-new-wait-2-allow">Allow this site</button></li>
+    <li><span class="msg">12 pictures sit on &ldquo;Fan sign, Yeouido&rdquo; by date only.</span><button type="button" class="btn-small" data-agent-id="sb-new-wait-3-look">Look</button></li>
+    <li><span class="msg">3 events from your notes arrived unconfirmed.</span><button type="button" class="btn-small" data-agent-id="sb-new-wait-4-review">Review</button></li>
+    <li><span class="msg">1 source an agent suggested waits for you.</span><button type="button" class="btn-small" data-agent-id="sb-new-wait-5-review">Review</button></li>
+  </ul>
+  <h2 class="section">New pictures per event</h2>
+  <ul class="perevent" data-agent-id="sb-new-per-event">
+    <li><div><span class="ttl">Fan sign, Yeouido</span> <span class="muted small">29 Nov</span><br><span class="state green">Dug: 6 of 27 known sources</span> <span class="delta">12 &rarr; 31</span></div><span class="tiles"><span class="ph"></span><span class="ph v2"></span><span class="ph v3"></span><span class="ph v4"></span></span><button type="button" class="btn-small" data-agent-id="sb-new-event-1-see">See</button></li>
+    <li><div><span class="ttl">Music show pre-recording</span> <span class="muted small">14 Nov</span><br><span class="state amber">Partly: 2 asiachan links wait</span> <span class="delta">29 &rarr; 41</span></div><span class="tiles"><span class="ph"></span><span class="ph v2"></span><span class="ph v3"></span><span class="ph v3 vid"></span></span><button type="button" class="btn-small" data-agent-id="sb-new-event-2-see">See</button></li>
+    <li><div><span class="ttl">Airport departure</span> <span class="muted small">2 Oct</span><br><span class="state amber">Partly: 3 handed-in links not fetched</span> <span class="delta">6 &rarr; 9</span></div><span class="tiles"><span class="ph"></span><span class="ph v2"></span><span class="ph v3"></span></span><button type="button" class="btn-small" data-agent-id="sb-new-event-3-dig">Dig deeper</button></li>
+    <li><div><span class="ttl">Showcase</span> <span class="muted small">30 Aug</span><br><span class="state green">Dug: 5 of 27 known sources</span> <span class="delta">213 &rarr; 214</span></div><span class="tiles"><span class="ph"></span></span><button type="button" class="btn-small" data-agent-id="sb-new-event-4-see">See</button></li>
+    <li><div><span class="ttl">No event yet</span> <span class="muted small">grouped by date</span><br><span class="delta">0 &rarr; 3</span></div><span class="tiles"><span class="ph"></span><span class="ph v2"></span><span class="ph v3"></span></span><button type="button" class="btn-small" data-agent-id="sb-new-event-5-place">Place</button></li>
+  </ul>
+</div>
+<div class="side" data-agent-id="sb-new-side">
+  <h2 class="section">Next 7 days</h2>
+  <ul class="next7" data-agent-id="sb-new-next7">
+    <li><strong>Sat 6 Dec</strong> Year-end music festival stage<span class="t">18:00 Seoul &middot; 10:00 your time &middot; Gocheok Sky Dome</span></li>
+    <li><strong>Tue 9 Dec</strong> Music show broadcast<span class="t">18:00 Seoul &middot; 10:00 your time</span></li>
+  </ul>
+  <h2 class="section">Can you trust this?</h2>
+  <p class="trust" data-agent-id="sb-new-trust">Every colour comes from what VoxVulgi read itself. Agents saying &ldquo;done&rdquo; change nothing. <span class="oor">Out of reach: 21</span> fan accounts on X.</p>
+  <p class="closed" data-agent-id="sb-new-closed">VoxVulgi was closed from 23:10 to 09:00; nothing was read.</p>
+  <p class="closed">4 questions wait for an agent.</p>
+  <h2 class="section">How thorough</h2>
+  <div class="row">
+    <div class="seg" role="group" aria-label="How thorough">
+      <button type="button" aria-pressed="false" data-agent-id="sb-new-thorough-quick">Quick</button>
+      <button type="button" aria-pressed="true" data-agent-id="sb-new-thorough-normal">Normal</button>
+      <button type="button" aria-pressed="false" data-agent-id="sb-new-thorough-everything">Everything</button>
+    </div>
+    <button type="button" data-agent-id="sb-new-pause-all">&#10074;&#10074; Pause all</button>
+  </div>
+  <p class="hint">Normal: read each source to its end once, then check weekly.</p>
+  <h2 class="section">I found one you missed</h2>
+  <div class="row">
+    <label for="n-missed" class="vh">Paste a link to a picture or page</label>
+    <input type="text" id="n-missed" placeholder="Paste a link here" data-agent-id="sb-new-missed-input">
+    <button type="button" data-agent-id="sb-new-missed-add">Add</button>
+  </div>
+  <p class="hint">Found by you, missed by VoxVulgi so far: 0</p>
+</div>
+</div>
+</main>
+</div>
+</body>
+</html>

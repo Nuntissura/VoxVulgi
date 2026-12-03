@@ -1,0 +1,948 @@
+{
+  "id": "WP-0359",
+  "version": 1,
+  "title": "Sourcebook packet 3: four crates (kernel, annotations, journal, sourcebook host), store port, one command registry, schema step after database readiness, safety-copy journal with the save lock, notes under the item, Hide everywhere with a Hidden filter, register-by-hash, and the gallery's index-backed first-page query (A27 carried from WP-0357); spike 5",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 3 (WP-0359: four crates, port, registry, schema step, journal, notes, hide everywhere; proof 'Replay equals rows; window live under a 60 s lock; spike 5'; needs 2) and the 'Every packet' line; thin order 0, 1, 2, 3, 8 (packet 8 = WP-0364 restore follows this packet)",
+    "SOURCEBOOK_PLAN.md topic capture (save lock: only journal append and Sourcebook commit; lock order save lock then engine write lock; code holding the write lock never takes the save lock; debug lock-order assertion in the kernel; spike 5 runs with it)",
+    "SOURCEBOOK_PLAN.md topic packet-0-results (spike 6 workspace exclude; spike 7 tag index; spike 12 register-by-hash; asset discovery rerun before packet 3)",
+    "SOURCEBOOK_PLAN.md topic age-rule ('Names and what VoxVulgi keeps': opaque names only; notes held by VoxVulgi and shown in the gallery)",
+    "SOURCEBOOK_PLAN.md Appendix C (sb_note, sb_item keyed by library item id; journal lines field-level with rev and after; restore is packet 8), Appendix E rows Save, Reads, Journal, Disks, Saving, Journal copies, Shutdown, Appendix F manual topic 3, Appendix G (crates, rules, engine hooks)",
+    "SOURCEBOOK_PLAN.md decisions E1 to E3, E15 to E22, O2 to O5; spike table row 5 (pass values and fallback)",
+    "TECHNICAL_DESIGN.md VV-0356-TD-001 to 024, 042, 045, 049, 052, 053; VV-0357-TD-002 (gallery reads through library_collection_snapshot; amended here), VV-0357-TD-011, 016, 024, 025; VV-0358-TD-010 to 013 (command credentials, seat allow-list empty)",
+    "PRODUCT_SPEC.md VV-0356-POLICY-008, 009, 011, 012, 036, 037, 040, 041, 043",
+    "WP-0357 contract decision D-2026-12-03-wp0357-a27-moved and P16 evidence (wp_runs/WP-0357/p16_scale/p16_result.json)",
+    "wp_runs/WP-0356/spike_06/summary.md, wp_runs/WP-0356/spike_12/summary.md, wp_runs/WP-0356/asset_discovery/summary.md, wp_runs/WP-0356/db_copy_setup.md"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults",
+        "Name, date, location and other meta data should be held by vv, and shown in the gallery, together with its notes and tags."
+      ],
+      "note": "Plan approved with all defaults (O1) and O2 to O5. Packet 3 brings notes under the item, Hide everywhere and the safety copy that later packets extend."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule after an incident, relayed by the lead. It binds every microtask of this packet (decision D-2026-12-03-wp0359-standing-rule)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-wp0359-lead",
+      "date": "2026-12-03",
+      "by": "lead (WP-0356 plan owner), within operator decision O1",
+      "decision": [
+        "1. Scope: crates voxvulgi_kernel (store port trait, typed errors, ids, dates, command descriptor, lock-order assertion), voxvulgi_annotations (notes, hide; tags arrive in packet 4), voxvulgi_journal (line format, append, replay, two copies, checkpoint; restore is packet 8), voxvulgi_sourcebook_host (the only crate naming the engine; implements registration, the registry, register-by-hash per VV-0356-TD-053, built and unit-tested now, used from packet 9); tables sb_note and sb_item (keyed by library item id; hash, hidden everywhere, removed); one schema step after database readiness that also works in Safe Mode; one command registry; notes under the item in the viewer and a caption marker when a note exists; 'Hide everywhere' in the viewer and the gallery's Hidden filter; the journal written for every Sourcebook save; the save lock covers only journal append and commit, is never held across file, network or child-process work, and code holding the engine write lock never takes it; lock-order assertion; saves on the blocking worker, never the window thread.",
+        "2. A27 carried from WP-0357: an index-backed first-page query for the Sourcebook gallery through the store port (not library_collection_snapshot), proven on a fresh copy of the live store taken while the operator's VoxVulgi is closed (as WP-0356 MT-04: live listing identical before and after). Target: first screen of All, Pictures and Videos each within 2,000 ms. The Media Library page and its commands stay untouched. An engine schema index on library_item, if needed, is named and added additively (IF NOT EXISTS) through the new schema step.",
+        "3. Spike 5 runs inside this packet with the plan's pass values (95% of saves under 300 ms, none over 5 s; a 200-row chunk holds the lock under 250 ms; cancel within 1 s; no lock-order failure; count under 500 ms at 3 million rows); on failure the plan's fallback (own serialiser for sb_ tables; no gallery totals) applies and is recorded.",
+        "4. Canonical JSON for journal lines comes from the shared asset shared/handshake_canonical_json through a git dependency pinned to a revision of https://github.com/Nuntissura/assets.git (no absolute path), into the cargo cache once; governed builds run offline. A forced serde patch bump 1.0.228 -> 1.0.229 is acceptable only if no other version changes. If the git dependency cannot work with the offline build, stop and report rather than copy the asset.",
+        "5. Crates stay small (split at about 5,000 lines); a crate boundary is a transaction boundary; only the host crate names the engine, enforced by a manifest test.",
+        "6. Startup: the schema step runs in the database-ready phase (VV-STARTUP-001 to 004) with the startup-order regression tests kept; shutdown joins Sourcebook workers before the store stops (VV-DBRUNTIME-005).",
+        "7. Operator compile rules: check for another agent's cargo, rustc or link and wait; warm product/desktop/build_target/cargo_cache; -j 4; offline; bundled test and build runs. Builds keep version 0.2.1 and governance/release/BUILD_CHANGELOG.md. Nothing is committed until the operator asks. No GPU.",
+        "8. The standing rule binds every microtask.",
+        "9. Microtasks with disjoint files: MT-01 crates kernel, annotations, journal with pure unit tests; MT-02 host crate, engine port file, schema step, registry, register-by-hash, the A27 query, Tauri and bridge wiring; MT-03 frontend (notes, hide everywhere, Hidden filter, the gallery's switch to the new query, manual topic); MT-04 spec rules first (S0), then build, spike 5, the A27 scale proof, the hidden-app proof and close-out."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0359-standing-rule",
+      "date": "2026-12-03",
+      "by": "lead, relaying the operator",
+      "decision": "No microtask runs any command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than a test server the microtask started itself in memory. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0359/, to isolated profiles and copies the microtask creates, and to the cargo target cache. Proof profiles, store copies and synthetic stores are left in place and listed in summary.md under 'Left for the lead'; the lead removes them with the operator's permission (open decision 1). Editing a listed file is a normal edit, never a revert: a microtask never restores another agent's version of a file."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-skeleton-first",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the workspace layout; lead to confirm",
+      "decision": "Cargo rewrites product/Cargo.lock whenever any workspace member's manifest changes, so the four crate manifests are written once, before parallel work, by MT-01 step S1 (skeleton): the exact Cargo.toml of each of the four crates as interface.crates states (host included, with an empty src/lib.rs that only says `//! WP-0359 MT-02 fills this crate.`), and product/Cargo.lock resolved once. After S1 no microtask edits any crate manifest or product/Cargo.lock; a needed change stops the microtask and goes to the lead, who updates interface.crates first. MT-02 owns everything under crates/voxvulgi_sourcebook_host/ except Cargo.toml."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-lock-seeding",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "The host crate depends on the engine by path, so product/Cargo.lock resolves the engine's whole dependency tree. To keep the versions the workspace tests compile identical to the shipped app, S1 seeds product/Cargo.lock from product/desktop/src-tauri/Cargo.lock: copy that file's text to product/Cargo.lock (a new write of the workspace lock, after saving the current product/Cargo.lock to wp_runs/WP-0359/mt01/lock_before/), then run `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/ so cargo prunes unused entries and keeps every still-valid locked version (cargo keeps previously locked versions it can reuse). The check scripts/lock_compare.py (MT-01 creates it under wp_runs/WP-0359/mt01/) asserts: every package present in both product/Cargo.lock and src-tauri/Cargo.lock has the same version and source, before and after MT-02 adds the host to src-tauri."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-canonical-json-dependency",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the cargo cache and the asset repository; lead to confirm",
+      "decision": [
+        "Pin: handshake_canonical_json = { git = \"https://github.com/Nuntissura/assets.git\", rev = \"388f29fb7a152a0131f87fdae44ea7b558aac776\" } in crates/voxvulgi_journal/Cargo.toml only. 388f29fb is the head of origin codex/handpick and of the local asset checkout D:/Projects/LLM projects/.assets/assets (read 2026-12-03); the last commit touching shared/handshake_canonical_json is 40c4fde4 ('Preserve literal JSON keys with raw_value enabled'), an ancestor of the pin.",
+        "Already in the cargo cache: ~/.cargo/git/db/assets-e692370c83ff40ed holds commit 388f29fb and ~/.cargo/git/checkouts/assets-e692370c83ff40ed/388f29f holds the checkout (created 2026-11-30, by another project's fetch); its shared/handshake_canonical_json is byte-identical to the asset checkout (diff -r, 2026-12-03); it is the only package of that name in the repository. Registry crates needed are cached: serde, serde_core, serde_derive 1.0.229; serde_json_canonicalizer 0.4.1; ryu-js 1.0.3; syn 3.0.9. So the first offline resolution needs no network.",
+        "One network fetch only if the pin must move: S2 of MT-01 reruns the create-assets before-use bootstrap and parity check (GLOBAL-ASSETS-006, 014; asset_discovery summary 'Rerun before packets 3 and 11'); if origin has a newer commit that changes shared/handshake_canonical_json, the lead approves the new rev, and MT-01 runs exactly one `cargo fetch --manifest-path product/Cargo.toml --target x86_64-pc-windows-msvc` with network allowed, recording ~/.cargo/git/db and ~/.cargo/registry/cache listings before and after (only the assets git db and any newly required crates may change). Every later cargo call is --offline / CARGO_NET_OFFLINE=true, the governed build included (build_desktop_target.ps1 uses the default CARGO_HOME, so the same cache serves it).",
+        "Lockfile deltas allowed, nothing else: product/engine/Cargo.lock: + voxvulgi_kernel package entry and its line in voxvulgi_engine's dependency list (spike 6 shape; kernel depends only on serde and serde_json, already there). product/desktop/src-tauri/Cargo.lock: + local voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_sourcebook_host; + handshake_canonical_json 0.1.0 (git source, pinned rev); + serde_json_canonicalizer 0.4.1; + ryu-js 1.0.3; + syn 3.0.9 (serde_derive 1.0.229 requires syn 3; src-tauri has syn 1.0.109 and 2.0.116 only); serde, serde_core, serde_derive 1.0.228 -> 1.0.229; one dependency line in the desktop package. product/library-query/Cargo.lock: unchanged. If cargo wants any other version change (for example proc-macro2, quote, serde_json, sha2), the microtask stops and reports; it never runs cargo update.",
+        "Feature change, not a version change: serde_json_canonicalizer 0.4.1 enables serde_json feature float_roundtrip, which Cargo feature unification turns on for the whole desktop binary (floats parsed with correct rounding; tauri already enables raw_value, which the asset's own suite covers). MT-02 records `cargo tree --offline -e features -i serde_json --target x86_64-pc-windows-msvc` in src-tauri before and after; accepting this is open decision 2.",
+        "No copy: no file of handshake_canonical_json is copied into the repo; a test greps the repo's product/ tree (excluding build_target) for `fn jcs_bytes` and `fn jcs_from_slice` and expects none.",
+        "If cargo cannot resolve or build the git dependency offline in product/ or src-tauri (for example a git checkout error), the microtask stops and the packet records open decision 3 for the lead; it never vendors or copies the asset."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0359-store-port",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the engine code; lead to confirm",
+      "decision": "The engine's store client keeps `query` pub(crate) (surreal_trial.rs:285), so Sourcebook reaches it through the kernel trait `StorePort` (interface.kernel) implemented for `SurrealTrial` in one new engine file product/engine/src/sourcebook_port.rs, declared by one line `pub mod sourcebook_port;` in product/engine/src/lib.rs, with one manifest line `voxvulgi_kernel = { path = \"../crates/voxvulgi_kernel\" }` in product/engine/Cargo.toml (VV-0356-TD-005). No other engine file changes in this packet. The port maps the engine's error strings (surreal_trial.rs:311-334: 'storage is slow', 'SurrealDB transaction conflicted', 'SurrealDB statement failed', any other) to typed StoreError values; because the engine drops THROW texts (surreal_trial.rs:325-334), Sourcebook commits detect revision conflicts from returned values, never from THROW messages (decision save-sequence)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-save-sequence",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": [
+        "Every Sourcebook write runs on a blocking worker in this order: (1) validate input and resolve the items' identity (library rows) and current Sourcebook rows with reads (no lock); (2) annotations builds a WritePlan: journal entry drafts plus one conditional transaction; (3) enter the process-wide SaveGate (kernel; lock level SaveLock; at most 4 waiting, the 5th gets BUSY at once; a waiting save polls its cancel flag every 50 ms); (4) journal primary append of all the plan's lines with one write and sync_data; a failure ends the save with JOURNAL_FAILED and nothing is committed; (5) port.commit of the conditional transaction, which applies the whole chunk only if every row's rev still equals the expected rev and returns the current revs; (6) if the commit applied: release; if a rev differed: append one void line per appended line, release, and for hide retry from (1) at most 3 times with a 50 ms pause, for notes answer REV_CONFLICT (the client's expected_rev was stale); if the commit failed or its outcome is unknown (timeout): append void lines, release, answer the typed store error; if a void append fails: the host sets saves_enabled false with the reason 'Safety copy needs repair; restart VoxVulgi' until the startup repair runs.",
+        "Nothing else happens under the SaveGate: no library read, no file work other than the primary append, no mirror write, no network other than the one localhost commit, no child process (VV-0356-TD-018). Packet 3 commits do not take the engine write lock: sb_ tables have one writer (Sourcebook, serialised by the SaveGate) and SurrealDB transactions are atomic. StorePort::with_engine_write_lock exists, asserts lock order and is used in this packet only by the proof command sourcebook.proof.hold_lock.",
+        "Idempotency: every write carries an operation id (UUID); rows store last_op_id and last_op_hash (SHA-256 of the canonical input); a write whose op id equals the target row's last_op_id with the same hash returns the stored outcome and writes no line; the same op id with another input is OPERATION_REUSED."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0359-journal-format",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "One line per field change, encoded with handshake_canonical_json::jcs_bytes (RFC 8785) plus '\\n', schema interface.journal.line. Lines chain by `prev` (lowercase hex SHA-256 of the previous line's bytes without '\\n'; 64 zeros for seq 1). Integers stay at or below 9,007,199,254,740,991 (the asset's exact-integer bound; the writer refuses larger). Keys carry the library item id plus its media_path, service and media_id when known and hash when known, so packet 8's restore can map items by hash or canonical id (VV-0356-TD-020, TD-023). Files are named only by segment number (`sbj_00000001.jsonl`); no person, event, date, place, source or job appears in any journal file or folder name (VV-0356-POLICY-005)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-journal-location",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Primary: `<sourcebook data root>/safety_copy/`, where the data root is the path in `<config dir>/sourcebook_data_dir.txt` when present, else `<app data>/sourcebook_data` (AppPaths::base_dir). Mirror: `<app data>/sourcebook/safety_copy_mirror/`, caught up from the primary's tail by a background thread and compared by last sequence number (VV-0356-TD-022, E4). Until the operator picks a folder, primary and mirror sit on one volume; Options and sourcebook.journal.status say so in one plain sentence. The setting follows the tile-cache pattern (VV-0357-TD-017): `sourcebook_data_dir_status`, `sourcebook_data_dir_set {path, createIfMissing}`, `sourcebook_data_dir_use_default {createIfMissing}`; a move copies every primary segment to the new folder, verifies each by SHA-256 and the chain, then switches under the SaveGate; the old folder is left as it is (nothing is deleted). Isolated profiles refuse a folder outside the profile. No drive letter or user path in product code (GLOBAL-PORTABILITY)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-gallery-query",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the engine code and WP-0357 P16; lead to confirm",
+      "decision": [
+        "Why today's path is slow (WP-0357 P16 on the live copy): library_collection_snapshot pulls every library_item row of the table (surreal_desktop_library.rs:511-523, `SELECT VALUE [...] FROM library_item`) over the HTTP RPC as JSON, 163,108 rows, plus width, height and codec columns for Pictures and Videos (:437-454), deserialises them, filters and sorts them all in Rust (:584-651), and returns all 163k ids to the WebView (:776-795); one projection runs at a time (LIBRARY_PROJECTION, surreal_desktop_mode.rs:212). That cost 2,028 to 2,284 ms per kind. Then the first library_query_rows (200 rows with their lineage, identity and title context) took 6,371 ms on the first call after start and 54 ms on the next one with the same rows (p16_result.json pairs 1 and 3): a cold-start cost of the hydration.",
+        "Fix: one read command `sourcebook.gallery.page` in the host, through the store port. All and Videos walk library_item newest first through the existing index idx_vv_library_status_created (file_status, created_at_ms; surreal_desktop_bootstrap.rs:101) with a keyset cursor (created_at_ms, item id), reading only the columns needed for the kind rule in chunks of at most 400 rows, dropping hidden items (batched point reads of sb_item), until 200 rows match, the index ends, or the scan budget (8 chunks) is used, in which case it returns what it has with next_cursor. Pictures (a sparse kind: 1 of 163,108 today) uses the plan MT-02 proves fastest on the synthetic fixture of interface.gallery_query.plans. The page's rows are then hydrated by the engine's own `desktop_library_query_rows` (pub, the same call the gallery makes today) for at most 200 ids, so every field equals today's gallery row. No ids list of the whole view and no total travel with the first page; `sourcebook.gallery.count` answers totals separately and later.",
+        "Index-backed ordering and range use on SurrealDB 4.0.1 (the pinned server, db_copy_setup.md) are UNVERIFIED: MT-02 step S3 proves the chosen plan with EXPLAIN on the pinned server and timings on a 163,108-row synthetic store before wiring it; if `ORDER BY created_at_ms DESC` with LIMIT does not use the index, the walk uses bounded time windows on the same index (plan time_window) and sorts each window in Rust.",
+        "Engine index, only if Pictures misses the budget without it: `DEFINE INDEX IF NOT EXISTS idx_sb_library_kind_ext ON TABLE library_item FIELDS file_status, <extension expression proven in S3>` added by the schema step without CONCURRENTLY (a CONCURRENTLY build left unfinished can refuse writes to the table, as the engine notes for job indexes, surreal_desktop_auto_retry.rs:195-219), timed on the live copy at first start (A38). Indexes add no field and change no engine row (VV-0356-TD-009).",
+        "If cold hydration keeps the first screen above 2,000 ms on the live copy (A26), the named fallback is: the page answers with lean library_item fields first (title as stored, media_path, created_at_ms, width, height, duration_ms, codecs, source_uri, source_type) and the frontend fills the display title and canonical service from a second `library_query_rows` call; MT-04 records which variant passed."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0359-kind-rule",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "The kind rule (image by extension; audio by extension; video by dimensions, video codec or extension; audio by audio codec; else other) is the engine's private `media_kind` (surreal_desktop_library.rs:333-346) with its extension lists (:194-196); the frontend already mirrors it (galleryModel.ts mediaKind). The host keeps its own copy in gallery.rs, and a host test reads surreal_desktop_library.rs with include_str! (relative path) and asserts the three extension lists and the order of the rule are identical, so the engine file is not edited and the copies cannot drift silently."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-hide-scope",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0356-POLICY-012 and -043; lead to confirm",
+      "decision": "'Hide everywhere' hides the item in every Sourcebook view (gallery kinds, and from packet 5 books and calendar rows); it is undone by 'Show again' in the Hidden view or by Undo right after. The Media Library page stays untouched in this packet (VV-0356-TD-050), so hidden items still show there until plan Milestone 3 A; the viewer help and the manual topic say so in one sentence. 'Hide from her book' arrives with books (packet 5)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-notes",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "One note per item (sb_note record key `item.<library item id>`), plain text up to 20,000 characters after line endings are normalised to '\\n'; an empty note keeps its row with text \"\" (no delete; undo is a save of the previous text). The viewer saves 1,000 ms after the last keystroke, on blur, on moving to another item and on closing the viewer, and on the explicit Save button; it shows 'Saving…', then 'Saved' only after the command's receipt (VV-0356-POLICY-040); a REV_CONFLICT shows 'Changed elsewhere' with a Reload button and keeps the typed text. Notes on subjects, events and sources come with their packets. Find over note words comes with packet 4 together with tags (open decision 5)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-repair",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0356-TD-017; lead to confirm",
+      "decision": "The packet-3 part of the one startup repair runs inside the schema step after the DEFINE statements, on the startup worker, at most 2,000 ms: open the primary journal (an unavailable data root never fails the start; Sourcebook saves are then disabled with the reason), verify the chain of the last segment, read the lines after the last checkpoint, and for every (kind, key, field) whose last non-void line's save_id differs from the row's field_save[field]: void the later lines when the row's save_id appears among them, else append one `repair` line carrying the row's current value and rev, so that replay equals rows. Rows are the truth for committed state. A repair that does not finish within 2,000 ms stops, leaves saves disabled with the reason and writes a trace row; the next start continues. Capture lines (packets 9 and 11) are out of scope; adoption lines are never replayed."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-registry",
+      "date": "2026-12-03",
+      "by": "contract author, settled from the bridge code; lead to confirm",
+      "decision": "One registry in the host (interface.commands) serves (a) POST /agent/command through a new branch in surreal_desktop_bridge.rs bridge_command_with placed after the existing `if manual::serves(...) { return manual::handle(...); }` block, so the pinned shape `command_mutation_gate(...) return refusal; } if manual::serves(` (tests/agentManual.test.ts:113-127) stays, and (b) one generic window command `sourcebook_invoke` that runs the registry on `tauri::async_runtime::spawn_blocking` like query_store (surreal_desktop_mode.rs:341-348) under an InvokeTimer. /agent/capabilities gains `sourcebook_commands` (name, effect, summary); write commands follow `actions_enabled` through bridge_command_mutates; proof commands are served only on isolated `--agent-headless` profiles; SEAT_ALLOWED_COMMANDS stays empty (VV-0358-TD-012). The Options folder commands are dedicated window commands, not registry commands, like the tile-cache folder."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-register-by-hash",
+      "date": "2026-12-03",
+      "by": "contract author, from spike 12 and surreal_desktop_localization.rs:363-444; lead to confirm",
+      "decision": "register_by_hash(files) in the host: for each file (already at its hash path, with its SHA-256 and size): known hash in sb_item (idx_sb_item_hash) and its library item present -> Known; else a library item with that path (idx_vv_library_import_path on media_path.?.lowercase(), surreal_desktop_bootstrap.rs:102) -> Linked; else `desktop_import_local_file(paths, path, false, false)` (no Localization workspace, no batch automation) -> Registered; then the hash is written to sb_item through the normal save sequence (journal kind item.hash). A process-wide single flight per hash prevents two registrations of the same bytes. The import runs outside the SaveGate (it does ffprobe and takes the engine write lock). Not reachable from any UI or bridge command in this packet; proven by host tests on a test store (rerun adds 0 library items)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-proof-hold-lock",
+      "date": "2026-12-03",
+      "by": "contract author, for the plan's 'window live under a 60 s lock' proof; lead to confirm",
+      "decision": "Registry command `sourcebook.proof.hold_lock {lock: \"save\"|\"engine_write\", ms <= 60000}`, effect proof, served only when the profile kind is the isolated `--agent-headless` copy: it spawns a thread that holds the SaveGate (as a save would) or the engine write lock through StorePort::with_engine_write_lock for ms, and returns at once {held_until_ms}. Every call writes a trace row. It never exists on the installed or installed-proof profile (capabilities omit it there; the dispatcher refuses NOT_PERMITTED)."
+    },
+    {
+      "id": "D-2026-12-03-wp0359-no-commits",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree on top of the uncommitted WP-0357 and WP-0358 changes (lib.rs page list 'sourcebook', agent_bridge_guard.rs, surreal_desktop_bridge.rs, the Sourcebook frontend files, the specs and the task board), which no microtask reverts."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-leave-copies",
+      "decision": "Lead: standing no-delete rule wins over \"copy deleted\". Microtasks leave every proof profile, live-store copy and synthetic store in place and list them under \"Left for the lead\" with path and size; the lead asks the operator once at the end of the packet before anything is moved to the Recycle Bin."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-float-roundtrip",
+      "decision": "Lead: accept serde_json float_roundtrip becoming active app-wide through serde_json_canonicalizer; record the cargo feature tree before and after, and run the full proofs on that build."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-offline-stop",
+      "decision": "Lead: if the git dependency on shared/handshake_canonical_json cannot build offline, stop and report; never copy the asset."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-hide-scope",
+      "decision": "Lead: \"Hide everywhere\" covers every Sourcebook view; the frozen Media Library page still shows hidden items until Milestone 3 A, and the help topic and manual say so."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-deferrals",
+      "decision": "Lead: Find over note words moves to WP-0360 with tags; the daily check that sets sb_item.removed moves to WP-0364 (the field exists and stays false)."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-engine-index",
+      "decision": "Lead: an engine index on library_item for the Pictures plan is allowed only if the build of that index on the 163,108-row live-store copy measures under 5 s (it runs once in the startup schema step); additive DEFINE INDEX IF NOT EXISTS, recorded with its timing. Otherwise the time-window plan or the rows-first fallback is used. Spike 5 load fallback (repeated local imports when the crawler refuses a loopback fixture) is accepted."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-syn3",
+      "decision": "Lead: accept syn 3.0.9 as a new package and the serde/serde_core/serde_derive 1.0.228 -> 1.0.229 patch bump in src-tauri's lockfile, plus the other listed additions; any other version change stops the microtask."
+    },
+    {
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-no-authority-text",
+      "decision": "Lead: no CLAUDE.md, AGENTS.md or build_rules.md change in this packet; the manual topic covers Sourcebook commands and the safety copy."
+    },
+    {
+      "decision": "Lead: the spec heading is \"## Sourcebook crates, safety copy and notes (WP-0359)\" as written in S0; the contract text is aligned to it.",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-heading"
+    },
+    {
+      "decision": "Lead: fulfils D-2026-12-03-wp0357-all-kind / VV-0357-POLICY-004: with the new sourcebook.gallery.page query, the gallery kind \"All\" shows pictures and videos only (audio, subtitle and other files excluded), using the same media-kind rule as Pictures and Videos. MT-02 implements it in the page and count queries; MT-03 updates labels, help text and tests; MT-04 proves it (All count equals Pictures plus Videos on the fixture and on the live-store copy).",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-all-kind"
+    },
+    {
+      "date": "2026-12-03",
+      "decision": "Lead: MT-02 deviations accepted: (1) product/Cargo.lock gains the single \"voxvulgi_kernel\" dependency line under voxvulgi_engine (no version change; lock_compare passes); (2) gallery SQL uses the tie statement plus the strict < walk instead of the OR cursor, and the hidden view orders by id DESC, per EXPLAIN evidence (the OR form sorts every available row); (3) count is a background census walk by the kind rule, cached 60 s, minus hidden items, answering exact:false with rows seen so far if not finished within COUNT_WAIT 2 s; (4) startup repair reads 202 lines before the last checkpoint; (5) \"Use default folder\" writes an empty override file; folder moves refuse a different safety copy; isolated profiles refuse folders outside the profile; (6) Favourites are not filtered by kind; (7) register_by_hash refuses a size mismatch; Host::descriptors_for, Host::journal() and plan_statements() are public; (8) S3 plans chosen from the pinned-server probe and confirmed by the Rust fixture proof. No engine index on library_item is defined (Pictures 597-647 ms on the fixture, within budget).",
+      "id": "D-2026-12-03-wp0359-mt02-deviations"
+    },
+    {
+      "decision": "Lead: D-1 (A26) remediation: (a) define the Pictures index idx_sb_library_kind_ext through the schema step, allowed by decision engine-index only after its build is measured under 5 s on a fresh live-store copy (fixture: 2.85 s), so Pictures no longer scans 163k rows; (b) rows-first: sourcebook.gallery.page returns the walk rows with the fields the tile needs (id, title, created_at_ms, kind, duration, sb_hidden, sb_has_note) without full library_query_rows hydration, and the full row is fetched only for tiles in view and for the viewer, in small batches; (c) the background count census never runs while a first page is being served (it starts after the first page has answered). Re-measure A26 on a NEW read-only live-store copy (cold), plus the second start.",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-d1-cold-first-screen"
+    },
+    {
+      "decision": "Lead: D-2 (A35) remediation: at shutdown write the checkpoint first, then run the final mirror catch-up, so the mirror equals the primary after a clean close. This amends the interface text that ordered \"final mirror catch-up, checkpoint line\".",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-d2-shutdown-order"
+    },
+    {
+      "decision": "Lead: F-2 accepted as recorded: if the save gate is still held at close, no shutdown checkpoint is written and startup repair keeps verify equal. F-3: the void-line path is evidenced by the stale-revision commits (19 void lines) and MT-02's store tests; a forced commit failure is not required for A35.",
+      "date": "2026-12-03",
+      "id": "D-2026-12-03-wp0359-f2-f3"
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (crates), MT-02 (host, engine port, desktop wiring), MT-03 (frontend) and MT-04 (specs and proofs). No microtask changes it without the lead updating this file first; then every microtask re-reads it. Rust signatures are normative for names, argument types and return types; private helpers are free.",
+    "crates": {
+      "workspace": "product/Cargo.toml unchanged (members crates/*, exclude engine, library-query, desktop/src-tauri; [workspace.package] version 0.1.0, edition 2021). Every crate: version.workspace = true, edition.workspace = true, publish = false, no build.rs, no [features], no absolute path.",
+      "voxvulgi_kernel": "[dependencies] serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\". Nothing else.",
+      "voxvulgi_annotations": "[dependencies] voxvulgi_kernel = { path = \"../voxvulgi_kernel\" }, serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\".",
+      "voxvulgi_journal": "[dependencies] voxvulgi_kernel = { path = \"../voxvulgi_kernel\" }, serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\", sha2 = \"0.10.9\", hex = \"0.4.3\", handshake_canonical_json = { git = \"https://github.com/Nuntissura/assets.git\", rev = \"388f29fb7a152a0131f87fdae44ea7b558aac776\" }. [dev-dependencies] none.",
+      "voxvulgi_sourcebook_host": "[dependencies] voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal (paths ../voxvulgi_*), voxvulgi_engine = { path = \"../../engine\" }, serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\", sha2 = \"0.10.9\", hex = \"0.4.3\", uuid = { version = \"1.18.1\", features = [\"v4\"] }. [dev-dependencies] tempfile = \"3.20.0\".",
+      "engine_manifest_line": "product/engine/Cargo.toml [dependencies]: voxvulgi_kernel = { path = \"../crates/voxvulgi_kernel\" }",
+      "src_tauri_manifest_line": "product/desktop/src-tauri/Cargo.toml [dependencies]: voxvulgi_sourcebook_host = { path = \"../../crates/voxvulgi_sourcebook_host\" } (src-tauri reaches kernel types through `pub use` in the host)",
+      "size_rule": "Each crate's src/ at most 5,000 lines (counted by the workspace-rules test); a crate near the limit is reported to the lead for a split, never padded across crates."
+    },
+    "kernel": {
+      "ids": "pub struct ItemId(String): ^[A-Za-z0-9_-]{1,128}$ (same pattern as VV-0357-TD-004), TryFrom<&str>, as_str(), Serialize as string. pub struct OperationId(String): a UUID, stored lowercase hyphenated. pub struct SaveId(String): UUID v4 made by the host per save.",
+      "dates": "pub type EpochMs = i64; pub fn now_ms() -> EpochMs; pub const MAX_EXACT_INTEGER: u64 = 9_007_199_254_740_991. Vault time shapes and date bounds arrive with packet 6 (WP-0362).",
+      "errors": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)] #[serde(rename_all = \"SCREAMING_SNAKE_CASE\")] pub enum ErrorCode { InvalidInput, NotFound, RevConflict, Busy, Cancelled, JournalUnavailable, JournalFailed, StoreSlow, StoreConflict, StoreRefused, StoreUnavailable, NotReady, NotPermitted, OperationReused, TooLarge }. #[derive(Debug, Clone, Serialize)] pub struct SbError { pub code: ErrorCode, pub message: String /* one plain sentence naming what to do */, #[serde(skip_serializing_if = \"Option::is_none\")] pub retry_after_ms: Option<u64> }.",
+      "store": "#[derive(Debug, Clone, PartialEq, Eq)] pub enum StoreError { Slow(String), Conflict, Refused(String), Unavailable(String), Decode(String) } with `impl From<StoreError> for SbError` (Slow -> STORE_SLOW, Conflict -> STORE_CONFLICT, Refused -> STORE_REFUSED, Unavailable -> STORE_UNAVAILABLE, Decode -> STORE_REFUSED). pub trait StorePort: Send + Sync { fn read(&self, sql: &str, params: serde_json::Value) -> Result<Vec<serde_json::Value>, StoreError>; fn commit(&self, sql: &str, params: serde_json::Value) -> Result<Vec<serde_json::Value>, StoreError>; fn define(&self, statements: &[&str]) -> Result<(), StoreError>; fn with_engine_write_lock(&self, work: &mut dyn FnMut() -> Result<(), StoreError>) -> Result<(), StoreError>; }. Semantics: read sends sql once as given (the engine retries a request that only reads, surreal_trial.rs:296) and returns one result per statement; commit sends `BEGIN TRANSACTION; {sql} COMMIT TRANSACTION;` exactly once and returns the results of the statements of sql (without BEGIN and COMMIT); define validates every statement with kernel::schema::is_additive and sends each as its own request (no CONCURRENTLY); with_engine_write_lock calls lock_order::enter(LockLevel::EngineWrite) then holds the engine's `writes` mutex (surreal_trial.rs:145, via lock_trial_work, surreal_trial_work_store.rs:836-840) while work runs. pub mod schema { pub fn is_additive(statement: &str) -> bool } accepts only statements starting (after trimming, case-insensitive keywords) with `DEFINE TABLE IF NOT EXISTS sb_`, `DEFINE INDEX IF NOT EXISTS idx_sb_` or `DEFINE FIELD IF NOT EXISTS` on an sb_ table, containing no ';' except the final one and no CONCURRENTLY.",
+      "lock_order": "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)] pub enum LockLevel { SaveLock = 10, EngineWrite = 20 }. pub struct LockToken (not Send; dropping it pops the level). pub fn enter(level: LockLevel) -> LockToken: thread-local stack; acquiring a level is allowed only when every held level is lower; otherwise a violation: with debug_assertions or cfg(test) it panics with 'lock order violated: <held> then <level>'; in release it increments a process counter and calls the sink. pub fn violations() -> u64; pub fn set_violation_sink(sink: fn(LockViolation)); #[derive(Debug, Clone, Copy, Serialize)] pub struct LockViolation { pub held: LockLevel, pub requested: LockLevel }.",
+      "save_gate": "pub struct CancelFlag(Arc<AtomicBool>) with new(), cancel(), is_cancelled(). pub struct SaveGate; impl SaveGate { pub const MAX_WAITING: usize = 4; pub fn global() -> &'static SaveGate; pub fn enter(&self, cancel: &CancelFlag, timeout: std::time::Duration) -> Result<SaveGuard, SbError>; pub fn waiting(&self) -> usize; } enter: if MAX_WAITING saves already wait, BUSY at once with retry_after_ms 250; while waiting, checks cancel every 50 ms (CANCELLED) and the timeout (BUSY); on entry takes lock_order::enter(LockLevel::SaveLock). pub struct SaveGuard { .. } with wait_ms() and held_ms(); dropping it releases the gate. A test-only constructor SaveGate::new_for_test() exists; production uses global().",
+      "command": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)] #[serde(rename_all = \"snake_case\")] pub enum Effect { Read, Write, Proof }. #[derive(Debug, Clone, Copy, Serialize)] pub struct CommandDescriptor { pub name: &'static str, pub effect: Effect, pub max_input_bytes: usize, pub summary: &'static str }.",
+      "journal_entry": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum EntryKind { #[serde(rename = \"note.text\")] NoteText, #[serde(rename = \"item.hidden_everywhere\")] ItemHidden, #[serde(rename = \"item.hash\")] ItemHash, #[serde(rename = \"void\")] Void, #[serde(rename = \"repair\")] Repair, #[serde(rename = \"checkpoint\")] Checkpoint }. #[derive(Debug, Clone, Serialize)] pub struct EntryDraft { pub kind: EntryKind, pub key: serde_json::Map<String, serde_json::Value>, pub field: String, pub rev: u64, pub after: serde_json::Value, pub save_id: String, pub op_id: Option<String>, pub actor: String, pub actor_verified: bool, pub at_ms: i64 }."
+    },
+    "annotations": {
+      "tables": "sb_item: record key = the library item id; fields item_id (string), hash (string or NONE; lowercase hex SHA-256), hidden_everywhere (bool, default false), hidden_at_ms (int or NONE), item_created_at_ms (int, copied from library_item.created_at_ms when the row is first written), removed (bool, false; set by a later packet's removal check), rev (int, starts 1, +1 per applied change), field_save (object: field name -> save_id of the last applied change), last_op_id, last_op_hash, created_at_ms, updated_at_ms. sb_note: record key = `item.<library item id>`; fields target_kind ('item'), target_id (library item id), text (string), rev, field_save ({text: save_id}), last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms. Every record carries rev; ids are caller-made (VV-0356-TD-008).",
+      "schema": "pub const SCHEMA: &[&str] = &[\"DEFINE TABLE IF NOT EXISTS sb_item TYPE NORMAL SCHEMALESS PERMISSIONS NONE;\", \"DEFINE INDEX IF NOT EXISTS idx_sb_item_hash ON sb_item FIELDS hash;\", \"DEFINE INDEX IF NOT EXISTS idx_sb_item_hidden ON sb_item FIELDS hidden_everywhere, item_created_at_ms;\", \"DEFINE TABLE IF NOT EXISTS sb_note TYPE NORMAL SCHEMALESS PERMISSIONS NONE;\", \"DEFINE INDEX IF NOT EXISTS idx_sb_note_target ON sb_note FIELDS target_kind, target_id;\"]. The DEFINE TABLE form is the one spike 6 ran on the pinned server.",
+      "limits": "pub const MAX_NOTE_CHARS: usize = 20_000; pub const MAX_ITEMS_PER_CHUNK: usize = 200; pub const MAX_CHUNK_BYTES: usize = 262_144 (journal bytes of one chunk; Appendix E 'chunk 200 rows or 256 KiB').",
+      "types": "#[derive(Debug, Clone, Serialize, Deserialize)] pub struct ItemIdentity { pub item_id: String, pub media_path: Option<String>, pub service: Option<String>, pub media_id: Option<String>, pub hash: Option<String>, pub created_at_ms: i64 }. pub struct SaveContext { pub save_id: String, pub op_id: String, pub op_hash: String, pub actor: String, pub actor_verified: bool, pub at_ms: i64 }. #[derive(Debug, Clone, Deserialize)] pub struct NoteRow { pub text: String, pub rev: u64, pub last_op_id: Option<String>, pub last_op_hash: Option<String>, pub updated_at_ms: i64 } and ItemRow { pub hash: Option<String>, pub hidden_everywhere: bool, pub rev: u64, pub last_op_id: Option<String>, pub last_op_hash: Option<String> } (both decoded from the read results). pub struct WritePlan { pub entries: Vec<EntryDraft>, pub commit_sql: &'static str, pub params: serde_json::Value, pub expected: Vec<(String, u64)> }. pub enum PlanOutcome { Planned(WritePlan), AlreadyApplied(serde_json::Value), NothingToDo(serde_json::Value) }. pub enum CommitOutcome { Applied, Stale { current: Vec<(String, u64)> } }.",
+      "functions": "pub fn note_key(item: &ItemId) -> String; pub fn normalise_note_text(text: &str) -> Result<String, SbError> (\\r\\n and \\r to \\n; NUL refused; more than MAX_NOTE_CHARS chars TOO_LARGE); pub const READ_NOTE_SQL: &str (one item's note row); pub const READ_ITEMS_SQL: &str (sb_item rows for $item_ids, keyed); pub fn plan_note_set(item: &ItemIdentity, text: &str, expected_rev: u64, current: Option<&NoteRow>, ctx: &SaveContext) -> Result<PlanOutcome, SbError> (expected_rev 0 means 'no note yet'; current rev differing from expected_rev is REV_CONFLICT before any lock); pub fn plan_hidden_set(items: &[(ItemIdentity, Option<ItemRow>)], hidden: bool, ctx: &SaveContext) -> Result<PlanOutcome, SbError> (1 to 200 items; items already in the wanted state are left out and reported unchanged; one entry per changed item); pub fn plan_hash_set(item: &ItemIdentity, hash: &str, current: Option<&ItemRow>, ctx: &SaveContext) -> Result<PlanOutcome, SbError>; pub fn commit_outcome(plan: &WritePlan, results: &[serde_json::Value]) -> Result<CommitOutcome, SbError>.",
+      "commit_shape": "Each plan's commit_sql is one conditional statement group over $rows (array of {key, expected_rev, fields}): `LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record('<table>', $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('<table>', $r.key) MERGE $r.fields RETURN NONE; }; }; RETURN $current;` so the chunk applies wholly or not at all, and the last result tells Applied (equal) or Stale (the current revs). MT-02 proves the exact text on the pinned 4.0.1 server in a host store test; if the server refuses a construct, the lead amends this text here first."
+    },
+    "journal": {
+      "line": "{\"v\":1,\"seq\":<int >= 1>,\"prev\":\"<64 lowercase hex>\",\"at_ms\":<int>,\"save_id\":\"<uuid>\",\"op_id\":\"<uuid>\"|null,\"actor\":\"operator\"|\"<actor_id>\",\"actor_verified\":<bool>,\"kind\":\"note.text\"|\"item.hidden_everywhere\"|\"item.hash\"|\"void\"|\"repair\"|\"checkpoint\",\"key\":{...},\"field\":\"<name>\",\"rev\":<int>,\"after\":<value>} as RFC 8785 bytes from handshake_canonical_json::jcs_bytes, then one '\\n'. key for item kinds: {\"item_id\",\"media_path\",\"service\",\"media_id\",\"hash\"} (absent values as null); note.text key adds nothing else (target is the item); void key {\"of_seq\":<int>} with field \"\" and after null; checkpoint key {} with field \"\" and after {\"last_seq\":<int>,\"rows\":{\"sb_item\":<int>,\"sb_note\":<int>}}. Line at most 262,144 bytes.",
+      "files": "Segments `sbj_<8-digit segment number>.jsonl` in the primary and mirror folders; a segment is closed at 67,108,864 bytes and the next one starts with the following seq. No other file names are written there except `sbj_status.json` (last seq, last sha, last checkpoint seq; rewritten atomically by temp file and rename).",
+      "api": "pub struct JournalConfig { pub primary_dir: PathBuf, pub mirror_dir: PathBuf, pub segment_max_bytes: u64 /* 67_108_864 */, pub checkpoint_every: u64 /* 100 */ }. #[derive(Debug)] pub enum JournalError { Unavailable { dir: PathBuf, reason: String }, WriteFailed(String), Corrupt { segment: String, line: u64, reason: String }, ChainBroken { seq: u64 }, TooLarge { bytes: usize }, IntegerTooLarge }. pub struct Appended { pub seq: u64, pub sha256: String }. #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Line { pub v: u32, pub seq: u64, pub prev: String, pub at_ms: i64, pub save_id: String, pub op_id: Option<String>, pub actor: String, pub actor_verified: bool, pub kind: EntryKind, pub key: serde_json::Map<String, serde_json::Value>, pub field: String, pub rev: u64, pub after: serde_json::Value }. pub struct Journal; impl Journal { pub fn open(config: JournalConfig) -> Result<Journal, JournalError>; pub fn append(&self, drafts: &[EntryDraft]) -> Result<Vec<Appended>, JournalError> /* one write_all and one sync_data for the whole slice on the primary; never touches the mirror */; pub fn append_void(&self, of: &[u64], ctx_actor: &str, at_ms: i64) -> Result<Vec<Appended>, JournalError>; pub fn checkpoint(&self, rows: BTreeMap<String, u64>, at_ms: i64) -> Result<Appended, JournalError>; pub fn lines_after(&self, seq: u64, max_bytes: u64) -> Result<Vec<Line>, JournalError>; pub fn last(&self) -> Option<Appended>; pub fn last_checkpoint_seq(&self) -> u64; pub fn mirror_catch_up(&self, budget: Duration) -> Result<MirrorStatus, JournalError>; pub fn status(&self) -> JournalStatus; } pub fn encode_line(seq: u64, prev: &str, draft: &EntryDraft) -> Result<Vec<u8>, JournalError>; pub fn decode_line(bytes: &[u8]) -> Result<Line, JournalError> /* refuses bytes that are not exactly their own jcs_from_slice form */; pub fn verify_chain(lines: &[(Vec<u8>, Line)]) -> Result<(), JournalError>; pub fn fold(lines: &[Line]) -> Fold /* BTreeMap<(EntryKind, String item_id, String field), FoldValue { seq, rev, save_id, after }>; void lines remove the lines they name; repair lines count as values; checkpoints carry nothing */; #[derive(Debug, Clone, Serialize)] pub struct MirrorStatus { pub primary_last_seq: u64, pub mirror_last_seq: u64, pub behind: u64, pub equal_tail_sha: bool }; #[derive(Debug, Clone, Serialize)] pub struct JournalStatus { pub primary_dir: String, pub mirror_dir: String, pub same_volume: bool, pub last_seq: u64, pub last_checkpoint_seq: u64, pub mirror_last_seq: u64, pub segments: u64, pub bytes: u64 }.",
+      "rules": "Appends are called only while holding a SaveGuard (the host's duty; the journal keeps its own internal mutex for the file handle). A checkpoint line follows every 100 non-checkpoint lines and is written at shutdown. The mirror thread copies whole lines from the primary's tail and never writes the primary."
+    },
+    "host": {
+      "modules": "lib.rs (pub use of kernel types the shell needs; Host), port_ext.rs (helpers over StorePort), schema.rs (schema step and repair), save.rs (the save sequence), registry.rs (descriptors and dispatch), gallery.rs (page, count, kind rule, plans), items.rs (item.get, note.set, item.hidden.set), journal_service.rs (open, mirror thread, status, verify, data folder move), register.rs (register_by_hash), proof.rs (hold_lock), tests/ (store tests against a pinned server started by the test, manifest-free).",
+      "api": "pub enum ProfileKind { Installed, InstalledProof, Headless }. pub type TraceSink = Arc<dyn Fn(&str, serde_json::Value, &str) + Send + Sync>. pub struct SchemaReport { pub defined: Vec<String>, pub repair: RepairReport, pub saves_enabled: bool, pub reason: Option<String>, pub elapsed_ms: u64 }. pub struct Host { .. }. impl Host { pub fn schema_step(store: Arc<SurrealTrial>, paths: &AppPaths, profile: ProfileKind, trace: TraceSink) -> Result<Arc<Host>, String> /* DEFINEs (Err only when a DEFINE fails: 'Sourcebook schema failed: <reason>'), then journal open and repair (never Err) */; pub fn start_background(self: &Arc<Self>) /* mirror catch-up thread; called from publish */; pub fn descriptors() -> &'static [CommandDescriptor]; pub fn serves(command: &str) -> bool; pub fn mutates(command: &str) -> bool /* effect Write or Proof */; pub fn dispatch(&self, request: CommandRequest) -> Result<serde_json::Value, SbError>; pub fn cancel(&self, operation_id: &str) -> bool; pub fn data_dir_status(&self) -> DataDirStatus; pub fn data_dir_set(&self, path: &str, create_if_missing: bool) -> Result<DataDirStatus, SbError>; pub fn data_dir_use_default(&self, create_if_missing: bool) -> Result<DataDirStatus, SbError>; pub fn shutdown(&self, wait: Duration) /* refuse new commands NOT_READY, wait for in-flight saves up to wait, final mirror catch-up, checkpoint line, join threads */; } pub struct CommandRequest { pub command: String, pub input: serde_json::Value, pub operation_id: Option<String>, pub actor: String, pub actor_verified: bool, pub surface: Surface, pub cancel: CancelFlag }. pub enum Surface { Window, Bridge }. #[derive(Serialize)] pub struct DataDirStatus { pub current_dir: String, pub default_dir: String, pub using_default: bool, pub exists: bool, pub mirror_dir: String, pub same_volume: bool, pub last_seq: u64, pub saves_enabled: bool, pub reason: Option<String> }. pub struct RegisterFile { pub path: PathBuf, pub sha256: String, pub size: u64 }. pub enum RegisterOutcome { Known { item_id: String }, Linked { item_id: String }, Registered { item_id: String }, Failed { path: PathBuf, error: SbError } }. pub fn register_by_hash(host: &Host, store: &SurrealTrial, paths: &AppPaths, files: &[RegisterFile]) -> Vec<RegisterOutcome>.",
+      "trace_rows": "Written through TraceSink by the shell into diagnostics_trace.jsonl (no note text, no paths of media, no token): sourcebook_schema {defined, elapsed_ms, saves_enabled, reason}; sourcebook_repair {lines_read, voided, repaired, elapsed_ms, finished}; sourcebook_save {command, op_id, items, wait_ms, hold_ms, journal_ms, commit_ms, total_ms, retries, outcome}; sourcebook_save_slow {same, when hold_ms > 250}; sourcebook_lock_order_violation {held, requested}; sourcebook_gallery_page {view, plan, chunks, scanned, returned, hydrate_ms, total_ms}; sourcebook_mirror {primary_last_seq, mirror_last_seq, behind}; sourcebook_proof_hold {lock, ms}."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.gallery.page",
+        "effect": "read",
+        "input": "{view: \"all\"|\"pictures\"|\"videos\"|\"favourites\"|\"hidden\", cursor: {created_at_ms: int, item_id: string}|null, limit: 1..200 (default 200), favourite_ids: string[] (view favourites only; at most 50,000 ids), query: string|null (Find text; non-empty switches to plan search)}",
+        "output": "{rows: HydratedLibraryItem[] (exactly the shape library_query_rows returns, plus sb_hidden: bool and sb_has_note: bool), next_cursor: {created_at_ms, item_id}|null, plan: \"index_walk\"|\"time_window\"|\"filtered_scan\"|\"kind_index\"|\"by_ids\"|\"hidden_index\"|\"search\", chunks: int, scanned: int, elapsed_ms: int}",
+        "rules": "Newest first (created_at_ms desc, item id desc), file_status 'available' only, hidden items left out except in view hidden (which lists hidden items only, newest item first, through idx_sb_item_hidden); favourites read the given ids by record id; search delegates to the engine's desktop_library_selection_snapshot with the same options as today's Find (query, media_type of the view), drops hidden ids and pages by position (search is not bound by A26). Never returns a total."
+      },
+      {
+        "name": "sourcebook.gallery.count",
+        "effect": "read",
+        "input": "{view, favourite_ids?, query?}",
+        "output": "{total: int, exact: bool, elapsed_ms: int}",
+        "rules": "Runs separately after the first page; All uses count() over idx_vv_library_status_created minus hidden-and-available; Pictures and Videos count by the kind rule in one background walk, cached 60 s per view; if spike 5's count misses its pass value, count answers {exact: false} with the rows seen so far and the gallery shows '200+ items' (plan fallback 'no gallery totals')."
+      },
+      {
+        "name": "sourcebook.item.get",
+        "effect": "read",
+        "input": "{item_id}",
+        "output": "{item_id, note: {text, rev, updated_at_ms}|null, hidden_everywhere: bool, item_rev: int}"
+      },
+      {
+        "name": "sourcebook.note.set",
+        "effect": "write",
+        "input": "{item_id, text (<= 20,000 chars), expected_rev (0 when no note yet)}; operation_id required",
+        "output": "{item_id, rev, saved_at_ms, journal_seq}",
+        "errors": "INVALID_INPUT, NOT_FOUND (no library item), TOO_LARGE, REV_CONFLICT (with the current rev in message), BUSY, CANCELLED, JOURNAL_UNAVAILABLE, JOURNAL_FAILED, STORE_*, OPERATION_REUSED, NOT_READY"
+      },
+      {
+        "name": "sourcebook.item.hidden.set",
+        "effect": "write",
+        "input": "{item_ids: string[1..200], hidden: bool}; operation_id required",
+        "output": "{changed: string[], unchanged: string[], journal_seqs: [first, last]|null, retries: int}",
+        "errors": "as note.set, without REV_CONFLICT (stale revs are retried up to 3 times, then STORE_CONFLICT)"
+      },
+      {
+        "name": "sourcebook.operation.cancel",
+        "effect": "read",
+        "input": "{operation_id}",
+        "output": "{cancelled: bool, state: \"waiting\"|\"running\"|\"done\"|\"unknown\"}",
+        "rules": "Cancels only a save still waiting for the SaveGate (it ends CANCELLED within 1,000 ms); a save past the journal append runs to its end."
+      },
+      {
+        "name": "sourcebook.journal.status",
+        "effect": "read",
+        "input": "{}",
+        "output": "JournalStatus plus {saves_enabled, reason, data_dir: DataDirStatus, lock_order_violations}"
+      },
+      {
+        "name": "sourcebook.journal.verify",
+        "effect": "read",
+        "input": "{}",
+        "output": "{lines: int, chain_ok: bool, folded_fields: int, rows_checked: int, equal: bool, mismatches: [{kind, item_id, field, journal_after, row_value}] (first 20)}",
+        "rules": "Folds the whole primary journal and compares it with every sb_item and sb_note row; read-only."
+      },
+      {
+        "name": "sourcebook.proof.hold_lock",
+        "effect": "proof",
+        "input": "{lock: \"save\"|\"engine_write\", ms: 1..60000}",
+        "output": "{held_until_ms}",
+        "rules": "Isolated --agent-headless profile only (decision proof-hold-lock); NOT_PERMITTED elsewhere and absent from capabilities there."
+      }
+    ],
+    "window_commands": {
+      "sourcebook_invoke": "#[tauri::command] async fn sourcebook_invoke(host: State<'_, Arc<Host>>, paths: State<'_, AppPaths>, command: String, input: serde_json::Value, operation_id: Option<String>, request_id: Option<String>, span_id: Option<String>) -> Result<serde_json::Value, SbError>: InvokeTimer::start_with_context(paths, \"sourcebook_invoke\", request_id, span_id) plus a phase row naming the command; the registry runs inside tauri::async_runtime::spawn_blocking; actor \"operator\", actor_verified true; a write without operation_id is INVALID_INPUT. Frontend call: invoke(\"sourcebook_invoke\", { command, input, operationId, requestId, spanId }); errors arrive as {code, message, retry_after_ms?}.",
+      "sourcebook_data_dir_status": "{} -> DataDirStatus",
+      "sourcebook_data_dir_set": "{path: string, createIfMissing: bool} -> DataDirStatus (plain-sentence error string on failure)",
+      "sourcebook_data_dir_use_default": "{createIfMissing: bool} -> DataDirStatus",
+      "registration": "All four are added to the main_window_commands list in surreal_desktop_mode.rs next to the tile-cache commands (:2654-2655); the commands exist only for the webview labelled main (:1937)."
+    },
+    "bridge": {
+      "dispatch": "In surreal_desktop_bridge.rs bridge_command_with, directly after the `if manual::serves(...) { return manual::handle(&request, actor_verified); }` block: `if sourcebook_commands::serves(command) { return sourcebook_commands::bridge_dispatch(&request, actor_verified); }`. bridge_command_mutates also returns true for registry write and proof commands, so command_mutation_gate refuses them when actions are disabled.",
+      "answers": "200 {\"status\":\"completed\",\"operation_id\",\"result\"}; BUSY 429 with retry_after_ms and Retry-After; NOT_PERMITTED 403; every other SbError 422 {\"status\":\"failed\",\"error\":<message>,\"code\":<CODE>}; NOT_READY 503.",
+      "capabilities": "/agent/capabilities adds \"sourcebook_commands\": [{name, effect, summary}] for this profile (proof commands only on --agent-headless; write and proof commands listed only while actions_enabled). No token, path or note text in any GET reply."
+    },
+    "startup_and_shutdown": {
+      "schema_step_call": "In surreal_desktop_mode.rs NativeDesktop::initialize, after `store.prepare_auto_retry()...?;` (line 2175) and before `if canceled() { return Err(\"Desktop startup was cancelled\".into()); }` (line 2186): `let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;` (a thin shell function calling Host::schema_step with an Arc clone of the store and the trace sink); NativeDesktop gains a field `sourcebook: Arc<Host>`. It runs in Safe Mode too (outside the `if run_queue` block), inside the 'desktop start' phase, so slow-storage messages name it and a failure reaches the existing `db_schema` error path (VV-STARTUP-003).",
+      "publish": "In publish, after `app.manage(Arc::clone(&self.store));`: `app.manage(Arc::clone(&self.sourcebook)); self.sourcebook.start_background();` (the mirror thread reads only files; no database user starts before readiness).",
+      "exit": "In the RunEvent::Exit arm, after `queue.workers.stop()` and before the SurrealDB runtime shutdown: `sourcebook_commands::shutdown(app, Duration::from_secs(2));` placed next to `sourcebook_tiles::shutdown(Duration::from_secs(2));` (VV-DBRUNTIME-005).",
+      "tests": "wp0354_surreal_startup_keeps_database_gate_before_background_surfaces gains the marker `sourcebook_commands::schema_step(` in the initialize order list between `let migration = store.verified_migration()?;` and `store.prepare_desktop_worker_queue()`; a new test wp0359_sourcebook_schema_step_runs_outside_the_queue_block asserts the call precedes `let queue = if run_queue {`; a new test wp0359_exit_arm_stops_sourcebook_before_the_store asserts the shutdown call sits after `queue.workers.stop();` and before `runtime.shutdown()`; the `.fail(` and `exit_failed_hidden_startup(` counts in wp0354_failed_hidden_startup_exits_and_visible_startup_keeps_its_window stay 4."
+    },
+    "gallery_query": {
+      "plans": [
+        "index_walk: `SELECT VALUE [vv_id, created_at_ms, media_path, width, height, video_codec, audio_codec] FROM library_item WITH INDEX idx_vv_library_status_created WHERE file_status = 'available' AND (created_at_ms < $c OR (created_at_ms = $c AND vv_id < $id)) ORDER BY created_at_ms DESC, vv_id DESC LIMIT 400;` repeated with the last row as cursor, at most 8 chunks per call; valid only if EXPLAIN on the pinned server shows the index used for both the range and the order.",
+        "time_window: the same predicate bounded below by created_at_ms >= $lo, starting with a 7-day window below the cursor and doubling while fewer than 200 rows match, at most 8 windows; rows sorted in Rust; valid when EXPLAIN shows the index used for the range.",
+        "filtered_scan (sparse kinds): one request evaluating the kind's path predicate on the server over the status index range, LIMIT 201, ordered as above.",
+        "kind_index (only if filtered_scan misses the budget): idx_sb_library_kind_ext on library_item (decision gallery-query), queried for the image extensions.",
+        "by_ids: favourites, chunks of 500 record ids, sorted in Rust; hidden_index: idx_sb_item_hidden (hidden_everywhere = true, item_created_at_ms desc) then library rows by record id; search: engine selection snapshot (not bound by A26)."
+      ],
+      "fixture_for_S3": "A synthetic store on the pinned surreal.exe (surrealkv in a scratch folder under VOXVULGI_WP0359_WORK_DIR, which the runner sets to D:\\VoxVulgi_wp0359_work\\<UTC stamp>; never under app data; no drive letter in the test source) with 163,108 library_item-shaped rows (vv_id UUIDs, created_at_ms spread over 6 years, file_status 'available' for 99%, media_path with .mkv/.mp4 and width/height for 162,896 rows, .jpg for 1 row placed oldest (worst case), the rest audio or other), the bootstrap's library_item indexes (idx_vv_library_created, idx_vv_library_status_created, idx_vv_library_import_path) defined exactly as in surreal_desktop_bootstrap.rs:75-102, plus library_download_lineage and media_source_identity rows for half the items so hydration has work.",
+      "budget": "On the fixture: server time of the first page at most 1,000 ms per view (All, Pictures, Videos), warm and on a server started fresh for the run; EXPLAIN output saved. On the live copy: A26.",
+      "kind_rule_pin": "host gallery.rs media_kind and its extension lists equal surreal_desktop_library.rs:194-196 and :333-346 (test reads the engine file by include_str!(\"../../../engine/src/surreal_desktop_library.rs\") relative to the host's src)."
+    },
+    "frontend": {
+      "files_and_ids": "New kind button Hidden: GALLERY_KINDS gains {kind: \"hidden\", label: \"Hidden\", actionId: \"sb-gallery-kind-hidden\"} after Favourites. Viewer: note textarea aria-label 'Note' data-agent-action-id 'sb-viewer-note' effect reversible_state_change input kind text; buttons 'Save' (sb-viewer-note-save), 'Undo' (sb-viewer-note-undo, only after a save in this viewer session), 'Reload' (sb-viewer-note-reload, only on conflict), 'Hide everywhere' (sb-viewer-hide; in the Hidden view the same place shows 'Show again', sb-viewer-unhide), 'Undo' after a hide (sb-viewer-hide-undo); status line role=status with 'Saving…', 'Saved', 'Changed elsewhere', 'Hidden everywhere. Undo', or the error message. Tile: when sb_has_note, the caption line ends with a pencil mark in a span with class sb-tile-note, aria-label 'Has a note', and the tile root carries data-has-note=\"true\" (also when captions are off).",
+      "collection": "features/sourcebook/galleryCollection.ts implements the loadPage(offset, limit) contract usePagedRows expects on top of sourcebook.gallery.page: page N is loaded after page N-1 (cursor chain kept per query key); total is the count from sourcebook.gallery.count when it arrived, else loaded rows plus 200 while next_cursor is not null (the count line reads '<n>+ items'); a query change discards the chain. No file under src/features/sourcebook or src/shared invokes library_collection_snapshot or library_query_rows after this packet.",
+      "api_module": "features/sourcebook/sourcebookApi.ts: sourcebookInvoke<T>(command, input, {operationId?, requestId?, spanId?}) -> Promise<T>, throwing an Error with code and message; operation ids from crypto.randomUUID(); request ids `sb-<command>-<view>-<seq>-<ms>` so InvokeTimer rows name the view.",
+      "manual_topic": "agentManual.json gains one topic titled 'Notes and hide' (plan manual topic 3, notes and hide part; packet 4 extends it with tags and albums): how to write a note, Saved, Changed elsewhere, Undo; Hide everywhere, the Hidden filter, Show again, and that the Media Library still shows hidden items until it moves onto the gallery; the safety copy (journal) and its folder setting in one paragraph; the agent commands sourcebook.note.set and sourcebook.item.hidden.set with operation_id."
+    }
+  },
+  "acceptance": [
+    "A01. product/crates holds exactly voxvulgi_tiles, voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal and voxvulgi_sourcebook_host; each new crate inherits version and edition from the workspace, is publish = false, has no build.rs and no [features], and its src/ has at most 5,000 lines; the workspace-rules test (crates/voxvulgi_kernel/tests/workspace_rules.rs) passes and fails a planted violation in a temp copy.",
+    "A02. Only voxvulgi_sourcebook_host depends on voxvulgi_engine and only its sources mention voxvulgi_engine; every crate's dependencies equal interface.crates exactly; no manifest under product/crates contains an absolute path or a drive letter; the workspace-rules test enforces all three.",
+    "A03. Lockfile deltas equal decision canonical-json-dependency 'Lockfile deltas allowed' exactly (diffs saved for engine/Cargo.lock, src-tauri/Cargo.lock; library-query/Cargo.lock byte-identical); lock_compare.py reports every package common to product/Cargo.lock and src-tauri/Cargo.lock at the same version and source.",
+    "A04. handshake_canonical_json is used only through the pinned git revision; the create-assets before-use bootstrap and parity check ran before adoption (logs saved) and the pinned revision's shared/handshake_canonical_json equals origin's latest content for that path; `cargo test --offline` and the governed build succeed with CARGO_NET_OFFLINE=true; no file in product/ outside build_target defines `fn jcs_bytes` or `fn jcs_from_slice`.",
+    "A05. The journal's encoding passes RFC 8785 vectors under the desktop's resolved dependency set (UTF-16 key order, number forms, escapes) and `cargo tree -e features -i serde_json` for src-tauri before and after is saved with the float_roundtrip change named in summary.md.",
+    "A06. The engine changes in exactly three places: new file product/engine/src/sourcebook_port.rs implementing StorePort for SurrealTrial, one line `pub mod sourcebook_port;` in product/engine/src/lib.rs, one dependency line in product/engine/Cargo.toml; `git diff --stat product/engine` shows nothing else.",
+    "A07. StorePort mapping tests: the engine error texts of surreal_trial.rs:311-334 map to Slow, Conflict, Refused and Unavailable; commit sends BEGIN/COMMIT once and never retries; read retries per the engine rule; define refuses any statement that kernel::schema::is_additive rejects (DEFINE without IF NOT EXISTS, a non-sb_ table or index name, CONCURRENTLY, REMOVE, two statements in one string).",
+    "A08. Lock order: EngineWrite then SaveLock, and SaveLock twice on one thread, are violations (panic under cfg(test) and debug_assertions; counter plus sink in release); SaveLock then EngineWrite is allowed; StorePort::with_engine_write_lock enters EngineWrite; the release-mode path is tested through a non-panicking entry point.",
+    "A09. SaveGate: with 4 saves waiting the 5th answers BUSY at once with retry_after_ms; a waiting save whose cancel flag is set ends CANCELLED within 1,000 ms; a hold above 250 ms produces one sourcebook_save_slow row; tests with an injected clock.",
+    "A10. Notes: text is normalised (\\r\\n and \\r to \\n), NUL is refused, more than 20,000 characters is TOO_LARGE, an empty note keeps its row with text \"\"; a stale expected_rev is REV_CONFLICT; the same operation id with the same input returns the stored outcome without a new journal line, with another input OPERATION_REUSED; unit tests in annotations and host store tests on a pinned test server.",
+    "A11. Hide: 1 to 200 ids per call; items already in the wanted state are reported unchanged and get no line; changed items get one line each and rev + 1; item_created_at_ms is copied from the library row; unhide is the same command with hidden false; a chunk of 200 commits all or nothing (store test with one stale rev: nothing applied, lines voided, retry succeeds).",
+    "A12. Journal lines are exactly jcs_bytes of interface.journal.line plus '\\n'; seq starts at 1 and increases by 1; prev chains by SHA-256; decode_line refuses non-canonical bytes, duplicate keys, a line over 262,144 bytes and integers above 9,007,199,254,740,991; verify_chain finds a changed byte, a gap and a swapped line; file and folder names are only sbj_<8 digits>.jsonl and sbj_status.json.",
+    "A13. append writes all lines of a chunk with one write and one sync_data to the primary only; a primary failure returns an error and the host commits nothing (fake port records no commit); the mirror thread catches up by seq and status reports behind 0 and equal tail SHA after catch-up; segments roll at the configured size without losing or repeating a seq.",
+    "A14. fold returns the last non-void value per (kind, item, field); void lines remove the lines they name; repair lines count; a checkpoint follows every 100 lines and one is written at shutdown; lines_after(last checkpoint) reads only the tail.",
+    "A15. Startup repair: with rows and a journal tail in each crash state (line without commit, commit without the void of a failed retry, unknown commit outcome later applied) the repair voids or adds repair lines so that journal.verify answers equal true; it stops at 2,000 ms with saves disabled and a reason; an unavailable data root never fails startup and disables saves with a plain reason.",
+    "A16. Schema step: Host::schema_step defines exactly annotations::SCHEMA (plus idx_sb_library_kind_ext only if decision gallery-query required it) through StorePort::define, inside NativeDesktop::initialize after prepare_auto_retry and before the queue block, also with run_queue false; a failing DEFINE ends startup through the existing db_schema error path with 'Sourcebook schema failed: <reason>' and, on a hidden launch, exits as today; the wp0354 startup tests pass with the added marker and the new wp0359 startup tests pass; a second start defines nothing new and changes no row.",
+    "A17. Shutdown: the Exit arm calls the Sourcebook shutdown after queue workers stop and before the SurrealDB runtime shuts down; it refuses new commands with NOT_READY, waits at most 2 s for in-flight saves, catches the mirror up, writes a checkpoint line and joins its threads; source-order test plus a hidden-app close with a save in flight (A37).",
+    "A18. One registry: /agent/command and sourcebook_invoke both dispatch through Host::dispatch; /agent/capabilities lists sourcebook_commands with effect; writes are refused when actions_enabled is false; sourcebook.proof.hold_lock is absent and NOT_PERMITTED on installed and installed-proof profiles; the seat allow-list stays empty; tests/agentManual.test.ts's pinned command_mutation_gate/manual::serves shape and every existing bridge test pass.",
+    "A19. No Sourcebook command runs on the window thread: sourcebook_invoke runs the registry inside spawn_blocking (source test), the bridge path runs on its connection thread, and no Tauri command, event handler or setup closure calls Host::dispatch directly.",
+    "A20. Under the SaveGate only the journal append and the one commit happen: a host test with a recording fake port and fake journal shows the call order validate/read -> gate -> append -> commit -> (void) -> release and no read, mirror write or other port call while the gate is held.",
+    "A21. register_by_hash on a pinned test store: Known for a known hash, Linked for an existing library path (no new library item), Registered for a new file via desktop_import_local_file with add_to_localization_workspace false; a rerun of 20 files adds 0 library items and 0 Localization workspace rows; two threads registering the same hash register once; each hash write has an item.hash journal line; no UI, window command or bridge command reaches it.",
+    "A22. sourcebook.gallery.page answers newest-first pages with next_cursor and no total; for 200 fixture rows each row equals library_query_rows' row for the same id (every field) plus sb_hidden and sb_has_note; hidden items appear only in view hidden; favourites and search follow interface.commands; the kind rule pin test passes.",
+    "A23. The page plan is index-backed and bounded: the saved EXPLAIN of each plan used names an index; All and Videos never read more than 8 chunks of 400 rows per call; no plan pulls the whole library_item table; on the S3 fixture the first page of All, Pictures and Videos takes at most 1,000 ms server time each.",
+    "A24. sourcebook.gallery.count runs after the first page and the first page never waits for it; spike 5's count result decides between exact totals and '<n>+ items' (fallback recorded).",
+    "A25. The Media Library is untouched: product/desktop/src/pages/LibraryPage.tsx, product/engine/src/surreal_desktop_library.rs and its folder, surreal_desktop_commands_library.rs and the library_collection_snapshot and library_query_rows Tauri commands are byte-identical to before this packet; their 19 text-reading tests pass unchanged.",
+    "A26. (A27 of WP-0357.) On a fresh copy of the live store taken while the operator's VoxVulgi is closed (WP-0356 MT-04 procedure: no bridge sidecar, no VoxVulgi or surreal process; live listing before, after the copy and after the run byte-identical), opened hidden with --agent-headless, the first screen of All (first view after start), Pictures and Videos each completes within 2,000 ms, measured both as the InvokeTimer elapsed of the first sourcebook_invoke gallery.page of that view and as wall time from the kind button's ui_action receipt to the grid's rows-ready state; which variant of decision gallery-query passed is recorded.",
+    "A27. Notes in the viewer: typing a note and waiting 1,000 ms, pressing Save, moving to the next item or closing the viewer each saves once; the status shows 'Saving…' then 'Saved' only after the receipt; a stale rev shows 'Changed elsewhere' with Reload and keeps the typed text; Undo saves the previous text; the note shows again after reopening the item and after an app restart.",
+    "A28. A tile whose item has a note shows the pencil mark (class sb-tile-note, aria-label 'Has a note') in its caption and data-has-note=\"true\" on the tile root, also with captions off; the mark appears after the first save without reloading the page.",
+    "A29. Hide everywhere: the viewer's 'Hide everywhere' hides the item, the status shows 'Hidden everywhere. Undo', the item leaves All, Pictures, Videos and Favourites at once and appears in Hidden; Undo or 'Show again' in Hidden restores it; no confirmation dialog; ui_action reaches every new control by its id.",
+    "A30. The gallery reads only through sourcebook_invoke: no file under src/features/sourcebook or src/shared invokes library_collection_snapshot or library_query_rows; the count line shows the exact total when count arrived, else '<n>+ items'; scrolling to the end of a view loads every row once in order (render test with a fake invoke over 1,050 rows and a hidden row).",
+    "A31. Options shows the Sourcebook safety-copy folder (setting diagnostics.sourcebook-data-root next to the tile cache): status line, 'Move folder…', 'Use default folder'; a move copies every segment, verifies SHA-256 and the chain, switches and leaves the old folder in place; isolated profiles refuse a folder outside the profile; when primary and mirror share a volume the status says so in one sentence; the registry test's diagnostics count and sole-writer list are updated and pass.",
+    "A32. The manual topic 'Notes and hide' exists with the content of interface.frontend.manual_topic, the viewer help mentions notes and Hide everywhere, and /agent/manual and Options > User manual show it; agentManual.json stays valid JSON.",
+    "A33. Spike 5 (saves): on an isolated --agent-headless profile with the queue running under a fixture image crawl and an image-subscription refresh against a proof-owned loopback fixture site, with the lock-order assertion counter read before and after: 1,000 saves (notes and hides) with 95% of sourcebook_save total_ms under 300 and none over 5,000; 20 two-writer races on one note each end with exactly one success and one REV_CONFLICT; a 200-item hide chunk holds the SaveGate under 250 ms; a waiting save cancelled through sourcebook.operation.cancel ends within 1,000 ms; zero lock-order violations; afterwards journal.verify equal true. On failure the plan's fallback (one Sourcebook writer thread serialising sb_ commits) is applied by MT-02 and spike 5 rerun, and summary.md records both runs.",
+    "A34. Spike 5 (count): on a synthetic store of 3,000,000 library_item-shaped rows with idx_vv_library_status_created, the count used by sourcebook.gallery.count for All answers within 500 ms (median of 5, warm, server started fresh for the run); otherwise count answers exact false and the gallery shows '<n>+ items' (plan fallback 'no gallery totals'), recorded.",
+    "A35. Replay equals rows: after the hidden proof's saves (at least 100 note saves including clears and undos, 100 hide and unhide changes, the 20 races and one forced commit failure through the proof hold), sourcebook.journal.verify answers chain_ok true and equal true, and an independent check also agrees: after the app is closed, a script that does not use the host folds the copied primary journal (Python, re-checking canonical form and chain) and compares it with sb_item and sb_note rows read by the pinned surreal.exe started --unauthenticated on a copy of the profile store; the mirror equals the primary.",
+    "A36. Window live under a 60 s lock: on the hidden app, sourcebook.proof.hold_lock save 60,000 ms and then engine_write 60,000 ms; during each, GET /agent/health answers within 3 s every 2 s, /agent/ui_audit answers, a gallery page read answers, a note save from the viewer shows 'Saving…' and finishes after the save hold ends (and is unaffected by the engine hold), a 5th concurrent waiting save answers BUSY, worker_alive rows keep arriving at most 35 s apart and no freeze_detected row appears.",
+    "A37. Startup order on the packaged hidden app: trace rows show db_schema running, sourcebook_schema, db_schema ready, job_runner, then the bridge sidecar written (VV-STARTUP-001 to 004); a --surreal-installed-profile-proof profile with Safe Mode enabled in its own config/safe_mode.json starts with sb tables defined, /agent/state safe_mode true, no queue, and a note save works; closing the app with a save in flight leaves the journal with a checkpoint and verify equal on the next start.",
+    "A38. Start time: on isolated profiles, 5 baseline starts of the WP-0358 build and 5 starts of this build (spike 6 method: process start to /agent/health ok) differ by at most 2,000 ms in mean; on the live copy the first start of this build (schema step, plus the index build if decision gallery-query added it) is timed and reported, and the next start is within 2,000 ms of the copy's baseline.",
+    "A39. Quiet and safe: every proof launch is hidden (IsWindowVisible false throughout), no keyboard, mouse or computer-use input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing (names, sizes, times) is identical before and after, only processes the proof started are stopped (WM_CLOSE first), and no command of the standing rule ran (the proof scripts are saved in the bundle).",
+    "A40. Build: governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0359 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0; /agent/state reports app_version 0.2.1; product version files and governance/release/BUILD_CHANGELOG.md hash the same before and after; desktop.exe SHA-256 recorded.",
+    "A41. The proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/ holds summary.md and evidence.json naming every command, request and answer, the spike 5 tables, the A26 timings, the EXPLAIN outputs, the operator smoke for the next stop and the 'Left for the lead' list; the run's bridge token appears in no bundle file.",
+    "A42. Nothing is committed; the WP-0357 and WP-0358 working-tree changes are still present (lib.rs 'sourcebook' page, agent_bridge_guard.rs, Sourcebook frontend files) and no file outside the microtasks' lists changed (git status before and after saved).",
+    "A43. Spec rules land before product code (S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook crates, safety copy and notes (WP-0359)' directly above '## Bridge hardening (WP-0358)' with VV-0359-POLICY-NNN and VV-0359-TD-NNN rules covering every decision of this contract; rules that amend VV-0357-TD-002, VV-0357-TD-016 and VV-0356-TD-022 name them; no existing rule text is removed.",
+    "A44. The gallery kind \"All\" returns pictures and videos only: on the hidden fixture profile and on the live-store copy, sourcebook.gallery.count for All equals the sum of Pictures and Videos, and no audio, subtitle or other file appears in All's first page (decision D-2026-12-03-wp0359-all-kind)."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0359-MT-01",
+      "title": "Crates kernel, annotations and journal with pure unit tests; the four crate skeletons and the workspace lock (S1); asset bootstrap (S2)",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_kernel/**, product/crates/voxvulgi_annotations/**, product/crates/voxvulgi_journal/**, the host crate's Cargo.toml and initial empty src/lib.rs (S1 only), product/Cargo.lock (S1 only), and its own wp_runs folder. Never edits a file of MT-02, MT-03 or MT-04.",
+      "depends_on": [
+        "WP-0359-MT-04 step S0 (spec sections) landed",
+        "Precondition: `git status --short product/Cargo.toml product/Cargo.lock product/crates` shows only WP-0357's files; anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_kernel/{Cargo.toml, src/lib.rs, src/ids.rs, src/time.rs, src/error.rs, src/store.rs, src/schema.rs, src/lock_order.rs, src/save_gate.rs, src/command.rs, src/journal_entry.rs, tests/workspace_rules.rs}",
+        "product/crates/voxvulgi_annotations/{Cargo.toml, src/lib.rs, src/schema.rs, src/notes.rs, src/items.rs, src/plan.rs}",
+        "product/crates/voxvulgi_journal/{Cargo.toml, src/lib.rs, src/line.rs, src/file.rs, src/mirror.rs, src/fold.rs, src/status.rs, tests/jcs_vectors.rs}",
+        "product/crates/voxvulgi_sourcebook_host/{Cargo.toml, src/lib.rs} (S1 skeleton only; MT-02 owns src/ afterwards)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/mt01/ (run_tests.ps1, lock_compare.py, lock_before/, lock diffs, asset bootstrap logs, test logs)"
+      ],
+      "files_edit": [
+        "product/Cargo.lock (S1 seeding and resolution only)"
+      ],
+      "steps": [
+        "S1 skeleton (before MT-02 starts): write the four crate manifests exactly as interface.crates and minimal src/lib.rs files; save product/Cargo.lock to mt01/lock_before/; seed product/Cargo.lock from product/desktop/src-tauri/Cargo.lock (decision lock-seeding); run `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/; run lock_compare.py; save the lock diff; if any version outside decision canonical-json-dependency's list would change, stop and report. Tell the lead S1 is done.",
+        "S2 asset bootstrap: run the installed create-assets skill's before-use bootstrap and the parity checker (asset_discovery summary commands), save logs; compare origin's latest content of shared/handshake_canonical_json with the pinned rev 388f29fb (git -C <asset repo> diff 388f29fb origin/codex/handpick -- shared/handshake_canonical_json, read-only); if it differs, stop and ask the lead for the new pin (one fetch per the decision). Read-only towards the asset repo: no edit, no stash, no reset.",
+        "S3 kernel: ids, time, errors, StoreError and StorePort, schema::is_additive, lock_order, SaveGate with CancelFlag, CommandDescriptor, EntryDraft; unit tests; tests/workspace_rules.rs (A01, A02, size rule, no build.rs, no absolute paths, only host names voxvulgi_engine, no `fn jcs_bytes`/`fn jcs_from_slice` under product/ outside build_target).",
+        "S4 annotations: SCHEMA, limits, row types, normalise_note_text, plan_note_set, plan_hidden_set, plan_hash_set, commit_outcome, READ_* SQL; unit tests on plans (no store).",
+        "S5 journal: encode/decode with handshake_canonical_json, chain, append with sync_data, segments, status file, checkpoint, lines_after, mirror catch-up, fold, verify_chain; tests with tempdirs (failing primary via a read-only or missing folder) and RFC 8785 vectors (tests/jcs_vectors.rs).",
+        "S6 run the bundled test script; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "kernel: wp0359_item_id_pattern; wp0359_operation_id_lowercase_uuid; wp0359_store_error_to_sb_error; wp0359_schema_is_additive_accepts_and_refuses (each refusal case of A07); wp0359_lock_order_engine_then_save_panics; wp0359_lock_order_save_twice_panics; wp0359_lock_order_save_then_engine_ok; wp0359_lock_order_release_counts_without_panic; wp0359_save_gate_fifth_waiter_busy; wp0359_save_gate_cancel_within_one_second; wp0359_save_gate_slow_hold_reported; workspace_rules: wp0359_only_host_names_engine, wp0359_crate_dependencies_match_contract, wp0359_no_build_scripts_or_absolute_paths, wp0359_crate_size_limit, wp0359_no_copied_canonical_json",
+        "annotations: wp0359_note_text_normalised_and_limited; wp0359_note_stale_rev_conflicts; wp0359_note_same_operation_returns_stored; wp0359_note_operation_reused; wp0359_hide_unchanged_items_left_out; wp0359_hide_chunk_limit_200; wp0359_plan_entries_carry_identity_keys; wp0359_commit_outcome_applied_and_stale",
+        "journal: wp0359_line_is_jcs_plus_newline; wp0359_decode_refuses_noncanonical_duplicate_oversized_large_integer; wp0359_chain_detects_change_gap_swap; wp0359_append_one_sync_per_chunk; wp0359_primary_failure_returns_error; wp0359_segment_roll_keeps_seq; wp0359_checkpoint_every_100_and_on_request; wp0359_lines_after_checkpoint_reads_tail_only; wp0359_mirror_catches_up_and_compares; wp0359_fold_last_value_void_and_repair; wp0359_names_are_opaque; jcs_vectors: RFC 8785 Appendix B number forms and the UTF-16 ordering example"
+      ],
+      "verification": [
+        "Before each cargo run: list cargo, rustc and link processes not started by this task; if any, wait 60 s and re-check; log each check (pattern of wp_runs/WP-0357/mt01/run_tests.ps1 Wait-ForeignCompilers).",
+        "mt01/run_tests.ps1: CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true; in product/: `cargo test --offline -j 4 -p voxvulgi_kernel -p voxvulgi_annotations -p voxvulgi_journal` (crate tests run as plain test executables; if one fails with 0xC0000139, use the Common-Controls manifest sidecar method of WP-0357/WP-0358).",
+        "lock_compare.py after S1 and again at the end: product/Cargo.lock vs src-tauri/Cargo.lock common versions equal.",
+        "Logs into wp_runs/WP-0359/mt01/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A04",
+        "A05",
+        "A08",
+        "A09",
+        "A10",
+        "A12",
+        "A13",
+        "A14"
+      ]
+    },
+    {
+      "id": "WP-0359-MT-02",
+      "title": "Host crate, engine port file, schema step and repair, save sequence, registry, register-by-hash, the gallery query (S3 plan proof), Tauri and bridge wiring, Rust tests",
+      "status": "DONE",
+      "owner_scope": "Rust outside MT-01's crates plus the engine port. Never edits a file of MT-01 (after S1), MT-03 or MT-04. No frontend file.",
+      "depends_on": [
+        "WP-0359-MT-01 step S1 done (crate manifests and product/Cargo.lock fixed); MT-01 S3 to S5 may run in parallel, MT-02 compiles against the kernel, annotations and journal APIs of the interface and re-runs its tests when MT-01 reports done",
+        "Precondition: `git status --short` of every file in files_edit shows only the WP-0357/WP-0358 changes already known (surreal_desktop_mode.rs: WP-0357's 6 lines; surreal_desktop_bridge.rs: WP-0358's changes); anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/engine/src/sourcebook_port.rs (impl voxvulgi_kernel::store::StorePort for SurrealTrial; #[cfg(test)] mod tests for the error mapping using the engine's existing store-test harness pattern)",
+        "product/crates/voxvulgi_sourcebook_host/src/{port_ext.rs, schema.rs, save.rs, registry.rs, gallery.rs, items.rs, journal_service.rs, register.rs, proof.rs} and edits of its src/lib.rs",
+        "product/crates/voxvulgi_sourcebook_host/tests/{store_harness.rs (starts the pinned product/desktop/src-tauri/runtime/surrealdb/surreal.exe in memory with root credentials on 127.0.0.1:0, signs in, writes surreal_trial_endpoint.json and trial_profile:owner into a tempdir profile and connects with SurrealTrial::connect, as surreal_retry_rules_store_tests.rs:60-87 does), store_notes_hide.rs, store_repair.rs, store_register_by_hash.rs, store_gallery.rs, spike05_count.rs (#[ignore]), gallery_fixture.rs (#[ignore], the S3 fixture builder and EXPLAIN capture)}",
+        "product/desktop/src-tauri/src/sourcebook_commands.rs (schema_step shell function, trace sink adapter, sourcebook_invoke, sourcebook_data_dir_status/_set/_use_default, serves, bridge_dispatch, shutdown, #[cfg(test)] tests)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/mt02/ (run_tests.ps1, S3 fixture results and EXPLAIN outputs, lock diffs, feature trees, logs)"
+      ],
+      "files_edit": [
+        "product/engine/src/lib.rs: one line `pub mod sourcebook_port;` after `pub mod surreal_parity_installed_sources;`",
+        "product/engine/Cargo.toml: one line under [dependencies] (interface.crates.engine_manifest_line)",
+        "product/engine/Cargo.lock: resolved by cargo, delta per the decision",
+        "product/desktop/src-tauri/Cargo.toml: one line (interface.crates.src_tauri_manifest_line)",
+        "product/desktop/src-tauri/Cargo.lock: resolved by cargo, delta per the decision",
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs: `#[path = \"sourcebook_commands.rs\"] mod sourcebook_commands;` next to the sourcebook_tiles declaration (:28-29); NativeDesktop field `sourcebook`; the schema_step call, publish lines and Exit arm line of interface.startup_and_shutdown; four window commands in the invoke handler list after :2654-2655; the startup test updates and new wp0359 tests of interface.startup_and_shutdown.tests. Nothing else.",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs: the dispatch branch after the manual branch (:518-520), bridge_command_mutates consults sourcebook_commands::mutates (:293-295), bridge_capabilities adds sourcebook_commands (:174-230), tests for both. Nothing else."
+      ],
+      "files_read_only": [
+        "product/engine/src/surreal_trial.rs, surreal_trial_work_store.rs, surreal_desktop_library.rs and surreal_desktop_library/*, surreal_desktop_bootstrap.rs, surreal_desktop_localization.rs, surreal_desktop_auto_retry.rs",
+        "product/desktop/src-tauri/src/lib.rs (InvokeTimer, append_diagnostics_trace_row_best_effort), agent_bridge_guard.rs, surreal_desktop_bridge_manual.rs, sourcebook_tiles.rs",
+        "product/desktop/tests/*.test.ts that read Rust sources"
+      ],
+      "steps": [
+        "S1 precondition check; record git status of files_edit in mt02/precondition.txt; save `cargo tree --offline -e features -i serde_json --target x86_64-pc-windows-msvc` of src-tauri (before).",
+        "S2 engine port file and its tests (A06, A07); add the engine manifest line; `cargo tree --offline` in product/engine and save the lock diff (must equal the decision).",
+        "S3 gallery plan proof (before wiring the query): build the S3 fixture with tests/gallery_fixture.rs (#[ignore], run explicitly), run EXPLAIN for index_walk, time_window, filtered_scan (and kind_index only if filtered_scan misses 1,000 ms for Pictures), time each view's first page including desktop_library_query_rows hydration on a freshly started server and warm; save results; pick plans meeting interface.gallery_query.budget and report them to the lead before S5. If no plan meets the budget, stop and report.",
+        "S4 host crate: schema step with repair, journal service and mirror thread, save sequence, items (item.get, note.set, item.hidden.set), registry, cancel, journal.status and journal.verify, data folder commands, register_by_hash, proof hold_lock; store tests against the pinned test server (the commit_shape SurrealQL proven on 4.0.1).",
+        "S5 gallery.rs: page and count with the plans chosen in S3; kind rule and pin test; store tests on the fixture (A22, A23).",
+        "S6 desktop wiring: sourcebook_commands.rs, surreal_desktop_mode.rs and surreal_desktop_bridge.rs edits of files_edit; add the src-tauri manifest line; resolve the src-tauri lock and save its diff (must equal the decision); save the serde_json feature tree after.",
+        "S7 spike 5 count harness: tests/spike05_count.rs (#[ignore]) building 3,000,000 rows in a surrealkv store under the folder named by the environment variable VOXVULGI_WP0359_WORK_DIR (required; the ignored tests refuse to run without it; no drive letter or user path in product code) and timing the count query (run by MT-04 with VOXVULGI_WP0359_WORK_DIR=D:\\VoxVulgi_wp0359_work\\<UTC stamp>, which owns the timing evidence).",
+        "S8 run the bundled test script; fix until green; leave changes uncommitted; hand MT-04 the list of new test names."
+      ],
+      "tests_to_add": [
+        "engine sourcebook_port.rs: wp0359_port_maps_engine_errors; wp0359_port_commit_wraps_once; wp0359_port_define_refuses_non_additive; wp0359_port_engine_lock_enters_lock_order",
+        "host unit: wp0359_save_sequence_order_with_fakes; wp0359_nothing_under_gate_but_append_and_commit; wp0359_primary_failure_commits_nothing; wp0359_void_on_stale_and_retry_three_times; wp0359_void_failure_disables_saves; wp0359_registry_effects_and_names; wp0359_proof_command_only_headless; wp0359_kind_rule_matches_engine_source; wp0359_data_dir_move_copies_and_verifies; wp0359_data_dir_isolated_profile_refuses_outside",
+        "host store tests (pinned server): wp0359_schema_step_defines_and_is_idempotent; wp0359_commit_shape_applies_whole_chunk_or_nothing; wp0359_note_set_get_conflict_and_operation_replay; wp0359_hide_200_and_unhide; wp0359_repair_crash_states_make_verify_equal; wp0359_repair_budget_two_seconds; wp0359_unavailable_data_root_keeps_start; wp0359_register_by_hash_known_linked_registered_rerun_zero; wp0359_register_by_hash_single_flight; wp0359_gallery_page_rows_equal_library_query_rows; wp0359_gallery_hidden_and_favourites_and_search; wp0359_gallery_plans_are_bounded",
+        "src-tauri: wp0359_sourcebook_invoke_uses_spawn_blocking (source test); wp0359_bridge_dispatch_after_manual_branch (source test keeping the pinned shape); wp0359_capabilities_list_sourcebook_commands_by_profile; wp0359_writes_follow_actions_enabled; wp0359_bridge_answers_codes_and_statuses; wp0359_sourcebook_schema_step_runs_outside_the_queue_block; wp0359_exit_arm_stops_sourcebook_before_the_store; updated wp0354_surreal_startup_keeps_database_gate_before_background_surfaces"
+      ],
+      "verification": [
+        "Foreign compiler check before each cargo run (as MT-01).",
+        "mt02/run_tests.ps1, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, offline, -j 4: (1) product/: `cargo test --offline -j 4 -p voxvulgi_sourcebook_host` (store tests need the pinned surreal.exe present at product/desktop/src-tauri/runtime/surrealdb/surreal.exe); (2) product/engine: `cargo test --offline -j 4 --lib sourcebook_port`; (3) product/desktop/src-tauri: `cargo test --offline -j 4 --lib --no-run`, then the copied test executable with the Common-Controls manifest sidecar and filters `wp0359 wp0358 wp0357 wp0354 surreal_desktop_bridge_tests agent_ui_request_validation agent_bridge_cleanup agent_control --test-threads=1`.",
+        "Node (from product/desktop, read-only of tests): `node --import tsx --test tests/dependencyInstallContract.test.ts tests/agentUiAuditContract.test.ts tests/agentManual.test.ts tests/wp0313StartupObservabilityContract.test.ts tests/freezeContainmentContract.test.ts tests/wp0357SourcebookContract.test.ts tests/wp0358BridgeDocs.test.ts`.",
+        "Lock and feature evidence saved; lock_compare.py passes; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A03",
+        "A05",
+        "A06",
+        "A07",
+        "A10",
+        "A11",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24"
+      ]
+    },
+    {
+      "id": "WP-0359-MT-03",
+      "title": "Frontend: notes under the item, caption mark, Hide everywhere, Hidden filter, the gallery's switch to sourcebook.gallery.page, Options safety-copy folder, manual topic, frontend tests",
+      "status": "DONE",
+      "owner_scope": "Frontend files and frontend tests listed here; agentManual.json. Never edits Rust, specs or another microtask's files. LibraryPage.tsx untouched.",
+      "depends_on": [
+        "WP-0359-MT-04 step S0 landed",
+        "interface.commands, interface.window_commands and interface.frontend fixed; MT-03 works against a fake invoke until MT-02 is done"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/sourcebookApi.ts",
+        "product/desktop/src/features/sourcebook/galleryCollection.ts",
+        "product/desktop/src/features/sourcebook/NoteEditor.tsx",
+        "product/desktop/tests/wp0359SourcebookNotesHide.test.ts (jsdom render: note save flows, conflict, undo, hide, Hidden view, Show again, caption mark, ids)",
+        "product/desktop/tests/wp0359GalleryCollection.test.ts (cursor chain, growing total, count arrival, query change, 1,050 rows read once in order)",
+        "product/desktop/tests/wp0359SourcebookContract.test.ts (no library_collection_snapshot or library_query_rows in src/features/sourcebook or src/shared; ids match the action id pattern; no focus/scrollIntoView outside handlers; no innerHTML; manual topic present)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/mt03/ (logs)"
+      ],
+      "files_edit": [
+        "product/desktop/src/features/sourcebook/Gallery.tsx (collection switch, Hidden kind, count line)",
+        "product/desktop/src/features/sourcebook/GalleryTile.tsx (note mark, data-has-note)",
+        "product/desktop/src/features/sourcebook/Viewer.tsx (NoteEditor under the facts, Hide everywhere / Show again, status line)",
+        "product/desktop/src/features/sourcebook/galleryModel.ts (GALLERY_KINDS Hidden, SB_IDS additions, GalleryItem gains sb_hidden and sb_has_note)",
+        "product/desktop/src/features/sourcebook/SourcebookHelp.tsx (notes and hide paragraph)",
+        "product/desktop/src/features/sourcebook/sourcebook.css (note editor, mark; no card class)",
+        "product/desktop/src/pages/OptionsPage.tsx (Sourcebook safety-copy folder row beside the tile cache folder, same pattern as VV-0357-TD-017; buttons carry no data-agent-action-id like the trace and tile folders)",
+        "product/desktop/src/lib/optionsSettingsRegistry.ts (setting diagnostics.sourcebook-data-root, persistence tauri_command, key sourcebook_data_dir_status)",
+        "product/desktop/src/lib/agentManual.json (topic 'Notes and hide')",
+        "product/desktop/tests/optionsSettingsRegistry.test.ts (diagnostics count and sole-writer list only)",
+        "product/desktop/tests/wp0357SourcebookModel.test.ts (GALLERY_KINDS expectation gains Hidden; nothing else)",
+        "product/desktop/tests/wp0357SourcebookRender.test.ts (fake invoke answers sourcebook_invoke gallery.page/count instead of library_collection_snapshot; assertions unchanged otherwise)"
+      ],
+      "steps": [
+        "S1 sourcebookApi.ts and galleryCollection.ts with their tests against a fake invoke.",
+        "S2 Gallery.tsx switch and Hidden kind; count line ('<n> items' exact, '<n>+ items' growing).",
+        "S3 NoteEditor.tsx and Viewer.tsx (save triggers of decision notes, statuses, conflict, undo); Hide everywhere and Show again with Undo; ids of interface.frontend.",
+        "S4 GalleryTile.tsx mark; css.",
+        "S5 Options folder row and registry; manual topic and help text.",
+        "S6 run the bundled node tests; leave changes uncommitted."
+      ],
+      "verification": [
+        "From product/desktop: `node --import tsx --test tests/wp0359SourcebookNotesHide.test.ts tests/wp0359GalleryCollection.test.ts tests/wp0359SourcebookContract.test.ts tests/wp0357SourcebookContract.test.ts tests/wp0357SourcebookModel.test.ts tests/wp0357SourcebookRender.test.ts tests/wp0357TileLoader.test.ts tests/optionsSettingsRegistry.test.ts tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/freezeContainmentContract.test.ts` plus the other 18 files that read LibraryPage.tsx (list in WP-0357 refinement current-state 'Build and tests').",
+        "`npx tsc --noEmit -p .` from product/desktop (type check only, no build).",
+        "`node -e \"JSON.parse(require('fs').readFileSync('src/lib/agentManual.json','utf8'))\"` succeeds.",
+        "`git diff --quiet -- src/pages/LibraryPage.tsx` succeeds.",
+        "Logs into wp_runs/WP-0359/mt03/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A25",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31",
+        "A32"
+      ]
+    },
+    {
+      "id": "WP-0359-MT-04",
+      "title": "Spec rules first (S0); then integrated tests, governed core build, spike 5, the A26 live-copy scale proof, the hidden-app proofs, proof bundle and close-out",
+      "status": "DONE",
+      "owner_scope": "Spec sections, task board row, this contract's status fields, and the proof bundle. Edits no product code; a defect goes back to its owning microtask as a note in the bundle.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S1 onward: WP-0359-MT-01, MT-02 and MT-03 report done"
+      ],
+      "steps": [
+        "S0 (first, before any product code): add '## Sourcebook crates, safety copy and notes (WP-0359)' directly above '## Bridge hardening (WP-0358)' in governance/spec/PRODUCT_SPEC.md (VV-0359-POLICY-001 onward: notes under the item and Saved after the store confirms; Hide everywhere and the Hidden view, Media Library unchanged; the safety copy written for every save, its folder setting and one-volume warning; no delete; opaque journal names; the first screen within 2 s; startup and Safe Mode) and in governance/spec/TECHNICAL_DESIGN.md (VV-0359-TD-001 onward: crates and dependencies; lockfile and asset pin; store port; schema step; save sequence and gate; lock order; journal format, files, checkpoint, mirror; repair; registry, window and bridge surfaces; idempotency; register-by-hash; gallery query, plans, kind rule; count; shutdown; proof command; amendments of VV-0357-TD-002 and -016 and VV-0356-TD-022); additions only. Set TASK_BOARD.md row WP-0359 to IN_PROGRESS with links. Tell the lead S0 is done.",
+        "S1 integration: one bundled run under the operator compile rules (foreign compiler wait, cache, -j 4, offline): MT-01, MT-02 and MT-03 test lists; then `$env:CARGO_BUILD_JOBS='4'; $env:CARGO_NET_OFFLINE='true'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0359`; hash package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; record desktop.exe SHA-256.",
+        "S2 profiles: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; profiles under D:\\VoxVulgi_wp0359_profiles\\<UTC stamp>\\ (no spaces); bootstrap with --surreal-installed-profile-proof, copy the pinned surreal.exe into <profile>/tools/surrealdb/, then --agent-headless hidden; confirm /agent/state agent_headless true and app_version 0.2.1; token held in memory only.",
+        "S3 proofs P01 to P10 below, raw requests and answers saved.",
+        "S4 evidence: copy each profile's diagnostics_trace.jsonl and the journal folders into the bundle; token search (zero hits); evidence.json and summary.md (if the harness refuses summary.md, return its text to the lead); stop own processes only (WM_CLOSE); listing of %APPDATA%\\com.voxvulgi.voxvulgi after; list every profile, copy and synthetic store under 'Left for the lead' (standing rule: nothing deleted).",
+        "S5 close-out: WP status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; TASK_BOARD.md row; verified_scope and acceptance_verdicts in this file. Nothing committed."
+      ],
+      "proof_items": [
+        "P01 launch, capabilities (sourcebook_commands per profile kind; hold_lock only on --agent-headless), /agent/manual topic. (A18, A32, A40)",
+        "P02 startup order and Safe Mode: trace order on --agent-headless and on --surreal-installed-profile-proof; a second installed-proof profile with config/safe_mode.json enabled; note save there; close with a save in flight and restart. (A16, A17, A37)",
+        "P03 notes and hide through ui_audit/ui_action on the hidden app with a fixture library (250 copied fixture JPEGs and 2 videos imported via jobs_enqueue_import_local, as WP-0357): note typing, autosave, Save, move, close, conflict (a bridge note.set in between), Undo, restart; Hide everywhere, Undo, Hidden view, Show again; caption mark; snapshots opened and judged; independent reads through sourcebook.item.get and sourcebook.gallery.page. (A27, A28, A29, A30)",
+        "P04 gallery page parity and plans on the fixture profile: 200 rows vs library_query_rows; EXPLAIN reruns through a read-only proof script on the pinned server. (A22, A23, A24)",
+        "P05 spike 5 saves on a fresh --agent-headless profile with queue resumed (jobs_queue_control_set), a proof-owned loopback fixture site (Python http.server in the bundle folder serving fixture images and pages), jobs_enqueue_image_batch and image_subscriptions_upsert plus image_subscriptions_queue_one against it; 1,000 saves through /agent/command, 20 races, a 200-item chunk, a cancel; sourcebook_save rows and the violation counter. If the crawler refuses the loopback site, record it and use repeated jobs_enqueue_import_local imports as the engine write load, naming the deviation. (A33)",
+        "P06 spike 5 count: run spike05_count.rs (--ignored) with the 3,000,000-row store; median of 5. (A34)",
+        "P07 window live under a 60 s lock per A36 on the P05 profile. (A36)",
+        "P08 replay equals rows per A35, including the independent Python fold and the pinned-server read on a copy of the closed profile's store. (A15, A35)",
+        "P09 A26 live-copy scale: only while the operator's VoxVulgi is closed (no agent_bridge.json, no VoxVulgi or surreal process under the operator's profile); copy %APPDATA%\\com.voxvulgi.voxvulgi\\surrealkv and what WP-0357 P16 copied (its scripts in wp_runs/WP-0357/scripts and p16_scale/copy_log.txt) with robocopy /E /COPY:DT /DCOPY:T (never /MIR, /PURGE or /MOV) into a new isolated profile on D:; live listings before, after the copy and after the run identical; open hidden with --agent-headless; time the first start (A38); navigate sourcebook; All first, then Pictures, Videos; InvokeTimer rows and ui_action wall times; a 200-row parity sample vs library_query_rows; snapshots judged. If VoxVulgi is open, P09 waits and A26 stays open. (A26, A38)",
+        "P10 start-time baseline vs this build on isolated profiles (5 + 5), quiet and safe checks across the run, versions and working tree. (A38, A39, A40, A42)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/TASK_BOARD.md (row WP-0359 only)",
+        "governance/workflow/work_packets/WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1.json (status, microtask statuses, verified_scope, remaining_scope, acceptance_verdicts, defects)"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/summary.md, evidence.json, hidden_app_setup.md, s1/, p01_launch/ ... p10_baseline/, raw/, scripts/"
+      ],
+      "operator_smoke_at_next_stop": "Installed app: Sourcebook > Gallery, open a picture, write a note, see 'Saved', close and reopen it; see the pencil mark on its tile; Hide everywhere a video, find it under Hidden, Show again; Options > Diagnostics: the Sourcebook safety-copy folder line (and, if wanted, move it to the data disk); open Options > User manual > 'Notes and hide'. The Media Library still shows the hidden video (expected until it moves onto the gallery).",
+      "acceptance_refs": [
+        "A15",
+        "A16",
+        "A17",
+        "A26",
+        "A33",
+        "A34",
+        "A35",
+        "A36",
+        "A37",
+        "A38",
+        "A39",
+        "A40",
+        "A41",
+        "A42",
+        "A43"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-04 S0 first. Then MT-01 S1 (skeleton and workspace lock) alone. Then MT-01 (S2 onward), MT-02 and MT-03 in parallel on disjoint files; their only shared facts are under interface. Any needed change to interface, a crate manifest or product/Cargo.lock stops the microtask; the lead updates this file and every microtask re-reads it. MT-04 S1 starts when MT-01, MT-02 and MT-03 report done.",
+  "files": [
+    "product/crates/voxvulgi_kernel/",
+    "product/crates/voxvulgi_annotations/",
+    "product/crates/voxvulgi_journal/",
+    "product/crates/voxvulgi_sourcebook_host/",
+    "product/Cargo.lock",
+    "product/engine/src/sourcebook_port.rs",
+    "product/engine/src/lib.rs",
+    "product/engine/Cargo.toml",
+    "product/engine/Cargo.lock",
+    "product/desktop/src-tauri/Cargo.toml",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/sourcebook_commands.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/pages/OptionsPage.tsx",
+    "product/desktop/src/lib/optionsSettingsRegistry.ts",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0359SourcebookNotesHide.test.ts",
+    "product/desktop/tests/wp0359GalleryCollection.test.ts",
+    "product/desktop/tests/wp0359SourcebookContract.test.ts",
+    "product/desktop/tests/optionsSettingsRegistry.test.ts",
+    "product/desktop/tests/wp0357SourcebookModel.test.ts",
+    "product/desktop/tests/wp0357SourcebookRender.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/workflow/TASK_BOARD.md",
+    "governance/workflow/work_packets/WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1.json",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/"
+  ],
+  "files_never_touched": [
+    "product/Cargo.toml",
+    "product/crates/voxvulgi_tiles/",
+    "product/engine/src/ (every file except sourcebook_port.rs and the one line in lib.rs), including surreal_trial.rs, surreal_trial_work_store.rs, surreal_desktop_library.rs and surreal_desktop_library/, surreal_desktop_bootstrap.rs, image_batch.rs, surreal_trial_images.rs, surreal_trial_workers.rs, jobs.rs",
+    "product/library-query/ (Cargo.lock included)",
+    "product/desktop/src-tauri/src/lib.rs, agent_bridge_guard.rs, surreal_desktop_bridge_manual.rs, surreal_desktop_commands_library.rs, sourcebook_tiles.rs, library_query_rows.rs, startup_background.rs",
+    "product/desktop/src/pages/LibraryPage.tsx and every other frontend file not listed under MT-03",
+    "product/desktop/src-tauri/tauri.conf.json, package.json, src-tauri/Cargo.toml version field",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md (no rule text changes in this packet; open decision 7)",
+    "offline-installer-runtime/",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only) and ~/.cargo except the one fetch the decision allows",
+    "historical work packets and proof bundles of other WPs",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings and the read-only robocopy source of P09)"
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/",
+  "verified_scope": [
+    "2026-12-03 MT-04: governed core build 0.2.1 exit 0 (desktop.exe D2224BDD…1050), version files and changelog unchanged; proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0359/ (evidence.json).",
+    "Spike 5 saves pass (p95 111 ms, max 180 ms, 20/20 races, chunk hold 82/61 ms, cancel 15 ms, 0 violations, verify equal) under a loopback image crawl plus local imports; spike 5 count: index count 410 ms, gallery count falls back to '<n>+ items' (exact false after 2 s at 3,000,000 rows).",
+    "Hidden-app proofs P01-P05, P07, P08, P10, P11 and A44 on the fixture profile and the live-store copy pass as listed in acceptance_verdicts; live store listings identical before, after the copy and after the run.",
+    "2026-12-03 D-1/D-2 rerun: build F2DE88F2…F306 (0.2.1, version and changelog unchanged); A26 PASS on a new cold live-store copy (All 55 ms, Pictures 13 ms, Videos 6 ms first page; kind index built in 3,651 ms); A35 PASS (mirror byte-identical, last line checkpoint, verify equal after restart); fixture regression of notes, hide, Hidden view and A44 pass.",
+    "2026-12-03 lead: summary.md written (A41 PASS); lead checks of the A26 trace (kind_index_ms 3,651), both journal segment hashes, both replay results and the d1 snapshots; status DONE.",
+  ],
+  "remaining_scope": [
+    "Observation (not an acceptance failure): on the cold first start, sourcebook.gallery.rows took up to 5,616 ms for 23 ids and 3,870 ms for one picture, all after rows-ready; a viewer opened then shows Loading details until its row arrives.",
+    "Observation (not an acceptance failure): the mirror's sbj_status.json keeps last_checkpoint_seq 0 while the primary records 156; only segments are compared and they are byte-identical. Restore (WP-0364) reads the checkpoint from the segment, not the mirror status file.",
+    "Observation (not an acceptance failure): on the new cold copy the first start took 80,787 ms to health (db_schema 79.8 s, of which the Sourcebook schema step 3,994 ms); the second start 24,909 ms, about 2.3 s above the WP-0358 warm starts on the first copy (22.5-22.7 s); A38's isolated 5+5 starts were not rerun.",
+    "Proof copies D:\\VoxVulgi_wp0359_work\\20261203T145022Z, 20261203T160122Z, 20261203_143612, remediation_20261203_154827 and remediation_20261203_155051 (25.5 GB) moved to the Recycle Bin on the operator's instruction 2026-12-03, not deleted; governance/snapshots/WP-0359 and old_versions/20261203-160016 and 20261203-170134 kept."
+  ],
+  "acceptance_verdicts": {
+    "A01": {
+      "verdict": "PASS",
+      "evidence": "MT-01: workspace_rules 6/6 incl. planted-violation checks (mt01/test_run_log.txt, test3)"
+    },
+    "A02": {
+      "verdict": "PASS",
+      "evidence": "MT-01 workspace_rules (only host names the engine, dependencies equal interface.crates, no absolute paths)"
+    },
+    "A03": {
+      "verdict": "PASS",
+      "evidence": "mt01/lock_compare_*.json, mt02/lock_compare_after_mt02.json, mt02/*Cargo.lock.diff; deviation (1) accepted by D-2026-12-03-wp0359-mt02-deviations"
+    },
+    "A04": {
+      "verdict": "PASS",
+      "evidence": "mt01/s2_asset_check.log; MT tests offline; governed build with CARGO_NET_OFFLINE=true exit 0 (s1/build_run_log.txt); workspace test for no copied canonical JSON"
+    },
+    "A05": {
+      "verdict": "PASS",
+      "evidence": "jcs_vectors 5/5 (mt01); mt02/serde_json_features_before.txt, _after.txt, .diff (float_roundtrip, D-2026-12-03-wp0359-float-roundtrip)"
+    },
+    "A06": {
+      "verdict": "PASS",
+      "evidence": "raw/git_diff_stat_engine.txt: Cargo.toml +1, src/lib.rs +1, Cargo.lock (decision delta) and new src/sourcebook_port.rs only"
+    },
+    "A07": {
+      "verdict": "PASS",
+      "evidence": "mt02/engine_port_tests.log 5/5"
+    },
+    "A08": {
+      "verdict": "PASS",
+      "evidence": "MT-01 kernel lock-order tests (18 kernel tests); live: 0 violations across 1,000+ saves (p05_spike5/p05_result.json)"
+    },
+    "A09": {
+      "verdict": "PASS",
+      "evidence": "MT-01 save-gate tests; live: 5th waiting save 429 BUSY in 14 ms with Retry-After (p07_lock_live/p07_save_result.json); cancel 15 ms (p05)"
+    },
+    "A10": {
+      "verdict": "PASS",
+      "evidence": "MT-01 annotations and MT-02 host store tests; live REV_CONFLICT on stale rev (p03 conflict, p05 races)"
+    },
+    "A11": {
+      "verdict": "PASS",
+      "evidence": "MT-02 store test wp0359_hide_200_and_unhide; live 200-item chunk changed 200 then unhid 200 (p05)"
+    },
+    "A12": {
+      "verdict": "PASS",
+      "evidence": "MT-01 journal tests; independent replay: 1,412 lines canonical, chain OK, names sbj_00000001.jsonl and sbj_status.json (p08_replay/replay_result.json)"
+    },
+    "A13": {
+      "verdict": "PASS",
+      "evidence": "MT-01 journal tests; live sourcebook_mirror rows behind 0 while running"
+    },
+    "A14": {
+      "verdict": "PASS",
+      "evidence": "MT-01 journal tests; live: 15 checkpoint lines in 1,412 (every 100 plus shutdowns, e.g. 1409 and 1412)"
+    },
+    "A15": {
+      "verdict": "PASS",
+      "evidence": "MT-02 store_repair tests (crash states, 2 s budget, unavailable root); live restarts: repair lines_read 202/207, verify equal (p02_startup/*after_restart_result.json)"
+    },
+    "A16": {
+      "verdict": "PASS",
+      "evidence": "p02_startup/*_order.json: sourcebook_schema after db_schema running and before db_schema ready on --agent-headless, installed-proof and Safe Mode; defines exactly the 5 SCHEMA statements; MT-02 startup/idempotency tests (63 src-tauri)"
+    },
+    "A17": {
+      "verdict": "PASS",
+      "evidence": "MT-02 source-order test; live close with normal saves in flight: sourcebook_shutdown in_flight 0, checkpoint 1409 (p02_startup/inflight_close_burst_result.json). Finding F-2 recorded F-2 accepted (D-2026-12-03-wp0359-f2-f3); after D-2 every clean close wrote the checkpoint (in_flight 0)."
+    },
+    "A18": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/hp_result.json (hold_lock listed and served on --agent-headless), sm_result.json (installed-proof: not listed, 403 NOT_PERMITTED); seat_commands []; MT-02 tests for actions_enabled and pinned bridge shape"
+    },
+    "A19": {
+      "verdict": "PASS",
+      "evidence": "MT-02 source test wp0359_sourcebook_invoke_uses_spawn_blocking"
+    },
+    "A20": {
+      "verdict": "PASS",
+      "evidence": "MT-02 host test wp0359_save_sequence_order_with_fakes / nothing_under_gate"
+    },
+    "A21": {
+      "verdict": "PASS",
+      "evidence": "MT-02 store_register_by_hash tests (host level only, by contract design)"
+    },
+    "A22": {
+      "verdict": "PASS",
+      "evidence": "p04_gallery/p04_result.json: 200-row parity 0 mismatches for all, pictures, videos; no total key; hidden only in hidden view (p03); favourites drop hidden (p03_notes_hide/favourites_hide_result.json); search by MT-02 store test Remediation: pages are lean (sb_full false); sourcebook.gallery.rows answers full rows equal to library_query_rows for 48 live-copy ids, 0 mismatches, same order (d1d2_rerun/p09_live_copy)."
+    },
+    "A23": {
+      "verdict": "PASS",
+      "evidence": "p08_replay/explain_fixture_profile.json: every plan statement names an index; chunks 1 (<= 8); fixture timings in mt02/s3_result.json Remediation: Pictures uses kind_index on idx_sb_library_kind_ext; EXPLAIN names that index (mt02/s3_result_remediation.json); live trace plan kind_index scanned 1."
+    },
+    "A24": {
+      "verdict": "PASS (fallback)",
+      "evidence": "count runs after the page (trace order); spike 5 count: gallery.count answers exact false after COUNT_WAIT 2 s at 3,000,000 rows, gallery shows '<n>+ items' (plan fallback 'no gallery totals')"
+    },
+    "A25": {
+      "verdict": "PASS",
+      "evidence": "git diff: LibraryPage.tsx, surreal_desktop_library.rs and folder unchanged vs HEAD; surreal_desktop_commands_library.rs differs by one WP-0357 InvokeTimer line already present in the WP-0358 build (its trace emits library_thumbnail_data_url rows); MT-03 ran the LibraryPage text tests"
+    },
+    "A26": {
+      "verdict": "PASS",
+      "evidence": "d1d2_rerun/p09_live_copy/p09_first_result.json (new cold copy, first start of build F2DE88F2): first sourcebook.gallery.page (limit 48) All 55 ms / rows-ready 399 ms, Pictures 13 / 26 ms (kind_index), Videos 6 / 22 ms; one page call before rows-ready; gallery.rows batches (1 and 23 ids) ran after the page and did not delay rows-ready; second start (p09_second_result.json) 12 / 11 / 7 ms. kind_index_ms 3,651 (< 5,000, index kept). Superseded run: p09_live_copy/p09_first_result.json (D-1)."
+    },
+    "A27": {
+      "verdict": "PASS",
+      "evidence": "p03_notes_hide/p03_result.json and p03_restart_result.json: autosave at 1,017 ms, Save, move, close, conflict with Reload keeping text, Undo, note shown after restart"
+    },
+    "A28": {
+      "verdict": "PASS",
+      "evidence": "p03 audit: span.sb-tile-note 'Has a note' on saved items after the first save without reload; snapshot gallery_note_marks_grid_scrolled_*.png judged; captions-off case by MT-03 render test only"
+    },
+    "A29": {
+      "verdict": "PASS",
+      "evidence": "p03 hide: 'Hidden everywhere. Undo', leaves All and Pictures, in Hidden, Undo, Show again ('Shown again'), no confirmation dialog; Favourites drop the hidden item"
+    },
+    "A30": {
+      "verdict": "PASS",
+      "evidence": "MT-03 tests (wp0359GalleryCollection 1,050 rows, contract test); live count line '200+ items', '154.789+ items' then exact '162.896 items'"
+    },
+    "A31": {
+      "verdict": "PASS",
+      "evidence": "p11_options: Options > Diagnostics shows 'Sourcebook safety copy' with folder, status, mirror, saves recorded, same-disk sentence, Move folder…, Use default folder (snapshot options_scroll_1500_*.png judged); move/verify/refuse by MT-02 host tests (not driven live: Move folder opens a native picker)"
+    },
+    "A32": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/*_result.json: /agent/manual has 'Notes and hide' with sourcebook.note.set and sourcebook.item.hidden.set; MT-03 agentManual tests"
+    },
+    "A33": {
+      "verdict": "PASS",
+      "evidence": "p05_spike5/p05_result.json: 1,000 saves (991 applied, 9 REV_CONFLICT from the harness's stale revs on items with earlier notes), sourcebook_save total_ms p50 53, p95 111, max 180, none over 5,000; 20/20 races one success one REV_CONFLICT; 200-item chunk hold 82 ms and 61 ms; cancel ended 15 ms after the cancel; 0 lock-order violations; verify equal; load: loopback image crawl job succeeded plus 77 local imports"
+    },
+    "A34": {
+      "verdict": "PASS (fallback)",
+      "evidence": "p06_count/spike05_count_result.json: index count median 410 ms (pass) but sourcebook.gallery.count for All answers exact:false after 2,004-2,015 ms (census walk); fallback 'no gallery totals' applies and is recorded"
+    },
+    "A35": {
+      "verdict": "PASS",
+      "evidence": "Full load in the first run: p08_replay/replay_result.json, 1,412 lines (568 note saves, 810 hide changes, 19 void lines from the 20 races), chain OK, independent fold equals 410 rows (202 sb_item, 208 sb_note), verify equal; mirror then a prefix (D-2). After the D-2 fix: d1d2_rerun/p08_replay/replay_result.json: 150 saves, clean close, sbj_00000001.jsonl byte-identical in primary and mirror (SHA-256 58361DB6…), last line checkpoint 156; independent fold equals 26 sb_item and 53 sb_note rows, chain OK; after restart journal.verify equal, last_checkpoint_seq 156 (p02_startup/a35_after_restart_result.json). F-3 per D-2026-12-03-wp0359-f2-f3."
+    },
+    "A36": {
+      "verdict": "PASS",
+      "evidence": "p07_lock_live: during each 60 s hold health 32-33 samples max 21 ms, ui_audit 28-37 ms, gallery page 44-45 ms; viewer save under the save hold showed Saving… and Saved 195 ms after the hold ended; under the engine hold it saved in 102 ms; 5th waiting save BUSY; worker_alive gap max 30,046 ms; 0 freeze_detected"
+    },
+    "A37": {
+      "verdict": "PASS",
+      "evidence": "p02_startup: order db_schema running < sourcebook_schema < db_schema ready < job_runner < sidecar on --agent-headless and installed-proof; Safe Mode profile: safe_mode true, job_runner skipped, 0 queue commands, sb tables defined, note save 200; close with saves in flight: checkpoint 1409 as last line, verify equal on restart"
+    },
+    "A38": {
+      "verdict": "PASS",
+      "evidence": "isolated: WP-0358 mean 2,217 ms vs this build 2,477 ms (+260); live copy: first start 23,434 ms (schema step 1,033 ms), later starts 24,661 / 22,268 / 22,399 ms vs WP-0358 69,433 (cold) / 22,623 / 22,684 / 22,549 ms"
+    },
+    "A39": {
+      "verdict": "PASS",
+      "evidence": "28 hidden launches, 2,503 monitor samples with no visible app window and no foreground in the app tree; no input; app-data listing (867,231 entries) identical before and after; live store listings identical; 28 WM_CLOSE, 0 forced; no standing-rule command"
+    },
+    "A40": {
+      "verdict": "PASS",
+      "evidence": "s1/build_run_log.txt exit 0, desktop.exe D2224BDD…1050, hashes_before_attempt2 = hashes_after_attempt2; app_version 0.2.1"
+    },
+    "A41": {
+      "verdict": "PASS",
+      "evidence": "summary.md (written by the lead from MT-04's report; the harness refuses subagent writes of summary.md), evidence.json (with d1_d2_rerun) and d1d2_rerun/evidence.json; lead search of the bundle for a bridge token value: 0 hits"
+    },
+    "A42": {
+      "verdict": "PASS",
+      "evidence": "raw/git_status_before.txt equals raw/git_status_after.txt; HEAD cbcfbb1 unchanged; nothing committed"
+    },
+    "A43": {
+      "verdict": "PASS",
+      "evidence": "spec headings at PRODUCT_SPEC.md:3 and TECHNICAL_DESIGN.md:3 directly above Bridge hardening (WP-0358) (S0)"
+    },
+    "A44": {
+      "verdict": "PASS",
+      "evidence": "fixture: All 252 = Pictures 250 + Videos 2, audio and subtitle files excluded across both pages (p04_gallery/a44_fixture_result.json, p04_result.json); live copy: All 162,897 = 1 + 162,896 exact, first page 200 videos (p09_first_result.json, p09_second_result.json) Rerun: new live copy All 162,897 = 1 + 162,896 exact on both starts; fixture 252 = 250 + 2 (d1d2_rerun)."
+    }
+  },
+  "defects": [
+    {
+      "id": "D-1 (A26)",
+      "owner": "WP-0359-MT-02",
+      "severity": "acceptance fail",
+      "symptom": "First Sourcebook screen after the first start of this build on the fresh live-store copy: All 19,380 ms, Pictures 33,217 ms (InvokeTimer of sourcebook_invoke gallery.page); target 2,000 ms. Next start: 113 / 1,731 / 65 ms.",
+      "evidence": "p09_live_copy/p09_first_result.json, first_start_trace_rows.jsonl, invoke_timer_rows.jsonl (sourcebook_gallery_page rows: all chunks 1 scanned 400 hydrate_ms 12,798 total 19,378; pictures filtered_scan scanned 1 hydrate 2,317 total 33,217); p09_second_result.json",
+      "where": "crates/voxvulgi_sourcebook_host/src/gallery.rs walk_chunk/page (index walk and filtered_scan cold on first open) and hydration through desktop_library_query_rows",
+      "note": "Decision gallery-query names the fallback (lean rows first, hydration by a second call); not implemented. Cause of the first-open cost not diagnosed (UNVERIFIED: storage cold cache on first open of the copied store; the census count walk ran concurrently with the Pictures page).",
+      "status": "fixed and re-proven 2026-12-03 (d1d2_rerun/p09_live_copy)"
+    },
+    {
+      "id": "D-2 (A35)",
+      "owner": "WP-0359-MT-02 / lead (contract order)",
+      "severity": "acceptance fail",
+      "symptom": "After a clean close the mirror lacks the final shutdown checkpoint: primary 1,412 lines, mirror 1,411 (an exact prefix); mirror sbj_status.json last_seq 1411.",
+      "evidence": "p08_replay/replay_result.json, p08_replay/journal_primary, journal_mirror",
+      "where": "crates/voxvulgi_sourcebook_host/src/journal_service.rs:386 (final catch_up) runs before :389 (shutdown checkpoint); this follows interface.host.api shutdown order 'final mirror catch-up, checkpoint line'",
+      "status": "fixed and re-proven 2026-12-03 (d1d2_rerun/p08_replay)"
+    },
+    {
+      "id": "F-2 (finding, A17/A37)",
+      "owner": "WP-0359-MT-02",
+      "severity": "finding",
+      "symptom": "When the SaveGate is still held at shutdown (here by sourcebook.proof.hold_lock with a save waiting behind it), shutdown writes no checkpoint: sourcebook_shutdown {checkpoint: null, error: 'Sourcebook is still saving other changes; try again in a moment.', in_flight: 1}. Next start: repair finished, verify equal.",
+      "evidence": "p02_startup/inflight_close_result.json, after_restart_result.json; trace row ts 1796311861685 in raw/traces/diagnostics_trace_hp.jsonl",
+      "where": "journal_service.rs:389 (gate.enter with 500 ms)",
+      "status": "accepted by D-2026-12-03-wp0359-f2-f3"
+    },
+    {
+      "id": "F-3 (finding, A35)",
+      "owner": "MT-04 harness",
+      "severity": "not exercised",
+      "symptom": "'One forced commit failure through the proof hold' was not produced: the proof hold makes a waiting save time out BUSY, it does not fail a commit. Stale-commit voids were exercised (19 void lines).",
+      "evidence": "p08_replay/replay_result.json kinds",
+      "status": "accepted by D-2026-12-03-wp0359-f2-f3"
+    }
+  ]
+}

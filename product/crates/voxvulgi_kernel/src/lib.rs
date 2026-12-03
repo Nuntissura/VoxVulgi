@@ -1,0 +1,24 @@
+//! Sourcebook kernel (WP-0359, VV-0359-TD): the small shared types every Sourcebook crate uses.
+//!
+//! No engine, no store client, no file work: ids, time, typed errors, the store port trait the
+//! host implements over the engine, the additive-schema guard, the lock-order assertion, the
+//! process-wide save gate, command descriptors and journal entry drafts.
+
+pub mod command;
+pub mod error;
+pub mod ids;
+pub mod journal_entry;
+pub mod lock_order;
+pub mod save_gate;
+pub mod schema;
+pub mod store;
+pub mod time;
+
+pub use command::{CommandDescriptor, Effect};
+pub use error::{ErrorCode, SbError};
+pub use ids::{ItemId, OperationId, SaveId};
+pub use journal_entry::{value_kind_for_field, EntryDraft, EntryKind};
+pub use lock_order::{LockLevel, LockToken, LockViolation};
+pub use save_gate::{CancelFlag, HoldReport, SaveGate, SaveGuard};
+pub use store::{StoreError, StorePort};
+pub use time::{now_ms, EpochMs, MAX_EXACT_INTEGER};

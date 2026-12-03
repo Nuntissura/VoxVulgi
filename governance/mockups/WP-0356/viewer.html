@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourcebook mock-up: Viewer (example data)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body class="dark">
+<div class="viewer" data-agent-id="sb-viewer">
+<div class="viewer-top">
+  <a href="gallery.html" data-agent-id="sb-viewer-back" style="color:#9fd0ff">&larr; Gallery</a>
+  <span class="example-flag">Example data: mock-up, nothing here is real</span>
+  <span class="spacer"></span>
+  <span class="pos" data-agent-id="sb-viewer-position" aria-label="Picture 12 of 87">12 / 87</span>
+  <span class="spacer"></span>
+  <button type="button" data-agent-id="sb-viewer-slideshow">&#9654; Slideshow</button>
+  <button type="button" data-agent-id="sb-viewer-help" class="help" aria-label="Help for the viewer">?</button>
+  <a class="linkbtn" href="gallery.html" data-agent-id="sb-viewer-close" aria-label="Close viewer">&#10005; Close</a>
+</div>
+<div class="viewer-stage">
+  <button type="button" class="navbtn" data-agent-id="sb-viewer-previous" aria-label="Previous picture">&lsaquo;</button>
+  <span class="ph"><span class="ph-label">large picture, or the video playing</span></span>
+  <button type="button" class="navbtn" data-agent-id="sb-viewer-next" aria-label="Next picture">&rsaquo;</button>
+</div>
+<div class="viewer-meta">
+  <dl class="facts" data-agent-id="sb-viewer-facts">
+    <dt>Who</dt><dd>Summer (Lee Eunseo) &middot; ODD YOUTH</dd>
+    <dt>Event</dt><dd>Fan sign, Yeouido</dd>
+    <dt>When</dt><dd>29 Nov 2026 &middot; <span style="color:#9be3b0">confirmed</span> <span style="color:#9fb2c9">(other pictures may say &ldquo;by date&rdquo; until you confirm)</span></dd>
+    <dt>Where</dt><dd>The Hyundai Seoul, Yeouido, Seoul</dd>
+    <dt>Source</dt><dd>ODD YOUTH official (Instagram) &middot; <a href="#" data-agent-id="sb-viewer-open-page">open the page it came from</a></dd>
+    <dt>Original title</dt><dd>&ldquo;fan sign day with you all &#9825;&rdquo;</dd>
+    <dt>Size</dt><dd>1080 &times; 1350 &middot; 412 KB</dd>
+    <dt>Scrape id</dt><dd class="mono">a3f9c2e17b0d44e8</dd>
+  </dl>
+  <div>
+    <div class="tagrow" data-agent-id="sb-viewer-tags">
+      <span class="k">Tags</span>
+      <span class="chip">outfit: white dress <button type="button" data-agent-id="sb-viewer-tag-remove-outfit-white-dress" aria-label="Remove tag outfit: white dress">&times;</button></span>
+      <span class="chip">album: best <button type="button" data-agent-id="sb-viewer-tag-remove-album-best" aria-label="Remove tag album: best">&times;</button></span>
+      <button type="button" class="btn-small" data-agent-id="sb-viewer-tag-add">+ Add tag</button>
+    </div>
+    <label class="k" for="v-note">Note <span class="savestate" data-agent-id="sb-viewer-note-state">Saved</span> <span style="color:#9fb2c9;font-size:13px">(shows &ldquo;saving&hellip;&rdquo; while it stores)</span></label>
+    <textarea id="v-note" data-agent-id="sb-viewer-note">Front row, signed the album.</textarea>
+    <div class="viewer-actions">
+      <button type="button" data-agent-id="sb-viewer-favourite">&#9733; Favourite</button>
+      <button type="button" data-agent-id="sb-viewer-hide-book">Hide from her book</button>
+      <button type="button" data-agent-id="sb-viewer-hide-everywhere">Hide everywhere</button>
+      <button type="button" data-agent-id="sb-viewer-from-source">Everything from this source</button>
+      <button type="button" data-agent-id="sb-viewer-undo">&#8630; Undo</button>
+    </div>
+  </div>
+</div>
+</div>
+</body>
+</html>

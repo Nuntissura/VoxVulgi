@@ -388,15 +388,26 @@ fn write_receipt(path: &std::path::Path, receipt: &Value) -> Result<(), String> 
     std::fs::rename(&temporary, path).map_err(|e| e.to_string())
 }
 
-/// The request as it is hashed and never stored: without the bridge token.
+/// The request as it is hashed and never stored: without the bridge token or a seat key (WP-0358).
 fn request_hash(request: &Value) -> String {
     let mut hashed = request.clone();
-    if let Some(object) = hashed.as_object_mut() { object.remove("bridge_token"); }
+    if let Some(object) = hashed.as_object_mut() { object.remove("bridge_token"); object.remove("seat_key"); }
     format!("{:x}", Sha256::digest(hashed.to_string().as_bytes()))
 }
 
-/// Called by `bridge_command` after the token, actor, operation UUID and live-action gates.
-pub(super) fn handle(request: &Value) -> (&'static str, String) {
+/// A mutation receipt before execution. `actor_verified` (WP-0358, additive): true when the actor
+/// is a verified seat name, false when `actor_id` was self-declared with the full token.
+fn new_receipt(operation: &str, actor: &str, command: &str, hash: &str, actor_verified: bool) -> Value {
+    json!({
+        "operation_id": operation, "actor_id": actor, "actor_verified": actor_verified, "command": command,
+        "request_hash": hash, "status": "running", "process_id": std::process::id(),
+        "started_at_ms": desktop::now_epoch_ms_i64(),
+        "poll": "POST /agent/command with command=operation.get and same actor_id/operation_id",
+    })
+}
+
+/// Called by `bridge_command` after the credentials, actor, operation UUID and live-action gates.
+pub(super) fn handle(request: &Value, actor_verified: bool) -> (&'static str, String) {
     let command = request["command"].as_str().unwrap_or_default();
     let actor = request["actor_id"].as_str().unwrap_or_default();
     let operation = request["operation_id"].as_str().unwrap_or_default();
@@ -427,11 +438,7 @@ pub(super) fn handle(request: &Value) -> (&'static str, String) {
         }
         return ("200 OK", prior.to_string());
     }
-    let mut receipt = json!({
-        "operation_id": operation, "actor_id": actor, "command": command, "request_hash": hash,
-        "status": "running", "process_id": std::process::id(), "started_at_ms": desktop::now_epoch_ms_i64(),
-        "poll": "POST /agent/command with command=operation.get and same actor_id/operation_id",
-    });
+    let mut receipt = new_receipt(operation, actor, command, &hash, actor_verified);
     if let Err(error) = write_receipt(&path, &receipt) {
         return ("500 Internal Server Error", json!({"error":format!("cannot persist operation before execution: {error}")}).to_string());
     }
@@ -513,5 +520,39 @@ mod tests {
             "params_json": "{\"url\":\"https://example.test/v\",\"preset_id\":\"p\"}", "error": "boom"}));
         assert_eq!((job["id"].as_str(), job["preset_id"].as_str()), (Some("j"), Some("p")));
         assert!(job.get("params_json").is_none(), "raw parameters never leave the bridge");
+    }
+
+    #[test]
+    fn wp0358_receipt_records_actor_verified() {
+        let token = new_receipt("op", "someone", "queue.pause", "hash", false);
+        assert_eq!((token["actor_id"].as_str(), token["actor_verified"].as_bool()), (Some("someone"), Some(false)));
+        let seat = new_receipt("op", "agent-1", "queue.pause", "hash", true);
+        assert_eq!((seat["actor_id"].as_str(), seat["actor_verified"].as_bool()), (Some("agent-1"), Some(true)));
+        assert_eq!((seat["status"].as_str(), seat["request_hash"].as_str()), (Some("running"), Some("hash")));
+        // A seat request acts as the seat name: the credentials step writes it into actor_id.
+        let key = format!("vvseat1.agent-1.{}", "a".repeat(64));
+        let registry = crate::agent_bridge_guard::SeatRegistry::with_seats(vec![crate::agent_bridge_guard::SeatRecord {
+            seat: "agent-1".into(), key_sha256: crate::agent_bridge_guard::seat_key_sha256(&key), enabled: true, created_at_ms: 0,
+        }]);
+        let mut request = json!({"seat_key": key, "command": "queue.pause"});
+        assert_eq!(crate::agent_bridge_guard::command_credentials(&mut request, None, &registry, &["queue.pause"]), Ok(true));
+        let receipt = new_receipt("op", request["actor_id"].as_str().unwrap(), "queue.pause", &request_hash(&request), true);
+        assert_eq!((receipt["actor_id"].as_str(), receipt["actor_verified"].as_bool()), (Some("agent-1"), Some(true)));
+        assert!(!receipt.to_string().contains(&key));
+    }
+
+    #[test]
+    fn wp0358_request_hash_strips_seat_key() {
+        let base = json!({"command": "queue.pause", "actor_id": "agent-1", "operation_id": "op"});
+        let mut with_seat = base.clone();
+        with_seat["seat_key"] = json!(format!("vvseat1.agent-1.{}", "b".repeat(64)));
+        let mut other_seat = base.clone();
+        other_seat["seat_key"] = json!(format!("vvseat1.agent-1.{}", "c".repeat(64)));
+        let mut with_token = base.clone();
+        with_token["bridge_token"] = json!("secret");
+        assert_eq!(request_hash(&with_seat), request_hash(&base));
+        assert_eq!(request_hash(&other_seat), request_hash(&base));
+        assert_eq!(request_hash(&with_token), request_hash(&base), "an operation retried across the upgrade keeps its hash");
+        assert_ne!(request_hash(&base), request_hash(&json!({"command": "queue.resume", "actor_id": "agent-1", "operation_id": "op"})));
     }
 }

@@ -18,9 +18,16 @@ These rules apply to frontend builds, backend builds, desktop builds, installer 
 - Prefer the Headless Agent Bridge and built-in visual debugger for app-boundary checks:
   - `GET /agent/health`
   - `GET /agent/state`
-  - `POST /agent/navigate`
-  - `POST /agent/snapshot`
-  - `POST /agent/dump`
+  - `POST /agent/navigate` (needs `bridge_token` in the JSON body, WP-0358)
+  - `POST /agent/snapshot` (needs `bridge_token` in the JSON body, WP-0358)
+  - `POST /agent/dump` (needs `bridge_token` in the JSON body, WP-0358)
+- Bridge rules (WP-0358; design `governance/spec/TECHNICAL_DESIGN.md` VV-0358-TD-001 onward):
+  - [VV-BRIDGE-001] POST /agent/navigate, /agent/snapshot, /agent/dump, /agent/ui_audit, /agent/ui_action and /agent/command need the bridge token as "bridge_token" in the JSON body on every profile; /agent/command also takes a seat key (VV-BRIDGE-004). GET routes, /agent/freeze_event and /agent/freeze_dump need none. The headless-only proof routes keep their own rules: /agent/localization_offline_proof and /agent/subscription_status take no token; POST /agent/provider_verify takes the token.
+  - [VV-BRIDGE-002] The bridge answers only when Host is 127.0.0.1:<port> or localhost:<port> and Origin is absent or the app's own (http://tauri.localhost). It sends no wildcard cross-origin header; it echoes only the app's own origin. Limits: body 16 KiB (128 KiB on /agent/command), headers 16 KiB, 16 connections at once, 10 s to send a request, /agent/freeze_dump once per 10 s, /agent/freeze_event with the names freeze_detected, freeze_recovered, worker_alive and heartbeat_source_acknowledged: worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, at most 20 freeze_event requests a second overall. A refusal is JSON {"error","code"} and writes an agent_bridge_refused row to the diagnostics trace, without the token or the request body.
+  - [VV-BRIDGE-003] On the operator's normal app, navigate, ui_action and a snapshot with scroll_top change what the operator sees: use them only when the operator asked for a live look in this session; otherwise use an isolated --agent-headless profile.
+  - [VV-BRIDGE-004] A seat key (vvseat1.<seat>.<64 hex>, in <app data>/agent_seats/<seat>.json) works only on /agent/command and reaches only the commands in seat_commands of /agent/capabilities (none until WP-0366 creates seats) and the GET routes; VoxVulgi keeps only a hash of it. Sourcing agents use their seat and never read agent_bridge.json.
+  - [VV-BRIDGE-005] A seat's actor is the seat name; a request whose actor_id differs is refused. With the full token, actor_id is self-declared and receipts record it with actor_verified false.
+  - Honest limit: any program running as the same Windows user can read agent_bridge.json and its token. The token, the Host and Origin checks and seats stop web pages, mistakes and injected instructions, not a local program that goes looking for the file.
 - In-WebView globals such as `window.__voxVulgiNavigate`, `window.__voxVulgiRequestSnapshot`, and `window.__voxVulgiRequestDump` are acceptable when already available without focus stealing.
 - If a headless route is missing or broken, the build is not fully verified until the route is repaired or the verification gap is recorded as a blocker.
 

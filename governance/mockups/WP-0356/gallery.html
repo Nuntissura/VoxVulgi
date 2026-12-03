@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourcebook mock-up: Gallery (example data)</title>
+<link rel="stylesheet" href="mockups.css">
+</head>
+<body>
+<div class="app">
+<header class="topbar">
+  <span class="brand">VoxVulgi</span>
+  <nav class="appnav" aria-label="VoxVulgi pages">
+    <button type="button" data-agent-id="app-nav-localization">Localization Studio</button>
+    <button type="button" data-agent-id="app-nav-video-archiver">Video Archiver</button>
+    <button type="button" data-agent-id="app-nav-instagram-archiver">Instagram Archiver</button>
+    <button type="button" data-agent-id="app-nav-tiktok-archiver">TikTok Archiver</button>
+    <button type="button" data-agent-id="app-nav-image-archive">Image Archive</button>
+    <button type="button" data-agent-id="app-nav-media-library">Media Library</button>
+    <button type="button" data-agent-id="app-nav-sourcebook" class="active" aria-current="page">Sourcebook</button>
+    <button type="button" data-agent-id="app-nav-jobs">Jobs/Queue</button>
+    <button type="button" data-agent-id="app-nav-diagnostics">Diagnostics</button>
+    <button type="button" data-agent-id="app-nav-options">Options</button>
+  </nav>
+</header>
+<div class="sb-head">
+  <span class="sb-title">Sourcebook</span>
+  <nav class="tabs" aria-label="Sourcebook tabs">
+    <a href="new.html" data-agent-id="sb-tab-new">New</a>
+    <a href="calendar.html" data-agent-id="sb-tab-calendar">Calendar</a>
+    <a href="gallery.html" data-agent-id="sb-tab-gallery" aria-current="page">Gallery</a>
+    <a href="subject.html" data-agent-id="sb-tab-subjects">Subjects</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="example-flag" data-agent-id="sb-example-data-flag">Example data: mock-up, nothing here is real</span>
+  <button type="button" class="help" data-agent-id="sb-help-gallery" aria-label="Help for this tab">?</button>
+</div>
+<main class="page" data-agent-id="sb-page-gallery">
+<div class="strip">
+  <span class="strip-label">Showing:</span>
+  <label class="vh" for="f-person">Person</label>
+  <select id="f-person" data-agent-id="sb-gallery-filter-person"><option>Person: Summer</option></select>
+  <label class="vh" for="f-event">Event</label>
+  <select id="f-event" data-agent-id="sb-gallery-filter-event"><option>Event: any</option></select>
+  <label class="vh" for="f-when">When</label>
+  <select id="f-when" data-agent-id="sb-gallery-filter-when"><option>When: any time</option></select>
+  <label class="vh" for="f-where">Where</label>
+  <select id="f-where" data-agent-id="sb-gallery-filter-where"><option>Where: anywhere</option></select>
+  <label class="vh" for="f-tag">Tag</label>
+  <select id="f-tag" data-agent-id="sb-gallery-filter-tag"><option>Tag: any</option></select>
+  <label class="vh" for="f-album">Album</label>
+  <select id="f-album" data-agent-id="sb-gallery-filter-album"><option>Album: any</option></select>
+  <span class="spacer"></span>
+  <span class="muted"><strong>1,204</strong> pictures &middot; <strong>96</strong> videos</span>
+</div>
+<div class="strip">
+  <div class="seg" role="group" aria-label="Kind">
+    <button type="button" aria-pressed="true" data-agent-id="sb-gallery-kind-all">All</button>
+    <button type="button" aria-pressed="false" data-agent-id="sb-gallery-kind-pictures">Pictures</button>
+    <button type="button" aria-pressed="false" data-agent-id="sb-gallery-kind-videos">Videos</button>
+    <button type="button" aria-pressed="false" data-agent-id="sb-gallery-kind-favourites">Favourites</button>
+    <button type="button" aria-pressed="false" data-agent-id="sb-gallery-kind-hidden">Hidden</button>
+  </div>
+  <label class="vh" for="g-find">Find in these pictures</label>
+  <input type="search" id="g-find" placeholder="Find in these pictures" data-agent-id="sb-gallery-find" style="width:200px">
+  <span class="spacer"></span>
+  <label for="g-size">Size</label>
+  <input type="range" id="g-size" min="100" max="320" value="168" data-agent-id="sb-gallery-size">
+  <label class="switch"><input type="checkbox" checked data-agent-id="sb-gallery-captions"> Captions</label>
+  <button type="button" data-agent-id="sb-gallery-slideshow">&#9654; Slideshow</button>
+</div>
+<div class="scroller" data-agent-id="sb-gallery-grid" tabindex="0" aria-label="Pictures and videos">
+<div class="grid">
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-1" aria-label="Open picture 1: Summer, 29 Nov 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-2" aria-label="Open picture 2: Summer, 29 Nov 2026"><span class="ph v2"><span class="fav" aria-label="Favourite">&#9733;</span></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile selected">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-3" aria-label="Open video 3: Summer, 29 Nov 2026, selected"><span class="ph v3 vid"><span class="len">3:12</span></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-4" aria-label="Open picture 4: Summer, 29 Nov 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-5" aria-label="Open picture 5: Summer, 28 Nov 2026"><span class="ph"><span class="bydate-badge">by date</span></span></button>
+    <figcaption><span>Summer &middot; 28 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile selected">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-6" aria-label="Open picture 6: Summer, 28 Nov 2026, selected"><span class="ph v2"><span class="bydate-badge">by date</span></span></button>
+    <figcaption><span>Summer &middot; 28 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-7" aria-label="Open picture 7: Summer, 14 Nov 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-8" aria-label="Open video 8: Summer, 14 Nov 2026"><span class="ph v4 vid"><span class="fav" aria-label="Favourite">&#9733;</span><span class="len">0:45</span></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile selected">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-9" aria-label="Open picture 9: Summer, 14 Nov 2026, selected"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-10" aria-label="Open picture 10: Summer, 2 Oct 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 2 Oct 2026</span><span class="where">Incheon Airport</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-11" aria-label="Open picture 11: Summer, 2 Oct 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 2 Oct 2026</span><span class="where">Incheon Airport</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-12" aria-label="Open picture 12: Summer, 20 Sep 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 20 Sep 2026</span><span class="where">MBC Sangam, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-13" aria-label="Open picture 13: Summer, 12 Sep 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 12 Sep 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-14" aria-label="Open video 14: Summer, 12 Sep 2026"><span class="ph v2 vid"><span class="len">1:08</span></span></button>
+    <figcaption><span>Summer &middot; 12 Sep 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-15" aria-label="Open picture 15: Summer, 30 Aug 2026"><span class="ph v3"><span class="fav" aria-label="Favourite">&#9733;</span></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-16" aria-label="Open picture 16: Summer, 30 Aug 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-17" aria-label="Open video 17: Summer, 30 Aug 2026"><span class="ph vid"><span class="len">4:51</span></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-18" aria-label="Open picture 18: Summer, 30 Aug 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-19" aria-label="Open picture 19: Summer, 30 Aug 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-20" aria-label="Open picture 20: Summer, 2 Jul 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 2 Jul 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-21" aria-label="Open picture 21: Summer, 2 Jul 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 2 Jul 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-22" aria-label="Open picture 22: Summer, 14 May 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-23" aria-label="Open picture 23: Summer, 14 May 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-24" aria-label="Open video 24: Summer, 14 May 2026"><span class="ph v4 vid"><span class="len">2:20</span></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-25" aria-label="Open picture 25: Summer, 29 Nov 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-26" aria-label="Open picture 26: Summer, 29 Nov 2026"><span class="ph v2"><span class="fav" aria-label="Favourite">&#9733;</span></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-27" aria-label="Open video 27: Summer, 29 Nov 2026"><span class="ph v3 vid"><span class="len">3:12</span></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-28" aria-label="Open picture 28: Summer, 29 Nov 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 29 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-29" aria-label="Open picture 29: Summer, 28 Nov 2026"><span class="ph"><span class="bydate-badge">by date</span></span></button>
+    <figcaption><span>Summer &middot; 28 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-30" aria-label="Open picture 30: Summer, 28 Nov 2026"><span class="ph v2"><span class="bydate-badge">by date</span></span></button>
+    <figcaption><span>Summer &middot; 28 Nov 2026</span><span class="where">Yeouido, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-31" aria-label="Open picture 31: Summer, 14 Nov 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-32" aria-label="Open video 32: Summer, 14 Nov 2026"><span class="ph v4 vid"><span class="fav" aria-label="Favourite">&#9733;</span><span class="len">0:45</span></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-33" aria-label="Open picture 33: Summer, 14 Nov 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 14 Nov 2026</span><span class="where">KBS Annex, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-34" aria-label="Open picture 34: Summer, 2 Oct 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 2 Oct 2026</span><span class="where">Incheon Airport</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-35" aria-label="Open picture 35: Summer, 2 Oct 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 2 Oct 2026</span><span class="where">Incheon Airport</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-36" aria-label="Open picture 36: Summer, 20 Sep 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 20 Sep 2026</span><span class="where">MBC Sangam, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-37" aria-label="Open picture 37: Summer, 12 Sep 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 12 Sep 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-38" aria-label="Open video 38: Summer, 12 Sep 2026"><span class="ph v2 vid"><span class="len">1:08</span></span></button>
+    <figcaption><span>Summer &middot; 12 Sep 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-39" aria-label="Open picture 39: Summer, 30 Aug 2026"><span class="ph v3"><span class="fav" aria-label="Favourite">&#9733;</span></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-40" aria-label="Open picture 40: Summer, 30 Aug 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-41" aria-label="Open video 41: Summer, 30 Aug 2026"><span class="ph vid"><span class="len">4:51</span></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-42" aria-label="Open picture 42: Summer, 30 Aug 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-43" aria-label="Open picture 43: Summer, 30 Aug 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 30 Aug 2026</span><span class="where">Yes24 Live Hall, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-44" aria-label="Open picture 44: Summer, 2 Jul 2026"><span class="ph v4"></span></button>
+    <figcaption><span>Summer &middot; 2 Jul 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-45" aria-label="Open picture 45: Summer, 2 Jul 2026"><span class="ph"></span></button>
+    <figcaption><span>Summer &middot; 2 Jul 2026</span><span class="where">No event yet</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-46" aria-label="Open picture 46: Summer, 14 May 2026"><span class="ph v2"></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-47" aria-label="Open picture 47: Summer, 14 May 2026"><span class="ph v3"></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+  <figure class="tile">
+    <button type="button" class="tile-open" data-agent-id="sb-gallery-tile-48" aria-label="Open video 48: Summer, 14 May 2026"><span class="ph v4 vid"><span class="len">2:20</span></span></button>
+    <figcaption><span>Summer &middot; 14 May 2026</span><span class="where">Hongdae, Seoul</span></figcaption>
+  </figure>
+</div>
+</div>
+<div class="lcd selbar" role="toolbar" aria-label="Selection" data-agent-id="sb-gallery-selection-bar">
+  <strong>3 selected</strong><span class="sep">|</span>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-favourite">&#9733; Favourite</button>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-hide-book">Hide from her book</button>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-hide-everywhere">Hide everywhere</button>
+  <label for="g-tag" class="vh">Tag</label>
+  <input type="text" id="g-tag" placeholder="Tag&hellip;" data-agent-id="sb-gallery-sel-tag-input">
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-tag">Tag</button>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-add-book">Add to book</button>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-add-event">Add to event</button>
+  <span class="spacer"></span>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-undo">&#8630; Undo</button>
+  <button type="button" class="btn-small" data-agent-id="sb-gallery-sel-clear">Clear selection</button>
+</div>
+</main>
+</div>
+</body>
+</html>
