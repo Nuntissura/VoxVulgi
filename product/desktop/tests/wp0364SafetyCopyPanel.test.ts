@@ -127,6 +127,10 @@ afterEach(cleanup);
 async function renderPanel(props: Record<string, unknown> = {}) {
   const ui = render(createElement(SafetyCopyPanel, { pollMs: 10, ...props }));
   await waitFor(() => assert.notEqual(ui.getByTestId("sb-safety-panel").getAttribute("data-binding"), "unknown"));
+  // WP-0360 follow-up: the panel's idle-time pickup of a running restore reads sourcebook.run.status {run_id: null}
+  // once after mount; tests start their runs only after that read was answered, so the pickup never adopts them.
+  await waitFor(() => assert.ok(of("sourcebook.run.status").some((call) => call.input.run_id === null)));
+  await new Promise((resolve) => setTimeout(resolve, 0));
   return ui;
 }
 const panel = (ui: Awaited<ReturnType<typeof renderPanel>>) => ui.getByTestId("sb-safety-panel");

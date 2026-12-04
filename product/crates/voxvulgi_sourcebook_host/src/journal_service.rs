@@ -329,11 +329,18 @@ pub(crate) fn verify(host: &Host) -> Result<Value, SbError> {
         Err(error) => return Err(error.into()),
     };
     let folded = fold(&lines);
-    let rows = row_fields(host)?;
+    let mut rows = row_fields(host)?;
+    // WP-0360 (VV-0360-TD-013): the tag kinds' rows, read for the subjects the journal names.
+    let tag_keys: Vec<(EntryKind, String, String)> = folded.keys()
+        .filter(|(kind, _, _)| matches!(kind, EntryKind::TagName | EntryKind::TagState | EntryKind::TagLink | EntryKind::TagPos))
+        .cloned().collect();
+    for (key, value) in voxvulgi_sourcebook::verify::row_values(host.port(), &tag_keys)? {
+        rows.insert(key, (value, String::new()));
+    }
     let mut mismatches = Vec::new();
     let mut push = |kind: EntryKind, item: &str, field: &str, journal_after: Value, row_value: Value| {
         if mismatches.len() < 20 {
-            mismatches.push(json!({"kind": kind.as_str(), "item_id": item, "field": field, "journal_after": journal_after, "row_value": row_value}));
+            mismatches.push(json!({"kind": kind.as_str(), "item_id": item, "subject": item, "field": field, "journal_after": journal_after, "row_value": row_value}));
         }
     };
     let mut equal = chain_ok;

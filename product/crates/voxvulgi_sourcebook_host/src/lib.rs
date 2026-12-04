@@ -11,8 +11,12 @@
 //! WP-0364 adds the store binding of the safety copy (`binding`), the run table of restore,
 //! preview, Facial and upkeep runs (`runs`), the restore crate's host side (`restore_host`), the
 //! Facial folder (`facial`) and the daily upkeep with its shutdown window (`upkeep`).
+//!
+//! WP-0360 adds tags and albums (`collections`) and moves the engine-free gallery plans and the
+//! repair planner to `voxvulgi_sourcebook`; the host keeps the engine calls and the wiring.
 
 mod binding;
+mod collections;
 mod facial;
 mod gallery;
 mod items;
@@ -43,7 +47,7 @@ use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_journal::Journal;
 
-pub use gallery::plan_statements;
+pub use voxvulgi_sourcebook::gallery_plans::{plan_statements, KIND_INDEX};
 pub use journal_service::DataDirStatus;
 pub use register::{register_by_hash, RegisterFile, RegisterOutcome};
 pub use schema::{RepairReport, SchemaReport, REPAIR_BUDGET};

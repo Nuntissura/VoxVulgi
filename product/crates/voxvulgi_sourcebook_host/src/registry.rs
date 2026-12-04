@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use voxvulgi_kernel::{CommandDescriptor, Effect, ErrorCode, SbError};
 
 use crate::port_ext::text;
-use crate::{facial, gallery, items, journal_service, proof, restore_host, CommandRequest, Host, ProfileKind};
+use crate::{collections, facial, gallery, items, journal_service, proof, restore_host, CommandRequest, Host, ProfileKind};
 
 const fn d(name: &'static str, effect: Effect, max_input_bytes: usize, summary: &'static str) -> CommandDescriptor {
     CommandDescriptor { name, effect, max_input_bytes, summary }
@@ -48,6 +48,21 @@ pub(crate) const DESCRIPTORS: &[CommandDescriptor] = &[
         "Cancel a run; it stops after its current chunk or file: {run_id}."),
     d("sourcebook.proof.hold_lock", Effect::Proof, 1024,
         "Proof only: hold the save lock or the engine write lock for up to 60 s: {lock, ms}."),
+    // WP-0360 (VV-0360-TD-026): tags and albums.
+    d("sourcebook.tags.list", Effect::Read, 1024,
+        "Tags or albums with their item counts: {kind: tag|album|null, include_retired?, with_counts?}; {tags, elapsed_ms}."),
+    d("sourcebook.tag.define", Effect::Write, 4 * 1024,
+        "Make a tag or album, or rename one: {tag_id: null|id, kind (new only), name, expected_rev}; operation_id required."),
+    d("sourcebook.tags.set", Effect::Write, 64 * 1024,
+        "Add or remove a tag or album on 1 to 200 items: {tag_id, item_ids, linked, place?}; operation_id required."),
+    d("sourcebook.tag.move", Effect::Write, 4 * 1024,
+        "Move a picture inside an album: {tag_id, item_id, to: start|end|{after}|{before}, expected_rev}; operation_id required."),
+    d("sourcebook.tag.retire", Effect::Write, 4 * 1024,
+        "Delete a tag or album, or merge it into another of the same kind: {tag_id, into_tag_id: null|id}; operation_id required (the run id); {run_id}."),
+    d("sourcebook.bulk.apply", Effect::Write, 4 * 1024 * 1024,
+        "Tag or untag a selection (up to 2000) or the current view (up to 20000): {action: link|unlink, tag_id, target: {item_ids}|{view}}; operation_id required (the run id); {run_id}."),
+    d("sourcebook.bulk.undo", Effect::Write, 1024,
+        "Undo a bulk, delete, merge or respace run of this session: {run_id}; operation_id required (the undo run id); {run_id}."),
 ];
 
 pub(crate) fn descriptor(name: &str) -> Option<&'static CommandDescriptor> {
@@ -128,6 +143,20 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
             Ok(host.runs.cancel(run))
         }
         "sourcebook.proof.hold_lock" => proof::hold_lock(host, &input),
+        "sourcebook.tags.list" => collections::list(host, &input),
+        name if descriptor.effect == Effect::Write => {
+            let op = items::require_operation(request.operation_id.as_deref())?;
+            let (verified, cancel) = (request.actor_verified, &request.cancel);
+            match name {
+                "sourcebook.tag.define" => collections::define(host, &input, &op, actor, verified, cancel),
+                "sourcebook.tags.set" => collections::set(host, &input, &op, actor, verified, cancel),
+                "sourcebook.tag.move" => collections::move_item(host, &input, &op, actor, verified, cancel),
+                "sourcebook.tag.retire" => collections::retire(host, &input, &op, actor, verified),
+                "sourcebook.bulk.apply" => collections::bulk_apply(host, &input, &op, actor, verified),
+                "sourcebook.bulk.undo" => collections::undo(host, &input, &op, actor, verified),
+                _ => Err(SbError::invalid_input("Unknown Sourcebook command.")),
+            }
+        }
         _ => Err(SbError::invalid_input("Unknown Sourcebook command.")),
     }
 }
@@ -152,7 +181,8 @@ mod tests {
             "sourcebook.item.hidden.set", "sourcebook.operation.cancel", "sourcebook.journal.status",
             "sourcebook.journal.verify", "sourcebook.restore.preview", "sourcebook.restore.run", "sourcebook.facial.preview",
             "sourcebook.facial.make", "sourcebook.removed.check", "sourcebook.pictures.hash", "sourcebook.run.status",
-            "sourcebook.run.cancel", "sourcebook.proof.hold_lock",
+            "sourcebook.run.cancel", "sourcebook.proof.hold_lock", "sourcebook.tags.list", "sourcebook.tag.define",
+            "sourcebook.tags.set", "sourcebook.tag.move", "sourcebook.tag.retire", "sourcebook.bulk.apply", "sourcebook.bulk.undo",
         ]);
         for d in DESCRIPTORS {
             assert!(d.name.starts_with("sourcebook.") && d.summary.ends_with('.') && d.max_input_bytes > 0, "{}", d.name);
@@ -161,7 +191,8 @@ mod tests {
         }
         let writes: Vec<&str> = DESCRIPTORS.iter().filter(|d| d.effect == Effect::Write).map(|d| d.name).collect();
         assert_eq!(writes, ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.restore.run", "sourcebook.facial.make",
-            "sourcebook.removed.check", "sourcebook.pictures.hash"]);
+            "sourcebook.removed.check", "sourcebook.pictures.hash", "sourcebook.tag.define", "sourcebook.tags.set", "sourcebook.tag.move",
+            "sourcebook.tag.retire", "sourcebook.bulk.apply", "sourcebook.bulk.undo"]);
         assert!(!Host::serves("jobs_list") && !Host::mutates("jobs_list") && !Host::serves(""));
         // A write without an operation id is refused before anything runs.
         let error = admit(ProfileKind::Installed, &request("sourcebook.note.set", json!({}), None)).unwrap_err();
@@ -188,8 +219,8 @@ mod tests {
         // Without actions_enabled only reads are listed.
         let reads = listed(ProfileKind::Headless, false);
         assert!(reads.iter().all(|d| d.effect == Effect::Read));
-        assert_eq!(reads.len(), 11);
-        assert_eq!(listed(ProfileKind::Installed, true).len(), 17);
+        assert_eq!(reads.len(), 12);
+        assert_eq!(listed(ProfileKind::Installed, true).len(), 24);
     }
 
     #[test]
@@ -205,5 +236,23 @@ mod tests {
             assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput);
         }
         assert!(listed(ProfileKind::Installed, false).iter().any(|d| d.name == "sourcebook.restore.preview"));
+    }
+
+    #[test]
+    fn wp0360_registry_new_commands_and_counts() {
+        let effect = |name: &str| descriptor(name).map(|d| d.effect);
+        assert_eq!(effect("sourcebook.tags.list"), Some(Effect::Read));
+        let writes = ["sourcebook.tag.define", "sourcebook.tags.set", "sourcebook.tag.move", "sourcebook.tag.retire",
+            "sourcebook.bulk.apply", "sourcebook.bulk.undo"];
+        for name in writes {
+            assert_eq!(effect(name), Some(Effect::Write), "{name}");
+            assert!(!listed(ProfileKind::Installed, false).iter().any(|d| d.name == name), "{name} follows actions_enabled");
+            assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput, "{name}");
+        }
+        // 1 new read and 6 new writes (A24); a 2,000-id selection fits the bulk input limit.
+        assert_eq!(DESCRIPTORS.iter().filter(|d| d.effect == Effect::Write).count(), 12);
+        let selection: Vec<String> = (0..2_000).map(|i| format!("{:08x}-0000-4000-8000-{:012x}", i, i)).collect();
+        let input = json!({"action": "link", "tag_id": selection[0], "target": {"item_ids": selection}});
+        assert!(admit(ProfileKind::Installed, &request("sourcebook.bulk.apply", input, Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());
     }
 }

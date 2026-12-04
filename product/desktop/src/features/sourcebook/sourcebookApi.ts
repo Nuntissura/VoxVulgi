@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { GalleryRequest } from "./galleryCollection";
 
 /** WP-0359 interface.window_commands.sourcebook_invoke: one window command runs every Sourcebook registry command. */
 export type SourcebookErrorCode =
@@ -77,7 +78,9 @@ export async function sourcebookWrite<T>(command: string, input: unknown, view =
 }
 
 export type SourcebookNote = { text: string; rev: number; updated_at_ms: number };
-export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number };
+/** WP-0360: a linked tag or album of an item (sourcebook.item.get `links`, linked only). */
+export type ItemLink = { tag_id: string; kind: TagKind; pos: string | null; rev: number };
+export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[] };
 export type NoteSetResult = { item_id: string; rev: number; saved_at_ms: number; journal_seq: number };
 export type HiddenSetResult = { changed: string[]; unchanged: string[]; journal_seqs: [number, number] | null; retries: number };
 
@@ -157,7 +160,8 @@ export type RestoreReport = {
 };
 
 export type FacialView = "all" | "pictures" | "favourites";
-export type FacialInput = { view: FacialView; query: string | null; favourite_ids: string[] };
+/** WP-0360 decision facial: the view's tag and album filters go with it. */
+export type FacialInput = { view: FacialView; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null };
 export type FacialPreviewAnswer = { pictures: number; videos_left_out: number; need_hashing: number; over_limit: boolean; folder_id: string | null; elapsed_ms: number };
 export type FacialReport = {
   folder_id: string; folder_path: string; pictures: number; placed_now: number; already: number; linked: number; copied: number;
@@ -285,3 +289,74 @@ export function pollRun<R = unknown>(
     finished,
   };
 }
+
+/* WP-0360 interface.commands: tags, albums, bulk runs and their Undo (VV-0360-TD-020 to TD-022, TD-026). */
+
+export type TagKind = "tag" | "album";
+/** sourcebook.tags.list rows: Sourcebook tags only; `count` is available linked items (VV-0360-TD-037). */
+export type TagEntry = { tag_id: string; kind: TagKind; name: string; state: string; merged_into: string | null; rev: number; count: number | null };
+export type TagsListAnswer = { tags: TagEntry[]; elapsed_ms: number };
+export type TagDefineAnswer = { tag_id: string; kind: TagKind; name: string; rev: number; created: boolean };
+/** Where linked album members go: the end (default), after an item, or an exact order key (Undo). */
+export type TagPlace = "end" | { after: string | null } | { pos: string };
+export type TagsSetResult = { changed: string[]; unchanged: string[]; journal_seqs: [number, number] | null; retries: number };
+/** D9 (decision d9-followup): on an album tags.set may start an album_respace run first and answer its run id. */
+export type TagsSetAnswer = TagsSetResult | RunStarted;
+export type TagMoveTo = "start" | "end" | { after: string } | { before: string };
+export type TagMoveAnswer = { item_id: string; pos: string; previous_pos: string | null; rev: number } | RunStarted;
+export type BulkAction = "link" | "unlink";
+export type BulkTarget = { item_ids: string[] } | { view: GalleryRequest };
+export type BulkReport = {
+  action: string; tag_id: string; kind: TagKind | string; items: number; changed: number; already: number; refused_over_limit: number;
+  chunks: number; cancelled: boolean; undo: "available" | "not_available"; elapsed_ms: number;
+};
+export type Change = { tag_id: string; item_id: string; field: "linked" | "tag_pos" | "tag_state" | string; before: unknown; after: unknown };
+
+/** Picked items per selection and items per view run or retire (decision bulk-runs; start values). */
+export const MAX_SELECTION = 2_000;
+export const MAX_VIEW_ITEMS = 20_000;
+/** Ids per sourcebook.tags.set and sourcebook.item.hidden.set call. */
+export const TAG_CHUNK_ITEMS = 200;
+export const MAX_TAG_FILTERS = 4;
+export const VIEW_OVER_TEXT = "This view has more than 20,000 items; narrow it with Find, a tag or a kind";
+export const UNDO_AFTER_RESTART_TEXT = "Undo is not available after a restart";
+
+export const listTags = (kind: TagKind | null = null, includeRetired = false, withCounts = true) =>
+  read<TagsListAnswer>("sourcebook.tags.list", { kind, include_retired: includeRetired, with_counts: withCounts }, "gallery");
+/** Create (tag_id null, expected_rev 0) or rename (tag_id and its rev); a create of a held name answers the existing tag. */
+export const defineTag = (input: { tag_id: string | null; kind: TagKind; name: string; expected_rev: number }) =>
+  sourcebookWrite<TagDefineAnswer>("sourcebook.tag.define", input.tag_id === null ? input : { tag_id: input.tag_id, name: input.name, expected_rev: input.expected_rev }, "gallery");
+export const setTagLinks = (tagId: string, itemIds: string[], linked: boolean, place?: TagPlace) =>
+  sourcebookWrite<TagsSetAnswer>("sourcebook.tags.set", place === undefined ? { tag_id: tagId, item_ids: itemIds, linked } : { tag_id: tagId, item_ids: itemIds, linked, place }, "viewer");
+/** True for the {run_id} answer of a single save that started a run first (tags.set, tag.move on an album). */
+export const isRunStarted = (answer: unknown): answer is RunStarted =>
+  Boolean(answer && typeof answer === "object" && typeof (answer as { run_id?: unknown }).run_id === "string");
+
+/**
+ * Waits for a run a single save started first (album_respace, VV-0360-TD-009, decision d9-followup), reporting its
+ * progress; a failed or cancelled run throws with the run's own message and code.
+ */
+export async function waitForRun<R = unknown>(runId: string, view: string, onProgress?: (progress: RunProgress | null) => void, intervalMs = RUN_POLL_MS): Promise<RunStatus<R>> {
+  const seen: { error: SourcebookError | null } = { error: null };
+  const finished = await pollRun<R>(runId, {
+    onUpdate: (status) => { if (status.state === "running") onProgress?.(status.progress); },
+    onError: (error) => { seen.error = error; },
+  }, { intervalMs, view }).finished;
+  if (!finished) throw seen.error ?? new SourcebookError("UNKNOWN", "The run could not be read.");
+  if (finished.state === "done") return finished;
+  const fallback = finished.state === "cancelled" ? "The album reorder was stopped; nothing more was saved." : "The album could not be reordered; try again.";
+  throw new SourcebookError((runErrorCode(finished.error) ?? (finished.state === "cancelled" ? "CANCELLED" : "UNKNOWN")) as SourcebookErrorCode, runErrorText(finished.error, fallback));
+}
+
+/** sourcebook.tags.set that also waits for the album_respace run it may start first; null when that run saved it. */
+export async function saveTagLinks(tagId: string, itemIds: string[], linked: boolean, place?: TagPlace, onProgress?: (progress: RunProgress | null) => void): Promise<TagsSetResult | null> {
+  const answer = await setTagLinks(tagId, itemIds, linked, place);
+  if (!isRunStarted(answer)) return answer;
+  await waitForRun(answer.run_id, "viewer", onProgress);
+  return null;
+}
+export const moveInAlbum = (albumId: string, itemId: string, to: TagMoveTo, expectedRev: number) =>
+  sourcebookWrite<TagMoveAnswer>("sourcebook.tag.move", { tag_id: albumId, item_id: itemId, to, expected_rev: expectedRev }, "viewer");
+export const startTagRetire = (tagId: string, intoTagId: string | null) => start("sourcebook.tag.retire", { tag_id: tagId, into_tag_id: intoTagId }, "gallery");
+export const startBulk = (action: BulkAction, tagId: string, target: BulkTarget) => start("sourcebook.bulk.apply", { action, tag_id: tagId, target }, "gallery");
+export const startBulkUndo = (runId: string) => start("sourcebook.bulk.undo", { run_id: runId }, "gallery");

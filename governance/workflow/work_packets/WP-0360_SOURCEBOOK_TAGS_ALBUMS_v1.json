@@ -1,0 +1,1126 @@
+{
+  "id": "WP-0360",
+  "version": 1,
+  "title": "Sourcebook packet 4: tags and albums on library items (tags in the existing tag tables, albums as tags of kind album with their own order), the tag index, gallery filters by tag and album, tag chips on tiles and in the viewer, bulk tag and untag of a selection or the current view with undo, Find over note words, the restore and safety copy for every new kind (G3 rerun), the native snapshot wait for gallery tiles, and the start of the crate voxvulgi_sourcebook so the host stays under 5,000 lines",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0360_SOURCEBOOK_TAGS_ALBUMS_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 4 (WP-0360: 'Tags, albums, tag index | (tag_id, item_id) index on the existing link table; 200 tagged items within 150 ms'; needs 3) and gate G3 ('packets 4, 5, 6, 9, 12 and 15 extend and rerun' the restore drill); thin order 0, 1, 2, 3, 8, 4, 5, 9",
+    "SOURCEBOOK_PLAN.md topic packet-0-results, spike 7 (index 0.5 s at 100,000 links; 200 rows 5.5 ms) and decision E17 ('Tag links stay in the existing library_item_tag table with a new (tag_id, item_id) index'; the live tag tables are empty)",
+    "SOURCEBOOK_PLAN.md Appendix A (screen words Tag, Album; filters person, event, date range, place, tag, album; every change has undo; no delete; 'Find in these pictures' filters the current view by words in notes, tags and titles and never searches all notes), Appendix C row 4 ('tag', 'library_item_tag' reused: applied tags and albums; kind, name_fold, aliases; link actor, at_ms; index (tag, item)) and the journal line (tags and albums are journaled), Appendix F manual topic 3 'notes, hide, tags, albums' (packets 3, 4), Appendix G crate rows (voxvulgi_annotations: notes, hide, tags, albums; voxvulgi_sourcebook: every other Sourcebook record and write; a crate splits at about 5,000 lines; only the host names the engine), topic quality-of-life (Albums, Slideshow, Undo everywhere)",
+    "round_3/data_model.md topic m7-tags-opinions-albums (M7: tag and library_item_tag hold applied operator tags; added tag.kind, name_fold, aliases; link actor, at_ms; albums are tags of kind album, 'Order is by date; a position field on the link is the later step'; suggested tags live in sb_opinion) and spike D1; round_3/ui_frontend.md decisions 8 and 9 and the gallery wireframe (Tag and Album filters, '3 selected | Favourite Hide Tag[__] ... Add to album | Undo', viewer 'Tags: (outfit: red gown x) (album: best x) [+ add]')",
+    "PRODUCT_SPEC.md VV-0356-POLICY-008, 009, 011, 036, 037; VV-0357-POLICY-002, 005, 012, 020; VV-0359-POLICY-013, 020; VV-0364-POLICY-004, 011, 020, 025, 029",
+    "TECHNICAL_DESIGN.md VV-0356-TD-002, 008, 020, 054; VV-0357-TD-021, 022; VV-0358-TD-021; VV-0359-TD-010, 015 to 017, 024, 025, 027, 031, 032, 035, 043; VV-0364-TD-001, 010, 012 to 017, 022, 028, 036",
+    "Board row WP-0360: 'Carries the native snapshot wait for gallery tiles on the visible app (from WP-0357/WP-0358)'; WP-0358 decision moving it here; VV-0358-TD-021",
+    "Code read 2026-12-03 at cbb4699: product/engine/src/surreal_desktop_library/search.rs:72-75 and :110-115, surreal_desktop_library/hydration.rs:70-79, surreal_desktop_job_search.rs:35-46 and :117-120 (the engine's Media Library search, its match reasons and the Jobs search read tag.name and library_item_tag.tag_id); surreal_parity_archive_admin.rs:96 (deleting a library item deletes its library_item_tag rows); surreal_desktop_bootstrap.rs:97-100 (existing indexes idx_vv_search_item_tag on item_id and idx_vv_search_tag_vv_id); no product code writes tag or library_item_tag today (only the SQLite migration did); src-tauri lib.rs:712-782 (agent_handle_snapshot tries the native capture before the frontend path, without a tiles wait)"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) and O2 to O5. The lead relays the operator's go to write this packet's contract (2026-12-03)."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "Name, date, location and other meta data should be held by vv, and shown in the gallery, together with its notes and tags."
+      ],
+      "note": "O5: tags are held by VoxVulgi and shown in the gallery."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule, carried from WP-0359 and WP-0364 (decision standing-rule)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-03-wp0360-lead",
+      "date": "2026-12-03",
+      "by": "contract author for the lead, within operator decision O1; lead to confirm",
+      "decision": [
+        "1. Scope: (a) tags on any library item, kept in the engine's existing `tag` and `library_item_tag` tables (E17); (b) albums as tags of kind `album` (round_3 M7) with their own manual order; (c) the tag index on `library_item_tag` and the 150 ms proof at 100,000 links; (d) gallery filters by tag (up to 4, all must match) and by one album, composed with the kind buttons, Favourites, Hidden and Find; (e) tag chips on tile captions and Tags and Albums rows in the viewer; (f) bulk tag, untag, add to album and remove from album for a selection (up to 2,000 items) or for the current view (up to 20,000 items), with Undo; (g) rename, merge and delete of tags and albums; (h) Find over note words (deferred here by D-2026-12-03-wp0359-deferrals); (i) the journal kinds, startup repair, Check now, restore and vv for every new kind, and gate G3 rerun for every journaled kind; (j) the native snapshot wait for gallery tiles (board row); (k) the crate voxvulgi_sourcebook so the host stays under 5,000 lines; (l) UI, manual topic, mock-up; (m) hidden-app proofs.",
+        "2. Non-goals: tag hierarchy, tag parents and siblings (Hydrus) and aliases; tag colours; suggested or agent tags (they live in sb_opinion, packet 15); tags or albums on the Media Library, Instagram or TikTok pages (plan Milestone 3 A); XMP or sidecar keyword export; subjects, events, books (packet 5 onward); smart albums; any engine file; a live-store copy; undo across a restart.",
+        "3. Crates: tag and album planners and the order-key function go into voxvulgi_annotations (the plan's owner of tags and albums); the new crate voxvulgi_sourcebook (plan Appendix G, started one packet early) takes the gallery query plans moved out of the host, the new tag and album reads and plans, the bulk run driver, Find over notes and the startup repair planner; the host keeps only engine calls and wiring. Only the host names the engine.",
+        "4. Microtasks with disjoint files: MT-01 pure crates (kernel, annotations, journal, vv) and the skeleton and workspace lock (S1); MT-02 crates voxvulgi_sourcebook and voxvulgi_restore; MT-03 host, host store tests and the three listed src-tauri lines; MT-04 frontend, manual and the snapshot settle listener; MT-05 spec rules and mock-up first (S0), then build and hidden-app proofs.",
+        "5. Operator compile rules: check for another agent's cargo, rustc or link and wait; warm product/desktop/build_target/cargo_cache; -j 4; CARGO_NET_OFFLINE=true; bundled test and build runs. Version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing committed until the operator asks. No GPU. Hidden launches only."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-standing-rule",
+      "date": "2026-12-03",
+      "by": "lead, relaying the operator (carried from WP-0359 and WP-0364)",
+      "decision": "No microtask runs a command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE or /MOV, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than an in-memory test server the microtask started. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0360/, to isolated profiles and copies the microtask creates, and to the cargo target cache. Proof profiles and copies stay in place and are listed in summary.md under 'Left for the lead'. Product code this packet adds deletes nothing: an untag detaches the link row (decision link-rows), a tag or album delete detaches every link and marks the tag deleted, and no Sourcebook crate source contains a DELETE or REMOVE statement (source test). Moving code from the host into voxvulgi_sourcebook is an edit of source files, not a deletion of files."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-skeleton-first",
+      "date": "2026-12-03",
+      "by": "contract author, from WP-0359 and WP-0364 decision skeleton-first; lead to confirm",
+      "decision": "Cargo rewrites product/Cargo.lock when a member manifest changes, so MT-01 step S1 alone writes product/crates/voxvulgi_sourcebook/Cargo.toml with a minimal src/lib.rs, adds the line `voxvulgi_sourcebook = { path = \"../voxvulgi_sourcebook\" }` to the host manifest and the line `icu_normalizer = \"2.1.1\"` to voxvulgi_annotations, and resolves product/Cargo.lock once with `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/. icu_normalizer 2.1.1 and icu_normalizer_data 2.1.1 are already in product/Cargo.lock and product/desktop/src-tauri/Cargo.lock (through the engine's url and idna), so the allowed lock change is: the local package voxvulgi_sourcebook added, and the dependency list of voxvulgi_annotations gaining icu_normalizer. Any added registry package or version change stops the microtask: S1 then retries with `icu_normalizer = { version = \"2.1.1\", default-features = false, features = [\"compiled_data\"] }` once, and if that too adds a package, it reverts nothing, stops and reports to the lead (the fallback of decision tag-names applies only on the lead's word). After S1 no microtask edits a crate manifest or product/Cargo.lock. MT-03 resolves product/desktop/src-tauri/Cargo.lock once with the same allowance and saves the diff; lock_compare.py (copied from wp_runs/WP-0364/mt01/) passes with its allow-list gaining voxvulgi_sourcebook and the one dependency edge."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-tag-model",
+      "date": "2026-12-03",
+      "by": "contract author, from E17, round_3 M7 and the engine code; lead to confirm",
+      "decision": [
+        "Tags stay in the engine's existing tables, as E17 and VV-0356-TD-054 decided: one `tag` record per tag and one `library_item_tag` record per (tag, item). Evidence: the live tables are empty (spike 7); no product code writes them today; the engine already reads them in the Media Library search (search.rs:72-75, :110-115), its match reasons (hydration.rs:70-79) and the Jobs search (surreal_desktop_job_search.rs:35-46, :117-120), so Sourcebook's Find, which is the engine's selection snapshot (host gallery.rs:519-521), finds items by tag name with no new search code.",
+        "A `tag` record written by Sourcebook: record key `<tag_id>` (a UUID v4 made by the host, the caller-made id of VV-0356-TD-008), fields vv_id (= tag_id, as the engine reads it), name (display name, decision tag-names), name_fold, kind ('tag' or 'album'), sb_state ('active', 'deleted' or 'merged'), merged_into (tag_id or NONE), rev, field_save {tag_name, tag_state}, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms. Tag records without sb_state (written by the old SQLite app; none live) are neither listed nor changed by Sourcebook.",
+        "Uniqueness: at most one active tag per (kind, name_fold); a tag 'best' and an album 'best' may both exist. Deleted and merged tags keep their name for history and do not hold it. The commit of a new or renamed tag re-checks uniqueness inside the conditional commit (interface.annotations.commit), so two simultaneous creates of one name make one tag.",
+        "Limits (start values): 5,000 active tags and 1,000 active albums per library; 64 tags (of kind tag) per item; 20,000 items per album; tag and album names 1 to 64 characters.",
+        "No colours: plan Appendix A has no tag colour, and colour in Sourcebook already means event depth (green Dug, amber Partly, grey); a second colour language on chips would confuse it. No hierarchy, parents, siblings or aliases in this packet (refinement non-goals); a name may contain ': ' as plain text ('outfit: red gown' in the wireframe).",
+        "Alternatives beaten: an sb_ tag table (E17's loser; Find would need its own tag search and the engine readers would stay blind to Sourcebook tags); a tag kind field for agent tags (agent suggestions live in sb_opinion until accepted, round_3 M7)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-tag-names",
+      "date": "2026-12-03",
+      "by": "contract author, from the research topic (W3C String Matching, UAX #31, handpick's NFC plus lowercase); lead to confirm",
+      "decision": [
+        "Display name: the typed text normalised to NFC (icu_normalizer 2.1.1, already in both locks), trimmed, every run of Unicode white space collapsed to one U+0020; refused with a plain sentence when empty, longer than 64 characters after that, or holding a control character (Cc), a line or paragraph separator or a U+FFFD; ZERO WIDTH JOINER and NON-JOINER are kept (they carry meaning in some scripts). The display name is stored as normalised, so a Hangul name typed decomposed (NFD, as macOS file names arrive) and composed shows and matches as one.",
+        "Fold (the comparison key name_fold): NFC(to_lowercase(NFC(name))). It is a canonical caseless match: composed and decomposed forms match, case does not matter. Compatibility forms are not folded (fullwidth 'Ａ' stays apart from 'A'; '①' from '1'; '8½' from '81/2'), because the W3C String Matching guidance says compatibility folding changes meaning and should not be used for user content. Rust's to_lowercase is full lowercase mapping, not full case folding: 'ß' and 'SS' do not fold together and Turkish dotted I folds by the default rule; these are documented, tested results. The engine's search folds with string::lowercase, which applies the same mapping as to_lowercase (surreal_desktop_job_search.rs:28), so Find agrees with the fold.",
+        "Fallback, only if the lead rules it after a failed S1: names without NFC (trim, white space and lowercase only), with a test that records the Hangul NFD/NFC case as a known gap.",
+        "Alternatives beaten: NFKC_Casefold of UAX #31 (meant for programming identifiers; folds compatibility characters that a tag name may mean); no normalisation (one Hangul name could become two tags); case-sensitive tags (two tags 'Stage' and 'stage' are a mistake the operator did not make on purpose)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-albums",
+      "date": "2026-12-03",
+      "by": "contract author, from round_3 M7 and ui decision 8 (albums are tags of kind album, no table) and open decision 2; lead to confirm",
+      "decision": [
+        "An album is a `tag` record with kind 'album', as round_3 data_model M7 decided: membership, delete-with-item, the journal, restore and Find come from the tag code. Album membership is a `library_item_tag` link of that tag. An item can be in many albums.",
+        "Order (open decision 2, operator question 2; default 'own order'): each album link carries `pos`, an order key (decision order-keys). The album view lists members by (pos, item_id) ascending; Slideshow over an album plays in that order (it already follows the view order, VV-0357-POLICY-012). New members go to the end in the order they were added (a view added as a whole keeps the view's order). The viewer, while an album filter is on, shows 'Move: Start · Earlier · Later · End'. This is the 'position field on the link' round_3 M7 named as the later step; without it an album would be a tag under another name.",
+        "Delete of an album: like a tag (decision tag-retire): every member link is detached, the album is marked deleted, Undo brings both back in this session.",
+        "Alternatives beaten: separate sb_album and sb_album_item tables (a second set of planners, repair, restore and journal kinds for what the tag code already does, and a departure from the approved data model with no gain); albums in date order only (the plan's version one; then an album adds nothing over a tag and the slideshow cannot tell a story; kept as the alternative answer to operator question 2)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-link-rows",
+      "date": "2026-12-03",
+      "by": "contract author, from the repair model (field_save per field, VV-0359-TD-025), the engine readers, hsscrap tags.rs (removed_at tombstones) and the no-delete rule; lead to confirm",
+      "decision": [
+        "A link record in library_item_tag written by Sourcebook: record key `<tag_id>.<item_id>`, fields item_id, tag_id (= the tag's id while linked, NONE while not linked), sb_tag_id (always the tag's id), linked (bool), pos (order key while linked into an album, else NONE), item_created_at_ms (copied from library_item.created_at_ms when the row is first written; the gallery sort key), actor, at_ms, rev, field_save {linked, tag_pos}, last_op_id, last_op_hash, created_at_ms.",
+        "Untag detaches: linked false, tag_id NONE, pos NONE; the row stays. Every engine reader joins on tag_id (search.rs:74, :114; hydration.rs:72-79; job search :42, :118), so a detached row matches nothing and the Media Library search, its match reasons and the Jobs search see exactly the linked tags. hydration.rs reads [item_id, tag_id] as (Value, Value) and skips a missing tag id (text_key), so NONE is safe there.",
+        "Why not DELETE on untag: the row keeps rev and field_save, so the startup repair keeps its 'row's last save' rule for links (decision repair), revs stay monotonic for undo and conflict checks, and nothing deletes (standing rule). hsscrap keeps removed assignments the same way (removed_at, revision fencing).",
+        "Known engine effect: the archive admin deletes all library_item_tag rows of an item it deletes (surreal_parity_archive_admin.rs:96). That item is then removed (VV-0364-POLICY-016); the repair must not take the missing link row for a save that never committed (decision repair)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-journal-kinds",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0359-TD-021 and VV-0364-TD-004; lead to confirm",
+      "decision": [
+        "Four new value kinds, line format v 1 unchanged: `tag.name` (field tag_name; key {tag_id, tag_kind}; after: the display name), `tag.state` (field tag_state; key {tag_id, tag_kind}; after: 'active', 'deleted' or 'merged:<tag_id>'), `tag.link` (field linked; key = the item identity of identity_key (item_id, media_path, service, media_id, hash) plus tag_id and tag_kind; after: true or false), `tag.pos` (field tag_pos; same key as tag.link; after: the order key or null). Field names are unique across kinds, so value_kind_for_field stays a function (a repair line folds under the kind of its field).",
+        "Subjects: kernel::subject_of(kind, key) gives the fold subject: item_id for the item kinds and notes (unchanged), tag_id for tag.name and tag.state, `<tag_id>.<item_id>` for tag.link and tag.pos. journal::fold, the item fold, the startup repair and Check now key by (kind, subject, field), so two tags on one item never collide.",
+        "Tag identity in a fresh profile: by the caller-made tag_id first, then by kind and the folded latest name (decision restore). Link lines carry the item's full identity, so the identity ladder of VV-0364-TD-012 maps them like note and hide lines.",
+        "Every tag save writes its lines through the save sequence (VV-0359-TD-015): one tag.name and one tag.state line when a tag is made; one tag.name line per rename; per item one tag.link line and, for albums, one tag.pos line per change; a merge or delete writes the link lines of every detached and moved link and then one tag.state line."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-repair",
+      "date": "2026-12-03",
+      "by": "contract author, from host schema.rs plan_repair and read_rows (:193-:316) and WP-0364 defect D1; lead to confirm",
+      "decision": [
+        "plan_repair and the row reads move to voxvulgi_sourcebook::repair and key by (kind, subject, field). Rows read for the new kinds: `tag` records by tag_id (fields tag_name -> name, tag_state -> sb_state plus merged_into), `library_item_tag` records by `<tag_id>.<item_id>` (fields linked, tag_pos -> pos); each with field_save and rev.",
+        "A link row that does not exist while its live tail line says linked true: if the library item still exists, the save never committed and its lines are voided (the existing rule); if the library item is gone (the archive admin deleted the item and its links), the lines are left as they are, because they did commit. The check reads library_item by id for those subjects only.",
+        "The repair keeps the 2,000 ms budget (VV-0359-TD-025). Test: a restart after tagging, untagging, album moves and a merge voids 0 lines and Check now is equal (the WP-0364 D1 lesson: every journaled field must be read back by the repair)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-index",
+      "date": "2026-12-03",
+      "by": "contract author, from spike 7, VV-0356-TD-054, the hidden index (idx_sb_item_hidden, host gallery.rs:258-267) and surreal_desktop_auto_retry.rs:193-197; lead to confirm",
+      "decision": [
+        "Two indexes on library_item_tag and one on tag, defined by the schema step after the existing DEFINEs and KIND_INDEX, without CONCURRENTLY (the additive guard refuses it, VV-0359-TD-009): `DEFINE INDEX IF NOT EXISTS idx_sb_tag_item ON TABLE library_item_tag FIELDS tag_id, item_created_at_ms;` (the (tag, item) index of E17, ordered by the gallery's sort key so a tag view is one backward index scan with a keyset cursor, the same shape WP-0359 proved for Hidden), `DEFINE INDEX IF NOT EXISTS idx_sb_tag_pos ON TABLE library_item_tag FIELDS tag_id, pos;` (album order) and `DEFINE INDEX IF NOT EXISTS idx_sb_tag_name ON TABLE tag FIELDS kind, name_fold;` (uniqueness and lookup by name).",
+        "Budget: the build is timed (SchemaReport.tag_index_ms, trace row sourcebook_schema) and must take at most 2,000 ms at 100,000 links on the pinned test server (spike 7 measured 504 ms); on the live store the tables are empty. It runs in Safe Mode as the rest of the schema step. A synchronous build ends inside its statement, so the 'currently building' state that an interrupted CONCURRENTLY build leaves on 4.0.1 (auto_retry.rs:193-197) cannot arise.",
+        "Proof: a host store test seeds 20,000 library items and 100,000 links over 500 tags (one tag 1,000 links, one 20,000 links; INSERT batches of 4,000, spike 7's limit), defines the indexes, shows with EXPLAIN that every tag-view and album-view statement of plan_statements() is an index scan honouring LIMIT, and times sourcebook.gallery.page {view all, tag_ids [t], limit 200}: median of 20 warm runs at most 150 ms including the hidden check and the page marks; first page of the 20,000-link tag also at most 150 ms.",
+        "Fallback, decided by the lead only if EXPLAIN shows a table scan: the spike 7 shape `FIELDS tag_id, item_id` with ids read through the index and sorted newest first in memory, at most 20,000 ids per tag view.",
+        "Alternative beaten: CONCURRENTLY in the background as round_3 M7 suggested (refused by the guard; the 4.0.1 interrupted-build hazard)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-order-keys",
+      "date": "2026-12-03",
+      "by": "contract author, from the research topic (Figma, Greenspan, rocicorp/fractional-indexing); lead to confirm",
+      "decision": "Album order keys are fractional index keys: ASCII strings over base-62 digits '0-9A-Za-z' with a variable-length integer head ('a0' first, as in Greenspan's article and rocicorp/fractional-indexing), compared byte by byte (never locale order). annotations::order_key gives key_between(a, b) and keys_between(a, b, n) (evenly spaced, shorter keys for bulk adds). Ties (equal keys from two saves) sort by item_id. A key longer than 48 bytes is never written: the move that would need one first starts a respace run of that album (new evenly spaced keys for every member in the current order, chunks of 200 through the save sequence), then saves the move. Alternatives beaten: integer positions (every insert renumbers later members), floating point positions (precision runs out after about 50 halvings, then keys collide)."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-gallery-filters",
+      "date": "2026-12-03",
+      "by": "contract author, from host gallery.rs (plans, cursors, Find) and VV-0359-TD-031/032; lead to confirm",
+      "decision": [
+        "The gallery request gains `tag_ids` (0 to 4 tag ids of kind tag; an item must carry all) and `album_id` (0 or 1 tag id of kind album). sourcebook.gallery.page, .count, .rows (marks only) and the Facial commands take them.",
+        "Plans: with album_id, `album_order` (idx_sb_tag_pos, members by pos then item_id, chunks of 400, at most 8 chunks a page); else with tag_ids, `tag_index` (idx_sb_tag_item backward on the first tag, ties of the cursor's time first, chunks of 400, at most 8 chunks); the other tags are checked by point reads of `<tag_id>.<item_id>` link records (linked true); then the library rows of the candidates (available only), the kind rule of the pressed kind button, Favourites (intersection with favourite_ids), Hidden (only hidden items in Hidden, none elsewhere). With Find text, the Find result (decision find-notes) is filtered by the same point reads and keeps the Find order.",
+        "Cursors: the existing {created_at_ms, item_id}; album_order adds `pos`; Find adds `find_pos` (the position in the Find list after which to continue). The frontend passes next_cursor back unread.",
+        "Count: for tag and album views a bounded walk of the same plan counts the admitted items; it answers within COUNT_WAIT (2,000 ms) with exact true, else the walked count with exact false ('N+ items'), as VV-0359-POLICY-014.",
+        "Tiles: lean and full rows gain `sb_tag_ids` (ids of the linked tags of kind tag, at most 8, newest link first) and `sb_tag_more` (how many more); read per page with one statement per id of the form `$ids.map(|$i| (SELECT VALUE [item_id, tag_id] FROM library_item_tag WHERE item_id = $i AND linked = true))` through idx_vv_search_item_tag (an IN list over more than 32 values is not planned as index lookups on 4.0.1, surreal_desktop_queue_admission.rs:250). Budget: the marks of a 200-row page at 100,000 links add at most 20 ms (store test).",
+        "Canonical sets: every view operation (count, bulk apply, Facial) walks the view server-side to its end through these plans, never the rendered or loaded rows (VV-SOT-004); a store test with 1,050 tagged items (one hidden) proves a walk is not bounded by one page."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-find-notes",
+      "date": "2026-12-03",
+      "by": "contract author, from the engine snapshot order (surreal_desktop_library.rs:630-651: match rank, then the sort key) and VV-0356-POLICY-009; lead to confirm",
+      "decision": [
+        "Find matches note words: the needle is the whole trimmed Find text lowercased, the same substring rule as the engine's Find. Note hits come from one scan `SELECT VALUE target_id FROM sb_note WHERE target_kind = 'item' AND text != '' AND string::contains(string::lowercase(text), $needle) LIMIT 20000;` (voxvulgi_sourcebook::find::NOTE_FIND_SQL).",
+        "Order: the Find list is the engine's selection snapshot in its own order (titles, tags and other reasons by rank, then date) followed by the items found only by their note, newest first; each result row of a note-only hit carries `sb_match: 'note'`. Then the view's kind, Favourites, Hidden, tag and album filters apply as for any Find. Find only ever shows items of the current view, so it never 'searches all notes' in the sense of VV-0356-POLICY-009 (notes on subjects and events are not read).",
+        "Budget: the note step takes at most 150 ms median at 10,000 notes of 200 to 2,000 characters on the pinned test server (store test); the time at 50,000 notes is recorded, not gated. Find label stays 'Find' (its accessible name is pinned by wp0364FacialFolderBar.test.ts); the placeholder becomes 'title, tag, note, source…'.",
+        "Alternatives beaten: a SurrealDB FULLTEXT index with an analyzer and BM25 (needs DEFINE ANALYZER outside the additive guard, word tokens instead of the engine's substring rule so Find would match differently for titles and notes, index upkeep on every note save, unverified on 4.0.1); an in-memory word index (start-up build and invalidation on every note save for a scan that fits its budget); re-sorting the whole Find result by date (needs the date of every snapshot id: seconds for a broad Find on 163,108 items)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-bulk-runs",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0364-TD-013 (runs), VV-0359-TD-015 (save chunks) and D-2026-12-03-wp0364-facial-input; lead to confirm",
+      "decision": [
+        "`sourcebook.bulk.apply {action: 'link'|'unlink', tag_id, target: {item_ids: [1 to 2,000]} | {view: GalleryRequest}}` starts a background run (operation_id = run id): for a view, the canonical set is walked server-side (decision gallery-filters) up to 20,000 items (more is refused before any write: 'This view has more than 20,000 items; narrow it with Find, a tag or a kind'); then chunks of at most 200 items and 262,144 journal bytes through the save sequence, a 50 ms pause between chunks, cancel between chunks (within 1,000 ms after the current chunk; written chunks stay). Linking into an album appends the items after the album's last member in the target's order (keys_between).",
+        "One restore, preview, Facial, bulk, undo or retire run at a time per process (BUSY with the running run id; the run table's EXCLUSIVE list gains 'bulk', 'bulk_undo', 'tag_retire', 'album_respace').",
+        "Report: {action, tag_id, kind, items, changed, already, refused_over_limit, chunks, cancelled, undo: 'available'|'not_available', elapsed_ms}. Trace row sourcebook_bulk {run_id, action, kind, items, changed, already, chunks, max_hold_ms, elapsed_ms} (no names).",
+        "Selection: the gallery's 'Select' mode lets the operator pick tiles; picked ids (at most 2,000, a bridge body of about 80 KiB under the 128 KiB command limit) are the target. A selection is chosen item by item, so it is not the 'rendered subset' VV-SOT-004 warns about; 'this view' always goes through the server-side walk."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-undo",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0356-POLICY-011 ('every change has undo') and the research topic (command pattern with inverse; Google Ads bulk undo as a new change); lead to confirm",
+      "decision": [
+        "Single changes (viewer chip remove or add, album move, rename): the status shows 'Removed <name>. Undo' (or the matching words); Undo saves the previous value as a new save, like the note and hide Undo (VV-0359-POLICY-002, 005).",
+        "Runs (bulk apply, tag or album delete or merge): the run record keeps its change list {tag_id, item_id, field, before, after} for at most 20,000 changes (the run's limit). `sourcebook.bulk.undo {run_id}` starts an undo run that writes `before` back only where the row still holds `after` (later edits are kept and counted 'changed since'); for a delete or merge it also sets the tag back to active. Undo is a new change in the journal, never a rollback.",
+        "Undo lives in this session: the change lists of the last 20 runs stay in memory and go at restart; after a restart Undo is not offered and the manual says so. This matches the session Undo of notes and hide. Alternative (not taken): keeping change lists in sb_meta across restarts (bigger rows on every bulk run, and a restore would carry undo lists of another library)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-tag-retire",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "`sourcebook.tag.retire {tag_id, into_tag_id?}` is a run: without into_tag_id (delete) every linked item is detached, then the tag is marked deleted; with into_tag_id (merge, same kind only) every linked item gets the target tag (albums: appended after the target's members in the source's order) and loses the source, then the source is marked 'merged:<target>'. A tag with more than 20,000 linked items is refused with a sentence (start value). Rename is a single save (`sourcebook.tag.define` with tag_id); renaming to a name another active tag of the kind holds is refused with 'A tag named X exists; merge into it instead' (album: 'An album named X exists'). Delete asks one inline confirmation ('Remove the tag X from N items?'); Undo of the run brings it back."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-restore",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0364-TD-012 to TD-017; lead to confirm",
+      "decision": [
+        "voxvulgi_restore gains the tag kinds. Definitions fold per tag_id (latest name, state). Mapping per source tag: (1) a tag of this profile with the same tag_id; (2) else an active tag of the same kind whose name_fold equals the fold of the source tag's latest name (counted 'mapped by name'; this profile's tag keeps its id and name); (3) else a new tag is made with the source tag_id, name and state (a deleted or merged source tag is made in that state; a merged one points to the mapped target). Counted per rung.",
+        "Links: fold per (source item, tag) the latest linked and pos; items map through the existing ladder; a link whose tag is not in the copy is counted 'tag not found'. Fill rule (VV-0364-TD-014): written only where this profile has no link row for (mapped tag, mapped item); a source 'not linked' with no row writes nothing and counts 'already'; another value is 'kept'. Album positions are restored as in the source; equal keys sort by item_id.",
+        "Order of writes: tag definitions first, then links and positions, each through the save sequence with actor 'restore', so this profile's own safety copy restores it later (chain, A27).",
+        "Report: per_kind rows tag.name, tag.state, tag.link, tag.pos with the existing columns, plus tags_mapped_by {id, name, created} and links_tag_not_found. Panel rows: 'Tags and albums' (tag.name and tag.state together) and 'Tagged items' (tag.link and tag.pos together).",
+        "G3 (VV-0364-POLICY-025) reruns for every journaled kind: note.text, item.hidden_everywhere, item.hash, item.removed, tag.name, tag.state, tag.link, tag.pos."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-vv",
+      "date": "2026-12-03",
+      "by": "contract author, from VV-0364-TD-027; lead to confirm",
+      "decision": "vv folds the new kinds with the journal crate's folders: the facts file's header line gains `tags: [{tag_id, kind, name, state}]` (sorted by tag_id) and each item line gains `links: {<tag_id>: {linked, pos, seq, at_ms}}`; `vv show` prints an item's links; `vv verify` counts the new kinds in lines_per_kind. vv's dependencies do not change. Its per-kind counts on a source equal the in-app preview's in-copy counts."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-facial",
+      "date": "2026-12-03",
+      "by": "contract author, from D-2026-12-03-wp0364-facial-input; lead to confirm",
+      "decision": "The Facial folder takes the current view with its tag and album filters: sourcebook.facial.preview and .make accept tag_ids and album_id and walk the filtered canonical view (pictures only, videos counted, Hidden refused, more than 20,000 refused, all unchanged). An album sent to Facial is a set; its order plays no part (the folder id is the hash of the sorted scrape ids)."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-split",
+      "date": "2026-12-03",
+      "by": "contract author, from the host size (4,528 src lines at cbb4699, limit about 5,000) and plan Appendix G; lead to confirm",
+      "decision": [
+        "The host would pass 5,000 lines with this packet's wiring alone, so the packet starts voxvulgi_sourcebook (plan Appendix G: 'every other Sourcebook record and write', due in packet 5) now, with: (a) the engine-free gallery query plans moved from host gallery.rs (kind rule and extensions, View, WalkRow, Cursor, walk_sql, kind_index_sql, hidden_sql, plan_statements, walk_chunk, hidden_among, hashes_among, noted_among, rows_by_ids, index_walk, kind_index, by_ids, hidden_index, take_after and their unit tests), moved as they are and extended; (b) the startup repair planner and row reads moved from host schema.rs; (c) the new tag reads and plans, the bulk run driver, Find over notes and the verify rows of the new kinds. The engine calls (Find snapshot, hydration, census, register, the store client) stay in the host.",
+        "voxvulgi_kernel gains `store_ext` with the engine-free read helpers now in host port_ext.rs (read_at, read_last, decode, count_of, no_params); the host keeps engine_error and re-exports the rest, so host call sites do not change.",
+        "The host's public names stay: `voxvulgi_sourcebook_host::plan_statements` and `KIND_INDEX` are re-exported, so the WP-0357 and WP-0359 store tests compile unchanged. The kind-rule pin test (it reads the engine's source text) stays in the host and checks the moved constants.",
+        "Sizes after this packet (estimates, the workspace rules test reports the real ones): host about 4,430 (limit 4,700 in A01, leaving room for packet 5's wiring); voxvulgi_sourcebook about 2,100; voxvulgi_annotations about 2,650; voxvulgi_restore about 3,000.",
+        "Alternatives beaten: a tenth crate 'voxvulgi_tags' (a second small crate next to the planned voxvulgi_sourcebook with the same role); growing the host past 5,000 (breaks the crate rule); moving save.rs or runs.rs instead (they hold the Host type and every write path; a larger and riskier move than the gallery plans)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-native-snapshot",
+      "date": "2026-12-03",
+      "by": "contract author, from src-tauri lib.rs:712-782, App.tsx:3619-3657, VV-0357-POLICY-020 and VV-0358-TD-021; lead to confirm",
+      "decision": [
+        "Today /agent/snapshot without scroll_top captures the window natively first (lib.rs:741-748) and so skips the gallery's tiles wait that the frontend path has (App.tsx:3641-3642). Change: before the native capture, when agent state current_page is 'sourcebook', the bridge emits `agent-snapshot-settle {request_id}` and waits at most 3,500 ms for the window command `agent_snapshot_settled {request_id, settled, waited_ms}`; the WebView answers after `waitForGalleryTilesSettled(GALLERY_SNAPSHOT_SETTLE_MS)` when the gallery is current or pending (the existing 'tiles settled' signal of VV-0357-TD-021: every visible tile loaded, 'No preview' or failed), else at once with settled true. Then the native capture runs as today (a timeout is not a failure: the capture runs and the row says answered false).",
+        "The answer body of /agent/snapshot does not change (VV-0358-POLICY-012). The bridge writes one trace row `agent_snapshot_settle {path: 'native', page, answered, settled, waited_ms}` per wait; no token, no path.",
+        "Files: src-tauri lib.rs (agent_handle_snapshot gains the wait before try_native_agent_snapshot, a pending-settle slot next to snapshot_tx, the command fn agent_snapshot_settled), surreal_desktop_mode.rs (one invoke-list entry next to agent_snapshot_complete), App.tsx (one listener next to agent-snapshot-request). Tests: a Rust test of the wait with an injected emitter (answered, late, never), a source-order test (the wait comes before try_native_agent_snapshot), a jsdom test of the listener.",
+        "Proof limits: hidden launches only, and a hidden window's native capture is blank and falls back (lib.rs:687-689), so the hidden proof shows the settle row before every gallery snapshot; the visible-app capture is an operator smoke at the next stop (with the operator's word for a live look, VV-BRIDGE-003)."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-engine-effects",
+      "date": "2026-12-03",
+      "by": "contract author, from the engine readers; lead to confirm; operator question 1",
+      "decision": "Because tags and albums live in the engine's tag tables (E17, round_3 M7), the existing Media Library search and the Jobs search start finding items by Sourcebook tag and album names, with the match reason 'tag' (search.rs:74, :114; job search :42). No Media Library or engine file changes; LibraryPage.tsx stays byte-identical. This is the plan's intent (R9: tags on any library item; the Media Library moves onto the gallery in Milestone 3 A); it is still a visible change on the Media Library page, so it is operator question 1 (default: accept). A deleted or merged tag's name matches nothing, because its links are detached (decision link-rows)."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-ui",
+      "date": "2026-12-03",
+      "by": "contract author, from build_rules.md 'No More Cards', plan Appendix A and the round_3 wireframe; lead to confirm",
+      "decision": [
+        "Gallery toolbar (the existing strip): after the kind buttons and Find, new buttons 'Tag ▾', 'Album ▾' and 'Select'. 'Tag ▾' opens a list (a popover listbox with a filter field; tags by name with their item counts); choosing one adds a tag filter. Its footer has 'Tag this view…' and 'Manage tags…'. 'Album ▾' is the same for albums with 'New album…', 'Add this view to album…' and 'Manage albums…'.",
+        "Active filters show as one line under the toolbar: 'Showing: Tag: red gown × · Tag: stage × · Album: best ×' with 'Clear filters'. No line when no filter is on.",
+        "Select mode: a tile click toggles its pick (a check mark on the tile, Space too); the selection bar replaces the filter line while anything is picked: 'N selected | Tag… | Remove tag… | Add to album… | Remove from album… | Hide everywhere | Clear'. Hide everywhere uses the existing sourcebook.item.hidden.set in chunks of 200.",
+        "Runs show one status line under the toolbar, the pattern of FacialFolderBar: 'Tag the N items of this view with red gown?' Confirm / Cancel; 'Tagging i of N… Cancel'; 'Tagged N items with red gown (M already had it). Undo'.",
+        "Manage tags / albums: a drawer at the right edge with a table (Name, Items, Rename, Merge into…, Delete); rename inline; delete asks inline; runs report on the status line.",
+        "Viewer: the facts block gains 'Tags' (chips 'red gown ×' and '+ Add tag', a combobox listing existing tags as you type; Enter on a new name makes the tag) and 'Albums' (chips and '+ Add to album'). With an album filter on, the actions row shows 'Move: Start · Earlier · Later · End'. Removing a chip shows 'Removed red gown. Undo'.",
+        "Tiles: with Captions on, the caption line shows up to two tag names and '+N'; the tile's accessible name lists its tags; with Captions off no chips render.",
+        "No card class anywhere; every control declares data-agent-action-id and data-agent-effect-class (interface.frontend.ids). A static mock-up governance/mockups/WP-0360/tags_and_albums.html is written in MT-05 S0 before MT-04 starts; it guides MT-04 and is not an operator gate."
+      ]
+    },
+    {
+      "id": "D-2026-12-03-wp0360-manual",
+      "date": "2026-12-03",
+      "by": "contract author, from plan Appendix F topic 3 and the WP-0359 and WP-0364 manual tests; lead to confirm",
+      "decision": "Plan manual topic 3 ('notes, hide, tags, albums') is delivered as the existing topic 'Notes and hide' (unchanged) plus a new plain-text topic 'Tags and albums' inserted directly after it (wp0364SourcebookContract.test.ts pins 'Safety copy and Facial folder' as the last topic and one 'Notes and hide' topic). Content: interface.frontend.manual_topic. The Sourcebook '?' help gains one sentence on tags, albums and Find."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-earlier-tests",
+      "date": "2026-12-03",
+      "by": "contract author, as D-2026-12-03-wp0364-bridge-test; lead to confirm",
+      "decision": "Tests of earlier packets change only where they pin a count or list this packet extends, each change named here: kernel journal_entry.rs wp0364_item_removed_wire_name_and_field (VALUE_KINDS length 4 to 8); kernel tests/workspace_rules.rs (crate list 8 to 9, contract map gains voxvulgi_sourcebook and the annotations icu_normalizer line; wp0359_rules_fail_planted_violations unchanged in intent); host registry.rs wp0359_registry_effects_and_names, wp0359_proof_command_only_headless (read count 11 to 12, listed 17 to 24), wp0364_registry_new_commands unchanged; product/desktop/src-tauri/src/surreal_desktop_bridge.rs wp0359_writes_follow_actions_enabled (expected write count 6 to 12, one line). Frontend tests of WP-0357 to WP-0364 that pin the toolbar's exact buttons or the request shape are updated only by adding the new entries; MT-04 lists every such line with before and after in its log. Any other failing earlier test is a defect, not an update."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-no-live-copy",
+      "date": "2026-12-03",
+      "by": "contract author; lead to confirm",
+      "decision": "Every proof runs on isolated profiles with fixture media (the 250 JPEGs of wp_runs/WP-0356/fixture_list.csv and two test videos, as WP-0364) and the pinned test server for scale. The live tag tables are empty (spike 7), so no live-store copy is needed. The operator's %APPDATA%\\com.voxvulgi.voxvulgi is only listed (names, sizes, times) before and after."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-no-authority-text",
+      "date": "2026-12-03",
+      "by": "contract author, as WP-0364; lead to confirm",
+      "decision": "No rule in CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md changes; tags, albums, Find over notes and the snapshot wait are described in /agent/capabilities, the manual topic 'Tags and albums' and the spec sections."
+    },
+    {
+      "id": "D-2026-12-03-wp0360-no-commits",
+      "date": "2026-12-03",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree; no microtask reverts another packet's work."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-lead-confirm",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "The lead confirms every contract-author decision above and settles the two operator questions with their defaults, because the operator asked for a robust tag system later extended to the video, Instagram and TikTok archivers: (1) tags and albums live in the existing engine tag tables, so the Media Library and Jobs searches also find items by tag and album names; the manual says so and the operator smoke checks it. (2) Albums keep the operator's own order (Move: Start, Earlier, Later, End); the slideshow follows it. Status set to IN_PROGRESS."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-s0-gaps",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "S0 gaps settled in VV-0360-POLICY-027 and VV-0360-TD-037: selection-bar hide gets session Undo; one album in Album filter, a second replaces it; album delete sentence; Tag and Album counts count available items only; note-only Find hits show 'in note'; status lines use the fixed wording list; rename has Undo; the missing frontend ids are added (filter searches, pickers, new album name, rename input, merge target and confirm, delete cancel, rename undo, selection hide undo, sb-tile-note-match). The extra amended rules S0 named (VV-0359-TD-021/-027/-031, VV-0364-TD and POLICY items) are accepted as amended by the WP-0360 rules that name them. MT-04 implements, MT-05 proves; the toolbar may wrap to two rows at 800 px and must not overlap."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-mt01-gaps",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "(1) The 64-tags-per-item limit is enforced by a new annotations function `check_tags_per_item(items: &[(String, usize)]) -> Result<(), SbError>` (TOO_LARGE \"Item X already has 64 tags; remove one first.\"), called by MT-02's bulk driver and MT-03's tags.set before plan_tag_links when linking a tag of kind tag; plan_tag_links itself does not count. (2) A detached link row has tag_id and pos stored as NULL (JSON params carry no NONE; LINK_COMMIT_SQL is unchanged); every rule and test that says tag_id NONE reads 'NONE or NULL'; the same holds for tag merged_into. MT-05 proves the engine's own search and job search never match a detached row (A08). (3) tag.define uses OnStale::Retry: a fold already held by another active tag returns the max rev and the save re-plans."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-mt03-pinned-tests",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Added to the earlier-tests list: MT-03 updates only these lines, logging before and after: tests/store_gallery.rs wp0359_gallery_page_rows_equal_library_query_rows also removes sb_tag_ids (== []) and sb_tag_more (== 0) before comparing; tests/store_notes_hide.rs wp0359_note_set_get_conflict_and_operation_replay expects item.get to also carry \"links\": []. Interface outputs stay always present. SchemaReport.defined keeps its WP-0359 seven names (store_repair.rs pins it); the three tag indexes are defined after KIND_INDEX, timed in tag_index_ms and named in the sourcebook_schema trace field tag_defined."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-mt04-followups",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "MT-04 deviations 1-10 accepted. Two follow-ups assigned to MT-04: (a) the manual topic \"Notes and hide\" no longer says Find does not search note words; it says Find also searches note words (see \"Tags and albums\"), and the pinned phrase in tests/wp0359SourcebookContract.test.ts changes to match (one line, logged before and after). (b) The WP-0364 test wp0364SafetyCopyPanel \"Preview sends the form as RestoreInput\" races the idle-time run pickup added by WP-0364 F3 (fails 3 of 3 on a clean cbb4699 copy): fix the test to wait until the pickup has settled before pressing Preview, and make the panel ignore a picked-up preview run's empty sourceDir caption only if needed; behaviour and ids stay. This is a WP-0364 defect fixed inside WP-0360 and is named in the WP-0360 summary."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-mt02-marks",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Tile marks use MT-02's v3 shape (IN lists of 32 ids plus one read of album ids; 16-18 ms median at 100,000 links in a debug build): a linked tag counts as a tile tag when it is not an album. This differs from the exact rule only for a link to a missing tag record or one without a kind, which Sourcebook never creates (it never deletes tag records) and which the live tables do not hold. MT-02's other deviations (BulkHost::actor default, BulkReport changed_since and not_found, RestoreReport::new keeping 4 kinds, extra public helpers, tags.list counting available items) are accepted. MT-02 reported one breach of the standing rule: it removed an empty scratch file it had created seconds earlier in voxvulgi_sourcebook/src; recorded and reported to the operator. MT-03's store tests confirm sb_tag_ids, album_neighbours, counts_sql, the LET count statements and linked_items_sql against the pinned server; MT-05 measures the 20 ms marks budget on the release build."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-mt05-remediation",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "After MT-05's first run (lead opened p09_ui/viewer_tag_added_*.png and album_menu_*.png and confirms D1 and D2). MT-04 fixes: D1 the viewer meta panel gets a height limit and its own scroll so the picture keeps at least its WP-0364 height (183 px) at 800x600 and Previous/Next never overlap the top bar or Close; D2 Tag and Album popovers stay inside the app frame (measure the containing frame, not only window.innerWidth; flip or cap height so every row incl. Manage is reachable); D5 the run line counts items refused at the 64-tag limit and the stopped line counts what was written; O4 the gallery count uses groupDigits (commas) like the run line. MT-03 fixes: D3 the snapshot settle wait does not depend on current_page reported later by the frontend (decide from the navigate target or wait for the frontend's page report before deciding, within the 3,500 ms cap); D4 the sourcebook_bulk trace carries the real max hold; D6 undo of a run cancelled before any write answers that there is nothing to undo, not the restart sentence. A13: the single 358 ms chunk hold (machine out of commit memory at that minute) is rerun: two 20,000-item bulk runs with every chunk hold under 250 ms pass A13; otherwise it fails and the lead decides. MT-05 then reruns P08 (bulk holds), P09 (viewer and popovers at 800x600, snapshots judged), P11 (settle after navigate, 12 of 12), D4-D6 checks and the bundled tests for changed files."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-d7-journal-tail",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "D7 (confirmed by the lead in product/crates/voxvulgi_journal/src/file.rs:527-555): raw_lines_after reads the whole segment from byte 0 and decodes every line to return a tail of about 200 lines, so with a 61-65 MB segment the startup repair passes its 2 s budget and saves stay off. This is WP-0359 code exposed by WP-0360 bulk volumes; it is fixed inside WP-0360 by MT-01 (journal owner). Fix: read only the tail: scan backward from the end of the segment in blocks to the first line whose seq is at or below the asked seq (or use an in-memory seq-to-offset index kept by the journal), decode only those lines, keep the chain check of the returned lines and the max_bytes and ChainBroken rules; no change to the line format, segment size or files. Proof: a unit test with a 64 MiB segment where lines_after of the last ~300 lines reads at most a few MiB and runs well under 200 ms; existing journal tests unchanged; MT-05 then restarts profiles S and S2 (repair finished true, under 2 s, saves on, verify equal) to pass A16. O7 (a cancel arriving after the only chunk leaves state cancelled with report.cancelled false) and O8 (at 800x600 even a 3-tag item needs the meta panel scrolled) are accepted as observations."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-d8-segment-size",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "D7 fix accepted (MT-01: backward tail read; 66 MB segment, 202-line tail reads 256 KiB in 52-55 ms debug; 144 tests pass). D8 (found by MT-01): Journal::open reads and chain-checks the whole last segment at every start, about 7 s in release for a 113,000-line (62 MB) segment, before the repair timer, so heavy bulk use lengthens every start. Fix: SEGMENT_MAX_BYTES becomes 8,388,608 (8 MiB) for new appends; an existing larger last segment rolls at its next chunk, so the next start checks at most one 8 MiB segment. The full chain check at open, the line format, file names and checkpoint rules stay; Check now still verifies the whole journal. This amends the 64 MiB segment rule of WP-0359 (spec rule to be added by the lead). MT-01 changes the constant and any test that pins it, with a test that a 64 MiB last segment rolls at the next chunk; MT-05 measures the sourcebook_schema step on S2 after the roll (target under 1,500 ms on the release build) and restarts S and S2 for A16."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-d9-unique-album-keys",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "O9 becomes defect D9, because the operator chose albums in their own order (lead-confirm item 2): no write may give an album member an order key that another active member of the same album holds. Seen on profile A album best: a move took a key an earlier move had freed, then the first move's exact Undo put its item back on that same key, giving two members key a1; ties sort by item_id, so a restore can swap the pair. Fix (MT-03, host): every pos write of an album link (tags.set with place, tag.move, move Undo, bulk album add and bulk/run undo through HostBulk) checks the album's keys first; when the wanted key is held by another member, the item gets a fresh key directly before that holder (key_between of the holder's previous neighbour and the holder), which keeps the visible order the Undo meant; if a fresh key would pass 48 bytes, the existing respace run applies. If a path writes keys inside voxvulgi_sourcebook without the host, MT-03 reports it and MT-02 fixes it there. Store test reproducing the A sequence (move, move into the freed key, Undo) with all keys distinct afterwards and the restore order equal to the source literally. MT-05 reruns that sequence and a restore on the hidden app; A26 is then scored on literal order."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-d9-followup",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "MT-03's D9 fix is accepted (items::host_save_observed checks every album pos write; a held key gets a fresh key directly before the holder; store test wp0360_d9_album_keys_unique_after_move_undo; host 66 passed, src-tauri 69). Interface addition: tags.set on an album answers {run_id} instead of the usual result when a fresh key would pass 48 bytes or neighbours hold equal keys (an album_respace run starts first, then the save); MT-04 handles that answer wherever tags.set is called (viewer add, remove, move Undo, selection paths) by polling the run like tag.move and refreshing when it is done. Accepted residual limits: two simultaneous saves into the same album could still pick the same fresh key (the check runs before the save gate; needs two writers on one album at the same moment; the effect is a tie, not lost data); a source journal that already holds duplicate keys is de-duplicated on restore with the later item placed before the earlier one."
+    },
+    {
+      "id": "D-2026-12-04-wp0360-d10-respace-place",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "D10 (found by MT-05, confirmed by the lead in collections.rs:193-205 and :417-424): after an album_respace, tags.set re-runs set_once with the unchanged input, so an exact pos (a move Undo) writes the old key, which after the respace sorts after every member, and the item lands last; HostBulk's inline respace saves the same chunk again with the same old keys, so bulk and run undo of album positions have the same fault. Fix (MT-03, host): before a respace, turn every wanted pos into a place relative to members (directly before the member that holds or first follows that key, ignoring members this save moves; at the end when none follows), and after the respace compute the keys from those members' new keys (key_between of the new previous neighbour and the new holder); apply the same in tags.set and in HostBulk's inline respace; review every other pos-writing path for the same respace interaction and report it. Store tests: an exact move Undo that needs a respace ends directly before the expected member with distinct keys; a bulk undo of album positions that needs a respace restores the source order. MT-05 reruns ui.py d9_deep_undo on profile F (ends with Undone., Z directly before W, distinct keys) and a restore of F."
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (pure crates), MT-02 (voxvulgi_sourcebook, voxvulgi_restore), MT-03 (host, shell), MT-04 (frontend) and MT-05 (specs, mock-up, proofs). No microtask changes it without the lead updating this file first; then every microtask re-reads it. Rust signatures are normative for names, argument types and return types; private helpers are free.",
+    "crates": {
+      "workspace": "product/Cargo.toml unchanged (members crates/*). voxvulgi_sourcebook: version.workspace = true, edition.workspace = true, publish = false, no build.rs, no [features], no absolute path; src/ at most 5,000 lines.",
+      "voxvulgi_sourcebook": "[dependencies] voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal (paths ../voxvulgi_*), serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\". Nothing else: no engine, no restore, no handoff.",
+      "voxvulgi_annotations": "[dependencies] gains icu_normalizer = \"2.1.1\" (MT-01 S1; fallback form in decision skeleton-first).",
+      "voxvulgi_sourcebook_host": "[dependencies] gains voxvulgi_sourcebook = { path = \"../voxvulgi_sourcebook\" } (MT-01 S1); nothing else changes.",
+      "unchanged": "voxvulgi_kernel, voxvulgi_journal, voxvulgi_restore, voxvulgi_handoff, voxvulgi_tiles and vv manifests; product/engine (every file); src-tauri/Cargo.toml.",
+      "locks": "product/Cargo.lock and product/desktop/src-tauri/Cargo.lock gain the local package voxvulgi_sourcebook and the dependency name icu_normalizer in voxvulgi_annotations' entry; no package added, removed or changed in version; product/engine/Cargo.lock and product/library-query/Cargo.lock byte-identical.",
+      "size_note": "The workspace rules test reports src lines per crate; A01 requires the host at most 4,700 after this packet."
+    },
+    "kernel": {
+      "entry_kind": "EntryKind gains, after ItemRemoved: #[serde(rename = \"tag.name\")] TagName (field tag_name), #[serde(rename = \"tag.state\")] TagState (field tag_state), #[serde(rename = \"tag.link\")] TagLink (field linked), #[serde(rename = \"tag.pos\")] TagPos (field tag_pos). VALUE_KINDS = [NoteText, ItemHidden, ItemHash, ItemRemoved, TagName, TagState, TagLink, TagPos]. Existing wire names, fields and the line version v 1 unchanged.",
+      "subject": "pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Value>) -> Option<String>: NoteText, ItemHidden, ItemHash, ItemRemoved -> key.item_id; TagName, TagState -> key.tag_id; TagLink, TagPos -> format!(\"{tag_id}.{item_id}\"); Void, Checkpoint -> None; Repair -> callers resolve the kind with value_kind_for_field first.",
+      "store_ext": "pub mod store_ext { pub fn read_at<T: DeserializeOwned>(port: &dyn StorePort, sql: &str, params: Value, index: usize) -> Result<T, SbError>; pub fn read_last<T: DeserializeOwned>(port: &dyn StorePort, sql: &str, params: Value) -> Result<T, SbError>; pub fn decode(why: &str) -> SbError; pub fn count_of(port: &dyn StorePort, sql: &str, params: Value) -> Result<u64, SbError>; pub fn no_params() -> Value; } (bodies as host port_ext.rs today)."
+    },
+    "annotations": {
+      "schema": "SCHEMA unchanged. New pub const TAG_SCHEMA: &[&str] = [\"DEFINE INDEX IF NOT EXISTS idx_sb_tag_name ON TABLE tag FIELDS kind, name_fold;\"]; pub const TAG_ITEM_INDEX: &str = \"DEFINE INDEX IF NOT EXISTS idx_sb_tag_item ON TABLE library_item_tag FIELDS tag_id, item_created_at_ms;\"; pub const TAG_POS_INDEX: &str = \"DEFINE INDEX IF NOT EXISTS idx_sb_tag_pos ON TABLE library_item_tag FIELDS tag_id, pos;\". Each passes kernel::schema::is_additive.",
+      "names": "pub const MAX_TAG_CHARS: usize = 64; pub const MAX_ACTIVE_TAGS: usize = 5_000; pub const MAX_ACTIVE_ALBUMS: usize = 1_000; pub const MAX_TAGS_PER_ITEM: usize = 64; pub const MAX_ALBUM_ITEMS: usize = 20_000. pub fn normalise_tag_name(text: &str) -> Result<String, SbError> (decision tag-names; INVALID_INPUT or TOO_LARGE with a plain sentence); pub fn fold_tag_name(name: &str) -> String.",
+      "rows": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[serde(rename_all = \"snake_case\")] pub enum TagKind { Tag, Album }. #[derive(Debug, Clone, Deserialize)] pub struct TagRow { pub tag_id: String, pub name: String, pub name_fold: String, pub kind: TagKind, pub sb_state: String, pub merged_into: Option<String>, pub rev: u64, #[serde(default)] pub field_save: BTreeMap<String, String>, pub last_op_id: Option<String>, pub last_op_hash: Option<String> }. #[derive(Debug, Clone, Deserialize)] pub struct LinkRow { pub item_id: String, pub sb_tag_id: String, pub linked: bool, pub pos: Option<String>, pub item_created_at_ms: i64, pub rev: u64, #[serde(default)] pub field_save: BTreeMap<String, String>, pub last_op_id: Option<String>, pub last_op_hash: Option<String> }. pub fn link_key(tag_id: &str, item_id: &str) -> String (\"<tag_id>.<item_id>\"). READ_TAGS_SQL and READ_LINKS_SQL select exactly these fields by record key.",
+      "planners": "pub fn plan_tag_define(new_tag_id: &str, kind: TagKind, existing: Option<&TagRow>, holder_of_fold: Option<&TagRow>, name: &str, expected_rev: u64, ctx: &SaveContext) -> Result<PlanOutcome, SbError> (existing None = create with new_tag_id; holder_of_fold = another active tag of the kind with that fold: create answers NothingToDo with that tag, rename answers ALREADY_EXISTS-style INVALID_INPUT with the decision's sentence). pub fn plan_tag_state(tag: &TagRow, state: &str /* 'active' | 'deleted' | 'merged:<id>' */, ctx: &SaveContext) -> Result<PlanOutcome, SbError>. pub fn plan_tag_links(items: &[(ItemIdentity, Option<LinkRow>, Option<String> /* wanted pos for albums, None for tags or to keep */)], tag: &TagRow, linked: bool, ctx: &SaveContext) -> Result<PlanOutcome, SbError> (1 to 200 items; unchanged left out; refuses a tag that is not active; refuses item 65 of kind tag on one item; one tag.link line per change and one tag.pos line per album position change; MAX_CHUNK_BYTES). pub fn plan_tag_move(item: &ItemIdentity, row: &LinkRow, tag: &TagRow, pos: &str, expected_rev: u64, ctx: &SaveContext) -> Result<PlanOutcome, SbError>. Restore: pub fn plan_restore_tag_defs(defs: &[(Option<TagRow>, RestoreTagFields { tag_id, kind, name: Option<String>, state: Option<String> })], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError>; pub fn plan_restore_tag_links(items: &[(ItemIdentity, Option<LinkRow>, TagRow, Option<bool>, Option<Option<String>>)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError> (fill rule).",
+      "commit": "TAG_COMMIT_SQL: the conditional commit of VV-0359-TD-017 over `tag` rows plus, for each row whose fields set name_fold with sb_state 'active', a check inside the same group that no other active tag of that kind holds the fold; when it fails nothing is applied and the answer is Stale, so the save plans again from fresh reads. LINK_COMMIT_SQL = commit_sql!(\"library_item_tag\"). Link fields written: item_id, tag_id (the tag id or NONE), sb_tag_id, linked, pos, item_created_at_ms (only when the row is new), actor, at_ms, rev, field_save, last_op_id, last_op_hash, created_at_ms (new rows).",
+      "order_key": "pub mod order_key { pub const MAX_KEY_LEN: usize = 48; pub fn key_between(a: Option<&str>, b: Option<&str>) -> Result<String, SbError>; pub fn keys_between(a: Option<&str>, b: Option<&str>, n: usize) -> Result<Vec<String>, SbError>; pub fn is_key(text: &str) -> bool; } (decision order-keys; INVALID_INPUT when a >= b; TOO_LARGE when a key would pass MAX_KEY_LEN, which the host turns into a respace run)."
+    },
+    "journal": {
+      "fold": "fold keys by (kind, subject_of, field); for the existing kinds subject_of is the item_id, so folds of WP-0359 and WP-0364 journals are unchanged (test on a copy of the WP-0359 evidence journal and of a WP-0364 proof journal).",
+      "item_fold": "ItemFacts gains #[serde(default)] pub links: BTreeMap<String /* tag_id */, LinkFacts>; #[derive(Debug, Clone, Default, Serialize)] pub struct LinkFacts { pub tag_kind: Option<String>, pub linked: Option<FoldValue>, pub pos: Option<FoldValue> }. tag.link and tag.pos lines fold into the item of their key (identity rules unchanged).",
+      "definitions": "#[derive(Default)] pub struct DefinitionFolder; impl DefinitionFolder { pub fn push(&mut self, line: &Line); pub fn finish(self) -> BTreeMap<String /* tag_id */, TagFacts>; } #[derive(Debug, Clone, Serialize)] pub struct TagFacts { pub tag_id: String, pub kind: String, pub name: Option<FoldValue>, pub state: Option<FoldValue> }. Voids and repair lines behave as in fold."
+    },
+    "vv": {
+      "facts": "Header line gains `tags`; item lines gain `links` (decision vv). No new dependency; the forbidden-source rules of VV-0364-TD-027 hold."
+    },
+    "sourcebook": {
+      "modules": "lib.rs, gallery_plans.rs (moved from host gallery.rs and extended), tags.rs (reads), bulk.rs (run driver), find.rs, repair.rs (moved from host schema.rs and extended), verify.rs.",
+      "gallery_plans": "Everything listed in decision split (a), pub. Additions: #[derive(Debug, Clone, Default, Deserialize)] pub struct Filters { #[serde(default)] pub tag_ids: Vec<String>, #[serde(default)] pub album_id: Option<String> } (validated: at most 4 tag ids, each a UUID; album_id a UUID); Cursor gains #[serde(default)] pub pos: Option<String> and #[serde(default)] pub find_pos: Option<usize>; pub fn tag_index_sql(cursor: bool) -> String; pub fn album_order_sql(cursor: bool) -> String; pub fn tag_index(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError>; pub fn album_order(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError>; pub fn filter_ids(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Result<HashSet<String>, SbError> (point reads of link records); pub fn tag_marks(port: &dyn StorePort, ids: &[String]) -> Result<HashMap<String, (Vec<String>, usize)>, SbError> (sb_tag_ids and sb_tag_more). plan_statements() also returns the tag_index and album_order statements.",
+      "tags": "pub fn list_tags(port: &dyn StorePort, kind: Option<TagKind>, include_retired: bool, with_counts: bool) -> Result<Vec<TagEntry>, SbError>; #[derive(Debug, Clone, Serialize)] pub struct TagEntry { pub tag_id: String, pub kind: TagKind, pub name: String, pub state: String, pub merged_into: Option<String>, pub rev: u64, pub count: Option<u64> }; pub fn tag_rows(port: &dyn StorePort, ids: &[String]) -> Result<Vec<TagRow>, SbError>; pub fn active_by_fold(port: &dyn StorePort, kind: TagKind, fold: &str) -> Result<Option<TagRow>, SbError>; pub fn link_rows(port: &dyn StorePort, tag_id: &str, item_ids: &[String]) -> Result<Vec<Option<LinkRow>>, SbError>; pub fn linked_items(port: &dyn StorePort, tag_id: &str, after: Option<&Cursor>, limit: usize) -> Result<Vec<LinkRow>, SbError>; pub fn album_neighbours(port: &dyn StorePort, album_id: &str, item_id: &str) -> Result<(Option<String>, Option<String>), SbError>; pub fn album_last_pos(port: &dyn StorePort, album_id: &str) -> Result<Option<String>, SbError>; pub fn item_links(port: &dyn StorePort, item_id: &str) -> Result<Vec<LinkRow>, SbError>.",
+      "bulk": "pub trait BulkHost: Send + Sync { fn save(&self, command: &'static str, items: usize, cancel: &CancelFlag, plan: &mut dyn FnMut() -> Result<PlanOutcome, SbError>) -> Result<SavedChunk, SbError>; fn identities(&self, ids: &[String]) -> Result<Vec<ItemIdentity>, SbError>; fn view_ids(&self, view: &Value /* GalleryRequest */, cap: usize, cancel: &CancelFlag) -> Result<ViewIds, SbError>; fn new_ids(&self, n: usize) -> Vec<String>; } #[derive(Debug, Clone, Default)] pub struct SavedChunk { pub applied: bool, pub seqs: Vec<u64> }; pub struct ViewIds { pub ids: Vec<String>, pub over_cap: bool }. #[derive(Debug, Clone, Serialize, Deserialize)] pub struct Change { pub tag_id: String, pub item_id: String, pub field: String /* linked | tag_pos | tag_state */, pub before: Value, pub after: Value }. pub fn run_bulk(port: &dyn StorePort, host: &dyn BulkHost, input: &BulkInput, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<(BulkReport, Vec<Change>), SbError>; pub fn run_retire(port, host, tag_id: &str, into: Option<&str>, progress, cancel) -> Result<(BulkReport, Vec<Change>), SbError>; pub fn run_respace(port, host, album_id: &str, progress, cancel) -> Result<(BulkReport, Vec<Change>), SbError>; pub fn run_undo(port, host, changes: &[Change], progress, cancel) -> Result<BulkReport, SbError>. Constants: CHUNK_ITEMS 200, CHUNK_PAUSE 50 ms, MAX_SELECTION 2_000, MAX_VIEW_ITEMS 20_000, MAX_CHANGES 20_000. Progress {phase, done, total} as voxvulgi_restore::Progress (own copy of the struct).",
+      "find": "pub const NOTE_FIND_SQL: &str (decision find-notes); pub fn note_hits(port: &dyn StorePort, needle: &str, cap: usize) -> Result<Vec<String>, SbError>; pub fn find_list(snapshot: &[String], note_hits_newest_first: &[String]) -> (Vec<String>, HashSet<String> /* note-only */).",
+      "repair": "pub type FieldKey = (EntryKind, String /* subject */, String /* field */); pub struct RowField { pub save: Option<String>, pub value: Value, pub rev: u64 }; pub struct RepairPlan { pub voids: Vec<u64>, pub repairs: Vec<EntryDraft> }; pub fn plan_repair(lines: &[Line], rows: &BTreeMap<FieldKey, RowField>, items_gone: &HashSet<String>) -> RepairPlan; pub fn read_rows(port: &dyn StorePort, lines: &[Line]) -> Result<(BTreeMap<FieldKey, RowField>, HashSet<String> /* library items gone */), SbError>.",
+      "verify": "pub fn row_values(port: &dyn StorePort, keys: &[FieldKey]) -> Result<BTreeMap<FieldKey, Value>, SbError> for the tag kinds (host journal_service verify calls it for them and keeps its own reads for the item kinds)."
+    },
+    "restore": {
+      "additions": "run.rs folds definitions with DefinitionFolder and links with ItemFacts.links; maps tags (decision restore) through new pub fn map_tags(port: &dyn StorePort, defs: &BTreeMap<String, TagFacts>) -> Result<TagMapping, SbError> in a new ladder_tags.rs; writes definitions then links through Env.saver; RestoreReport gains tags_mapped_by: BTreeMap<String, u64> (id, name, created) and links_tag_not_found: u64; per_kind covers the four new kinds. Preview stays write-free. No new dependency."
+    },
+    "host": {
+      "modules": "New: collections.rs (tag commands, BulkHost implementation, run starts for bulk, undo, retire and respace, item.get links). Edited: lib.rs, registry.rs, gallery.rs (plans delegated to voxvulgi_sourcebook; Find adds note hits; filters; sb_tag_ids marks), schema.rs (TAG_SCHEMA, then TAG_ITEM_INDEX and TAG_POS_INDEX timed after KIND_INDEX; repair through voxvulgi_sourcebook::repair), port_ext.rs (re-exports kernel::store_ext), journal_service.rs (verify of the tag kinds), items.rs (item.get adds links), runs.rs (EXCLUSIVE gains bulk, bulk_undo, tag_retire, album_respace; RunRecord keeps changes, at most 20,000), facial.rs (Filters), restore_host.rs (report rows).",
+      "schema_report": "SchemaReport gains tag_index_ms: u64 (both link indexes and the name index); trace row sourcebook_schema gains tag_index_ms.",
+      "trace_rows": "sourcebook_bulk {run_id, action, kind, items, changed, already, chunks, max_hold_ms, elapsed_ms}; sourcebook_tag {command, kind, outcome} (no names); sourcebook_find {notes_scanned_ms, note_hits, snapshot_ids} on a Find page; sourcebook_gallery_page gains filter {tags: n, album: bool}. No tag names, note text, paths or tokens."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.tags.list",
+        "effect": "read",
+        "input": "{kind: \"tag\"|\"album\"|null, include_retired: bool (default false), with_counts: bool (default true)}",
+        "output": "{tags: [TagEntry], elapsed_ms}",
+        "rules": "Only Sourcebook-written tags (with sb_state). Counts are linked items (any availability), read through idx_sb_tag_item."
+      },
+      {
+        "name": "sourcebook.tag.define",
+        "effect": "write",
+        "input": "{tag_id: string|null, kind: \"tag\"|\"album\" (create only), name: string, expected_rev: number (0 for create)}; operation_id required",
+        "output": "{tag_id, kind, name, rev, created: bool}",
+        "rules": "Create returns the existing active tag of that kind and fold with created false. Rename to a fold another active tag holds is INVALID_INPUT with the decision's sentence; stale expected_rev is REV_CONFLICT; over MAX_ACTIVE_TAGS or MAX_ACTIVE_ALBUMS is TOO_LARGE."
+      },
+      {
+        "name": "sourcebook.tags.set",
+        "effect": "write",
+        "input": "{tag_id, item_ids: 1..200, linked: bool, place: \"end\" | {after: string|null} | {pos: string} (albums only; default end)}; operation_id required",
+        "output": "{changed: [item ids], unchanged: [item ids], journal_seqs: [first, last]|null, retries}",
+        "rules": "One save; the viewer and small selections. {pos} restores an exact key (Undo of a move or an unlink)."
+      },
+      {
+        "name": "sourcebook.tag.move",
+        "effect": "write",
+        "input": "{tag_id (album), item_id, to: \"start\"|\"end\"|{after: string}|{before: string}, expected_rev}; operation_id required",
+        "output": "{item_id, pos, previous_pos, rev} or {run_id} when a respace run starts first",
+        "rules": "Refused on a tag of kind tag."
+      },
+      {
+        "name": "sourcebook.tag.retire",
+        "effect": "write",
+        "input": "{tag_id, into_tag_id: string|null}; operation_id required (the run id)",
+        "output": "{run_id}",
+        "rules": "Decision tag-retire; BUSY while another exclusive run runs."
+      },
+      {
+        "name": "sourcebook.bulk.apply",
+        "effect": "write",
+        "input": "{action: \"link\"|\"unlink\", tag_id, target: {item_ids: [1..2000]} | {view: {view, query, favourite_ids, tag_ids, album_id}}}; operation_id required (the run id)",
+        "output": "{run_id}",
+        "rules": "Decision bulk-runs."
+      },
+      {
+        "name": "sourcebook.bulk.undo",
+        "effect": "write",
+        "input": "{run_id}; operation_id required (the undo run id)",
+        "output": "{run_id}",
+        "rules": "Decision undo; NOT_FOUND with 'Undo is not available after a restart' when the run's change list is gone."
+      },
+      {
+        "name": "sourcebook.gallery.page / .count / .rows, sourcebook.facial.preview / .make",
+        "effect": "unchanged",
+        "input": "gain tag_ids and album_id (decision gallery-filters); rows gain sb_tag_ids, sb_tag_more and, for note-only Find hits, sb_match 'note'",
+        "output": "unchanged shapes plus the new row fields; page cursors may carry pos and find_pos"
+      },
+      {
+        "name": "sourcebook.item.get",
+        "effect": "read",
+        "input": "unchanged",
+        "output": "as WP-0359 plus links: [{tag_id, kind, pos, rev}] (linked only)"
+      },
+      {
+        "name": "sourcebook.run.status / .run.cancel",
+        "effect": "unchanged",
+        "input": "unchanged",
+        "output": "runs of kind bulk, bulk_undo, tag_retire, album_respace appear with their BulkReport and undo: available|not_available"
+      }
+    ],
+    "shell": {
+      "snapshot": "src-tauri lib.rs: agent_handle_snapshot waits for the settle answer before try_native_agent_snapshot when current_page is 'sourcebook' (decision native-snapshot; at most 3,500 ms); #[tauri::command] fn agent_snapshot_settled(request_id: String, settled: bool, waited_ms: u64); event name 'agent-snapshot-settle' with payload {request_id}; trace row agent_snapshot_settle. surreal_desktop_mode.rs: `super::agent_snapshot_settled,` in the invoke list next to super::agent_snapshot_complete. surreal_desktop_bridge.rs: the one write-count line (decision earlier-tests). No other src-tauri line changes; sourcebook_commands.rs is not edited (capabilities follow the registry)."
+    },
+    "frontend": {
+      "files": "New: features/sourcebook/TagMenus.tsx (Tag ▾, Album ▾, manage drawer), SelectionBar.tsx, BulkRunLine.tsx, ViewerTags.tsx (viewer Tags and Albums rows, Move buttons), tagCatalog.ts (tags.list cache, refreshed after every tag save, chip text). Edited: Gallery.tsx, Viewer.tsx, GalleryTile.tsx, galleryModel.ts, galleryCollection.ts (GalleryRequest gains tag_ids and album_id; GalleryCursor may carry pos and find_pos), sourcebookApi.ts, FacialFolderBar.tsx (input from the request with filters), SourcebookHelp.tsx (one sentence), sourcebook.css, lib/agentManual.json, App.tsx (only the agent-snapshot-settle listener).",
+      "ids": "Toolbar: sb-gallery-tag-menu, sb-gallery-album-menu, sb-gallery-select (read_only); menu entries sb-gallery-filter-tag.<tag_id> and sb-gallery-filter-album.<tag_id> (read_only); sb-gallery-tag-view and sb-gallery-album-view (reversible_state_change, open the confirm line); sb-gallery-album-new (reversible_state_change); sb-gallery-tags-manage, sb-gallery-albums-manage (read_only); filter line sb-gallery-filter-remove.<tag_id>, sb-gallery-filters-clear (read_only). Tiles in Select mode: sb-gallery-tile-pick.<item_id> (read_only). Selection bar: sb-selection-tag, sb-selection-untag, sb-selection-album-add, sb-selection-album-remove, sb-selection-hide (reversible_state_change), sb-selection-clear (read_only). Run line: sb-gallery-run-confirm (reversible_state_change), sb-gallery-run-cancel (read_only), sb-gallery-run-undo (reversible_state_change). Drawer: sb-tags-rename.<tag_id>, sb-tags-merge.<tag_id>, sb-tags-delete.<tag_id>, sb-tags-delete-confirm.<tag_id> (reversible_state_change), sb-tags-drawer-close (read_only). Viewer: sb-viewer-tag-input and sb-viewer-album-input (data-agent-input-kind text, read_only), sb-viewer-tag-add, sb-viewer-album-add, sb-viewer-tag-remove.<tag_id>, sb-viewer-album-remove.<tag_id>, sb-viewer-tag-undo, sb-viewer-move-start, sb-viewer-move-earlier, sb-viewer-move-later, sb-viewer-move-end (reversible_state_change). Every id matches AGENT_ACTION_ID_PATTERN; ids are added to SB_IDS (prefixes for the per-tag ones).",
+      "api": "sourcebookApi.ts gains typed wrappers for every command of interface.commands, TagEntry, BulkReport and Change types, and uses pollRun for bulk, undo and retire runs.",
+      "manual_topic": "agentManual.json gains the topic 'Tags and albums', inserted directly after 'Notes and hide': what a tag and an album are; adding and removing in the viewer; Tag ▾ and Album ▾ filters and that filters combine; Select, the selection bar and 'Tag this view…' (up to 2,000 picked or 20,000 in a view); Undo (in this session only); rename, merge, delete (removes the tag from its items, Undo brings it back); album order and Move; Slideshow plays an album in its order; Find now also matches note words (note-only matches come after the others); tag names ignore case and the composed or decomposed form, but not fullwidth letters; tags and albums are in the safety copy and come back with a restore; the Media Library search also finds items by tag and album names; the agent commands with operation_id."
+    }
+  },
+  "acceptance": [
+    "A01. product/crates holds exactly voxvulgi_tiles, voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_sourcebook_host, voxvulgi_restore, voxvulgi_handoff, vv and voxvulgi_sourcebook; voxvulgi_sourcebook inherits version and edition, is publish = false, has no build.rs and no [features]; every crate's src/ is at most 5,000 lines and the host's at most 4,700 (size report saved); the updated workspace rules test passes and still fails a planted violation in a temp copy.",
+    "A02. Only voxvulgi_sourcebook_host names voxvulgi_engine; voxvulgi_sourcebook depends only on voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, serde and serde_json; voxvulgi_annotations gains only icu_normalizer; every manifest equals interface.crates; no manifest holds an absolute path or a drive letter.",
+    "A03. Lockfiles change only as interface.crates.locks says (diffs saved); product/engine/Cargo.lock and product/library-query/Cargo.lock byte-identical; lock_compare.py passes.",
+    "A04. The kinds tag.name, tag.state, tag.link and tag.pos encode, decode, fold, repair and verify; fields are unique across kinds; subject_of passes a table test; the existing kinds and the line format (v 1) are unchanged; a WP-0359 and a WP-0364 journal open and fold to the same values as before this packet (copies, compared).",
+    "A05. Tag names: normalise_tag_name and fold_tag_name pass a table test (composed and decomposed é and Hangul give one fold; case folds; white space collapses and trims; empty, 65 characters, Cc, U+2028 and U+FFFD are refused; ZWJ and ZWNJ kept; fullwidth Ａ, ① and ½ stay apart; ß and Turkish İ give the documented results).",
+    "A06. tag.define: create, rename and the fold rule per kind; a tag and an album may share a name; two simultaneous creates of one name on the pinned test server make one tag; a rename to a held fold is refused with the sentence; stale expected_rev is REV_CONFLICT; the limits answer TOO_LARGE; tag.name and tag.state lines written.",
+    "A07. Links: tags.set links and unlinks 1 to 200 items in one save; the link record has exactly the fields of decision link-rows; unlink keeps the row with tag_id NONE and linked false; a replay of the same operation saves nothing; the 65th tag on an item is refused; no Sourcebook crate source contains a DELETE or REMOVE statement (source test).",
+    "A08. Engine readers (store test on the pinned server with engine-shaped rows): the engine's selection snapshot finds an item by an active tag's and an album's name with match reason 'tag', not through a detached link nor a deleted or merged tag; hydration of an item with a detached link succeeds; product/engine is byte-identical.",
+    "A09. Albums: members ordered by (pos, item_id); new members appended in the order given; tag.move to start, end, after and before; Undo of a move restores the exact key; order_key passes table and property tests (between, prepend, append, n keys sorted and distinct, byte order, refusals); a move that would need a key over 48 bytes runs a respace first and keeps the order; Slideshow over an album view plays in album order (frontend test).",
+    "A10. Index: the schema step defines TAG_SCHEMA, TAG_ITEM_INDEX and TAG_POS_INDEX after KIND_INDEX, additive and without CONCURRENTLY, and reports tag_index_ms; at 100,000 links on the pinned test server the build takes at most 2,000 ms, EXPLAIN shows an index scan honouring LIMIT for every tag_index and album_order statement of plan_statements(), and sourcebook.gallery.page {view all, tag_ids [t], limit 200} answers in a median of at most 150 ms over 20 warm runs for a 1,000-link tag and for a 20,000-link tag (timings saved).",
+    "A11. Gallery filters: tag (1 to 4, all must match) and album filters compose with All, Pictures, Videos, Favourites, Hidden and Find as decided; cursors page without gaps or repeats (store test over 1,050 tagged rows, one hidden, page size 48); count answers exact or N+ within 2,000 ms; tiles carry sb_tag_ids and sb_tag_more and the marks of a 200-row page add at most 20 ms at 100,000 links.",
+    "A12. Find over notes: a note-only match appears after the engine's matches, newest first, with sb_match 'note'; the needle and fold equal the engine's; only item notes are read and empty notes never match; tag, album, kind, Favourites and Hidden filters apply; the note step takes a median of at most 150 ms at 10,000 notes (store test; the 50,000-note time is recorded).",
+    "A13. Bulk runs: a selection (1 to 2,000) or a view (walked server-side to its end, refused above 20,000 before any write) is linked or unlinked in chunks of at most 200 items and 262,144 journal bytes with a 50 ms pause; each chunk holds the save gate under 250 ms (sourcebook_save rows); cancel ends the run within 1,000 ms after its current chunk with written chunks kept; a second exclusive run answers BUSY with the running run id; the report counts changed and already; album links keep the target order.",
+    "A14. Undo: a viewer chip removal, an album move and a rename undo as single saves; bulk.undo of a bulk, delete or merge run writes back only rows still holding the run's value (others counted 'changed since') and restores the tag's state; after a restart bulk.undo answers NOT_FOUND with the sentence.",
+    "A15. Retire: delete detaches every link then marks deleted; merge moves links (no duplicate where the item already had the target) then marks 'merged:<target>'; merge across kinds and a tag over 20,000 links are refused; the deleted or merged tag leaves tags.list and every filter; Undo brings it all back.",
+    "A16. Startup repair for the new kinds: plan_repair tests per crash state with two tags on one item; a missing link row whose library item is gone keeps its lines; a restart after tagging, untagging, album moves, a merge and a delete voids 0 lines and Check now (journal.verify) is equal (host store test and hidden proof).",
+    "A17. Check now covers the four new kinds; a planted difference in a tag name, a link and a position is reported with kind and subject.",
+    "A18. Restore (pinned test server and hidden drill): tags map by id, then by kind and active fold, else are made with the source id; deleted and merged states restore; links and positions follow the item ladder and the fill rule; links of an unknown tag are counted; definitions are written before links; preview writes nothing and its per-kind counts equal the run's; the report and the panel show the new rows.",
+    "A19. vv: verify counts the new kinds; rebuild writes tags in the header and links per item; show prints an item's links; its per-kind counts on a source equal the in-app preview's in-copy counts; vv's manifest and forbidden-source rules unchanged.",
+    "A20. Facial: preview and make with a tag filter and with an album filter hold exactly the filtered view's pictures (independent set check on the hidden app); Hidden and over 20,000 are refused as before.",
+    "A21. item.get returns an item's linked tags and albums with pos and rev; the viewer shows them.",
+    "A22. UI on the hidden app through ui_audit and ui_action by id: Tag ▾ and Album ▾ (filter, Tag this view…, Add this view to album…, New album…, Manage…), the filter line, Select and the selection bar, the run line with Cancel and Undo, the manage drawer (rename, merge, delete with its confirmation), the viewer Tags and Albums rows, Move buttons and Undo, tile caption chips; no card class (contract test); snapshots and dumps opened and judged against the mock-up; text does not overlap at the hidden 800x600 window and at 1280x800 in jsdom layout tests where measurable.",
+    "A23. The manual topic 'Tags and albums' has interface.frontend.manual_topic's content, sits directly after 'Notes and hide', and shows in /agent/manual and Options > User manual; agentManual.json stays valid JSON; 'Safety copy and Facial folder' is still the last topic; the '?' help names tags, albums and Find; the Find placeholder reads 'title, tag, note, source…' and its accessible name stays 'Find'.",
+    "A24. Registry and capabilities: /agent/capabilities lists the new commands with effects (1 read, 6 writes); writes follow actions_enabled and need an operation_id; seat_commands stays empty; the earlier-tests updates are exactly those of decision earlier-tests; every existing bridge, registry and manual test passes, including the pinned command_mutation_gate shape.",
+    "A25. Native snapshot: on the sourcebook page the bridge waits for the settle answer before the native capture (source-order test), at most 3,500 ms (injected emitter test: answered, late, never); the answer body is unchanged; the WebView listener answers after the tiles-settled wait on the gallery and at once elsewhere (jsdom test); on the hidden app every gallery snapshot has an agent_snapshot_settle row before its capture and the judged snapshot shows pictures, not placeholders.",
+    "A26. Gate G3 drill (every journaled kind: note.text, item.hidden_everywhere, item.hash, item.removed, tag.name, tag.state, tag.link, tag.pos): profile A with at least 20 tags (a Hangul tag typed composed and decomposed, one fullwidth), 3 albums with at least 60 members and moves, at least 300 link changes (viewer, selection, view bulk, undo), one rename, one merge, one delete, plus notes, hides, hashes and one removal as WP-0364; fresh profile B restored from a copy of A's primary: per kind the folded counts equal B's rows by an independent read, every folded value is on its mapped item and tag (0 lost updates), album orders equal, 0 removed pictures registered, B's Check now equal, a second restore changes 0 rows and adds 0 journal lines.",
+    "A27. Partly filled profile C (a tag and an album of the same names as A's with other ids, some links typed before restoring): those map by name and are kept, the rest restored, a rerun changes nothing; chain profile D restored from a copy of B's primary has the same facts per identity and the same album orders as B.",
+    "A28. Window live: during a 60 s save-lock hold (sourcebook.proof.hold_lock) and during a 20,000-item bulk run on the hidden app, /agent/health answers within 3 s every 2 s, /agent/ui_audit answers, sourcebook.tags.list and a tag-view page answer, worker_alive rows are at most 35 s apart and no freeze_detected row appears; a tags.set during the hold answers BUSY after the gate timeout and succeeds after the hold.",
+    "A29. Startup: the new DEFINEs run inside the schema step after the existing ones and before the repair; the wp0354, wp0359 and wp0364 startup-order tests pass unchanged; Safe Mode starts, and tags and albums read and save there; 5 starts of this build and 5 of the WP-0364 build on isolated profiles differ by at most 2,000 ms in mean.",
+    "A30. Subscriptions and the library untouched: the four subscription lists (YouTube, Instagram, TikTok, image) read through the bridge are identical before and after the drill; library_item counts change only by the registrations of the restore; LibraryPage.tsx, product/engine/src (every file) and surreal_desktop_commands_library.rs are byte-identical and their text-reading tests pass.",
+    "A31. Spec rules land before product code (MT-05 S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook tags, albums and Find (WP-0360)' directly above '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' with VV-0360-POLICY-NNN and VV-0360-TD-NNN rules covering every decision; rules that amend VV-0356-POLICY-009, VV-0356-TD-002, VV-0356-TD-008, VV-0356-TD-054, VV-0357-POLICY-002, VV-0357-POLICY-005, VV-0357-TD-022, VV-0358-TD-021, VV-0359-POLICY-020, VV-0359-TD-025, VV-0359-TD-032, VV-0364-POLICY-004, VV-0364-POLICY-011, VV-0364-POLICY-020, VV-0364-POLICY-025 and VV-0364-POLICY-029 name them; no existing text removed. The mock-up exists before MT-04 starts.",
+    "A32. Build: governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0360 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0 after the foreign-compiler check; /agent/state app_version 0.2.1; version files and BUILD_CHANGELOG.md hash the same before and after; desktop.exe and vv.exe SHA-256 recorded.",
+    "A33. Quiet and safe: every launch hidden (IsWindowVisible false throughout), no keyboard, mouse or computer-use input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing identical before and after, only processes the proof started are stopped (WM_CLOSE first), no command of the standing rule ran (scripts saved in the bundle); the bridge token appears in no bundle file; no file or folder Sourcebook names carries a tag or album name (name scan of every proof profile's data root).",
+    "A34. Proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/ holds summary.md and evidence.json naming every command, request and answer, the drill tables, the index and Find timings, the size report, the operator smoke for the next stop and 'Left for the lead'.",
+    "A35. Nothing committed; no file outside the microtasks' lists changed (git status before and after saved); the uncommitted work of other packets, if any, is still present."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0360-MT-01",
+      "title": "Pure crates: kernel kinds, subject_of and store_ext; annotations tag names, rows, planners, commit SQL, order keys and TAG_SCHEMA; journal fold by subject, links in the item fold and the definition folder; vv new kinds; the voxvulgi_sourcebook skeleton and the workspace lock (S1)",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_kernel/**, voxvulgi_annotations/**, voxvulgi_journal/**, vv/**, the voxvulgi_sourcebook skeleton and the host manifest line (S1 only), product/Cargo.lock (S1 only), its own wp_runs folder. Never edits a file of MT-02, MT-03, MT-04 or MT-05.",
+      "depends_on": [
+        "WP-0360-MT-05 step S0 landed",
+        "Precondition: `git status --short product/Cargo.toml product/Cargo.lock product/crates` is empty or shows only files the lead names; anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook/{Cargo.toml, src/lib.rs} (S1 skeleton only: `//! WP-0360 MT-02 fills this crate.`)",
+        "product/crates/voxvulgi_kernel/src/store_ext.rs",
+        "product/crates/voxvulgi_annotations/src/{tags.rs, order_key.rs}",
+        "product/crates/voxvulgi_journal/src/definitions.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/mt01/ (run_tests.ps1, lock_compare.py copy, lock diffs, logs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_kernel/src/{journal_entry.rs, lib.rs}, tests/workspace_rules.rs",
+        "product/crates/voxvulgi_annotations/Cargo.toml (S1: one line), src/{lib.rs, plan.rs, restore.rs}",
+        "product/crates/voxvulgi_journal/src/{lib.rs, fold.rs, item_fold.rs}",
+        "product/crates/vv/src/{main.rs, facts.rs}, tests/cli.rs",
+        "product/crates/voxvulgi_sourcebook_host/Cargo.toml (S1: one dependency line only)",
+        "product/Cargo.lock (S1 resolution only)"
+      ],
+      "steps": [
+        "S1 skeleton: save product/Cargo.lock to mt01/lock_before/; write the voxvulgi_sourcebook manifest and lib.rs; add the host line and the annotations icu_normalizer line; run `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/; diff the lock (decision skeleton-first, fallback form once); tell the lead S1 is done.",
+        "S2 kernel: the four kinds, VALUE_KINDS, subject_of, store_ext; the earlier-tests updates of decision earlier-tests; workspace_rules for nine crates and the host size limit 4,700.",
+        "S3 annotations: tags.rs (names, fold, TagKind, rows, link_key, read SQL, TAG_SCHEMA and the two index constants, planners, TAG_COMMIT_SQL, LINK_COMMIT_SQL, restore planners), order_key.rs; unit tests.",
+        "S4 journal: fold by subject_of; ItemFacts.links; DefinitionFolder; tests including the unchanged fold of copies of the WP-0359 evidence journal and a WP-0364 proof journal (copied into the test's own folder under the cargo target).",
+        "S5 vv: facts header tags, item links, show, verify counts; tests on a copied journal with tag lines.",
+        "S6 run the bundled tests; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "kernel: wp0360_tag_kinds_wire_names_and_unique_fields; wp0360_subject_of_table; wp0360_store_ext_matches_host_helpers; workspace_rules: wp0360_crate_list_nine, wp0360_host_size_limit",
+        "annotations: wp0360_tag_name_normalisation_table; wp0360_fold_table_documented_cases; wp0360_plan_tag_define_create_rename_and_fold; wp0360_plan_tag_links_unchanged_left_out_and_limits; wp0360_unlink_detaches_tag_id; wp0360_album_links_write_pos; wp0360_plan_tag_move; wp0360_tag_commit_sql_checks_fold; wp0360_restore_tag_fill_rule; wp0360_order_key_between_prepend_append; wp0360_order_key_n_keys_sorted_distinct; wp0360_order_key_max_len_refused; wp0360_tag_schema_is_additive",
+        "journal: wp0360_fold_keys_by_subject_two_tags_one_item; wp0360_old_journals_fold_unchanged; wp0360_item_fold_links; wp0360_definition_folder_with_voids_and_repairs",
+        "vv: wp0360_vv_facts_have_tags_and_links; wp0360_vv_verify_counts_tag_kinds"
+      ],
+      "verification": [
+        "Before each cargo run: list cargo, rustc and link processes not started by this task; if any, wait 60 s and re-check; log each check (Wait-ForeignCompilers pattern of WP-0357 mt01/run_tests.ps1).",
+        "mt01/run_tests.ps1: CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true; in product/: `cargo test --offline -j 4 -p voxvulgi_kernel -p voxvulgi_annotations -p voxvulgi_journal -p vv` (0xC0000139: the Common-Controls manifest sidecar method of WP-0357 and WP-0359).",
+        "Logs into wp_runs/WP-0360/mt01/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A07",
+        "A09",
+        "A19"
+      ]
+    },
+    {
+      "id": "WP-0360-MT-02",
+      "title": "Crate voxvulgi_sourcebook (gallery plans moved from the host and extended with tag and album plans, tag reads, bulk run driver, Find over notes, repair planner and row reads, verify rows) and the voxvulgi_restore extension for the tag kinds; unit tests with fakes",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_sourcebook/** (after S1), product/crates/voxvulgi_restore/src/** and its tests, its own wp_runs folder. Never edits the host, the frontend or another microtask's files.",
+      "depends_on": [
+        "WP-0360-MT-01 step S1 done; MT-02 compiles against interface signatures and reruns when MT-01 reports done",
+        "Precondition: git status of product/crates/voxvulgi_restore is clean or shows only files the lead names"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook/src/{gallery_plans.rs, tags.rs, bulk.rs, find.rs, repair.rs, verify.rs, test_support.rs}",
+        "product/crates/voxvulgi_sourcebook/tests/no_delete.rs (no DELETE or REMOVE statement in any Sourcebook crate source)",
+        "product/crates/voxvulgi_restore/src/ladder_tags.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/mt02/ (run_tests.ps1, logs, the moved-code diff: host gallery.rs and schema.rs functions against their new copies)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook/src/lib.rs",
+        "product/crates/voxvulgi_restore/src/{lib.rs, run.rs, report.rs, test_support.rs}"
+      ],
+      "steps": [
+        "S1 copy the functions of decision split (a) from host gallery.rs and (b) from host schema.rs into gallery_plans.rs and repair.rs as they are (record a diff showing only path and visibility changes), switching port_ext calls to voxvulgi_kernel::store_ext.",
+        "S2 gallery_plans additions: Filters, cursor fields, tag_index, album_order, filter_ids, tag_marks, the new plan_statements entries; unit tests with a fake StorePort for ordering, ties, cursors and filters.",
+        "S3 tags.rs reads; bulk.rs (selection and view targets, chunks, pause, cancel, change lists, retire, respace, undo with the 'still holds after' rule); find.rs; repair.rs extension (subjects, link and tag rows, items gone); verify.rs; unit tests with fakes.",
+        "S4 voxvulgi_restore: DefinitionFolder and links in the fold phase, ladder_tags.rs mapping, write order, report fields; unit tests with fakes.",
+        "S5 run the bundled tests; hand MT-03 the list of host functions now provided by voxvulgi_sourcebook and the new test names; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "sourcebook: wp0360_moved_plans_unchanged_statements; wp0360_tag_index_sql_shape; wp0360_album_order_by_pos_then_item; wp0360_filters_all_tags_must_match; wp0360_cursor_pos_and_find_pos; wp0360_find_list_note_only_after_snapshot; wp0360_bulk_chunks_200_and_bytes; wp0360_bulk_cancel_between_chunks; wp0360_bulk_view_over_cap_refused_before_write; wp0360_bulk_album_keeps_target_order; wp0360_undo_only_where_still_after; wp0360_retire_delete_and_merge_changes; wp0360_respace_keeps_order; wp0360_repair_two_tags_one_item; wp0360_repair_link_row_gone_with_item_keeps_lines; wp0360_verify_rows_tag_kinds; no_delete::wp0360_no_delete_or_remove_in_sourcebook_crates",
+        "restore: wp0360_map_tags_by_id_then_name_then_create; wp0360_merged_and_deleted_states_restore; wp0360_links_fill_rule_and_already; wp0360_link_of_unknown_tag_counted; wp0360_definitions_before_links; wp0360_preview_writes_nothing_with_tags"
+      ],
+      "verification": [
+        "Foreign compiler check before each cargo run (as MT-01).",
+        "mt02/run_tests.ps1, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, offline, -j 4: in product/: `cargo test --offline -j 4 -p voxvulgi_sourcebook -p voxvulgi_restore`.",
+        "Logs saved; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A07",
+        "A09",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A18"
+      ]
+    },
+    {
+      "id": "WP-0360-MT-03",
+      "title": "Host wiring (registry, collections.rs, gallery delegation, filters, Find over notes, marks, schema indexes and timing, repair, verify, item.get, runs, Facial filters, restore report), host store tests on the pinned server (index EXPLAIN and the 150 ms proof, Find budget, engine readers, drill parts), and the src-tauri snapshot wait and the two listed lines",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_sourcebook_host/src/** and tests/**, product/desktop/src-tauri/src/lib.rs (only the snapshot handler, the pending-settle slot and the new command fn), the one invoke-list line of surreal_desktop_mode.rs, the one write-count line of surreal_desktop_bridge.rs, product/desktop/src-tauri/Cargo.lock (resolution only), its own wp_runs folder. No frontend, engine or other crate file.",
+      "depends_on": [
+        "WP-0360-MT-01 step S1 done; MT-03 compiles against interface signatures and reruns when MT-01 and MT-02 report done",
+        "Precondition: git status of every files_edit entry is clean or shows only files the lead names"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook_host/src/collections.rs",
+        "product/crates/voxvulgi_sourcebook_host/tests/{store_tags.rs, store_tag_index_scale.rs (#[ignore], run by MT-05), store_find_notes.rs, store_bulk.rs, store_engine_readers.rs, store_restore_tags.rs, store_repair_tags.rs}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/mt03/ (run_tests.ps1, lock diff, logs, EXPLAIN and timing outputs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/src/{lib.rs, registry.rs, gallery.rs, schema.rs, port_ext.rs, journal_service.rs, items.rs, runs.rs, facial.rs, restore_host.rs}",
+        "product/desktop/src-tauri/src/lib.rs (decision native-snapshot; nothing else)",
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs (one invoke-list entry)",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (the one write-count line of decision earlier-tests)",
+        "product/desktop/src-tauri/Cargo.lock (cargo resolution, interface.crates.locks only)"
+      ],
+      "steps": [
+        "S1 precondition record; size report of the host before; lock diff before.",
+        "S2 move: remove from host gallery.rs and schema.rs the functions MT-02 now provides, call voxvulgi_sourcebook, re-export plan_statements and KIND_INDEX; port_ext re-exports kernel::store_ext; the WP-0357 and WP-0359 host tests compile unchanged.",
+        "S3 wiring: registry entries and dispatch, collections.rs (commands, BulkHost, run starts, change lists in runs), gallery filters, Find with note hits, marks, schema (TAG_SCHEMA, timed indexes, tag_index_ms), repair, verify, item.get, Facial filters, restore report rows, trace rows.",
+        "S4 store tests on the pinned test server (store_harness.rs pattern): tags define race, links and detach, engine readers (selection snapshot and hydration with Sourcebook tags), filters and paging over 1,050 rows, Find over notes at 10,000 notes, bulk and undo, retire, repair after restart, restore with tags (fresh, partly filled, chain), the ignored scale test (100,000 links: build time, EXPLAIN, 150 ms page timing, marks cost).",
+        "S5 shell: snapshot wait, command fn, the invoke-list line, the bridge test line; the Rust tests of decision native-snapshot; resolve the src-tauri lock.",
+        "S6 run the bundled tests; size report after; leave changes uncommitted; hand MT-05 the test names."
+      ],
+      "tests_to_add": [
+        "host unit: wp0360_registry_new_commands_and_counts; wp0360_runs_exclusive_kinds; wp0360_change_list_cap; wp0360_schema_defines_tag_indexes_after_kind_index",
+        "host store: wp0360_tag_define_race_one_tag; wp0360_links_detach_keeps_row; wp0360_engine_snapshot_finds_active_tag_names_only; wp0360_hydration_with_detached_link; wp0360_filters_page_1050_rows; wp0360_find_notes_10000_budget; wp0360_bulk_view_and_selection; wp0360_bulk_undo_still_after; wp0360_retire_delete_merge_undo; wp0360_repair_after_restart_tags; wp0360_verify_equal_with_tags; wp0360_restore_tags_fresh_partly_chain; wp0360_tag_index_scale_100000 (#[ignore])",
+        "src-tauri: wp0360_snapshot_settle_before_native (source order); wp0360_snapshot_settle_wait_answered_late_never (injected emitter); wp0360_snapshot_body_unchanged; existing wp0354, wp0357, wp0358, wp0359 and wp0364 tests green"
+      ],
+      "verification": [
+        "Foreign compiler check before each cargo run.",
+        "mt03/run_tests.ps1, CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, offline, -j 4: (1) product/: `cargo test --offline -j 4 -p voxvulgi_sourcebook_host` (store tests need the pinned product/desktop/src-tauri/runtime/surrealdb/surreal.exe); (2) product/desktop/src-tauri: `cargo test --offline -j 4 --lib --no-run`, then the copied test executable with the Common-Controls manifest sidecar and filters `wp0360 wp0364 wp0359 wp0358 wp0357 wp0354 surreal_desktop_bridge_tests agent_ui_request_validation agent_bridge_cleanup agent_control --test-threads=1`.",
+        "Lock evidence saved; lock_compare.py passes; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A03",
+        "A06",
+        "A07",
+        "A08",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A20",
+        "A21",
+        "A24",
+        "A25",
+        "A29"
+      ]
+    },
+    {
+      "id": "WP-0360-MT-04",
+      "title": "Frontend: Tag ▾ and Album ▾, filter line, Select and the selection bar, run line with Undo, manage drawer, viewer Tags and Albums rows with Move, tile chips, request and cursor fields, api wrappers, manual topic, help sentence, the snapshot settle listener; frontend tests",
+      "status": "DONE",
+      "owner_scope": "The frontend files of interface.frontend.files and their tests, agentManual.json. Never edits Rust, specs or another microtask's files. LibraryPage.tsx untouched.",
+      "depends_on": [
+        "WP-0360-MT-05 step S0 landed (spec rules and the mock-up)",
+        "interface.commands and interface.frontend fixed; MT-04 works against a fake invoke until MT-03 is done"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/{TagMenus.tsx, SelectionBar.tsx, BulkRunLine.tsx, ViewerTags.tsx, tagCatalog.ts}",
+        "product/desktop/tests/wp0360TagMenus.test.ts (filters, Tag this view, New album, manage drawer, ids, no card)",
+        "product/desktop/tests/wp0360SelectionAndRuns.test.ts (Select mode, selection bar, run line states, Cancel, Undo, Hide everywhere in chunks)",
+        "product/desktop/tests/wp0360ViewerTags.test.ts (chips, add with suggestions, new tag on Enter, remove and Undo, albums, Move buttons only with an album filter, slideshow in album order)",
+        "product/desktop/tests/wp0360SourcebookContract.test.ts (no card class; no innerHTML; ids match the pattern; manual topic placement and content; Find accessible name 'Find' and placeholder; request carries tag_ids and album_id; no library_collection_snapshot or library_query_rows in the new files)",
+        "product/desktop/tests/wp0360SnapshotSettle.test.ts (listener answers after the tiles wait on the gallery, at once elsewhere)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/mt04/ (logs, list of updated earlier-test lines)"
+      ],
+      "files_edit": [
+        "product/desktop/src/features/sourcebook/{Gallery.tsx, Viewer.tsx, GalleryTile.tsx, galleryModel.ts, galleryCollection.ts, sourcebookApi.ts, FacialFolderBar.tsx, SourcebookHelp.tsx, sourcebook.css}",
+        "product/desktop/src/lib/agentManual.json (topic 'Tags and albums' after 'Notes and hide')",
+        "product/desktop/src/App.tsx (only the agent-snapshot-settle listener next to agent-snapshot-request)",
+        "earlier frontend tests only as decision earlier-tests allows (each line listed in mt04/)"
+      ],
+      "steps": [
+        "S1 api wrappers, tagCatalog and the request and cursor fields against a fake invoke, with tests.",
+        "S2 TagMenus and the filter line; Gallery insertion following the mock-up.",
+        "S3 Select mode, SelectionBar, BulkRunLine with pollRun and Undo.",
+        "S4 ViewerTags in the viewer; tile chips; Move buttons; slideshow order check.",
+        "S5 manual topic, help sentence, Find placeholder; App.tsx settle listener.",
+        "S6 run the bundled node tests and the type check; leave changes uncommitted."
+      ],
+      "verification": [
+        "From product/desktop: `node --import tsx --test tests/wp0360TagMenus.test.ts tests/wp0360SelectionAndRuns.test.ts tests/wp0360ViewerTags.test.ts tests/wp0360SourcebookContract.test.ts tests/wp0360SnapshotSettle.test.ts tests/wp0364SafetyCopyPanel.test.ts tests/wp0364FacialFolderBar.test.ts tests/wp0364SourcebookContract.test.ts tests/wp0359SourcebookNotesHide.test.ts tests/wp0359GalleryCollection.test.ts tests/wp0359SourcebookContract.test.ts tests/wp0357SourcebookContract.test.ts tests/wp0357SourcebookModel.test.ts tests/wp0357SourcebookRender.test.ts tests/wp0357TileLoader.test.ts tests/optionsSettingsRegistry.test.ts tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/freezeContainmentContract.test.ts tests/wp0358BridgeDocs.test.ts` plus the LibraryPage text tests listed in the WP-0357 refinement.",
+        "`npx tsc --noEmit -p .` from product/desktop.",
+        "`node -e \"JSON.parse(require('fs').readFileSync('src/lib/agentManual.json','utf8'))\"` succeeds; `git diff --quiet -- src/pages/LibraryPage.tsx` succeeds.",
+        "Logs into wp_runs/WP-0360/mt04/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A09",
+        "A22",
+        "A23",
+        "A25",
+        "A30"
+      ]
+    },
+    {
+      "id": "WP-0360-MT-05",
+      "title": "Spec rules and mock-up first (S0); then integration run, governed core build, hidden-app proofs P01 to P14, proof bundle and close-out",
+      "status": "DONE",
+      "owner_scope": "Spec sections, the mock-up, this contract's status fields, the proof bundle. Edits no product code; a defect goes back to its owning microtask as a note in the bundle. The TASK_BOARD row is the lead's.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S1 onward: WP-0360-MT-01, MT-02, MT-03 and MT-04 report done"
+      ],
+      "steps": [
+        "S0 (first, before product code): add '## Sourcebook tags, albums and Find (WP-0360)' directly above '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' in PRODUCT_SPEC.md (VV-0360-POLICY-001 onward) and TECHNICAL_DESIGN.md (VV-0360-TD-001 onward), additions only, naming every amended rule of A31; write governance/mockups/WP-0360/tags_and_albums.html (static, plain HTML and CSS: toolbar with Tag ▾ and Album ▾ open, filter line, Select mode with the selection bar, run line in confirm, running and done-with-Undo states, manage drawer with a delete confirmation, viewer with Tags and Albums rows and Move buttons, tile captions with chips). Tell the lead S0 is done.",
+        "S1 integration: one bundled run of the MT-01 to MT-04 test lists plus the ignored scale test (A10) under the operator compile rules; then `$env:CARGO_BUILD_JOBS='4'; $env:CARGO_NET_OFFLINE='true'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0360`; hash package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; record desktop.exe SHA-256; `cargo build --offline -j 4 -p vv --release` in product/ and record vv.exe SHA-256.",
+        "S2 profiles: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; profiles under D:\\VoxVulgi_wp0360_profiles\\<UTC stamp>\\{A,B,C,D,safe} (no spaces); bootstrap each with --surreal-installed-profile-proof, copy the pinned surreal.exe into <profile>/tools/surrealdb/, then --agent-headless hidden with VOXVULGI_AGENT_HEADLESS_BASE_DIR set; confirm /agent/state agent_headless true and app_version 0.2.1; token held in memory only. Fixture media as WP-0364 (250 JPEGs copied, never moved; two 5-second test videos made with PATH ffmpeg), imported through jobs_enqueue_import_local.",
+        "S3 proofs P01 to P14 below, raw requests and answers saved.",
+        "S4 evidence: copy each profile's diagnostics_trace.jsonl and journal folders into the bundle; token search (zero hits); name scan; evidence.json and summary.md (if the harness refuses summary.md, return its text to the lead); stop own processes only (WM_CLOSE); listing of %APPDATA%\\com.voxvulgi.voxvulgi after; 'Left for the lead' with path and size of every profile and copy.",
+        "S5 close-out: WP status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; verified_scope and acceptance_verdicts in this file. Nothing committed."
+      ],
+      "proof_items": [
+        "P01 launch, /agent/capabilities (the new commands with effects; writes only while actions_enabled; seat_commands empty), /agent/manual topic order, sourcebook_schema trace row with tag_index_ms. (A23, A24, A29, A32)",
+        "P02 source profile A: tags and albums as A26 lists, through sourcebook commands and ui_action; Hangul composed and decomposed gives one tag, fullwidth stays apart; bulk on the Pictures view and on a selection; undo; rename, merge, delete and their undo; album moves; notes with Find words; journal.verify equal; close (WM_CLOSE), restart, sourcebook_repair voided 0, verify equal; vv verify and rebuild on a copy of A's primary. (A05, A06, A07, A09, A13, A14, A15, A16, A17, A19)",
+        "P03 gallery on A: tag view, two-tag view, album view order, Favourites and Hidden with a tag, Find with a note-only hit (sb_match note, after the others), counts; independent set checks (each view walked through page to its end compared with sets computed from tags.list, item.get and the fixture list). (A11, A12, A21)",
+        "P04 fresh profile B restored from a copy of A's primary (with the pictures folder in scrape-id layout as WP-0364): preview, run, second run; per-kind drill tables for all eight kinds; album orders compared; Check now equal; subscription lists identical. (A18, A26, A30)",
+        "P05 partly filled profile C (same names, other ids, some links first); kept counts; rerun. (A27)",
+        "P06 chain profile D from a copy of B's primary. (A27)",
+        "P07 bulk on B: a view bulk of all pictures of the Pictures view with a cancel after the first chunk, a rerun, then Undo; a selection bulk of 30 picked items; sourcebook_save rows show every chunk under 250 ms; a restore started during a bulk run answers BUSY. The refusal of a view over 20,000 items is proven by MT-03's store test, not on a fixture profile. (A13, A14)",
+        "P08 window live: sourcebook.proof.hold_lock save 60,000 ms on B; health every 2 s, ui_audit, tags.list and a tag-view page answer; a tags.set during the hold answers BUSY and succeeds after; worker_alive rows at most 35 s apart, no freeze_detected. (A28)",
+        "P09 UI through ui_audit and ui_action on B: every control of A22; snapshots and dumps opened and judged against the mock-up. (A22)",
+        "P10 Facial with a tag filter and with an album filter on B: folder file names equal the scrape ids of the filtered pictures read independently. (A20)",
+        "P11 snapshot settle: on the sourcebook gallery with cold tiles, every /agent/snapshot has an agent_snapshot_settle row before the capture; the judged picture shows tiles, not placeholders; the answer body equals the WP-0364 build's shape. (A25)",
+        "P12 engine effects on B: the Media Library search command (read-only, through the bridge's listed library read command) finds an item by its tag and album name with reason 'tag' and does not find it by a deleted tag's name; LibraryPage.tsx and product/engine byte-identical. (A08, A30)",
+        "P13 start time and Safe Mode: 5 starts of the WP-0364 build (old_versions) and 5 of this build on isolated profiles; the safe profile starts in Safe Mode and tags and albums read and save there. (A29)",
+        "P14 quiet and safe checks across the run, name scan, versions, working tree. (A33, A34, A35)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/work_packets/WP-0360_SOURCEBOOK_TAGS_ALBUMS_v1.json (status, microtask statuses, verified_scope, remaining_scope, acceptance_verdicts, defects)"
+      ],
+      "files_create": [
+        "governance/mockups/WP-0360/tags_and_albums.html",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/summary.md, evidence.json, hidden_app_setup.md, s1/, p01_launch/ ... p14_quiet/, raw/, scripts/"
+      ],
+      "operator_smoke_at_next_stop": "Installed app: Sourcebook > Gallery: open a picture, '+ Add tag', type 'test' and Enter; see the chip; close the viewer and see 'test' under the tile with Captions on. Tag ▾ > test: only that picture shows; Clear filters. Album ▾ > New album… 'best'; Select two pictures, Add to album… best; Album ▾ > best; open the second, Move: Start; Slideshow plays them in that order. Remove the 'test' chip and press Undo. Type a word from one of your notes into Find and see that picture. Media Library: search 'test' and see the picture (operator question 1). With your word for a live look: an agent snapshot of the gallery shows pictures, not grey boxes. Options > User manual > 'Tags and albums'.",
+      "acceptance_refs": [
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31",
+        "A32",
+        "A33",
+        "A34",
+        "A35"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-05 S0 first. Then MT-01 S1 (skeleton, two manifest lines, workspace lock) alone. Then MT-01 (S2 onward), MT-02, MT-03 and MT-04 in parallel on disjoint files; their only shared facts are under interface. MT-03 removes from the host only the functions MT-02 reports as provided. Any needed change to interface, a crate manifest or a lock stops the microtask; the lead updates this file and every microtask re-reads it. MT-05 S1 starts when MT-01 to MT-04 report done.",
+  "files": [
+    "product/crates/voxvulgi_kernel/",
+    "product/crates/voxvulgi_annotations/",
+    "product/crates/voxvulgi_journal/",
+    "product/crates/vv/",
+    "product/crates/voxvulgi_sourcebook/",
+    "product/crates/voxvulgi_restore/",
+    "product/crates/voxvulgi_sourcebook_host/",
+    "product/Cargo.lock",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/lib.rs (snapshot handler and command fn only)",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs (one line)",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (one line)",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/App.tsx (settle listener only)",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0360TagMenus.test.ts",
+    "product/desktop/tests/wp0360SelectionAndRuns.test.ts",
+    "product/desktop/tests/wp0360ViewerTags.test.ts",
+    "product/desktop/tests/wp0360SourcebookContract.test.ts",
+    "product/desktop/tests/wp0360SnapshotSettle.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0360/",
+    "governance/workflow/work_packets/WP-0360_SOURCEBOOK_TAGS_ALBUMS_v1.json",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/"
+  ],
+  "files_never_touched": [
+    "product/Cargo.toml",
+    "product/crates/voxvulgi_tiles/, product/crates/voxvulgi_handoff/",
+    "product/engine/ (every file, Cargo.toml and Cargo.lock included)",
+    "product/library-query/ (Cargo.lock included)",
+    "product/desktop/src-tauri/Cargo.toml, tauri.conf.json, package.json, sourcebook_commands.rs and every src-tauri/src file and line not listed under MT-03",
+    "product/desktop/src/pages/LibraryPage.tsx, product/desktop/src/pages/OptionsPage.tsx and every frontend file not listed under MT-04",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md (decision no-authority-text)",
+    "governance/workflow/TASK_BOARD.md (the lead's)",
+    "offline-installer-runtime/",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only) and ~/.cargo",
+    "historical work packets and proof bundles of other WPs (evidence journals are read and copied, never edited)",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings only)",
+    "the old scrape job folders (the fixture JPEGs are copied, never moved)"
+  ],
+  "open_decisions": [
+    "1. (operator question 1) Tags and albums live in VoxVulgi's existing tag tables (plan decision E17), so the Media Library search and the Jobs search will also find items by their Sourcebook tag and album names. Default: accept (no Media Library file changes; the Media Library moves onto the gallery in Milestone 3 A). Alternative: keep Sourcebook names out of those searches, which means storing them where the engine does not look and writing Sourcebook's own tag search for Find.",
+    "2. (operator question 2) Albums: your own order or date order? Default: your own order (new pictures go to the end; Move: Start, Earlier, Later, End in the viewer; the slideshow plays an album in that order). Alternative: newest first like every other view (the plan's version one; removes Move and the order keys, about a tenth of this packet).",
+    "3. Undo after a restart: not offered (decision undo). Alternative: keep the last 20 change lists in sb_meta.",
+    "4. Limits (start values): 5,000 active tags, 1,000 active albums, 64 tags per item, 20,000 items per album, 2,000 picked items, 20,000 items per view bulk or retire, names 1 to 64 characters, order keys 48 bytes. Default: keep until a live measurement.",
+    "5. Index fallback: if EXPLAIN on 4.0.1 shows a table scan for the tag view, the lead decides between the spike 7 shape (tag_id, item_id) with an in-memory sort of at most 20,000 ids and a third field on the index.",
+    "6. Name normalisation fallback: only if MT-01 S1 cannot add icu_normalizer without a new package (decision skeleton-first); default is NFC.",
+    "7. Repo authority text: none (decision no-authority-text). Alternative: a short 'Tags and albums' note in CLAUDE.md and AGENTS.md."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/",
+  "verified_scope": [
+    "WP-0360-MT-05 S0 done 2026-12-04 (MT-05 remains IN_PROGRESS for S1 to S5): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gained '## Sourcebook tags, albums and Find (WP-0360)' directly above '## Sourcebook restore, standalone rebuild and Facial folder (WP-0364)' with VV-0360-POLICY-001 to 026 and VV-0360-TD-001 to 036, additions only (git diff --numstat: 31 and 41 added lines, 0 removed; CRLF kept), naming every amended rule of A31; mock-up governance/mockups/WP-0360/tags_and_albums.html (static HTML and CSS reusing ../WP-0356/mockups.css, no script, no card; states #tag-menu #album-menu #filters #select #run-confirm #run-running #run-done #run-over #manage #delete-confirm #delete-done #find-notes #viewer #viewer-album), rendered headless (msedge --headless=new) at 1280x800 to wp_runs/WP-0360/mockups/tags_and_albums_<state>_1280x800.png, with corrected renders _r2 for tag-menu, album-menu, run-running (duplicate example chips) and viewer-album (status text), and judged (A31 evidence; verdict left to S5). Contract gaps found in S0 are reported to the lead, not resolved here.",
+    "WP-0360-MT-05 S1 to S5 run 2026-12-04 (bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0360/, evidence.json; summary.md text handed to the lead): earlier-test diffs equal the named lines; locks gain only voxvulgi_sourcebook and the two edges; engine and library-query locks, LibraryPage.tsx and product/engine unchanged; host src 4,437 lines; bundled tests green (crates 259 passed, src-tauri 68, node 346 of 347 with the one memory-exhaustion failure passing 7/7 on rerun, tsc); governed core build exit 0, desktop.exe F07D009D9464DAD3DA36B596D80AE928741FA87997DD70DDCD5932892890DCB2 (0.2.1, version files and BUILD_CHANGELOG.md unchanged); vv.exe F3F9C2D2...; release scale test: index 206 ms, pages 38/39 ms, marks 11 ms; hidden proofs P01 to P14 on isolated profiles under D:\\VoxVulgi_wp0360_profiles\\20261204T002205Z (A, B, C, D, S with 20,001 items, safe, st_old, st_new): G3 drill for all 8 kinds 0 differences, partly filled and chain restores, bulk and undo up to 20,000 items, window live, Facial with tag and album filters, engine search by tag name, start time, Safe Mode, quiet and name/token scans; acceptance 31 PASS, 2 FAIL (A22: D1, D2; A25: D3), 2 OPEN (A13 outlier hold, A34 summary.md).",
+    "WP-0360-MT-05 remediation rerun 2026-12-04 (decision D-2026-12-04-wp0360-mt05-remediation; bundle remediation_rerun/, evidence.json remediation_rerun): governed build F30276393C248773D0AAA661B8D2E89AE436F145E4C6C7E550D3D860CC763A30 (0.2.1, protected hashes equal); host 65, src-tauri 69, node 186/186, tsc green; D1, D2, D3, D4, D5, D6 and O4 fixed and re-proven on the hidden app (viewer 294/364 px, popovers inside the frame with Manage reachable, 12/12 settle rows after navigate, 500 chunk holds max 169 ms with numeric max_hold_ms, run line refusals and stopped count, 'Nothing to undo', '20,001 items'); new defect D7 (startup repair over 2 s on a 61-65 MB journal segment turns saves off); acceptance 33 PASS, 0 FAIL, 2 OPEN (A16 by D7, A34 summary.md).",
+    "WP-0360-MT-05 D7/D8 rerun 2026-12-04 (decisions D-2026-12-04-wp0360-d7-journal-tail and -d8-segment-size; bundle d7_d8_rerun/, evidence.json d7_d8_rerun): governed build 9CB0D2E3C976B530B5E2083F8E4DA4ADC8014566D5C533EE55456C21BE869C3F (0.2.1, protected hashes equal); journal, restore, sourcebook, host and vv tests 153 passed; src-tauri filters green; S and S2 restart with repair finished true and saves on, schema step 25-33 ms after the segment roll, Check now equal; G3 drill on fresh profile E 0 differences for all 8 kinds, second restore 0 lines; vv on S2's two segments equals the in-app counts; acceptance 34 PASS, A34 open for the lead.",
+    "WP-0360-MT-05 D9 rerun 2026-12-04 (decisions D-2026-12-04-wp0360-d9-unique-album-keys and -d9-followup; bundle d9_rerun/, evidence.json d9_rerun): governed build 4D117DED89636DF085722BBD5F1C34071BE13FAE602A966ACB8A1A1F8FEC6AC3 (0.2.1, protected hashes equal); host 66, src-tauri 69, node 189/189, tsc green; on fresh profile F the A sequence through the viewer's Undo and through the bridge keeps every album key distinct with X directly before Y; a 49-byte move respaces first with the viewer showing 'Reordering the album first…'; restore into fresh G literally equal in order and keys; album best on A keeps its pre-D9 tie (recorded); new defect D10: an exact Undo that needs the respace puts the item at the end of the album; acceptance 33 PASS, 1 FAIL (A09, D10), A34 open for the lead.",
+    "WP-0360-MT-05 D10 rerun 2026-12-04 (decision D-2026-12-04-wp0360-d10-respace-place; bundle d10_rerun/, evidence.json d10_rerun): governed build CCB9AC1C856196EAA6FB8A564B071BAC1AC2DB3D7CAD2F51775F23B6674A1F54 (0.2.1, protected hashes equal); host 68 passed (incl. the two wp0360_d10 tests), src-tauri 69, lock compare pass; on profile F the D9 bridge sequence still keeps every key distinct with X directly before Y; an exact viewer Undo that needs an album respace shows 'Reordering the album first…' then 'Undone.' and lands Z directly before W with distinct keys and Check now equal; restore into fresh H literally equal in order and keys, drill 0 differences, second restore adds 0; acceptance 34 PASS, A34 open for the lead; MT-05 DONE."
+  ],
+  "acceptance_verdicts": {
+    "A01": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_crates_test.log: nine crates; wp0360_crate_list_nine, wp0360_host_size_limit and wp0359_rules_fail_planted_violations (planted host over 4,700 and a foreign voxvulgi_sourcebook dependency found) green; size report host 4,437, voxvulgi_sourcebook 3,069, largest 3,160 (restore)"
+    },
+    "A02": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_crates_test.log workspace rules (dependencies equal the contract, icu_normalizer fallback form in annotations only, only the host names the engine, no absolute path); s1/run1_checks.txt product/Cargo.toml and src-tauri Cargo.toml identical to HEAD"
+    },
+    "A03": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_product_Cargo.lock.diff and s1/run1_src-tauri_Cargo.lock.diff: only the local package voxvulgi_sourcebook, the voxvulgi_annotations -> icu_normalizer edge and the host -> voxvulgi_sourcebook edge; engine and library-query locks identical to HEAD (s1/run1_checks.txt); s1/run1_lock_compare.json pass"
+    },
+    "A04": {
+      "verdict": "PASS",
+      "evidence": "unit tests (wp0360_tag_kinds_wire_names_and_unique_fields, wp0360_subject_of_table, wp0360_fold_keys_by_subject_two_tags_one_item, wp0360_old_journals_fold_unchanged) green; hidden: A's journal of 1,376 lines with all 8 kinds verifies equal, restarts void 0 (p02_source_a/a_restart1|2_startup_rows.json); D7/D8 rerun: journal tests incl. wp0360_d7_tail_read_of_64_mib_segment, wp0360_d8_segment_size_8_mib, wp0360_d8_legacy_64_mib_segment_rolls_at_next_chunk green (d7_d8_rerun/s1/d1_crates_test.log: 153 passed)"
+    },
+    "A05": {
+      "verdict": "PASS",
+      "evidence": "unit tests wp0360_tag_name_normalisation_table, wp0360_fold_table_documented_cases; hidden p02_source_a/a_tags_result.json: Hangul typed decomposed (11 code points) answers the composed tag (created false), fullwidth A apart from A, '  RED   Gown ' folds to red gown, empty/65 chars/U+0007/U+2028/U+FFFD refused with sentences"
+    },
+    "A06": {
+      "verdict": "PASS",
+      "evidence": "p02_source_a/a_tags_result.json: tag and album 'best' both exist, rename kept and undone, rename to a held fold INVALID_INPUT 'A tag named stage exists; merge into it instead.', stale rev REV_CONFLICT; store test wp0360_tag_define_race_one_tag green; limits by unit tests"
+    },
+    "A07": {
+      "verdict": "PASS",
+      "evidence": "hidden: tags.set saves 1-60 items per call, replay of one operation_id saves nothing (journal_seqs null), the 65th tag TOO_LARGE 'Item ... already has 64 tags...' (p02_source_a/tag_65_refused.json; bulk counts refused_over_limit 1); store test wp0360_links_detach_keeps_row and no_delete::wp0360_no_delete_or_remove_in_sourcebook_crates green"
+    },
+    "A08": {
+      "verdict": "PASS",
+      "evidence": "p12_engine/engine_result_2.json: library_collection_snapshot finds every member of tag 'portrait' (60), 'red gown' (45 + 10 hidden) and album 'best' (40) with search_match_reason 'tag'; merged 'blue' and deleted 'pink' find 0; jobs.search finds the same; store tests wp0360_engine_snapshot_finds_active_tag_names_only, wp0360_hydration_with_detached_link; product/engine porcelain empty"
+    },
+    "A09": {
+      "verdict": "PASS",
+      "evidence": "p02_source_a/a_tags_result.json: album order equals the given order, moves start/end/after/before, move Undo restores the exact key; p09_ui/ui_viewer.json Move Start/Later/Earlier/End and Undo by ui_action with the album view order checked after each; order_key and respace unit tests; slideshow order by frontend test (s1/run1_node_tests.log); D9 rerun on profile F (build 4D117DED...): the A sequence (move X to the end, move Y into X's freed key, X's exact Undo) through the viewer's Undo by ui_action and through the bridge leaves every key distinct with X directly before Y (d9_rerun/d9/d9_ui.json, d9_bridge.json); a viewer Earlier that needs a 49-byte key answers {run_id}, the viewer shows 'Reordering the album first…' and the order is right (d9_rerun/d9/d9_deep_ui_6.json); D10 rerun on profile F (build CCB9AC1C...): the plain D9 bridge sequence again leaves keys a0, a0G, a0V, a1, a2, a5, a6, a7 distinct with X directly before Y and Check now equal (d10_rerun/d10/d9_bridge.json); after 271 bridge moves made a 48-byte key, six rounds of viewer Move End on Z, bridge move of W into Z's freed key and the viewer's Undo by ui_action: rounds 1-5 fit in 48 bytes ('Undone.', Z directly before W, keys distinct); round 6 needed the respace: the viewer showed 'Reordering the album first…' then 'Undone.', one album_respace run (6 changed), Z directly before W, keys Zi, ZiV, Zj, Zk, Zl, Zm distinct, order as expected, Check now equal (d10_rerun/d10/d9_deep_undo_6.json; D10 fixed); host tests wp0360_d10_move_undo_with_respace_lands_before_holder and wp0360_d10_bulk_undo_with_respace_restores_order passed (d10_rerun/s1/f1_host_test.log)"
+    },
+    "A10": {
+      "verdict": "PASS",
+      "evidence": "release scale test s1/run1_scale_release_result.json: 100,000 links, tag_index_ms 206, every tag_index/album_order statement an index scan without sort, page medians 38 ms (1,000-link tag), 39 ms (20,000-link tag, first 40 ms), album 38 ms; hidden schema rows carry tag_defined and tag_index_ms (p01_launch/A_result.json)"
+    },
+    "A11": {
+      "verdict": "PASS",
+      "evidence": "p03_gallery_a/a_gallery_result.json: 18 views (1, 2 and 4 tags, Pictures, Videos, Favourites, Hidden, 3 albums, album+tag, Find) equal independent sets from item.get, album orders equal (pos, item_id), pages of 48 equal pages of 200, counts exact; store test wp0360_filters_page_1050_rows; marks of a 200-row page 11 ms median on the release build (budget 20)"
+    },
+    "A12": {
+      "verdict": "PASS",
+      "evidence": "p03_gallery_a: Find 'i0000020' = 1 title match then 3 note-only hits newest first with sb_match note; 'lantern' 10 note-only hits; a cleared note never matches; tag and Videos filters apply; p09_ui find_notes_captions_tile_*.png shows 'in note'; store test 38 ms median at 10,000 notes (170 ms at 50,000 recorded)"
+    },
+    "A13": {
+      "verdict": "PASS",
+      "evidence": "remediation_rerun/p08_live/S2_holds.json: two invocations on S2, each a 20,000-item link and its 20,000-item undo plus a cancelled run and its undo: 500 chunk saves, max hold 169 ms, median 67 ms, 0 at or over 250; BUSY 429 for second runs; cancel ends 20 and 38 ms after it was sent with 5,000 kept; earlier evidence (selection 30/60/40, views 236/250/10,000) in p07_bulk and p08_live; first run's single 358 ms hold (machine out of commit memory) superseded per D-2026-12-04-wp0360-mt05-remediation"
+    },
+    "A14": {
+      "verdict": "PASS",
+      "evidence": "viewer chip removal Undo, move Undo (exact key) and rename Undo by ui_action (p09_ui/ui_viewer.json, ui_gallery.json); bulk.undo of bulk, merge and delete runs (p02_source_a, p07_bulk, p08_live: counts back to 0, merged and deleted tags active again); after a restart bulk.undo answers NOT_FOUND 'Undo is not available after a restart' (p07_bulk/undo_after_restart.json); rerun D6: undo of a run cancelled before any write answers 'Nothing to undo: that run changed nothing.' (remediation_rerun/p07_bulk/d6_undo_checks_view.json)"
+    },
+    "A15": {
+      "verdict": "PASS",
+      "evidence": "p02_source_a: delete pink detaches 5 then deleted; merge blue into green moves 10 then merged:<green>; merge across kinds refused; undo of a delete and a merge brings them back; UI delete with its question and merge with its target (p09_ui manage_delete_row, manage_merge_row PNGs); over 20,000 by store test wp0360_retire_delete_merge_undo"
+    },
+    "A16": {
+      "verdict": "PASS",
+      "evidence": "repair unit/store tests and A/B restarts (first run); D7/D8 rerun d7_d8_rerun/a16/: S (65 MB legacy segment, last seq 112,970) and S2 (61 MB, last seq 106,537): start 1 repair finished true in 1,150 / 23 ms (lines_read 202, voided 0), saves on, Check now equal; one tag save starts segment 2; starts 2 and 3: sourcebook_schema 29/33 ms (S) and 32/25 ms (S2), repair 16-21 ms, saves on, Check now equal"
+    },
+    "A17": {
+      "verdict": "PASS",
+      "evidence": "journal.verify covers the 8 kinds on A (1,249 folded fields), B, C, D and safe, all equal; planted differences by store test wp0360_verify_equal_with_tags and unit wp0360_verify_rows_tag_kinds"
+    },
+    "A18": {
+      "verdict": "PASS",
+      "evidence": "p04: preview writes nothing and its per-kind counts equal run1's; tags created with source ids (91), deleted and merged states restored, links follow the item ladder, unknown-tag links 0; p05: 3 tags mapped by name, 4 links kept; reruns add 0 lines; store test wp0360_restore_tags_fresh_partly_chain; panel rows by frontend tests"
+    },
+    "A19": {
+      "verdict": "PASS",
+      "evidence": "p02_source_a/vv_a1_result.json: vv verify facts_per_kind (note 14, hidden 14, hash 250, removed 1, tag.name 91, tag.state 91, tag.link 692, tag.pos 96) equal the in-app preview's in_copy counts (p04_restore_b/b_preview_result_2.json) and the independent Python fold; rebuild header has 91 tags, items carry 692 link entries; show prints an item's links; source unchanged; D7/D8 rerun: vv verify on a copy of S2's two-segment journal: 106,543 lines, 2 segments, facts tag.link 20,001, tag.name 2, tag.state 2, equal to the in-app preview's in_copy counts and to Check now's 20,005 folded fields, with the first-run vv.exe and with vv.exe 429D3FF0... rebuilt on the changed journal crate (d7_d8_rerun/vv_s2/)"
+    },
+    "A20": {
+      "verdict": "PASS",
+      "evidence": "p10_facial: tag close-up (30) and album travel (30): folder file names equal the independently computed SHA-256 of the filtered pictures, each file's hash equals its name, folder id equals the hash of the sorted ids, rerun places 0; Hidden with a tag refused 422"
+    },
+    "A21": {
+      "verdict": "PASS",
+      "evidence": "item.get returns links with kind, pos and rev (p03_gallery_a item_get_links_example); viewer Tags and Albums rows show them (p09_ui viewer_*.png)"
+    },
+    "A22": {
+      "verdict": "PASS",
+      "evidence": "first run: every A22 control by ui_action by id, 0 refused (p09_ui/ui_gallery.json 75 actions, ui_viewer.json, ui_extras.json, ui_scale.json), no card; rerun after D1/D2: remediation_rerun/p09_ui/r_viewer.json picture 294 px (64 tags) and 364 px (3 tags), Previous/Next inside the stage, Add fields reached by scrolling the meta panel; r_popovers.json, r_popovers_album_manage.json Tag and Album popovers inside the Sourcebook frame and the window, Manage reachable; count '20,001 items'; snapshots opened and judged against the mock-ups"
+    },
+    "A23": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/A_result.json: topic 'Tags and albums' at index 35 directly after 'Notes and hide' (34), 'Safety copy and Facial folder' last; manual mentions commands, Move, Slideshow, note words, Media Library; agentManual.json parses; Find placeholder and name by frontend tests"
+    },
+    "A24": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/A_result.json: the 7 new commands with effects (1 read, 6 writes; 12 writes in all), seat_commands []; bridge test wp0359_writes_follow_actions_enabled (12/0) green; VOXVULGI_AGENT_LIVE_ACTIONS=0 does not turn actions off on hidden profiles (p01_launch/live_actions_0_result.json, as WP-0364), so actions-off rests on the bridge test"
+    },
+    "A25": {
+      "verdict": "PASS",
+      "evidence": "source-order, injected-emitter and wp0360_snapshot_settle_after_navigate tests green (remediation_rerun/s1/r1_src_tauri_tests.log); remediation_rerun/p11_settle/settle_result.json: 12 of 12 snapshots sent right after /agent/navigate have an agent_snapshot_settle row (answered, settled) before their answer, 5 while the reported page was still 'options'; answer keys equal WP-0364's; pictures, not placeholders"
+    },
+    "A26": {
+      "verdict": "PASS",
+      "evidence": "A: 94 tag definitions (22 tags + Hangul NFD + 65 limit + ui), 3 albums with 95 members and moves, 781 link lines, rename, merge, delete, notes, hides, 250 hashes, 1 removal; B drill p04_restore_b/b_drill_drill_2.json: every kind 0 differences (note 14/14, hidden 14/14, hash 249 + 1 removed, tag.name 91/91, tag.state 91/91, tag.link 690 + 2 removed, tag.pos 95 + 1 removed), album orders equal, 0 removed shown, verify equal, second restore 0 rows and 0 lines; subscription lists identical; D7/D8 rerun on fresh profile E from a fresh copy of A's primary (identical to copy a1): drill 0 differences for all 8 kinds, 0 removed shown, verify equal, second restore 0 rows and 0 lines, subscriptions identical; D9 rerun scored on literal order: fresh profile G restored from a copy of F's primary: drill 0 differences, run2 0 lines, and all three albums (d9 ui, d9 bridge, d9 deep) literally equal in order and keys per identity, keys distinct (d9_rerun/restore_g/album_compare_F_G.json); on the A data the albums travel and studio set are literally equal on B and E; album best still holds the tie 'a1' x2 written by the first-run build F07D009D... before D9 (recorded, unchanged: d9_rerun/a_best_keys/a_best_keys.json); D10 rerun: fresh profile H restored from a copy of F's primary after the D10 rounds: preview writes nothing and matches run1 (tags 3, links 22, positions 22), drill 0 differences, run2 0 rows and 0 lines, Check now equal (65 lines), all three albums literally equal in order and keys per identity with the same tag ids, keys distinct (d10_rerun/restore_h/album_compare_F_H.json; d9 deep Zi, ZiV, Zj, Zk, Zl, Zm)"
+    },
+    "A27": {
+      "verdict": "PASS",
+      "evidence": "p05_partly_c/c_kept_check.json: C's own stage, red gown and best keep their ids, 4 kept links stay, rerun adds 0; p06_chain_d/compare_b_d.json: 251 identities 0 differences, album orders and tags equal"
+    },
+    "A28": {
+      "verdict": "PASS",
+      "evidence": "p08_live/hold_lock_result.json: 60 s save hold, health every 2 s (53, all 200, max 21 ms), ui_audit, tags.list and tag pages answered, tags.set during the hold BUSY after 30 s and stored after; 20,000-item runs (scale_bulk_result*.json): health all 200, ui_audit max 31 ms, worker_alive max gap 30,037 ms, 0 freeze_detected; rerun on S2: health 48 samples all 200 (max 25 ms), ui_audit max 26 ms, tags.list and tag pages 200, worker_alive max gap 30,106 ms, 0 freeze_detected (remediation_rerun/p08_live/scale_bulk_result*.json)"
+    },
+    "A29": {
+      "verdict": "PASS",
+      "evidence": "p13_start: WP-0364 build mean 2,037.2 ms vs this build 2,144.0 ms (difference 106.8 ms); schema rows define the tag indexes after the WP-0359 set (tag_defined, tag_index_ms); Safe Mode profile (config safe_mode.json, safe_mode true) reads and saves tags and albums with no upkeep row (safe_mode_result_2.json, safe_mode_saves.json); startup-order tests wp0354/wp0359/wp0364 green; D7/D8 rerun: on S and S2 the one start that still opens a legacy 61-65 MB segment takes a sourcebook_schema step of 6,134 / 4,848 ms; after the roll every start's step is 25-33 ms (d7_d8_rerun/a16/)"
+    },
+    "A30": {
+      "verdict": "PASS",
+      "evidence": "four subscription lists identical before and after the restore (p04_restore_b); library 152 -> 251 only by the 99 registrations; LibraryPage.tsx, surreal_desktop_commands_library.rs identical to HEAD and product/engine unchanged (s1/run1_checks.txt); LibraryPage text tests green"
+    },
+    "A31": {
+      "verdict": "PASS",
+      "evidence": "MT-05 S0 (verified_scope): spec sections and mock-up landed before product code"
+    },
+    "A32": {
+      "verdict": "PASS",
+      "evidence": "D10 rerun build d10_rerun/s1/f1_core_build.log (logs/build_desktop_target_20261204-071701_0_2_1.log) exit 0 after the memory and compiler checks: desktop.exe CCB9AC1C856196EAA6FB8A564B071BAC1AC2DB3D7CAD2F51775F23B6674A1F54, 77,592,576 bytes, version 0.2.1, /agent/state app_version 0.2.1, protected hashes equal (f1_hashes_before/after), BUILD_CHANGELOG.md identical to HEAD; build 4D117DED... archived to old_versions/20261204-071702; vv.exe 429D3FF0... unchanged (vv does not use the host crate)"
+    },
+    "A33": {
+      "verdict": "PASS",
+      "evidence": "p14_quiet/monitor_summary_5.json: 62 hidden launches, 7,144 samples, 0 visible, 0 foreground, 62 WM_CLOSE closes, 0 forced (the two 16x16 transparent no-activate 'Tao Thread Event Target' rows of the first run are the only app-tree windows flagged visible); %APPDATA% listing identical before and after every run (867,231 entries, SHA-256 C27677049D04ACD7EA75DAE2785338444EB9FA7BADD89BC57C8BAB4BD341DBB6); token scans 0 hits (p14_quiet/token_scan_6.json, 1,946 files); name_scan_5.json 0 tag or album names in 6,475 profile entries, 148 Sourcebook entries all allowed"
+    },
+    "A34": {
+      "verdict": "PASS",
+      "evidence": "summary.md written by the lead from MT-05's reports (the harness refuses subagent summary writes), with the lead's own checks; evidence.json with first run, remediation_rerun, d7_d8_rerun, d9_rerun and d10_rerun sections; token scans 0 hits."
+    },
+    "A35": {
+      "verdict": "PASS",
+      "evidence": "p14_quiet/git_status_before.txt and git_status_after.txt: changes only in this contract file and the WP-0360 board row (close-out); HEAD cbb4699 unchanged; nothing committed"
+    }
+  },
+  "remaining_scope": [
+    "A34: summary.md (the lead's) and the operator smoke at the next stop.",
+    "Host crate size: product/crates/voxvulgi_sourcebook_host/src is at 4,694 of the 4,700 lines allowed (MAX_HOST_SRC_LINES, product/crates/voxvulgi_kernel/tests/workspace_rules.rs:18), so the next packet that adds to the host splits it first."
+  ],
+  "defects": [
+    {
+      "id": "WP-0360-D1",
+      "owner": "WP-0360-MT-04",
+      "severity": "blocking A22",
+      "status": "fixed and re-proven",
+      "where": "sourcebook.css .sb-viewer-stage / .sb-viewer-meta",
+      "what": "viewer at 800x600 picture shrank to 24-84 px",
+      "evidence": "remediation_rerun/p09_ui/r_viewer.json (294 and 364 px)"
+    },
+    {
+      "id": "WP-0360-D2",
+      "owner": "WP-0360-MT-04",
+      "severity": "blocking A22",
+      "status": "fixed and re-proven",
+      "where": "TagMenus.tsx placePopover/frameBox/usePopoverPlace",
+      "what": "Tag and Album popovers cut at 800x600",
+      "evidence": "remediation_rerun/p09_ui/r_popovers.json, r_popovers_album_manage.json"
+    },
+    {
+      "id": "WP-0360-D3",
+      "owner": "WP-0360-MT-03",
+      "severity": "blocking A25",
+      "status": "fixed and re-proven",
+      "where": "src-tauri lib.rs navigate_target / snapshot_settle_wanted",
+      "what": "settle wait skipped right after navigate",
+      "evidence": "remediation_rerun/p11_settle/settle_result.json (12/12)"
+    },
+    {
+      "id": "WP-0360-D4",
+      "owner": "WP-0360-MT-03",
+      "severity": "minor",
+      "status": "fixed and re-proven",
+      "where": "collections.rs HostBulk max_hold_ms",
+      "what": "sourcebook_bulk max_hold_ms null",
+      "evidence": "remediation_rerun/p08_live/S2_holds.json (8 of 8 numeric and equal)"
+    },
+    {
+      "id": "WP-0360-D5",
+      "owner": "WP-0360-MT-04",
+      "severity": "minor",
+      "status": "fixed and re-proven",
+      "where": "BulkRunLine.tsx extraSentence / stoppedSentence",
+      "what": "refusals not shown; stopped line counted progress",
+      "evidence": "remediation_rerun/p09_ui/r_runline.json, ui_scale.json"
+    },
+    {
+      "id": "WP-0360-D6",
+      "owner": "WP-0360-MT-03",
+      "severity": "minor",
+      "status": "fixed and re-proven",
+      "where": "collections.rs undo",
+      "what": "restart sentence for a run that wrote nothing",
+      "evidence": "remediation_rerun/p07_bulk/d6_undo_checks_view.json"
+    },
+    {
+      "id": "WP-0360-D7",
+      "owner": "WP-0360-MT-01 (decision D-2026-12-04-wp0360-d7-journal-tail)",
+      "severity": "blocking A16",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_journal/src/file.rs raw_lines_after (backward tail read in 256 KiB blocks)",
+      "what": "startup repair over the 2,000 ms budget on a 61-65 MB journal segment, saves off on every start",
+      "evidence": "d7_d8_rerun/a16/S_start1_d7.json ... S2_start3_d7.json (repair 16-1,150 ms, finished true, saves on)"
+    },
+    {
+      "id": "WP-0360-D8",
+      "owner": "WP-0360-MT-01 (decision D-2026-12-04-wp0360-d8-segment-size)",
+      "severity": "start time",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_journal/src/file.rs SEGMENT_MAX_BYTES 8 MiB; lib.rs",
+      "what": "Journal::open chain-checked a 62-65 MB last segment at every start (seconds); now a legacy segment is read once and closed, the next chunk starts a new segment",
+      "evidence": "d7_d8_rerun/a16/: schema step 6,134 / 4,848 ms on the one legacy start, 25-33 ms on starts 2 and 3; segments sbj_00000001 61-65 MB + sbj_00000002 under 3 KB"
+    },
+    {
+      "id": "WP-0360-D9",
+      "owner": "WP-0360-MT-03 / MT-04 (decisions D-2026-12-04-wp0360-d9-unique-album-keys, -d9-followup)",
+      "severity": "blocking A26",
+      "status": "fixed and re-proven",
+      "where": "voxvulgi_sourcebook_host items::host_save_observed, collections::unique_album_keys; ViewerTags.tsx saveTagLinks/waitForRun",
+      "what": "an exact-key move Undo could give two album members the same key, so a restore could swap them",
+      "evidence": "d9_rerun/d9/d9_ui.json, d9_bridge.json, d9_deep_ui_6.json; d9_rerun/restore_g/album_compare_F_G.json"
+    },
+    {
+      "id": "WP-0360-D10",
+      "owner": "WP-0360-MT-03 (decision D-2026-12-04-wp0360-d10-respace-place)",
+      "severity": "blocking A09",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_sourcebook_host/src/collections.rs:193-205 (set -> album_respace run -> set_once with the unchanged place {pos})",
+      "what": "an exact move Undo that needs a respace (tags.set answers {run_id}) writes the old wanted key after the respace, so the item lands at the end of the album instead of directly before the member that held the key; the viewer then shows the neighbour at the old position and no 'Undone.' line",
+      "evidence": "found: d9_rerun/d9/d9_deep_undo_6.json (Z last after the respace); fixed: wp_runs/WP-0360/mt03/d10/d10.diff, host tests wp0360_d10_move_undo_with_respace_lands_before_holder and wp0360_d10_bulk_undo_with_respace_restores_order (d10_rerun/s1/f1_host_test.log); re-proven: d10_rerun/d10/d9_deep_undo_6.json ('Reordering the album first…' then 'Undone.', one album_respace run, keys Zi, ZiV, Zj, Zk, Zl, Zm, Z directly before W, Check now equal), d9_deep_undo_reordering_1796365441071.png, d9_deep_undo_after_1796365441492.png; d10_rerun/restore_h/album_compare_F_H.json"
+    }
+  ]
+}

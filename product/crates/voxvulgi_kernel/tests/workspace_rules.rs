@@ -1,5 +1,7 @@
 //! Workspace rules of the Sourcebook crates (WP-0359 A01, A02, A04; VV-0356-TD-003/004/005;
-//! WP-0364 A01, A02, VV-0364-TD-001/002: eight crates, voxvulgi_restore, voxvulgi_handoff and vv):
+//! WP-0364 A01, A02, VV-0364-TD-001/002: eight crates, voxvulgi_restore, voxvulgi_handoff and vv;
+//! WP-0360 A01, A02, VV-0360-TD-001: nine crates, voxvulgi_sourcebook, the annotations
+//! icu_normalizer line and the host's 4,700-line limit):
 //! the exact crate set, dependencies equal to the contract, only the host names the engine, no
 //! build script, no [features], no absolute path, at most 5,000 lines of src per crate, and no
 //! copied canonical-JSON functions anywhere under product/ (outside build output).
@@ -12,6 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_SRC_LINES: usize = 5_000;
+/// WP-0360 A01: the host stays at or under this many src lines, leaving room for packet 5's wiring.
+const MAX_HOST_SRC_LINES: usize = 4_700;
 
 fn engine() -> String {
     ["voxvulgi", "_engine"].concat()
@@ -34,10 +38,14 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
     let journal = r#"voxvulgi_journal={path="../voxvulgi_journal"}"#;
     let restore = r#"voxvulgi_restore={path="../voxvulgi_restore"}"#;
     let handoff = r#"voxvulgi_handoff={path="../voxvulgi_handoff"}"#;
+    let sourcebook = r#"voxvulgi_sourcebook={path="../voxvulgi_sourcebook"}"#;
+    // WP-0360 decision skeleton-first: the fallback form, because icu_normalizer's default features
+    // add utf16_iter and write16 to the lock (MT-01 S1 attempt 1, wp_runs/WP-0360/mt01).
+    let icu_normalizer = r#"icu_normalizer={version="2.1.1",default-features=false,features=["compiled_data"]}"#;
     BTreeMap::from([
         ("voxvulgi_tiles", BTreeMap::new()),
         ("voxvulgi_kernel", BTreeMap::from([("dependencies", vec![serde, serde_json])])),
-        ("voxvulgi_annotations", BTreeMap::from([("dependencies", vec![kernel, serde, serde_json])])),
+        ("voxvulgi_annotations", BTreeMap::from([("dependencies", vec![kernel, serde, serde_json, icu_normalizer])])),
         (
             "voxvulgi_journal",
             BTreeMap::from([(
@@ -63,6 +71,7 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
                         journal,
                         restore,
                         handoff,
+                        sourcebook,
                         r#"voxvulgi_engine={path="../../engine"}"#,
                         serde,
                         serde_json,
@@ -83,6 +92,10 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
             BTreeMap::from([("dependencies", vec![serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#])]),
         ),
         ("vv", BTreeMap::from([("dependencies", vec![kernel, journal, serde, serde_json])])),
+        (
+            "voxvulgi_sourcebook",
+            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, serde, serde_json])]),
+        ),
     ])
 }
 
@@ -223,6 +236,17 @@ fn check_crate_size(root: &Path) -> Vec<String> {
     problems
 }
 
+/// WP-0360 A01: the host's src/ at most MAX_HOST_SRC_LINES.
+fn check_host_size(root: &Path) -> Vec<String> {
+    match crate_sizes(root).get("voxvulgi_sourcebook_host") {
+        Some(lines) if *lines > MAX_HOST_SRC_LINES => vec![format!(
+            "voxvulgi_sourcebook_host src has {lines} lines (limit {MAX_HOST_SRC_LINES}); move engine-free code to voxvulgi_sourcebook"
+        )],
+        Some(_) => Vec::new(),
+        None => vec!["voxvulgi_sourcebook_host is missing".into()],
+    }
+}
+
 /// Source lines of each crate's src/ (the size report of VV-0364-TD-001).
 fn crate_sizes(root: &Path) -> BTreeMap<String, usize> {
     crate_dirs(root)
@@ -342,6 +366,7 @@ fn wp0364_crate_list() {
             "voxvulgi_journal",
             "voxvulgi_kernel",
             "voxvulgi_restore",
+            "voxvulgi_sourcebook",
             "voxvulgi_sourcebook_host",
             "voxvulgi_tiles",
             "vv"
@@ -353,7 +378,61 @@ fn wp0364_crate_list() {
         println!("size report: {name} src {lines} lines");
         assert!(*lines <= MAX_SRC_LINES, "{name} src has {lines} lines");
     }
-    assert_eq!(sizes.len(), 8);
+    // WP-0360 (decision earlier-tests): crate list 8 to 9 (voxvulgi_sourcebook)
+    assert_eq!(sizes.len(), 9);
+}
+
+#[test]
+fn wp0360_crate_list_nine() {
+    let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names.len(), 9);
+    assert!(names.iter().any(|n| n == "voxvulgi_sourcebook"), "{names:?}");
+    // voxvulgi_sourcebook: workspace version and edition, publish = false, no build.rs, no
+    // [features], and only kernel, annotations, journal, serde and serde_json
+    let dir = crates_dir().join("voxvulgi_sourcebook");
+    let manifest = sections(&read(&dir.join("Cargo.toml")));
+    let package = manifest.get("package").cloned().unwrap_or_default();
+    for required in ["version.workspace=true", "edition.workspace=true", "publish=false"] {
+        assert!(package.iter().any(|l| l == required), "voxvulgi_sourcebook [package] lacks {required}");
+    }
+    assert!(!dir.join("build.rs").exists());
+    let mut deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    deps.sort();
+    assert_eq!(
+        deps,
+        [
+            r#"serde={version="1",features=["derive"]}"#,
+            r#"serde_json="1""#,
+            r#"voxvulgi_annotations={path="../voxvulgi_annotations"}"#,
+            r#"voxvulgi_journal={path="../voxvulgi_journal"}"#,
+            r#"voxvulgi_kernel={path="../voxvulgi_kernel"}"#,
+        ]
+    );
+    assert_eq!(manifest.keys().filter(|s| s.contains("dependencies")).count(), 1, "no dev or build dependencies");
+    assert!(!manifest.keys().any(|s| s == "features"));
+    // the annotations crate gains only icu_normalizer; the host only voxvulgi_sourcebook; nothing
+    // else names voxvulgi_sourcebook
+    let annotations = sections(&read(&crates_dir().join("voxvulgi_annotations").join("Cargo.toml")));
+    assert!(annotations["dependencies"].iter().any(|l| l.starts_with("icu_normalizer=")));
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let text = read(&dir.join("Cargo.toml"));
+        if text.contains("voxvulgi_sourcebook=") || text.contains("voxvulgi_sourcebook =") {
+            assert_eq!(name, "voxvulgi_sourcebook_host", "{name} depends on voxvulgi_sourcebook");
+        }
+        if text.contains("icu_normalizer") {
+            assert_eq!(name, "voxvulgi_annotations", "{name} names icu_normalizer");
+        }
+    }
+    assert_none(check_crate_set_and_dependencies(&crates_dir()));
+}
+
+#[test]
+fn wp0360_host_size_limit() {
+    let sizes = crate_sizes(&crates_dir());
+    for (name, lines) in &sizes {
+        println!("size report: {name} src {lines} lines");
+    }
+    assert_none(check_host_size(&crates_dir()));
 }
 
 #[test]
@@ -410,8 +489,19 @@ fn wp0359_rules_fail_planted_violations() {
     assert_none(check_only_host_names_engine(&crates));
     assert_none(check_no_build_scripts_features_or_absolute_paths(&crates));
     assert_none(check_crate_size(&crates));
+    assert_none(check_host_size(&crates));
     assert_none(check_no_copied_canonical_json(&root));
     assert_none(check_vv_isolated(&crates));
+
+    // WP-0360: a host over 4,700 lines and a voxvulgi_sourcebook dependency outside the contract
+    let host_src = crates.join("voxvulgi_sourcebook_host").join("src");
+    fs::write(host_src.join("planted_size.rs"), "//\n".repeat(MAX_HOST_SRC_LINES)).unwrap();
+    assert!(check_host_size(&crates).iter().any(|p| p.contains("4700")), "{:?}", check_host_size(&crates));
+    let sb = crates.join("voxvulgi_sourcebook");
+    let sb_manifest = read(&sb.join("Cargo.toml"));
+    fs::write(sb.join("Cargo.toml"), format!("{sb_manifest}voxvulgi_restore = {{ path = \"../voxvulgi_restore\" }}\n")).unwrap();
+    assert!(check_crate_set_and_dependencies(&crates).iter().any(|p| p.contains("voxvulgi_sourcebook [dependencies]")));
+    fs::write(sb.join("Cargo.toml"), &sb_manifest).unwrap();
 
     // vv reaching the network or a store is found (manifest and source)
     let vv = crates.join("vv");

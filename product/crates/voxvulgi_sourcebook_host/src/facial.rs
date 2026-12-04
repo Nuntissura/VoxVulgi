@@ -25,10 +25,14 @@ pub(crate) const MAX_PICTURES: usize = 20_000;
 /// The fixed infrastructure root of Facial folders (VV-0364-TD-023).
 pub(crate) const HANDOFF_FOLDER: &str = "handoff";
 
+/// (view, query and favourites stay parsed for the WP-0364 input test; the walk takes `request`.)
+#[allow(dead_code)]
 struct ViewInput {
     view: String,
     query: Option<String>,
     favourites: Vec<String>,
+    /// WP-0360: the request itself, with its tag and album filters (VV-0360-TD-025).
+    request: Value,
 }
 
 fn parse(input: &Value) -> Result<ViewInput, SbError> {
@@ -42,13 +46,14 @@ fn parse(input: &Value) -> Result<ViewInput, SbError> {
     let query = input.get("query").and_then(Value::as_str).map(str::trim).filter(|q| !q.is_empty()).map(str::to_owned);
     let favourites = input.get("favourite_ids").and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
-    Ok(ViewInput { view, query, favourites })
+    crate::gallery::request(input)?;
+    Ok(ViewInput { view, query, favourites, request: input.clone() })
 }
 
 type Members = (Vec<(String, String, Option<String>)>, u64);
 
 fn members(host: &Host, input: &ViewInput) -> Result<Members, SbError> {
-    view_pictures(host, &input.view, input.query.clone(), input.favourites.clone(), MAX_PICTURES)
+    view_pictures(host, &input.request, MAX_PICTURES)
 }
 
 /// `sourcebook.facial.preview`.
@@ -209,6 +214,11 @@ mod tests {
         let input = parse(&json!({"view": "favourites", "query": "  x ", "favourite_ids": ["a", "b"]})).unwrap();
         assert_eq!((input.view.as_str(), input.query.as_deref(), input.favourites.len()), ("favourites", Some("x"), 2));
         assert_eq!(MAX_PICTURES, 20_000);
+        // WP-0360: the filters travel with the request and are checked.
+        let t = "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4";
+        let input = parse(&json!({"view": "pictures", "tag_ids": [t], "album_id": t})).unwrap();
+        assert_eq!(input.request["tag_ids"][0], t);
+        assert!(parse(&json!({"view": "pictures", "tag_ids": ["x"]})).is_err());
         assert_eq!(HANDOFF_FOLDER, "handoff");
     }
 }

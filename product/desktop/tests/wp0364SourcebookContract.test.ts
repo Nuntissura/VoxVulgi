@@ -114,9 +114,9 @@ test("the gallery puts Send to Facial… in the toolbar and its line under it; t
 });
 
 test("Facial input: All, Pictures and Favourites go to the backend with their Find text; Hidden and Videos never do", () => {
-  assert.deepEqual(facialInput({ view: "all", query: null, favourite_ids: [] }), { view: "all", query: null, favourite_ids: [] });
-  assert.deepEqual(facialInput({ view: "pictures", query: "stage", favourite_ids: [] }), { view: "pictures", query: "stage", favourite_ids: [] });
-  assert.deepEqual(facialInput({ view: "favourites", query: null, favourite_ids: ["a", "b"] }), { view: "favourites", query: null, favourite_ids: ["a", "b"] });
+  assert.deepEqual(facialInput({ view: "all", query: null, favourite_ids: [] }), { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null });
+  assert.deepEqual(facialInput({ view: "pictures", query: "stage", favourite_ids: [] }), { view: "pictures", query: "stage", favourite_ids: [], tag_ids: [], album_id: null });
+  assert.deepEqual(facialInput({ view: "favourites", query: null, favourite_ids: ["a", "b"] }), { view: "favourites", query: null, favourite_ids: ["a", "b"], tag_ids: [], album_id: null });
   assert.equal(facialInput({ view: "hidden", query: null, favourite_ids: [] }), null);
   assert.equal(facialInput({ view: "videos", query: null, favourite_ids: [] }), null);
 });

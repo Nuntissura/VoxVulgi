@@ -1,5 +1,5 @@
 import type { RowsPage } from "../../lib/usePagedRows";
-import type { GalleryItem, GalleryKind } from "./galleryModel";
+import { groupDigits, type GalleryItem, type GalleryKind } from "./galleryModel";
 import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sourcebookApi";
 
 /**
@@ -9,8 +9,10 @@ import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sour
  * sourcebook.gallery.rows in small batches, only for tiles in view and for the viewer. The total comes from
  * sourcebook.gallery.count, asked after the first page.
  */
-export type GalleryCursor = { created_at_ms: number; item_id: string };
-export type GalleryRequest = { view: GalleryKind; query: string | null; favourite_ids: string[] };
+export type GalleryCursor = { created_at_ms: number; item_id: string; pos?: string | null; find_pos?: number | null };
+/** WP-0360: `tag_ids` (0 to 4 tags, an item must carry all) and `album_id` (0 or 1 album) filter every view. */
+export type GalleryRequest = { view: GalleryKind; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null };
+export type GalleryFilters = { tagIds?: readonly string[]; albumId?: string | null };
 export type GalleryPageAnswer = { rows: GalleryItem[]; next_cursor: GalleryCursor | null; plan: string; chunks: number; scanned: number; elapsed_ms: number };
 export type GalleryRowsAnswer = { rows: GalleryItem[]; missing: string[]; elapsed_ms: number };
 export type GalleryCountAnswer = { total: number; exact: boolean; elapsed_ms: number };
@@ -41,9 +43,21 @@ export type GalleryCollectionStatus = {
   fullError: string | null;
 };
 
-export function galleryRequest(kind: GalleryKind, query: string, favouriteIds: readonly string[]): GalleryRequest {
-  return { view: kind, query: query.trim() ? query : null, favourite_ids: kind === "favourites" ? [...favouriteIds] : [] };
+export function galleryRequest(kind: GalleryKind, query: string, favouriteIds: readonly string[], filters: GalleryFilters = {}): GalleryRequest {
+  return {
+    view: kind,
+    query: query.trim() ? query : null,
+    favourite_ids: kind === "favourites" ? [...favouriteIds] : [],
+    tag_ids: [...(filters.tagIds ?? [])],
+    album_id: filters.albumId ?? null,
+  };
 }
+
+/**
+ * Album order (pos) and Find order (find_pos) continue only from the server's own cursor (VV-0360-TD-016:
+ * next_cursor is passed back unread); a row's keyset continues the date-ordered plans (all, kinds, tag views).
+ */
+export const keysetPlan = (request: GalleryRequest): boolean => request.album_id === null && request.query === null;
 
 const defaultCall: GalleryCall = (command, input, view) => sourcebookInvoke(command, input, { requestId: sourcebookRequestId(command, view) });
 
@@ -56,8 +70,8 @@ export function exactTotal(status: GalleryCollectionStatus): number | null {
 /** "N items" when the total is exact, "N+ items" while it is not. */
 export function galleryCountText(status: GalleryCollectionStatus): string {
   const exact = exactTotal(status);
-  if (exact !== null) return `${exact.toLocaleString()} ${exact === 1 ? "item" : "items"}`;
-  return `${Math.max(status.known, status.count?.total ?? 0).toLocaleString()}+ items`;
+  if (exact !== null) return `${groupDigits(exact)} ${exact === 1 ? "item" : "items"}`;
+  return `${groupDigits(Math.max(status.known, status.count?.total ?? 0))}+ items`;
 }
 
 /** The viewer's N in "i / N": exact or "N+". */
@@ -71,15 +85,23 @@ export const isFullRow = (item: GalleryItem | undefined): boolean => item !== un
 
 const keyset = (row: GalleryItem): GalleryCursor => ({ created_at_ms: row.created_at_ms, item_id: row.id });
 
+/** Where a grid page begins: after `cursor` (null: the view's start), skipping `skip` rows of that call's answer. */
+type PageStart = { cursor: GalleryCursor | null; skip: number };
+
 export function createGalleryCollection(request: GalleryRequest, call: GalleryCall = defaultCall) {
   const P = GALLERY_PAGE_SIZE;
+  const anchored = !keysetPlan(request);
   const listeners = new Set<() => void>();
   let epoch = 0;
-  /** starts[p]: the cursor grid page p begins after (null for page 0). Every plan continues after a row's keyset. */
-  let starts = new Map<number, GalleryCursor | null>([[0, null]]);
+  /**
+   * starts[p]: where grid page p begins. Date-ordered plans continue after a row's keyset; album and Find
+   * plans continue from the server cursor that began the answer holding the page's first row, skipping the
+   * rows before it.
+   */
+  let starts = new Map<number, PageStart>([[0, { cursor: null, skip: 0 }]]);
   let pages = new Map<number, GalleryItem[]>();
-  /** Rows read past the last whole page, and the server's cursor after them. */
-  let pending: { page: number; rows: GalleryItem[]; cursor: GalleryCursor | null } | null = null;
+  /** Rows read past the last whole page, where each of them begins, and the server's cursor after them. */
+  let pending: { page: number; rows: GalleryItem[]; marks: PageStart[]; cursor: GalleryCursor | null } | null = null;
   let end: number | null = null;
   let known = 0;
   let count: GalleryCountAnswer | null = null;
@@ -111,7 +133,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
   const startCount = (forEpoch: number) => {
     if (countStarted || end !== null) return;
     countStarted = true;
-    call<GalleryCountAnswer>("sourcebook.gallery.count", { view: request.view, favourite_ids: favouriteIds(), query: request.query }, request.view)
+    call<GalleryCountAnswer>("sourcebook.gallery.count", { view: request.view, favourite_ids: favouriteIds(), query: request.query, tag_ids: request.tag_ids, album_id: request.album_id }, request.view)
       .then((answer) => {
         if (forEpoch !== epoch) return;
         if (!Number.isSafeInteger(answer.total) || answer.total < 0) throw new Error("The gallery count was not a whole number.");
@@ -129,15 +151,21 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
   async function fill(target: number, forEpoch: number): Promise<void> {
     let page: number;
     let rows: GalleryItem[];
+    let marks: PageStart[];
     let cursor: GalleryCursor | null;
+    let drop = 0;
     if (pending && pending.page <= target) {
-      ({ page, rows, cursor } = pending);
-      rows = [...rows];
+      ({ page, cursor } = pending);
+      rows = [...pending.rows];
+      marks = [...pending.marks];
     } else {
       page = target;
       while (!starts.has(page)) page -= 1;
       rows = [];
-      cursor = starts.get(page) ?? null;
+      marks = [];
+      const begin = starts.get(page)!;
+      cursor = begin.cursor;
+      drop = begin.skip;
     }
     let ended = false;
     for (let calls = 0; ; calls += 1) {
@@ -145,19 +173,26 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
       if (need <= 0) break;
       if (calls >= MAX_CALLS_PER_FILL) throw new Error("The gallery page did not fill; reload the gallery.");
       const first = page === 0 && rows.length === 0 && cursor === null;
-      const limit = first ? P : Math.min(200, Math.max(need, GALLERY_LATER_LIMIT));
-      const answer = await call<GalleryPageAnswer>("sourcebook.gallery.page", { view: request.view, cursor, limit, favourite_ids: favouriteIds(), query: request.query }, request.view);
+      const limit = first ? P : Math.min(200, Math.max(need + drop, GALLERY_LATER_LIMIT));
+      const from = cursor;
+      const answer = await call<GalleryPageAnswer>("sourcebook.gallery.page", { view: request.view, cursor: from, limit, favourite_ids: favouriteIds(), query: request.query, tag_ids: request.tag_ids, album_id: request.album_id }, request.view);
       if (forEpoch !== epoch) return;
       if (!Array.isArray(answer.rows) || answer.rows.length > limit) throw new Error("The gallery page had more rows than asked for.");
-      rows.push(...answer.rows);
+      answer.rows.forEach((row, index) => {
+        if (drop > 0) { drop -= 1; return; }
+        rows.push(row);
+        marks.push({ cursor: from, skip: index });
+      });
       cursor = answer.next_cursor ?? null;
       if (cursor === null) { ended = true; break; }
     }
     while (rows.length >= P) {
       const whole = rows.slice(0, P);
       rows = rows.slice(P);
+      marks = marks.slice(P);
       remember(page, whole);
-      starts.set(page + 1, keyset(whole[P - 1]));
+      const next = anchored ? marks[0] ?? (cursor === null ? null : { cursor, skip: 0 }) : { cursor: keyset(whole[P - 1]), skip: 0 };
+      if (next) starts.set(page + 1, next);
       page += 1;
     }
     if (ended) {
@@ -165,7 +200,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
       if (rows.length > 0) remember(page, rows);
       pending = null;
     } else if (!pending || page >= pending.page) {
-      pending = { page, rows, cursor };
+      pending = { page, rows, marks, cursor };
     }
     known = Math.max(known, page * P + rows.length);
     publish();
@@ -247,7 +282,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
     /** Drops the cursor chain, the cached pages, the count and the missing list (after a hide, show again or a gone item). */
     invalidate() {
       epoch += 1;
-      starts = new Map([[0, null]]);
+      starts = new Map([[0, { cursor: null, skip: 0 }]]);
       pages = new Map();
       pending = null;
       end = null;
@@ -256,6 +291,14 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
       countError = null;
       countStarted = false;
       missing.clear();
+      publish();
+    },
+    /** Forgets the full rows read so far (WP-0360: after tags changed, tiles ask again for rows with fresh tag marks). */
+    dropFull() {
+      full.clear();
+      requested.clear();
+      queue = [];
+      fullVersion += 1;
       publish();
     },
   };

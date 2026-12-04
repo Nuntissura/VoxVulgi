@@ -203,6 +203,12 @@ struct AgentBridgeInner {
     agent_background: bool,
     runtime: Option<RuntimeProvenance>,
     snapshot_tx: Option<std::sync::mpsc::Sender<String>>,
+    /// WP-0360 (VV-0360-TD-029): the pending gallery settle wait before a native capture,
+    /// `(request_id, answer)`; the answer is `(settled, webview waited_ms)`.
+    snapshot_settle: Option<(String, std::sync::mpsc::Sender<(bool, u64)>)>,
+    /// WP-0360 remediation D3: the last `/agent/navigate` target and when it was sent, so a
+    /// snapshot right after a navigate waits before the frontend reports the page.
+    navigate_target: Option<(String, Instant)>,
     dump_tx: Option<std::sync::mpsc::Sender<String>>,
     ui_request_tx: Option<std::sync::mpsc::Sender<String>>,
 }
@@ -468,6 +474,7 @@ fn agent_handle_navigate(body: &str) -> (&'static str, String) {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string);
+    agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner).navigate_target = Some((page.clone(), Instant::now()));
     if let Some(app) = AGENT_APP_HANDLE.get() {
         if item_id.is_some() || section_id.is_some() {
             let _ = app.emit(
@@ -709,6 +716,73 @@ fn capture_hwnd_snapshot_png(hwnd: HWND, subfolder: &str, label: &str) -> Result
     Ok(abs_path)
 }
 
+/// WP-0360 (VV-0360-TD-029): longest wait for the gallery's tiles before a native capture.
+const AGENT_SNAPSHOT_SETTLE_WAIT: Duration = Duration::from_millis(3_500);
+
+/// Emits a settle request through `emit` and waits at most `wait` for `agent_snapshot_settled`
+/// with the same request id. Answers `(answered, settled, waited_ms)`; a timeout is not a failure.
+fn wait_for_snapshot_settle(emit: &dyn Fn(&str), wait: Duration) -> (bool, bool, u64) {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, u64)>();
+    agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner).snapshot_settle =
+        Some((request_id.clone(), tx));
+    let started = Instant::now();
+    emit(&request_id);
+    let answer = rx.recv_timeout(wait);
+    let waited_ms = started.elapsed().as_millis() as u64;
+    {
+        let mut state = agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.snapshot_settle.as_ref().is_some_and(|(id, _)| *id == request_id) {
+            state.snapshot_settle = None;
+        }
+    }
+    match answer {
+        Ok((settled, _)) => (true, settled, waited_ms),
+        Err(_) => (false, false, waited_ms),
+    }
+}
+
+/// A navigate target this recent counts as the page even before the frontend reports it.
+const AGENT_NAVIGATE_FRESH: Duration = Duration::from_secs(10);
+
+/// Whether a native capture waits for the gallery (remediation D3): the page the frontend reported
+/// is the Sourcebook, or the last `/agent/navigate` (within AGENT_NAVIGATE_FRESH) went there; the
+/// WebView answers at once when the gallery is neither current nor pending.
+fn snapshot_settle_wanted(current_page: &str, navigate_target: Option<&(String, Instant)>) -> bool {
+    current_page == "sourcebook"
+        || navigate_target.is_some_and(|(page, at)| page == "sourcebook" && at.elapsed() <= AGENT_NAVIGATE_FRESH)
+}
+
+/// On the Sourcebook page (reported or just navigated to), waits for the gallery's tiles to settle
+/// before the native capture and writes one `agent_snapshot_settle` trace row (no token, no path).
+fn agent_snapshot_settle_before_native() {
+    let wanted = {
+        let state = agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        snapshot_settle_wanted(&state.current_page, state.navigate_target.as_ref())
+    };
+    if !wanted {
+        return;
+    }
+    let page = "sourcebook";
+    let Some(app) = AGENT_APP_HANDLE.get() else { return };
+    let (answered, settled, waited_ms) = wait_for_snapshot_settle(
+        &|request_id| {
+            let _ = app.emit("agent-snapshot-settle", serde_json::json!({ "request_id": request_id }));
+        },
+        AGENT_SNAPSHOT_SETTLE_WAIT,
+    );
+    if let Some(state) = app.try_state::<AppState>() {
+        let _ = append_diagnostics_trace_row_best_effort(
+            &state.paths,
+            "agent_snapshot_settle",
+            serde_json::json!({
+                "path": "native", "page": page, "answered": answered, "settled": settled, "waited_ms": waited_ms,
+            }),
+            "info",
+        );
+    }
+}
+
 fn agent_handle_snapshot(body: &str) -> (&'static str, String) {
     let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
     if let Some(mode) = parsed.get("mode") {
@@ -739,6 +813,7 @@ fn agent_handle_snapshot(body: &str) -> (&'static str, String) {
         .and_then(|v| v.as_f64());
 
     if scroll_top.is_none() {
+        agent_snapshot_settle_before_native();
         if let Ok(path) = try_native_agent_snapshot(&subfolder, &label) {
             return (
                 "200 OK",
@@ -8759,6 +8834,107 @@ fn agent_snapshot_complete(path: String) {
     let mut state = agent_bridge_state().lock().unwrap();
     if let Some(tx) = state.snapshot_tx.take() {
         let _ = tx.send(path);
+    }
+}
+
+/// WP-0360 (VV-0360-TD-029): the WebView's answer to `agent-snapshot-settle`; an answer for
+/// another (earlier, timed-out) request id is ignored.
+#[tauri::command]
+fn agent_snapshot_settled(request_id: String, settled: bool, waited_ms: u64) {
+    let mut state = agent_bridge_state().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if state.snapshot_settle.as_ref().is_some_and(|(id, _)| *id == request_id) {
+        if let Some((_, tx)) = state.snapshot_settle.take() {
+            let _ = tx.send((settled, waited_ms));
+        }
+    }
+}
+
+#[cfg(test)]
+mod wp0360_snapshot_settle_tests {
+    use super::*;
+
+    fn answer_after(delay_ms: u64, settled: bool) -> impl Fn(&str) {
+        move |request_id: &str| {
+            let request_id = request_id.to_owned();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                agent_snapshot_settled(request_id, settled, delay_ms);
+            });
+        }
+    }
+
+    #[test]
+    fn wp0360_snapshot_settle_wait_answered_late_never() {
+        // Answered: the wait ends with the WebView's answer, well before the limit.
+        let (answered, settled, waited) = wait_for_snapshot_settle(&answer_after(30, true), Duration::from_millis(2_000));
+        assert!(answered && settled && waited < 1_500, "{answered} {settled} {waited}");
+        let (answered, settled, _) = wait_for_snapshot_settle(&answer_after(10, false), Duration::from_millis(2_000));
+        assert!(answered && !settled);
+        // Late: the limit passes, the capture goes on (answered false); the late answer is ignored.
+        let (answered, settled, waited) = wait_for_snapshot_settle(&answer_after(400, true), Duration::from_millis(150));
+        assert!(!answered && !settled && (150..1_000).contains(&waited), "{waited}");
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(agent_bridge_state().lock().unwrap().snapshot_settle.is_none());
+        // Never: a frozen WebView never answers; the wait ends at the limit.
+        let (answered, _, waited) = wait_for_snapshot_settle(&|_: &str| {}, Duration::from_millis(120));
+        assert!(!answered && waited >= 120);
+        // An answer for another request id does not end a wait.
+        let (answered, _, _) = wait_for_snapshot_settle(&|_: &str| agent_snapshot_settled("other".into(), true, 0), Duration::from_millis(100));
+        assert!(!answered);
+        assert_eq!(AGENT_SNAPSHOT_SETTLE_WAIT, Duration::from_millis(3_500));
+    }
+
+    fn snapshot_handler_source() -> String {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let start = source.find("fn agent_handle_snapshot(body: &str)").expect("handler");
+        let end = start + source[start..].find("\n}\n").expect("handler end");
+        source[start..end].to_owned()
+    }
+
+    #[test]
+    fn wp0360_snapshot_settle_before_native() {
+        let handler = snapshot_handler_source();
+        let settle = handler.find("agent_snapshot_settle_before_native();").expect("settle call");
+        let native = handler.find("try_native_agent_snapshot(").expect("native call");
+        assert!(settle < native, "the settle wait comes before the native capture");
+        assert_eq!(handler.matches("agent_snapshot_settle_before_native").count(), 1);
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let helper = &source[source.find("fn agent_snapshot_settle_before_native()").unwrap()..];
+        assert!(helper.contains("if !wanted {\n        return;"), "only on the Sourcebook page (reported or navigated)");
+        assert!(include_str!("surreal_desktop_mode.rs").contains("super::agent_snapshot_settled,"));
+    }
+
+    #[test]
+    fn wp0360_snapshot_settle_after_navigate() {
+        // D3: a snapshot sent right after /agent/navigate, before the frontend reports the page.
+        agent_bridge_state().lock().unwrap().current_page = "jobs".into();
+        assert_eq!(agent_handle_navigate(r#"{"page":"sourcebook"}"#).0, "200 OK");
+        let wanted = |state: &AgentBridgeInner| snapshot_settle_wanted(&state.current_page, state.navigate_target.as_ref());
+        assert!(wanted(&agent_bridge_state().lock().unwrap()), "the navigate target decides before the page report");
+        // The frontend's report alone also decides; another navigate target does not wait.
+        agent_bridge_state().lock().unwrap().current_page = "sourcebook".into();
+        assert!(wanted(&agent_bridge_state().lock().unwrap()));
+        assert_eq!(agent_handle_navigate(r#"{"page":"jobs"}"#).0, "200 OK");
+        agent_bridge_state().lock().unwrap().current_page = "jobs".into();
+        assert!(!wanted(&agent_bridge_state().lock().unwrap()));
+        // An old navigate target no longer counts.
+        let old = Instant::now().checked_sub(AGENT_NAVIGATE_FRESH + Duration::from_secs(1)).unwrap();
+        assert!(!snapshot_settle_wanted("jobs", Some(&("sourcebook".to_owned(), old))));
+        assert!(snapshot_settle_wanted("jobs", Some(&("sourcebook".to_owned(), Instant::now()))));
+        // The handler records the target before it emits, so the snapshot that follows sees it.
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let navigate = &source[source.find("fn agent_handle_navigate(body: &str)").unwrap()..];
+        assert!(navigate.find(".navigate_target = Some(").unwrap() < navigate.find("app.emit(").unwrap());
+        agent_bridge_state().lock().unwrap().navigate_target = None;
+    }
+
+    #[test]
+    fn wp0360_snapshot_body_unchanged() {
+        // The answer body stays {"path"} (200) or {"error"} (504), as VV-0358-POLICY-012 pins.
+        let handler = snapshot_handler_source();
+        assert_eq!(handler.matches(r###"format!(r#"{{"path":"{}"}}"#, path.replace('\\', "\\\\"))"###).count(), 2);
+        assert!(handler.contains(r###"r#"{"error":"snapshot timed out (30s)"}"#"###));
+        assert!(!handler.contains("settled\":") && !handler.contains("waited_ms"));
     }
 }
 

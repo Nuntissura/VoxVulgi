@@ -1,12 +1,15 @@
-//! Replay: the last value per (kind, item, field), so "replay equals rows" can be checked.
+//! Replay: the last value per (kind, subject, field), so "replay equals rows" can be checked.
+//! The subject is `voxvulgi_kernel::subject_of` (WP-0360, VV-0360-TD-011): the library item id for
+//! the item kinds and notes (as before), the tag id for `tag.name` and `tag.state`, and
+//! `<tag_id>.<item_id>` for `tag.link` and `tag.pos`, so two tags on one item never collide.
 
 use crate::line::Line;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use voxvulgi_kernel::{value_kind_for_field, EntryKind};
+use voxvulgi_kernel::{subject_of, value_kind_for_field, EntryKind};
 
-/// (value kind, library item id, field).
+/// (value kind, subject, field); the subject of the item kinds is the library item id.
 pub type FoldKey = (EntryKind, String, String);
 pub type Fold = BTreeMap<FoldKey, FoldValue>;
 
@@ -39,9 +42,9 @@ pub fn fold(lines: &[Line]) -> Fold {
             },
             kind => kind,
         };
-        let Some(item) = line.key.get("item_id").and_then(Value::as_str) else { continue };
+        let Some(subject) = subject_of(kind, &line.key) else { continue };
         out.insert(
-            (kind, item.to_owned(), line.field.clone()),
+            (kind, subject, line.field.clone()),
             FoldValue { seq: line.seq, rev: line.rev, save_id: line.save_id.clone(), after: line.after.clone() },
         );
     }
@@ -52,7 +55,7 @@ pub fn fold(lines: &[Line]) -> Fold {
 mod tests {
     use super::*;
     use crate::line::{decode_line, encode_line, line_sha256, ZERO_PREV};
-    use crate::test_support::{hidden, note};
+    use crate::test_support::{hidden, note, tag_line};
     use serde_json::json;
     use voxvulgi_kernel::EntryDraft;
 
@@ -140,5 +143,40 @@ mod tests {
         assert_eq!(folded[&(EntryKind::ItemRemoved, "a".into(), "removed".into())].after, json!(true), "the void brings back seq 1");
         let b = &folded[&(EntryKind::ItemRemoved, "b".into(), "removed".into())];
         assert_eq!((b.seq, b.after.clone()), (5, json!(false)), "a repair of field removed folds under item.removed");
+    }
+
+    #[test]
+    fn wp0360_fold_keys_by_subject_two_tags_one_item() {
+        const T1: &str = "7a4f2c1e-9b3d-4e5f-8a6b-0c1d2e3f4a5b";
+        const T2: &str = "0f1e2d3c-4b5a-4968-8776-655443322110";
+        let mut repair = tag_line(EntryKind::TagPos, Some("a"), T2, "album", 6, json!("a5"));
+        repair.kind = EntryKind::Repair;
+        let folded = fold(&lines(vec![
+            note("a", 1, "text"),                                                 // 1
+            tag_line(EntryKind::TagName, None, T1, "tag", 1, json!("red")),       // 2
+            tag_line(EntryKind::TagState, None, T1, "tag", 1, json!("active")),   // 3
+            tag_line(EntryKind::TagName, None, T2, "album", 1, json!("best")),    // 4
+            tag_line(EntryKind::TagLink, Some("a"), T1, "tag", 1, json!(true)),   // 5
+            tag_line(EntryKind::TagLink, Some("a"), T2, "album", 1, json!(true)), // 6
+            tag_line(EntryKind::TagPos, Some("a"), T2, "album", 1, json!("a0")),  // 7
+            tag_line(EntryKind::TagLink, Some("a"), T1, "tag", 2, json!(false)),  // 8, voided by 10
+            tag_line(EntryKind::TagName, None, T1, "tag", 2, json!("scarlet")),   // 9
+            void(8),                                                              // 10
+            repair,                                                               // 11: repair of a's T2 position
+            tag_line(EntryKind::TagLink, Some("b"), T1, "tag", 1, json!(true)),   // 12
+        ]));
+        let get = |kind: EntryKind, subject: &str, field: &str| folded.get(&(kind, subject.to_owned(), field.to_owned())).map(|v| (v.seq, v.after.clone()));
+        assert_eq!(get(EntryKind::NoteText, "a", "text"), Some((1, json!("text"))));
+        assert_eq!(get(EntryKind::TagName, T1, "tag_name"), Some((9, json!("scarlet"))));
+        assert_eq!(get(EntryKind::TagState, T1, "tag_state"), Some((3, json!("active"))));
+        assert_eq!(get(EntryKind::TagName, T2, "tag_name"), Some((4, json!("best"))));
+        // two tags on one item are two subjects; the void brings back seq 5
+        assert_eq!(get(EntryKind::TagLink, &format!("{T1}.a"), "linked"), Some((5, json!(true))));
+        assert_eq!(get(EntryKind::TagLink, &format!("{T2}.a"), "linked"), Some((6, json!(true))));
+        assert_eq!(get(EntryKind::TagPos, &format!("{T2}.a"), "tag_pos"), Some((11, json!("a5"))), "a repair of tag_pos folds under tag.pos");
+        assert_eq!(get(EntryKind::TagLink, &format!("{T1}.b"), "linked"), Some((12, json!(true))));
+        assert_eq!(folded.len(), 8);
+        // link lines never fold under the item's own subject
+        assert!(get(EntryKind::TagLink, "a", "linked").is_none());
     }
 }

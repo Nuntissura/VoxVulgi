@@ -14,20 +14,20 @@ use voxvulgi_restore::{
 };
 
 use crate::gallery::{IMAGE_EXTENSIONS, KIND_EXPR};
-use crate::items::host_save;
 use crate::journal_service::{data_root, mirror_for, PRIMARY_FOLDER};
 use crate::port_ext::read_at;
 use crate::register::{register_by_hash, RegisterFile, RegisterOutcome};
 use crate::runs::{self, Finished, RunCtx};
-use crate::save::{OnStale, SaveResult};
+use crate::save::SaveResult;
 use crate::{canonical_sha256, new_uuid, Host};
 
 pub(crate) struct HostSaver<'a>(pub &'a Host);
 
 impl Saver for HostSaver<'_> {
     fn save(&self, command: &'static str, items: usize, cancel: &CancelFlag, plan: &mut dyn FnMut() -> Result<PlanOutcome, SbError>) -> Result<SaveSummary, SbError> {
-        let op = new_uuid();
-        match host_save(self.0, command, &op, actor_for(command), items, cancel, || plan(), OnStale::Retry)? {
+        // D10: a restored album key that needs a respace is placed by its member after one.
+        let via = crate::collections::HostBulk::new(self.0, actor_for(command), true);
+        match crate::collections::save_respacing(&via, command, items, cancel, plan, &|_| {})? {
             SaveResult::Stored(_) => Ok(SaveSummary::default()),
             SaveResult::Applied { seqs, retries, .. } => Ok(SaveSummary { applied: true, seqs, retries }),
         }

@@ -2593,7 +2593,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             // END native replacements
             super::window_start_drag, super::window_start_resize_drag, super::window_restart,
             super::agent_report_state, super::agent_bridge_port,
-            super::agent_snapshot_complete, super::agent_dump_complete, super::agent_ui_request_complete,
+            super::agent_snapshot_complete, super::agent_snapshot_settled, super::agent_dump_complete, super::agent_ui_request_complete,
             self::safe_mode_status, self::jobs_list, self::jobs_list_live,
             self::jobs_detail, self::jobs_overview, self::library_list, self::library_get_many,
             self::library_query, self::jobs_groups_page, self::jobs_group_members, self::jobs_progress_many,

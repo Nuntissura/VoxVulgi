@@ -6,7 +6,11 @@ export type MediaKind = "image" | "video" | "audio" | "other";
  * A gallery row: lean from sourcebook.gallery.page (sb_full false: no canonical service, title as stored, a
  * `kind`), or full from sourcebook.gallery.rows (the engine's hydrated library row, sb_full true).
  */
-export type GalleryItem = LibraryItem & { scrape_id?: string | null; sb_hidden?: boolean; sb_has_note?: boolean; sb_full?: boolean; kind?: MediaKind | null };
+export type GalleryItem = LibraryItem & {
+  scrape_id?: string | null; sb_hidden?: boolean; sb_has_note?: boolean; sb_full?: boolean; kind?: MediaKind | null;
+  /** WP-0360 tile marks: linked tags of kind tag (at most 8, newest link first) and how many more; "note" for a note-only Find hit. */
+  sb_tag_ids?: string[]; sb_tag_more?: number; sb_match?: string | null;
+};
 
 export const SB_IDS = {
   navigation: "navigation.sourcebook",
@@ -44,7 +48,62 @@ export const SB_IDS = {
   facialMake: "sb-gallery-facial-make",
   facialCancel: "sb-gallery-facial-cancel",
   facialCopyPath: "sb-gallery-facial-copy-path",
+  // WP-0360 interface.frontend.ids and VV-0360-TD-037; ids ending in "." are prefixes for a tag, album or item id.
+  tagMenu: "sb-gallery-tag-menu",
+  albumMenu: "sb-gallery-album-menu",
+  select: "sb-gallery-select",
+  filterTag: "sb-gallery-filter-tag.",
+  filterAlbum: "sb-gallery-filter-album.",
+  tagView: "sb-gallery-tag-view",
+  albumView: "sb-gallery-album-view",
+  albumNew: "sb-gallery-album-new",
+  albumNewName: "sb-album-new-name",
+  tagsManage: "sb-gallery-tags-manage",
+  albumsManage: "sb-gallery-albums-manage",
+  tagFilterSearch: "sb-tag-filter-search",
+  albumFilterSearch: "sb-album-filter-search",
+  filterRemove: "sb-gallery-filter-remove.",
+  filtersClear: "sb-gallery-filters-clear",
+  tilePick: "sb-gallery-tile-pick.",
+  selectionTag: "sb-selection-tag",
+  selectionUntag: "sb-selection-untag",
+  selectionAlbumAdd: "sb-selection-album-add",
+  selectionAlbumRemove: "sb-selection-album-remove",
+  selectionHide: "sb-selection-hide",
+  selectionHideUndo: "sb-selection-hide-undo",
+  selectionClear: "sb-selection-clear",
+  tagPicker: "sb-tag-picker",
+  albumPicker: "sb-album-picker",
+  runConfirm: "sb-gallery-run-confirm",
+  runCancel: "sb-gallery-run-cancel",
+  runUndo: "sb-gallery-run-undo",
+  tagsRename: "sb-tags-rename.",
+  tagsRenameInput: "sb-tags-rename-input.",
+  tagsRenameCancel: "sb-tags-rename-cancel.",
+  tagsRenameUndo: "sb-tags-rename-undo",
+  tagsMerge: "sb-tags-merge.",
+  tagsMergeTarget: "sb-tags-merge-target.",
+  tagsMergeConfirm: "sb-tags-merge-confirm.",
+  tagsMergeCancel: "sb-tags-merge-cancel.",
+  tagsDelete: "sb-tags-delete.",
+  tagsDeleteConfirm: "sb-tags-delete-confirm.",
+  tagsDeleteCancel: "sb-tags-delete-cancel.",
+  tagsDrawerClose: "sb-tags-drawer-close",
+  viewerTagInput: "sb-viewer-tag-input",
+  viewerAlbumInput: "sb-viewer-album-input",
+  viewerTagAdd: "sb-viewer-tag-add",
+  viewerAlbumAdd: "sb-viewer-album-add",
+  viewerTagRemove: "sb-viewer-tag-remove.",
+  viewerAlbumRemove: "sb-viewer-album-remove.",
+  viewerTagUndo: "sb-viewer-tag-undo",
+  viewerMoveStart: "sb-viewer-move-start",
+  viewerMoveEarlier: "sb-viewer-move-earlier",
+  viewerMoveLater: "sb-viewer-move-later",
+  viewerMoveEnd: "sb-viewer-move-end",
 } as const;
+
+/** The agent id of a per-tag, per-album or per-item control: an SB_IDS prefix plus the id. */
+export const idFor = (prefix: string, id: string) => `${prefix}${id}`;
 
 /** "All" is pictures and videos only (WP-0359 lead decision all-kind); "Hidden" lists the items hidden everywhere. */
 export const GALLERY_KINDS: ReadonlyArray<{ kind: GalleryKind; label: string; mediaType: "all" | "image" | "video" | "favorites" | "hidden"; actionId: string }> = [
@@ -193,6 +252,34 @@ export function nextSlideshowIndex(from: number, total: number, kindAt: (index: 
 
 export function tileColumns(gridWidth: number, tileSize: number, gap: number): number {
   return Math.max(1, Math.floor(gridWidth / (tileSize + gap)));
+}
+
+/** WP-0360 decision native-snapshot: the bridge asks the WebView to settle before a native capture of Sourcebook. */
+export const SNAPSHOT_SETTLE_EVENT = "agent-snapshot-settle";
+export type SnapshotSettleAnswer = { requestId: string; settled: boolean; waitedMs: number };
+
+/**
+ * Answers one `agent-snapshot-settle {request_id}`: after the tiles-settled wait while the gallery is the
+ * current or pending page, at once with settled true elsewhere. A failed answer is logged; the bridge then
+ * captures after its own 3,500 ms limit.
+ */
+export async function answerSnapshotSettle(requestId: string, deps: {
+  current: () => boolean;
+  wait: (timeoutMs: number) => Promise<boolean>;
+  timeoutMs: number;
+  answer: (answer: SnapshotSettleAnswer) => Promise<unknown>;
+  now?: () => number;
+}): Promise<SnapshotSettleAnswer> {
+  const now = deps.now ?? (() => performance.now());
+  const started = now();
+  const settled = deps.current() ? await deps.wait(deps.timeoutMs) : true;
+  const result = { requestId, settled, waitedMs: Math.max(0, Math.round(now() - started)) };
+  try {
+    await deps.answer(result);
+  } catch (error) {
+    console.error("[Agent Bridge] snapshot settle answer failed", error);
+  }
+  return result;
 }
 
 export function clampTileSize(value: unknown): number {

@@ -8,6 +8,8 @@ use voxvulgi_journal::{SourceIdentity, SourceSummary};
 
 /// The journaled kinds restore carries, by wire name.
 pub const KINDS: [&str; 4] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed"];
+/// WP-0360: the tag kinds a restore also carries (a run's report lists all eight).
+pub const TAG_KINDS: [&str; 4] = ["tag.name", "tag.state", "tag.link", "tag.pos"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct KindCounts {
@@ -41,6 +43,10 @@ pub struct RestoreReport {
     pub last_seq_used: u64,
     /// At most 50 unmatched source items by key (never note text).
     pub unmatched_sample: Vec<SourceIdentity>,
+    /// WP-0360: source tags mapped per rung (`id`, `name`, `created`).
+    pub tags_mapped_by: BTreeMap<String, u64>,
+    /// WP-0360: links whose tag is not defined in the copy.
+    pub links_tag_not_found: u64,
     pub elapsed_ms: u64,
 }
 
@@ -66,8 +72,18 @@ impl RestoreReport {
             busy_chunks: 0,
             last_seq_used,
             unmatched_sample: Vec::new(),
+            tags_mapped_by: ["id", "name", "created"].iter().map(|r| ((*r).to_owned(), 0)).collect(),
+            links_tag_not_found: 0,
             elapsed_ms: 0,
         }
+    }
+
+    /// The per-kind rows of the tag kinds too (a restore run's report).
+    pub(crate) fn with_tag_kinds(mut self) -> RestoreReport {
+        for kind in TAG_KINDS {
+            self.kind(kind);
+        }
+        self
     }
 
     pub(crate) fn kind(&mut self, kind: &str) -> &mut KindCounts {
@@ -87,6 +103,7 @@ impl RestoreReport {
             "last_seq_used": self.last_seq_used, "source_lines": self.source.lines,
             "damage": self.source.damage.is_some(), "torn_tail": self.source.torn_tail,
             "unmatched": self.unmatched_sample.len(),
+            "tags_mapped_by": self.tags_mapped_by, "links_tag_not_found": self.links_tag_not_found,
         })
     }
 }

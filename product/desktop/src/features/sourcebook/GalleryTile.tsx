@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { TileLoader, TileOutcome } from "../../shared/tiles/tileLoader";
 import type { GalleryTilesRegistry } from "../../shared/tiles/tilesSettled";
-import { captionLines, durationText, hasTile, kindWord, mediaKind, tileActionId, type GalleryItem } from "./galleryModel";
+import { SB_IDS, captionLines, durationText, groupDigits, hasTile, idFor, kindWord, mediaKind, tileActionId, type GalleryItem } from "./galleryModel";
 
 type TileView = { state: "pending" } | TileOutcome;
+/** WP-0360 tile chips (VV-0360-POLICY-006): up to two names, "+N" for the rest, and the names for the accessible name. */
+export type TileTags = { chips: string[]; extra: number; label: string };
+const NO_TAGS: TileTags = { chips: [], extra: 0, label: "" };
 
-export function GalleryTile({ item, index, captions, favourite, hasNote = false, loader, registry, onOpen }: {
+export function GalleryTile({ item, index, captions, favourite, hasNote = false, loader, registry, onOpen, tags = NO_TAGS, noteMatch = false, selecting = false, picked = false, onPick }: {
   item: GalleryItem;
   index: number;
   captions: boolean;
@@ -14,6 +17,13 @@ export function GalleryTile({ item, index, captions, favourite, hasNote = false,
   loader: TileLoader;
   registry: GalleryTilesRegistry;
   onOpen: (index: number) => void;
+  tags?: TileTags;
+  /** Found by Find only through its note (sb_match "note"). */
+  noteMatch?: boolean;
+  /** Select mode: a click or Space picks the tile instead of opening it. */
+  selecting?: boolean;
+  picked?: boolean;
+  onPick?: (itemId: string) => void;
 }) {
   const kind = mediaKind(item);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -44,16 +54,20 @@ export function GalleryTile({ item, index, captions, favourite, hasNote = false,
   const word = kindWord(kind);
   const length = kind === "video" ? durationText(item.duration_ms) : "";
   const noPreview = view.state === "no_preview" || view.state === "failed";
+  // The accessible name lists the tile's tags also while captions are off (VV-0360-POLICY-006).
+  const name = `${selecting ? "Pick" : "Open"} ${word.toLowerCase()} ${index + 1}: ${caption.title}${tags.label ? `. ${tags.label}` : ""}`;
   // data-has-note tells agents about the note also while captions are off (WP-0359 A28).
-  return <figure className="sb-tile" data-has-note={hasNote ? "true" : undefined}>
+  return <figure className={`sb-tile${selecting && picked ? " sb-tile-picked" : ""}`} data-has-note={hasNote ? "true" : undefined} data-picked={selecting ? (picked ? "true" : "false") : undefined}>
     <button
       ref={buttonRef}
       type="button"
       className="sb-tile-open"
-      data-agent-action-id={tileActionId(item.id)}
+      data-agent-action-id={selecting ? idFor(SB_IDS.tilePick, item.id) : tileActionId(item.id)}
       data-agent-effect-class="read_only"
-      aria-label={`Open ${word.toLowerCase()} ${index + 1}: ${caption.title}`}
-      onClick={() => onOpen(index)}
+      aria-label={name}
+      aria-pressed={selecting ? picked : undefined}
+      onClick={() => (selecting ? onPick?.(item.id) : onOpen(index))}
+      onKeyDown={(event) => { if (selecting && event.key === " ") { event.preventDefault(); onPick?.(item.id); } }}
     >
       <span className={`sb-tile-frame${kind === "video" && !noPreview ? " sb-video" : ""}`}>
         {view.state === "loaded"
@@ -61,8 +75,16 @@ export function GalleryTile({ item, index, captions, favourite, hasNote = false,
           : noPreview ? <span className="sb-no-preview"><span>No preview</span><span>{word}</span></span> : null}
         {favourite ? <span className="sb-fav" aria-label="Favourite">★</span> : null}
         {length ? <span className="sb-len">{length}</span> : null}
+        {selecting && picked ? <span className="sb-pick" aria-hidden="true">✓</span> : null}
       </span>
     </button>
-    {captions ? <figcaption className="sb-caption"><span>{caption.title}</span><span className="sb-caption-line">{caption.line}{hasNote ? <span className="sb-tile-note" role="img" aria-label="Has a note">✎</span> : null}</span></figcaption> : null}
+    {captions ? <figcaption className="sb-caption">
+      <span>{caption.title}</span>
+      <span className="sb-caption-line">{caption.line}{hasNote ? <span className="sb-tile-note" role="img" aria-label="Has a note">✎</span> : null}{noteMatch ? <span className="sb-tile-note-match" data-testid="sb-tile-note-match">in note</span> : null}</span>
+      {tags.chips.length || tags.extra ? <span className="sb-caption-tags" data-testid="sb-tile-tags">
+        {tags.chips.map((chip, at) => <span key={`${at}-${chip}`} className="sb-chip sb-chip-tile">{chip}</span>)}
+        {tags.extra ? <span className="sb-chip-more">+{groupDigits(tags.extra)}</span> : null}
+      </span> : null}
+    </figcaption> : null}
   </figure>;
 }

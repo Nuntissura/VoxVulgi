@@ -88,9 +88,9 @@ test("the first page is one small lean call; the total grows by 200 and the coun
   assert.deepEqual(first.items.map((row) => row.id), server.rows.slice(0, 48).map((row) => row.id));
   assert.ok(first.items.every((row) => !isFullRow(row)), "page rows are lean");
   assert.equal(first.total, 48 + 200);
-  assert.deepEqual(server.pageCalls, [{ view: "all", cursor: null, limit: 48, favourite_ids: [], query: null }]);
+  assert.deepEqual(server.pageCalls, [{ view: "all", cursor: null, limit: 48, favourite_ids: [], query: null, tag_ids: [], album_id: null }]);
   assert.equal(server.countCalls.length, 1, "the count starts after the first page and the page did not wait for it");
-  assert.deepEqual(server.countCalls[0], { view: "all", favourite_ids: [], query: null });
+  assert.deepEqual(server.countCalls[0], { view: "all", favourite_ids: [], query: null, tag_ids: [], album_id: null });
   assert.equal(galleryCountText(collection.status()), "48+ items");
   assert.equal(galleryTotalText(collection.status()), "48+");
 });
@@ -112,7 +112,7 @@ test("scrolling to the end loads every row once, in order, without the hidden ro
   assert.equal(server.pageCalls[0].limit, 48);
   assert.ok(server.pageCalls.slice(1).every((input) => (input.limit as number) >= GALLERY_LATER_LIMIT && (input.limit as number) <= 200 && input.cursor), "later calls continue from a cursor with a bigger limit");
   assert.ok(server.pageCalls.length <= 8, `${server.pageCalls.length} calls for 1,050 rows`);
-  assert.equal(galleryCountText(collection.status()), `${(1049).toLocaleString()} items`);
+  assert.equal(galleryCountText(collection.status()), "1,049 items");
   const again = await collection.loadPage(480, P);
   assert.equal(again.items[0].id, expected[480]);
   assert.equal(server.returned.length, expected.length, "a cached page is not read again");
@@ -138,7 +138,7 @@ test("the exact count replaces the growing total; an inexact count keeps N+ item
   await collection.loadPage(0, P);
   server.answerCount({ total: 1049, exact: true, elapsed_ms: 3 });
   await settle();
-  assert.equal(galleryCountText(collection.status()), `${(1049).toLocaleString()} items`);
+  assert.equal(galleryCountText(collection.status()), "1,049 items");
   assert.equal(galleryTotalText(collection.status()), "1049");
   assert.equal((await collection.loadPage(0, P)).total, 1049);
 
@@ -209,9 +209,9 @@ test("full rows arrive in batches of 24 with the view's Find text; the viewer's 
 });
 
 test("requests carry the view, favourites only in Favourites and Find text only when not blank", () => {
-  assert.deepEqual(galleryRequest("favourites", "", ["a", "b"]), { view: "favourites", query: null, favourite_ids: ["a", "b"] });
-  assert.deepEqual(galleryRequest("all", "  ", ["a"]), { view: "all", query: null, favourite_ids: [] });
-  assert.deepEqual(galleryRequest("hidden", "stage", []), { view: "hidden", query: "stage", favourite_ids: [] });
+  assert.deepEqual(galleryRequest("favourites", "", ["a", "b"]), { view: "favourites", query: null, favourite_ids: ["a", "b"], tag_ids: [], album_id: null });
+  assert.deepEqual(galleryRequest("all", "  ", ["a"]), { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null });
+  assert.deepEqual(galleryRequest("hidden", "stage", []), { view: "hidden", query: "stage", favourite_ids: [], tag_ids: [], album_id: null });
   assert.match(sourcebookRequestId("sourcebook.gallery.page", "pictures"), /^sb-sourcebook\.gallery\.page-pictures-\d+-\d+$/);
 });
 

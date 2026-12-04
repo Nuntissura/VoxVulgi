@@ -1702,6 +1702,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "voxvulgi_annotations"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "serde",
  "serde_json",
  "voxvulgi_kernel",
@@ -1784,6 +1785,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_sourcebook"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "voxvulgi_annotations",
+ "voxvulgi_journal",
+ "voxvulgi_kernel",
+]
+
+[[package]]
 name = "voxvulgi_sourcebook_host"
 version = "0.1.0"
 dependencies = [
@@ -1799,6 +1811,7 @@ dependencies = [
  "voxvulgi_journal",
  "voxvulgi_kernel",
  "voxvulgi_restore",
+ "voxvulgi_sourcebook",
 ]
 
 [[package]]

@@ -9,6 +9,7 @@
 
 pub mod hashing;
 pub mod ladder;
+pub mod ladder_tags;
 pub mod paths;
 pub mod removed;
 pub mod report;
@@ -22,9 +23,10 @@ use voxvulgi_kernel::{CancelFlag, SbError, StorePort};
 
 pub use hashing::{run_picture_hashing, write_hashes, HashLimits, HashReport};
 pub use ladder::{read_identities, Rung};
+pub use ladder_tags::{map_tags, MappedTag, TagMapping, TagRung};
 pub use paths::{apply_prefixes, normalise_path, PathPrefix, MAX_PATH_PREFIXES};
 pub use removed::{read_upkeep, run_removed_check, wanted_removed, RemovedMode, RemovedReport, Upkeep, DAILY_MAX_IDS, DAILY_MAX_STORE_MS, SHUTDOWN_MAX_MS};
-pub use report::{KindCounts, RestoreReport, KINDS};
+pub use report::{KindCounts, RestoreReport, KINDS, TAG_KINDS};
 pub use run::{damage_report, run_restore, validate_input, RestoreInput, ValidInput, MAX_SOURCE_BYTES};
 
 /// What one save of the host's save sequence did.

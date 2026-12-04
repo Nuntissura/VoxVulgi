@@ -317,3 +317,75 @@ pub fn table_counts(rig: &Rig) -> std::collections::BTreeMap<String, u64> {
     let info = rig.sql("INFO FOR DB;", json!({}));
     info[0]["tables"].as_object().unwrap().keys().map(|t| (t.clone(), count(rig, t))).collect()
 }
+
+// ---- WP-0360 helpers ----
+
+/// Makes (or finds) a tag or album; answers its id.
+pub fn tag_define(host: &Host, kind: &str, name: &str) -> String {
+    let answer = call(host, "sourcebook.tag.define", json!({"tag_id": null, "kind": kind, "name": name, "expected_rev": 0}), Some(&op()))
+        .unwrap_or_else(|e| panic!("tag.define {name}: {e:?}"));
+    answer["tag_id"].as_str().expect("tag_id").to_owned()
+}
+
+/// Links or unlinks items (chunks of 200) through `sourcebook.tags.set`.
+pub fn tags_set(host: &Host, tag_id: &str, ids: &[String], linked: bool) {
+    for chunk in ids.chunks(200) {
+        call(host, "sourcebook.tags.set", json!({"tag_id": tag_id, "item_ids": chunk, "linked": linked}), Some(&op()))
+            .unwrap_or_else(|e| panic!("tags.set: {e:?}"));
+    }
+}
+
+/// Every id of a gallery request, paged to its end with `limit` (cursor passed back unread).
+pub fn walk_pages(host: &Host, mut request: Value, limit: u64) -> Vec<String> {
+    let mut ids = Vec::new();
+    request["limit"] = json!(limit);
+    loop {
+        let page = call(host, "sourcebook.gallery.page", request.clone(), None).unwrap_or_else(|e| panic!("page: {e:?}"));
+        ids.extend(page["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()));
+        if page["next_cursor"].is_null() {
+            return ids;
+        }
+        request["cursor"] = page["next_cursor"].clone();
+    }
+}
+
+/// `n` library items (pictures when `pictures`, else videos) with ids `<prefix>-<i>`, newest first
+/// by index, inserted on the server.
+pub fn seed_items(rig: &Rig, prefix: &str, n: usize, pictures: bool) -> Vec<String> {
+    let ids: Vec<String> = (0..n).map(|i| format!("{prefix}-{i:06}")).collect();
+    let rows: Vec<Value> = ids.iter().enumerate().map(|(i, id)| {
+        let path = if pictures { format!("D_media/{id}.jpg") } else { format!("D_media/{id}.mkv") };
+        item(id, 1_700_000_000_000 - i as i64 * 1_000, &path, !pictures)
+    }).collect();
+    insert(rig, "library_item", &rows);
+    ids
+}
+
+/// A detached field of a link or tag row: NONE (absent) or NULL (D-2026-12-04-wp0360-mt01-gaps).
+pub fn none_or_null(value: &Value) -> bool {
+    value.is_null()
+}
+
+/// D10: an album key `lo` (at most 48 bytes) so close below `hi` that no key fits between them
+/// within 48 bytes (key_between answers TOO_LARGE): a fresh key there needs a respace.
+pub fn crowded_below(hi: &str) -> String {
+    use voxvulgi_annotations::order_key::key_between;
+    let mut lo = "a0".to_owned();
+    loop {
+        match key_between(Some(&lo), Some(hi)) {
+            Ok(next) => lo = next,
+            Err(error) => {
+                assert_eq!(error.code, voxvulgi_sourcebook_host::ErrorCode::TooLarge, "{error:?}");
+                return lo;
+            }
+        }
+    }
+}
+
+/// Members of an album as `(key, item)`, sorted by key.
+pub fn album_keys(rig: &Rig, album: &str) -> Vec<(String, String)> {
+    let rows = rig.sql("SELECT VALUE [pos, item_id] FROM library_item_tag WHERE tag_id = $t AND linked = true;", json!({"t": album}));
+    let mut keys: Vec<(String, String)> = serde_json::from_value(rows[0].clone()).unwrap();
+    keys.sort();
+    keys
+}

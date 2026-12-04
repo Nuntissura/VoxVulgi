@@ -2,14 +2,17 @@
 //!
 //! One line per field change, RFC 8785 bytes from the shared asset `handshake_canonical_json`
 //! (`jcs_bytes`, `jcs_from_slice`) plus `\n`, chained by the SHA-256 of the previous line. Lines go
-//! to segments `sbj_<8 digits>.jsonl` in the primary folder (closed at 64 MiB) with one write and
-//! one `sync_data` per chunk; a checkpoint line follows every 100 other lines; a background mirror
-//! copies whole lines to the mirror folder; `fold` replays the lines into the last value per field.
+//! to segments `sbj_<8 digits>.jsonl` in the primary folder (closed at 8 MiB since WP-0360 D8,
+//! 64 MiB before) with one write and one `sync_data` per chunk; a checkpoint line follows every
+//! 100 other lines; a background mirror copies whole lines to the mirror folder; `fold` replays the lines into the last value per field.
 //! WP-0364: checkpoints name the store they belong to (`set_store_id`, `bound_store_id`); the
 //! read-only source reader (`check_source`, `fold_source`) and `ItemFolder` serve restore and `vv`.
+//! WP-0360: `fold` keys by (kind, subject, field) (`voxvulgi_kernel::subject_of`); `ItemFolder`
+//! also folds each item's tag and album links; `DefinitionFolder` folds tag names and states.
 //! Appends happen only while the host holds a `SaveGuard`; the journal keeps its own mutex for
 //! the file handle.
 
+mod definitions;
 mod file;
 mod fold;
 mod item_fold;
@@ -22,9 +25,10 @@ use std::fmt;
 use std::path::PathBuf;
 use voxvulgi_kernel::{ErrorCode, SbError};
 
+pub use definitions::{DefinitionFolder, TagFacts};
 pub use file::{Appended, Journal, JournalConfig, CHECKPOINT_EVERY, SEGMENT_MAX_BYTES};
 pub use fold::{fold, Fold, FoldKey, FoldValue};
-pub use item_fold::{ItemFacts, ItemFolder, SourceIdentity};
+pub use item_fold::{ItemFacts, ItemFolder, LinkFacts, SourceIdentity};
 pub use line::{decode_line, encode_canonical, encode_line, line_sha256, verify_chain, Line, MAX_LINE_BYTES, ZERO_PREV};
 pub use source::{check_source, fold_source, Damage, SourceSummary};
 pub use status::{same_volume, JournalStatus, MirrorStatus, STATUS_FILE};
@@ -114,6 +118,25 @@ pub(crate) mod test_support {
             actor_verified: true,
             at_ms: 1_764_000_000_000,
         }
+    }
+
+    /// A tag line: `kind` with `key` {tag_id, tag_kind} (definitions) or the item key plus tag_id
+    /// and tag_kind (links).
+    pub fn tag_line(kind: EntryKind, item: Option<&str>, tag: &str, tag_kind: &str, rev: u64, after: serde_json::Value) -> EntryDraft {
+        let mut d = match item {
+            Some(item) => note(item, rev, ""),
+            None => {
+                let mut d = note("x", rev, "");
+                d.key = serde_json::Map::new();
+                d
+            }
+        };
+        d.kind = kind;
+        d.field = kind.field().unwrap().into();
+        d.key.insert("tag_id".into(), serde_json::json!(tag));
+        d.key.insert("tag_kind".into(), serde_json::json!(tag_kind));
+        d.after = after;
+        d
     }
 
     pub fn hidden(item: &str, rev: u64, value: bool) -> EntryDraft {

@@ -7,6 +7,8 @@ const helpBody = topicBody(SOURCEBOOK_HELP_TITLE);
 const notesBody = topicBody(NOTES_HELP_TITLE);
 /** WP-0364 (VV-0364-POLICY-027): the gallery help names Send to Facial…. */
 export const FACIAL_HELP_SENTENCE = "Send to Facial… in the toolbar makes a Facial folder with every picture of the current view (not only the ones on screen; videos are left out, and the Hidden view is not sent), named by a scrape id; Options > User manual > Safety copy and Facial folder tells more.";
+/** WP-0360 (VV-0360-POLICY-023): the gallery help names tags, albums and Find. */
+export const TAGS_HELP_SENTENCE = "Tags and albums: add them to a picture in the viewer (+ Add tag, + Add to album), filter the view with Tag ▾ (up to 4 tags, an item must carry all) and Album ▾ (one album, in its own order), use Select or Tag this view… to tag many items at once with Undo, and Find now also matches the words of notes; Options > User manual > Tags and albums tells more.";
 
 /** The manual topics as plain text, in place, without leaving the page. */
 export function SourcebookHelp({ closeActionId, onClose, dark = false }: { closeActionId: string; onClose: () => void; dark?: boolean }) {
@@ -17,6 +19,7 @@ export function SourcebookHelp({ closeActionId, onClose, dark = false }: { close
     </div>
     <p className="sb-help-body">{helpBody}</p>
     <p className="sb-help-body">{FACIAL_HELP_SENTENCE}</p>
+    <p className="sb-help-body">{TAGS_HELP_SENTENCE}</p>
     <strong>{NOTES_HELP_TITLE}</strong>
     <p className="sb-help-body">{notesBody}</p>
   </section>;

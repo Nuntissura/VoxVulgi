@@ -3,6 +3,9 @@
 //! (a second start answers BUSY naming the running run); the removal check and hashing never start
 //! while a restore runs. The last 20 finished runs stay in memory. A running run counts as in
 //! flight, so shutdown waits for it after cancelling it.
+//!
+//! WP-0360 (VV-0360-TD-020, TD-021): bulk, bulk undo, tag retire and album respace runs join the
+//! exclusive kinds; a run keeps its change list (at most 20,000 changes) for Undo in this session.
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -12,12 +15,15 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use voxvulgi_kernel::{now_ms, CancelFlag, ErrorCode, SbError};
 use voxvulgi_restore::Progress;
+use voxvulgi_sourcebook::bulk::{Change, MAX_CHANGES};
 
 use crate::Host;
 
 pub(crate) const KEEP_FINISHED: usize = 20;
 /// Kinds of which only one runs at a time, together.
-const EXCLUSIVE: [&str; 3] = ["restore", "restore_preview", "facial"];
+const EXCLUSIVE: [&str; 7] = ["restore", "restore_preview", "facial", "bulk", "bulk_undo", "tag_retire", "album_respace"];
+/// Kinds whose change list Undo can write back.
+const UNDOABLE: [&str; 3] = ["bulk", "tag_retire", "album_respace"];
 
 #[derive(Debug, Clone)]
 pub(crate) struct RunRecord {
@@ -32,14 +38,25 @@ pub(crate) struct RunRecord {
     pub error: Option<Value>,
     pub input_hash: String,
     pub cancel: CancelFlag,
+    /// WP-0360: the change list of an undoable run (None for other kinds or past the limit).
+    pub changes: Option<Vec<Change>>,
 }
 
 impl RunRecord {
     fn json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "run_id": self.run_id, "kind": self.kind, "state": self.state, "phase": self.phase, "progress": self.progress,
             "started_at_ms": self.started_at_ms, "ended_at_ms": self.ended_at_ms, "report": self.report, "error": self.error,
-        })
+        });
+        if UNDOABLE.contains(&self.kind) || self.kind == "bulk_undo" {
+            let available = self.state != "running" && self.changes.as_ref().is_some_and(|c| !c.is_empty());
+            let undo = json!(if available { "available" } else { "not_available" });
+            if let Some(report) = value["report"].as_object_mut() {
+                report.insert("undo".into(), undo.clone());
+            }
+            value["undo"] = undo;
+        }
+        value
     }
 }
 
@@ -63,6 +80,11 @@ impl RunCtx<'_> {
             r.progress = json!(progress);
         });
     }
+
+    /// Keeps the run's change list for Undo (at most MAX_CHANGES, else Undo is not offered).
+    pub(crate) fn keep_changes(&self, changes: Vec<Change>) {
+        self.table.update(&self.run_id, |r| r.changes = (changes.len() <= MAX_CHANGES).then_some(changes));
+    }
 }
 
 #[derive(Default)]
@@ -77,6 +99,17 @@ impl RunTable {
                 change(run);
             }
         }
+    }
+
+    /// The change list of a finished undoable run (None when unknown, e.g. after a restart).
+    pub(crate) fn changes(&self, run_id: &str) -> Option<Vec<Change>> {
+        let runs = self.runs.lock().ok()?;
+        runs.iter().find(|r| r.run_id == run_id && r.state != "running" && UNDOABLE.contains(&r.kind))?.changes.clone()
+    }
+
+    /// Whether a known run reports changed rows (its change list may still be over the limit).
+    pub(crate) fn wrote(&self, run_id: &str) -> bool {
+        self.runs.lock().is_ok_and(|runs| runs.iter().any(|r| r.run_id == run_id && r.report["changed"].as_u64().unwrap_or(0) > 0))
     }
 
     pub(crate) fn restore_running(&self) -> bool {
@@ -107,7 +140,7 @@ impl RunTable {
         runs.push_back(RunRecord {
             run_id: run_id.to_owned(), kind, state: "running", phase: "start", progress: Value::Null,
             started_at_ms: now_ms(), ended_at_ms: None, report: Value::Null, error: None,
-            input_hash: input_hash.to_owned(), cancel: cancel.clone(),
+            input_hash: input_hash.to_owned(), cancel: cancel.clone(), changes: None,
         });
         Ok(Some(cancel))
     }
@@ -246,5 +279,48 @@ mod tests {
         assert_eq!(all["runs"][0]["run_id"], "p29", "newest first");
         assert_eq!(all["runs"][0]["state"], "failed");
         assert_eq!(all["runs"][0]["report"]["source"]["damage"]["seq"], 6, "a failed run keeps its report");
+    }
+
+    fn change(i: usize) -> Change {
+        Change { tag_id: "t".into(), item_id: format!("i{i}"), field: "linked".into(), before: json!(false), after: json!(true) }
+    }
+
+    #[test]
+    fn wp0360_runs_exclusive_kinds() {
+        let table = RunTable::default();
+        assert!(table.admit("b1", "bulk", "h").unwrap().is_some());
+        for kind in ["restore", "restore_preview", "facial", "bulk", "bulk_undo", "tag_retire", "album_respace"] {
+            let error = table.admit("x", kind, "h").unwrap_err();
+            assert_eq!(error.code, ErrorCode::Busy, "{kind}");
+            assert!(error.message.contains("b1"), "BUSY names the running run");
+        }
+        // Upkeep waits only for a restore.
+        assert!(table.admit("u1", "removed_check", "h").unwrap().is_some());
+        let ctx = RunCtx { run_id: "b1".into(), cancel: CancelFlag::new(), table: &table };
+        ctx.keep_changes(vec![change(1), change(2)]);
+        assert!(table.changes("b1").is_none(), "no Undo while the run runs");
+        assert_eq!(table.status(Some("b1")).unwrap()["undo"], "not_available");
+        table.finish("b1", Ok(Finished { report: json!({"changed": 2}), counts: json!({}) }));
+        assert_eq!(table.changes("b1").map(|c| c.len()), Some(2));
+        let status = table.status(Some("b1")).unwrap();
+        assert_eq!((status["undo"].as_str(), status["report"]["undo"].as_str()), (Some("available"), Some("available")));
+        // An unknown run (e.g. after a restart) has no change list; restore runs never have one.
+        assert!(table.changes("gone").is_none());
+        assert!(table.changes("u1").is_none());
+        assert!(table.status(Some("u1")).unwrap().get("undo").is_none());
+    }
+
+    #[test]
+    fn wp0360_change_list_cap() {
+        let table = RunTable::default();
+        for (id, n) in [("a", MAX_CHANGES), ("b", MAX_CHANGES + 1)] {
+            table.admit(id, "tag_retire", id).unwrap();
+            RunCtx { run_id: id.into(), cancel: CancelFlag::new(), table: &table }.keep_changes((0..n).map(change).collect());
+            table.finish(id, Ok(Finished { report: json!({}), counts: json!({}) }));
+        }
+        assert_eq!(MAX_CHANGES, 20_000);
+        assert_eq!(table.changes("a").map(|c| c.len()), Some(MAX_CHANGES));
+        assert!(table.changes("b").is_none(), "over 20,000 changes: Undo is not offered");
+        assert_eq!(table.status(Some("b")).unwrap()["undo"], "not_available");
     }
 }

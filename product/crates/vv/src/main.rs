@@ -90,6 +90,7 @@ fn summary_value(facts: &Facts) -> Value {
         "lines_per_kind": s.lines_per_kind,
         "facts_per_kind": facts.facts_per_kind(),
         "items": facts.items.len(),
+        "tags": facts.tags.len(),
     })
 }
 
@@ -200,7 +201,14 @@ fn show(args: &Args) -> ExitCode {
         .map(|f| facts.item_value(f))
         .collect();
     let none = found.is_empty();
-    print(&json!({"items": found, "damage": facts.summary.damage, "last_good_seq": facts.summary.last_good_seq}));
+    // WP-0360: each item prints its links; the definitions of the tags they name come along.
+    let named: std::collections::BTreeSet<&str> = found.iter().filter_map(|i| i.get("links")).filter_map(Value::as_object).flat_map(|l| l.keys().map(String::as_str)).collect();
+    let tags: Vec<Value> = facts.tags_value().as_array().into_iter().flatten().filter(|t| t["tag_id"].as_str().is_some_and(|id| named.contains(id))).cloned().collect();
+    let mut answer = json!({"items": found, "damage": facts.summary.damage, "last_good_seq": facts.summary.last_good_seq});
+    if !tags.is_empty() {
+        answer["tags"] = Value::Array(tags);
+    }
+    print(&answer);
     if facts.summary.damage.is_some() {
         ExitCode::from(2)
     } else if none {

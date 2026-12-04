@@ -50,6 +50,7 @@ import {
 } from "./lib/persist";
 import { installFreezeDetector, setFreezeDetectorPage } from "./lib/freezeDetector";
 import { GALLERY_SNAPSHOT_SETTLE_MS, isGalleryPageCurrentOrPending, logGallerySnapshotSettle, waitForGalleryTilesSettled } from "./shared/tiles/tilesSettled";
+import { SNAPSHOT_SETTLE_EVENT, answerSnapshotSettle } from "./features/sourcebook/galleryModel";
 import {
   buildAgentUiAudit,
   performAgentUiAction,
@@ -3615,6 +3616,15 @@ function App() {
             }, 250);
           }
         }
+      });
+      // WP-0360 (VV-0360-TD-029): before a native capture of Sourcebook the bridge waits for this answer.
+      await register<{ request_id?: string }>(SNAPSHOT_SETTLE_EVENT, async (event) => {
+        await answerSnapshotSettle(event.payload?.request_id ?? "", {
+          current: () => isGalleryPageCurrentOrPending(),
+          wait: (timeoutMs) => waitForGalleryTilesSettled(timeoutMs),
+          timeoutMs: GALLERY_SNAPSHOT_SETTLE_MS,
+          answer: ({ requestId, settled, waitedMs }) => invoke("agent_snapshot_settled", { requestId, settled, waitedMs }),
+        });
       });
       await register<{ subfolder?: string; label?: string; scroll_top?: number | null; scrollTop?: number | null }>(
         "agent-snapshot-request",

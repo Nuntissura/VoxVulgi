@@ -3,23 +3,24 @@
 //! the repair voids lines that never committed and adds `repair` lines for commits whose outcome
 //! was unknown, so that replay equals rows. An unavailable data root never fails the start.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use voxvulgi_annotations::{MAX_ITEMS_PER_CHUNK, SCHEMA};
+use serde::Serialize;
+use serde_json::json;
+use voxvulgi_annotations::{MAX_ITEMS_PER_CHUNK, SCHEMA, TAG_ITEM_INDEX, TAG_POS_INDEX, TAG_SCHEMA};
 use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_engine::surreal_trial::SurrealTrial;
-use voxvulgi_journal::{Journal, Line};
+use voxvulgi_journal::Journal;
 use voxvulgi_kernel::lock_order::{self, LockViolation};
-use voxvulgi_kernel::{now_ms, value_kind_for_field, CancelFlag, EntryDraft, EntryKind, SaveGate, StorePort};
+use voxvulgi_kernel::{now_ms, CancelFlag, SaveGate, StorePort};
+use voxvulgi_sourcebook::repair::{plan_repair, read_rows};
 
 use crate::gallery::{CensusCache, KIND_INDEX};
 use crate::journal_service::{data_root, open_journal};
-use crate::port_ext::{count_of, no_params, read_at};
+use crate::port_ext::{count_of, no_params};
 use crate::{Host, Operations, ProfileKind, SavesState, TraceSink};
 
 /// The startup repair stops after this long and leaves saves off with a reason.
@@ -41,6 +42,8 @@ pub struct SchemaReport {
     pub defined: Vec<String>,
     /// Time of `DEFINE INDEX IF NOT EXISTS idx_sb_library_kind_ext` (its build on first start).
     pub kind_index_ms: u64,
+    /// WP-0360: time of the tag name index and the two link indexes (their build on first start).
+    pub tag_index_ms: u64,
     pub repair: RepairReport,
     pub saves_enabled: bool,
     pub reason: Option<String>,
@@ -55,9 +58,19 @@ fn report_violation(violation: LockViolation) {
     }
 }
 
-/// The object name each schema statement defines.
+/// WP-0360 (VV-0360-TD-014): the tag indexes, defined after KIND_INDEX, without CONCURRENTLY.
+pub(crate) fn tag_statements() -> Vec<&'static str> {
+    TAG_SCHEMA.iter().copied().chain([TAG_ITEM_INDEX, TAG_POS_INDEX]).collect()
+}
+
+fn names_of<'a>(statements: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    statements.into_iter().filter_map(|s| s.split_whitespace().nth(5)).map(str::to_owned).collect()
+}
+
+/// The object name each schema statement up to KIND_INDEX defines (`SchemaReport.defined`, as
+/// WP-0359 pinned it); the tag indexes are reported by `tag_index_ms` and the trace row.
 pub(crate) fn defined_names() -> Vec<String> {
-    SCHEMA.iter().chain([KIND_INDEX].iter()).filter_map(|s| s.split_whitespace().nth(5)).map(str::to_owned).collect()
+    names_of(SCHEMA.iter().copied().chain([KIND_INDEX]))
 }
 
 impl Host {
@@ -76,6 +89,10 @@ impl Host {
         let index_started = Instant::now();
         store.define(&[KIND_INDEX]).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let kind_index_ms = index_started.elapsed().as_millis() as u64;
+        // WP-0360: the tag name index and the two link indexes, built here once, timed.
+        let index_started = Instant::now();
+        store.define(&tag_statements()).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        let tag_index_ms = index_started.elapsed().as_millis() as u64;
         let _ = VIOLATION_TRACE.set(Arc::clone(&trace));
         lock_order::set_violation_sink(report_violation);
         // WP-0364 store binding: this store's id (sb_meta:store, created once).
@@ -169,13 +186,14 @@ impl Host {
         let report = SchemaReport {
             defined: defined_names(),
             kind_index_ms,
+            tag_index_ms,
             repair,
             saves_enabled: reason.is_none(),
             reason,
             elapsed_ms: started.elapsed().as_millis() as u64,
         };
         host.emit("sourcebook_schema", json!({
-            "defined": report.defined, "kind_index_ms": report.kind_index_ms, "elapsed_ms": report.elapsed_ms,
+            "defined": report.defined, "tag_defined": names_of(tag_statements()), "kind_index_ms": report.kind_index_ms, "tag_index_ms": report.tag_index_ms, "elapsed_ms": report.elapsed_ms,
             "saves_enabled": report.saves_enabled, "reason": report.reason,
         }), if report.saves_enabled { "info" } else { "warn" });
         Ok((host, report))
@@ -187,132 +205,6 @@ pub(crate) fn row_counts(port: &dyn StorePort) -> Result<BTreeMap<String, u64>, 
         ("sb_item".to_owned(), count_of(port, "SELECT count() FROM sb_item GROUP ALL;", no_params())?),
         ("sb_note".to_owned(), count_of(port, "SELECT count() FROM sb_note GROUP ALL;", no_params())?),
     ]))
-}
-
-#[derive(Deserialize)]
-struct RepairItemRow {
-    item_id: String,
-    hash: Option<String>,
-    #[serde(default)]
-    hidden_everywhere: bool,
-    #[serde(default)]
-    removed: bool,
-    #[serde(default)]
-    rev: u64,
-    #[serde(default)]
-    field_save: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct RepairNoteRow {
-    target_id: String,
-    text: String,
-    #[serde(default)]
-    rev: u64,
-    #[serde(default)]
-    field_save: BTreeMap<String, String>,
-}
-
-type FieldKey = (EntryKind, String, String);
-
-/// What a row holds for a field: the save that wrote it, its value and the row's rev.
-struct RowField {
-    save: Option<String>,
-    value: Value,
-    rev: u64,
-}
-
-/// The decisions for one tail: lines to void and repair lines to add.
-#[derive(Debug, Default)]
-pub(crate) struct RepairPlan {
-    pub voids: Vec<u64>,
-    pub repairs: Vec<EntryDraft>,
-}
-
-/// Compares the tail lines of each (kind, item, field) with the row's last save.
-fn plan_repair(lines: &[Line], rows: &BTreeMap<FieldKey, RowField>) -> RepairPlan {
-    let voided: BTreeSet<u64> = lines.iter().filter(|l| l.kind == EntryKind::Void)
-        .filter_map(|l| l.key.get("of_seq").and_then(Value::as_u64)).collect();
-    let mut by_key: BTreeMap<FieldKey, Vec<&Line>> = BTreeMap::new();
-    for line in lines {
-        let kind = match line.kind {
-            EntryKind::Void | EntryKind::Checkpoint => continue,
-            EntryKind::Repair => match value_kind_for_field(&line.field) { Some(kind) => kind, None => continue },
-            kind => kind,
-        };
-        let Some(item) = line.key.get("item_id").and_then(Value::as_str) else { continue };
-        by_key.entry((kind, item.to_owned(), line.field.clone())).or_default().push(line);
-    }
-    let mut plan = RepairPlan::default();
-    for (key, key_lines) in by_key {
-        let row = rows.get(&key);
-        let row_save = row.and_then(|r| r.save.as_deref());
-        let live: Vec<&&Line> = key_lines.iter().filter(|l| !voided.contains(&l.seq)).collect();
-        if live.last().map(|l| l.save_id.as_str()) == row_save && row_save.is_some() {
-            continue;
-        }
-        let Some(row_save) = row_save else {
-            // The row never got any of these saves: none committed.
-            plan.voids.extend(live.iter().map(|l| l.seq));
-            continue;
-        };
-        match key_lines.iter().rposition(|l| l.save_id == row_save) {
-            Some(at) if !voided.contains(&key_lines[at].seq) => {
-                plan.voids.extend(key_lines[at + 1..].iter().filter(|l| !voided.contains(&l.seq)).map(|l| l.seq));
-            }
-            _ => {
-                let row = row.expect("row_save implies a row");
-                let source = key_lines.last().expect("a key has lines");
-                plan.repairs.push(EntryDraft {
-                    kind: EntryKind::Repair,
-                    key: source.key.clone(),
-                    field: key.2.clone(),
-                    rev: row.rev,
-                    after: row.value.clone(),
-                    save_id: row_save.to_owned(),
-                    op_id: None,
-                    actor: "voxvulgi".into(),
-                    actor_verified: true,
-                    at_ms: now_ms(),
-                });
-            }
-        }
-    }
-    plan.voids.sort_unstable();
-    plan.voids.dedup();
-    plan
-}
-
-fn read_rows(port: &dyn StorePort, lines: &[Line]) -> Result<BTreeMap<FieldKey, RowField>, voxvulgi_kernel::SbError> {
-    let mut items = BTreeSet::new();
-    let mut notes = BTreeSet::new();
-    for line in lines {
-        let Some(item) = line.key.get("item_id").and_then(Value::as_str) else { continue };
-        if line.field == "text" { notes.insert(format!("item.{item}")); } else { items.insert(item.to_owned()); }
-    }
-    let mut out = BTreeMap::new();
-    if !items.is_empty() {
-        let rows: Vec<RepairItemRow> = read_at(port,
-            "SELECT item_id, hash, hidden_everywhere, removed, rev, field_save FROM $ids.map(|$i| type::record('sb_item', $i));",
-            json!({"ids": items}), 0)?;
-        for row in rows {
-            for (field, value) in [("hidden_everywhere", json!(row.hidden_everywhere)), ("hash", json!(row.hash)), ("removed", json!(row.removed))] {
-                let kind = value_kind_for_field(field).expect("item field");
-                out.insert((kind, row.item_id.clone(), field.to_owned()),
-                    RowField { save: row.field_save.get(field).cloned(), value, rev: row.rev });
-            }
-        }
-    }
-    if !notes.is_empty() {
-        let rows: Vec<RepairNoteRow> = read_at(port,
-            "SELECT target_id, text, rev, field_save FROM $keys.map(|$k| type::record('sb_note', $k));",
-            json!({"keys": notes}), 0)?;
-        for row in rows {
-            out.insert((EntryKind::NoteText, row.target_id.clone(), "text".into()),
-                RowField { save: row.field_save.get("text").cloned(), value: json!(row.text), rev: row.rev });
-        }
-    }
-    Ok(out)
 }
 
 /// The startup repair of the journal tail (bounded by `budget`).
@@ -331,11 +223,11 @@ pub(crate) fn run_repair(host: &Host, journal: &Journal, budget: Duration) -> Re
     if over(&mut report) {
         return Ok(report);
     }
-    let rows = read_rows(host.port(), &lines).map_err(|e| e.message)?;
+    let (rows, items_gone) = read_rows(host.port(), &lines).map_err(|e| e.message)?;
     if over(&mut report) {
         return Ok(report);
     }
-    let plan = plan_repair(&lines, &rows);
+    let plan = plan_repair(&lines, &rows, &items_gone);
     if !plan.voids.is_empty() || !plan.repairs.is_empty() {
         let _guard = host.gate.enter(&CancelFlag::new(), budget.saturating_sub(started.elapsed()))
             .map_err(|e| e.message)?;
@@ -365,51 +257,22 @@ pub(crate) mod tests {
         dir
     }
 
-    fn line(seq: u64, kind: EntryKind, item: &str, field: &str, save: &str, after: Value) -> Line {
-        let mut key = serde_json::Map::new();
-        if kind == EntryKind::Void {
-            key.insert("of_seq".into(), json!(after));
-        } else {
-            key.insert("item_id".into(), json!(item));
-        }
-        Line {
-            v: 1, seq, prev: "0".repeat(64), at_ms: 1, save_id: save.into(), op_id: None, actor: "operator".into(),
-            actor_verified: true, kind, key, field: field.into(), rev: 1,
-            after: if kind == EntryKind::Void { Value::Null } else { after },
-        }
-    }
-
-    fn rows(entries: &[(&str, Option<&str>, Value)]) -> BTreeMap<FieldKey, RowField> {
-        entries.iter().map(|(item, save, value)| (
-            (EntryKind::NoteText, (*item).to_owned(), "text".to_owned()),
-            RowField { save: save.map(str::to_owned), value: value.clone(), rev: 3 },
-        )).collect()
-    }
-
     #[test]
-    fn wp0359_repair_plan_per_crash_state() {
-        let t = EntryKind::NoteText;
-        // 1. A line without its commit (crash between append and commit): void it.
-        let lines = vec![line(1, t, "a", "text", "s1", json!("one")), line(2, t, "a", "text", "s2", json!("two"))];
-        let plan = plan_repair(&lines, &rows(&[("a", Some("s1"), json!("one"))]));
-        assert_eq!((plan.voids.clone(), plan.repairs.len()), (vec![2], 0));
-        // The row was never written at all: every live line goes.
-        assert_eq!(plan_repair(&lines, &BTreeMap::new()).voids, vec![1, 2]);
-        // 2. A commit whose void line was lost after a failed retry: same as 1.
-        // 3. An unknown commit outcome, voided, then applied after all: add a repair line.
-        let lines = vec![line(5, t, "b", "text", "s5", json!("five")), line(6, EntryKind::Void, "", "", "s5", json!(5))];
-        let plan = plan_repair(&lines, &rows(&[("b", Some("s5"), json!("five"))]));
-        assert!(plan.voids.is_empty());
-        assert_eq!(plan.repairs.len(), 1);
-        let repair = &plan.repairs[0];
-        assert_eq!((repair.kind, repair.field.as_str(), repair.save_id.as_str(), repair.rev), (EntryKind::Repair, "text", "s5", 3));
-        assert_eq!(repair.after, json!("five"));
-        assert_eq!(repair.key["item_id"], "b");
-        // Agreement: nothing to do.
-        let agree = plan_repair(&lines[..1], &rows(&[("b", Some("s5"), json!("five"))]));
-        assert!(agree.voids.is_empty() && agree.repairs.is_empty());
-        // The row's save is older than the tail: a repair line pins the row value.
-        let plan = plan_repair(&[line(9, t, "c", "text", "s9", json!("nine"))], &rows(&[("c", Some("s0"), json!("zero"))]));
-        assert_eq!((plan.voids.len(), plan.repairs.len()), (0, 1));
+    fn wp0360_schema_defines_tag_indexes_after_kind_index() {
+        // The schema step defines SCHEMA, then KIND_INDEX, then the tag statements (source order).
+        let source = include_str!("schema.rs").replace("
+", "
+");
+        let step = &source[source.find("pub fn schema_step_with_report(").unwrap()..];
+        let (schema, kind, tags) = (step.find("store.define(SCHEMA)").unwrap(), step.find("store.define(&[KIND_INDEX])").unwrap(),
+            step.find("store.define(&tag_statements())").unwrap());
+        assert!(schema < kind && kind < tags && tags < step.find("run_repair(").unwrap());
+        assert_eq!(names_of(tag_statements()), ["idx_sb_tag_name", "idx_sb_tag_item", "idx_sb_tag_pos"]);
+        assert_eq!(defined_names().len(), SCHEMA.len() + 1, "SchemaReport.defined keeps its WP-0359 shape");
+        for statement in tag_statements() {
+            assert!(voxvulgi_kernel::schema::is_additive(statement), "{statement}");
+            assert!(!statement.to_ascii_uppercase().contains("CONCURRENTLY"), "{statement}");
+        }
+        assert_eq!(tag_statements()[tag_statements().len() - 2..], [TAG_ITEM_INDEX, TAG_POS_INDEX]);
     }
 }

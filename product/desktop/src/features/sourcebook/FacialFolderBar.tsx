@@ -39,10 +39,19 @@ export type FacialStep =
 
 const n = groupDigits;
 
-/** The view as sourcebook.facial.* takes it; null for Hidden (refused) and Videos (no pictures). */
+/**
+ * The view as sourcebook.facial.* takes it, with its tag and album filters (WP-0360 decision facial; an album
+ * is sent as a set); null for Hidden (refused) and Videos (no pictures).
+ */
 export function facialInput(request: GalleryRequest): FacialInput | null {
   if (request.view === "hidden" || request.view === "videos") return null;
-  return { view: request.view, query: request.query, favourite_ids: request.view === "favourites" ? [...request.favourite_ids] : [] };
+  return {
+    view: request.view,
+    query: request.query,
+    favourite_ids: request.view === "favourites" ? [...request.favourite_ids] : [],
+    tag_ids: [...(request.tag_ids ?? [])],
+    album_id: request.album_id ?? null,
+  };
 }
 
 export function readyText(report: FacialReport): { head: string; extra: string } {

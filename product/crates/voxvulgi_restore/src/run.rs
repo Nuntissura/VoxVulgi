@@ -14,15 +14,17 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use voxvulgi_annotations::tags::{link_key, plan_restore_tag_defs, plan_restore_tag_links, LinkRow, RestoreTagFields, TagRow, READ_LINKS_SQL};
 use voxvulgi_annotations::{
     plan_restore_items, plan_restore_notes, ItemIdentity, ItemRow, NoteRow, PlanOutcome, RestoreItemFields, RestoreTally,
     SaveContext, MAX_ITEMS_PER_CHUNK,
 };
-use voxvulgi_journal::{check_source, fold_source, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity};
+use voxvulgi_journal::{check_source, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, TagFacts};
 use voxvulgi_kernel::{CancelFlag, EntryKind, ErrorCode, SbError, StorePort};
 
 use crate::hashing::{run_picture_hashing, HashLimits};
 use crate::ladder::{is_sha256, map_batch, read_final, read_identities, Mapping, LADDER_BATCH};
+use crate::ladder_tags::{map_tags, name_of, read_tags, MappedTag, TagMapping};
 use crate::paths::{PathPrefix, MAX_PATH_PREFIXES};
 use crate::report::RestoreReport;
 use crate::{fresh_context, inside, Env, Progress};
@@ -37,6 +39,9 @@ const NOTE_LINE_OVERHEAD: usize = 700;
 const DISAGREEMENT_SAMPLE: usize = 20;
 const UNMATCHED_SAMPLE: usize = 50;
 const COMMAND: &str = "sourcebook.restore.run";
+/// New tags per chunk (two lines each) and links per chunk (at most two lines each).
+const TAG_DEFS_PER_CHUNK: usize = 100;
+const LINKS_PER_CHUNK: usize = 100;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RestoreInput {
@@ -169,6 +174,40 @@ struct Target {
     registered: bool,
     /// A preview's would-be registration: no library item yet.
     pending: bool,
+    /// WP-0360: per mapped tag id the latest source `linked` and `pos`.
+    links: BTreeMap<String, (Option<FoldValue>, Option<FoldValue>)>,
+}
+
+/// Keeps the value of the later source line.
+fn latest(slot: &mut Option<FoldValue>, value: &Option<FoldValue>) {
+    if let Some(value) = value {
+        if slot.as_ref().is_none_or(|have| have.seq < value.seq) {
+            *slot = Some(value.clone());
+        }
+    }
+}
+
+/// The state of a source tag with a merge target mapped to this profile's tag.
+fn mapped_state(facts: &TagFacts, mapping: &TagMapping) -> Option<String> {
+    let state = facts.state.as_ref().and_then(|v| v.after.as_str())?;
+    Some(match state.strip_prefix("merged:") {
+        Some(into) => format!("merged:{}", mapping.target(into).unwrap_or(into)),
+        None => state.to_owned(),
+    })
+}
+
+/// The row a preview plans links against for a tag it would make.
+fn made_row(mapped: &MappedTag, name: Option<String>, state: Option<String>) -> TagRow {
+    let state = state.unwrap_or_else(|| "active".to_owned());
+    let (sb_state, merged_into) = match state.strip_prefix("merged:") {
+        Some(into) => ("merged".to_owned(), Some(into.to_owned())),
+        None => (state, None),
+    };
+    let name = name.unwrap_or_default();
+    TagRow {
+        tag_id: mapped.target.clone(), name_fold: voxvulgi_annotations::tags::fold_tag_name(&name), name, kind: mapped.kind,
+        sb_state, merged_into, rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None,
+    }
 }
 
 pub(crate) const NOTE_ROWS_SQL: &str = "SELECT target_id, text, rev, last_op_id, last_op_hash, updated_at_ms FROM $keys.map(|$k| type::record('sb_note', $k));";
@@ -198,9 +237,35 @@ fn add_tally(report: &mut RestoreReport, tally: &RestoreTally) {
     }
 }
 
+/// One link to restore: the mapped item and tag, and the latest source `linked` and `pos`.
+#[derive(Debug, Clone)]
+struct LinkWant {
+    item: String,
+    tag: String,
+    linked: Option<FoldValue>,
+    pos: Option<FoldValue>,
+}
+
+impl LinkWant {
+    fn kinds(&self) -> Vec<&'static str> {
+        let mut kinds = Vec::new();
+        if self.linked.is_some() {
+            kinds.push(EntryKind::TagLink.as_str());
+        }
+        if self.pos.is_some() {
+            kinds.push(EntryKind::TagPos.as_str());
+        }
+        kinds
+    }
+}
+
 enum Chunk<'a> {
     Items(Vec<(&'a String, RestoreItemFields)>),
     Notes(Vec<(&'a String, String)>),
+    /// Tag definitions: (this profile's tag id, the source facts mapped).
+    TagDefs(Vec<RestoreTagFields>),
+    /// Links, with the rows a preview uses for tags it has not made.
+    Links(Vec<LinkWant>, BTreeMap<String, TagRow>),
 }
 
 impl Chunk<'_> {
@@ -208,6 +273,8 @@ impl Chunk<'_> {
         match self {
             Chunk::Items(items) => items.len(),
             Chunk::Notes(notes) => notes.len(),
+            Chunk::TagDefs(defs) => defs.len(),
+            Chunk::Links(links, _) => links.len(),
         }
     }
 
@@ -221,6 +288,14 @@ impl Chunk<'_> {
                 let rest = notes.split_off(notes.len() / 2);
                 (Chunk::Notes(notes), Chunk::Notes(rest))
             }
+            Chunk::TagDefs(mut defs) => {
+                let rest = defs.split_off(defs.len() / 2);
+                (Chunk::TagDefs(defs), Chunk::TagDefs(rest))
+            }
+            Chunk::Links(mut links, made) => {
+                let rest = links.split_off(links.len() / 2);
+                (Chunk::Links(links, made.clone()), Chunk::Links(rest, made))
+            }
         }
     }
 
@@ -228,12 +303,24 @@ impl Chunk<'_> {
         match self {
             Chunk::Items(items) => items.iter().map(|(id, _)| (*id).clone()).collect(),
             Chunk::Notes(notes) => notes.iter().map(|(id, _)| (*id).clone()).collect(),
+            Chunk::TagDefs(_) => Vec::new(),
+            Chunk::Links(links, _) => {
+                let mut ids: Vec<String> = links.iter().map(|l| l.item.clone()).collect();
+                ids.sort();
+                ids.dedup();
+                ids
+            }
         }
     }
 
     /// Fresh reads, then the fill-rule planner. Targets whose library row went away are left out
     /// and returned so their facts count as not matched.
-    fn plan(&self, port: &dyn StorePort, ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally, Vec<String>), SbError> {
+    fn plan(&self, port: &dyn StorePort, ctx: &SaveContext) -> Result<Planned, SbError> {
+        match self {
+            Chunk::TagDefs(defs) => return plan_tag_defs(port, defs, ctx),
+            Chunk::Links(links, made) => return plan_links(port, links, made, ctx),
+            _ => {}
+        }
         let ids = self.ids();
         let found = read_identities(port, &ids)?;
         let gone: Vec<String> = ids.iter().filter(|id| !found.contains_key(*id)).cloned().collect();
@@ -243,7 +330,7 @@ impl Chunk<'_> {
                     .filter_map(|(id, fields)| found.get(*id).map(|(identity, row)| (identity.clone(), row.clone(), fields.clone())))
                     .collect();
                 if rows.is_empty() {
-                    return Ok((PlanOutcome::NothingToDo(Value::Null), RestoreTally::default(), gone));
+                    return Ok(Planned::nothing(gone));
                 }
                 plan_restore_items(&rows, ctx)?
             }
@@ -254,23 +341,95 @@ impl Chunk<'_> {
                     .filter_map(|(id, text)| found.get(*id).map(|(identity, _)| (identity.clone(), current.remove(*id), text.clone())))
                     .collect();
                 if rows.is_empty() {
-                    return Ok((PlanOutcome::NothingToDo(Value::Null), RestoreTally::default(), gone));
+                    return Ok(Planned::nothing(gone));
                 }
                 plan_restore_notes(&rows, ctx)?
             }
+            Chunk::TagDefs(_) | Chunk::Links(..) => unreachable!("planned above"),
         };
-        Ok((plan, tally, gone))
+        Ok(Planned { plan, tally, gone, unmatched: Vec::new() })
     }
 
-    /// Whether this chunk writes `kind` (notes write note.text, items every other kind).
-    fn writes(&self, kind: EntryKind) -> bool {
-        matches!(self, Chunk::Notes(_)) == (kind == EntryKind::NoteText)
+    /// The kinds a target that went away loses with this chunk.
+    fn gone_kinds(&self, id: &str, targets: &BTreeMap<String, Target>) -> Vec<&'static str> {
+        match self {
+            Chunk::Notes(_) => targets.get(id).filter(|t| t.values.contains_key(&EntryKind::NoteText)).map(|_| vec![EntryKind::NoteText.as_str()]).unwrap_or_default(),
+            Chunk::Items(_) => targets.get(id).map(|t| t.values.keys().filter(|k| **k != EntryKind::NoteText).map(|k| k.as_str()).collect()).unwrap_or_default(),
+            Chunk::TagDefs(_) => Vec::new(),
+            Chunk::Links(links, _) => links.iter().filter(|l| l.item == id).flat_map(LinkWant::kinds).collect(),
+        }
+    }
+}
+
+/// Fresh reads of this profile's tag rows, then the fill-rule planner of tag definitions.
+fn plan_tag_defs(port: &dyn StorePort, defs: &[RestoreTagFields], ctx: &SaveContext) -> Result<Planned, SbError> {
+    let rows = read_tags(port, &defs.iter().map(|d| d.tag_id.clone()).collect::<Vec<_>>())?;
+    let pairs: Vec<(Option<TagRow>, RestoreTagFields)> = defs.iter().map(|d| (rows.get(&d.tag_id).cloned(), d.clone())).collect();
+    let (plan, tally) = plan_restore_tag_defs(&pairs, ctx)?;
+    Ok(Planned { plan, tally, gone: Vec::new(), unmatched: Vec::new() })
+}
+
+/// Fresh reads of the items, tags and link rows, then the fill-rule planner of links. Links of a
+/// tag this profile does not hold (a definition kept because its name was taken) are not matched.
+fn plan_links(port: &dyn StorePort, links: &[LinkWant], made: &BTreeMap<String, TagRow>, ctx: &SaveContext) -> Result<Planned, SbError> {
+    let mut ids: Vec<String> = links.iter().map(|l| l.item.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let found = read_identities(port, &ids)?;
+    let gone: Vec<String> = ids.iter().filter(|id| !found.contains_key(*id)).cloned().collect();
+    let mut tag_ids: Vec<String> = links.iter().map(|l| l.tag.clone()).collect();
+    tag_ids.sort();
+    tag_ids.dedup();
+    let mut tags = read_tags(port, &tag_ids)?;
+    for (id, row) in made {
+        tags.entry(id.clone()).or_insert_with(|| row.clone());
+    }
+    let keys: Vec<String> = links.iter().map(|l| link_key(&l.tag, &l.item)).collect();
+    let mut rows: HashMap<(String, String), LinkRow> = HashMap::new();
+    for batch in keys.chunks(200) {
+        let found: Vec<LinkRow> = read_final(port, READ_LINKS_SQL, json!({"keys": batch}))?;
+        rows.extend(found.into_iter().map(|r| ((r.sb_tag_id.clone(), r.item_id.clone()), r)));
+    }
+    let mut planned = Planned::nothing(gone);
+    let mut items = Vec::new();
+    for link in links {
+        let (Some((identity, _)), Some(tag)) = (found.get(&link.item), tags.get(&link.tag)) else {
+            if found.contains_key(&link.item) {
+                // The tag is not on this profile: its facts are not matched.
+                planned.unmatched.extend(link.kinds());
+            }
+            continue;
+        };
+        let linked = link.linked.as_ref().and_then(|v| v.after.as_bool());
+        let pos = link.pos.as_ref().map(|v| v.after.as_str().map(str::to_owned));
+        items.push((identity.clone(), rows.remove(&(link.tag.clone(), link.item.clone())), tag.clone(), linked, pos));
+    }
+    if !items.is_empty() {
+        let (plan, tally) = plan_restore_tag_links(&items, ctx)?;
+        planned.plan = plan;
+        planned.tally = tally;
+    }
+    Ok(planned)
+}
+
+/// A chunk's plan: the save plan, its tally, targets whose library row went away and the kinds
+/// of facts whose tag this profile does not hold.
+struct Planned {
+    plan: PlanOutcome,
+    tally: RestoreTally,
+    gone: Vec<String>,
+    unmatched: Vec<&'static str>,
+}
+
+impl Planned {
+    fn nothing(gone: Vec<String>) -> Planned {
+        Planned { plan: PlanOutcome::NothingToDo(Value::Null), tally: RestoreTally::default(), gone, unmatched: Vec::new() }
     }
 }
 
 /// What a chunk did.
 enum Written {
-    Done(RestoreTally, Vec<String>),
+    Done(Planned),
     Busy,
     Cancelled,
 }
@@ -278,23 +437,21 @@ enum Written {
 fn write_chunk(env: &Env, chunk: &Chunk, dry_run: bool, cancel: &CancelFlag) -> Result<Written, SbError> {
     if dry_run {
         let ctx = fresh_context(COMMAND, (env.now_ms)());
-        let (_, tally, gone) = chunk.plan(env.port, &ctx)?;
-        return Ok(Written::Done(tally, gone));
+        return Ok(Written::Done(chunk.plan(env.port, &ctx)?));
     }
-    let mut tally = RestoreTally::default();
-    let mut gone = Vec::new();
+    let mut last = Planned::nothing(Vec::new());
     let result = {
         let mut plan = || {
             let ctx = fresh_context(COMMAND, (env.now_ms)());
-            let (plan, t, g) = chunk.plan(env.port, &ctx)?;
-            tally = t;
-            gone = g;
+            let mut planned = chunk.plan(env.port, &ctx)?;
+            let plan = std::mem::replace(&mut planned.plan, PlanOutcome::NothingToDo(Value::Null));
+            last = planned;
             Ok(plan)
         };
         env.saver.save(COMMAND, chunk.len(), cancel, &mut plan)
     };
     match result {
-        Ok(_) => Ok(Written::Done(tally, gone)),
+        Ok(_) => Ok(Written::Done(last)),
         Err(error) if error.code == ErrorCode::StoreConflict => Ok(Written::Busy),
         Err(error) if error.code == ErrorCode::Cancelled => Ok(Written::Cancelled),
         Err(error) => Err(error),
@@ -304,15 +461,16 @@ fn write_chunk(env: &Env, chunk: &Chunk, dry_run: bool, cancel: &CancelFlag) -> 
 /// Writes (or, in a preview, plans) one chunk; a chunk too large for one save is split in two.
 fn write_or_split(env: &Env, chunk: Chunk, dry_run: bool, cancel: &CancelFlag, report: &mut RestoreReport, targets: &BTreeMap<String, Target>) -> Result<bool, SbError> {
     match write_chunk(env, &chunk, dry_run, cancel) {
-        Ok(Written::Done(tally, gone)) => {
-            add_tally(report, &tally);
+        Ok(Written::Done(planned)) => {
+            add_tally(report, &planned.tally);
             // A target whose library row went away after mapping: its facts were not written.
-            for id in gone {
-                for kind in targets.get(&id).map(|t| t.values.keys().copied().collect::<Vec<_>>()).unwrap_or_default() {
-                    if chunk.writes(kind) {
-                        report.kind(kind.as_str()).not_matched += 1;
-                    }
+            for id in planned.gone {
+                for kind in chunk.gone_kinds(&id, targets) {
+                    report.kind(kind).not_matched += 1;
                 }
+            }
+            for kind in planned.unmatched {
+                report.kind(kind).not_matched += 1;
             }
             Ok(true)
         }
@@ -353,18 +511,37 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     // (1) Check the source.
     progress(Progress { phase: "check", done: 0, total: valid.source_bytes });
     let summary = check_source(&valid.source, MAX_SOURCE_BYTES)?;
-    let mut report = RestoreReport::new(dry_run, summary.clone());
+    let mut report = RestoreReport::new(dry_run, summary.clone()).with_tag_kinds();
     if summary.damage.is_some() && !dry_run && !input.allow_partial {
         return Err(damage_error(&report));
     }
     // (2) Fold facts and identities up to the last good line.
     progress(Progress { phase: "fold", done: 0, total: summary.lines });
     let mut folder = ItemFolder::default();
-    fold_source(&valid.source, &summary, &mut |line: &Line| folder.push(line))?;
+    let mut definitions = DefinitionFolder::default();
+    fold_source(&valid.source, &summary, &mut |line: &Line| {
+        folder.push(line);
+        definitions.push(line);
+    })?;
     let facts = folder.finish();
+    let defs = definitions.finish();
     for item in facts.values() {
         for kind in item.values.keys() {
             if kind.field().is_some() {
+                report.kind(kind.as_str()).in_copy += 1;
+            }
+        }
+        for link in item.links.values() {
+            for (kind, present) in [(EntryKind::TagLink, link.linked.is_some()), (EntryKind::TagPos, link.pos.is_some())] {
+                if present {
+                    report.kind(kind.as_str()).in_copy += 1;
+                }
+            }
+        }
+    }
+    for def in defs.values() {
+        for (kind, present) in [(EntryKind::TagName, def.name.is_some()), (EntryKind::TagState, def.state.is_some())] {
+            if present {
                 report.kind(kind.as_str()).in_copy += 1;
             }
         }
@@ -467,12 +644,28 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
             }
         }
     }
+    // WP-0360: map every source tag (reads only, so a preview maps as the run does).
+    let tag_map = if defs.is_empty() { TagMapping::default() } else { map_tags(env.port, &defs)? };
+    for mapped in tag_map.tags.values() {
+        *report.tags_mapped_by.entry(mapped.rung.as_str().to_owned()).or_insert(0) += 1;
+    }
     // (6) Merge per target: per kind the value of the latest source line; count collisions.
     let mut targets: BTreeMap<String, Target> = BTreeMap::new();
     for ((_, facts, identity), target) in sources.iter().zip(&targets_of) {
         let Some((target_id, registered, pending)) = target else {
             for kind in facts.values.keys().filter(|k| k.field().is_some()) {
                 report.kind(kind.as_str()).not_matched += 1;
+            }
+            for (tag, link) in &facts.links {
+                if tag_map.target(tag).is_none() {
+                    report.links_tag_not_found += 1;
+                    continue;
+                }
+                for (kind, present) in [(EntryKind::TagLink, link.linked.is_some()), (EntryKind::TagPos, link.pos.is_some())] {
+                    if present {
+                        report.kind(kind.as_str()).not_matched += 1;
+                    }
+                }
             }
             if report.unmatched_sample.len() < UNMATCHED_SAMPLE {
                 report.unmatched_sample.push(identity.clone());
@@ -500,11 +693,30 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
                 }
             }
         }
+        for (tag, link) in &facts.links {
+            let Some(mapped) = tag_map.target(tag) else {
+                report.links_tag_not_found += 1;
+                continue;
+            };
+            let want = slot.links.entry(mapped.to_owned()).or_default();
+            latest(&mut want.0, &link.linked);
+            latest(&mut want.1, &link.pos);
+        }
     }
     // Would-be registrations of a preview: a new item holds nothing, so every fact is restored.
     for target in targets.values().filter(|t| t.pending) {
         for kind in target.values.keys() {
             report.kind(kind.as_str()).restored += 1;
+        }
+        // Fill rule on an item with no link rows: a link is made only where the copy says linked.
+        for (linked, pos) in target.links.values() {
+            let made = linked.as_ref().and_then(|v| v.after.as_bool()) == Some(true);
+            for (kind, present) in [(EntryKind::TagLink, linked.is_some()), (EntryKind::TagPos, pos.is_some())] {
+                if present {
+                    let counts = report.kind(kind.as_str());
+                    if made { counts.restored += 1 } else { counts.already += 1 }
+                }
+            }
         }
     }
     let mut item_chunks: Vec<Chunk> = Vec::new();
@@ -547,8 +759,34 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     if !notes.is_empty() {
         note_chunks.push(Chunk::Notes(notes));
     }
-    let total = (item_chunks.len() + note_chunks.len()) as u64;
-    for (done, chunk) in item_chunks.into_iter().chain(note_chunks).enumerate() {
+    // WP-0360: tag definitions first, then links and positions.
+    let mut made: BTreeMap<String, TagRow> = BTreeMap::new();
+    let mut tag_defs: Vec<RestoreTagFields> = Vec::new();
+    let mut defined = std::collections::BTreeSet::new();
+    for (source_id, facts) in &defs {
+        let Some(mapped) = tag_map.tags.get(source_id) else { continue };
+        let (name, state) = (name_of(facts), mapped_state(facts, &tag_map));
+        if !defined.insert(mapped.target.clone()) {
+            // A second source tag mapped by name onto the same tag: this profile keeps its own.
+            for (kind, present) in [(EntryKind::TagName, name.is_some()), (EntryKind::TagState, state.is_some())] {
+                if present {
+                    report.kind(kind.as_str()).kept += 1;
+                }
+            }
+            continue;
+        }
+        if dry_run && mapped.row.is_none() {
+            made.insert(mapped.target.clone(), made_row(mapped, name.clone(), state.clone()));
+        }
+        tag_defs.push(RestoreTagFields { tag_id: mapped.target.clone(), kind: mapped.kind, name, state });
+    }
+    let def_chunks: Vec<Chunk> = tag_defs.chunks(TAG_DEFS_PER_CHUNK).map(|c| Chunk::TagDefs(c.to_vec())).collect();
+    let link_wants: Vec<LinkWant> = targets.iter().filter(|(_, t)| !t.pending).flat_map(|(item, t)| {
+        t.links.iter().map(move |(tag, (linked, pos))| LinkWant { item: item.clone(), tag: tag.clone(), linked: linked.clone(), pos: pos.clone() })
+    }).collect();
+    let link_chunks: Vec<Chunk> = link_wants.chunks(LINKS_PER_CHUNK).map(|c| Chunk::Links(c.to_vec(), made.clone())).collect();
+    let total = (item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len()) as u64;
+    for (done, chunk) in item_chunks.into_iter().chain(note_chunks).chain(def_chunks).chain(link_chunks).enumerate() {
         if cancel.is_cancelled() {
             break;
         }
@@ -795,3 +1033,7 @@ mod tests {
         assert_eq!(validate_input(&input(Path::new("relative")), None, &[]).unwrap_err().code, ErrorCode::InvalidInput);
     }
 }
+
+#[cfg(test)]
+#[path = "run_tag_tests.rs"]
+mod tag_tests;

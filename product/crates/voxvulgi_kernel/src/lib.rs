@@ -12,12 +12,13 @@ pub mod lock_order;
 pub mod save_gate;
 pub mod schema;
 pub mod store;
+pub mod store_ext;
 pub mod time;
 
 pub use command::{CommandDescriptor, Effect};
 pub use error::{ErrorCode, SbError};
 pub use ids::{ItemId, OperationId, SaveId};
-pub use journal_entry::{value_kind_for_field, EntryDraft, EntryKind};
+pub use journal_entry::{subject_of, value_kind_for_field, EntryDraft, EntryKind};
 pub use lock_order::{LockLevel, LockToken, LockViolation};
 pub use save_gate::{CancelFlag, HoldReport, SaveGate, SaveGuard};
 pub use store::{StoreError, StorePort};

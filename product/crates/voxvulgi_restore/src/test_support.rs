@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
+use voxvulgi_annotations::tags::{LINK_COMMIT_SQL, READ_LINKS_SQL, READ_TAGS_SQL, TAG_COMMIT_SQL};
 use voxvulgi_annotations::{commit_outcome, CommitOutcome, PlanOutcome, ITEM_COMMIT_SQL, NOTE_COMMIT_SQL, READ_ITEMS_SQL};
 use voxvulgi_kernel::lock_order;
 use voxvulgi_kernel::{CancelFlag, ErrorCode, SaveGate, SbError, StoreError, StorePort};
@@ -35,6 +36,16 @@ pub struct Tables {
     /// (library_item_id, service, media_id)
     pub sources: Vec<(String, String, String)>,
     pub upkeep: Map<String, Value>,
+    /// WP-0360: `tag` records by tag id and `library_item_tag` records by `<tag_id>.<item_id>`.
+    pub tag: BTreeMap<String, Value>,
+    pub links: BTreeMap<String, Value>,
+}
+
+/// A tag row as `vv_id AS tag_id, ...` reads it.
+fn tag_view(row: &Value) -> Value {
+    let mut out = row.clone();
+    out["tag_id"] = row["vv_id"].clone();
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +132,20 @@ impl StorePort for FakePort {
                 vec![json!(ids.iter().filter(|id| t.sb_item.contains_key(*id)).cloned().collect::<Vec<_>>()),
                      json!(keys.iter().filter_map(|k| t.sb_note.get(k)).map(|n| n["target_id"].clone()).collect::<Vec<_>>())]
             }
+            s if s == READ_TAGS_SQL => {
+                let ids = list(&params["tag_ids"]);
+                vec![json!(ids.iter().filter_map(|id| t.tag.get(id)).filter(|r| r.get("sb_state").is_some_and(|v| !v.is_null())).map(tag_view).collect::<Vec<_>>())]
+            }
+            s if s == READ_LINKS_SQL => {
+                let keys = list(&params["keys"]);
+                vec![json!(keys.iter().filter_map(|k| t.links.get(k)).filter(|r| r.get("sb_tag_id").is_some_and(|v| !v.is_null())).cloned().collect::<Vec<_>>())]
+            }
+            s if s.contains("FROM tag WHERE kind = $k0 AND name_fold = $f0") => {
+                (0..s.lines().count()).map(|i| {
+                    let (kind, fold) = (&params[format!("k{i}")], &params[format!("f{i}")]);
+                    json!(t.tag.values().filter(|r| r["kind"] == *kind && r["name_fold"] == *fold && r["sb_state"] == "active").take(1).map(tag_view).collect::<Vec<_>>())
+                }).collect()
+            }
             s if s.starts_with("SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity") => {
                 vec![json!(t.sources.iter().filter(|(i, _, _)| ids.contains(i)).map(|(i, s, m)| json!([i, s, m])).collect::<Vec<_>>())]
             }
@@ -136,9 +161,19 @@ impl StorePort for FakePort {
             t.upkeep = upkeep.as_object().cloned().unwrap_or_default();
             return Ok(vec![Value::Null]);
         }
-        let table = if sql == ITEM_COMMIT_SQL { &mut t.sb_item } else if sql == NOTE_COMMIT_SQL { &mut t.sb_note } else { panic!("unknown commit {sql}") };
         let rows = params["rows"].as_array().cloned().unwrap_or_default();
-        let current: Vec<u64> = rows.iter().map(|r| table.get(r["key"].as_str().unwrap()).and_then(|row| row["rev"].as_u64()).unwrap_or(0)).collect();
+        // TAG_COMMIT_SQL: a row taking an active fold another active tag of the kind holds answers
+        // the held-fold rev, so nothing is applied.
+        let held: Vec<bool> = rows.iter().map(|r| {
+            let f = &r["fields"];
+            sql == TAG_COMMIT_SQL && f["sb_state"] == "active" && !f["name_fold"].is_null()
+                && t.tag.iter().any(|(key, row)| key != r["key"].as_str().unwrap() && row["kind"] == f["kind"] && row["name_fold"] == f["name_fold"] && row["sb_state"] == "active")
+        }).collect();
+        let table = if sql == ITEM_COMMIT_SQL { &mut t.sb_item } else if sql == NOTE_COMMIT_SQL { &mut t.sb_note }
+            else if sql == TAG_COMMIT_SQL { &mut t.tag } else if sql == LINK_COMMIT_SQL { &mut t.links } else { panic!("unknown commit {sql}") };
+        let current: Vec<u64> = rows.iter().zip(&held).map(|(r, held)| if *held { voxvulgi_annotations::tags::FOLD_HELD_REV } else {
+            table.get(r["key"].as_str().unwrap()).and_then(|row| row["rev"].as_u64()).unwrap_or(0)
+        }).collect();
         let expected: Vec<u64> = rows.iter().map(|r| r["expected_rev"].as_u64().unwrap()).collect();
         if current == expected {
             for row in &rows {
@@ -296,6 +331,24 @@ impl Fake {
         }));
     }
 
+    /// A Sourcebook tag of this profile.
+    pub fn tag(&self, id: &str, kind: &str, name: &str, state: &str, merged_into: Option<&str>) {
+        self.port.0.lock().unwrap().tag.insert(id.into(), json!({
+            "vv_id": id, "name": name, "name_fold": voxvulgi_annotations::tags::fold_tag_name(name), "kind": kind,
+            "sb_state": state, "merged_into": merged_into, "rev": 1, "last_op_id": null, "last_op_hash": null,
+            "field_save": {"tag_name": "00000000-0000-4000-8000-000000000003", "tag_state": "00000000-0000-4000-8000-000000000003"},
+        }));
+    }
+
+    /// A link row of this profile.
+    pub fn link(&self, tag: &str, item: &str, linked: bool, pos: Option<&str>) {
+        self.port.0.lock().unwrap().links.insert(format!("{tag}.{item}"), json!({
+            "item_id": item, "sb_tag_id": tag, "tag_id": if linked { json!(tag) } else { Value::Null }, "linked": linked, "pos": pos,
+            "item_created_at_ms": 1, "rev": 1, "last_op_id": null, "last_op_hash": null,
+            "field_save": {"linked": "00000000-0000-4000-8000-000000000004"},
+        }));
+    }
+
     pub fn source(&self, item: &str, service: &str, media_id: &str) {
         self.port.0.lock().unwrap().sources.push((item.into(), service.into(), media_id.into()));
     }
@@ -373,4 +426,28 @@ pub fn draft(kind: voxvulgi_kernel::EntryKind, item: &str, path: Option<&str>, h
         save_id: crate::new_uuid_v4(), op_id: Some(crate::new_uuid_v4()), actor: "operator".into(), actor_verified: true,
         at_ms: 1_764_000_000_000,
     }
+}
+
+/// Folded definition facts of one source tag (seq 1 for both lines).
+pub fn tag_facts(id: &str, kind: &str, name: Option<&str>, state: Option<&str>) -> voxvulgi_journal::TagFacts {
+    let value = |after: Value| voxvulgi_journal::FoldValue { seq: 1, rev: 1, save_id: crate::new_uuid_v4(), after };
+    voxvulgi_journal::TagFacts { tag_id: id.into(), kind: kind.into(), name: name.map(|n| value(json!(n))), state: state.map(|s| value(json!(s))) }
+}
+
+/// A `tag.name` or `tag.state` line of a source tag.
+pub fn tag_draft(kind: voxvulgi_kernel::EntryKind, tag: &str, tag_kind: &str, after: Value) -> voxvulgi_kernel::EntryDraft {
+    let key = Map::from_iter([("tag_id".to_string(), json!(tag)), ("tag_kind".to_string(), json!(tag_kind))]);
+    voxvulgi_kernel::EntryDraft {
+        kind, key, field: kind.field().unwrap().into(), rev: 1, after,
+        save_id: crate::new_uuid_v4(), op_id: Some(crate::new_uuid_v4()), actor: "operator".into(), actor_verified: true,
+        at_ms: 1_764_000_000_000,
+    }
+}
+
+/// A `tag.link` or `tag.pos` line of a source item.
+pub fn link_draft(kind: voxvulgi_kernel::EntryKind, item: &str, tag: &str, tag_kind: &str, after: Value) -> voxvulgi_kernel::EntryDraft {
+    let mut d = draft(kind, item, None, None, after);
+    d.key.insert("tag_id".into(), json!(tag));
+    d.key.insert("tag_kind".into(), json!(tag_kind));
+    d
 }

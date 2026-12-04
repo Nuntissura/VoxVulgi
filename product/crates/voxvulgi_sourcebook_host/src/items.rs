@@ -110,8 +110,31 @@ pub(crate) fn host_save(
     host: &Host, command: &'static str, op: &str, actor: &str, items: usize, cancel: &CancelFlag,
     plan_fn: impl FnMut() -> Result<voxvulgi_annotations::PlanOutcome, SbError>, on_stale: OnStale,
 ) -> Result<SaveResult, SbError> {
+    host_save_observed(host, command, op, actor, items, cancel, plan_fn, on_stale, &|_| {})
+}
+
+/// `host_save` that also hands each `sourcebook_save` trace row to `on_save` (bulk runs read the
+/// gate hold from it, WP-0360 remediation D4).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn host_save_observed(
+    host: &Host, command: &'static str, op: &str, actor: &str, items: usize, cancel: &CancelFlag,
+    mut plan_fn: impl FnMut() -> Result<voxvulgi_annotations::PlanOutcome, SbError>, on_stale: OnStale, on_save: &dyn Fn(&Value),
+) -> Result<SaveResult, SbError> {
+    // D9: every album order key a link save writes is unique in its album (all link saves pass here).
+    let plan_fn = || match plan_fn()? {
+        voxvulgi_annotations::PlanOutcome::Planned(mut plan) if plan.commit_sql == voxvulgi_annotations::LINK_COMMIT_SQL => {
+            crate::collections::unique_album_keys(host.port(), &mut plan)?;
+            Ok(voxvulgi_annotations::PlanOutcome::Planned(plan))
+        }
+        other => Ok(other),
+    };
     let journal = host.journal();
-    let trace = |event: &str, details: Value, level: &str| host.emit(event, details, level);
+    let trace = |event: &str, details: Value, level: &str| {
+        if event == "sourcebook_save" {
+            on_save(&details);
+        }
+        host.emit(event, details, level)
+    };
     let on_state = |state: &'static str| host.operations.set(op, state, cancel);
     let env = SaveEnv {
         gate: host.gate,
@@ -125,7 +148,9 @@ pub(crate) fn host_save(
     let result = run_save(&env, command, op, items, cancel, plan_fn, on_stale);
     if let Ok(SaveResult::Applied { plan, .. }) = &result {
         let created = plan.expected.iter().filter(|(_, rev)| *rev == 0).count() as u64;
-        if created > 0 {
+        // Only sb_item and sb_note rows are counted (tag and link rows are not, WP-0360).
+        let counted = plan.commit_sql.contains("'sb_note'") || plan.commit_sql.contains("'sb_item'");
+        if created > 0 && counted {
             if let (Ok(mut counts), Some(journal)) = (host.row_counts.lock(), host.journal()) {
                 let table = if plan.commit_sql.contains("'sb_note'") { "sb_note" } else { "sb_item" };
                 *counts.entry(table.into()).or_insert(0) += created;
@@ -147,6 +172,7 @@ pub(crate) fn item_get(host: &Host, input: &Value) -> Result<Value, SbError> {
         "note": note.map(|n| json!({"text": n.text, "rev": n.rev, "updated_at_ms": n.updated_at_ms})),
         "hidden_everywhere": row.as_ref().is_some_and(|r| r.hidden_everywhere),
         "item_rev": row.as_ref().map_or(0, |r| r.rev),
+        "links": crate::collections::item_links(host, id.as_str())?,
     }))
 }
 

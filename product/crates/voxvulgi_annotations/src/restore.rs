@@ -25,7 +25,8 @@ pub struct RestoreItemFields {
     pub removed: Option<bool>,
 }
 
-/// Per kind wire name (`note.text`, `item.hidden_everywhere`, `item.hash`, `item.removed`).
+/// Per kind wire name (`note.text`, `item.hidden_everywhere`, `item.hash`, `item.removed`, and
+/// from WP-0360 `tag.name`, `tag.state`, `tag.link`, `tag.pos`).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RestoreTally {
     pub written: BTreeMap<String, u64>,
@@ -34,7 +35,7 @@ pub struct RestoreTally {
 }
 
 impl RestoreTally {
-    fn count(map: &mut BTreeMap<String, u64>, kind: EntryKind) {
+    pub(crate) fn count(map: &mut BTreeMap<String, u64>, kind: EntryKind) {
         *map.entry(kind.as_str().to_owned()).or_default() += 1;
     }
 
@@ -62,7 +63,7 @@ fn fill(has_value: bool, equal: bool) -> Fill {
     }
 }
 
-fn check_count(items: usize, what: &str) -> Result<(), SbError> {
+pub(crate) fn check_count(items: usize, what: &str) -> Result<(), SbError> {
     if items == 0 {
         return Err(SbError::invalid_input(format!("Send at least one {what} to restore.")));
     }
@@ -88,7 +89,7 @@ fn check_entries(entries: &[EntryDraft]) -> Result<(), SbError> {
     check_chunk_bytes(entries)
 }
 
-fn outcome(rows: Vec<(String, u64, Value)>, entries: Vec<EntryDraft>, commit_sql: &'static str, tally: RestoreTally) -> Result<(PlanOutcome, RestoreTally), SbError> {
+pub(crate) fn outcome(rows: Vec<(String, u64, Value)>, entries: Vec<EntryDraft>, commit_sql: &'static str, tally: RestoreTally) -> Result<(PlanOutcome, RestoreTally), SbError> {
     if rows.is_empty() {
         let value = json!({"tally": tally, "journal_seqs": null, "retries": 0});
         return Ok((PlanOutcome::NothingToDo(value), tally));

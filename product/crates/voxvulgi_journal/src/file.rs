@@ -14,8 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use voxvulgi_kernel::{EntryDraft, EntryKind};
 
-/// A segment is closed when the next chunk would take it past this size.
-pub const SEGMENT_MAX_BYTES: u64 = 67_108_864;
+/// A segment is closed when the next chunk would take it past this size. WP-0360 D8
+/// (VV-0360-TD-038): 8 MiB (64 MiB before), so `Journal::open`, which reads and checks the whole
+/// last segment, stays short; a last segment already at or above this size (written by an earlier
+/// build) is closed at open and the next chunk starts a new segment.
+pub const SEGMENT_MAX_BYTES: u64 = 8_388_608;
 /// A checkpoint line follows every this many other lines.
 pub const CHECKPOINT_EVERY: u64 = 100;
 /// save_id of lines that belong to no save (checkpoints, voids of lines no longer in memory).
@@ -23,6 +26,8 @@ pub(crate) const NIL_SAVE_ID: &str = "00000000-0000-0000-0000-000000000000";
 pub(crate) const SYSTEM_ACTOR: &str = "voxvulgi";
 const RECENT_LINES: usize = 4096;
 const TAIL_WINDOW: u64 = 4 * MAX_LINE_BYTES as u64 + 4;
+/// Bytes read per step when a tail read walks a segment backward from its end (WP-0360 D7).
+const TAIL_BLOCK: u64 = 256 * 1024;
 
 pub struct JournalConfig {
     pub primary_dir: PathBuf,
@@ -32,7 +37,7 @@ pub struct JournalConfig {
 }
 
 impl JournalConfig {
-    /// Defaults: segments of 64 MiB, a checkpoint every 100 lines.
+    /// Defaults: segments of 8 MiB ([`SEGMENT_MAX_BYTES`]), a checkpoint every 100 lines.
     pub fn new(primary_dir: PathBuf, mirror_dir: PathBuf) -> Self {
         JournalConfig { primary_dir, mirror_dir, segment_max_bytes: SEGMENT_MAX_BYTES, checkpoint_every: CHECKPOINT_EVERY }
     }
@@ -524,11 +529,78 @@ impl Journal {
 
     /// Lines with seq above `seq`, oldest first, with their bytes; reads only the segments that
     /// hold them and checks their chain. More than `max_bytes` is TooLarge.
+    ///
+    /// WP-0360 D7: each segment is read backward from its end in [`TAIL_BLOCK`] steps and only the
+    /// lines down to the first one with seq at or below `seq` are decoded, so the startup repair's
+    /// tail of a few hundred lines costs a few hundred KiB, not the whole segment. A line
+    /// that does not decode makes the read fall back to the forward scan of the segments, which
+    /// reports the damaged line by its number as before.
     pub fn raw_lines_after(&self, seq: u64, max_bytes: u64) -> Result<Vec<(Vec<u8>, Line)>, JournalError> {
         let (segments, last_seq) = {
             let p = self.lock();
             (p.segments.clone(), p.last_seq())
         };
+        let mut newest_first: Vec<(Vec<u8>, Line)> = Vec::new();
+        let mut total = 0u64;
+        'segments: for segment in segments.iter().rev() {
+            if segment.bytes == 0 {
+                continue;
+            }
+            let path = self.config.primary_dir.join(segment_name(segment.number));
+            let mut pos = segment.bytes;
+            // Bytes after `pos` that are not yet split into lines (the end of a line whose start
+            // lies before `pos`).
+            let mut rest: Vec<u8> = Vec::new();
+            while pos > 0 {
+                let start = pos.saturating_sub(TAIL_BLOCK);
+                let mut block = read_range(&path, start, pos - start).map_err(|e| JournalError::Unavailable { dir: self.config.primary_dir.clone(), reason: e.to_string() })?;
+                self.read_bytes.fetch_add(block.len() as u64, Ordering::Relaxed);
+                block.extend_from_slice(&rest);
+                let mut cut = block.len();
+                loop {
+                    let line_start = match block[..cut - 1].iter().rposition(|b| *b == b'\n') {
+                        Some(i) => i + 1,
+                        None if start == 0 => 0,
+                        None => break,
+                    };
+                    let line_bytes = &block[line_start..cut];
+                    let Ok(line) = decode_line(line_bytes) else {
+                        return self.raw_lines_after_forward(&segments, last_seq, seq, max_bytes);
+                    };
+                    cut = line_start;
+                    if line.seq <= seq {
+                        break 'segments;
+                    }
+                    if line.seq <= last_seq {
+                        total += line_bytes.len() as u64;
+                        if total > max_bytes {
+                            return Err(JournalError::TooLarge { bytes: total as usize });
+                        }
+                        newest_first.push((line_bytes.to_vec(), line));
+                    }
+                    if cut == 0 {
+                        break;
+                    }
+                }
+                block.truncate(cut);
+                rest = block;
+                pos = start;
+            }
+        }
+        newest_first.reverse();
+        let out = newest_first;
+        if let Some((_, first)) = out.first() {
+            if first.seq != seq + 1 {
+                return Err(JournalError::ChainBroken { seq: seq + 1 });
+            }
+        }
+        verify_chain(&out)?;
+        Ok(out)
+    }
+
+    /// The forward scan of every segment that may hold lines above `seq` (from its byte 0), used
+    /// when a line of the backward read does not decode: it names the damaged line's number.
+    fn raw_lines_after_forward(&self, segments: &[Segment], last_seq: u64, seq: u64, max_bytes: u64) -> Result<Vec<(Vec<u8>, Line)>, JournalError> {
         let mut out = Vec::new();
         let mut total = 0u64;
         for (index, segment) in segments.iter().enumerate() {
@@ -835,5 +907,256 @@ mod tests {
         for bad in ["sbj_1.jsonl", "sbj_0000000a.jsonl", "Mina_00000001.jsonl", "sbj_00000001.json"] {
             assert!(segment_number(bad).is_none(), "{bad}");
         }
+    }
+    /// The segment size before WP-0360 D8; the D7 test keeps it to read a segment of that size.
+    const LEGACY_SEGMENT_BYTES: u64 = 67_108_864;
+
+    /// One canonical note line as `encode_line` writes it (checked against it in the test), made
+    /// by formatting so a 64 MiB segment is written in seconds in a debug build.
+    fn big_line(seq: u64, prev: &str, text: &str) -> Vec<u8> {
+        use crate::test_support::{OP, SAVE};
+        let mut line = format!(
+            r#"{{"actor":"operator","actor_verified":true,"after":"{text}","at_ms":1764000000000,"field":"text","key":{{"hash":null,"item_id":"big{seq}","media_id":null,"media_path":null,"service":null}},"kind":"note.text","op_id":"{OP}","prev":"{prev}","rev":1,"save_id":"{SAVE}","seq":{seq},"v":1}}"#
+        )
+        .into_bytes();
+        line.push(b'\n');
+        line
+    }
+
+    #[test]
+    fn wp0360_d7_tail_read_of_64_mib_segment() {
+        // A single segment of about 63 MiB (the size the WP-0360 bulk runs left: 106,536 to
+        // 112,968 lines, 61 to 65 MB), then appends through the journal with its checkpoints.
+        let dir = test_dir("d7_tail");
+        let primary = dir.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        let text = "t".repeat(420);
+        assert_eq!(big_line(1, ZERO_PREV, &text), encode_line(1, ZERO_PREV, &note("big1", 1, &text)).unwrap(), "the template is the canonical line");
+        let target = LEGACY_SEGMENT_BYTES - 1_048_576;
+        let mut bytes: Vec<u8> = Vec::with_capacity(target as usize + 4_096);
+        let mut prev = ZERO_PREV.to_string();
+        let mut seq = 0u64;
+        while (bytes.len() as u64) < target {
+            seq += 1;
+            let line = big_line(seq, &prev, &text);
+            prev = line_sha256(&line);
+            bytes.extend_from_slice(&line);
+        }
+        fs::write(primary.join(segment_name(1)), &bytes).unwrap();
+        // the journal as builds before WP-0360 D8 kept it: the 64 MiB segment stays active
+        let mut legacy = config(&dir);
+        legacy.segment_max_bytes = LEGACY_SEGMENT_BYTES;
+        let started = std::time::Instant::now();
+        let journal = Journal::open(legacy).unwrap();
+        let open_ms = started.elapsed().as_millis();
+        assert_eq!(journal.last().unwrap().seq, seq);
+        // the repair's tail after appends: checkpoints come every 100 lines
+        for chunk in 0..7 {
+            journal.append(&(0..50).map(|i| note(&format!("tail{chunk}_{i}"), 1, "tail text")).collect::<Vec<_>>()).unwrap();
+        }
+        let status = journal.status();
+        assert_eq!(status.segments, 1, "one segment");
+        assert!(status.bytes > 62 * 1_048_576 && status.bytes < LEGACY_SEGMENT_BYTES, "{} bytes", status.bytes);
+        let last = journal.last().unwrap().seq;
+        let from = journal.last_checkpoint_seq().saturating_sub(202);
+        assert!(last - from >= 200 && last - from <= 400, "tail of {} lines", last - from);
+        let before = journal.io_counts().2;
+        let started = std::time::Instant::now();
+        let tail = journal.lines_after(from, 64 * 1_048_576).unwrap();
+        let tail_ms = started.elapsed().as_millis();
+        let read = journal.io_counts().2 - before;
+        assert_eq!(tail.first().unwrap().seq, from + 1);
+        assert_eq!(tail.last().unwrap().seq, last);
+        assert_eq!(tail.len() as u64, last - from);
+        assert!(read <= 4 * 1_048_576, "the tail read {read} bytes");
+        assert!(tail_ms < 200, "the tail read took {tail_ms} ms");
+        // the same lines as the forward scan of the whole segment (the WP-0359 read)
+        let segments = journal.lock().segments.clone();
+        let started = std::time::Instant::now();
+        let forward = journal.raw_lines_after_forward(&segments, last, from, 64 * 1_048_576).unwrap();
+        let forward_ms = started.elapsed().as_millis();
+        let raw = journal.raw_lines_after(from, 64 * 1_048_576).unwrap();
+        assert_eq!(raw, forward);
+        // deeper reads cost what they read: 5,000 lines, then everything
+        let before = journal.io_counts().2;
+        let deep = journal.raw_lines_after(last - 5_000, 64 * 1_048_576).unwrap();
+        let deep_read = journal.io_counts().2 - before;
+        assert_eq!(deep, journal.raw_lines_after_forward(&segments, last, last - 5_000, 64 * 1_048_576).unwrap());
+        assert!(deep_read < 8 * 1_048_576, "5,000 lines read {deep_read} bytes");
+        let all = journal.raw_lines_after(0, u64::MAX).unwrap();
+        assert_eq!(all.len() as u64, last);
+        assert!(matches!(journal.lines_after(0, 1_048_576), Err(JournalError::TooLarge { .. })));
+        assert!(journal.lines_after(last, 10).unwrap().is_empty());
+        println!("d7: segment {} bytes, {} lines; open {open_ms} ms; tail of {} lines read {read} bytes in {tail_ms} ms; forward scan {forward_ms} ms; 5,000 lines read {deep_read} bytes", status.bytes, last, tail.len());
+    }
+
+    #[test]
+    fn wp0360_d7_damaged_tail_line_named_as_before() {
+        // A line in the tail that does not decode: the backward read falls back to the forward
+        // scan, which names the segment and line number; a changed line that still decodes breaks
+        // the chain.
+        let dir = test_dir("d7_damage");
+        let mut cfg = config(&dir);
+        cfg.segment_max_bytes = 6_000;
+        cfg.checkpoint_every = 1_000;
+        let journal = Journal::open(cfg).unwrap();
+        for i in 0..60 {
+            journal.append(&[note(&format!("d{i}"), 1, "damage text")]).unwrap();
+        }
+        let segments = journal.lock().segments.clone();
+        assert!(segments.len() > 3);
+        let lastseg = segments.last().unwrap().clone();
+        let path = dir.join("primary").join(segment_name(lastseg.number));
+        let original = fs::read(&path).unwrap();
+        let (raw, _) = complete_lines(&original);
+        assert!(raw.len() >= 3);
+        let k = raw.len() - 3; // the third line from the end of the last segment
+        let line_end: usize = raw[..=k].iter().map(|l| l.len()).sum();
+        // its "v":1 becomes "v":2 (same length; the line no longer decodes)
+        let mut damaged = original.clone();
+        let offset = line_end - 7;
+        assert_eq!(&damaged[offset..offset + 7], b"\"v\":1}\n");
+        damaged[offset + 4] = b'2';
+        fs::write(&path, &damaged).unwrap();
+        let last = journal.last().unwrap().seq;
+        let name = segment_name(lastseg.number);
+        match journal.lines_after(last - 5, u64::MAX) {
+            Err(JournalError::Corrupt { segment, line, .. }) => assert_eq!((segment, line), (name.clone(), k as u64 + 1)),
+            other => panic!("{other:?}"),
+        }
+        // a damaged line older than the tail is not read
+        assert_eq!(journal.lines_after(last - 1, u64::MAX).unwrap().len(), 1, "the stop line is the second from the end");
+        // a line that decodes but differs: the next line's prev no longer matches
+        let mut changed = original.clone();
+        let line_start = line_end - raw[k].len();
+        let text_at = line_start + raw[k].windows(11).position(|w| w == b"damage text").unwrap();
+        changed[text_at] = b'D';
+        fs::write(&path, &changed).unwrap();
+        assert!(matches!(journal.lines_after(last - 5, u64::MAX), Err(JournalError::ChainBroken { .. })));
+        fs::write(&path, &original).unwrap();
+        assert_eq!(journal.lines_after(last - 5, u64::MAX).unwrap().len(), 5);
+    }
+
+    /// A segment file of canonical note lines from seq 1 up to at least `target` bytes; returns
+    /// the last seq.
+    fn write_big_segment(path: &Path, target: u64) -> u64 {
+        let text = "t".repeat(420);
+        let mut bytes: Vec<u8> = Vec::with_capacity(target as usize + 4_096);
+        let mut prev = ZERO_PREV.to_string();
+        let mut seq = 0u64;
+        while (bytes.len() as u64) < target {
+            seq += 1;
+            let line = big_line(seq, &prev, &text);
+            prev = line_sha256(&line);
+            bytes.extend_from_slice(&line);
+        }
+        fs::write(path, &bytes).unwrap();
+        seq
+    }
+
+    /// Line `k` (0-based) of a segment file: its "v":1 becomes "v":2 (same length; it no longer
+    /// decodes). Returns the original bytes.
+    fn damage_line(path: &Path, k: usize) -> Vec<u8> {
+        let original = fs::read(path).unwrap();
+        let (raw, _) = complete_lines(&original);
+        let end: usize = raw[..=k].iter().map(|l| l.len()).sum();
+        let mut damaged = original.clone();
+        assert_eq!(&damaged[end - 7..end], b"\"v\":1}\n");
+        damaged[end - 3] = b'2';
+        fs::write(path, &damaged).unwrap();
+        original
+    }
+
+    #[test]
+    fn wp0360_d8_segment_size_8_mib() {
+        assert_eq!(SEGMENT_MAX_BYTES, 8_388_608);
+        let cfg = JournalConfig::new(PathBuf::from("p"), PathBuf::from("m"));
+        assert_eq!((cfg.segment_max_bytes, cfg.checkpoint_every), (8_388_608, 100));
+        // Journal::open on a last segment of just under 8 MiB (the largest it gets now)
+        let dir = test_dir("d8_open_8mib");
+        let primary = dir.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        let last = write_big_segment(&primary.join(segment_name(1)), SEGMENT_MAX_BYTES - 4_096);
+        let started = std::time::Instant::now();
+        let journal = Journal::open(config(&dir)).unwrap();
+        let open_ms = started.elapsed().as_millis();
+        assert_eq!(journal.last().unwrap().seq, last);
+        let status = journal.status();
+        assert_eq!(status.segments, 1);
+        // the next chunk would pass 8 MiB: it starts segment 2
+        journal.append(&(0..10).map(|i| note(&format!("n{i}"), 1, &"x".repeat(1_000))).collect::<Vec<_>>()).unwrap();
+        assert_eq!(journal.status().segments, 2);
+        assert_eq!(fs::metadata(primary.join(segment_name(1))).unwrap().len(), status.bytes, "segment 1 is closed as it was");
+        println!("d8: open of an 8 MiB last segment ({} bytes, {last} lines) took {open_ms} ms", status.bytes);
+    }
+
+    #[test]
+    fn wp0360_d8_legacy_64_mib_segment_rolls_at_next_chunk() {
+        // A last segment of about 63 MiB written by a build before D8.
+        let dir = test_dir("d8_legacy");
+        let primary = dir.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        let legacy_path = primary.join(segment_name(1));
+        let legacy_last = write_big_segment(&legacy_path, LEGACY_SEGMENT_BYTES - 1_048_576);
+        let legacy_len = fs::metadata(&legacy_path).unwrap().len();
+        let started = std::time::Instant::now();
+        let journal = Journal::open(config(&dir)).unwrap();
+        let legacy_open_ms = started.elapsed().as_millis();
+        assert_eq!((journal.last().unwrap().seq, journal.status().segments), (legacy_last, 1));
+        // the next appended chunk goes to segment 2; segment 1 is not written again
+        let chunk: Vec<EntryDraft> = (0..20).map(|i| note(&format!("after{i}"), 1, "after the roll")).collect();
+        let appended = journal.append(&chunk).unwrap();
+        assert_eq!(appended[0].seq, legacy_last + 1);
+        let status = journal.status();
+        assert_eq!(status.segments, 2);
+        assert_eq!(fs::metadata(&legacy_path).unwrap().len(), legacy_len, "the 64 MiB segment is closed");
+        let second = primary.join(segment_name(2));
+        let (lines, _) = {
+            let bytes = fs::read(&second).unwrap();
+            let (raw, used) = complete_lines(&bytes);
+            (raw.iter().map(|b| decode_line(b).unwrap()).collect::<Vec<_>>(), used)
+        };
+        assert_eq!(lines.first().unwrap().seq, legacy_last + 1, "segment 2 starts with the chunk");
+        assert!(lines.iter().any(|l| l.kind == EntryKind::Checkpoint), "the chunk closes with its checkpoint");
+        // the chain runs across the two segments
+        let across = journal.raw_lines_after(legacy_last - 3, u64::MAX).unwrap();
+        assert_eq!(across.first().unwrap().1.seq, legacy_last - 2);
+        assert_eq!(across.last().unwrap().1.seq, journal.last().unwrap().seq);
+        // a second chunk stays in segment 2
+        journal.append(&chunk).unwrap();
+        assert_eq!(journal.status().segments, 2);
+        let last = journal.last().unwrap().seq;
+        drop(journal);
+
+        // Open now checks only the last segment: a line in the middle of segment 1 that does not
+        // decode is not read (only segment 1's first and last lines are), and open is quick.
+        let original_legacy = damage_line(&legacy_path, (legacy_last / 2) as usize);
+        let started = std::time::Instant::now();
+        let reopened = Journal::open(config(&dir)).unwrap();
+        let reopen_ms = started.elapsed().as_millis();
+        assert_eq!(reopened.last().unwrap().seq, last);
+        assert!(reopened.last_checkpoint_seq() > legacy_last, "the checkpoint is found in segment 2");
+        assert!(reopen_ms < 2_000, "open of the small last segment took {reopen_ms} ms");
+        drop(reopened);
+        fs::write(&legacy_path, &original_legacy).unwrap();
+        // a damaged line in segment 2 is found by open, named by segment and line
+        let original_second = damage_line(&second, 3);
+        match Journal::open(config(&dir)) {
+            Err(JournalError::Corrupt { segment, line, .. }) => assert_eq!((segment, line), (segment_name(2), 4)),
+            Ok(_) => panic!("open read past a damaged line of the last segment"),
+            Err(other) => panic!("{other:?}"),
+        }
+        fs::write(&second, &original_second).unwrap();
+        // the chain link between segments is still checked: segment 2's first line must follow
+        // segment 1's last line
+        let original_tail = fs::read(&legacy_path).unwrap();
+        let mut changed = original_tail.clone();
+        let at = original_tail.windows(5).rposition(|w| w == b"ttttt").unwrap();
+        changed[at] = b'T';
+        fs::write(&legacy_path, &changed).unwrap();
+        assert!(matches!(Journal::open(config(&dir)), Err(JournalError::ChainBroken { .. })));
+        fs::write(&legacy_path, &original_tail).unwrap();
+        assert_eq!(Journal::open(config(&dir)).unwrap().last().unwrap().seq, last);
+        println!("d8: open with a 64 MiB last segment ({legacy_len} bytes, {legacy_last} lines) took {legacy_open_ms} ms; after the roll open took {reopen_ms} ms");
     }
 }

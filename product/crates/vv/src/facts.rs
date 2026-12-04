@@ -1,15 +1,21 @@
 //! The facts of a safety copy, read with the same read-only reader and item fold as restore
 //! (VV-0364-TD-009, TD-010), and the neutral facts file of `vv rebuild` (VV-0364-TD-027).
+//! WP-0360 (VV-0360-TD-024): tag definitions (`tag.name`, `tag.state`) fold per tag id with the
+//! journal crate's `DefinitionFolder`; links (`tag.link`, `tag.pos`) per item and tag. The facts
+//! file's header gains `tags` and each item line `links` when the copy holds any, so the files of
+//! copies without tag lines are byte-identical to those of WP-0364.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-use voxvulgi_journal::{check_source, encode_canonical, fold_source, ItemFacts, ItemFolder, JournalError, SourceSummary};
+use voxvulgi_journal::{check_source, encode_canonical, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, JournalError, SourceSummary, TagFacts};
 
 /// Facts of the good lines (seq 1 to `summary.last_good_seq`).
 pub struct Facts {
     pub summary: SourceSummary,
     pub items: BTreeMap<String, ItemFacts>,
+    /// WP-0360: tag and album definitions per tag id.
+    pub tags: BTreeMap<String, TagFacts>,
     at_ms: BTreeMap<u64, i64>,
 }
 
@@ -17,43 +23,102 @@ pub struct Facts {
 pub fn read_facts(dir: &Path) -> Result<Facts, JournalError> {
     let summary = check_source(dir, u64::MAX)?;
     let mut folder = ItemFolder::default();
+    let mut definitions = DefinitionFolder::default();
     let mut at_ms = BTreeMap::new();
     fold_source(dir, &summary, &mut |line| {
         at_ms.insert(line.seq, line.at_ms);
         folder.push(line);
+        definitions.push(line);
     })?;
-    Ok(Facts { summary, items: folder.finish(), at_ms })
+    Ok(Facts { summary, items: folder.finish(), tags: definitions.finish(), at_ms })
 }
 
 impl Facts {
-    /// Folded facts per kind wire name (items with a value of that kind).
+    /// Folded facts per kind wire name: items with a value of that kind; for `tag.link` and
+    /// `tag.pos` the (item, tag) pairs with that fact; for `tag.name` and `tag.state` the tags
+    /// with that fact (the in-app restore preview's "in the copy" counts).
     pub fn facts_per_kind(&self) -> BTreeMap<String, u64> {
-        let mut out = BTreeMap::new();
+        let mut out: BTreeMap<String, u64> = BTreeMap::new();
+        let mut count = |kind: &str| *out.entry(kind.to_owned()).or_default() += 1;
         for facts in self.items.values() {
             for kind in facts.values.keys() {
-                *out.entry(kind.as_str().to_owned()).or_default() += 1;
+                count(kind.as_str());
+            }
+            for link in facts.links.values() {
+                if link.linked.is_some() {
+                    count("tag.link");
+                }
+                if link.pos.is_some() {
+                    count("tag.pos");
+                }
+            }
+        }
+        for tag in self.tags.values() {
+            if tag.name.is_some() {
+                count("tag.name");
+            }
+            if tag.state.is_some() {
+                count("tag.state");
             }
         }
         out
     }
 
-    /// One item as `{identity {hash, service, media_id, media_path, item_id}, facts {<kind>: {after, seq, at_ms}}}`.
+    fn at(&self, value: &FoldValue) -> i64 {
+        self.at_ms.get(&value.seq).copied().unwrap_or(0)
+    }
+
+    /// One item as `{identity {hash, service, media_id, media_path, item_id}, facts {<kind>: {after,
+    /// seq, at_ms}}}`, plus `links {<tag_id>: {linked, pos, seq, at_ms}}` when it has any (`seq` and
+    /// `at_ms` of the later of its two facts; an absent fact is null).
     pub fn item_value(&self, facts: &ItemFacts) -> Value {
         let id = &facts.identity;
         let mut by_kind = Map::new();
         for (kind, value) in &facts.values {
-            by_kind.insert(
-                kind.as_str().to_owned(),
-                json!({"after": value.after, "seq": value.seq, "at_ms": self.at_ms.get(&value.seq).copied().unwrap_or(0)}),
-            );
+            by_kind.insert(kind.as_str().to_owned(), json!({"after": value.after, "seq": value.seq, "at_ms": self.at(value)}));
         }
-        json!({
+        let mut item = json!({
             "identity": {"hash": id.hash, "service": id.service, "media_id": id.media_id, "media_path": id.media_path, "item_id": id.item_id},
             "facts": by_kind,
-        })
+        });
+        if !facts.links.is_empty() {
+            let mut links = Map::new();
+            for (tag_id, link) in &facts.links {
+                let latest = [&link.linked, &link.pos].into_iter().flatten().max_by_key(|v| v.seq);
+                links.insert(
+                    tag_id.clone(),
+                    json!({
+                        "linked": link.linked.as_ref().map(|v| v.after.clone()),
+                        "pos": link.pos.as_ref().map(|v| v.after.clone()),
+                        "seq": latest.map(|v| v.seq),
+                        "at_ms": latest.map(|v| self.at(v)),
+                    }),
+                );
+            }
+            item["links"] = Value::Object(links);
+        }
+        item
     }
 
-    /// The facts file: a header line `{v, kind: "vv.facts", head_sha, last_seq, partial, items}`,
+    /// The tags of the header: `[{tag_id, kind, name, state}]` sorted by tag id.
+    pub fn tags_value(&self) -> Value {
+        Value::Array(
+            self.tags
+                .values()
+                .map(|t| {
+                    json!({
+                        "tag_id": t.tag_id,
+                        "kind": t.kind,
+                        "name": t.name.as_ref().map(|v| v.after.clone()),
+                        "state": t.state.as_ref().map(|v| v.after.clone()),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// The facts file: a header line `{v, kind: "vv.facts", head_sha, last_seq, partial, items}`
+    /// (plus `tags` when the copy holds tag definitions),
     /// then one line per item sorted by item id, each RFC 8785 bytes plus `\n`.
     pub fn file_bytes(&self) -> Result<Vec<u8>, JournalError> {
         let header = json!({
@@ -64,6 +129,10 @@ impl Facts {
             "partial": self.summary.damage.is_some(),
             "items": self.items.len(),
         });
+        let mut header = header;
+        if !self.tags.is_empty() {
+            header["tags"] = self.tags_value();
+        }
         let mut out = encode_canonical(&header)?;
         out.push(b'\n');
         for facts in self.items.values() {

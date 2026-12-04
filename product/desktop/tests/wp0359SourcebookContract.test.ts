@@ -66,7 +66,7 @@ test("the agent ids of interface.frontend exist, follow the action id pattern an
 test("the manual has one plain-text 'Notes and hide' topic with the contract's content; the gallery topic says All is pictures and videos", () => {
   assert.equal(topic("Notes and hide").length, 1);
   const body: string = topic("Notes and hide")[0].body;
-  for (const needle of ["Saved", "Changed elsewhere", "Undo", "Reload", "Hide everywhere", "Hidden kind", "Show again", "The Media Library page still shows hidden items", "safety copy", "Options > Diagnostics > Sourcebook safety copy", "Move folder…", "Use default folder", "same disk", "sourcebook.note.set", "sourcebook.item.hidden.set", "operation_id", "expected_rev", "sb-viewer-note", "sb-viewer-hide-undo", "data-has-note", "Find does not search note words yet"]) {
+  for (const needle of ["Saved", "Changed elsewhere", "Undo", "Reload", "Hide everywhere", "Hidden kind", "Show again", "The Media Library page still shows hidden items", "safety copy", "Options > Diagnostics > Sourcebook safety copy", "Move folder…", "Use default folder", "same disk", "sourcebook.note.set", "sourcebook.item.hidden.set", "operation_id", "expected_rev", "sb-viewer-note", "sb-viewer-hide-undo", "data-has-note", "Find also searches note words"]) {
     assert.ok(body.includes(needle), needle);
   }
   assert.doesNotMatch(body, /<\/?(?:p|br|div|span|a|b|i|em|strong|ul|ol|li|code|h\d)\b[^>]*>|\*\*|^#|\]\(/m, "plain text, no HTML or Markdown");
