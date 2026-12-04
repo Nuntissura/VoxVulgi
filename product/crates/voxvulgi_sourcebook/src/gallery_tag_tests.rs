@@ -24,7 +24,7 @@ fn page_all(port: &FakeStore, view: View, filters: &Filters, favourites: &[Strin
 #[test]
 fn wp0360_moved_plans_unchanged_statements() {
     let statements = plan_statements();
-    let old: Vec<&(&str, String, Value)> = statements.iter().filter(|(plan, _, _)| !matches!(*plan, "tag_index" | "album_order")).collect();
+    let old: Vec<&(&str, String, Value)> = statements.iter().filter(|(plan, _, _)| matches!(*plan, "index_walk" | "kind_index" | "hidden_index")).collect();
     // WP-0359's plans: index_walk 1 + 2, kind_index 11 + 22, hidden_index 1 + 2 statements.
     assert_eq!(old.len(), 39);
     assert_eq!(old[0].1, "SELECT VALUE [vv_id, created_at_ms, media_path, width, height, video_codec, audio_codec, title, duration_ms, source_type, source_uri, container, thumbnail_path, file_status] FROM library_item WHERE file_status = 'available' ORDER BY created_at_ms DESC, id DESC LIMIT 400;");
@@ -69,7 +69,7 @@ fn wp0360_album_order_by_pos_then_item() {
     }
     store.lib("x", 10, "m/x.jpg");
     store.link(&album, "x", false, None, 10, 1);
-    let filters = Filters { tag_ids: vec![], album_id: Some(album.clone()) };
+    let filters = Filters { tag_ids: vec![], album_id: Some(album.clone()), ..Filters::default() };
     for limit in [1, 2, 4, 200] {
         let (ids, _) = page_all(&store, View::All, &filters, &[], limit);
         assert_eq!(ids, ["f", "b", "c", "d", "e", "a"], "limit {limit}");
@@ -102,15 +102,15 @@ fn wp0360_filters_all_tags_must_match() {
     store.link(&album, "p1", true, Some("a1"), 5, 1);
     store.hide("p3");
     store.status("p4", "missing");
-    let one = Filters { tag_ids: vec![red.clone()], album_id: None };
-    let two = Filters { tag_ids: vec![red.clone(), stage.clone()], album_id: None };
+    let one = Filters { tag_ids: vec![red.clone()], album_id: None, ..Filters::default() };
+    let two = Filters { tag_ids: vec![red.clone(), stage.clone()], album_id: None, ..Filters::default() };
     assert_eq!(page_all(&store, View::All, &one, &[], 200).0, ["p1", "p2", "v1"], "hidden and unavailable items left out");
     assert_eq!(page_all(&store, View::All, &two, &[], 200).0, ["p1", "v1"], "every tag must match");
     assert_eq!(page_all(&store, View::Pictures, &two, &[], 200).0, ["p1"]);
     assert_eq!(page_all(&store, View::Videos, &one, &[], 200).0, ["v1"]);
     assert_eq!(page_all(&store, View::Hidden, &two, &[], 200).0, ["p3"], "Hidden shows only hidden items");
     assert_eq!(page_all(&store, View::Favourites, &one, &["p2".into(), "v1".into()], 200).0, ["p2", "v1"]);
-    let with_album = Filters { tag_ids: vec![stage.clone()], album_id: Some(album.clone()) };
+    let with_album = Filters { tag_ids: vec![stage.clone()], album_id: Some(album.clone()), ..Filters::default() };
     assert_eq!(page_all(&store, View::Hidden, &with_album, &[], 200).0, ["p3"]);
     assert_eq!(page_all(&store, View::All, &with_album, &[], 200).0, ["p1"]);
     assert_eq!(filter_ids(&store, &two, &["p1".into(), "p2".into(), "v1".into()]).unwrap(), ["p1".to_owned(), "v1".to_owned()].into_iter().collect());
@@ -167,7 +167,7 @@ fn wp0360_cursor_pos_and_find_pos() {
     store.hide("i00500");
     want.sort_by(|a, b| b.cmp(a));
     let want: Vec<String> = want.into_iter().map(|(_, id)| id).collect();
-    let filters = Filters { tag_ids: vec![tag.clone()], album_id: None };
+    let filters = Filters { tag_ids: vec![tag.clone()], album_id: None, ..Filters::default() };
     let (ids, pages) = page_all(&store, View::All, &filters, &[], 48);
     assert_eq!(ids, want);
     assert!(pages >= 22);

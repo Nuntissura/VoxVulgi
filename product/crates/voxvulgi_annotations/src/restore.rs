@@ -35,7 +35,8 @@ pub struct RestoreTally {
 }
 
 impl RestoreTally {
-    pub(crate) fn count(map: &mut BTreeMap<String, u64>, kind: EntryKind) {
+    /// Count one line of `kind` (public from WP-0361 for `voxvulgi_subjects`).
+    pub fn count(map: &mut BTreeMap<String, u64>, kind: EntryKind) {
         *map.entry(kind.as_str().to_owned()).or_default() += 1;
     }
 
@@ -207,7 +208,9 @@ pub fn plan_restore_items(items: &[(ItemIdentity, Option<ItemRow>, RestoreItemFi
 
 /// Plan the notes of 1 to 200 mapped items (`(identity, current note row, folded text)`): a note
 /// is written only when this item has no `sb_note` row (an empty folded text restores the row of a
-/// cleared note); an existing row counts `already` when its text is equal, else `kept`.
+/// cleared note); an existing row counts `already` when its text is equal, else `kept`. Item notes
+/// only: subject notes (WP-0361, key `target_kind` 'subject') never reach it (the item folder
+/// skips them) and are restored by `voxvulgi_subjects`.
 pub fn plan_restore_notes(items: &[(ItemIdentity, Option<NoteRow>, String)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError> {
     check_count(items.len(), "note")?;
     let mut seen = BTreeSet::new();

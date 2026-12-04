@@ -98,7 +98,7 @@ function undeclaredControls(root: ParentNode) {
 test("the page shows one Gallery tab, packet-1 controls only, all declared for agents", async (t) => {
   const ui = await renderPage(t);
   assert.ok(ui.getByTestId("sb-page-gallery"));
-  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Gallery"]);
+  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Gallery", "Subjects"]);
   const names = ui.getAllByRole("button").map((button) => button.textContent ?? "").filter((name) => !["Tag ▾", "Album ▾"].includes(name));
   for (const forbidden of [/^New$/, /Calendar/, /Subjects/, /Undo/, /Hide/, /Tag/, /Note/, /Album/, /Clear selection/]) {
     assert.ok(!names.some((name) => forbidden.test(name)), `no ${forbidden} control`);
@@ -125,7 +125,7 @@ test("kind buttons are exclusive and send the media type; captions switch hides 
   assert.equal(kinds.getByRole("button", { name: "All" }).getAttribute("aria-pressed"), "false");
   await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-count").textContent, "2 items"));
   const last = requests.filter((request) => request.command === "sourcebook_invoke" && request.args.command === "sourcebook.gallery.page").at(-1)!;
-  assert.deepEqual({ ...(last.args.input as object) }, { view: "pictures", cursor: null, limit: 48, favourite_ids: [], query: null, tag_ids: [], album_id: null });
+  assert.deepEqual({ ...(last.args.input as object) }, { view: "pictures", cursor: null, limit: 48, favourite_ids: [], query: null, tag_ids: [], album_id: null, subject_id: null, source_key: null });
   assert.match(String(last.args.requestId), /^sb-sourcebook\.gallery\.page-pictures-\d+-\d+$/);
   assert.ok(ui.container.querySelectorAll("figcaption").length > 0);
   await waitFor(() => assert.match(ui.container.querySelector("figcaption")!.textContent ?? "", /Instagram · 29 Nov 2026/));

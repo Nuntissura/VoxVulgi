@@ -74,6 +74,17 @@ pub struct Change {
 pub enum Action {
     Link,
     Unlink,
+    /// WP-0361 (VV-0361-TD-032): book actions on `subject_id`'s book.
+    BookAdd,
+    BookRemoveAdded,
+    BookHide,
+    BookShow,
+}
+
+impl Action {
+    pub fn is_book(self) -> bool {
+        matches!(self, Action::BookAdd | Action::BookRemoveAdded | Action::BookHide | Action::BookShow)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -87,7 +98,11 @@ pub enum BulkTarget {
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkInput {
     pub action: Action,
+    /// The tag of link and unlink (empty for book actions); WP-0361: the book of the book actions.
+    #[serde(default)]
     pub tag_id: String,
+    #[serde(default)]
+    pub subject_id: Option<String>,
     pub target: BulkTarget,
 }
 
@@ -103,7 +118,14 @@ pub struct Progress {
 pub struct BulkReport {
     pub action: String,
     pub tag_id: String,
-    pub kind: TagKind,
+    /// The tag's kind; WP-0361: none for book runs and subject Undo, which name `subject_id` and
+    /// count `still_from_source` (book_remove_added items a source keeps in the book).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TagKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub still_from_source: Option<u64>,
     pub items: u64,
     pub changed: u64,
     pub already: u64,
@@ -121,8 +143,13 @@ pub struct BulkReport {
 
 impl BulkReport {
     fn new(action: &str, tag: &TagRow) -> BulkReport {
+        BulkReport { tag_id: tag.tag_id.clone(), kind: Some(tag.kind), ..BulkReport::blank(action) }
+    }
+
+    /// WP-0361: the report of a book run or of an Undo of subject and book changes (no tag).
+    fn blank(action: &str) -> BulkReport {
         BulkReport {
-            action: action.to_owned(), tag_id: tag.tag_id.clone(), kind: tag.kind, items: 0, changed: 0, already: 0,
+            action: action.to_owned(), tag_id: String::new(), kind: None, subject_id: None, still_from_source: None, items: 0, changed: 0, already: 0,
             changed_since: 0, refused_over_limit: 0, not_found: 0, chunks: 0, cancelled: false, undo: "available", elapsed_ms: 0,
         }
     }
@@ -367,11 +394,30 @@ fn check_album_room(port: &dyn StorePort, album: &TagRow, ids: &[String]) -> Res
     Ok(())
 }
 
-/// `sourcebook.bulk.apply`: link or unlink a selection or a view.
+/// `sourcebook.bulk.apply`: link or unlink a selection or a view (WP-0361: or a book action).
 pub fn run_bulk(port: &dyn StorePort, host: &dyn BulkHost, input: &BulkInput, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<(BulkReport, Vec<Change>), SbError> {
+    if input.action.is_book() {
+        return run_book(port, host, input, progress, cancel);
+    }
     let started = Instant::now();
     let tag = active(tag_row(port, &input.tag_id)?)?;
-    let ids: Vec<String> = match &input.target {
+    let ids = target_ids(host, &input.target, progress, cancel)?;
+    let linked = input.action == Action::Link;
+    if linked && tag.kind == TagKind::Album {
+        check_album_room(port, &tag, &ids)?;
+    }
+    let mut report = BulkReport::new(if linked { "link" } else { "unlink" }, &tag);
+    report.items = ids.len() as u64;
+    let mut changes = Changes::default();
+    let wants: Vec<Want> = ids.iter().map(|id| Want::item(id)).collect();
+    run_chunks(port, host, BULK_COMMAND, &tag.tag_id, &wants, linked, Place::Append, progress, cancel, &mut report, &mut changes)?;
+    Ok(finish(report, changes, started))
+}
+
+/// The canonical ids of a run's target: a selection (1 to 2,000) or a view walked server-side
+/// (refused above 20,000 before any write).
+fn target_ids(host: &dyn BulkHost, target: &BulkTarget, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<Vec<String>, SbError> {
+    Ok(match target {
         BulkTarget::Items { item_ids } => {
             if item_ids.is_empty() || item_ids.len() > MAX_SELECTION {
                 return Err(SbError::invalid_input(format!("Pick 1 to {MAX_SELECTION} items.")));
@@ -391,17 +437,7 @@ pub fn run_bulk(port: &dyn StorePort, host: &dyn BulkHost, input: &BulkInput, pr
             }
             found.ids
         }
-    };
-    let linked = input.action == Action::Link;
-    if linked && tag.kind == TagKind::Album {
-        check_album_room(port, &tag, &ids)?;
-    }
-    let mut report = BulkReport::new(if linked { "link" } else { "unlink" }, &tag);
-    report.items = ids.len() as u64;
-    let mut changes = Changes::default();
-    let wants: Vec<Want> = ids.iter().map(|id| Want::item(id)).collect();
-    run_chunks(port, host, BULK_COMMAND, &tag.tag_id, &wants, linked, Place::Append, progress, cancel, &mut report, &mut changes)?;
-    Ok(finish(report, changes, started))
+    })
 }
 
 /// Sets a tag's state in one save, recording the change.
@@ -538,7 +574,20 @@ pub fn run_respace(port: &dyn StorePort, host: &dyn BulkHost, album_id: &str, pr
 /// `after` (others are counted `changed_since`); tag states first, so the tags are active again.
 pub fn run_undo(port: &dyn StorePort, host: &dyn BulkHost, changes: &[Change], progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<BulkReport, SbError> {
     let started = Instant::now();
-    let first_tag = changes.first().map(|c| c.tag_id.clone()).ok_or_else(|| SbError::invalid_input("This run changed nothing; there is nothing to undo."))?;
+    if changes.is_empty() {
+        return Err(SbError::invalid_input("This run changed nothing; there is nothing to undo."));
+    }
+    // WP-0361: a subject_retire or book run's changes go back through the subject planners.
+    let (tag_changes, subject_changes): (Vec<Change>, Vec<Change>) = changes.iter().cloned()
+        .partition(|c| matches!(c.field.as_str(), "linked" | "tag_pos" | "tag_state"));
+    let changes = &tag_changes[..];
+    let Some(first_tag) = changes.first().map(|c| c.tag_id.clone()) else {
+        let mut report = BulkReport { items: subject_changes.len() as u64, ..BulkReport::blank("undo") };
+        undo_subjects(port, host, &subject_changes, cancel, &mut report)?;
+        progress(Progress { phase: "write", done: report.items, total: report.items });
+        report.elapsed_ms = started.elapsed().as_millis() as u64;
+        return Ok(report);
+    };
     let mut report = BulkReport::new("undo", &tag_row(port, &first_tag)?);
     let mut redone = Changes::default();
     for change in changes.iter().filter(|c| c.field == "tag_state") {
@@ -594,8 +643,177 @@ pub fn run_undo(port: &dyn StorePort, host: &dyn BulkHost, changes: &[Change], p
             break;
         }
     }
+    if !subject_changes.is_empty() && !report.cancelled {
+        undo_subjects(port, host, &subject_changes, cancel, &mut report)?;
+    }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+// ---- Book actions (WP-0361 decision bulk-book, VV-0361-TD-032) ----
+
+/// What a book chunk did per item (`still_from_source`: book_remove_added items a linked source
+/// keeps in the book); `changes` in the retire encoding (tag_id = subject id).
+#[derive(Debug, Clone, Default)]
+pub struct BookOutcome {
+    pub changed: Vec<String>,
+    pub unchanged: Vec<String>,
+    pub still_from_source: Vec<String>,
+    pub not_found: Vec<String>,
+    pub changes: Vec<Change>,
+}
+
+/// Plans one book action on 1 to 200 items with fresh book rows: add and remove_added set
+/// `added`; hide and show set `hidden_in_book` of items in the book. Unchanged items are left out.
+pub fn plan_book_action(port: &dyn StorePort, identities: &[ItemIdentity], subject_id: &str, action: Action, item_ids: &[String], ctx: &SaveContext) -> Result<(PlanOutcome, BookOutcome), SbError> {
+    let subject = voxvulgi_subjects::rows::subject_rows_by_key(port, &[subject_id.to_owned()])?.into_iter().next()
+        .filter(|s| s.is_active())
+        .ok_or_else(|| SbError::invalid_input("This subject was deleted or merged; reload the subjects."))?;
+    let by_id: HashMap<&str, &ItemIdentity> = identities.iter().map(|i| (i.item_id.as_str(), i)).collect();
+    let mut rows = crate::book_filters::book_marks(port, subject_id, item_ids)?;
+    // Upload dates of items entering the book for the first time (the archiver's records).
+    let fresh: Vec<(String, String)> = item_ids.iter().filter(|id| !rows.contains_key(*id))
+        .filter_map(|id| by_id.get(id.as_str()).and_then(|i| i.service.clone().zip(i.media_id.clone()))).collect();
+    let uploads = if action == Action::BookAdd && !fresh.is_empty() { voxvulgi_subjects::archiver::upload_dates(port, &fresh, &[])? } else { HashMap::new() };
+    let mut out = BookOutcome::default();
+    let mut items = Vec::new();
+    for id in item_ids {
+        let row = rows.remove(id);
+        let Some(identity) = by_id.get(id.as_str()) else { out.not_found.push(id.clone()); continue };
+        let date = row.as_ref().map_or_else(|| voxvulgi_subjects::BookDates {
+            upload_at_ms: identity.service.clone().zip(identity.media_id.clone()).and_then(|k| uploads.get(&k).copied()),
+            item_created_at_ms: identity.created_at_ms,
+        }, |r| r.dates());
+        let change = |field: &str, before: Value, after: Value| Change { tag_id: subject_id.to_owned(), item_id: id.clone(), field: field.into(), before, after };
+        let (basis, hidden, change) = match action {
+            Action::BookHide | Action::BookShow => {
+                let (in_book, was) = row.as_ref().map_or((false, false), |r| (r.in_book, r.hidden_in_book));
+                let want = action == Action::BookHide;
+                if !in_book || was == want {
+                    out.unchanged.push(id.clone());
+                    continue;
+                }
+                (None, Some(want), change("book_hidden", json!(was), json!(want)))
+            }
+            _ => {
+                let before = row.as_ref().map(|r| r.basis.clone()).unwrap_or_default();
+                let mut after = before.clone();
+                after.added = action == Action::BookAdd;
+                if action == Action::BookRemoveAdded && after.in_book() {
+                    out.still_from_source.push(id.clone());
+                }
+                if after == before {
+                    out.unchanged.push(id.clone());
+                    continue;
+                }
+                (Some(after.clone()), None, change("book_basis", before.value(), after.value()))
+            }
+        };
+        out.changed.push(id.clone());
+        out.changes.push(change);
+        items.push(((*identity).clone(), row, basis, hidden, date));
+    }
+    if items.is_empty() {
+        return Ok((PlanOutcome::NothingToDo(Value::Null), out));
+    }
+    Ok((voxvulgi_subjects::plan::plan_book(&items, &subject, ctx)?, out))
+}
+
+/// One book chunk through the save sequence (split in two when too large); false when cancelled.
+fn book_chunk(port: &dyn StorePort, host: &dyn BulkHost, subject_id: &str, action: Action, ids: &[String], cancel: &CancelFlag, report: &mut BulkReport, changes: &mut Changes) -> Result<bool, SbError> {
+    let mut last = BookOutcome::default();
+    let result = {
+        let mut plan = || -> Result<PlanOutcome, SbError> {
+            let identities = host.identities(ids)?;
+            let (plan, outcome) = plan_book_action(port, &identities, subject_id, action, ids, &context(host, voxvulgi_kernel::now_ms()))?;
+            last = outcome;
+            Ok(plan)
+        };
+        host.save(BULK_COMMAND, ids.len(), cancel, &mut plan)
+    };
+    match result {
+        Ok(saved) => {
+            let out = std::mem::take(&mut last);
+            let changed = if saved.applied { out.changed.len() as u64 } else { 0 };
+            report.changed += changed;
+            report.already += (out.changed.len() + out.unchanged.len()) as u64 - changed;
+            report.not_found += out.not_found.len() as u64;
+            report.still_from_source = report.still_from_source.map(|n| n + out.still_from_source.len() as u64);
+            out.changes.into_iter().filter(|_| saved.applied).for_each(|c| changes.add(c));
+            Ok(true)
+        }
+        Err(error) if error.code == ErrorCode::Cancelled => Ok(false),
+        Err(error) if error.code == ErrorCode::TooLarge && ids.len() > 1 => {
+            let (a, b) = ids.split_at(ids.len() / 2);
+            Ok(book_chunk(port, host, subject_id, action, a, cancel, report, changes)? && book_chunk(port, host, subject_id, action, b, cancel, report, changes)?)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `sourcebook.bulk.apply` with a book action: a selection or a view, chunks of 200, 50 ms apart.
+fn run_book(port: &dyn StorePort, host: &dyn BulkHost, input: &BulkInput, progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<(BulkReport, Vec<Change>), SbError> {
+    let started = Instant::now();
+    let subject_id = input.subject_id.clone().filter(|s| crate::is_tag_id(s))
+        .ok_or_else(|| SbError::invalid_input("Send subject_id as the id sourcebook.subjects.list gives."))?;
+    let ids = target_ids(host, &input.target, progress, cancel)?;
+    let action = serde_json::to_value(input.action).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    let still = (input.action == Action::BookRemoveAdded).then_some(0);
+    let mut report = BulkReport { subject_id: Some(subject_id.clone()), items: ids.len() as u64, still_from_source: still, ..BulkReport::blank(&action) };
+    let mut changes = Changes::default();
+    for (index, chunk) in ids.chunks(CHUNK_ITEMS).enumerate() {
+        if cancel.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        if index > 0 {
+            std::thread::sleep(CHUNK_PAUSE);
+        }
+        progress(Progress { phase: "write", done: (index * CHUNK_ITEMS) as u64, total: ids.len() as u64 });
+        report.chunks += 1;
+        if !book_chunk(port, host, &subject_id, input.action, chunk, cancel, &mut report, &mut changes)? {
+            report.cancelled = true;
+            break;
+        }
+    }
+    Ok(finish(report, changes, started))
+}
+
+/// Undo of subject and book changes (retire runs and book runs) through `voxvulgi_subjects`'
+/// undo planners: rows that still hold the run's value get their `before` back.
+fn undo_subjects(port: &dyn StorePort, host: &dyn BulkHost, changes: &[Change], cancel: &CancelFlag, report: &mut BulkReport) -> Result<(), SbError> {
+    use voxvulgi_subjects::retire::{plan_undo, undo_groups, Change as SubjectChange, UndoTally};
+    let list: Vec<SubjectChange> = changes.iter().map(|c| SubjectChange { tag_id: c.tag_id.clone(), item_id: c.item_id.clone(),
+        field: c.field.clone(), before: c.before.clone(), after: c.after.clone() }).collect();
+    for (index, group) in undo_groups(&list).into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        if index > 0 {
+            std::thread::sleep(CHUNK_PAUSE);
+        }
+        let mut ids: Vec<String> = group.iter().filter(|c| c.field.starts_with("book_")).map(|c| c.item_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        let mut tally = UndoTally::default();
+        let saved = {
+            let mut plan = || -> Result<PlanOutcome, SbError> {
+                let identities = if ids.is_empty() { Vec::new() } else { host.identities(&ids)? };
+                plan_undo(port, &group, &identities, &context(host, voxvulgi_kernel::now_ms())).map(|(p, t)| { tally = t; p })
+            };
+            host.save(UNDO_COMMAND, group.len(), cancel, &mut plan)
+        };
+        match saved {
+            Ok(saved) => report.changed += if saved.applied { tally.changed } else { 0 },
+            Err(error) if error.code == ErrorCode::Cancelled => { report.cancelled = true; break; }
+            Err(error) => return Err(error),
+        }
+        report.changed_since += tally.changed_since;
+        report.not_found += tally.not_found;
+        report.chunks += 1;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

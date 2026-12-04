@@ -9,6 +9,7 @@
 
 pub mod hashing;
 pub mod ladder;
+pub mod ladder_subjects;
 pub mod ladder_tags;
 pub mod paths;
 pub mod removed;
@@ -26,7 +27,7 @@ pub use ladder::{read_identities, Rung};
 pub use ladder_tags::{map_tags, MappedTag, TagMapping, TagRung};
 pub use paths::{apply_prefixes, normalise_path, PathPrefix, MAX_PATH_PREFIXES};
 pub use removed::{read_upkeep, run_removed_check, wanted_removed, RemovedMode, RemovedReport, Upkeep, DAILY_MAX_IDS, DAILY_MAX_STORE_MS, SHUTDOWN_MAX_MS};
-pub use report::{KindCounts, RestoreReport, KINDS, TAG_KINDS};
+pub use report::{KindCounts, RestoreReport, KINDS, SUBJECT_KINDS, SUBJECT_NOTES, TAG_KINDS};
 pub use run::{damage_report, run_restore, validate_input, RestoreInput, ValidInput, MAX_SOURCE_BYTES};
 
 /// What one save of the host's save sequence did.
@@ -66,6 +67,9 @@ pub struct Env<'a> {
     /// Set on isolated proof profiles: files outside it are never read.
     pub isolated_root: Option<PathBuf>,
     pub now_ms: &'a dyn Fn() -> i64,
+    /// WP-0361 (VV-0361-TD-027): after a run that wrote anything (never after a preview), the
+    /// mapped subject ids whose books the host syncs (a `book_sync` run).
+    pub after_run: &'a dyn Fn(&[String]),
 }
 
 #[derive(Debug, Clone, Serialize)]

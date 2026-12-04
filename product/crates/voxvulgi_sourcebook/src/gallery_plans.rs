@@ -118,6 +118,22 @@ macro_rules! cols {
 /// The walk columns (text of `cols!`), for callers outside this module.
 pub const COLS: &str = cols!();
 
+/// WP-0361 (spike 8, lead decision mt03-budget-uuid): the library_item records of the ids in
+/// `$ids` by both key forms, each found once. Over the RPC a UUID-shaped id arrives as a uuid value
+/// and reaches a uuid key (the engine's and the migrated form); the other form (its text, or the
+/// uuid of a text id) reaches a row keyed the other way (`wp_runs/WP-0361/mt03/sql_probe`).
+#[macro_export]
+macro_rules! lib_records {
+    ($ids:literal, $v:literal) => {
+        concat!("array::concat(", $ids, ".map(|", $v, "| type::record('library_item', ", $v, ")), ", $ids, ".filter(|", $v,
+            "| type::is_uuid(", $v, ") OR string::is_uuid(", $v, ")).map(|", $v, "| type::record('library_item', IF type::is_uuid(", $v,
+            ") { <string>", $v, " } ELSE { <uuid>", $v, " })))")
+    };
+}
+
+/// Library rows of `$ids` that exist and are available (both key forms).
+pub const ROWS_BY_IDS_SQL: &str = concat!("SELECT VALUE ", cols!(), " FROM ", lib_records!("$ids", "$i"), " WHERE vv_id != NONE AND file_status = 'available';");
+
 /// Names of the walk columns in a lean row (the first is the item id as `id`).
 pub const LEAN_FIELDS: [&str; 14] = [
     "id", "created_at_ms", "media_path", "width", "height", "video_codec", "audio_codec", "title", "duration_ms",
@@ -180,11 +196,14 @@ pub struct Cursor {
     pub pos: Option<String>,
     #[serde(default)]
     pub find_pos: Option<usize>,
+    /// WP-0361: book pages (`book_when`) carry the last row's book date; `item_id` breaks ties.
+    #[serde(default)]
+    pub book_when_ms: Option<i64>,
 }
 
 impl Cursor {
     pub fn new(created_at_ms: i64, item_id: impl Into<String>) -> Cursor {
-        Cursor { created_at_ms, item_id: item_id.into(), pos: None, find_pos: None }
+        Cursor { created_at_ms, item_id: item_id.into(), pos: None, find_pos: None, book_when_ms: None }
     }
     pub fn json(&self) -> Value {
         let mut value = json!({"created_at_ms": self.created_at_ms, "item_id": self.item_id});
@@ -193,6 +212,9 @@ impl Cursor {
         }
         if let Some(find_pos) = self.find_pos {
             value["find_pos"] = json!(find_pos);
+        }
+        if let Some(when) = self.book_when_ms {
+            value["book_when_ms"] = json!(when);
         }
         value
     }
@@ -219,6 +241,10 @@ pub fn parse_cursor(input: &Value) -> Result<Option<Cursor>, SbError> {
             match cursor.get("find_pos") {
                 None | Some(Value::Null) => {}
                 Some(at) => parsed.find_pos = Some(at.as_u64().ok_or_else(refuse)? as usize),
+            }
+            match cursor.get("book_when_ms") {
+                None | Some(Value::Null) => {}
+                Some(when) => parsed.book_when_ms = Some(when.as_i64().ok_or_else(refuse)?),
             }
             Ok(Some(parsed))
         }
@@ -298,7 +324,22 @@ pub fn plan_statements() -> Vec<(&'static str, String, Value)> {
             out.push((plan, format!("{statement};"), params.clone()));
         }
     }
+    // WP-0361 (decision plan-statements): voxvulgi_subjects' page statements only (the book walk, the
+    // Hidden view of a book, a book's rows, an item's books, who marks), with a subject id `s`, a
+    // book date `w`, an item `i` and a who batch `b0`. Its count and record-key reads have their own
+    // EXPLAIN proof (tests/wp0361_store_count_key_reads.rs).
+    let mut book = params.clone();
+    let ids: Vec<String> = (0..32).map(|i| format!("{i:08x}-0000-4000-8000-000000000000")).collect();
+    for (name, value) in [("s", json!(ids[0])), ("w", json!(1_700_000_000_000_i64)), ("i", json!(ids[1])), ("b0", json!(ids))] {
+        book[name] = value;
+    }
+    out.extend(voxvulgi_subjects::book_plans::plan_statements().into_iter().filter(|(plan, _)| is_page_plan(plan)).map(|(plan, sql)| (plan, sql, book.clone())));
     out
+}
+
+/// WP-0361: the statements of voxvulgi_subjects that serve gallery pages.
+pub fn is_page_plan(plan: &str) -> bool {
+    plan.starts_with("book_when_") || plan.starts_with("book_hidden_") || matches!(plan, "book_rows_of_subject" | "item_books" | "who_marks")
 }
 
 pub fn cursor_params(cursor: Option<&Cursor>) -> Value {
@@ -362,9 +403,7 @@ pub fn rows_by_ids(port: &dyn StorePort, ids: &[String]) -> Result<(Vec<WalkRow>
     let mut reads = 0;
     for batch in ids.chunks(ID_BATCH) {
         reads += 1;
-        let value: Value = read_at(port, concat!(
-            "SELECT VALUE ", cols!(), " FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE AND file_status = 'available';"
-        ), json!({"ids": batch}), 0)?;
+        let value: Value = read_at(port, ROWS_BY_IDS_SQL, json!({"ids": batch}), 0)?;
         rows.extend(rows_of(value)?);
     }
     Ok((rows, reads))
@@ -563,13 +602,21 @@ pub fn query_text(input: &Value) -> Option<String> {
 /// At most this many tag filters (an item must carry all).
 pub const MAX_TAG_FILTERS: usize = 4;
 
-/// The gallery request's tag and album filters: 0 to 4 tag ids of kind tag and 0 or 1 album id.
+/// The gallery request's tag and album filters: 0 to 4 tag ids of kind tag and 0 or 1 album id;
+/// WP-0361: 0 or 1 subject id (the book of) and 0 or 1 source key (Everything from this source).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Filters {
     #[serde(default)]
     pub tag_ids: Vec<String>,
     #[serde(default)]
     pub album_id: Option<String>,
+    #[serde(default)]
+    pub subject_id: Option<String>,
+    #[serde(default)]
+    pub source_key: Option<String>,
+    /// The source's member item ids in book order, set by `book_filters::resolve_source`.
+    #[serde(skip)]
+    pub source_items: Option<std::sync::Arc<Vec<String>>>,
 }
 
 impl Filters {
@@ -582,12 +629,12 @@ impl Filters {
                 .ok_or_else(|| SbError::invalid_input("Send tag_ids as a list of tag ids."))?,
             Some(_) => return Err(SbError::invalid_input("Send tag_ids as a list of tag ids.")),
         };
-        let album_id = match input.get("album_id") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(id)) => Some(id.clone()),
-            Some(_) => return Err(SbError::invalid_input("Send album_id as one album id, or null.")),
+        let one = |field: &str| match input.get(field) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(id)) => Ok(Some(id.clone())),
+            Some(_) => Err(SbError::invalid_input(format!("Send {field} as one id, or null."))),
         };
-        let mut filters = Filters { tag_ids, album_id };
+        let mut filters = Filters { tag_ids, album_id: one("album_id")?, subject_id: one("subject_id")?, source_key: one("source_key")?, source_items: None };
         let mut seen = HashSet::new();
         filters.tag_ids.retain(|id| seen.insert(id.clone()));
         filters.validate()?;
@@ -601,11 +648,18 @@ impl Filters {
         if !self.tag_ids.iter().chain(self.album_id.iter()).all(|id| crate::is_tag_id(id)) {
             return Err(SbError::invalid_input("Send tag and album ids as the ids sourcebook.tags.list gives."));
         }
+        if !self.subject_id.as_deref().is_none_or(crate::is_tag_id) {
+            return Err(SbError::invalid_input("Send subject_id as the id sourcebook.subjects.list gives."));
+        }
+        if !self.source_key.as_deref().is_none_or(|k| k.len() == 32 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+            return Err(SbError::invalid_input("Send source_key as the 32-character key sourcebook.subject.get gives."));
+        }
         Ok(())
     }
 
+    /// No tag, album, subject or source filter.
     pub fn is_empty(&self) -> bool {
-        self.tag_ids.is_empty() && self.album_id.is_none()
+        self.tag_ids.is_empty() && self.album_id.is_none() && self.subject_id.is_none() && self.source_key.is_none()
     }
 }
 
@@ -656,9 +710,23 @@ pub fn marks_sql(batches: usize) -> String {
 /// At most this many tag ids per tile (`sb_tag_ids`); `sb_tag_more` counts the rest.
 pub const MAX_TILE_TAGS: usize = 8;
 
-/// The ids of `ids` linked to every tag of `filters` (tags and album), by point reads.
+/// The ids of `ids` linked to every tag of `filters` (tags and album), by point reads; WP-0361:
+/// also in the book of `subject_id` and among the source's items.
 pub fn filter_ids(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Result<HashSet<String>, SbError> {
+    let mut keep = link_filter(port, filters, ids)?;
+    if let Some(subject) = &filters.subject_id {
+        let book = crate::book_filters::book_state(port, subject, &keep)?;
+        keep.retain(|id| book.get(id).is_some_and(|b| b.0));
+    }
+    Ok(keep.into_iter().collect())
+}
+
+/// The ids of `ids` (in their order) linked to every tag of `filters` and among the source's items.
+fn link_filter(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Result<Vec<String>, SbError> {
     let mut keep: Vec<String> = ids.to_vec();
+    if filters.source_key.is_some() {
+        crate::book_filters::in_source(filters, &mut keep)?;
+    }
     for tag in filters.tag_ids.iter().chain(filters.album_id.iter()) {
         if keep.is_empty() {
             break;
@@ -671,7 +739,7 @@ pub fn filter_ids(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Re
         }
         keep.retain(|id| linked.contains(id));
     }
-    Ok(keep.into_iter().collect())
+    Ok(keep)
 }
 
 /// `sb_tag_ids` (linked tags of kind tag, at most 8, newest link first) and `sb_tag_more` per id.
@@ -708,20 +776,21 @@ fn keeps(view: View, row: &WalkRow, hidden: bool, favourites: &HashSet<&str>) ->
     }
 }
 
-/// The candidates of `ids` a view keeps after the tag filters: their available library rows.
-fn admit(port: &dyn StorePort, view: View, filters: &Filters, favourites: &HashSet<&str>, ids: &[String]) -> Result<HashMap<String, WalkRow>, SbError> {
-    let passing: Vec<String> = if filters.is_empty() {
-        ids.to_vec()
-    } else {
-        let set = filter_ids(port, filters, ids)?;
-        ids.iter().filter(|id| set.contains(*id)).cloned().collect()
-    };
+/// The candidates of `ids` a view keeps after the tag, source and (WP-0361) book filters: their
+/// available library rows. A book's Hidden view keeps items hidden from it or hidden everywhere.
+pub(crate) fn admit(port: &dyn StorePort, view: View, filters: &Filters, favourites: &HashSet<&str>, ids: &[String]) -> Result<HashMap<String, WalkRow>, SbError> {
+    let passing = if filters.is_empty() { ids.to_vec() } else { link_filter(port, filters, ids)? };
     if passing.is_empty() {
         return Ok(HashMap::new());
     }
+    let book = filters.subject_id.as_ref().map(|s| crate::book_filters::book_state(port, s, &passing)).transpose()?;
     let (rows, _) = rows_by_ids(port, &passing)?;
     let hidden = hidden_among(port, &passing)?;
-    Ok(rows.into_iter().filter(|r| keeps(view, r, hidden.contains(&r.id), favourites)).map(|r| (r.id.clone(), r)).collect())
+    Ok(rows.into_iter().filter(|r| {
+        let h = hidden.contains(&r.id);
+        crate::book_filters::book_keeps(view, r, h, book.as_ref())
+            .map_or_else(|| keeps(view, r, h, favourites), |ok| ok && (view == View::Hidden || keeps(view, r, h, favourites)))
+    }).map(|r| (r.id.clone(), r)).collect())
 }
 
 fn link_params(cursor: Option<&Cursor>, tag: &str) -> Value {
@@ -737,7 +806,7 @@ fn link_params(cursor: Option<&Cursor>, tag: &str) -> Value {
 /// `idx_sb_tag_item`, the other tags by point reads, then the view's rules.
 pub fn tag_index(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], mut cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
     let first = filters.tag_ids.first().ok_or_else(|| SbError::invalid_input("A tag view needs a tag id."))?;
-    let rest = Filters { tag_ids: filters.tag_ids[1..].to_vec(), album_id: filters.album_id.clone() };
+    let rest = Filters { tag_ids: filters.tag_ids[1..].to_vec(), ..filters.clone() };
     let favourites: HashSet<&str> = favourites.iter().map(String::as_str).collect();
     let mut picked = Vec::new();
     let (mut chunks, mut scanned) = (0, 0);
@@ -776,7 +845,7 @@ pub fn album_order(port: &dyn StorePort, view: View, filters: &Filters, favourit
     if cursor.as_ref().is_some_and(|c| c.pos.is_none()) {
         return Err(SbError::invalid_input("Send cursor as the next_cursor of the previous page, or null."));
     }
-    let rest = Filters { tag_ids: filters.tag_ids.clone(), album_id: None };
+    let rest = Filters { album_id: None, ..filters.clone() };
     let favourites: HashSet<&str> = favourites.iter().map(String::as_str).collect();
     let mut picked = Vec::new();
     let (mut chunks, mut scanned) = (0, 0);
@@ -812,6 +881,9 @@ pub fn album_order(port: &dyn StorePort, view: View, filters: &Filters, favourit
 /// A Find page over a Find list (the engine's snapshot, then note-only hits): the view's rules
 /// and the tag filters by point reads, in the list's order; the cursor carries `find_pos`.
 pub fn find_page(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], list: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
+    if let Some(retired) = crate::book_filters::retired_page(port, filters)? {
+        return Ok(retired);
+    }
     let start = match &cursor {
         None => 0,
         Some(Cursor { find_pos: Some(at), .. }) => (*at).min(list.len()),
@@ -842,10 +914,18 @@ pub fn find_page(port: &dyn StorePort, view: View, filters: &Filters, favourites
     Ok(Picked { rows: picked, next, plan: "search", chunks, scanned })
 }
 
-/// The page plan of a request without Find text: album_order, tag_index, or the view's own plan.
+/// The page plan of a request without Find text: source_items, album_order, book_when (WP-0361),
+/// tag_index, or the view's own plan.
 pub fn page_plan(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
-    if filters.album_id.is_some() {
+    if let Some(retired) = crate::book_filters::retired_page(port, filters)? {
+        return Ok(retired);
+    }
+    if filters.source_key.is_some() {
+        crate::book_filters::source_page(port, view, filters, favourites, cursor, limit)
+    } else if filters.album_id.is_some() {
         album_order(port, view, filters, favourites, cursor, limit)
+    } else if filters.subject_id.is_some() {
+        crate::book_filters::book_when(port, view, filters, favourites, cursor, limit)
     } else if !filters.tag_ids.is_empty() {
         tag_index(port, view, filters, favourites, cursor, limit)
     } else {

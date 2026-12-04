@@ -22,6 +22,23 @@ use crate::paths::{apply_prefixes, normalise_path, stored_forms, PathPrefix};
 /// Source items per ladder read.
 pub const LADDER_BATCH: usize = 200;
 
+/// WP-0361 (spike 8, lead decision mt03-budget-uuid): records of `table` for the ids in `$ids` by
+/// both key forms, each found once. Over the RPC a UUID-shaped id arrives as a uuid value and
+/// reaches a uuid key; the other form (its text, or the uuid of a text id) reaches a row keyed the
+/// other way (`wp_runs/WP-0361/mt03/sql_probe`).
+macro_rules! records_of {
+    ($table:literal) => {
+        concat!("array::concat($ids.map(|$i| type::record('", $table, "', $i)), $ids.filter(|$i| type::is_uuid($i) OR string::is_uuid($i))",
+            ".map(|$i| type::record('", $table, "', IF type::is_uuid($i) { <string>$i } ELSE { <uuid>$i })))")
+    };
+}
+macro_rules! lib_records {
+    () => {
+        $crate::ladder::records_of!("library_item")
+    };
+}
+pub(crate) use {lib_records, records_of};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rung {
@@ -55,7 +72,7 @@ pub struct Mapping {
     pub disagreement: Option<(Rung, String)>,
 }
 
-pub(crate) const LIBRARY_ROWS_SQL: &str = "SELECT VALUE [vv_id, file_status, created_at_ms] FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
+pub(crate) const LIBRARY_ROWS_SQL: &str = concat!("SELECT VALUE [vv_id, file_status, created_at_ms] FROM ", lib_records!(), " WHERE vv_id != NONE;");
 pub(crate) const HASH_ROWS_SQL: &str = "SELECT VALUE [item_id, hash] FROM sb_item WHERE hash IN $hashes;";
 /// Keys are sent with a `~` prefix (as the engine does) so no text is read as a record id.
 pub(crate) const SOURCE_ROWS_SQL: &str = "SELECT VALUE [service, media_id, library_item_id] FROM $keys.map(|$k| type::record('media_source_identity', string::slice($k, 1))) WHERE service != NONE AND library_item_id != NONE AND library_item_id != NULL;";
@@ -209,10 +226,37 @@ pub fn map_batch(port: &dyn StorePort, sources: &[&SourceIdentity], prefixes: &[
 /// Library facts (record key = item id), the download lineage service and the source identities;
 /// the same read and choice as the host's `items::identities`, so restored lines carry the same
 /// keys as the operator's own saves.
-pub(crate) const IDENTITY_SQL: &str = "\
-SELECT vv_id, created_at_ms, media_path FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;
-SELECT VALUE [item_id, service] FROM $ids.map(|$i| type::record('library_download_lineage', $i));
-SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity WHERE library_item_id IN $ids;";
+pub(crate) const IDENTITY_HEAD: &str = concat!(
+    "SELECT vv_id, created_at_ms, media_path FROM ", lib_records!(), " WHERE vv_id != NONE;\n",
+    "SELECT VALUE [item_id, service] FROM ", records_of!("library_download_lineage"), ";\n",
+);
+
+/// WP-0361 (spike 8): source identities by `library_item_id` (uuid-typed or text) in IN lists of at
+/// most 32 ids: per chunk `$c<c>` the ids as sent and, bound by LET so the index is used, their
+/// other form (an IN over a closure is a table scan on 4.0.1, `mt03/sql_probe/probe4`).
+pub(crate) fn sources_sql(chunks: usize) -> String {
+    (0..chunks).map(|c| format!(
+        "LET $o{c} = $c{c}.filter(|$i| type::is_uuid($i) OR string::is_uuid($i)).map(|$i| IF type::is_uuid($i) {{ <string>$i }} ELSE {{ <uuid>$i }});\n\
+         SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity WHERE library_item_id IN $c{c};\n\
+         SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity WHERE library_item_id IN $o{c};\n"
+    )).collect()
+}
+
+/// `{ids, c<n>}` and the statements of `head` plus the source reads of `ids` in chunks of 32.
+fn identity_request(head: &str, ids: &[String]) -> (String, Value) {
+    let mut params = serde_json::Map::new();
+    let chunks: Vec<&[String]> = ids.chunks(32).collect();
+    for (c, chunk) in chunks.iter().enumerate() {
+        params.insert(format!("c{c}"), json!(chunk));
+    }
+    params.insert("ids".into(), json!(ids));
+    (format!("{head}{}", sources_sql(chunks.len())), Value::Object(params))
+}
+
+/// The source identity rows of `results` (every result from the source reads on).
+fn source_rows(results: &mut [Value]) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+    results.iter_mut().flat_map(|r| serde_json::from_value::<Vec<(Option<String>, Option<String>, Option<String>)>>(r.take()).unwrap_or_default()).collect()
+}
 
 #[derive(Deserialize)]
 struct LibraryFacts {
@@ -257,13 +301,14 @@ pub fn read_identities(port: &dyn StorePort, ids: &[String]) -> Result<BTreeMap<
     let mut out = BTreeMap::new();
     let ids: Vec<String> = ids.iter().filter(|id| ItemId::is_valid(id)).cloned().collect();
     for batch in ids.chunks(LADDER_BATCH) {
-        let mut results = port.read(IDENTITY_SQL, json!({"ids": batch}))?;
-        if results.len() != 3 {
+        let (sql, params) = identity_request(IDENTITY_HEAD, batch);
+        let mut results = port.read(&sql, params)?;
+        if results.len() != 2 + 3 * batch.chunks(32).len() {
             return Err(decode("identity read answered the wrong number of results"));
         }
         let facts: Vec<LibraryFacts> = serde_json::from_value(results[0].take()).map_err(|e| decode(&e.to_string()))?;
         let lineage: Vec<(Option<String>, Option<String>)> = serde_json::from_value(results[1].take()).unwrap_or_default();
-        let sources: Vec<(Option<String>, Option<String>, Option<String>)> = serde_json::from_value(results[2].take()).unwrap_or_default();
+        let sources = source_rows(&mut results[2..]);
         let lineage: HashMap<String, Option<String>> = lineage.into_iter().filter_map(|(id, service)| Some((id?, service))).collect();
         let mut by_item: HashMap<String, Vec<(Option<String>, Option<String>)>> = HashMap::new();
         for (item, service, media_id) in sources {
@@ -297,9 +342,8 @@ pub fn read_identities(port: &dyn StorePort, ids: &[String]) -> Result<BTreeMap<
 pub fn read_gone_identities(port: &dyn StorePort, ids: &[String], rows: &HashMap<String, ItemRow>) -> Result<BTreeMap<String, ItemIdentity>, SbError> {
     let mut out = BTreeMap::new();
     for batch in ids.chunks(LADDER_BATCH) {
-        let sources: Vec<(Option<String>, Option<String>, Option<String>)> = read_index(port,
-            "SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity WHERE library_item_id IN $ids;",
-            json!({"ids": batch}), 0)?;
+        let (sql, params) = identity_request("", batch);
+        let sources = source_rows(&mut port.read(&sql, params)?);
         let mut by_item: HashMap<String, Vec<(Option<String>, Option<String>)>> = HashMap::new();
         for (item, service, media_id) in sources {
             if let Some(item) = item {

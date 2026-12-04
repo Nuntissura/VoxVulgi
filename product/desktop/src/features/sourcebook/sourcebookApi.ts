@@ -80,7 +80,8 @@ export async function sourcebookWrite<T>(command: string, input: unknown, view =
 export type SourcebookNote = { text: string; rev: number; updated_at_ms: number };
 /** WP-0360: a linked tag or album of an item (sourcebook.item.get `links`, linked only). */
 export type ItemLink = { tag_id: string; kind: TagKind; pos: string | null; rev: number };
-export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[] };
+/** WP-0361: item.get adds the item's book rows (`books`) and the sources of those rows (`sources`). */
+export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[]; books?: BookRow[]; sources?: ItemSource[] };
 export type NoteSetResult = { item_id: string; rev: number; saved_at_ms: number; journal_seq: number };
 export type HiddenSetResult = { changed: string[]; unchanged: string[]; journal_seqs: [number, number] | null; retries: number };
 
@@ -157,11 +158,15 @@ export type RestoreReport = {
   last_seq_used: number;
   unmatched_sample: SourceIdentity[];
   elapsed_ms: number;
+  /** WP-0361 (interface.restore): how subjects were found (keys id, name, created, ambiguous), book rows of unknown items, lines of unknown kinds. */
+  subjects_mapped_by?: Record<string, number>;
+  book_items_not_found?: number;
+  unknown_kind_lines?: number;
 };
 
 export type FacialView = "all" | "pictures" | "favourites";
-/** WP-0360 decision facial: the view's tag and album filters go with it. */
-export type FacialInput = { view: FacialView; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null };
+/** WP-0360 decision facial: the view's tag and album filters go with it; WP-0361 adds the Subject and source filters. */
+export type FacialInput = { view: FacialView; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null; subject_id: string | null; source_key: string | null };
 export type FacialPreviewAnswer = { pictures: number; videos_left_out: number; need_hashing: number; over_limit: boolean; folder_id: string | null; elapsed_ms: number };
 export type FacialReport = {
   folder_id: string; folder_path: string; pictures: number; placed_now: number; already: number; linked: number; copied: number;
@@ -360,3 +365,90 @@ export const moveInAlbum = (albumId: string, itemId: string, to: TagMoveTo, expe
 export const startTagRetire = (tagId: string, intoTagId: string | null) => start("sourcebook.tag.retire", { tag_id: tagId, into_tag_id: intoTagId }, "gallery");
 export const startBulk = (action: BulkAction, tagId: string, target: BulkTarget) => start("sourcebook.bulk.apply", { action, tag_id: tagId, target }, "gallery");
 export const startBulkUndo = (runId: string) => start("sourcebook.bulk.undo", { run_id: runId }, "gallery");
+
+/*
+ * WP-0361 interface.commands: subjects, their sources and books (VV-0361-TD-033). Every field these types declare is
+ * an answer field of interface.commands (tests/wp0361SourcebookContract.test.ts checks them against the contract).
+ */
+
+export type SubjectKind = "person" | "group" | "brand" | "other";
+export const SUBJECT_KINDS: readonly SubjectKind[] = ["person", "group", "brand", "other"];
+export type SubjectName = { name: string; match: boolean; fold?: string };
+/** A group or member of a subject: its id, or (shape not pinned by the contract) an entry carrying subject_id. */
+export type SubjectRef = string | { subject_id: string; name?: string; kind?: SubjectKind };
+/** sourcebook.subjects.list rows (voxvulgi_subjects::reads SubjectEntry); `sources` a count or the source keys, `items` the book count. */
+export type SubjectEntry = {
+  subject_id: string; kind: SubjectKind; name: string; names: SubjectName[]; begin_date: string | null; state: string; merged_into: string | null;
+  groups: SubjectRef[]; members: SubjectRef[]; sources: number | string[]; items: number | null; rev: number;
+};
+export type SubjectsListAnswer = { subjects: SubjectEntry[]; elapsed_ms: number };
+export type SubjectSubscription = { subscription_id: string; title: string; active: boolean; last_checked_at_ms: number | null };
+/** One source of subject.get: Linked or "Not found in your subscriptions" (`found` false). */
+export type SubjectSource = {
+  source_key: string; service: string; profile_link: string; label: string; linked: boolean; found: boolean;
+  subscriptions: SubjectSubscription[]; items: number; not_downloaded: number; synced_at_ms: number | null;
+};
+export type BookSummary = { in_book: number; hidden_in_book: number; undated: number; last_sync_at_ms: number | null; sync_run_id: string | null };
+export type SubjectGetAnswer = {
+  subject: SubjectEntry; groups: SubjectRef[]; members: SubjectRef[]; note: { text: string; rev: number } | null; sources: SubjectSource[]; book: BookSummary;
+};
+/** sourcebook.subscriptions.list: one entry per profile link; `twice` when two subscriptions share it. */
+export type SourceEntry = {
+  source_key: string; service: string; profile_link: string; label: string;
+  subscriptions: Array<{ subscription_id: string; title: string; source_url: string; active: boolean }>; twice: boolean; linked_to: string[];
+};
+export type SubscriptionsListAnswer = { sources: SourceEntry[]; total: number; elapsed_ms: number };
+export type SubscriptionService = "youtube" | "instagram" | "tiktok" | "image";
+export type SubjectDefineInput = {
+  subject_id: string | null; kind: SubjectKind; names: Array<{ name: string; match: boolean }>; begin_date: string | null; expected_rev: number; confirm_duplicate: boolean;
+};
+/**
+ * A define answers the saved subject, or the active subjects of the kind holding that display name (`similar`). A names
+ * change of a group member starts her book's update and answers its sync_run_id (MT-04, relayed by the lead).
+ */
+export type SubjectDefineAnswer = { subject_id: string; rev: number; created: boolean; sync_run_id?: string | null } | { similar: SubjectEntry[] };
+export type MemberSetAnswer = { changed: boolean; rev: number; sync_run_id: string | null };
+export type SourceLinkAnswer = { changed: string[]; unchanged: string[]; sync_run_id: string | null };
+export type BookAction = "add" | "remove_added" | "hide" | "show";
+export type BookSetAnswer = { changed: string[]; unchanged: string[]; still_from_source: string[]; journal_seqs: [number, number] | null; retries: number };
+export type BookBasis = { sources: string[]; group_sources: string[]; added: boolean };
+/** One book holding an item (item.get `books`). */
+export type BookRow = {
+  subject_id: string; in_book: boolean; basis: BookBasis; hidden_in_book: boolean; when_ms: number; when_basis: "upload" | "download" | string; upload_at_ms: number | null; rev: number;
+};
+export type ItemSource = { source_key: string; label: string; service: string };
+/** A gallery row's book facts while a Subject filter is on (rows `sb_book`). */
+export type RowBook = { when_ms: number; when_basis: "upload" | "download" | string; upload_at_ms: number | null; hidden_in_book: boolean; basis: BookBasis };
+/** The report of a book_sync run (decision sync). */
+export type SyncReport = {
+  subjects: number; sources: number; subscriptions: number; members_read: number; in_library: number; not_downloaded: number; added_to_book: number;
+  left_book: number; changed: number; unchanged: number; refused_over_limit: number; chunks: number; cancelled: boolean; elapsed_ms: number;
+};
+export type BulkBookAction = "book_add" | "book_remove_added" | "book_hide" | "book_show";
+export type SubjectNoteSetResult = { rev: number };
+
+/** Start values of decision subject-model and sources-and-links (VV-0361-POLICY-042). */
+export const MAX_NAMES = 32;
+export const MAX_LINK_PICKS = 64;
+export const BOOK_SET_ITEMS = 200;
+
+export const listSubjects = (includeRetired = false, withCounts = true, query: string | null = null) =>
+  read<SubjectsListAnswer>("sourcebook.subjects.list", { include_retired: includeRetired, with_counts: withCounts, query }, "subjects");
+export const readSubject = (subjectId: string, view = "subjects") => read<SubjectGetAnswer>("sourcebook.subject.get", { subject_id: subjectId }, view);
+export const listSubscriptions = (service: SubscriptionService | null, query: string | null, subjectId: string | null) =>
+  read<SubscriptionsListAnswer>("sourcebook.subscriptions.list", { service, query, subject_id: subjectId }, "subjects");
+export const defineSubject = (input: SubjectDefineInput) => sourcebookWrite<SubjectDefineAnswer>("sourcebook.subject.define", input, "subjects");
+export const isSimilarAnswer = (answer: SubjectDefineAnswer): answer is { similar: SubjectEntry[] } => Array.isArray((answer as { similar?: unknown }).similar);
+export const startSubjectRetire = (subjectId: string, intoSubjectId: string | null) =>
+  start("sourcebook.subject.retire", { subject_id: subjectId, into_subject_id: intoSubjectId }, "subjects");
+export const setMember = (groupId: string, personId: string, linked: boolean) =>
+  sourcebookWrite<MemberSetAnswer>("sourcebook.member.set", { group_id: groupId, person_id: personId, linked }, "subjects");
+export const linkSources = (subjectId: string, profileLinks: Array<{ service: string; profile_link: string }>, linked: boolean) =>
+  sourcebookWrite<SourceLinkAnswer>("sourcebook.source.link", { subject_id: subjectId, profile_links: profileLinks, linked }, "subjects");
+export const startBookSync = (subjectId: string | null, view = "subjects") => start("sourcebook.book.sync", { subject_id: subjectId }, view);
+export const setBook = (subjectId: string, itemIds: string[], action: BookAction) =>
+  sourcebookWrite<BookSetAnswer>("sourcebook.book.set", { subject_id: subjectId, item_ids: itemIds, action }, "viewer");
+export const startBookBulk = (action: BulkBookAction, subjectId: string, target: BulkTarget) =>
+  start("sourcebook.bulk.apply", { action, subject_id: subjectId, target }, "gallery");
+export const saveSubjectNote = (subjectId: string, text: string, expectedRev: number) =>
+  sourcebookWrite<SubjectNoteSetResult>("sourcebook.note.set", { subject_id: subjectId, text, expected_rev: expectedRev }, "subjects");

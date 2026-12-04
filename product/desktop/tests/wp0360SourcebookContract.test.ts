@@ -74,11 +74,11 @@ test("the Find field keeps its accessible name Find with the WP-0360 placeholder
 });
 
 test("the gallery request carries tag_ids and album_id to page, count and Facial; album and Find pages continue from the server cursor", async () => {
-  assert.deepEqual(galleryRequest("pictures", "stage", [], { tagIds: ["t1", "t2"], albumId: "a1" }), { view: "pictures", query: "stage", favourite_ids: [], tag_ids: ["t1", "t2"], album_id: "a1" });
+  assert.deepEqual(galleryRequest("pictures", "stage", [], { tagIds: ["t1", "t2"], albumId: "a1" }), { view: "pictures", query: "stage", favourite_ids: [], tag_ids: ["t1", "t2"], album_id: "a1", subject_id: null, source_key: null });
   assert.equal(keysetPlan(galleryRequest("all", "", [], { tagIds: ["t1"] })), true, "a tag view pages by the date keyset");
   assert.equal(keysetPlan(galleryRequest("all", "", [], { albumId: "a1" })), false);
   assert.equal(keysetPlan(galleryRequest("all", "x", [])), false);
-  assert.deepEqual(facialInput(galleryRequest("pictures", "", [], { tagIds: ["t1"], albumId: "a1" })), { view: "pictures", query: null, favourite_ids: [], tag_ids: ["t1"], album_id: "a1" });
+  assert.deepEqual(facialInput(galleryRequest("pictures", "", [], { tagIds: ["t1"], albumId: "a1" })), { view: "pictures", query: null, favourite_ids: [], tag_ids: ["t1"], album_id: "a1", subject_id: null, source_key: null });
 
   // An album view of 3,330 rows answered 30 at a time: more pages than the cache keeps, so an evicted page is
   // read again from the server cursor that began its answer, skipping the rows before it.

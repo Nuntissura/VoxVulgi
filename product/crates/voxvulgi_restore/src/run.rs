@@ -7,6 +7,10 @@
 //! the folded facts this profile lacks in chunks of at most 200 lines and 262,144 bytes through
 //! the save sequence, 50 ms apart, (7) report. A preview runs 1, 2, 4, the read-only part of 5
 //! and the planning of 6, and writes nothing.
+//!
+//! WP-0361 (VV-0361-TD-027): the copy's subjects, members, sources, source links, books and
+//! subject notes are folded too, subjects mapped (`ladder_subjects`) and written after the tags in
+//! the decided order; after a run that wrote anything the host syncs the mapped subjects' books.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -19,11 +23,12 @@ use voxvulgi_annotations::{
     plan_restore_items, plan_restore_notes, ItemIdentity, ItemRow, NoteRow, PlanOutcome, RestoreItemFields, RestoreTally,
     SaveContext, MAX_ITEMS_PER_CHUNK,
 };
-use voxvulgi_journal::{check_source, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, TagFacts};
+use voxvulgi_journal::{check_source, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, SubjectFolder, TagFacts};
 use voxvulgi_kernel::{CancelFlag, EntryKind, ErrorCode, SbError, StorePort};
 
 use crate::hashing::{run_picture_hashing, HashLimits};
 use crate::ladder::{is_sha256, map_batch, read_final, read_identities, Mapping, LADDER_BATCH};
+use crate::ladder_subjects::{self as subjects, BookWant, SubjectChunk};
 use crate::ladder_tags::{map_tags, name_of, read_tags, MappedTag, TagMapping};
 use crate::paths::{PathPrefix, MAX_PATH_PREFIXES};
 use crate::report::RestoreReport;
@@ -176,6 +181,8 @@ struct Target {
     pending: bool,
     /// WP-0360: per mapped tag id the latest source `linked` and `pos`.
     links: BTreeMap<String, (Option<FoldValue>, Option<FoldValue>)>,
+    /// WP-0361: per mapped subject id the latest source book basis and hide.
+    books: BTreeMap<String, BookWant>,
 }
 
 /// Keeps the value of the later source line.
@@ -266,6 +273,8 @@ enum Chunk<'a> {
     TagDefs(Vec<RestoreTagFields>),
     /// Links, with the rows a preview uses for tags it has not made.
     Links(Vec<LinkWant>, BTreeMap<String, TagRow>),
+    /// WP-0361: subjects, sources, members, source links, books or subject notes.
+    Subjects(SubjectChunk),
 }
 
 impl Chunk<'_> {
@@ -275,6 +284,7 @@ impl Chunk<'_> {
             Chunk::Notes(notes) => notes.len(),
             Chunk::TagDefs(defs) => defs.len(),
             Chunk::Links(links, _) => links.len(),
+            Chunk::Subjects(chunk) => chunk.len(),
         }
     }
 
@@ -296,6 +306,10 @@ impl Chunk<'_> {
                 let rest = links.split_off(links.len() / 2);
                 (Chunk::Links(links, made.clone()), Chunk::Links(rest, made))
             }
+            Chunk::Subjects(chunk) => {
+                let (a, b) = chunk.split();
+                (Chunk::Subjects(a), Chunk::Subjects(b))
+            }
         }
     }
 
@@ -303,7 +317,7 @@ impl Chunk<'_> {
         match self {
             Chunk::Items(items) => items.iter().map(|(id, _)| (*id).clone()).collect(),
             Chunk::Notes(notes) => notes.iter().map(|(id, _)| (*id).clone()).collect(),
-            Chunk::TagDefs(_) => Vec::new(),
+            Chunk::TagDefs(_) | Chunk::Subjects(_) => Vec::new(),
             Chunk::Links(links, _) => {
                 let mut ids: Vec<String> = links.iter().map(|l| l.item.clone()).collect();
                 ids.sort();
@@ -319,6 +333,10 @@ impl Chunk<'_> {
         match self {
             Chunk::TagDefs(defs) => return plan_tag_defs(port, defs, ctx),
             Chunk::Links(links, made) => return plan_links(port, links, made, ctx),
+            Chunk::Subjects(chunk) => {
+                let (plan, tally, gone) = chunk.plan(port, ctx)?;
+                return Ok(Planned { plan, tally, gone, unmatched: Vec::new() });
+            }
             _ => {}
         }
         let ids = self.ids();
@@ -345,7 +363,7 @@ impl Chunk<'_> {
                 }
                 plan_restore_notes(&rows, ctx)?
             }
-            Chunk::TagDefs(_) | Chunk::Links(..) => unreachable!("planned above"),
+            Chunk::TagDefs(_) | Chunk::Links(..) | Chunk::Subjects(_) => unreachable!("planned above"),
         };
         Ok(Planned { plan, tally, gone, unmatched: Vec::new() })
     }
@@ -357,6 +375,7 @@ impl Chunk<'_> {
             Chunk::Items(_) => targets.get(id).map(|t| t.values.keys().filter(|k| **k != EntryKind::NoteText).map(|k| k.as_str()).collect()).unwrap_or_default(),
             Chunk::TagDefs(_) => Vec::new(),
             Chunk::Links(links, _) => links.iter().filter(|l| l.item == id).flat_map(LinkWant::kinds).collect(),
+            Chunk::Subjects(chunk) => chunk.gone_kinds(id),
         }
     }
 }
@@ -519,12 +538,17 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     progress(Progress { phase: "fold", done: 0, total: summary.lines });
     let mut folder = ItemFolder::default();
     let mut definitions = DefinitionFolder::default();
+    let mut subject_folder = SubjectFolder::default();
     fold_source(&valid.source, &summary, &mut |line: &Line| {
         folder.push(line);
         definitions.push(line);
+        subject_folder.push(line);
     })?;
+    report.unknown_kind_lines = subject_folder.unknown_kind_lines();
     let facts = folder.finish();
     let defs = definitions.finish();
+    let subject_defs = subject_folder.finish();
+    subjects::count_in_copy(&subject_defs, &mut report);
     for item in facts.values() {
         for kind in item.values.keys() {
             if kind.field().is_some() {
@@ -537,6 +561,10 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
                     report.kind(kind.as_str()).in_copy += 1;
                 }
             }
+        }
+        for book in item.books.values() {
+            report.kind(EntryKind::BookMember.as_str()).in_copy += u64::from(book.basis.is_some());
+            report.kind(EntryKind::BookHidden.as_str()).in_copy += u64::from(book.hidden.is_some());
         }
     }
     for def in defs.values() {
@@ -649,6 +677,10 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     for mapped in tag_map.tags.values() {
         *report.tags_mapped_by.entry(mapped.rung.as_str().to_owned()).or_insert(0) += 1;
     }
+    // WP-0361: map every source subject (reads only, as the tags).
+    let subject_map = subjects::map(env.port, &subject_defs)?;
+    report.subjects_mapped_by = subject_map.counts();
+    let book_kinds = |book: &voxvulgi_journal::BookFacts| BookWant { basis: book.basis.clone(), hidden: book.hidden.clone() }.kinds();
     // (6) Merge per target: per kind the value of the latest source line; count collisions.
     let mut targets: BTreeMap<String, Target> = BTreeMap::new();
     for ((_, facts, identity), target) in sources.iter().zip(&targets_of) {
@@ -665,6 +697,12 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
                     if present {
                         report.kind(kind.as_str()).not_matched += 1;
                     }
+                }
+            }
+            for book in facts.books.values() {
+                report.book_items_not_found += 1;
+                for kind in book_kinds(book) {
+                    report.kind(kind).not_matched += 1;
                 }
             }
             if report.unmatched_sample.len() < UNMATCHED_SAMPLE {
@@ -702,6 +740,16 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
             latest(&mut want.0, &link.linked);
             latest(&mut want.1, &link.pos);
         }
+        for (subject, book) in &facts.books {
+            let Some(mapped) = subject_map.target(subject) else {
+                // A book of a subject the copy does not define.
+                book_kinds(book).into_iter().for_each(|kind| report.kind(kind).not_matched += 1);
+                continue;
+            };
+            let want = slot.books.entry(mapped.to_owned()).or_default();
+            latest(&mut want.basis, &book.basis);
+            latest(&mut want.hidden, &book.hidden);
+        }
     }
     // Would-be registrations of a preview: a new item holds nothing, so every fact is restored.
     for target in targets.values().filter(|t| t.pending) {
@@ -717,6 +765,9 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
                     if made { counts.restored += 1 } else { counts.already += 1 }
                 }
             }
+        }
+        for want in target.books.values() {
+            subjects::count_pending_books(want, &mut report);
         }
     }
     let mut item_chunks: Vec<Chunk> = Vec::new();
@@ -785,9 +836,15 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
         t.links.iter().map(move |(tag, (linked, pos))| LinkWant { item: item.clone(), tag: tag.clone(), linked: linked.clone(), pos: pos.clone() })
     }).collect();
     let link_chunks: Vec<Chunk> = link_wants.chunks(LINKS_PER_CHUNK).map(|c| Chunk::Links(c.to_vec(), made.clone())).collect();
-    let total = (item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len()) as u64;
-    for (done, chunk) in item_chunks.into_iter().chain(note_chunks).chain(def_chunks).chain(link_chunks).enumerate() {
+    // WP-0361: subjects, sources, members, source links, books, subject notes, in that order.
+    let books: BTreeMap<(String, String), BookWant> = targets.iter().filter(|(_, t)| !t.pending)
+        .flat_map(|(item, t)| t.books.iter().map(move |(subject, want)| ((item.clone(), subject.clone()), want.clone()))).collect();
+    let subject_chunks: Vec<Chunk> = subjects::chunks(&subject_defs, &subject_map, &books, &mut report).into_iter().map(Chunk::Subjects).collect();
+    let total = (item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len() + subject_chunks.len()) as u64;
+    let mut cancelled = false;
+    for (done, chunk) in item_chunks.into_iter().chain(note_chunks).chain(def_chunks).chain(link_chunks).chain(subject_chunks).enumerate() {
         if cancel.is_cancelled() {
+            cancelled = true;
             break;
         }
         if done > 0 && !dry_run {
@@ -795,8 +852,15 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
         }
         progress(Progress { phase: "write", done: done as u64, total });
         if !write_or_split(env, chunk, dry_run, cancel, &mut report, &targets)? {
+            cancelled = true;
             break;
         }
+    }
+    // WP-0361: after a run that wrote anything, the host syncs the books of the mapped subjects.
+    let wrote = report.registered > 0 || report.per_kind.values().any(|k| k.restored > 0);
+    if !dry_run && !cancelled && wrote && !subject_map.targets.is_empty() {
+        let ids: Vec<String> = subject_map.targets.values().cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        (env.after_run)(&ids);
     }
     progress(Progress { phase: "report", done: total, total });
     report.elapsed_ms = started.elapsed().as_millis() as u64;

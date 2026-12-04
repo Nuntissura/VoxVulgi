@@ -4945,6 +4945,7 @@ dependencies = [
  "voxvulgi_handoff",
  "voxvulgi_journal",
  "voxvulgi_kernel",
+ "voxvulgi_subjects",
 ]
 
 [[package]]
@@ -4956,6 +4957,7 @@ dependencies = [
  "voxvulgi_annotations",
  "voxvulgi_journal",
  "voxvulgi_kernel",
+ "voxvulgi_subjects",
 ]
 
 [[package]]
@@ -4974,6 +4976,19 @@ dependencies = [
  "voxvulgi_kernel",
  "voxvulgi_restore",
  "voxvulgi_sourcebook",
+ "voxvulgi_subjects",
+]
+
+[[package]]
+name = "voxvulgi_subjects"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_annotations",
+ "voxvulgi_kernel",
 ]
 
 [[package]]

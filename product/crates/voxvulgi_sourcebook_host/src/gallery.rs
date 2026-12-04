@@ -24,6 +24,7 @@ use voxvulgi_engine::library::LibraryQueryOptions;
 use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_kernel::{CancelFlag, ErrorCode, SbError};
 pub(crate) use voxvulgi_sourcebook::gallery_plans::*;
+use voxvulgi_sourcebook::book_filters::{add_marks, book_marks, resolve_source, retired_state, who_marks};
 use voxvulgi_sourcebook::find::{find_list, note_hits};
 
 use crate::port_ext::{decode, engine_error, read_at};
@@ -49,6 +50,25 @@ pub(crate) fn request(input: &Value) -> Result<Request, SbError> {
         favourites: favourite_ids(input)?,
         filters: Filters::parse(input)?,
     })
+}
+
+/// The request with its source filter resolved to the source's member items (VV-0361-TD-030).
+fn resolved(host: &Host, input: &Value) -> Result<Request, SbError> {
+    let mut req = request(input)?;
+    if req.filters.source_key.is_some() {
+        resolve_source(host.port(), &mut req.filters, &crate::subjects::subscriptions(host)?)?;
+    }
+    Ok(req)
+}
+
+/// The page trace's filter: tags and album, plus `subject` and `source` when set (VV-0361-TD-035;
+/// a page without them keeps the WP-0360 shape).
+fn filter_trace(filters: &Filters) -> Value {
+    let mut filter = json!({"tags": filters.tag_ids.len(), "album": filters.album_id.is_some()});
+    for (name, set) in [("subject", filters.subject_id.is_some()), ("source", filters.source_key.is_some())].into_iter().filter(|(_, set)| *set) {
+        filter[name] = json!(set);
+    }
+    filter
 }
 
 fn filtered(filters: &Filters) -> bool {
@@ -148,8 +168,13 @@ fn mark(map: &mut Map<String, Value>, id: &str, marks: &HashMap<String, (Vec<Str
 pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
     let _serving = host.census.pages.serve();
     let started = Instant::now();
-    let req = request(input)?;
+    let req = resolved(host, input)?;
     let cursor = parse_cursor(input)?;
+    // Opening a book starts a sync behind it (VV-0361-TD-015).
+    let sync_run_id = match (&req.filters.subject_id, &cursor) {
+        (Some(subject), None) => crate::subjects::book_opened(host, subject),
+        _ => Value::Null,
+    };
     let limit = match input.get("limit") {
         None | Some(Value::Null) => 200,
         Some(value) => value.as_u64().filter(|n| (1..=200).contains(n))
@@ -163,11 +188,16 @@ pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
     let noted = noted_among(port, &ids)?;
     let hashes = hashes_among(port, &ids)?;
     let tags = tag_marks(port, &ids)?;
+    let (who, books) = (who_marks(port, &ids)?, req.filters.subject_id.as_deref().map(|s| book_marks(port, s, &ids)).transpose()?);
+    // A book's Hidden view also holds items hidden only from that book (VV-0361-TD-019).
+    let everywhere = (req.view == View::Hidden && books.is_some()).then(|| hidden_among(port, &ids)).transpose()?;
     let rows: Vec<Value> = picked.rows.iter().map(|r| {
-        let mut row = lean_row(r, req.view == View::Hidden, noted.contains(&r.id), hashes.get(&r.id));
+        let hidden = everywhere.as_ref().map_or(req.view == View::Hidden, |set| set.contains(&r.id));
+        let mut row = lean_row(r, hidden, noted.contains(&r.id), hashes.get(&r.id));
         if let Value::Object(map) = &mut row {
             mark(map, &r.id, &tags, find.as_ref().map(|f| &f.note_only));
         }
+        add_marks(&mut row, who.get(&r.id), books.as_ref().and_then(|b| b.get(&r.id)));
         row
     }).collect();
     let marks_ms = marks_started.elapsed().as_millis() as u64;
@@ -175,12 +205,17 @@ pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
     host.emit("sourcebook_gallery_page", json!({
         "view": req.view.name(), "plan": picked.plan, "chunks": picked.chunks, "scanned": picked.scanned,
         "returned": rows.len(), "hydrate_ms": marks_ms, "rows_first": true, "total_ms": elapsed_ms,
-        "filter": {"tags": req.filters.tag_ids.len(), "album": req.filters.album_id.is_some()},
+        "filter": filter_trace(&req.filters),
     }), "info");
-    Ok(json!({
+    let mut answer = json!({
         "rows": rows, "next_cursor": picked.next.as_ref().map(Cursor::json), "plan": picked.plan,
-        "chunks": picked.chunks, "scanned": picked.scanned, "elapsed_ms": elapsed_ms,
-    }))
+        "chunks": picked.chunks, "scanned": picked.scanned, "elapsed_ms": elapsed_ms, "sync_run_id": sync_run_id,
+    });
+    // D1: the book of a deleted or merged-away subject is empty; say why ("deleted", "merged:<id>").
+    if picked.plan == "subject_retired" {
+        answer["subject_state"] = json!(req.filters.subject_id.as_deref().map(|s| retired_state(port, s)).transpose()?.flatten());
+    }
+    Ok(answer)
 }
 
 /// `sourcebook.gallery.rows`: the full `library_query_rows` rows (same engine call, every field)
@@ -193,19 +228,19 @@ pub(crate) fn full_rows(host: &Host, input: &Value) -> Result<Value, SbError> {
         return Err(SbError::invalid_input(format!("Send item_ids: 1 to {MAX_FULL_ROWS} item ids.")));
     }
     let port = host.port();
-    let existing: HashSet<String> = read_at::<Vec<String>>(port,
-        "SELECT VALUE vv_id FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;",
-        json!({"ids": ids}), 0)?.into_iter().collect();
+    // Both key forms (D-2026-12-04-wp0361-uuid-correction).
+    let existing: HashSet<String> = read_at::<Vec<String>>(port, voxvulgi_sourcebook::repair::ITEMS_PRESENT_SQL, json!({"ids": ids}), 0)?
+        .into_iter().collect();
     let (found, missing): (Vec<String>, Vec<String>) = ids.into_iter().partition(|id| existing.contains(id));
     let query = query_text(input);
-    let rows = hydrate(host, &found, query.as_deref())?;
+    let rows = hydrate(host, &found, query.as_deref(), request(input)?.filters.subject_id.as_deref())?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     host.emit("sourcebook_gallery_rows", json!({"requested": found.len() + missing.len(), "returned": rows.len(), "total_ms": elapsed_ms}), "info");
     Ok(json!({"rows": rows, "missing": missing, "elapsed_ms": elapsed_ms}))
 }
 
 /// `library_query_rows`' rows for the ids (same call, same fields) plus the Sourcebook marks.
-pub(crate) fn hydrate(host: &Host, ids: &[String], query: Option<&str>) -> Result<Vec<Value>, SbError> {
+pub(crate) fn hydrate(host: &Host, ids: &[String], query: Option<&str>, subject: Option<&str>) -> Result<Vec<Value>, SbError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -214,6 +249,7 @@ pub(crate) fn hydrate(host: &Host, ids: &[String], query: Option<&str>) -> Resul
     let hidden = hidden_among(host.port(), ids)?;
     let hashes = hashes_among(host.port(), ids)?;
     let tags = tag_marks(host.port(), ids)?;
+    let (who, books) = (who_marks(host.port(), ids)?, subject.map(|s| book_marks(host.port(), s, ids)).transpose()?);
     rows.into_iter().map(|row| {
         let mut value = serde_json::to_value(row).map_err(|e| decode(&e.to_string()))?;
         let id = value.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -226,6 +262,7 @@ pub(crate) fn hydrate(host: &Host, ids: &[String], query: Option<&str>) -> Resul
             }
             mark(map, &id, &tags, None);
         }
+        add_marks(&mut value, who.get(&id), books.as_ref().and_then(|b| b.get(&id)));
         Ok(value)
     }).collect()
 }
@@ -345,7 +382,7 @@ fn walk_view(host: &Host, req: &Request, cancel: &CancelFlag, deadline: Option<I
 /// The ids of a request's canonical set, at most `cap` (bulk runs): `(ids, over_cap)`.
 pub(crate) fn view_ids(host: &Host, input: &Value, cap: usize, cancel: &CancelFlag) -> Result<(Vec<String>, bool), SbError> {
     let mut ids = Vec::new();
-    walk_view(host, &request(input)?, cancel, None, |row| {
+    walk_view(host, &resolved(host, input)?, cancel, None, |row| {
         ids.push(row.id.clone());
         ids.len() <= cap
     })?;
@@ -360,7 +397,7 @@ pub(crate) fn view_ids(host: &Host, input: &Value, cap: usize, cancel: &CancelFl
 pub(crate) fn view_pictures(host: &Host, input: &Value, cap: usize) -> Result<(Vec<(String, String, Option<String>)>, u64), SbError> {
     let mut pictures: Vec<WalkRow> = Vec::new();
     let mut videos = 0u64;
-    walk_view(host, &request(input)?, &CancelFlag::new(), None, |row| {
+    walk_view(host, &resolved(host, input)?, &CancelFlag::new(), None, |row| {
         match row.kind {
             Kind::Image => pictures.push(row.clone()),
             Kind::Video => videos += 1,
@@ -379,7 +416,7 @@ pub(crate) fn view_pictures(host: &Host, input: &Value, cap: usize) -> Result<(V
 
 pub(crate) fn count(host: &Host, input: &Value) -> Result<Value, SbError> {
     let started = Instant::now();
-    let req = request(input)?;
+    let req = resolved(host, input)?;
     let view = req.view;
     let port = host.port();
     let (total, exact) = if req.query.is_some() || filtered(&req.filters) {

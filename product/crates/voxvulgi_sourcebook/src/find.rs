@@ -13,7 +13,7 @@ use crate::port::read_at;
 
 pub const NOTE_FIND_SQL: &str = "SELECT VALUE target_id FROM sb_note WHERE target_kind = 'item' AND text != '' AND string::contains(string::lowercase(text), $needle) LIMIT 20000;";
 /// Creation times of existing library items (note hits are ordered newest first).
-pub const CREATED_SQL: &str = "SELECT VALUE [vv_id, created_at_ms] FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
+pub const CREATED_SQL: &str = concat!("SELECT VALUE [vv_id, created_at_ms] FROM ", crate::lib_records!("$ids", "$i"), " WHERE vv_id != NONE;");
 
 /// The needle of a Find text: trimmed and lowercased (empty: no note step).
 pub fn needle(text: &str) -> String {

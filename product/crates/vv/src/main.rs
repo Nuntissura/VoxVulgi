@@ -11,6 +11,8 @@
 //! ```
 //! Exit codes: 0 intact (or done), 2 the copy is damaged, 1 usage or read error (`show`: also no
 //! item found). Run it from `product/` with `cargo run --offline -p vv -- verify <folder>`.
+//! WP-0361: the facts file and `show` carry subjects, members, sources, source links and books;
+//! `verify` counts the subject kinds and the lines of an unknown kind (`unknown_kind_lines`).
 
 mod facts;
 
@@ -91,6 +93,8 @@ fn summary_value(facts: &Facts) -> Value {
         "facts_per_kind": facts.facts_per_kind(),
         "items": facts.items.len(),
         "tags": facts.tags.len(),
+        "subjects": facts.subjects.subjects.len(),
+        "unknown_kind_lines": facts.unknown_kind_lines,
     })
 }
 
@@ -207,6 +211,18 @@ fn show(args: &Args) -> ExitCode {
     let mut answer = json!({"items": found, "damage": facts.summary.damage, "last_good_seq": facts.summary.last_good_seq});
     if !tags.is_empty() {
         answer["tags"] = Value::Array(tags);
+    }
+    // WP-0361: each item prints its books; the subjects they name come along.
+    let in_books: std::collections::BTreeSet<&str> = found.iter().filter_map(|i| i.get("books")).filter_map(Value::as_object).flat_map(|b| b.keys().map(String::as_str)).collect();
+    let subjects: Vec<Value> = facts
+        .subject_lists()
+        .into_iter()
+        .filter(|(name, _)| *name == "subjects")
+        .flat_map(|(_, list)| list.as_array().cloned().unwrap_or_default())
+        .filter(|s| s["subject_id"].as_str().is_some_and(|id| in_books.contains(id)))
+        .collect();
+    if !subjects.is_empty() {
+        answer["subjects"] = Value::Array(subjects);
     }
     print(&answer);
     if facts.summary.damage.is_some() {

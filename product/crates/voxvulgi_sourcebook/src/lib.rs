@@ -4,10 +4,16 @@
 //! tag kinds. No engine: everything reaches the store through `voxvulgi_kernel::StorePort` and the
 //! host through `bulk::BulkHost`; only the host names the engine.
 
+pub mod album_keys;
+pub mod book_filters;
 pub mod bulk;
+pub mod commands;
 pub mod find;
 pub mod gallery_plans;
+pub mod input;
 pub mod repair;
+pub mod runs;
+pub mod save;
 pub mod tags;
 pub mod verify;
 

@@ -1,0 +1,1225 @@
+{
+  "id": "WP-0361",
+  "version": 1,
+  "title": "Sourcebook packet 5: subjects (person, group, brand, other) with names, members and notes; the operator's YouTube, Instagram, TikTok and image subscriptions linked read-only as sources by service and profile link; books filled from those sources (a group source enters a member's book only when its title names her); Hide from this book; upload dates and spike 8; the Subjects tab, the Subject filter and Who in the viewer; journal, repair, Check now, restore and vv for every new kind (G3 rerun); and, first, the split of engine-free host code into voxvulgi_sourcebook and the new crate voxvulgi_subjects",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0361_SOURCEBOOK_SUBJECTS_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md topic delivery, packet table row 5 (WP-0361: 'Subjects, linked subscriptions, per-book hide | 12 fixture items give 12 rows; member only when named; spike 8 | Needs 3'), the 'Every packet' paragraph ('Sourcebook writes only image-source rows with its owner mark and never changes, pauses or deletes others; packets 5, 12, 14 and every rollback prove the operator's subscription rows byte-identical') and gate G3 ('packets 4, 5, 6, 9, 12 and 15 extend and rerun' the restore drill); thin order 0, 1, 2, 3, 8, 4, 5, 9, 6, 7",
+    "SOURCEBOOK_PLAN.md topic linked-subscriptions (one sb_source per existing subscription; items read from the archiver's records, never copied; a group account feeds the group's book and an item enters a member's book only when the operator adds it or its title or description holds one of her approved names; 'Hide from this book' acts on one book; sync on linking and whenever a book opens; unlink removes only that source's unconfirmed placements) and topic packet-0-results spike 2 (13 YouTube subscriptions for Summer or ODD YOUTH, largest 1,291 items; the same channel subscribed twice in places, so linking counts each item once; only part of the members carry an upload date, e.g. 388 of 1,291, so spike 8 matters)",
+    "SOURCEBOOK_PLAN.md topic wp-0356-readiness, spike row 8 ('Upload dates of one subscription per provider | 95% have a date | Place by download date, marked so | 5') = round_3/data_model.md spike D2 ('Members of one Instagram, one TikTok, one YouTube subscription with item id and upload time | 95% or more of items resolved with an upload time; under 300 ms per 1,000 members | Place by download date, marked as such')",
+    "SOURCEBOOK_PLAN.md topic age-rule (who, event, when, where, source, page, title shown from records; no person, event, date, place, source or job in any file or folder name; books keep every picture from pre-debut to now; no age filter anywhere), Appendix A (screen words Subject, Source, Hidden; filters person, event, date range, place, tag, album; 'Hide from her book' and 'Hide everywhere' separate; 'Everything from this source' filters the gallery, packet 5; every change has undo; no delete), Appendix C (packet 5: sb_subject, sb_source in crate sourcebook: names, members, birth or founding date; sources; journal covers subjects, sources and subscription links by profile link and which item belongs to whom), Appendix F manual topic 4 'subjects and linking' (packet 5), Appendix G (voxvulgi_sourcebook: every other Sourcebook record and write; a crate splits at about 5,000 lines; only the host names the engine), decisions F8 (links say whose items; group accounts feed the group; per-book hide; stories excluded), E11 (book sync on link and open), O2, O3, O5",
+    "round_3/data_model.md topics m1-records (sb_source per subscription; items read live from the engine's own tables; proof 'fixture subscription with 12 members in an isolated profile; link gives 12 ... rows ...; one more member after a refresh gives exactly one more; relink adds nothing; unlink leaves confirmed rows'), m9-journal (subscription links keyed by service plus profile link, not the subscription id; restore re-links subscriptions by profile link); round_3/ui_frontend.md decision 2 (linking happens on the Subject page by picking from existing subscriptions; nothing in the archiver pages changes) and the SUBJECT wireframe; round_3/critique_scope_feasibility.md topic governance item 1 (operator rows and linked subscriptions read-only to Sourcebook; unlink, restore and rollback never create, change or delete them; a URL the operator already subscribes to is linked, never duplicated; byte-identical proof)",
+    "PRODUCT_SPEC.md VV-0356-POLICY-001, 007, 008, 009, 012, 013, 015, 016, 017, 035, 036; VV-0357-POLICY-001, 021; VV-0359-POLICY-001, 005, 007, 020; VV-0360-POLICY-001, 022, 026; VV-0364-POLICY-004, 010, 025",
+    "TECHNICAL_DESIGN.md VV-0356-TD-002, 008, 010, 020, 024, 030, 046, 055; VV-0359-TD-015, 025, 027; VV-0360-TD-001, 014; VV-0364-TD-001, 018, 036",
+    "WP-0360 contract remaining_scope: 'the host crate source is at 4,694 of the 4,700 lines allowed (MAX_HOST_SRC_LINES, voxvulgi_kernel/tests/workspace_rules.rs:18), so the next packet that adds to the host splits it first'; WP-0360 defects D1-D10 (viewer and popovers at the 800x600 hidden window, repair reading back every field, journal tail reads, unique order keys, interface answers the frontend depends on)",
+    "Code read 2026-12-04 at daa133e: product/engine/src/surreal_desktop_library.rs:68-73 (SUBSCRIPTION_SCOPE: members of a subscription are media_source_membership rows by source_subscription_id, joined to type::record('media_source_identity', service + '__' + media_id).library_item_id); surreal_desktop_bootstrap.rs:72-73, 82, 87, 93-94 (indexes idx_vv_media_source, idx_vv_playlist_subscription (source_subscription_id, source_kind), idx_vv_provider_members (service, subscription_id), idx_vv_provider_metadata_source (service, media_id), idx_vv_source_identity_library_item, idx_vv_search_membership_media); surreal_desktop_bootstrap_fixture/empty_sqlite_v68.json (columns: youtube_subscription has no canonical id; instagram_subscription and tiktok_subscription carry canonical_profile_id; media_provider_metadata.published_at_ms, raw_title, uploader_id; provider_subscription_item.published_at_ms, title, library_item_id; no table holds a description); subscriptions.rs:972-1105 (normalize_youtube_url; youtube_subscription_source_identity: playlist id, or channel route handle (ASCII-lowercased) / channel id / c / user plus section videos|shorts|streams|playlists|featured plus query without si, feature, app, utm_*); surreal_desktop_subscriptions.rs:224-707 (pub read functions desktop_youtube_subscriptions, desktop_instagram_subscriptions, desktop_tiktok_subscriptions, desktop_image_subscriptions; desktop_find_known_youtube_subscription matches by that identity); surreal_trial_images.rs:35-44 (image subscriptions write provider_subscription_item and media_source_membership too); host crate src 4,694 lines (save.rs 432, runs.rs 326, collections.rs 669, registry.rs 258 with DESCRIPTORS at :14-66); voxvulgi_sourcebook src 3,069 lines"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) and O2 to O5."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "Name, date, location and other meta data should be held by vv, and shown in the gallery, together with its notes and tags.",
+        "I want all images from predebut to current time."
+      ],
+      "note": "O5 and O2: who comes from subjects and is shown in the gallery; books keep everything, no age filter."
+    },
+    {
+      "date": "2026-12-04",
+      "quotes": [
+        "start packet 5"
+      ],
+      "note": "Relayed by the lead: write this packet's contract."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule, carried from WP-0359, WP-0364 and WP-0360 (decision standing-rule)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-04-wp0361-lead",
+      "date": "2026-12-04",
+      "by": "contract author for the lead, within operator decision O1; lead to confirm",
+      "decision": [
+        "1. Scope: (a) first, the host split: engine-free host code moves into voxvulgi_sourcebook with its own proof before anything else is built (decision split-first); (b) the new crate voxvulgi_subjects (decision crates); (c) subjects with kind, names, a begin date, members and a note; rename, delete and merge with Undo (decisions subject-model, names-and-matching, members, retire-and-undo); (d) the operator's YouTube, Instagram, TikTok and image subscriptions linked read-only as sources by service and profile link (decisions sources-and-links, archiver-reads); (e) books: which library items belong to which subject, filled by a sync from linked sources, with 'member only when named' and manual adds (decisions book-items, sync); (f) upload dates read from the archiver's records and spike 8 (decision upload-dates-and-spike-8); (g) Hide from this book (decision hide-from-this-book); (h) the Subjects tab, the subject page, the link list, the Subject filter, 'Everything from this source', Who and From in the viewer, book actions in the selection bar (decisions gallery-filters, bulk-book, ui); (i) journal kinds, startup repair, Check now, restore and vv for every new kind, and gate G3 rerun for every journaled kind (decisions journal-kinds, repair, restore, vv); (j) the manual topic 'Subjects and their books'; (k) hidden-app proofs, the byte-identical subscription proof and the rollback check.",
+        "2. Non-goals: events, the calendar, placement of items on events by upload date, 'by date' marks on events and the 456 unconfirmed events (packet 6, WP-0362); colours and walks (packets 7 and 12); a refresh counting as a walk; agent proposals of subjects, names or sources (sb_opinion, packet 15); public sites as sources and owner-marked image-source rows (packet 12); reading dates out of titles (spike 8 counts them for packet 6); face recognition or any check of who is in a picture (VV-0356-POLICY-042); membership dates, former members and sub-units (a group cannot be a member of a group); subjects on the Media Library, Instagram or TikTok pages (plan Milestone 3 A); any engine file; any write to a subscription, membership, archiver or library row; any new download, refresh or fetch; Undo across a restart; a birth date used for any age computation or filter (O2).",
+        "3. Crates: voxvulgi_subjects (new) owns the packet-5 records (subjects, members, sources, source links, book items), their names, profile links, planners, reads, the archiver reads and the sync driver; voxvulgi_sourcebook receives the moved host code and composes the Subject and source filters into the gallery plans, the repair and verify rows of the new kinds and the book actions of the bulk driver; voxvulgi_restore gains the subject ladders; voxvulgi_journal the folders; voxvulgi_kernel the kinds; the host keeps only engine calls and wiring. Only the host names the engine.",
+        "4. Microtasks: MT-06 step S0 (spec rules and mock-up) first; MT-01 alone (S1 skeleton and lock, S2 the host split with its own proof); then MT-02 (pure crates and voxvulgi_subjects), MT-03 (voxvulgi_sourcebook and voxvulgi_restore), MT-04 (host, host store tests, one src-tauri line) and MT-05 (frontend) in parallel on disjoint files; MT-06 spike 8 as soon as the operator's answer allows, then build and hidden-app proofs.",
+        "5. Operator compile rules (decision memory-gate): foreign compiler check and memory gate before every cargo run and build; warm product/desktop/build_target/cargo_cache; -j 4; CARGO_NET_OFFLINE=true; bundled test runs. Version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing committed until the operator asks. No GPU. Hidden launches only."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-standing-rule",
+      "date": "2026-12-04",
+      "by": "lead, relaying the operator (carried from WP-0359, WP-0364 and WP-0360)",
+      "decision": "No microtask runs a command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE or /MOV, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than an in-memory test server the microtask started. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0361/, to isolated profiles and copies the microtask creates, and to the cargo target cache. Proof profiles, the spike 8 database copy and every other copy stay in place and are listed in summary.md under 'Left for the lead'. Product code this packet adds deletes nothing: unlink detaches a link row, a member leaves by a detached row, an item leaves a book by in_book false with its row kept, a subject delete marks the subject deleted, and no Sourcebook crate source contains a DELETE or REMOVE statement (source test, extended to voxvulgi_subjects). Moving host code into voxvulgi_sourcebook is an edit of source files: a moved file's text is cut from the host file and pasted into the new file; the emptied host file is reduced to its remaining lines, never deleted with a command (a module the move empties keeps a one-line re-export)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-split-first",
+      "date": "2026-12-04",
+      "by": "contract author, from the WP-0360 remaining_scope and the host code read at daa133e; lead to confirm",
+      "decision": [
+        "The host's src is 4,694 of 4,700 lines, so MT-01 step S2 moves engine-free host code into voxvulgi_sourcebook before any packet-5 code is written, as its own closure unit with its own proof. Moved as they are (only paths and visibility change), with their unit tests: (a) host save.rs whole (the save sequence run_save, SaveEnv, SaveJournal and its impl for Journal, OnStale, SaveResult, GATE_TIMEOUT, STALE_RETRIES, RETRY_PAUSE, SLOW_HOLD_MS, VOID_FAILED_REASON, tests) and SavesState from host lib.rs into voxvulgi_sourcebook::save; (b) the run table of host runs.rs (KEEP_FINISHED, EXCLUSIVE, UNDOABLE, RunRecord, Finished, RunCtx, RunTable and its tests) into voxvulgi_sourcebook::runs, the host keeping only `start` (it spawns the thread with the Host); (c) the DESCRIPTORS table of host registry.rs (:14-66) into voxvulgi_sourcebook::commands, the host keeping dispatch and admission; (d) the album key placement of host collections.rs that uses only the store port and WritePlan (album_gap, first_pos, member, HOLDERS_SQL, BELOW_SQL, FROM_SQL, LAST_SQL, MEMBER_POS_SQL, Want, Anchors, row_text, pos_rows, movers_of, nearest, given_below, assign_keys, unique_album_keys, anchor_of, anchors_of, reanchor, needs_respace, move_key) and the input helpers uuid_of, kind_of and ids_of into voxvulgi_sourcebook::album_keys and ::input.",
+        "Host call sites keep compiling through `pub(crate) use voxvulgi_sourcebook::save::*;` style re-exports in the host's save.rs, runs.rs and registry.rs, so every existing host test and store test compiles unchanged. voxvulgi_sourcebook's manifest does not change for the move (save uses voxvulgi_journal, voxvulgi_annotations and voxvulgi_kernel, which it already depends on).",
+        "Proof of S2 (acceptance A01): the bundled test run of every workspace crate and the src-tauri filters lists the same test names with the same pass results as the run before the move (both logs saved and compared by a script; only module paths in names may differ, listed); the moved-code diff (old host text against new crate text) shows only paths, `pub(crate)` to `pub` and import lines; the workspace rules size report shows the host at most 3,700 lines and voxvulgi_sourcebook at most 4,300; nothing else changes. Estimated: about 1,125 lines move; host about 3,570; voxvulgi_sourcebook about 4,195.",
+        "Alternatives beaten: moving the code into voxvulgi_subjects (it is Sourcebook-wide machinery, not subject records); a crate of its own for the save sequence and run table (a twelfth crate for code that voxvulgi_sourcebook, which already owns the bulk driver that uses both, can hold); raising MAX_HOST_SRC_LINES (breaks the 5,000-line crate rule within one more packet); moving gallery.rs's engine calls (they must stay in the host)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-skeleton-first",
+      "date": "2026-12-04",
+      "by": "contract author, from WP-0360 decision skeleton-first; lead to confirm",
+      "decision": "Cargo rewrites product/Cargo.lock when a member manifest changes, so MT-01 step S1 alone writes product/crates/voxvulgi_subjects/Cargo.toml with a minimal src/lib.rs, adds the line `voxvulgi_subjects = { path = \"../voxvulgi_subjects\" }` to the manifests of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore, and resolves product/Cargo.lock once with `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/. voxvulgi_subjects depends on voxvulgi_kernel, voxvulgi_annotations, serde (derive), serde_json, sha2 0.10.9 and hex 0.4.3, all already in both locks. The allowed lock change: the local package voxvulgi_subjects added and the dependency name voxvulgi_subjects added to the entries of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore. Any added registry package or version change stops the microtask and goes to the lead. After S1 no microtask edits a crate manifest or product/Cargo.lock. MT-04 resolves product/desktop/src-tauri/Cargo.lock once with the same allowance; lock_compare.py (copied from wp_runs/WP-0360/) passes with its allow-list gaining voxvulgi_subjects and the three edges."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-crates",
+      "date": "2026-12-04",
+      "by": "contract author, from plan Appendix G and the crate sizes at daa133e; lead to confirm",
+      "decision": [
+        "Plan Appendix G puts subjects and sources in voxvulgi_sourcebook. After the split voxvulgi_sourcebook holds about 4,195 lines; this packet's subject records, profile links, planners, reads and sync add about 3,000 lines with tests, which would take it to about 7,200, past the 5,000-line rule of the same appendix. So the packet-5 records get their own crate voxvulgi_subjects (product/crates/voxvulgi_subjects; version.workspace, edition.workspace, publish = false, no build.rs, no [features], no absolute path; src at most 5,000 lines). It names no engine; it reaches the store only through voxvulgi_kernel::StorePort and the host through the SyncHost trait.",
+        "Dependency direction: voxvulgi_sourcebook and voxvulgi_restore depend on voxvulgi_subjects; voxvulgi_subjects depends on neither (no cycle). The host depends on all of them.",
+        "This amends VV-0356-TD-002 (subjects and sources live in voxvulgi_subjects, not voxvulgi_sourcebook) and VV-0360-TD-001 (ten crates).",
+        "Estimated sizes after this packet (the workspace rules test reports the real ones): host about 4,220 (limit lowered to 4,400); voxvulgi_sourcebook about 4,450; voxvulgi_subjects about 3,000; voxvulgi_restore about 3,700; voxvulgi_journal about 3,550; voxvulgi_annotations about 3,250; voxvulgi_kernel about 1,530; vv about 470. Packet 6 (events) starts its own crate rather than growing voxvulgi_sourcebook past about 4,500.",
+        "Alternatives beaten: subjects in voxvulgi_sourcebook (passes 5,000 in this packet); subjects in voxvulgi_annotations (that crate owns notes, hide, tags and albums on items; subjects are their own records with their own reads and a sync driver); keeping the moved host code in the host and putting subjects in voxvulgi_sourcebook (the host stays at its limit)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-subject-model",
+      "date": "2026-12-04",
+      "by": "contract author, from plan Appendix C, the research topic (MusicBrainz artist types, aliases and member relationships, kpopnet.json idol and group fields, Immich and PhotoPrism people) and VV-0356-POLICY-001; lead to confirm",
+      "decision": [
+        "A subject is one record `sb_subject:<subject_id>` (subject_id a UUID v4 made by the host): kind ('person', 'group', 'brand' or 'other'; VV-0356-POLICY-001 names person, group and brand; 'other' as in MusicBrainz for anything else, such as a show); names (an ordered list of 1 to 32 entries {name, fold, match}; the first is the display name, as MusicBrainz's name plus aliases and kpopnet's name, name_original, real_name and name_alias); begin_date (null, 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD': born for a person, formed for a group or brand, as MusicBrainz begin dates; shown only, never used to compute an age or to filter, O2); sb_state ('active', 'deleted' or 'merged') with merged_into; name and name_fold (copies of the first name for lists and lookup); rev, field_save {subject_names, subject_info, subject_state}, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms.",
+        "Names are not unique across subjects: two idols may share a name. Lists show a person with her groups in parentheses ('Summer (ODD YOUTH)'), the disambiguation MusicBrainz keeps as a comment; creating a subject whose display fold another active subject of the same kind holds answers the existing subject in `similar` and makes the new one only when `confirm_duplicate` is true ('A person named Summer exists (ODD YOUTH). Make another?').",
+        "Kind changes: allowed only when no member link contradicts the new kind (a person who is a member, or a group with members, keeps its kind; refused with a sentence).",
+        "Notes on subjects: sb_note rows with target_kind 'subject' and target_id the subject id, written through the existing note planner and the note.text kind (decision journal-kinds), shown on the subject page. This delivers the subject part of VV-0359-POLICY-001 ('Notes on subjects, events and sources arrive with their packets').",
+        "Limits (start values): 1,000 active subjects (the plan builds the list 'for dozens'); 32 names per subject; names 1 to 64 characters; 50 members per group; 64 linked sources per subject; 50,000 items per book (a sync that would pass it stops with 'This book would pass 50,000 items; unlink a source first.').",
+        "No portrait picture, no gender, no area, no ids of other databases in this packet (the subject page shows the name line; a portrait is a later quality-of-life item)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-names-and-matching",
+      "date": "2026-12-04",
+      "by": "contract author, from WP-0360 decision tag-names, UAX #29 and the archiver columns; lead to confirm",
+      "decision": [
+        "Each name is normalised like a tag name (VV-0360-TD tag-names: NFC through icu_normalizer, trimmed, white space collapsed, 1 to 64 characters, Cc, U+2028, U+2029 and U+FFFD refused, ZWJ and ZWNJ kept) by a new neutral function annotations::normalise_display_name (normalise_tag_name calls it, so tag behaviour and its tests are unchanged; sentences say 'name' instead of 'tag'). The fold is annotations::fold_tag_name (NFC(to_lowercase(NFC(name)))); a Hangul name typed decomposed and composed is one name.",
+        "Approved names: every name the operator enters is approved (agents' proposals arrive in packet 15 through sb_opinion and never reach this list). Each name carries `match` (default true): only names with match true are used to find the subject in titles. This is how 'Summer', a common English word, can stay her display name while the operator switches title matching off for it if it pulls in wrong videos.",
+        "Title match (used only for 'member only when named', decision members): a subject is named by an item when one of its match-true name folds occurs in the fold of one of the item's titles, at a position where: if the name's first character is a spaced-script letter, the character before the occurrence is absent or not alphanumeric; and if the name's last character is a spaced-script letter, the character after is absent or not alphanumeric. A spaced-script letter is an alphanumeric character outside Hangul (U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF), Han (U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+20000-2FFFF), Hiragana and Katakana (U+3040-30FF, U+31F0-31FF, U+FF66-FF9F) and Thai (U+0E00-0E7F). So 'summer' matches 'ODD YOUTH Summer fancam', 'SUMMER' and \"Summer's\" but not 'summertime'; '써머' matches '써머가' and '오드유스써머' (Korean particles attach to names, and UAX #29 says splitting them needs a dictionary). Table test in voxvulgi_subjects (A05).",
+        "Titles read for an item: the display title the gallery shows (engine hydration: title override, else the provider's raw title, else the library title), plus media_provider_metadata.raw_title and library_item.title when they differ; an item is named when any of them names the subject. Descriptions: VoxVulgi keeps none (no table of the v68 schema has a description column, verified 2026-12-04), so 'title or description' of VV-0356-POLICY-016 reads 'title' until an archiver stores descriptions; the manual says so in one sentence.",
+        "Alternatives beaten: plain substring matching (pulls 'summertime' and 'Summerfest' into her book); whole-word matching for every script (misses '써머가' and '써머의', which carry Korean particles); a dictionary word segmenter (icu_segmenter is not in the locks; a new package for one rule); regular expressions typed by the operator (error-prone, not plain)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-members",
+      "date": "2026-12-04",
+      "by": "contract author, from plan F8, VV-0356-POLICY-016, MusicBrainz 'member of band', Wikidata P463 and kpopnet GroupMember; lead to confirm",
+      "decision": [
+        "A member link is a record `sb_member:<group_id>.<person_id>` {group_id, person_id, linked, rev, field_save {member_linked}, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms}. Only a person can be a member and only of a group (not of a brand or other, not of herself); a person may be in several groups. Removing a member detaches the row (linked false), like an untag.",
+        "'Member only when named', exactly: an item belongs to the book of subject S when (1) it comes from a source linked to S (any kind: a person's own channel or fan channel, a group's channel to the group, a brand's account to the brand); or (2) S is a person, the item comes from a source linked to a group G, S is a linked member of G, and the item names S (decision names-and-matching); or (3) the operator added it to S's book. Hide from this book (decision hide-from-this-book) keeps a member item out of view without changing why it belongs.",
+        "So a group channel's video naming two members is in both members' books and the group's; a video naming no member is only in the group's book; a member's own channel (linked to her) fills her book with every item, named or not.",
+        "Changes that re-evaluate (2): a member link added or removed, the person's names or match switches changed, a source linked to or unlinked from the group, a group source's new items. Each starts a book sync of the people concerned (decision sync).",
+        "Not in this packet: membership dates, 'former member', roles and positions, sub-units (kpopnet parent_id) and groups of groups; a former member's link stays until the operator removes it.",
+        "Alternatives beaten: members as a list field on the group (one field for 50 people loses the per-person history, repair and restore rules the link rows get); the whole group channel in every member's book with Hide to trim it (the round_3 UI wireframe's sentence, replaced by plan F8)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-sources-and-links",
+      "date": "2026-12-04",
+      "by": "contract author, from plan Appendix C ('subscription links by service plus profile link, not subscription id'), spike 2, the engine's youtube_subscription_source_identity and the research topic (YouTube handles, Instagram and TikTok renames, MusicBrainz URL relationships, hsscrap normalize_url, rss source parsers); lead to confirm",
+      "decision": [
+        "A source is one record `sb_source:<source_key>` for one profile link: {source_key, service ('youtube', 'instagram', 'tiktok' or 'image'), profile_link, profile_id (canonical_profile_id of an Instagram or TikTok subscription when known, else null), label (the subscription title when first linked), via 'subscription', state 'listed', rev, field_save {source_def}, ...}. source_key = the first 32 lowercase hex characters of SHA-256 of the profile link's UTF-8 bytes; the same profile link gives the same key in every profile, so restore and relink need no id mapping.",
+        "A source link is `sb_source_link:<subject_id>.<source_key>` {subject_id, source_key, linked, synced_at_ms, sync {subscriptions, members, in_library, not_downloaded, dated}, rev, field_save {source_linked}, ...}. A source may be linked to several subjects (a channel linked to the group and to one member counts as that member's own source). Unlink detaches the row.",
+        "Profile link (voxvulgi_subjects::profile::profile_link(service, url) -> ProfileLink {service, link, profile_id: None}), the canonical text, mirroring the engine's own identity rule so that what the engine treats as one subscription is one source: YouTube (the rule of engine youtube_subscription_source_identity, subscriptions.rs:1025-1099): host youtube.com, www.youtube.com or m.youtube.com, http or https; playlist -> 'youtube:playlist/<list id>' (id case kept); channel handle -> 'youtube:@<handle, percent-decoded, NFC, ASCII-lowercased>' plus '/<section>' when the URL has videos, shorts, streams, playlists or featured; channel id -> 'youtube:channel/<id>' plus section; c and user -> 'youtube:c/<name>' or 'youtube:user/<name>' (case kept) plus section; remaining query pairs other than si, feature, app and utm_* appended in their order as '?k=v&...'. Instagram: 'instagram:<username lowercased>' plus '/reels' for a reels URL, other paths kept after the username. TikTok: 'tiktok:@<username lowercased>'. Image: 'image:' plus the URL with scheme and host lowercased, a default port dropped, the fragment dropped and path and query kept as written (hsscrap normalize_url's rule without its IDNA step). A URL these rules cannot read gives '<service>:raw:<trimmed URL>'.",
+        "So `http://www.youtube.com/@ODD_YOUTH/shorts` and `https://www.youtube.com/@ODD_YOUTH/shorts` (two subscription rows in spike 2) are one source 'youtube:@odd_youth/shorts'; '/videos' of the same channel is a second source (other items); `@%EC%9D%80%EC%B0%A1-summer` reads as '@은찡-summer'. Table test with every spike-2 URL (A08).",
+        "Matching a source to subscriptions: every subscription row of its service whose source_url gives the same profile link, or (Instagram, TikTok) whose canonical_profile_id equals the source's profile_id. Instagram and TikTok usernames can change (the profile URL changes with them; TikTok allows a change every 30 days), so the profile_id keeps a renamed account linked once its subscription carries the canonical id; YouTube subscriptions carry no channel id in VoxVulgi, so a changed handle shows 'Not found in your subscriptions' until the operator links the new one (handles are not case-sensitive, so case never splits a source).",
+        "Image subscriptions are linkable too: they are the operator's own Image Archive sources, their items are recorded in the same membership tables (surreal_trial_images.rs:35-44), and the link is read-only like the others. Sourcebook's own owner-marked image sources are packet 12. Instagram stories: VoxVulgi's membership rows do not say whether an item is a story (NOT_INSPECTED in the archiver); this packet takes every member item of an Instagram subscription and the manual says so; leaving stories out (VV-0356-POLICY-016) waits for a field that tells them apart (refinement gap).",
+        "Alternatives beaten: one source per subscription id (the plan's loser: two rows for one channel would be two sources, and a restore into another profile could not find them); the channel as the key regardless of tab (shorts and videos are different subscriptions with different items; the engine keeps them apart too); adopting hsscrap's identity crate (its URL identity keeps path case, which YouTube handles do not need, and its owner model is not adopted, E21)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-archiver-reads",
+      "date": "2026-12-04",
+      "by": "contract author, from CLAUDE.md user data preservation, plan 'every packet', critique governance item 1 and VV-0356-POLICY-035; lead to confirm",
+      "decision": [
+        "The operator's subscription lists, playlists and library metadata are irreplaceable: Sourcebook reads them and never creates, changes, pauses or deletes a subscription, membership, archiver or library row. Linking starts no download and no refresh, changes no setting, folder or schedule.",
+        "Reads: subscription rows only through the engine's public read functions desktop_youtube_subscriptions, desktop_instagram_subscriptions, desktop_tiktok_subscriptions and desktop_image_subscriptions (host, decision SyncHost); member items through voxvulgi_subjects::archiver::MEMBERS_SQL over idx_vv_playlist_subscription, `SELECT VALUE [service, media_id, type::record('media_source_identity', string::concat(service, '__', media_id)).library_item_id] FROM media_source_membership WHERE source_subscription_id IN [$sid, $sid_uuid]` where $sid_uuid is <uuid>$sid when $sid parses as a UUID, else $sid (spike 2 found migrated subscription ids stored as uuid values, so a plain string comparison finds nothing; two bound values stay under the 32-value IN rule); then library rows of those ids by point reads (available items only, as the gallery); upload dates as decision upload-dates-and-spike-8; titles through the host's engine hydration. Chunks of 400 ids.",
+        "Proofs: (1) source test over every Sourcebook crate (voxvulgi_subjects, voxvulgi_sourcebook, voxvulgi_annotations, voxvulgi_restore, the host) that no SQL text holds UPDATE, UPSERT, CREATE, INSERT, RELATE, DELETE or REMOVE together with the name of any of youtube_subscription, instagram_subscription, tiktok_subscription, image_subscription, youtube_subscription_group, youtube_subscription_group_member, youtube_subscription_archive_member, media_source_membership, media_source_association, media_source_identity, provider_subscription_item, media_provider_metadata, media_title_override, playlist_exclusion or library_item (only the existing register-by-hash import path writes library rows, through the engine); (2) a host source test listing the engine functions the host calls and failing on a new one that is not on the contract's list (interface.host.engine_calls); (3) on the hidden app and the host store tests, row hashes of those tables (canonical JSON of every row, sorted by record id, SHA-256 per table) equal before and after link, sync, unlink, member changes, retire, restore and the rollback check (A15).",
+        "The same subscription linked twice, or one channel subscribed twice, is read once per subscription and its items are written once per book (book rows are keyed by subject and library item, decision book-items); VV-0356-TD-055."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-book-items",
+      "date": "2026-12-04",
+      "by": "contract author, from round_3 M1 ('12 sb_item rows'), the journal's 'which item belongs to whom' (VV-0356-TD-020) and the library_item_tag link pattern of WP-0360; lead to confirm",
+      "decision": [
+        "Which items are in which book is kept, not recomputed on every view: one record `sb_book_item:<subject_id>.<item_id>` per subject and library item that ever entered the book: {subject_id, item_id, basis {sources: [source_key], group_sources: [source_key], added: bool}, in_book (true when sources or group_sources is non-empty or added is true), hidden_in_book, book_when_ms, when_basis ('upload' or 'download'), upload_at_ms (or null), item_created_at_ms, rev, field_save {book_basis, book_hidden}, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms}. group_sources lists a group's sources only for items that name the person (decision members).",
+        "Kept rows are what makes the book page index-backed (1,291 items and more), per-book hide a field with its own repair and restore, and 'which item belongs to whom' journaled. The archiver's records stay the truth for which items a subscription holds; the sync (decision sync) brings the rows up to date and writes only differences.",
+        "An item leaves a book with in_book false and its row kept (basis and hidden_in_book stay as they are), so a returning item keeps its hide. Membership never changes the library item or the engine's rows.",
+        "Plan Appendix C said sb_item gains 'subjects' from packet 5 (VV-0356-TD-010); this packet keeps memberships in sb_book_item instead and leaves sb_item unchanged (amended rule).",
+        "Alternatives beaten: computing a book live from the linked subscriptions on every page (no index for 'newest first in this book', per-book hide has nowhere to live, and the journal would not hold whose item it is); an array of subjects on sb_item (one field for several books, no per-book repair, array indexes unproven on 4.0.1)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-sync",
+      "date": "2026-12-04",
+      "by": "contract author, from E11, VV-0356-TD-030, VV-0360 bulk-runs and the WP-0360 lessons; lead to confirm",
+      "decision": [
+        "`sourcebook.book.sync {subject_id | null}` and every link, unlink, member change, names change and subject open start a background run of kind 'book_sync' (operation_id = run id) for the subjects concerned: for each subject, read its linked sources' subscriptions (matching rule of decision sources-and-links), their member items (decision archiver-reads), the titles of items of group sources for the members' rule, and upload dates; compute each item's wanted basis; compare with the subject's book rows (read through idx_sb_book_item_subject); write only rows whose basis, book_when_ms, when_basis or upload_at_ms differ, in chunks of at most 200 items and 262,144 journal bytes through the save sequence, a 50 ms pause between chunks, cancel between chunks. A sync that finds nothing new writes nothing and adds no journal line.",
+        "Opening a book (the Subject filter chosen, a subject page opened) shows the rows as they are at once and starts a sync behind them, at most once per subject per 10 minutes and never in Safe Mode; the status line shows 'Updating this book… N new' and the view refreshes when the run ends. 'Update now' on the subject page starts one at any time (also in Safe Mode). A busy run table answers BUSY with the running run id; the book-open sync then waits for the next open.",
+        "'book_sync' and 'subject_retire' join the run table's EXCLUSIVE kinds (one exclusive run at a time per process, VV-0360-TD-020).",
+        "A source with no matching subscription ('Not found in your subscriptions', for example the operator deleted the subscription or changed a YouTube handle) changes none of its book rows during a sync (open decision 2); its items stay until the operator unlinks it. A source whose subscriptions exist but list fewer items now (the operator removed a video from the archive) takes those items out of the basis.",
+        "Unlink: the source leaves sources and group_sources of every book row of that subject (and, for a group, of its members' rows); rows left with an empty basis and added false get in_book false. Added and hidden_in_book stay. Unlinking writes only Sourcebook rows; the subscription keeps downloading as before.",
+        "Report: {subjects, sources, subscriptions, members_read, in_library, not_downloaded, added_to_book, left_book, changed, unchanged, refused_over_limit, chunks, cancelled, elapsed_ms}. Trace row sourcebook_sync {run_id, subjects, sources, members_read, changed, chunks, max_hold_ms, read_ms, elapsed_ms} (no names, no URLs).",
+        "Budgets (store test on the pinned server, A17): the first sync of a subject linked to 13 sources mirroring spike 2 (5,966 membership rows, two duplicate pairs, largest 1,291) ends within 60 s with every chunk holding the save gate under 250 ms; a sync with nothing new reads and compares within 3 s and writes 0 lines; member reads take at most 300 ms per 1,000 members (spike D2's value)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-upload-dates-and-spike-8",
+      "date": "2026-12-04",
+      "by": "contract author, from spike 2, spike 8 (plan checklist; round_3 D2) and the v68 columns; lead to confirm; operator question 1",
+      "decision": [
+        "Upload date of an item, read by the sync: media_provider_metadata.published_at_ms of the item's identity (service, media_id), else provider_subscription_item.published_at_ms of (service, subscription_id, media_id) for a linked subscription that lists it (the smallest when several do), else none. Both are point reads through the (service, media_id) and (service, subscription_id) indexes in chunks of 400. Stored on the book row as upload_at_ms; not journaled (it is the archiver's fact, read again on each sync, like item_created_at_ms).",
+        "What the book shows: book_when_ms = upload_at_ms with when_basis 'upload', else the library item's created_at_ms (the download time) with when_basis 'download'. The book view sorts by book_when_ms newest first (ties by item_id). Captions and the viewer show 'Uploaded 2025-11-30' or 'Downloaded 2026-03-07 (upload date unknown)', the date in the computer's local time zone. An item whose upload date arrives later (metadata filled by a later refresh) moves to its upload date at the next sync.",
+        "Nothing here places an item on an event or writes a 'by date' mark: placement by upload date on confirmed events is packet 6 (WP-0362), which reads upload_at_ms and spike 8's result.",
+        "Spike 8 (MT-06 step S0b; plan checklist row 8, round_3 D2): on a read-only copy of the live database taken while VoxVulgi is closed, the procedure of wp_runs/WP-0356/db_copy_setup.md (app-not-running check, robocopy without /MIR of the surrealkv folder to D:\\VoxVulgi_wp0361_spike8\\<UTC stamp>\\surrealkv, listing before and after identical, server started on the copy with --unauthenticated on loopback, never on the live folder; the copy is kept, not deleted, and listed for the lead): for the 13 subscriptions of spike 2 and one subscription per other provider present (the live profile had 1 Instagram and 0 TikTok subscriptions; a provider with none is recorded 'not measurable'), measure per subscription: member items (MEMBERS_SQL, both id forms, compared with spike 2's member counts), members with a library item, dated by media_provider_metadata, dated by provider_subscription_item, dated by either, the share of dated library items, read time per 1,000 members, the share of dated values at exactly 00:00:00 UTC (day precision or not), and the share of undated items whose title holds a 6-digit or YYYY.MM.DD date (input for packet 6, not used here). Pass value: 95% of library items dated by either source, and reads under 300 ms per 1,000 members. Spike 2 expects a FAIL for YouTube (388 of 1,291 dated from metadata alone). If it fails, as the plan's fallback says, packet 6 places undated items by download date marked so; this packet's display rule above already handles both.",
+        "If the operator answers no to question 1, spike 8 runs on fixture data only, is recorded OPEN, and A13 stays open for the lead; nothing else in the packet waits for it."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-hide-from-this-book",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0356-POLICY-012, VV-0359-POLICY-005 and PhotoPrism's 'hidden' person; lead to confirm",
+      "decision": [
+        "'Hide from this book' sets hidden_in_book true on one book row; the item stays in the gallery, in every other book and in the Media Library. 'Show in this book again' sets it false. Each change is one book.hidden line, with Undo in this session like Hide everywhere (VV-0359-POLICY-005).",
+        "Views: a book view (Subject filter on) shows rows with in_book true, hidden_in_book false and the item not hidden everywhere. The Hidden view with a Subject filter shows that book's items hidden from this book or hidden everywhere, each tile marked 'Hidden from this book' or 'Hidden everywhere', with 'Show in this book again' or 'Show again'. Without a Subject filter the Hidden view is Hide everywhere only, as before. Hide everywhere still hides an item from every book (VV-0359-POLICY-005).",
+        "The screen words become 'Hide from this book' and 'Show in this book again' (books belong to groups and brands too); this amends VV-0356-POLICY-012's 'Hide from her book' wording, not its meaning.",
+        "A sync never changes hidden_in_book; restore brings it back by the fill rule (decision restore)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-journal-kinds",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0359-TD-021, VV-0360-TD-011 and VV-0356-TD-020; lead to confirm",
+      "decision": [
+        "Eight new value kinds, line format v 1 unchanged, fields unique across all kinds: `subject.names` (field subject_names; key {subject_id, subject_kind}; after: [{name, match}]), `subject.info` (field subject_info; key {subject_id}; after: {kind, begin_date}), `subject.state` (field subject_state; key {subject_id}; after: 'active', 'deleted' or 'merged:<subject_id>'), `subject.member` (field member_linked; key {group_id, person_id}; after: true or false), `source.def` (field source_def; key {source_key, service, profile_link}; after: {profile_id, label, via, state}), `source.link` (field source_linked; key {subject_id, source_key, service, profile_link}; after: true or false), `book.member` (field book_basis; key = the item identity of identity_key plus subject_id; after: {sources, group_sources, added}), `book.hidden` (field book_hidden; same key; after: true or false). VALUE_KINDS grows from 8 to 16.",
+        "kernel::subject_of: subject.names, subject.info, subject.state -> subject_id; subject.member -> '<group_id>.<person_id>'; source.def -> source_key; source.link -> '<subject_id>.<source_key>'; book.member, book.hidden -> '<subject_id>.<item_id>'; note.text -> item_id as before, or 'subject:<subject_id>' when the key holds target_kind 'subject'. Folds key by (kind, subject, field), so two books on one item never collide.",
+        "Subject notes: note.text lines whose key is {target_kind: 'subject', subject_id} fold into the subject, never into an item; the item folder, the item restore ladder and vv's item lines skip them (test with a journal holding both, A04).",
+        "Unknown kinds tolerated from now on: the kernel decodes a value kind it does not know into EntryKind::Unknown(<wire name>) by a hand-written Deserialize; folds, the repair and restore skip such lines and count them (unknown_kind_lines in verify and restore reports); chain checks are unchanged (they hash raw lines). This makes a rollback to this build after a later packet degrade to 'some lines not understood' instead of a refused journal. The WP-0360 build does not have it (decision rollback-check).",
+        "Lines written: subject create one subject.names, one subject.info and one subject.state line; each later change one line of its kind; a member change one subject.member line; a link one source.def line (first time a source is defined) and one source.link line; per changed book row one book.member or book.hidden line."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-repair",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0359-TD-025, WP-0364 defect D1 and WP-0360 decision repair; lead to confirm",
+      "decision": [
+        "voxvulgi_sourcebook::repair reads rows for every new kind through voxvulgi_subjects::rows::read_repair_rows: sb_subject by subject_id (subject_names -> names as [{name, match}], subject_info -> {kind, begin_date}, subject_state -> sb_state plus merged_into), sb_member by '<group_id>.<person_id>' (member_linked -> linked), sb_source by source_key (source_def -> {profile_id, label, via, state}), sb_source_link by '<subject_id>.<source_key>' (source_linked -> linked), sb_book_item by '<subject_id>.<item_id>' (book_basis -> basis, book_hidden -> hidden_in_book), and sb_note subject rows; each with field_save and rev. The values compared are exactly the journal's after values (a test builds each kind's line and row from one fixture and checks the repair sees them equal, A20: the WP-0364 D1 lesson that every journaled field must be read back).",
+        "A missing book row whose library item is gone (the archive admin deleted the item) keeps its lines, as for tag links (VV-0360 repair). The repair keeps the 2,000 ms budget and reads the journal tail from the segment end (WP-0360 D7, D8).",
+        "Test and hidden proof: a restart after each of create, rename, names, info, member, link, sync, unlink, hide from this book, add, merge, delete and a subject note voids 0 lines and Check now is equal."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-retire-and-undo",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0360 tag-retire and undo; lead to confirm",
+      "decision": [
+        "Rename, names, info, member, link and book changes are single saves; the status line offers Undo, which saves the previous value as a new save (VV-0356-POLICY-011).",
+        "`sourcebook.subject.retire {subject_id, into_subject_id: null | id}` is a run of kind 'subject_retire'. Delete (into null): the subject is marked 'deleted'; its source links, member links and book rows stay as they are but every list, filter, count and sync ignores a deleted subject; Undo marks it active again (one save). Merge (same kind only): the source subject's names are appended to the target's (duplicates by fold dropped, at most 32, else refused before any write), its source links and member links move to the target (detached on the source, linked on the target), its book rows with added or hidden_in_book move as added or hidden on the target (other rows follow from the target's sync), the source is marked 'merged:<target>', then a book sync of the target runs. The run keeps its change list (at most 20,000 changes); `sourcebook.bulk.undo {run_id}` writes back only rows that still hold the run's value and sets the source active again. Undo lives in this session (VV-0360 undo).",
+        "Merge across kinds and a merge that would pass a limit are refused with a sentence before any write; delete asks one inline confirmation ('Delete Summer? Her book, links and notes are kept and come back with Undo.')."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-restore",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0364-TD-012 to TD-017 and VV-0360 restore; lead to confirm",
+      "decision": [
+        "voxvulgi_restore gains the eight kinds and subject notes. Definitions fold per subject (latest names, info, state), per source (latest def), per member and source link; book rows fold per (source item, subject).",
+        "Subject mapping per source subject: (1) a subject of this profile with the same subject_id; (2) else exactly one active subject of the same kind whose display fold equals the source subject's latest display fold (counted 'mapped by name'; this profile's subject keeps its id and names); (3) else a new subject with the source id, names, info and state (a deleted or merged source subject is made in that state; a merged one points to the mapped target); two or more candidates in (2) also make a new subject and are counted 'ambiguous'. Sources need no mapping (source_key comes from the profile link).",
+        "Fill rule (VV-0364-TD-014): source definitions, member links, source links and book rows are written only where this profile has no row for (mapped subject, source / person / item); otherwise counted 'kept' when the value differs or 'already' when equal. Items map through the existing identity ladder; a book row of an unknown item is counted 'item not found'.",
+        "Order: subjects, then sources, members and source links, then book rows and subject notes, each through the save sequence with actor 'restore'. After a run that wrote anything, a book sync of every restored subject starts (not after a preview), so a fresh profile whose archiver holds the same subscriptions (by profile link) refreshes its books from its own records; the second restore and its sync change nothing.",
+        "Report: per_kind rows for the eight kinds and subject notes with the existing columns, plus subjects_mapped_by {id, name, created, ambiguous} and book_items_not_found. Panel rows: 'Subjects' (subject.*), 'Members and sources' (subject.member, source.def, source.link), 'Books' (book.member, book.hidden).",
+        "Restore never creates, changes or deletes a subscription (VV-0364-POLICY-010); a source whose subscription the fresh profile lacks is restored as 'Not found in your subscriptions'.",
+        "G3 (VV-0364-POLICY-025) reruns for every journaled kind: note.text (items and subjects), item.hidden_everywhere, item.hash, item.removed, tag.name, tag.state, tag.link, tag.pos and the eight new kinds."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-vv",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0364-TD-027 and VV-0360 vv; lead to confirm",
+      "decision": "vv folds the new kinds with the journal crate's folders: the facts file's header gains `subjects: [{subject_id, kind, names, begin_date, state, note}]`, `members: [{group_id, person_id, linked}]`, `sources: [{source_key, service, profile_link, profile_id, label}]` and `source_links: [{subject_id, source_key, linked}]` (each sorted by its key); each item line gains `books: {<subject_id>: {basis, hidden, seq, at_ms}}`; `vv show` prints an item's books; `vv verify` counts the new kinds and unknown_kind_lines. vv's dependencies do not change. Its per-kind counts on a source equal the in-app preview's in-copy counts."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-gallery-filters",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0360 gallery-filters, plan Appendix A and WP-0360 D9/D10 lessons on unique ordering keys; lead to confirm",
+      "decision": [
+        "The gallery request gains `subject_id` (0 or 1; 'the book of') and `source_key` (0 or 1; 'Everything from this source'). sourcebook.gallery.page, .count, .rows (marks only), the Facial commands and bulk view targets take them; they compose with the kind buttons, Favourites, Hidden, the tag and album filters and Find.",
+        "Plans: with subject_id, `book_when` over idx_sb_book_when (subject_id, in_book, hidden_in_book, book_when_ms) backward, the keyset cursor {book_when_ms, item_id} (item_id breaks every tie, so pages never repeat or skip; the WP-0360 D9 lesson about unique ordering keys), chunks of 400, at most 8 chunks a page; then the library rows of the candidates (available only), the kind rule, Favourites, hidden everywhere (excluded except in Hidden), tags and album by point reads as today. With an album filter as well, album order wins and the book is a point-read filter. With source_key: the source's member item ids (archiver reads, at most 20,000), sorted by item_created_at_ms then item_id in memory, then the same filters. With Find, the Find order is kept and subject and source are point-read filters.",
+        "Count: exact or 'N+' within 2,000 ms as VV-0359-POLICY-014. Canonical sets: count, bulk and Facial walk the view server-side to its end (VV-SOT-004).",
+        "Tiles: lean and full rows gain `sb_who` (up to 3 subject ids whose book holds the item, in_book true, not hidden in that book, subject active; persons first, then groups, then by name) and `sb_who_more`; read per page through idx_sb_book_item (item_id) in IN lists of 32 ids (the WP-0360 v3 marks shape); with a Subject filter rows also carry `sb_book {when_ms, when_basis, upload_at_ms, hidden_in_book, basis}`. Budget: who marks of a 200-row page at 20,000 book rows add at most 20 ms (store test); a book page of 200 rows at 20,000 book items answers in a median of at most 150 ms (store test, EXPLAIN shows an index scan honouring LIMIT; fallback decided by the lead only if it shows a table scan: idx on (subject_id, book_when_ms) with in_book and hidden_in_book checked per row)."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-bulk-book",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0360 bulk-runs; lead to confirm",
+      "decision": "`sourcebook.bulk.apply` gains the actions 'book_add', 'book_remove_added', 'book_hide' and 'book_show' with `subject_id` in place of tag_id, for a selection (1 to 2,000 items) or the current view (walked server-side, at most 20,000, refused above before any write), through the same run driver, chunks, pause, cancel, report and session Undo. 'book_add' sets added true (the item enters the book); 'book_remove_added' sets added false (the item leaves unless a source still brings it; the report counts 'still from a source'); 'book_hide' and 'book_show' set hidden_in_book. `sourcebook.book.set {subject_id, item_ids 1..200, action}` is the single-save form for the viewer."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-schema",
+      "date": "2026-12-04",
+      "by": "contract author, from VV-0359-TD-009/011 and VV-0360-TD-014; lead to confirm",
+      "decision": [
+        "voxvulgi_subjects::SUBJECT_SCHEMA, defined by the schema step after the tag indexes, each passing kernel::schema::is_additive, no CONCURRENTLY: DEFINE TABLE IF NOT EXISTS sb_subject, sb_member, sb_source, sb_source_link, sb_book_item (TYPE NORMAL SCHEMALESS PERMISSIONS NONE); DEFINE INDEX IF NOT EXISTS idx_sb_subject_fold ON sb_subject FIELDS name_fold; idx_sb_member_person ON sb_member FIELDS person_id; idx_sb_member_group ON sb_member FIELDS group_id; idx_sb_source_link_source ON sb_source_link FIELDS source_key; idx_sb_source_link_subject ON sb_source_link FIELDS subject_id; idx_sb_book_when ON sb_book_item FIELDS subject_id, in_book, hidden_in_book, book_when_ms; idx_sb_book_item ON sb_book_item FIELDS item_id; idx_sb_book_item_subject ON sb_book_item FIELDS subject_id, item_id.",
+        "Timed as SchemaReport.subject_index_ms and the sourcebook_schema trace field subject_defined; SchemaReport.defined keeps its WP-0359 seven names (store_repair.rs pins it). Runs in Safe Mode. On the live store the tables are empty.",
+        "This adds three relation tables to the two the plan listed for packet 5 (sb_subject, sb_source): sb_member, sb_source_link and sb_book_item, link records like library_item_tag; it amends VV-0356-TD-008's table list."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-ui",
+      "date": "2026-12-04",
+      "by": "contract author, from build_rules.md 'No More Cards', plan Appendix A, the round_3 SUBJECT wireframe and the WP-0360 D1 and D2 lessons; lead to confirm",
+      "decision": [
+        "Tabs: 'Gallery' and 'Subjects' (VV-0357-POLICY-001: tabs appear with their packets). The page keeps opening on Gallery.",
+        "Subjects tab: one table (Name, Kind, Groups or Members, Sources, Items in book) with a filter field and 'New subject…' (an inline row: name, kind, Save). Clicking a row opens that subject's page inside the tab (no modal, no card), with '← Subjects'.",
+        "Subject page (top to bottom, one scroller): the name line 'Summer · person · born 2004 · also known as 써머, Lee Eunseo, 이은서' with 'Edit'; the names editor (a list of names with a 'Use to find her in titles' switch each, Add name, Remove, Move up to make a name the display name); for a person 'Member of: ODD YOUTH ×' and '+ Add to a group…', for a group 'Members: Summer × …' and '+ Add member…'; 'Note' (the existing note editor on the subject); 'Sources' table (Source, Service, Subscriptions, In book, Not downloaded yet, Last checked, state 'Linked' or 'Not found in your subscriptions', 'Everything from this source', 'Unlink'); 'Link a subscription…'; the book line '1,204 items · 3 hidden from this book · 412 without upload date · Updated 2 min ago · Update now'; 'Open book' (Gallery with the Subject filter); 'Delete…', 'Merge into…'.",
+        "Link a subscription: a drawer at the right edge inside the Sourcebook frame (the WP-0360 D2 lesson: measured against the frame, height capped, every row reachable at 800x600) with a filter field, service buttons (All, YouTube, Instagram, TikTok, Image), and one row per profile link: label, profile link, 'subscribed twice' when two subscriptions share it, items, 'Linked' or a check box; 'Link N' at the bottom. Linking shows on the status line 'Linked 3 sources. Updating this book…'. Nothing on the archiver pages changes.",
+        "Gallery: toolbar gains 'Subject ▾' (a popover like Tag ▾: subjects with item counts, persons and groups, filter field); the filter line shows 'Subject: Summer ×' or 'Source: ODD_YOUTH shorts ×'. The selection bar gains 'Add to book…', and with a Subject filter on 'Hide from this book'; the run line wording follows the tag runs.",
+        "Viewer facts block: 'Who: Summer · ODD YOUTH' (chips; each chip's tooltip and accessible name give the reason: 'from her source', 'named in a group video', 'added by you'; × on an added chip removes the add), '+ Add to a book…' (a combobox of subjects); 'From: Odd Youth's Summer fancam (YouTube) · Everything from this source' (the sources of the item's book rows, else the item's subscription titles); 'Uploaded 2025-11-30' or 'Downloaded … (upload date unknown)'; with a Subject filter on, the actions row gains 'Hide from this book' or 'Show in this book again'. The facts block keeps the WP-0360 height limit and own scroll, so the picture keeps at least 183 px at 800x600 (D1 lesson).",
+        "Tiles: with Captions on, the caption shows up to two subject names and '+N' before the tags; with a Subject filter on the caption date is the book date with 'up' or 'dl' (uploaded or downloaded).",
+        "No card class anywhere; every control declares data-agent-action-id and data-agent-effect-class (interface.frontend.ids); jsdom layout tests at 800x600 and 1280x800 check that the subject page, the link drawer and the Subject popover stay inside the frame and do not overlap. A static mock-up governance/mockups/WP-0361/subjects_and_books.html is written in MT-06 S0 before MT-05 starts; it guides MT-05 and is not an operator gate."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-manual",
+      "date": "2026-12-04",
+      "by": "contract author, from plan Appendix F topic 4 and the WP-0360 manual tests; lead to confirm",
+      "decision": "The built-in manual gains the plain-text topic 'Subjects and their books' inserted directly after 'Tags and albums' ('Safety copy and Facial folder' stays last): what a subject is (person, group, brand, other); names and the 'Use to find her in titles' switch, and how names match (whole words in Latin script, anywhere in Hangul and other scripts without spaces); members; linking your existing YouTube, Instagram, TikTok and image subscriptions (nothing is downloaded, changed or deleted; the archiver keeps fetching as before; the same channel subscribed twice counts once); which items enter a book (her sources; a group's items only when the title names her; items you add); descriptions are not kept by VoxVulgi, so only titles count; Instagram stories are not told apart yet; Hide from this book versus Hide everywhere; upload date versus download date; Update now; 'Not found in your subscriptions'; unlink; rename, merge, delete and Undo in this session; subjects and books are in the safety copy and come back with a restore; no age is computed and nothing is filtered by age; the agent commands with operation_id. The Sourcebook '?' help gains one sentence on Subjects and the Subject filter."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-earlier-tests",
+      "date": "2026-12-04",
+      "by": "contract author, as D-2026-12-03-wp0360-earlier-tests; lead to confirm",
+      "decision": "Tests of earlier packets change only where they pin a count or list this packet extends, each change named here: kernel journal_entry.rs wp0364_item_removed_wire_name_and_field (VALUE_KINDS length 8 to 16); kernel tests/workspace_rules.rs (crate list 9 to 10 via a new wp0361 test, contract map gains voxvulgi_subjects and the three voxvulgi_subjects edges, MAX_HOST_SRC_LINES 4,700 to 4,400; wp0359_rules_fail_planted_violations unchanged in intent); restore report.rs KINDS stays 4 and TAG_KINDS stays 4 with a new SUBJECT_KINDS of 8; host registry.rs wp0359_proof_command_only_headless (reads 12 to 15, listed 24 to 33); host tests/store_gallery.rs wp0359_gallery_page_rows_equal_library_query_rows also removes sb_who (== []) and sb_who_more (== 0); host tests/store_notes_hide.rs expects item.get to also carry \"books\": [] and \"sources\": []; product/desktop/src-tauri/src/surreal_desktop_bridge.rs wp0359_writes_follow_actions_enabled (expected write count 12 to 18, one line). Tests moved by the split keep their names and bodies; only their module path changes (listed in MT-01's log). Frontend tests of WP-0357 to WP-0360 that pin the toolbar's exact buttons, the tab list, the selection bar or the request shape are updated only by adding the new entries; MT-05 lists every such line with before and after. Any other failing earlier test is a defect, not an update."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-fixtures",
+      "date": "2026-12-04",
+      "by": "contract author, from round_3 M1's proof and WP-0364 decision no-live-copy; lead to confirm",
+      "decision": [
+        "Hidden profiles get archiver fixture rows the way WP-0364 changed a proof profile's own store: with the profile closed, a proof script (wp_runs/WP-0361/scripts/seed_archiver.py) starts the pinned surreal.exe on the profile's own surrealkv folder and writes engine-shaped rows (columns of empty_sqlite_v68.json, record keys as the engine makes them, subscription ids as uuid values like the live store) only into that isolated profile: youtube_subscription, instagram_subscription, tiktok_subscription and image_subscription rows; media_source_identity, media_source_membership, provider_subscription_item and media_provider_metadata rows pointing at library items the profile imported from the fixture media (the 250 JPEGs of wp_runs/WP-0356/fixture_list.csv, copied, and two test videos, through jobs_enqueue_import_local). The script never runs against %APPDATA%\\com.voxvulgi.voxvulgi (it refuses a path under it).",
+        "Fixture F1 (the plan's '12 fixture items give 12 rows'): a YouTube playlist subscription with 12 member items, 9 with an upload date; a second subscription row with the same URL in http form holding the same 12 members; a later step adds a 13th member (a seeded 'refresh'). Fixture G1 (member only when named): a group channel subscription with 20 items whose titles are listed in the seed with the expected member sets (5 name Summer in Latin, Hangul with a particle or uppercase; 2 hold 'summertime' or 'Summerfest'; 1 names two members; the rest none). Fixture S1 (scale on the hidden app): a subscription with 1,300 members over seeded library rows. Every expected set is written into the seed file before the run and checked by an independent read.",
+        "The host store tests use the same shapes on the pinned in-memory server (store_harness pattern), including the 13-subscription spike-2 mirror for A17."
+      ]
+    },
+    {
+      "id": "D-2026-12-04-wp0361-rollback-check",
+      "date": "2026-12-04",
+      "by": "contract author, from plan 'every rollback' and VV-0356-TD-046; lead to confirm",
+      "decision": "Rollback of this packet is a revert of its commit; its sb_ tables stay inert. Proof (P15): the WP-0360 build (old_versions) started hidden on a copy of profile A after the drill starts, its gallery pages and tag views answer, the archiver tables' row hashes equal A's, and its safety-copy state is recorded (the WP-0360 kernel does not know the new kinds, so its journal open may switch saves off with a sentence; recorded, not failed; it must not fail the start, VV-0359-POLICY-009). The copy and its result stay for the lead."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-memory-gate",
+      "date": "2026-12-04",
+      "by": "lead, relaying the operator's compile rules and the WP-0360 run scripts",
+      "decision": "Before every cargo test, cargo build, governed build and scale test: (1) foreign compiler check: list cargo, rustc and link processes this task did not start; if any, wait 60 s and check again; (2) memory gate: free commit (Win32_OperatingSystem.FreeVirtualMemory) at least 24 GB, else wait 60 s and check again, logging each check (the operator may be gaming; the WP-0360 first run lost one chunk hold to an out-of-commit minute); (3) CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4. The pattern is wp_runs/WP-0360/mt03/d10/run_tests.ps1. A hidden-app proof that measures time is not started while the gate fails."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-no-authority-text",
+      "date": "2026-12-04",
+      "by": "contract author, as WP-0360; lead to confirm",
+      "decision": "No rule in CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md changes; subjects, linking, books and per-book hide are described in /agent/capabilities, the manual topic 'Subjects and their books' and the spec sections."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-no-commits",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree; no microtask reverts another packet's work."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-lead-confirm",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "The lead confirms every contract-author decision above and settles the open decisions with their defaults: (1) spike 8 runs on a read-only copy of the live store taken only while VoxVulgi is closed (the WP-0356/WP-0359 method: live listing identical before, after the copy and after the run; the copy stays on D: under Left for the lead until the operator decides), the same method the operator accepted in WP-0359; if VoxVulgi is running, S0b waits and reports instead of copying. (2) A linked subscription that disappears keeps its items in the book with Not found in your subscriptions; Unlink takes them out. (3) No undo after a restart. (4) The start limits stand. (5) The book index fallback as written. (6) Instagram stories: every member item is taken in this packet. (7) No repo authority text. Status set to IN_PROGRESS."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-spike8",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Spike 8 ran on a read-only live-store copy (wp_runs/WP-0361/spike_08/summary.md; live listings identical before, after the copy and after the run). Results: 578 of 2,629 downloaded library items of the 13 YouTube subscriptions carry an upload date (22.0 %, all from provider metadata; provider items date none alone); counts equal spike 2 (13/13); every subscription, membership, provider and library id is uuid-typed; three duplicate channel pairs (5,164 rows, 3,417 distinct items); 1,035 of 2,051 undated items carry a date in the title. A13 passes as measured with the fail branch taken: the book uses download date marked upload date unknown for most items (A12), and placement by upload date waits for packet 6, which also decides title dates and the time zone. Binding rules for MT-03 and MT-04: read provider metadata by record key (the engine's typed_text_key, surreal_provider_metadata.rs:112), never a closure over ids, IN lists of at most 32 ids, provider items by one equality per id form (uuid first), library keys cast to <uuid>. A17's scale mirror uses the live numbers (5,164 rows, 3,417 distinct items, three duplicate pairs) instead of 5,966 rows and two pairs. The live copy stays at D:\\VoxVulgi_wp0361_work\\20261204T080609Z until the operator decides."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-s0-gaps",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "S0 gaps settled in VV-0361-POLICY-045 and VV-0361-TD-047: kind-neutral wording (name switch, Who reasons, delete sentence); begin date label Since for kind other; selection bar adds Show in this book and Remove from this book; Hidden-in-book marks on tiles, show buttons in the viewer; Subject filter lists every kind grouped and sits before Tag; Everything from this source sorts like a book; the viewer date row replaces Downloaded and keeps the existing date format; the filter line shows the disambiguated name; fixed book run wording; Update now disabled while an update runs and its status shares the filter line; the missing frontend ids are added. The extra amended rules S0 named are accepted as amended by the WP-0361 rules that name them. The mock-up's example-data slip (4 vs 5 sources) needs no fix."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-split-blockers",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "MT-01 split blockers: (B1) R2: the moved RunCtx::progress takes voxvulgi_sourcebook::bulk::Progress (same fields, derives and JSON); MT-01 may edit exactly the caller lines this needs outside its scope: host facial.rs import (:15) and calls (:105, :118, :147), restore_host.rs (:137, :196, :214, converting the restore Progress), collections.rs (:561); voxvulgi_sourcebook gains no dependency on voxvulgi_restore. (B2) U1: uuid_of stays in the host; the moved input helpers are kind_of and ids_of; voxvulgi_sourcebook's manifest stays as interface says. (B3) Ownership moves to MT-01: the crate map in voxvulgi_kernel/tests/workspace_rules.rs and MAX_HOST_SRC_LINES (4,400) are updated by MT-01 in S1/S2 so the A01 before/after diff carries no S1-caused failures; MT-02 does not edit those lines. MT-01 resolves the src-tauri Cargo.lock once after S1 (saved before; the diff must equal interface.crates.locks: local packages only) and reports it; MT-04 does not resolve it again."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-descriptors",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "The 9 new command descriptors (subjects.list, subject.get, subscriptions.list, subject.define, subject.retire, member.set, source.link, book.sync, book.set) go into the one moved table voxvulgi_sourcebook/src/commands.rs (DESCRIPTORS), so the registry keeps a single source of truth; MT-04 owns that file for this edit only (MT-03 does not edit it). Pinned earlier tests change only on the count lines named in decision earlier-tests (wp0359_proof_command_only_headless and the registry name/write lists)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-unknown-kind",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "EntryKind stays Copy: the unknown variant is EntryKind::Unknown(UnknownKind), where voxvulgi_kernel::UnknownKind is a Copy handle to the interned wire name (one leaked &'static str per distinct unknown name, bounded by the distinct kinds in a journal); as_str gives the wire name, field() is None, is_unknown(), from_wire(&str). Callers match EntryKind::Unknown(_) and skip and count. This replaces the literal Unknown(String) of the interface, so no existing call site in other crates breaks."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-mt03-budget-uuid",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "(1) voxvulgi_sourcebook src may grow to at most 4,480 lines in this packet (A01's 4,300 applies to the state right after the split); MT-03's new tests go into crate-level integration tests under product/crates/voxvulgi_sourcebook/tests/ with their own small fake port; packet 6 starts its own crate. (2) Undo of subject_retire runs: MT-03 implements it in bulk::run_undo through voxvulgi_subjects planners; MT-02 owns and publishes the retire Change encoding (ids in tag_id/item_id per field and the before/after JSON shapes). (3) Finding D-uuid (from spike 8): live library_item keys are uuid-typed, but gallery_plans::rows_by_ids reads type::record('library_item', $i) with string ids, so on a migrated (live) profile book pages and, NOT yet verified, the WP-0360 by-id views (Favourites, tag, album, Hidden, Find) may find no rows; hidden test profiles never showed it. MT-03 makes rows_by_ids read both forms (string key, and <uuid> key when string::is_uuid) with a store test for both key forms; MT-03 and MT-04 check every other by-id read of library_item for the same fault. MT-06 adds a proof on a copy of the live store (the spike 8 copy at D:\\VoxVulgi_wp0361_work\\20261204T080609Z or a fresh one taken while VoxVulgi is closed): Favourites, Hidden, a tag view, an album view, Find and a book page each return the expected rows; the result is reported also for the committed WP-0357..WP-0360 code (a defect there is named in the summary)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-sourcebook-size",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "voxvulgi_sourcebook src may end this packet at about 4,600 lines (4,575 measured: 19 of them MT-04's descriptors in commands.rs, about 426 MT-03's book filters, book actions, Undo, dual-key reads and repair/verify), under the 5,000-line rule; no formatting compaction to meet a number, and no move of book actions into voxvulgi_subjects. The next packet adds nothing to voxvulgi_sourcebook: packet 6 starts its own crate (decision crates)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-uuid-correction",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Correction to finding D-uuid (MT-03 probe on the pinned 4.0.1 server over /rpc, wp_runs/WP-0361/mt03/sql_probe/probe3_rpc.*): a JSON parameter string in uuid shape arrives as a uuid value, so type::record('library_item', $i) through the port already reaches uuid-keyed rows; spike 8's 'a string id finds 0 rows' came from SQL text literals. The committed WP-0357..WP-0360 by-id views are therefore likely correct; only rows keyed by the text form of a uuid are missed by the old form. The dual-form reads stay (they also find text-uuid keys), in the forms MT-03 proved on the pinned server: array::concat of type::record over $ids and over the other form (type::is_uuid or string::is_uuid; <string>/<uuid>), and for IN lists a LET-bound other form, never a closure inside the IN operand (EXPLAIN shows a TableScan for that shape). MT-06's live-copy check of Favourites, Hidden, tag, album, Find and a book page still runs and settles it."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-mt05-gaps",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "MT-05 gaps: (1) subscriptions.list gains an optional items count per group when the engine's public list data carries one cheaply; otherwise the drawer shows no count (MT-04 decides from the engine code and reports). (2) subject.get starts the throttled open-sync itself (at most once per 10 minutes per subject, never in Safe Mode) and answers book.sync_run_id; the UI only follows it (MT-04). (4) The note ids sb-subject-note-save, -undo and -reload are accepted. (5, 7, 9) accepted as built. (6) Book actions in the UI work on a selection; the whole-view book run stays available to agents through bulk.apply with a view target. (8) POLICY-034's restore panel rows (Subjects, Members and sources, Books) and the fields subjects_mapped_by and book_items_not_found are MT-05's: SafetyCopyPanel.tsx is added to MT-05's files for these rows only. (11) The snapshot settle answer: when the gallery grid is not mounted (Subjects tab, subject page), the frontend answers settled true at once with reason no_gallery instead of letting the bridge wait the full timeout (MT-05, in its settle helper; App.tsx unchanged)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-typed-strings",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Found by MT-03 (probe6 on the pinned 4.0.1 server over /rpc): a JSON parameter string that fully parses as a datetime, a record id or a uuid is stored typed. In this packet: subject begin_date is normalised back to YYYY-MM-DD on read (MT-02, rows.rs), proven by MT-03's read-back tests. The wider pre-existing class (note text, tag, album and subject names that are exactly a date or word:word) is not worked around inside WP-0361; it is recorded as board stub WP-0372 (store text exactly) for a transport-level fix after the operator's go. MT-06 states it in the WP-0361 summary."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-interface-answers",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Interface additions, as implemented by MT-04 and followed by MT-05: sourcebook.subject.define answers {subject_id, rev, created, sync_run_id} (sync_run_id set when a names change of a group member starts a book update, else null) or {similar:[SubjectEntry]}; sourcebook.gallery.page with a subject_id filter and no cursor answers a top-level sync_run_id (the throttled open-sync, at most once per subject per 10 minutes, never in Safe Mode), null otherwise; subject.get's note may be null and carries updated_at_ms; subscriptions.list carries no items count. These are part of interface.commands from now on; the contract tests list them without the relayed-by-the-lead exception."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-book-index",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "Found by MT-04 (wp_runs/WP-0361/mt04/host2_host.log): the book page statement ORDER BY book_when_ms DESC, item_id DESC LIMIT 400 runs as a backward IndexScan of idx_sb_book_when followed by a Sort of every row of the book, because item_id is not in the index; the earlier test wp0359_gallery_plans_are_bounded fails on it and A16's index scan honouring LIMIT does not hold. Fix (MT-02, voxvulgi_subjects schema): idx_sb_book_when becomes (subject_id, in_book, hidden_in_book, book_when_ms, item_id), and any other book or source index whose ORDER BY ends in item_id gets item_id as its last field; MT-04's rerun of the earlier test (no Sort) and an EXPLAIN re-proof are the evidence. The wp0359 test is not changed. The page trace keeps filter {tags, album} and adds subject and source only when set (keeps wp0360_filters_page_1050_rows unchanged)."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-plan-statements",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "After the book index fix every book page statement passes the IndexScan-without-Sort check (MT-04, mt04/index1_targets.log), but voxvulgi_sourcebook::gallery_plans::plan_statements() also appends voxvulgi_subjects' non-page statements (book_counts runs as IndexCountScan; metadata_by_key and members are point or member reads), which the unchanged earlier test wp0359_gallery_plans_are_bounded cannot accept. Fix (MT-03, voxvulgi_sourcebook): gallery_plans::plan_statements() returns only page plans (book_when_*, book_hidden_*, book_rows_of_subject, item_books, who_marks); the count and record-key reads get their own EXPLAIN proof in a new store test (book_counts uses IndexCountScan; metadata_by_key and the member reads are record-key or index point reads, never a TableScan). The wp0359 test stays unchanged; MT-04 reruns it."
+    },
+    {
+      "id": "D-2026-12-04-wp0361-mt06-remediation",
+      "date": "2026-12-04",
+      "by": "lead",
+      "decision": "After MT-06's first run (35 of 38 pass). A30: the lead reviewed every changed earlier test in s1/run1_static_checks.json; the seven not named in a decision (wp0360_album_order_by_pos_then_item, wp0360_cursor_pos_and_find_pos, wp0360_filters_all_tags_must_match and wp0360_bulk_view_over_cap_refused_before_write add only the new struct fields; wp0360_moved_plans_unchanged_statements selects the WP-0359 plans by name instead of excluding the WP-0360 ones; wp0360_tag_kinds_wire_names_and_unique_fields and wp0364_item_removed_wire_name_and_field follow the journal-kinds decision; wp0359_rules_fail_planted_violations follows the 4,400 limit) are accepted, so A30 passes. D1 (blocks A19): while a subject is deleted or merged away it must not appear among a group's members (subject.get groups and members, the member chips; MT-04, subjects.rs:191-194: list only active subjects), and sourcebook.gallery.page with a retired subject_id answers no rows with plan subject_retired and the subject's state, never its old book (MT-03, gallery_plans.rs:651-653); the UI keeps the filter labelled (no longer listed). Store tests for both. D2: the restore report's per_kind book.hidden counts folded hide facts with value false too (MT-02, voxvulgi_subjects restore.rs:336-361), with a test. MT-06 then reruns P05 (delete and merge with the member list and the book page while retired, then Undo), the restore report counts, and the bundled tests for the changed crates."
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (skeleton, lock, host split), MT-02 (pure crates and voxvulgi_subjects), MT-03 (voxvulgi_sourcebook and voxvulgi_restore), MT-04 (host and shell), MT-05 (frontend) and MT-06 (specs, mock-up, spike 8, proofs). No microtask changes it without the lead updating this file first; then every microtask re-reads it. Rust signatures are normative for names, argument types and return types; private helpers are free.",
+    "crates": {
+      "workspace": "product/Cargo.toml unchanged (members crates/*). voxvulgi_subjects: version.workspace = true, edition.workspace = true, publish = false, no build.rs, no [features], no absolute path; src/ at most 5,000 lines.",
+      "voxvulgi_subjects": "[dependencies] voxvulgi_kernel, voxvulgi_annotations (paths ../voxvulgi_*), serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\", sha2 = \"0.10.9\", hex = \"0.4.3\". Nothing else: no engine, no journal, no restore, no sourcebook.",
+      "voxvulgi_sourcebook": "[dependencies] gains voxvulgi_subjects = { path = \"../voxvulgi_subjects\" } (MT-01 S1).",
+      "voxvulgi_restore": "[dependencies] gains voxvulgi_subjects = { path = \"../voxvulgi_subjects\" } (MT-01 S1).",
+      "voxvulgi_sourcebook_host": "[dependencies] gains voxvulgi_subjects = { path = \"../voxvulgi_subjects\" } (MT-01 S1); nothing else changes.",
+      "unchanged": "voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_handoff, voxvulgi_tiles and vv manifests; product/engine (every file); src-tauri/Cargo.toml.",
+      "locks": "product/Cargo.lock and product/desktop/src-tauri/Cargo.lock gain the local package voxvulgi_subjects and the dependency name voxvulgi_subjects in the entries of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore; no package added, removed or changed in version; product/engine/Cargo.lock and product/library-query/Cargo.lock byte-identical.",
+      "size_note": "The workspace rules test reports src lines per crate; A01 requires the host at most 3,700 right after the split, A02 at most 4,400 (MAX_HOST_SRC_LINES) after this packet, every crate at most 5,000."
+    },
+    "split": {
+      "voxvulgi_sourcebook::save": "pub struct SavesState; pub trait SaveJournal; pub enum OnStale { Retry, Conflict }; pub struct SaveEnv<'a> { gate, port, journal, saves, trace, on_state, actor }; pub enum SaveResult; pub fn run_save(env: &SaveEnv<'_>, command: &str, op_id: &str, items: usize, cancel: &CancelFlag, plan_fn: impl FnMut() -> Result<PlanOutcome, SbError>, on_stale: OnStale) -> Result<SaveResult, SbError>; pub const GATE_TIMEOUT, STALE_RETRIES, RETRY_PAUSE, SLOW_HOLD_MS, VOID_FAILED_REASON (bodies and tests as host save.rs and lib.rs SavesState at daa133e).",
+      "voxvulgi_sourcebook::runs": "pub const KEEP_FINISHED; pub const EXCLUSIVE (gains 'book_sync', 'subject_retire' in MT-03, not in the split); pub const UNDOABLE; pub struct RunRecord, Finished, RunCtx<'a>, RunTable with the methods of host runs.rs at daa133e made pub; tests moved.",
+      "voxvulgi_sourcebook::commands": "pub const DESCRIPTORS: &[CommandDescriptor] (the table of host registry.rs :14-66 at daa133e); the host's registry uses it.",
+      "voxvulgi_sourcebook::album_keys and ::input": "the functions and constants named in decision split-first (d), pub, bodies unchanged; input::uuid_of, kind_of, ids_of.",
+      "host": "save.rs, runs.rs (keeps start), registry.rs (keeps dispatch) and collections.rs re-export or call the moved items; lib.rs drops SavesState (re-exported from voxvulgi_sourcebook::save)."
+    },
+    "kernel": {
+      "entry_kind": "EntryKind gains, after TagPos: SubjectNames 'subject.names' (field subject_names), SubjectInfo 'subject.info' (subject_info), SubjectState 'subject.state' (subject_state), SubjectMember 'subject.member' (member_linked), SourceDef 'source.def' (source_def), SourceLink 'source.link' (source_linked), BookMember 'book.member' (book_basis), BookHidden 'book.hidden' (book_hidden), and Unknown(String) (decoded from any other wire name by a hand-written Deserialize; serialises to its wire name; no field; not in VALUE_KINDS; EntryKind loses Copy only if needed, then Clone is used at call sites, listed in MT-02's log). VALUE_KINDS has 16 entries. Existing wire names, fields and v 1 unchanged.",
+      "subject": "subject_of per decision journal-kinds; Unknown -> None."
+    },
+    "annotations": {
+      "names": "pub fn normalise_display_name(text: &str) -> Result<String, SbError> (the body of normalise_tag_name with neutral sentences); normalise_tag_name calls it and keeps its sentences; fold_tag_name unchanged.",
+      "identity": "pub fn identity_key(identity: &ItemIdentity, hash: Option<&str>) -> Map<String, Value> (made pub, body unchanged).",
+      "notes": "plan_note_set and READ_NOTE_SQL accept a NoteTarget { Item(ItemIdentity), Subject(String) }; a subject note's key is {target_kind: 'subject', subject_id}, its row sb_note:subject.<subject_id> {target_kind 'subject', target_id, text, rev, field_save, ...}; item notes unchanged byte for byte (test). plan_restore_notes skips subject lines (voxvulgi_subjects restores them)."
+    },
+    "journal": {
+      "folders": "pub struct SubjectFolder; impl SubjectFolder { pub fn push(&mut self, line: &Line); pub fn finish(self) -> SubjectDefinitions; } pub struct SubjectDefinitions { pub subjects: BTreeMap<String, SubjectFacts>, pub members: BTreeMap<String /* group.person */, MemberFacts>, pub sources: BTreeMap<String, SourceFacts>, pub source_links: BTreeMap<String /* subject.source */, SourceLinkFacts>, pub subject_notes: BTreeMap<String, FoldValue> } with Facts structs holding Option<FoldValue> per field and the key fields; voids and repair lines as in fold.",
+      "item_fold": "ItemFacts gains #[serde(default)] pub books: BTreeMap<String /* subject_id */, BookFacts>; pub struct BookFacts { pub basis: Option<FoldValue>, pub hidden: Option<FoldValue> }. book.* lines fold into the item of their key; note.text lines with target_kind 'subject' are skipped by ItemFolder.",
+      "unchanged": "fold of WP-0359, WP-0364 and WP-0360 journals gives the same values (test on copies)."
+    },
+    "subjects": {
+      "modules": "lib.rs, schema.rs, names.rs, profile.rs, rows.rs, plan.rs, reads.rs, archiver.rs, sync.rs, book_plans.rs, retire.rs, restore.rs, test_support.rs (cfg(test)).",
+      "schema": "pub const SUBJECT_SCHEMA: &[&str] (decision schema); pub const MAX_ACTIVE_SUBJECTS: usize = 1_000; MAX_NAMES = 32; MAX_MEMBERS = 50; MAX_SOURCES = 64; MAX_BOOK_ITEMS = 50_000; pub enum SubjectKind { Person, Group, Brand, Other } (serde snake_case).",
+      "names": "pub struct SubjectName { pub name: String, pub fold: String, pub r#match: bool }; pub fn normalise_names(input: &[(String, bool)]) -> Result<Vec<SubjectName>, SbError> (1 to 32, normalise_display_name each, duplicates by fold refused); pub fn normalise_begin_date(text: Option<&str>) -> Result<Option<String>, SbError> ('YYYY', 'YYYY-MM', 'YYYY-MM-DD', valid calendar dates, year 1900 to 2100); pub fn names_title(names: &[SubjectName], titles: &[&str]) -> bool (decision names-and-matching); pub fn is_spaced_letter(c: char) -> bool.",
+      "profile": "pub struct ProfileLink { pub service: String, pub link: String, pub profile_id: Option<String> }; pub fn profile_link(service: &str, url: &str, canonical_profile_id: Option<&str>) -> ProfileLink; pub fn source_key(link: &str) -> String (32 hex).",
+      "rows": "pub struct SubjectRow { subject_id, kind: SubjectKind, names: Vec<SubjectName>, name, name_fold, begin_date: Option<String>, sb_state: String, merged_into: Option<String>, rev, field_save, last_op_id, last_op_hash }; MemberRow { group_id, person_id, linked, rev, field_save, ... }; SourceRow { source_key, service, profile_link, profile_id, label, via, state, rev, field_save, ... }; SourceLinkRow { subject_id, source_key, linked, synced_at_ms: Option<i64>, sync: Value, rev, field_save, ... }; BookBasis { sources: Vec<String>, group_sources: Vec<String>, added: bool } with fn in_book(&self) -> bool; BookRow { subject_id, item_id, basis: BookBasis, in_book, hidden_in_book, book_when_ms, when_basis, upload_at_ms: Option<i64>, item_created_at_ms, rev, field_save, ... }; key fns member_key, link_key_of, book_key; READ_*_SQL by record key; pub fn read_repair_rows(port: &dyn StorePort, keys: &[(EntryKind, String)]) -> Result<BTreeMap<(EntryKind, String, String), (Option<String>, Value, u64)>, SbError>.",
+      "plan": "plan_subject_define(new_id, existing: Option<&SubjectRow>, names, kind, begin_date, expected_rev, similar: Option<&SubjectRow>, confirm_duplicate: bool, ctx) -> Result<PlanOutcome, SbError>; plan_subject_state(row, state, ctx); plan_member(group: &SubjectRow, person: &SubjectRow, row: Option<&MemberRow>, linked, ctx); plan_source_def(row: Option<&SourceRow>, link: &ProfileLink, label, ctx); plan_source_link(subject: &SubjectRow, source: &SourceRow, row: Option<&SourceLinkRow>, linked, ctx); plan_book(items: &[(ItemIdentity, Option<BookRow>, Option<BookBasis> /* wanted */, Option<bool> /* wanted hidden */, BookDates)], subject: &SubjectRow, ctx) -> Result<PlanOutcome, SbError> (1 to 200 items; unchanged left out; refuses a subject that is not active; MAX_CHUNK_BYTES); SUBJECT_COMMIT_SQL, MEMBER_COMMIT_SQL, SOURCE_COMMIT_SQL, SOURCE_LINK_COMMIT_SQL, BOOK_COMMIT_SQL (commit_sql! per table). Each plan writes exactly the lines of decision journal-kinds.",
+      "reads": "list_subjects(port, include_retired, with_counts) -> Vec<SubjectEntry {subject_id, kind, name, names, begin_date, state, merged_into, groups, members, sources, items, rev}>; subject_rows(port, ids); members_of(port, group_id); groups_of(port, person_id); links_of(port, subject_id) -> Vec<SourceLinkRow>; sources(port, keys) -> Vec<SourceRow>; book_rows(port, subject_id, item_ids) -> Vec<Option<BookRow>>; book_rows_all(port, subject_id, after: Option<&str>, limit) -> Vec<BookRow>; who_marks(port, item_ids) -> HashMap<String, (Vec<String>, usize)>; item_books(port, item_id) -> Vec<BookRow>; book_counts(port, subject_id) -> BookCounts {in_book, hidden_in_book, undated}.",
+      "archiver": "pub const MEMBERS_SQL: &str (decision archiver-reads); pub fn members(port, subscription_id: &str) -> Result<Vec<Member { service, media_id, library_item_id: Option<String> }>, SbError>; pub fn upload_dates(port, members: &[(String, String)], subscription_ids: &[String]) -> Result<HashMap<(String, String), i64>, SbError>; pub fn available(port, item_ids: &[String]) -> Result<HashMap<String, i64 /* created_at_ms */>, SbError>. Reads only; source test (A15).",
+      "sync": "pub struct SubscriptionRef { pub service: String, pub subscription_id: String, pub title: String, pub source_url: String, pub canonical_profile_id: Option<String>, pub active: bool, pub last_checked_at_ms: Option<i64> }; pub trait SyncHost: Send + Sync { fn subscriptions(&self) -> Result<Vec<SubscriptionRef>, SbError>; fn titles(&self, item_ids: &[String]) -> Result<HashMap<String, Vec<String>>, SbError>; fn identities(&self, ids: &[String]) -> Result<Vec<ItemIdentity>, SbError>; fn save(&self, command: &'static str, items: usize, cancel: &CancelFlag, plan: &mut dyn FnMut() -> Result<PlanOutcome, SbError>) -> Result<SavedChunk, SbError>; } pub fn matching_subscriptions(source: &SourceRow, subs: &[SubscriptionRef]) -> Vec<&SubscriptionRef>; pub fn wanted_basis(...) (pure; decision members); pub fn run_sync(port, host: &dyn SyncHost, subject_ids: &[String], progress: &dyn Fn(Progress), cancel: &CancelFlag) -> Result<SyncReport, SbError>; pub fn run_unlink(...) (detaches and recomputes basis without a source read). SavedChunk and Progress are voxvulgi_sourcebook-free copies (own structs).",
+      "book_plans": "pub fn book_when_sql(cursor: bool) -> String; pub fn book_page(port, subject_id, hidden_view: bool, cursor: Option<(i64, String)>, limit) -> Result<Vec<(String, i64)>, SbError>; pub fn in_books(port, subject_id, ids) -> HashSet<String>; pub fn source_items(port, source: &SourceRow, subs: &[SubscriptionRef], cap) -> Vec<String>; pub fn plan_statements() -> Vec<(&'static str, String)> (for the EXPLAIN test).",
+      "retire": "pub fn run_retire(port, host: &dyn SyncHost, subject_id, into: Option<&str>, progress, cancel) -> Result<(RetireReport, Vec<Change>), SbError> (Change as voxvulgi_sourcebook::bulk::Change's shape, own struct, converted by the host).",
+      "restore": "pub fn plan_restore_subjects(...), plan_restore_links(...), plan_restore_books(...) with the fill rule and RestoreTally; pub fn map_subjects(port, defs: &SubjectDefinitions-like input) -> SubjectMapping (voxvulgi_subjects takes plain structs, not journal types; voxvulgi_restore converts)."
+    },
+    "sourcebook": {
+      "gallery_plans": "GalleryRequest filters gain subject_id: Option<String> and source_key: Option<String> (validated: UUID; 32 hex). Plans book_when and source_items as decision gallery-filters; Cursor gains #[serde(default)] pub book_when_ms: Option<i64>; plan_statements() also returns the book statements; filter_ids also checks subject and source.",
+      "bulk": "BulkInput gains subject_id and the actions book_add, book_remove_added, book_hide, book_show; BulkHost gains fn book_save(...) or reuses save with a planner closure (MT-03's choice, reported); Change.field may be book_basis or book_hidden.",
+      "repair": "plan_repair handles the new kinds through voxvulgi_subjects::rows::read_repair_rows; items_gone applies to book rows; Unknown kinds skipped and counted.",
+      "verify": "row_values covers the eight kinds and subject notes.",
+      "runs": "EXCLUSIVE gains 'book_sync' and 'subject_retire'; UNDOABLE gains 'subject_retire'."
+    },
+    "restore": {
+      "additions": "run.rs folds with SubjectFolder and ItemFacts.books; new ladder_subjects.rs maps subjects; writes in the order of decision restore through Env.saver; after a run that wrote anything, asks the host (a new Env callback after_run(subject_ids)) to start a book sync; RestoreReport gains subjects_mapped_by: BTreeMap<String, u64>, book_items_not_found: u64, unknown_kind_lines: u64; per_kind covers the eight kinds and 'note.text (subjects)'; report.rs SUBJECT_KINDS. Preview stays write-free."
+    },
+    "host": {
+      "modules": "New: subjects.rs (subject, member, link, book commands; HostSync implementing SyncHost with the engine read functions and hydration titles; run starts for book_sync and subject_retire; item.get books and sources; subject.get). Edited: lib.rs, registry.rs, gallery.rs (subject and source filters, who marks, sb_book on rows), schema.rs (SUBJECT_SCHEMA timed after the tag indexes), journal_service.rs (verify of the new kinds), items.rs (item.get), collections.rs (bulk book actions through BulkHost), facial.rs (filters), restore_host.rs (report rows, after_run sync), notes in items.rs (subject target).",
+      "engine_calls": "The host calls exactly these engine functions (source test): the ones it calls at daa133e plus desktop_youtube_subscriptions, desktop_instagram_subscriptions, desktop_tiktok_subscriptions, desktop_image_subscriptions (read-only). No engine write function is added.",
+      "schema_report": "SchemaReport gains subject_index_ms: u64; trace row sourcebook_schema gains subject_index_ms and subject_defined.",
+      "trace_rows": "sourcebook_sync {run_id, subjects, sources, members_read, changed, chunks, max_hold_ms, read_ms, elapsed_ms}; sourcebook_subject {command, kind, outcome}; sourcebook_gallery_page gains filter {subject: bool, source: bool}. No names, titles, URLs, profile links, paths or tokens."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.subjects.list",
+        "effect": "read",
+        "input": "{include_retired: bool (default false), with_counts: bool (default true), query: string|null}",
+        "output": "{subjects: [SubjectEntry], elapsed_ms}",
+        "rules": "Active subjects by name fold; counts are book items in_book and not hidden in that book."
+      },
+      {
+        "name": "sourcebook.subject.get",
+        "effect": "read",
+        "input": "{subject_id}",
+        "output": "{subject, groups, members, note: {text, rev}|null, sources: [{source_key, service, profile_link, label, linked, found: bool, subscriptions: [{subscription_id, title, active, last_checked_at_ms}], items, not_downloaded, synced_at_ms}], book: {in_book, hidden_in_book, undated, last_sync_at_ms, sync_run_id|null}}",
+        "rules": "Subscriptions read through the engine read functions; no write."
+      },
+      {
+        "name": "sourcebook.subscriptions.list",
+        "effect": "read",
+        "input": "{service: 'youtube'|'instagram'|'tiktok'|'image'|null, query: string|null, subject_id: string|null}",
+        "output": "{sources: [{source_key, service, profile_link, label, subscriptions: [{subscription_id, title, source_url, active}], twice: bool, linked_to: [subject_id]}], total, elapsed_ms}",
+        "rules": "One entry per profile link (decision sources-and-links); at most 2,000 entries, filtered by the fold of title or profile link containing the query fold; read-only."
+      },
+      {
+        "name": "sourcebook.subject.define",
+        "effect": "write",
+        "input": "{subject_id: string|null, kind: 'person'|'group'|'brand'|'other', names: [{name, match}] (1..32), begin_date: string|null, expected_rev: number (0 for create), confirm_duplicate: bool (default false)}; operation_id required",
+        "output": "{subject_id, rev, created: bool} or {similar: [SubjectEntry]} when a create meets an active subject of the kind with the same display fold and confirm_duplicate is false",
+        "rules": "Stale expected_rev REV_CONFLICT; limits TOO_LARGE; kind change refused while member links contradict it; a names change starts a book sync of the subject when it is a member of a group."
+      },
+      {
+        "name": "sourcebook.subject.retire",
+        "effect": "write",
+        "input": "{subject_id, into_subject_id: string|null}; operation_id required (the run id)",
+        "output": "{run_id}",
+        "rules": "Decision retire-and-undo; BUSY while another exclusive run runs."
+      },
+      {
+        "name": "sourcebook.member.set",
+        "effect": "write",
+        "input": "{group_id, person_id, linked: bool}; operation_id required",
+        "output": "{changed: bool, rev, sync_run_id: string|null}",
+        "rules": "Person into group only; 50 members; starts a book sync of the person."
+      },
+      {
+        "name": "sourcebook.source.link",
+        "effect": "write",
+        "input": "{subject_id, profile_links: [{service, profile_link}] (1..64), linked: bool}; operation_id required",
+        "output": "{changed: [source_key], unchanged: [source_key], sync_run_id: string|null}",
+        "rules": "Defines sources not yet defined (label from the matching subscription's title); never touches a subscription; linking or unlinking starts a book sync of the subject and, for a group, its members."
+      },
+      {
+        "name": "sourcebook.book.sync",
+        "effect": "write",
+        "input": "{subject_id: string|null (null = every active subject)}; operation_id required (the run id)",
+        "output": "{run_id}",
+        "rules": "Decision sync; BUSY while another exclusive run runs."
+      },
+      {
+        "name": "sourcebook.book.set",
+        "effect": "write",
+        "input": "{subject_id, item_ids: 1..200, action: 'add'|'remove_added'|'hide'|'show'}; operation_id required",
+        "output": "{changed: [item ids], unchanged: [item ids], still_from_source: [item ids], journal_seqs: [first, last]|null, retries}",
+        "rules": "The viewer and small selections; hide and show need the item in the book."
+      },
+      {
+        "name": "sourcebook.bulk.apply",
+        "effect": "write (unchanged)",
+        "input": "gains action 'book_add'|'book_remove_added'|'book_hide'|'book_show' with subject_id in place of tag_id",
+        "output": "{run_id}",
+        "rules": "Decision bulk-book."
+      },
+      {
+        "name": "sourcebook.note.set",
+        "effect": "write (unchanged)",
+        "input": "gains subject_id in place of item_id for a subject note",
+        "output": "unchanged",
+        "rules": "Exactly one of item_id and subject_id."
+      },
+      {
+        "name": "sourcebook.gallery.page / .count / .rows, sourcebook.facial.preview / .make",
+        "effect": "unchanged",
+        "input": "gain subject_id and source_key",
+        "output": "rows gain sb_who, sb_who_more and, with a subject filter, sb_book; cursors may carry book_when_ms"
+      },
+      {
+        "name": "sourcebook.item.get",
+        "effect": "read",
+        "input": "unchanged",
+        "output": "as WP-0360 plus books: [{subject_id, in_book, basis, hidden_in_book, when_ms, when_basis, upload_at_ms, rev}] and sources: [{source_key, label, service}]"
+      },
+      {
+        "name": "sourcebook.run.status / .run.cancel / .bulk.undo",
+        "effect": "unchanged",
+        "input": "unchanged",
+        "output": "runs of kind book_sync and subject_retire appear with their reports; subject_retire runs are undoable"
+      }
+    ],
+    "shell": "product/desktop/src-tauri/src/surreal_desktop_bridge.rs: the one write-count line of decision earlier-tests (12 to 18). No other src-tauri line changes; sourcebook_commands.rs is not edited (capabilities follow the registry).",
+    "frontend": {
+      "files": "New: features/sourcebook/SubjectsTab.tsx (list, New subject), SubjectPage.tsx (name line, names editor, members, note, sources, book line, Delete and Merge), LinkSubscriptions.tsx (drawer), SubjectMenu.tsx (Subject ▾ and the filter line entries), ViewerWho.tsx (Who, From, upload or download date, Hide from this book), subjectCatalog.ts (subjects.list cache, refreshed after every subject save). Edited: SourcebookPage.tsx (the Subjects tab), Gallery.tsx, Viewer.tsx, GalleryTile.tsx, galleryModel.ts (SB_IDS), galleryCollection.ts (GalleryRequest gains subject_id and source_key; cursor may carry book_when_ms), sourcebookApi.ts, SelectionBar.tsx, BulkRunLine.tsx, NoteEditor.tsx (a subject target), FacialFolderBar.tsx (filters), SourcebookHelp.tsx (one sentence), sourcebook.css, lib/agentManual.json.",
+      "ids": "Tabs: sb-tab-subjects (read_only). Subjects tab: sb-subjects-filter (input, read_only), sb-subjects-new, sb-subjects-new-save (reversible_state_change), sb-subjects-row.<subject_id> (read_only). Subject page: sb-subject-back (read_only), sb-subject-edit, sb-subject-name-add, sb-subject-name-remove.<n>, sb-subject-name-up.<n>, sb-subject-name-match.<n>, sb-subject-kind, sb-subject-begin, sb-subject-save, sb-subject-undo (reversible_state_change; name inputs data-agent-input-kind text), sb-subject-group-add, sb-subject-group-remove.<group_id>, sb-subject-member-add, sb-subject-member-remove.<person_id> (reversible_state_change), sb-subject-link-open (read_only), sb-subject-unlink.<source_key> (reversible_state_change), sb-subject-source-view.<source_key> (read_only), sb-subject-sync (reversible_state_change), sb-subject-open-book (read_only), sb-subject-delete, sb-subject-delete-confirm, sb-subject-merge, sb-subject-merge-confirm (reversible_state_change). Link drawer: sb-link-filter (input, read_only), sb-link-service.<service> (read_only), sb-link-pick.<source_key> (read_only), sb-link-confirm (reversible_state_change), sb-link-close (read_only). Gallery: sb-gallery-subject-menu (read_only), sb-gallery-filter-subject.<subject_id> (read_only), sb-gallery-filter-subject-remove, sb-gallery-filter-source-remove (read_only), sb-selection-book-add, sb-selection-book-hide (reversible_state_change). Viewer: sb-viewer-book-input (input, read_only), sb-viewer-book-add, sb-viewer-book-remove.<subject_id>, sb-viewer-book-hide, sb-viewer-book-show, sb-viewer-book-undo (reversible_state_change), sb-viewer-source-view.<source_key> (read_only). Every id matches AGENT_ACTION_ID_PATTERN and is added to SB_IDS (prefixes for per-record ids).",
+      "api": "sourcebookApi.ts gains typed wrappers for every command of interface.commands, the SubjectEntry, SourceEntry, BookRow and SyncReport types, and uses pollRun for book_sync and subject_retire runs; every answer shape it reads is in interface.commands (the WP-0360 D9 follow-up lesson: tags.set could answer {run_id}; here member.set and source.link answer sync_run_id, which the UI polls).",
+      "manual_topic": "agentManual.json gains the topic 'Subjects and their books' (decision manual), inserted directly after 'Tags and albums'."
+    }
+  },
+  "acceptance": [
+    "A01. Host split first (MT-01 S2): the items of decision split-first live in voxvulgi_sourcebook (save, runs, commands, album_keys, input); the moved-code diff shows only paths, visibility and imports; the bundled test runs before and after the split list the same test names (module paths aside, listed) with the same results across every workspace crate and the src-tauri filters; the size report shows the host at most 3,700 src lines and voxvulgi_sourcebook at most 4,300; nothing but the listed files changed (git status saved).",
+    "A02. product/crates holds exactly voxvulgi_tiles, voxvulgi_kernel, voxvulgi_annotations, voxvulgi_journal, voxvulgi_sourcebook_host, voxvulgi_restore, voxvulgi_handoff, vv, voxvulgi_sourcebook and voxvulgi_subjects; every manifest equals interface.crates; only the host names voxvulgi_engine; no build.rs, [features], absolute path or drive letter; every crate's src at most 5,000 lines and the host's at most 4,400 (MAX_HOST_SRC_LINES 4,400; size report saved); the updated workspace rules test passes and still fails planted violations in a temp copy.",
+    "A03. Lockfiles change only as interface.crates.locks says (diffs saved); product/engine/Cargo.lock and product/library-query/Cargo.lock byte-identical; lock_compare.py passes.",
+    "A04. The eight new kinds encode, decode, fold, repair and verify; fields are unique across all 16 value kinds; subject_of passes a table test incl. subject notes; an unknown wire name decodes to Unknown and is skipped and counted by fold, repair, verify and restore; copies of a WP-0359, a WP-0364 and a WP-0360 proof journal fold to the same values as before; a journal holding item and subject notes folds each into its own subject.",
+    "A05. Names: normalise_names, normalise_begin_date and names_title pass table tests (decomposed and composed Hangul one name; duplicate folds refused; 33 names and 65 characters refused; '2004', '2004-02', '2004-02-29' accepted, '2003-02-29' and '1899' refused; 'summer' matches 'ODD YOUTH Summer fancam', 'SUMMER', \"Summer's\" and '[4K] summer' but not 'summertime' or 'Summerfest'; '써머' matches '써머가' and '오드유스써머'; a match-false name never matches; an NFD title matches).",
+    "A06. subject.define: create, rename, names, info and kind changes with their lines; the duplicate-name answer (similar) and confirm_duplicate; REV_CONFLICT; limits TOO_LARGE; kind change refused while member links contradict it.",
+    "A07. Members: person into group linked and detached (row kept); group into group, self and brand refused; 51st member refused; a member change starts a sync of the person and changes her book as decision members says.",
+    "A08. profile_link and source_key pass a table test over every spike-2 URL and Instagram, TikTok and image examples: the http and https forms of @ODD_YOUTH/shorts give one link, /shorts and /videos two, the percent-encoded Hangul handle reads '@은찡-summer', playlist ids keep case, si and utm_* are dropped, Instagram and TikTok usernames lowercase, reels kept apart; for 30 URL pairs the result agrees with the engine's youtube_subscription_source_identity equality (a host test calling the engine's public desktop_find_known_youtube_subscription on the pinned server with engine-shaped rows).",
+    "A09. sourcebook.subscriptions.list on the hidden app with fixture subscriptions groups rows by profile link, marks the duplicate pair 'twice', shows linked_to, filters by query, and writes nothing (row hashes, A15).",
+    "A10. Fixture F1 on the hidden app: linking gives exactly 12 book rows read independently (the plan's '12 fixture items give 12 rows'); the duplicate subscription adds 0; the seeded 13th member gives exactly 13 after the next sync; relinking and a second sync add 0 rows and 0 journal lines; unlinking leaves added and hidden rows and sets in_book false on the rest with the rows kept; not-downloaded members are counted and not shown.",
+    "A11. Fixture G1 (member only when named): after linking the group channel to the group and making Summer a member, her book holds exactly the seed's expected set and the group's book all 20; the item naming two members is in both books; switching the matching name off removes its items at the next sync; removing her from the group removes the named items; an item added by hand stays through both.",
+    "A12. Upload dates: rows carry upload_at_ms from media_provider_metadata, else provider_subscription_item, else none; book order is book_when_ms newest first with item_id ties; undated items show the download date with when_basis 'download' and the sentence; a date seeded later moves the item at the next sync; no event, placement or 'by date' field is written (source test: no sb_event or placement field in this packet's code).",
+    "A13. Spike 8 (if the operator answers yes to question 1): on a copy of the live database taken while VoxVulgi was closed, the measurements of decision upload-dates-and-spike-8 per subscription and provider are recorded with the verdict against 95% and 300 ms per 1,000 members; MEMBERS_SQL member counts equal spike 2's; the live folder listing is identical before and after; the copy is kept and listed. If the answer is no, A13 is OPEN for the lead with the fixture measurement recorded.",
+    "A14. Hide from this book: hides only in that book (other books, the gallery and the Media Library unchanged); the Hidden view with a Subject filter shows both reasons with the right Show buttons; Undo; a sync leaves hidden_in_book as it is; Hide everywhere still hides from every book; book.hidden lines written.",
+    "A15. Subscription and archiver rows untouched: the source tests of decision archiver-reads pass (no write statement names an archiver or subscription table in any Sourcebook crate; the host calls only the listed engine functions); row hashes of youtube_subscription, instagram_subscription, tiktok_subscription, image_subscription, youtube_subscription_archive_member, media_source_membership, media_source_association, media_source_identity, provider_subscription_item, media_provider_metadata and library_item are equal before and after link, sync, unlink, member changes, merge, delete, restore and the rollback check, on the hidden app and in host store tests.",
+    "A16. Gallery filters: the Subject filter composes with All, Pictures, Videos, Favourites, Hidden, tag, album and Find as decided; source_key (Everything from this source) equals the source's member items under the view's filters; cursors page without gaps or repeats over 1,050 book rows with equal book_when_ms values (page size 48); count exact or N+ within 2,000 ms; tiles carry sb_who and sb_who_more; a 200-row book page answers in a median of at most 150 ms at 20,000 book items and who marks add at most 20 ms (store test with EXPLAIN index scans).",
+    "A17. Scale (host store test on the pinned server, spike-2 mirror: 13 subscriptions, 5,966 membership rows, two duplicate pairs, largest 1,291, a group with two members): the first sync ends within 60 s with every chunk under 250 ms of save-gate hold and at most 200 items; a second sync reads and compares within 3 s and writes 0 lines; member reads at most 300 ms per 1,000 members; book items counted once per book; on the hidden app the 1,300-member fixture S1 syncs with the window live (A31).",
+    "A18. Book actions: book.set and bulk.apply book_add, book_remove_added, book_hide and book_show on a selection and on a view (walked server-side, refused above 20,000 before any write) in chunks with cancel; 'still from a source' counted; Undo of each run writes back only rows still holding the run's value.",
+    "A19. Retire: delete marks deleted and the subject leaves every list, filter, count and sync, Undo brings it back; merge moves names (by fold, within 32), source links, member links and added and hidden rows, marks the source merged and syncs the target; merge across kinds and over a limit refused before any write; Undo of a merge restores both subjects.",
+    "A20. Startup repair: plan_repair tests per crash state for every new kind; the field read-back test of decision repair; a restart after each action of decision repair voids 0 lines and Check now is equal (host store test and hidden proof).",
+    "A21. Check now covers the eight kinds and subject notes; planted differences in a name list, a member link, a source link, a book basis and a book hide are reported with kind and subject.",
+    "A22. Restore (pinned server and hidden drill): subjects map by id, then by kind and unique display fold, else are made with the source id (ambiguous counted); sources by key; members, links, book rows and subject notes by the fill rule; definitions before links before books; preview writes nothing and its per-kind counts equal the run's; after the run a book sync runs and the second restore and its sync change 0 rows and add 0 lines; no subscription is created, changed or deleted.",
+    "A23. Gate G3 drill for every journaled kind (note.text items and subjects, item.hidden_everywhere, item.hash, item.removed, the four tag kinds and the eight new kinds): source profile A with at least 6 subjects (a person with a Hangul name typed composed and decomposed, a group with 3 members, a brand), at least 4 linked sources incl. F1's duplicate pair and G1, at least 200 book changes (sync, add, hide, unlink, relink), one rename, one merge, one delete and Undo, subject notes, plus tags, notes, hides and hashes as WP-0360; fresh profile B with the same fixture subscriptions seeded under other subscription ids, restored from a copy of A's primary: per kind the folded counts equal B's rows by an independent read, every folded value on its mapped subject, source and item (0 lost updates), sources found by profile link although the subscription ids differ, B's Check now equal, a second restore changes 0 rows and adds 0 journal lines, subscription rows identical.",
+    "A24. Partly filled profile C (a subject of the same kind and name as A's with another id, a link typed before restoring): it maps by name and is kept, the rest is restored, a rerun changes nothing; chain profile D restored from a copy of B's primary has B's facts per identity.",
+    "A25. vv: verify counts the new kinds and unknown_kind_lines; rebuild writes subjects, members, sources and source links in the header and books per item; show prints an item's books; its per-kind counts on a source equal the in-app preview's in-copy counts; vv's manifest and forbidden-source rules unchanged.",
+    "A26. Facial with a Subject filter and with a source filter holds exactly the filtered view's pictures (independent set check); Hidden and over 20,000 refused as before.",
+    "A27. item.get returns an item's books and sources; the viewer shows Who with reasons, From with 'Everything from this source', the upload or download date, and Hide from this book with a Subject filter on.",
+    "A28. UI on the hidden app through ui_audit and ui_action by id: the Subjects tab, New subject, the subject page (names editor with match switches, members and groups, note, sources, Update now, Open book, Delete and Merge with their confirmations), the link drawer (filter, services, picks, Link N), Subject ▾ and the filter line, Everything from this source, the selection bar book actions, the viewer Who, From and book hide, Undo lines; no card class (contract test); at the hidden 800x600 window the subject page scrolls in one scroller, the link drawer and the Subject popover stay inside the Sourcebook frame with every row reachable, the viewer picture keeps at least 183 px and no text overlaps (snapshots and dumps opened and judged against the mock-up; jsdom layout tests at 800x600 and 1280x800).",
+    "A29. The manual topic 'Subjects and their books' has the content of decision manual, sits directly after 'Tags and albums', and shows in /agent/manual and Options > User manual; agentManual.json stays valid JSON; 'Safety copy and Facial folder' is still the last topic; the '?' help names Subjects and the Subject filter.",
+    "A30. Registry and capabilities: /agent/capabilities lists the new commands with effects (3 reads, 6 writes; 15 reads and 18 writes in all on an installed profile with actions on); writes need an operation_id and follow actions_enabled; seat_commands stays empty; the earlier-tests updates are exactly those of decision earlier-tests; every existing bridge, registry and manual test passes, including the pinned command_mutation_gate shape.",
+    "A31. Window live: during a 60 s save-lock hold and during a sync of the 1,300-member fixture and a 5,000-item bulk book run on the hidden app, /agent/health answers within 3 s every 2 s, /agent/ui_audit, subjects.list and a book page answer, worker_alive rows are at most 35 s apart and no freeze_detected row appears; every sourcebook_save chunk holds under 250 ms.",
+    "A32. Startup: the subject DEFINEs run inside the schema step after the tag indexes and before the repair, timed in subject_index_ms; the wp0354, wp0359, wp0364 and wp0360 startup-order tests pass unchanged; Safe Mode starts, subjects read and save there, Update now runs there and no book-open sync starts there; 5 starts of this build and 5 of the WP-0360 build on isolated profiles differ by at most 2,000 ms in mean.",
+    "A33. Rollback check (decision rollback-check): the WP-0360 build starts hidden on a copy of A after the drill, its gallery and tag pages answer, the archiver row hashes equal A's, and its safety-copy state is recorded.",
+    "A34. Spec rules land before product code (MT-06 S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook subjects, linked subscriptions and books (WP-0361)' directly above '## Sourcebook tags, albums and Find (WP-0360)' with VV-0361-POLICY-NNN and VV-0361-TD-NNN rules covering every decision; rules that amend VV-0356-POLICY-012, VV-0356-POLICY-016, VV-0356-TD-002, VV-0356-TD-008, VV-0356-TD-010, VV-0357-POLICY-001, VV-0359-POLICY-001, VV-0360-TD-001, VV-0360-POLICY-023, VV-0364-POLICY-025 and VV-0364-TD-001 name them; no existing text removed. The mock-up exists before MT-05 starts.",
+    "A35. Build: after the foreign-compiler check and the memory gate, governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0361 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0; /agent/state app_version 0.2.1; version files and BUILD_CHANGELOG.md hash the same before and after; desktop.exe and vv.exe SHA-256 recorded.",
+    "A36. Quiet and safe: every launch hidden (IsWindowVisible false throughout), no keyboard, mouse or computer-use input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing identical before and after every run, only processes the proof started are stopped (WM_CLOSE first), no command of the standing rule ran (scripts saved), the seed script never ran against the operator's profile; the bridge token appears in no bundle file; no file or folder Sourcebook names carries a subject name, source label, profile link, title or date (name scan of every proof profile's data root).",
+    "A37. Proof bundle product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/ holds summary.md and evidence.json naming every command, request and answer, the split comparison, spike 8, the drill tables, the sync and page timings, the row-hash tables, the size report, the operator smoke for the next stop and 'Left for the lead'.",
+    "A38. Nothing committed; no file outside the microtasks' lists changed (git status before and after saved); the uncommitted work of other packets, if any, is still present."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0361-MT-01",
+      "title": "Skeleton and lock (S1), then the host split into voxvulgi_sourcebook with its own proof (S2): the first implementation step",
+      "status": "DONE",
+      "owner_scope": "S1: product/crates/voxvulgi_subjects/{Cargo.toml, src/lib.rs}, the one dependency line in the manifests of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore, product/Cargo.lock. S2: the host files save.rs, runs.rs, registry.rs, collections.rs and lib.rs (moves and re-exports only), new voxvulgi_sourcebook files save.rs, runs.rs, commands.rs, album_keys.rs, input.rs and voxvulgi_sourcebook/src/lib.rs (module lines), its own wp_runs folder. Nothing else; no behaviour change.",
+      "depends_on": [
+        "WP-0361-MT-06 step S0 landed",
+        "Precondition: `git status --short product/Cargo.toml product/Cargo.lock product/crates` is empty or shows only files the lead names; anything else stops the microtask and goes to the lead"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_subjects/{Cargo.toml, src/lib.rs} (S1 skeleton only: `//! WP-0361 MT-02 fills this crate.`)",
+        "product/crates/voxvulgi_sourcebook/src/{save.rs, runs.rs, commands.rs, album_keys.rs, input.rs}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt01/ (run_tests.ps1 with the memory gate and foreign compiler check, lock_compare.py copy, lock diffs, before and after test logs, compare_tests.py and its result, the moved-code diff, size reports)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/Cargo.toml, voxvulgi_sourcebook/Cargo.toml, voxvulgi_restore/Cargo.toml (S1: one line each)",
+        "product/Cargo.lock (S1 resolution only)",
+        "product/crates/voxvulgi_sourcebook_host/src/{save.rs, runs.rs, registry.rs, collections.rs, lib.rs} (S2)",
+        "product/crates/voxvulgi_sourcebook/src/lib.rs (S2: module lines)"
+      ],
+      "steps": [
+        "S0 record: git status; size report; the bundled test run of every workspace crate plus the src-tauri filters at the current tree (the 'before' log; the memory gate and foreign compiler check first).",
+        "S1 skeleton: save product/Cargo.lock to mt01/lock_before/; write the voxvulgi_subjects manifest and lib.rs; add the three manifest lines; run `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/; diff the lock (decision skeleton-first); tell the lead S1 is done.",
+        "S2 split: move the items of decision split-first exactly as they are into voxvulgi_sourcebook (cut and paste; visibility and import lines only), leave re-exports in the host so every call site and every existing test compiles unchanged; record the moved-code diff.",
+        "S3 proof: the same bundled test run (the 'after' log); compare_tests.py shows the same test names (module paths aside) and results; size report (host at most 3,700, voxvulgi_sourcebook at most 4,300); tell the lead MT-01 is done; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "none new; the moved tests keep their names; the before and after logs are the proof"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate).",
+        "mt01/run_tests.ps1: CARGO_TARGET_DIR = product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true; in product/: `cargo test --offline -j 4 --workspace` (store tests need the pinned product/desktop/src-tauri/runtime/surrealdb/surreal.exe; ignored tests stay ignored); in product/desktop/src-tauri: `cargo test --offline -j 4 --lib --no-run`, then the copied test executable with the Common-Controls manifest sidecar and filters `wp0360 wp0364 wp0359 wp0358 wp0357 wp0354 surreal_desktop_bridge_tests agent_ui_request_validation agent_bridge_cleanup agent_control --test-threads=1`.",
+        "Logs into wp_runs/WP-0361/mt01/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A03"
+      ]
+    },
+    {
+      "id": "WP-0361-MT-02",
+      "title": "Pure crates: kernel kinds, Unknown and subject_of; annotations normalise_display_name, pub identity_key and subject notes; journal SubjectFolder, books in the item fold, subject notes skipped by the item folder; vv new kinds; the crate voxvulgi_subjects (schema, names, profile links, rows, planners, reads, archiver reads, sync driver, book plans, retire, restore planners); unit tests with fakes",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_kernel/**, voxvulgi_annotations/**, voxvulgi_journal/**, vv/**, voxvulgi_subjects/** (after S1), its own wp_runs folder. Never edits a manifest, a lock or a file of another microtask.",
+      "depends_on": [
+        "WP-0361-MT-01 done (S1 and the split)"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_subjects/src/{schema.rs, names.rs, profile.rs, rows.rs, plan.rs, reads.rs, archiver.rs, sync.rs, book_plans.rs, retire.rs, restore.rs, test_support.rs}",
+        "product/crates/voxvulgi_subjects/tests/{no_archiver_writes.rs, spike2_urls.rs}",
+        "product/crates/voxvulgi_journal/src/subjects.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt02/"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_kernel/src/{journal_entry.rs, lib.rs}, tests/workspace_rules.rs",
+        "product/crates/voxvulgi_annotations/src/{lib.rs, tags.rs, plan.rs, notes.rs, restore.rs}",
+        "product/crates/voxvulgi_journal/src/{lib.rs, fold.rs, item_fold.rs, line.rs (Unknown kinds only)}",
+        "product/crates/vv/src/{main.rs, facts.rs}, tests/cli.rs",
+        "product/crates/voxvulgi_subjects/src/lib.rs"
+      ],
+      "steps": [
+        "S1 kernel: the eight kinds, Unknown with its Deserialize, VALUE_KINDS, subject_of; earlier-tests updates; workspace_rules for ten crates, the contract map and MAX_HOST_SRC_LINES 4,400.",
+        "S2 annotations: normalise_display_name, pub identity_key, NoteTarget for subject notes; item notes byte-identical (test).",
+        "S3 voxvulgi_subjects: schema, names (table tests of A05), profile (A08 table incl. every spike-2 URL), rows and repair row reads, planners with the lines of decision journal-kinds, reads, archiver reads, sync driver with SyncHost fakes (F1, G1 and the duplicate pair), book plans, retire, restore planners; the no-archiver-writes and no-delete source tests.",
+        "S4 journal: SubjectFolder, books in ItemFacts, subject notes skipped by ItemFolder, Unknown skipped and counted; unchanged folds of copies of WP-0359, WP-0364 and WP-0360 proof journals.",
+        "S5 vv: header subjects, members, sources, source links; item books; show; verify counts.",
+        "S6 run the bundled tests; hand MT-03 and MT-04 the public items and test names; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "kernel: wp0361_subject_kinds_wire_names_and_unique_fields; wp0361_subject_of_table; wp0361_unknown_kind_round_trip; workspace_rules: wp0361_crate_list_ten, wp0361_host_size_limit_4400",
+        "annotations: wp0361_display_name_neutral_sentences; wp0361_item_notes_unchanged; wp0361_subject_note_key_and_row",
+        "subjects: wp0361_names_normalise_and_limits; wp0361_begin_date_table; wp0361_title_match_table; wp0361_profile_link_table; wp0361_spike2_urls; wp0361_source_key_stable; wp0361_plan_subject_define_lines; wp0361_plan_member_rules; wp0361_plan_source_link_lines; wp0361_plan_book_unchanged_left_out; wp0361_sync_f1_twelve_rows; wp0361_sync_duplicate_subscription_counts_once; wp0361_sync_member_only_when_named_g1; wp0361_sync_missing_subscription_changes_nothing; wp0361_unlink_keeps_added_and_hidden; wp0361_second_sync_writes_nothing; wp0361_book_cursor_unique; wp0361_retire_delete_and_merge_changes; wp0361_restore_fill_rule_and_mapping; no_archiver_writes::wp0361_no_write_to_archiver_tables; no_delete::wp0361_no_delete_in_voxvulgi_subjects",
+        "journal: wp0361_subject_folder_with_voids_and_repairs; wp0361_item_fold_books; wp0361_subject_notes_not_items; wp0361_unknown_kind_skipped_and_counted; wp0361_old_journals_fold_unchanged",
+        "vv: wp0361_vv_facts_have_subjects_and_books; wp0361_vv_verify_counts_subject_kinds"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run.",
+        "mt02/run_tests.ps1 (as MT-01's): in product/: `cargo test --offline -j 4 -p voxvulgi_kernel -p voxvulgi_annotations -p voxvulgi_journal -p vv -p voxvulgi_subjects`.",
+        "Logs into wp_runs/WP-0361/mt02/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A10",
+        "A11",
+        "A12",
+        "A15",
+        "A19",
+        "A25"
+      ]
+    },
+    {
+      "id": "WP-0361-MT-03",
+      "title": "voxvulgi_sourcebook (Subject and source filters in the gallery plans, who marks, bulk book actions, repair and verify of the new kinds, run kinds) and voxvulgi_restore (subject ladders, books, subject notes, report, after-run sync callback); unit tests with fakes",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_sourcebook/** (except the files MT-01 created, which it may extend after MT-01 is done), product/crates/voxvulgi_restore/src/** and its tests, its own wp_runs folder. Never edits the host, the frontend, a manifest or another microtask's files.",
+      "depends_on": [
+        "WP-0361-MT-01 done; MT-03 compiles against interface signatures and reruns when MT-02 reports done"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook/src/{book_filters.rs, subject_repair_tests.rs}",
+        "product/crates/voxvulgi_restore/src/{ladder_subjects.rs, run_subject_tests.rs}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt03/"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook/src/{lib.rs, gallery_plans.rs, bulk.rs, repair.rs, verify.rs, runs.rs, test_support.rs}, tests/no_delete.rs",
+        "product/crates/voxvulgi_restore/src/{lib.rs, run.rs, report.rs, test_support.rs}"
+      ],
+      "steps": [
+        "S1 gallery plans: subject_id and source_key filters, book_when and source_items plans, cursors, who marks, plan_statements additions; tests with a fake StorePort for order, ties, cursors and composition.",
+        "S2 bulk book actions; run kinds; repair and verify for the new kinds and Unknown; tests.",
+        "S3 voxvulgi_restore: SubjectFolder and books in the fold phase, ladder_subjects, write order, after-run sync callback, report fields; tests.",
+        "S4 run the bundled tests; hand MT-04 the public items and test names; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "sourcebook: wp0361_book_when_order_and_ties; wp0361_subject_filter_composes; wp0361_source_filter_members; wp0361_who_marks_shape; wp0361_bulk_book_actions_and_undo; wp0361_repair_every_new_kind_read_back; wp0361_repair_book_row_gone_with_item_keeps_lines; wp0361_verify_rows_subject_kinds; wp0361_runs_exclusive_book_sync; no_delete::wp0361_no_delete_or_remove_in_sourcebook_crates",
+        "restore: wp0361_map_subjects_by_id_name_create_ambiguous; wp0361_sources_by_key; wp0361_links_members_books_fill_rule; wp0361_subject_notes_restore; wp0361_order_definitions_links_books; wp0361_after_run_sync_requested; wp0361_preview_writes_nothing_with_subjects"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run.",
+        "mt03/run_tests.ps1: in product/: `cargo test --offline -j 4 -p voxvulgi_sourcebook -p voxvulgi_restore`.",
+        "Logs saved; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A16",
+        "A18",
+        "A20",
+        "A21",
+        "A22",
+        "A26"
+      ]
+    },
+    {
+      "id": "WP-0361-MT-04",
+      "title": "Host wiring (registry entries, subjects.rs with HostSync over the engine read functions and hydration titles, gallery filters and marks, schema step, repair, verify, item.get, notes on subjects, bulk book actions, Facial filters, restore report and after-run sync, traces), host store tests on the pinned server (engine readers, F1, G1, the spike-2 mirror scale test, book page EXPLAIN and timings, row-hash proofs, engine identity agreement), and the one src-tauri line",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_sourcebook_host/src/** and tests/**, the one write-count line of product/desktop/src-tauri/src/surreal_desktop_bridge.rs, product/desktop/src-tauri/Cargo.lock (resolution only), its own wp_runs folder. No frontend, engine or other crate file.",
+      "depends_on": [
+        "WP-0361-MT-01 done; MT-04 compiles against interface signatures and reruns when MT-02 and MT-03 report done",
+        "Precondition: git status of every files_edit entry is clean or shows only files the lead names"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook_host/src/subjects.rs",
+        "product/crates/voxvulgi_sourcebook_host/tests/{store_subjects.rs, store_sync.rs, store_sync_scale.rs (#[ignore], run by MT-06), store_book_gallery.rs, store_archiver_untouched.rs, store_restore_subjects.rs, store_repair_subjects.rs, archiver_fixture.rs (shared engine-shaped seeds)}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt04/"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/src/{lib.rs, registry.rs, gallery.rs, schema.rs, journal_service.rs, items.rs, collections.rs, facial.rs, restore_host.rs}",
+        "product/crates/voxvulgi_sourcebook_host/tests/{store_gallery.rs, store_notes_hide.rs} (the lines of decision earlier-tests only)",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (one line)",
+        "product/desktop/src-tauri/Cargo.lock (cargo resolution, interface.crates.locks only)"
+      ],
+      "steps": [
+        "S1 precondition record; size report before.",
+        "S2 wiring: registry, subjects.rs (commands, HostSync, run starts, item.get books and sources, subject.get), gallery filters and marks, schema (SUBJECT_SCHEMA timed after the tag indexes), repair, verify, notes on subjects, bulk book actions, Facial filters, restore report rows and the after-run sync, traces; the engine-calls source test.",
+        "S3 store tests on the pinned test server (store_harness pattern) with engine-shaped seeds: F1, G1, missing subscription, unlink, member changes, merge and delete, restore fresh, partly filled and chain, repair after restart for every new kind, row hashes of the archiver tables before and after every write command, A08's 30 URL pairs against desktop_find_known_youtube_subscription, the ignored spike-2 mirror scale test (first sync, no-change sync, chunk holds, member read time, book page EXPLAIN and 150 ms, who marks 20 ms).",
+        "S4 shell line; resolve the src-tauri lock; lock_compare.",
+        "S5 run the bundled tests; size report after (host at most 4,400); hand MT-06 the test names; leave changes uncommitted."
+      ],
+      "tests_to_add": [
+        "host unit: wp0361_registry_new_commands_and_counts; wp0361_engine_calls_listed; wp0361_schema_defines_subject_tables_after_tag_indexes; wp0361_proof_counts (reads 15, listed 33)",
+        "host store: wp0361_f1_twelve_rows_and_thirteenth; wp0361_duplicate_subscription_once; wp0361_g1_member_only_when_named; wp0361_missing_subscription_keeps_rows; wp0361_unlink_and_relink; wp0361_hide_from_this_book_views; wp0361_upload_dates_order_and_fallback; wp0361_subject_filter_paging_1050; wp0361_archiver_rows_untouched; wp0361_profile_links_agree_with_engine; wp0361_repair_after_restart_subjects; wp0361_verify_equal_with_subjects; wp0361_restore_subjects_fresh_partly_chain; wp0361_sync_scale_spike2_mirror (#[ignore])",
+        "src-tauri: wp0359_writes_follow_actions_enabled with 18; existing wp0354, wp0357, wp0358, wp0359, wp0360 and wp0364 tests green"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run.",
+        "mt04/run_tests.ps1: (1) product/: `cargo test --offline -j 4 -p voxvulgi_sourcebook_host`; (2) product/desktop/src-tauri: `cargo test --offline -j 4 --lib --no-run`, then the copied test executable with the Common-Controls manifest sidecar and the filters of MT-01 plus wp0361, --test-threads=1.",
+        "Lock evidence saved; lock_compare.py passes; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A03",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A26",
+        "A27",
+        "A30",
+        "A32"
+      ]
+    },
+    {
+      "id": "WP-0361-MT-05",
+      "title": "Frontend: Subjects tab, subject page, link drawer, Subject ▾ and the filter line, Everything from this source, selection bar book actions, viewer Who, From, dates and Hide from this book, tile captions, request and cursor fields, api wrappers, subject notes, manual topic, help sentence; frontend tests incl. 800x600 layout tests",
+      "status": "DONE",
+      "owner_scope": "The frontend files of interface.frontend.files and their tests, agentManual.json. Never edits Rust, specs or another microtask's files. LibraryPage.tsx and App.tsx untouched.",
+      "depends_on": [
+        "WP-0361-MT-06 step S0 landed (spec rules and the mock-up)",
+        "interface.commands and interface.frontend fixed; MT-05 works against a fake invoke until MT-04 is done"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/{SubjectsTab.tsx, SubjectPage.tsx, LinkSubscriptions.tsx, SubjectMenu.tsx, ViewerWho.tsx, subjectCatalog.ts}",
+        "product/desktop/tests/wp0361SubjectsTab.test.ts (list, New subject, duplicate answer, row opens the page)",
+        "product/desktop/tests/wp0361SubjectPage.test.ts (names editor and match switches, members and groups, note, sources table, Not found state, Update now polling, Delete and Merge with confirmations and Undo)",
+        "product/desktop/tests/wp0361LinkSubscriptions.test.ts (grouping by profile link, twice, filter, services, Link N, sync_run_id polled)",
+        "product/desktop/tests/wp0361BookGallery.test.ts (Subject ▾, filter line, source filter, selection bar book actions, viewer Who reasons, From, dates, Hide from this book and Undo, captions)",
+        "product/desktop/tests/wp0361SourcebookContract.test.ts (no card class; no innerHTML; ids match the pattern; manual topic placement and content; request carries subject_id and source_key; every answer field read exists in the contract's commands)",
+        "product/desktop/tests/wp0361Layout800.test.ts (subject page one scroller; drawer and popover inside the frame at 800x600 and 1280x800; viewer picture at least 183 px; no overlap)",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt05/"
+      ],
+      "files_edit": [
+        "product/desktop/src/features/sourcebook/{SourcebookPage.tsx, Gallery.tsx, Viewer.tsx, GalleryTile.tsx, galleryModel.ts, galleryCollection.ts, sourcebookApi.ts, SelectionBar.tsx, BulkRunLine.tsx, NoteEditor.tsx, FacialFolderBar.tsx, SourcebookHelp.tsx, sourcebook.css}",
+        "product/desktop/src/lib/agentManual.json (topic 'Subjects and their books' after 'Tags and albums')",
+        "earlier frontend tests only as decision earlier-tests allows (each line listed in mt05/)"
+      ],
+      "steps": [
+        "S1 api wrappers, subjectCatalog and the request and cursor fields against a fake invoke, with tests.",
+        "S2 Subjects tab and subject page following the mock-up.",
+        "S3 link drawer.",
+        "S4 Subject ▾, filter line, source filter, selection bar, captions.",
+        "S5 viewer Who, From, dates, Hide from this book.",
+        "S6 manual topic, help sentence; layout tests at 800x600 and 1280x800.",
+        "S7 run the bundled node tests and the type check; leave changes uncommitted."
+      ],
+      "verification": [
+        "From product/desktop: `node --import tsx --test tests/wp0361*.test.ts tests/wp0360*.test.ts tests/wp0364*.test.ts tests/wp0359*.test.ts tests/wp0357*.test.ts tests/optionsSettingsRegistry.test.ts tests/agentManual.test.ts tests/agentUiAuditContract.test.ts tests/freezeContainmentContract.test.ts tests/wp0358BridgeDocs.test.ts` plus the LibraryPage text tests listed in the WP-0357 refinement; with the memory gate first.",
+        "`npx tsc --noEmit -p .` from product/desktop.",
+        "`node -e \"JSON.parse(require('fs').readFileSync('src/lib/agentManual.json','utf8'))\"` succeeds; `git diff --quiet -- src/pages/LibraryPage.tsx src/App.tsx` succeeds.",
+        "Logs into wp_runs/WP-0361/mt05/; nothing committed; no command of the standing rule."
+      ],
+      "acceptance_refs": [
+        "A14",
+        "A27",
+        "A28",
+        "A29"
+      ]
+    },
+    {
+      "id": "WP-0361-MT-06",
+      "title": "Spec rules and mock-up first (S0); spike 8 on a live-database copy (S0b, by operator question 1); then integration run, governed core build, hidden-app proofs P01 to P16, proof bundle and close-out",
+      "status": "DONE",
+      "owner_scope": "Spec sections, the mock-up, spike 8, this contract's status fields, the proof bundle, proof scripts (seed_archiver.py, row_hashes.py, drill scripts). Edits no product code; a defect goes back to its owning microtask as a note in the bundle. The TASK_BOARD row is the lead's.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S0b: the operator's answer to question 1 and VoxVulgi closed (app-not-running check); independent of the other microtasks",
+        "S1 onward: WP-0361-MT-01 to MT-05 report done"
+      ],
+      "steps": [
+        "S0 (first, before product code): add '## Sourcebook subjects, linked subscriptions and books (WP-0361)' directly above '## Sourcebook tags, albums and Find (WP-0360)' in PRODUCT_SPEC.md (VV-0361-POLICY-001 onward) and TECHNICAL_DESIGN.md (VV-0361-TD-001 onward), additions only, naming every amended rule of A34; write governance/mockups/WP-0361/subjects_and_books.html (static, plain HTML and CSS reusing ../WP-0356/mockups.css: Subjects tab list and New subject row, subject page for a person and for a group with sources (Linked, Not found), names editor with match switches, book line with Update now, Delete confirmation, the link drawer with a 'twice' row, the gallery with Subject ▾ open and the filter line, the selection bar with book actions, the viewer with Who chips and reasons, From, 'Downloaded … (upload date unknown)' and Hide from this book, the Hidden view with both reasons), rendered headless at 1280x800 and 800x600 and judged. Tell the lead S0 is done.",
+        "S0b spike 8 (decision upload-dates-and-spike-8): only with the operator's yes; app-not-running check; listing of the live surrealkv folder; robocopy without /MIR to D:\\VoxVulgi_wp0361_spike8\\<UTC stamp>\\surrealkv; listing compare; server on the copy (loopback, --unauthenticated, --deny-net); the measurements; server stopped (the process this run started); live listing after; the copy kept and listed. Raw outputs into wp_runs/WP-0361/spike_08/.",
+        "S1 integration: one bundled run of the MT-01 to MT-05 test lists plus the ignored scale test (A17) under the memory gate; then `$env:CARGO_BUILD_JOBS='4'; $env:CARGO_NET_OFFLINE='true'; governance/scripts/build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0361`; hash package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; record desktop.exe SHA-256; `cargo build --offline -j 4 -p vv --release` in product/ and record vv.exe SHA-256.",
+        "S2 profiles: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; profiles under D:\\VoxVulgi_wp0361_profiles\\<UTC stamp>\\{A,B,C,D,S,safe,rollback} (no spaces); bootstrap each with --surreal-installed-profile-proof, copy the pinned surreal.exe into <profile>/tools/surrealdb/, import the fixture media through jobs_enqueue_import_local on the hidden app, close, seed the archiver fixtures F1, G1 and S1 with seed_archiver.py (decision fixtures; B gets the same fixtures under other subscription ids), then --agent-headless hidden with VOXVULGI_AGENT_HEADLESS_BASE_DIR set; confirm /agent/state agent_headless true and app_version 0.2.1; token held in memory only.",
+        "S3 proofs P01 to P16 below, raw requests and answers saved; row hashes before and after every write step.",
+        "S4 evidence: copy each profile's diagnostics_trace.jsonl and journal folders into the bundle; token search (zero hits); name scan; evidence.json and summary.md (if the harness refuses summary.md, return its text to the lead); stop own processes only (WM_CLOSE); listing of %APPDATA%\\com.voxvulgi.voxvulgi after; 'Left for the lead' with path and size of every profile and copy.",
+        "S5 close-out: WP status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; verified_scope and acceptance_verdicts in this file. Nothing committed."
+      ],
+      "proof_items": [
+        "P01 launch, /agent/capabilities (3 new reads, 6 new writes; writes only while actions_enabled; seat_commands empty), /agent/manual topic order, sourcebook_schema trace row with subject_index_ms. (A29, A30, A32, A35)",
+        "P02 subjects on A: create persons (Summer with Hangul names typed composed and decomposed, a match switch off on one name), a group ODD YOUTH with 3 members, a brand; the duplicate-name answer and confirm; rename and Undo; kind change refused; member refusals. (A05, A06, A07)",
+        "P03 linking on A: subscriptions.list grouping and twice; link F1 (both rows) to Summer: 12 rows by an independent read; seeded 13th member then Update now: 13; relink and second sync 0 lines; unlink and relink; not downloaded counted; G1 to ODD YOUTH: Summer's book equals the seed's set; match switch off; member removed and added back. (A09, A10, A11, A12)",
+        "P04 books on A: Subject filter with every kind button, Favourites, Hidden, tag, album and Find; source filter; independent set checks (each view walked to its end compared with sets computed from item.get and the seed); Hide from this book in Summer's book only; Hidden view with both reasons; bulk book actions on a selection and a view with cancel and Undo; book order by upload date with download-date fallback. (A12, A14, A16, A18, A27)",
+        "P05 retire on A: merge a second 'Summer' subject into the first and Undo; delete the brand and Undo; refusals. (A19)",
+        "P06 restart A: sourcebook_repair voided 0, Check now equal, after each action group of decision repair; vv verify and rebuild on a copy of A's primary. (A04, A20, A21, A25)",
+        "P07 fresh profile B (same fixtures, other subscription ids) restored from a copy of A's primary: preview, run, the after-run sync, second run; per-kind drill tables for all 16 kinds and subject notes; sources found by profile link; Check now equal; row hashes equal. (A15, A22, A23)",
+        "P08 partly filled profile C and chain profile D. (A24)",
+        "P09 scale and live on S: the 1,300-member fixture synced; a 5,000-item bulk book run; a 60 s hold_lock; health, ui_audit, subjects.list and a book page answer; worker_alive gaps; chunk holds; the release scale test numbers. (A17, A31)",
+        "P10 UI through ui_audit and ui_action on A or B: every control of A28 at the hidden 800x600 window; snapshots and dumps opened and judged against the mock-up. (A28)",
+        "P11 Facial with a Subject filter and with a source filter: file names equal the scrape ids of the filtered pictures read independently. (A26)",
+        "P12 archiver rows: row-hash tables before and after every write step of P02 to P08 and P15; the engine-calls and no-archiver-writes source tests' logs. (A15)",
+        "P13 start time and Safe Mode: 5 starts of the WP-0360 build (old_versions) and 5 of this build on isolated profiles; the safe profile starts in Safe Mode, subjects read and save there, Update now runs there and no book-open sync starts. (A32)",
+        "P14 spike 8 result (S0b) or its OPEN record. (A13)",
+        "P15 rollback check on a copy of A with the WP-0360 build. (A33)",
+        "P16 quiet and safe checks across the run, name scan, versions, working tree. (A36, A37, A38)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/work_packets/WP-0361_SOURCEBOOK_SUBJECTS_v1.json (status, microtask statuses, verified_scope, remaining_scope, acceptance_verdicts, defects)"
+      ],
+      "files_create": [
+        "governance/mockups/WP-0361/subjects_and_books.html",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/summary.md, evidence.json, hidden_app_setup.md, spike_08/, s1/, p01_launch/ ... p16_quiet/, raw/, scripts/ (seed_archiver.py, row_hashes.py)"
+      ],
+      "operator_smoke_at_next_stop": "Installed app: Sourcebook > Subjects > New subject… 'Summer', person; add the names 써머, Lee Eunseo, 이은서. New subject… 'ODD YOUTH', group; + Add member… Summer. On Summer's page: Link a subscription…, filter 'summer', tick 'Odd Youth's Summer fancam' and the summer_slice channels, Link; watch 'Updating this book…'. On ODD YOUTH's page link @ODD_YOUTH shorts and videos (each shows 'subscribed twice'). Open book: Summer's book shows her fancams newest upload first, with 'Downloaded … (upload date unknown)' on some. Open a group video that names her: 'Who: Summer · ODD YOUTH' with 'named in a group video'. Press 'Hide from this book' on one, see it gone from her book and still in ODD YOUTH's. Check that the YouTube archiver page shows every subscription unchanged. Options > User manual > 'Subjects and their books'.",
+      "acceptance_refs": [
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31",
+        "A32",
+        "A33",
+        "A34",
+        "A35",
+        "A36",
+        "A37",
+        "A38"
+      ]
+    }
+  ],
+  "parallel_work_rule": "MT-06 S0 first. Then MT-01 alone: S1 (skeleton, three manifest lines, workspace lock), then S2 and S3 (the host split and its proof); no other microtask edits a host or voxvulgi_sourcebook file until MT-01 reports done. Then MT-02, MT-03, MT-04 and MT-05 in parallel on disjoint files; their only shared facts are under interface. MT-06 S0b (spike 8) may run at any time after the operator's answer, independent of the others. Any needed change to interface, a crate manifest or a lock stops the microtask; the lead updates this file and every microtask re-reads it. MT-06 S1 starts when MT-01 to MT-05 report done.",
+  "files": [
+    "product/crates/voxvulgi_kernel/",
+    "product/crates/voxvulgi_annotations/",
+    "product/crates/voxvulgi_journal/",
+    "product/crates/vv/",
+    "product/crates/voxvulgi_subjects/",
+    "product/crates/voxvulgi_sourcebook/",
+    "product/crates/voxvulgi_restore/",
+    "product/crates/voxvulgi_sourcebook_host/",
+    "product/Cargo.lock",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (one line)",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0361SubjectsTab.test.ts",
+    "product/desktop/tests/wp0361SubjectPage.test.ts",
+    "product/desktop/tests/wp0361LinkSubscriptions.test.ts",
+    "product/desktop/tests/wp0361BookGallery.test.ts",
+    "product/desktop/tests/wp0361SourcebookContract.test.ts",
+    "product/desktop/tests/wp0361Layout800.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0361/",
+    "governance/workflow/work_packets/WP-0361_SOURCEBOOK_SUBJECTS_v1.json",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/"
+  ],
+  "files_never_touched": [
+    "product/Cargo.toml",
+    "product/crates/voxvulgi_tiles/, product/crates/voxvulgi_handoff/",
+    "product/engine/ (every file, Cargo.toml and Cargo.lock included)",
+    "product/library-query/ (Cargo.lock included)",
+    "product/desktop/src-tauri/Cargo.toml, tauri.conf.json, package.json, sourcebook_commands.rs and every src-tauri/src file and line not listed under MT-04",
+    "product/desktop/src/App.tsx, product/desktop/src/pages/LibraryPage.tsx, product/desktop/src/pages/OptionsPage.tsx and every frontend file not listed under MT-05",
+    "the archiver pages and their code (YouTube, Instagram, TikTok, Image Archive)",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md (decision no-authority-text)",
+    "governance/workflow/TASK_BOARD.md (the lead's)",
+    "offline-installer-runtime/",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only) and ~/.cargo",
+    "historical work packets and proof bundles of other WPs (evidence journals are read and copied, never edited)",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings and, for spike 8 only, a read-only copy taken while VoxVulgi is closed)",
+    "every subscription, membership, archiver and library row of any profile except the isolated proof profiles' seeded fixtures",
+    "the old scrape job folders (the fixture JPEGs are copied, never moved)"
+  ],
+  "open_decisions": [
+    "1. (operator question 1) Spike 8 measures how many of your downloaded videos carry an upload date. It needs a read-only copy of VoxVulgi's database (about 4.1 GB, copied to D: while VoxVulgi is closed, as packet 0 did; nothing in your profile is opened or changed, and the copy is kept until you say otherwise). Default: yes, the next time VoxVulgi is closed. If no: spike 8 runs on test data only, its acceptance item stays open, and the calendar packet decides placement without the real numbers.",
+    "2. (operator question 2) If a subscription you linked to a book disappears from VoxVulgi (you delete it on the archiver page, or a YouTube channel changes its handle), should the book keep its videos? Default: keep them and show 'Not found in your subscriptions' on the subject page; Unlink takes them out. Alternative: take them out of the book at the next update.",
+    "3. Undo after a restart: not offered (as WP-0360). Alternative: change lists kept in sb_meta.",
+    "4. Limits (start values): 1,000 subjects, 32 names, 64 characters per name, 50 members per group, 64 sources per subject, 50,000 items per book, 2,000 subscription groups in the link list, chunks of 200 items. Default: keep until a live measurement.",
+    "5. Book index fallback: if EXPLAIN on 4.0.1 shows a table scan for the book page, the lead picks idx (subject_id, book_when_ms) with in_book and hidden_in_book checked per row.",
+    "6. Instagram stories: VoxVulgi's records do not tell stories apart from posts (NOT_INSPECTED in the archiver code); this packet takes every member item. Alternative: exclude items whose media id or URL looks like a story, once the archiver's format is inspected (a follow-up).",
+    "7. Repo authority text: none (decision no-authority-text). Alternative: a short 'Subjects' note in CLAUDE.md and AGENTS.md."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/",
+  "verified_scope": [
+    "WP-0361-MT-06 S0 done 2026-12-04 (MT-06 stays IN_PROGRESS for S0b to S5): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gained '## Sourcebook subjects, linked subscriptions and books (WP-0361)' directly above '## Sourcebook tags, albums and Find (WP-0360)' with VV-0361-POLICY-001 to 043 and VV-0361-TD-001 to 045, additions only (git diff --numstat: 48 and 50 added lines, 0 removed; CRLF kept), naming every amended rule of A34 and the further rules the decisions amend; mock-up governance/mockups/WP-0361/subjects_and_books.html (static HTML and CSS reusing ../WP-0356/mockups.css, no script, no card class; drawn first for the hidden 800x600 window with the real app's shell height, so the Sourcebook frame is about 328 px tall; states #subjects #subject-new #person #names #person-sources #group #link #delete #merge #subject-menu #book #source #select #run-confirm #run-done #hidden #viewer #viewer-hidden), rendered with msedge --headless=new (own temporary profile, hidden, no input) at 1280x800 and 800x600 into product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mockups/ (36 PNGs, each opened and judged: readable, no overlap, nothing cut off, controls discoverable, no cards); a layout check on a scratch copy at exact 800x600 and 1280x800 viewports and at 776x508 found the Subject popover and the link drawer inside the Sourcebook frame with their last row and footer reachable, the viewer picture at 278 and 228 px at 800x600 (186 and 183 at 776x508) and no element past the window edge (layout_check_*.png); generator, render and check scripts kept beside the PNGs, drafts d1, d2, d3 and d5 with their renders under drafts/. Contract gaps reported to the lead, not resolved here: controls without an id in interface.frontend.ids, person-only fixed strings for groups and brands, no begin-date word for 'other', no selection-bar control for book_show or book_remove_added, source-view sort direction, viewer date format and row, run-line sentences. Nothing committed.",
+    "WP-0361-MT-06 S0 addendum 2026-12-04: lead decision D-2026-12-04-wp0361-spike8 landed in this file while S0 ran, so VV-0361-POLICY-044 and VV-0361-TD-046 were appended to the WP-0361 spec sections (spike 8 measured with the fail branch, the binding read rules for MT-03 and MT-04, the live scale-mirror numbers), amending VV-0361-POLICY-016 and 042 and VV-0361-TD-012, 016, 017 and 018; spec totals now VV-0361-POLICY-001 to 044 and VV-0361-TD-001 to 046, git diff --numstat 49 and 51 added lines, 0 removed; CRLF kept. Nothing committed.",
+    "WP-0361-MT-06 S1-S5 run 2026-12-04 (no commits; working tree at daa133e): S1 integration (earlier-test diffs checked, locks local-only, engine/library-query locks and LibraryPage.tsx identical, sizes host 4,290 / voxvulgi_sourcebook 4,587 / voxvulgi_subjects 4,261; one bundled run: crates 349 passed 0 failed 6 ignored, src-tauri 69, node 393, tsc 0; release scale tests store_sync_scale and store_tag_index_scale green); governed core build 0.2.1 desktop.exe 632D62D3...; vv.exe 64165D32...; hidden-app proofs P01-P17 on D:/VoxVulgi_wp0361_profiles/20261204T110929Z (A, B, C, D, S, safe, gate, st_old, st_new, rollback) and on a fresh read-only live-store copy D:/VoxVulgi_wp0361_work/20261204T104137Z/live_copy (Favourites, Hidden, tag, album and Find correct on both the WP-0360 and this build; a book of 828 items for @odd_youth/shorts); G3 drill 0 differences over 16 kinds and subject notes; 67 hidden launches, operator app data identical. Defects WP-0361-D1 (deleted subject still in a group's member list and accepted as a gallery filter) and WP-0361-D2 (restore report book.hidden tally) recorded; A19 FAIL, A30 and A37 OPEN. Evidence: product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/evidence.json.",
+    "WP-0361-MT-06 D1/D2 rerun 2026-12-04 under decision D-2026-12-04-wp0361-mt06-remediation (no commits; HEAD daa133e): bundled tests of the changed crates (voxvulgi_restore, voxvulgi_sourcebook, voxvulgi_subjects, voxvulgi_sourcebook_host: 183 passed, 0 failed), workspace rules (host 4,296, voxvulgi_sourcebook 4,605, voxvulgi_subjects 4,279), src-tauri 69, lock_compare, release scale test; governed core build 0.2.1 desktop.exe 2F0293FE2FE05CD4E7A1875FE8B57253BF0539D74B94CBDB05B0FDC72C9C31E4 (first-run build archived in old_versions/20261204-133309); P05 rerun on A (delete and merge of a group member: not listed, book page answers subject_retired with 0 rows and the state, Undo brings her and her book back, restarts void 0, archiver hashes unchanged); restore report counts on fresh E and F add up for every kind and the panel shows them; 80 hidden launches over both runs, operator app data identical. D1 and D2 fixed and re-proven; A19, A22 and A30 pass; 37 of 38 items pass; A37 (summary.md) open for the lead. Evidence: evidence.json d1_d2_rerun and d1_d2_rerun/evidence_d1_d2_rerun.json."
+  ],
+  "acceptance_verdicts": {
+    "A01": {
+      "verdict": "PASS",
+      "evidence": "MT-01 bundle mt01/compare_before_after.json, s2_moved_code.diff, after_size_report.log (host 3,682, voxvulgi_sourcebook 4,130 right after the split); MT-06 S1 static check s1/run1_static_checks.json: 9 moved tests have unchanged bodies (rust_earlier_tests.moved_unchanged)"
+    },
+    "A02": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_crates_test.log: wp0361_crate_list_ten, wp0359_crate_dependencies_match_contract, wp0359_only_host_names_engine, wp0359_no_build_scripts_or_absolute_paths, wp0361_host_size_limit_4400 and wp0359_rules_fail_planted_violations green; size report host 4,290, voxvulgi_sourcebook 4,587, voxvulgi_subjects 4,261, every crate under 5,000 (s1/run1_static_checks.json sizes); kernel, annotations, journal, handoff, tiles and vv manifests identical to HEAD"
+    },
+    "A03": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_product_Cargo.lock.diff and s1/run1_src-tauri_Cargo.lock.diff: only the local package voxvulgi_subjects and the three dependency edges; engine and library-query locks identical to HEAD (s1/run1_static_checks.json identity); lock_compare pass (s1/run1_lock_compare.json, s1/run1_lock_compare_after_tests.json); lock blobs equal at start and end of the run"
+    },
+    "A04": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_crates_test.log: wp0361_subject_kinds_wire_names_and_unique_fields, wp0361_subject_of_table, wp0361_unknown_kind_round_trip, wp0361_unknown_kind_skipped_and_counted, wp0361_old_journals_fold_unchanged, wp0361_subject_notes_not_items, wp0361_repair_every_new_kind_read_back; hidden: vv verify facts_per_kind of A's copy equal the independent Python fold (p06_vv/vv_a1_result.json, p07_restore_b/a1_python_fold16.json)"
+    },
+    "A05": {
+      "verdict": "PASS",
+      "evidence": "unit tables wp0361_names_normalise_and_limits, wp0361_begin_date_table, wp0361_title_match_table green; hidden P02 p02_subjects/A_p02_result.json: 써머 sent decomposed (4 code points) stored composed, a name listed twice by fold refused, 33 names and 65 characters TOO_LARGE, 2003-02-29 and 1899 refused, 2004-02-29 accepted; G1 titles in p03_linking/A_p03d_independent.json (summertime and Summerfest not matched, 써머가 and an NFD title matched)"
+    },
+    "A06": {
+      "verdict": "PASS",
+      "evidence": "p02_subjects/A_p02_result.json and the journal: create writes subject.names, subject.info, subject.state; rename to WP61 Showcase and Undo (seq 28, 29), begin dates, kind change brand-other-brand allowed without members; similar answered for a second Summer and made with confirm_duplicate; REV_CONFLICT on a stale rev; TOO_LARGE limits; kind change refused for a group with members and for a member"
+    },
+    "A07": {
+      "verdict": "PASS",
+      "evidence": "p02_subjects/A_p02_result.json: members linked, detached (row kept, then relinked); a group into itself, a brand as group and a person as group refused; 50 members then the 51st TOO_LARGE; each member change answered sync_run_id; p03_linking/A_p03d_independent.json: removing Summer from ODD YOUTH removed the named G1 items, adding her back restored them (group-of-groups also covered by wp0361_plan_member_rules)"
+    },
+    "A08": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_crates_test.log: wp0361_profile_link_table, wp0361_source_key_stable, wp0361_spike2_urls, wp0361_profile_links_agree_with_engine (engine desktop_find_known_youtube_subscription on the pinned server); hidden subscriptions.list grouped the live copy's 390 profile links (p17_live_copy/new_wp0361_result.json)"
+    },
+    "A09": {
+      "verdict": "PASS",
+      "evidence": "p03_linking/subs_list_all.json: 7 subscriptions in 6 profile-link entries, the F1 pair marked twice with 2 subscriptions; linked_to after linking (subs_list_after_link.json); query and service filters (subs_list_query_summer.json, subs_list_instagram.json); read command, archiver row hashes unchanged (p12_rows/row_hash_table.json)"
+    },
+    "A10": {
+      "verdict": "PASS",
+      "evidence": "p03_linking/A_p03a_independent.json (12 rows by our own read of the closed store, files equal the seed); the duplicate pair gives 12 not 24; seeded 13th then Update now: 13 (A_p03b_independent.json); relink 0 lines, second sync 0 lines (A_p03b_result.json); unlink keeps the added and the hidden row, in_book false on the rest, 13 rows kept (A_p03c_unlinked_rows.json); not_downloaded 2 counted, not shown"
+    },
+    "A11": {
+      "verdict": "PASS",
+      "evidence": "p03_linking/A_p03d_independent.json: group 20, Summer exactly the seed's 6, Hana 1, Mina 0, the two-member item in both books; 써머 match off leaves 4 plus the added item; Summer removed from the group leaves only the added item; back after re-adding"
+    },
+    "A12": {
+      "verdict": "PASS",
+      "evidence": "A's closed-store rows (p07_restore_b/A_a_final_before_copy_store.json): F1 members 0-5 dated by provider metadata, 6-8 by provider items only, 9 by the date seeded later (moved at the next sync, A_p03b_independent.json), 10-11 when_basis download at the import time; book order newest first with item_id ties on every book view (p04_books/A_p04_result.json); viewer 'Downloaded 4 Dec 2026 (upload date unknown)' (p10_ui/viewer_*.png); source test wp0361_no_delete_in_voxvulgi_subjects (no sb_event, placement or by_date)"
+    },
+    "A13": {
+      "verdict": "PASS",
+      "evidence": "spike_08/summary.md (S0b): measured on a read-only copy taken while VoxVulgi was closed; 578 of 2,629 items dated (22.0 %, fail branch taken), reads at most 92 ms per 1,000 members, counts equal spike 2 for 13 of 13, live listing identical, copy kept"
+    },
+    "A14": {
+      "verdict": "PASS",
+      "evidence": "p04_books/A_p04_result.json: hidden only in Summer's book (still in ODD YOUTH's book, in the gallery, Media Library total unchanged 251); Summer's Hidden view holds both reasons (sb_book.hidden_in_book and sb_hidden) and the UI tiles read 'Hidden from this book' / 'Hidden everywhere' (p10_ui/hidden_*.png) with 'Show in this book again' and 'Show again' in the viewer (p10_ui/viewer-hidden_*.png); Show again (Undo) and re-hide 2 book.hidden lines; a sync left it hidden (0 lines); hidden everywhere in no book view"
+    },
+    "A15": {
+      "verdict": "PASS",
+      "evidence": "First run: p12_rows/row_hash_table.json (30 closed-store reads on A, B, C, D, S; the six subscription tables never changed; other changes traced to the proof's own seeding and removal and to B's register-by-hash restore). Rerun: 4 more reads of A around delete, merge, their Undo and a restart (d1_d2_rerun/evidence_d1_d2_rerun.json p05: hashes constant and equal to A's last first-run read); source tests wp0361_no_write_to_archiver_tables, wp0361_engine_calls_listed, wp0361_archiver_rows_untouched green in both runs"
+    },
+    "A16": {
+      "verdict": "PASS",
+      "evidence": "p04_books/A_p04_result.json: 31 views (Subject filter with All, Pictures, Videos, Favourites, Hidden for four books, tag and album filters, Find with the Find order kept, the source filter with kinds and Hidden, subject plus source, album plus source) each equal to the independent set; counts exact within 41 ms; sb_who [Hana, Summer, ODD YOUTH] plus sb_who_more 1 on a 4-book item; S: Summer's 2,598-item book walked by 48 with 401 equal book dates, no repeat, order kept (p09_scale/s_p09_result.json); store test wp0361_subject_filter_paging_1050; release scale test: 200-row page median 41 ms at 20,000, who marks 3 ms, EXPLAIN index scans without Sort (s1/scale1_sync_scale_release_result.json)"
+    },
+    "A17": {
+      "verdict": "PASS",
+      "evidence": "release scale test (spike-8 mirror 5,164 rows, 3,417 items, three pairs): first sync 2,436 ms, max hold 79 ms, chunks of at most 200, second sync 303 ms with 0 lines, member reads 37 ms per 1,000, every downloaded item once (s1/scale1_sync_scale_release_result.json); hidden app S with the same mirror: first sync 3,805 ms, 2,598 book rows once each, holds max 91 ms (p09_scale/s_p09_result.json)"
+    },
+    "A18": {
+      "verdict": "PASS",
+      "evidence": "p04_books/A_p04_result.json: book.set add/hide/show/remove_added, bulk book_add on 30 selected and on a 235-item view, book_remove_added with still_from_source 3, book_hide and book_show, Undo writes back 29 and keeps 1 changed since (changed_since 1); S: 5,000-item view run 25 chunks and its Undo, a run cancelled after 600 items and undone (p09_scale/s_bulk_cancel_result.json), a 20,001-item view refused TOO_LARGE before any write, 0 lines (p09_scale/s_over_20000_refusals.json)"
+    },
+    "A19": {
+      "verdict": "PASS",
+      "evidence": "Re-proven after D1 (decision mt06-remediation; build 2F0293FE...): d1_d2_rerun/p05/A_r_p05_result.json. Delete of Hana and merge of Hana 2 into Hana: while retired she is in neither the group's subject.get members nor its subjects.list entry nor the page chips (d1_d2_rerun/ui/group_*_retired_*.png), she leaves the active list; gallery.page and count answer 0 rows with plan subject_retired and subject_state 'deleted' or 'merged:<target>' in All, Pictures and Hidden; the gallery filter stays labelled with 0 items (d1_d2_rerun/ui/book_*_retired_*.png); Undo lists her again and her book is back (7 and 5 rows, ui/book_hana*_book_back_*.png); a delete kept across a restart stays retired; restarts voided 0 and Check now equal; merge across kinds and over 32 names refused with 0 lines and the full-merge Undo from the first run (p05_retire/A_p05b_*.json); store tests wp0361_retired_members_not_listed and wp0361_retired_subject_book_is_empty green"
+    },
+    "A20": {
+      "verdict": "PASS",
+      "evidence": "First run: 22 restarts after every action of decision repair voided 0 with Check now equal (p0*/A_restarts.jsonl, p07_restore_b/B_restarts.jsonl); rerun: 4 more restarts after delete, merge, their Undo and a kept delete, voided 0 and Check now equal (d1_d2_rerun/p05/A_restarts.jsonl)"
+    },
+    "A21": {
+      "verdict": "PASS",
+      "evidence": "Check now equal with subject kinds (folded_fields 1,548 on B); five differences planted on profile D's closed store (a name list, a member link, a source link, a book basis, a book hide on a journaled row) each reported with kind and subject (p06_restarts/D_planted_check_now.json, D_planted_check_now_2.json); store test wp0361_verify_rows_subject_kinds"
+    },
+    "A22": {
+      "verdict": "PASS",
+      "evidence": "First run: p07_restore_b (preview writes nothing, per-kind counts equal the run's for the new kinds, B subjects created with the source ids, C mapped by name, after-run sync done, second restore 0 lines and equal stores, subscriptions unchanged). D2 fixed and re-proven: restores from A's copy (9 book.hidden facts, 3 false) into fresh E and F: per_kind book.hidden 9 = 6 restored + 3 already and book.member 336 = 100 + 236, every kind adds up to in_copy (d1_d2_rerun/p07/*_restore_counts.json); the Options safety-copy panel shows Books 345 / 106 / 239 / 0 / 0 and Members and sources 72 / 69 / 3 (d1_d2_rerun/ui/restore_report_rows_*.png); store test wp0361_restore_book_hidden_tally_counts_every_fact green"
+    },
+    "A23": {
+      "verdict": "PASS",
+      "evidence": "p07_restore_b/b_drill_drill16_2.json: A's copy (64 subjects incl. 써머 typed decomposed, ODD YOUTH with 4 members, a brand, an other; 6 sources incl. the F1 pair and G1; 696 book.member and 14 book.hidden lines; rename, merges, deletes with and without Undo, 3 subject notes; tags, notes, hides, hashes and a removal) restored into B with other subscription ids: 0 differences over all 16 kinds and subject notes (one removed picture not registered, as before); sources found by profile link with B's own subscription ids (p07_restore_b/b_summer_get_after_restore.json); B's Check now equal; second restore 0 rows and 0 lines; subscription rows identical"
+    },
+    "A24": {
+      "verdict": "PASS",
+      "evidence": "p08_partly_c: C's ODD YOUTH (another id, G1 linked first) mapped by name and kept, 63 created, drill 0 differences, rerun 0 lines (c_run2_result.json); p08_chain_d/compare61_b_d.json: D restored from B's copy equals B per identity (62 subject keys, 251 items, 100 book entries, 0 differences)"
+    },
+    "A25": {
+      "verdict": "PASS",
+      "evidence": "p06_vv/vv_a1_result.json: verify counts the eight kinds and subject notes, unknown_kind_lines 0; rebuild header holds subjects 64, members 55, sources 6, source_links 11, items carry 336 book entries; show prints the 6 books of one item; facts_per_kind equal B's preview in_copy counts; vv manifest identical to HEAD, vv tests in s1/run1_crates_test.log green"
+    },
+    "A26": {
+      "verdict": "PASS",
+      "evidence": "p11_facial: Summer's book 21 pictures and F1's source 12 pictures, file names equal the scrape ids of the independent sets, rerun 'already'; Hidden with a subject refused; S: Facial over 20,000 (20,001 pictures) preview over_limit and make refused (p09_scale/s_over_20000_refusals.json)"
+    },
+    "A27": {
+      "verdict": "PASS",
+      "evidence": "p04_books/A_p04_result.json item_get_two_member_item: books with basis, hidden, when and sources with label; p10_ui/viewer_*.png and ui_states: Who chips with reasons ('from a group source, named in the title', 'from its own source'), From with Everything from this source, the date row, Hide from this book with the Subject filter"
+    },
+    "A28": {
+      "verdict": "PASS",
+      "evidence": "First run: p10_ui (every new id by ui_action, 70 snapshots judged at 800x600: readable, no overlapping text, nothing cut off, no cards; subject page one scroller; drawer and popover inside the frame; viewer picture 244-345 px; jsdom wp0361Layout800 green). Rerun: group page without the retired member's chip and with it after Undo, the labelled Subject filter with 0 items, the books back, and the safety-copy report rows (d1_d2_rerun/ui/*.png, 13 snapshots judged)"
+    },
+    "A29": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/A_result.json: 'Subjects and their books' at index 36 right after 'Tags and albums', 'Safety copy and Facial folder' last; topic mentions the decision's points; p10_ui/options_manual_subjects_topic_*.png shows it in Options > User manual; agentManual.json parses; the '?' help sentence (SourcebookHelp SUBJECTS_HELP_SENTENCE, contract test green)"
+    },
+    "A30": {
+      "verdict": "PASS",
+      "evidence": "Accepted by the lead in decision D-2026-12-04-wp0361-mt06-remediation (every changed earlier test reviewed); /agent/capabilities lists the 3 new reads and 6 new writes, 15 reads and 18 writes on the installed-profile proof, seat_commands []; a write without operation_id answered 400; src-tauri wp0359_writes_follow_actions_enabled (12 to 18), the registry, bridge and manual tests green in both runs"
+    },
+    "A31": {
+      "verdict": "PASS",
+      "evidence": "p09_scale/s_p09_result.json: during the 13-subscription mirror sync, the 5,000-item bulk book run and a 60 s save-lock hold: /agent/health every 2 s 58 of 58 answered (max 24 ms, max gap 2,030 ms), ui_audit (max 31 ms), subjects.list and a book page all 200 (max 71 ms), worker_alive max gap 30.1 s, 0 freeze_detected, every save chunk under 250 ms (max 141 ms)"
+    },
+    "A32": {
+      "verdict": "PASS",
+      "evidence": "sourcebook_schema rows carry subject_defined and subject_index_ms 6-7 ms after the tag indexes (p01_launch/A_result.json); startup-order tests wp0354/wp0359/wp0364/wp0360 in s1/run1_src_tauri_tests.log green; Safe Mode on the installed-profile proof: subjects read and save, no open-sync on subject.get or a book page, Update now ran (p13_start/safe_mode_result_2.json); open-sync once per subject per 10 minutes (p13_start/open_sync_throttle.json); 5 starts each: WP-0360 build mean 3,065 ms, this build 2,780 ms (p13_start/starts_st_*.json)"
+    },
+    "A33": {
+      "verdict": "PASS",
+      "evidence": "p15_rollback/rollback_result.json: the WP-0360 build (CCB9AC1C...) on a copy of A after the drill started hidden in 2,005 ms, gallery 236 rows, tag A 4 of 5 (one hidden everywhere), album best 40 of 40, archiver hashes equal A's; safety copy: saves off with 'unknown variant subject.names' (recorded as the decision expects); subjects.list unsupported on that build"
+    },
+    "A34": {
+      "verdict": "PASS",
+      "evidence": "MT-06 S0 (contract verified_scope): spec sections VV-0361-POLICY-001..044, VV-0361-TD-001..046 (045/047 added by the lead), mock-up and 36 renders before MT-05"
+    },
+    "A35": {
+      "verdict": "PASS",
+      "evidence": "Final build (rerun): d1_d2_rerun/s1/build2_run_log.txt, memory gate 118 GB, no foreign compiler, build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0361 exit 0, 'Version retained: 0.2.1', changelog unchanged, protected files hash equal before and after; desktop.exe 2F0293FE2FE05CD4E7A1875FE8B57253BF0539D74B94CBDB05B0FDC72C9C31E4 (/agent/state app_version 0.2.1); the first-run build 632D62D3... archived in old_versions/20261204-133309; vv.exe 64165D325134890978E3B1F638D7315A6B3A854AD4AC4619F4D211209DA51C3F (vv's inputs unchanged)"
+    },
+    "A36": {
+      "verdict": "PASS",
+      "evidence": "p16_quiet/monitor_summary_3.json: 80 hidden launches over both runs, 0 samples with a visible app window, 0 with the foreground in the app tree, all closed by WM_CLOSE (0 forced); the one 'new visible window' flagged is the app's own 16x16 Tao Thread Event Target tool window seen just after a monitor's baseline; the operator's app data listing identical before, after both runs and at the end (C27677049D..., 867,231 entries); token scans 0 hits (bundle 2,002 files, snapshots 84); name scan 0 hits over 6,655 profile entries; seed_archiver.py refuses the operator's app data"
+    },
+    "A37": {
+      "verdict": "PASS",
+      "evidence": "summary.md written by the lead from MT-06's reports (the harness refuses subagent summary writes), with the lead's own checks; evidence.json with the first run and the d1_d2_rerun section; token scans 0 hits."
+    },
+    "A38": {
+      "verdict": "PASS",
+      "evidence": "HEAD daa133e before and after both runs; git status identical (p16_quiet/git_status_*.txt, d1_d2_rerun/git_status_*.txt); the bundle and governance/snapshots are git-ignored; the close-outs edited only the contract and the WP-0361 board row"
+    }
+  },
+  "remaining_scope": [
+    "A37: the final summary.md (the lead's; MT-06's rerun report holds its text) and the operator smoke at the next stop.",
+    "Typed-strings class (board stub WP-0372, decision typed-strings): JSON parameter strings in uuid, datetime or word:word shape are stored typed; seen here as uuid-typed subject_id values in sb_book_item on the live copy; WP-0361 normalises begin dates and source keys on read only; the transport-level fix waits for the operator's go.",
+    "Size note: voxvulgi_sourcebook src is 4,605 lines after the D1 fix (decision sourcebook-size: about 4,600, under 5,000); packet 6 starts its own crate.",
+    "Left for the lead: profiles D:/VoxVulgi_wp0361_profiles/20261204T110929Z (now also E and F; about 5.1 GB; D carries planted differences), live-store copy D:/VoxVulgi_wp0361_work/20261204T104137Z (10.17 GB; the spike 8 copy 20261204T080609Z untouched), governance/snapshots/WP-0361 (169 files, 33.1 MB), the bundle (about 500 MB), old_versions/20261204-120305 (WP-0360 build) and 20261204-133309 (first-run WP-0361 build), test executable copies desktop_lib_wp0361_mt06_run1_20261204115658.exe and desktop_lib_wp0361_mt06r_r1_20261204133135.exe with their manifests in cargo_cache/debug/deps, unused script copies scripts/p61_v2.py and scripts/ui61_edit.txt."
+  ],
+  "defects": [
+    {
+      "id": "WP-0361-D1",
+      "owner": "WP-0361-MT-04 (host) and WP-0361-MT-03 (voxvulgi_sourcebook)",
+      "severity": "blocking A19",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_sourcebook_host/src/subjects.rs:191-194 (groups and members picked from reads::list_subjects(port, true, true), retired included); product/crates/voxvulgi_sourcebook/src/gallery_plans.rs:651-653 (subject_id checked for shape only, not for an active subject)",
+      "what": "While a subject is deleted it is still listed among its group's members (sourcebook.subject.get of the group; the group page chips), and sourcebook.gallery.page/count answer its book for its id; decision retire-and-undo: every list, filter, count and sync ignores a deleted subject",
+      "evidence": "p05_retire/A_p05b_result_2.json delete_undo_same_session (group_lists_hana2 true, gallery_filter_deleted [200, 5]); p05_retire/A_p05_delete_2.json (gallery_filter_deleted 200 with 8 rows)",
+      "fixed_by": "MT-04 (subjects.rs get(): only active groups and members; gallery.page answers subject_state; wp_runs/WP-0361/mt04/d1/) and MT-03 (page_plan and find_page answer no rows with plan subject_retired; wp_runs/WP-0361/mt03/d1/d1_fix.diff)",
+      "rerun_evidence": "d1_d2_rerun/p05/A_r_p05_result.json, d1_d2_rerun/ui/group_*_retired_*.png, book_*_retired_*.png"
+    },
+    {
+      "id": "WP-0361-D2",
+      "owner": "WP-0361-MT-02 (voxvulgi_subjects)",
+      "severity": "minor (report only)",
+      "status": "fixed and re-proven",
+      "where": "product/crates/voxvulgi_subjects/src/restore.rs:336-361 (plan_restore_books tallies BookHidden only when a row exists or when hidden is true)",
+      "what": "The restore report's per_kind book.hidden row does not account for folded hide facts whose value is false (in_copy 9, restored 6, already 0, kept 0, not_matched 0); the values themselves restore correctly",
+      "evidence": "p07_restore_b/b_run1_result.json final.report.per_kind['book.hidden']; p07_restore_b/b_drill_drill16_2.json book.hidden 9 of 9 equal",
+      "fixed_by": "MT-02 (restore report counts every folded book.hidden and book.member fact; wp_runs/WP-0361/mt02/d2/)",
+      "rerun_evidence": "d1_d2_rerun/p07/E_restore_counts.json, F_restore_counts.json, d1_d2_rerun/ui/restore_report_rows_*.png"
+    }
+  ]
+}

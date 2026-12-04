@@ -123,7 +123,7 @@ impl StorePort for FakeStore {
         let ids = list(&params["ids"]);
         let keys = list(&params["keys"]);
         let tag = &params["t"];
-        let rows_by_ids = format!("SELECT VALUE {COLS} FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE AND file_status = 'available';");
+        let rows_by_ids = gp::ROWS_BY_IDS_SQL;
         Ok(match sql {
             s if s == rows_by_ids => vec![json!(ids.iter().filter_map(|id| t.library.get(id)).filter(|r| r["file_status"] == "available").map(Self::lib_row).collect::<Vec<_>>())],
             "SELECT VALUE item_id FROM $ids.map(|$i| type::record('sb_item', $i)) WHERE hidden_everywhere = true;" =>

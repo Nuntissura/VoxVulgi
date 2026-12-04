@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Gallery, useGallery } from "./Gallery";
 import { SourcebookHelp } from "./SourcebookHelp";
+import { SubjectsTab } from "./SubjectsTab";
 import { Viewer } from "./Viewer";
-import { SB_IDS } from "./galleryModel";
+import { SB_IDS, setSourcebookSurface } from "./galleryModel";
 import "./sourcebook.css";
 
 /** The page fills the app content area so the grid, not the page, is the only scroller. */
@@ -43,22 +44,47 @@ function useViewerHost(rootRef: { current: HTMLDivElement | null }) {
   return host;
 }
 
+export type SourcebookTab = "gallery" | "subjects";
+
+/**
+ * WP-0361 (VV-0361-POLICY-019): the tabs Gallery and Subjects; the page keeps opening on Gallery. Open book and
+ * Everything from this source on the subject page show the Gallery with that Subject or source filter.
+ */
 export function SourcebookPage({ visible }: { visible: boolean }) {
-  const gallery = useGallery(visible);
+  const [tab, setTab] = useState<SourcebookTab>("gallery");
+  const [openSubject, setOpenSubject] = useState<string | null>(null);
+  const gallery = useGallery(visible && tab === "gallery");
   const [helpOpen, setHelpOpen] = useState(false);
   const { rootRef, height } = useContentHeight(visible);
   const viewerHost = useViewerHost(rootRef);
-  return <div ref={rootRef} className="sb-page" data-testid="sb-page-gallery" style={height === null ? undefined : { height }}>
+  // The snapshot settle answer reads which tab shows: no gallery grid, no tiles to wait for (decision mt05-gaps, 11).
+  useEffect(() => {
+    setSourcebookSurface({ visible, tab });
+    return () => setSourcebookSurface({ visible: false, tab });
+  }, [visible, tab]);
+  const tabButton = (which: SourcebookTab, label: string, id: string) =>
+    <button type="button" role="tab" aria-selected={tab === which} data-agent-action-id={id} data-agent-effect-class="read_only" onClick={() => setTab(which)}>{label}</button>;
+  return <div ref={rootRef} className="sb-page" data-testid="sb-page-gallery" data-tab={tab} style={height === null ? undefined : { height }}>
     <div className="sb-head">
       <h1 className="sb-title">Sourcebook</h1>
       <div className="sb-tabs" role="tablist" aria-label="Sourcebook tabs">
-        <button type="button" role="tab" aria-selected="true" data-agent-action-id={SB_IDS.tab} data-agent-effect-class="read_only">Gallery</button>
+        {tabButton("gallery", "Gallery", SB_IDS.tab)}
+        {tabButton("subjects", "Subjects", SB_IDS.tabSubjects)}
       </div>
       <span className="sb-spacer" />
-      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={SB_IDS.help} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
+      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={tab === "subjects" ? SB_IDS.helpSubjects : SB_IDS.help} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
     </div>
     {helpOpen ? <SourcebookHelp closeActionId={SB_IDS.helpClose} onClose={() => setHelpOpen(false)} /> : null}
-    <Gallery gallery={gallery} visible={visible} />
-    {gallery.viewer && visible && viewerHost ? createPortal(<Viewer gallery={gallery} />, viewerHost) : null}
+    {tab === "gallery"
+      ? <Gallery gallery={gallery} visible={visible} />
+      : <SubjectsTab
+        gallery={gallery}
+        visible={visible}
+        openId={openSubject}
+        onOpenSubject={setOpenSubject}
+        onOpenBook={(subjectId) => { gallery.showBook(subjectId); setTab("gallery"); }}
+        onOpenSource={(sourceKey, label) => { gallery.showSource(sourceKey, label); setTab("gallery"); }}
+      />}
+    {gallery.viewer && visible && tab === "gallery" && viewerHost ? createPortal(<Viewer gallery={gallery} />, viewerHost) : null}
   </div>;
 }

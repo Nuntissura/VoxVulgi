@@ -9,6 +9,9 @@
 //! read-only source reader (`check_source`, `fold_source`) and `ItemFolder` serve restore and `vv`.
 //! WP-0360: `fold` keys by (kind, subject, field) (`voxvulgi_kernel::subject_of`); `ItemFolder`
 //! also folds each item's tag and album links; `DefinitionFolder` folds tag names and states.
+//! WP-0361: `SubjectFolder` folds subjects, members, sources, source links and subject notes;
+//! `ItemFolder` also folds each item's books and skips subject notes; unknown kinds are skipped and
+//! counted.
 //! Appends happen only while the host holds a `SaveGuard`; the journal keeps its own mutex for
 //! the file handle.
 
@@ -20,6 +23,7 @@ mod line;
 mod mirror;
 mod source;
 mod status;
+mod subjects;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -28,10 +32,11 @@ use voxvulgi_kernel::{ErrorCode, SbError};
 pub use definitions::{DefinitionFolder, TagFacts};
 pub use file::{Appended, Journal, JournalConfig, CHECKPOINT_EVERY, SEGMENT_MAX_BYTES};
 pub use fold::{fold, Fold, FoldKey, FoldValue};
-pub use item_fold::{ItemFacts, ItemFolder, LinkFacts, SourceIdentity};
+pub use item_fold::{BookFacts, ItemFacts, ItemFolder, LinkFacts, SourceIdentity};
 pub use line::{decode_line, encode_canonical, encode_line, line_sha256, verify_chain, Line, MAX_LINE_BYTES, ZERO_PREV};
 pub use source::{check_source, fold_source, Damage, SourceSummary};
 pub use status::{same_volume, JournalStatus, MirrorStatus, STATUS_FILE};
+pub use subjects::{unknown_kind_lines, MemberFacts, SourceFacts, SourceLinkFacts, SubjectDefinitions, SubjectFacts, SubjectFolder};
 
 #[derive(Debug)]
 pub enum JournalError {
@@ -137,6 +142,21 @@ pub(crate) mod test_support {
         d.key.insert("tag_kind".into(), serde_json::json!(tag_kind));
         d.after = after;
         d
+    }
+
+    /// WP-0361: a line of `kind` whose key is exactly `pairs` (all strings).
+    pub fn subject_line(kind: EntryKind, pairs: &[(&str, &str)], rev: u64, after: serde_json::Value) -> EntryDraft {
+        let mut d = note("x", rev, "");
+        d.key = pairs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect();
+        d.kind = kind;
+        d.field = kind.field().unwrap().into();
+        d.after = after;
+        d
+    }
+
+    /// WP-0361: a note on a subject (key `{target_kind: 'subject', subject_id}`).
+    pub fn subject_note(subject: &str, rev: u64, text: &str) -> EntryDraft {
+        subject_line(EntryKind::NoteText, &[("target_kind", "subject"), ("subject_id", subject)], rev, serde_json::json!(text))
     }
 
     pub fn hidden(item: &str, rev: u64, value: bool) -> EntryDraft {

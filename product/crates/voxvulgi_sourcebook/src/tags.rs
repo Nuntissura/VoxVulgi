@@ -47,7 +47,7 @@ pub fn linked_items_sql(after: bool, limit: usize) -> String {
 pub fn counts_sql(n: usize) -> String {
     (0..n).map(|i| format!(
         "LET $l{i} = (SELECT VALUE item_id FROM library_item_tag WHERE tag_id = $t{i});\n\
-         SELECT count() FROM $l{i}.map(|$x| type::record('library_item', $x)) WHERE file_status = 'available' GROUP ALL;\n"
+         SELECT count() FROM array::concat($l{i}.map(|$x| type::record('library_item', $x)), $l{i}.filter(|$x| type::is_uuid($x) OR string::is_uuid($x)).map(|$x| type::record('library_item', IF type::is_uuid($x) {{ <string>$x }} ELSE {{ <uuid>$x }}))) WHERE file_status = 'available' GROUP ALL;\n"
     )).collect()
 }
 

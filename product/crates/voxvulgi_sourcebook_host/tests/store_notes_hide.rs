@@ -94,7 +94,7 @@ fn wp0359_note_set_get_conflict_and_operation_replay() {
     let ids = library(&rig, 2);
     let id = &ids[0];
     assert_eq!(call(&host, "sourcebook.item.get", json!({"item_id": id}), None).unwrap(),
-        json!({"item_id": id, "note": null, "hidden_everywhere": false, "item_rev": 0, "links": []}));
+        json!({"item_id": id, "note": null, "hidden_everywhere": false, "item_rev": 0, "links": [], "books": [], "sources": []}));
     assert_eq!(call(&host, "sourcebook.item.get", json!({"item_id": "nope"}), None).unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(call(&host, "sourcebook.note.set", json!({"item_id": "nope", "text": "x", "expected_rev": 0}), Some(&op())).unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(call(&host, "sourcebook.note.set", json!({"item_id": id, "text": "x", "expected_rev": 0}), None).unwrap_err().code, ErrorCode::InvalidInput);

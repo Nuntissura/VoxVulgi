@@ -41,7 +41,8 @@ const n = groupDigits;
 
 /**
  * The view as sourcebook.facial.* takes it, with its tag and album filters (WP-0360 decision facial; an album
- * is sent as a set); null for Hidden (refused) and Videos (no pictures).
+ * is sent as a set) and its Subject or source filter (VV-0361-POLICY-038); null for Hidden (refused) and Videos
+ * (no pictures).
  */
 export function facialInput(request: GalleryRequest): FacialInput | null {
   if (request.view === "hidden" || request.view === "videos") return null;
@@ -51,6 +52,8 @@ export function facialInput(request: GalleryRequest): FacialInput | null {
     favourite_ids: request.view === "favourites" ? [...request.favourite_ids] : [],
     tag_ids: [...(request.tag_ids ?? [])],
     album_id: request.album_id ?? null,
+    subject_id: request.subject_id ?? null,
+    source_key: request.source_key ?? null,
   };
 }
 

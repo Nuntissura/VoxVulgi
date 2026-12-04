@@ -56,6 +56,53 @@ const PHASES: ReadonlyArray<[string, string]> = [
 ];
 const RESTORE_RUN = /restore|preview/;
 
+/**
+ * WP-0361 (VV-0361-POLICY-034, decision restore): the eight subject kinds report as three rows, each the sum of its
+ * kinds' counts, and subject notes ("note.text (subjects)") as a row of their own after Note.
+ */
+export const SUBJECT_REPORT_GROUPS: ReadonlyArray<{ key: string; label: string; kinds: readonly string[] }> = [
+  { key: "subjects", label: "Subjects", kinds: ["subject.names", "subject.info", "subject.state"] },
+  { key: "members-and-sources", label: "Members and sources", kinds: ["subject.member", "source.def", "source.link"] },
+  { key: "books", label: "Books", kinds: ["book.member", "book.hidden"] },
+];
+export const SUBJECT_NOTES_KIND = "note.text (subjects)";
+export type ReportRow = { key: string; label: string; kinds: string[]; inCopy: number; restored: number; already: number; kept: number; notMatched: number };
+
+/** The report table's rows: Note, Note on subjects, Hidden, Scrape id, Removed, other kinds by wire name, then the subject groups. */
+export function reportRows(report: RestoreReport): ReportRow[] {
+  const perKind = report.per_kind ?? {};
+  const grouped = new Set<string>([SUBJECT_NOTES_KIND, ...SUBJECT_REPORT_GROUPS.flatMap((group) => group.kinds)]);
+  const row = (key: string, label: string, kinds: readonly string[]): ReportRow => {
+    const sum = { inCopy: 0, restored: 0, already: 0, kept: 0, notMatched: 0 };
+    for (const kind of kinds) {
+      const counts = perKind[kind];
+      sum.inCopy += counts?.in_copy ?? report.source?.lines_per_kind?.[kind] ?? 0;
+      sum.restored += counts?.restored ?? 0;
+      sum.already += counts?.already ?? 0;
+      sum.kept += counts?.kept ?? 0;
+      sum.notMatched += counts?.not_matched ?? 0;
+    }
+    return { key, label, kinds: [...kinds], ...sum };
+  };
+  const [note, ...restOfItems] = REPORT_KINDS;
+  const others = Object.keys(perKind).filter((kind) => !REPORT_KINDS.some(([known]) => known === kind) && !grouped.has(kind));
+  return [
+    row(note[0], note[1], [note[0]]),
+    row("subject-notes", "Note on subjects", [SUBJECT_NOTES_KIND]),
+    ...restOfItems.map(([kind, label]) => row(kind, label, [kind])),
+    ...others.map((kind) => row(kind, kind, [kind])),
+    ...SUBJECT_REPORT_GROUPS.map((group) => row(group.key, group.label, group.kinds)),
+  ];
+}
+
+/** "Subjects found by: same subject 3 · name 1 · made new 2 · ambiguous, made new 0; book items not found: 4." or null for a report without them. */
+export function subjectsSummaryText(report: RestoreReport): string | null {
+  const mapped = report.subjects_mapped_by;
+  if (!mapped && report.book_items_not_found === undefined && !report.unknown_kind_lines) return null;
+  const head = `Subjects found by: same subject ${n(mapped?.id)} · name ${n(mapped?.name)} · made new ${n(mapped?.created)} · ambiguous, made new ${n(mapped?.ambiguous)}; book items not found: ${n(report.book_items_not_found)}.`;
+  return report.unknown_kind_lines ? `${head} Lines of a later version not understood: ${n(report.unknown_kind_lines)}.` : head;
+}
+
 type Mode = "preview" | "restore" | "partial";
 type RestoreRun = { runId: string; mode: Mode; sourceDir: string; status: RunStatus<RestoreReport> | null; error: string | null };
 type Shown = { report: RestoreReport; mode: Mode; sourceDir: string };
@@ -141,11 +188,12 @@ function runFailure(error: unknown, fallback: string): SourcebookError {
 }
 
 /** Memoised: a poll that only moves the progress line does not re-render the table (decision d1-d2-f3, F3). */
-const ReportTable = memo(function ReportTable({ shown, running }: { shown: Shown; running: boolean }) {
+export const ReportTable = memo(function ReportTable({ shown, running }: { shown: Shown; running: boolean }) {
   const { report, mode, sourceDir } = shown;
   const [showMissing, setShowMissing] = useState(false);
   const damaged = Boolean(report.source?.damage) && mode !== "partial";
-  const kinds = [...REPORT_KINDS, ...Object.keys(report.per_kind ?? {}).filter((kind) => !REPORT_KINDS.some(([known]) => known === kind)).map((kind): [string, string] => [kind, kind])];
+  const rows = reportRows(report);
+  const subjects = damaged ? null : subjectsSummaryText(report);
   const caption = damaged
     ? `Saves read before the damage: ${n(report.source.last_good_seq)}`
     : `${mode === "preview" ? "Preview of the safety copy from" : "Restored from"} ${sourceDir || "the chosen folder"}${running ? " (the table fills in when the restore ends)" : ""}`;
@@ -166,19 +214,17 @@ const ReportTable = memo(function ReportTable({ shown, running }: { shown: Shown
       <caption>{caption}</caption>
       <thead><tr><th scope="col">Kind</th><th scope="col">In the safety copy</th><th scope="col">Restored</th><th scope="col">Already there</th><th scope="col">Kept</th><th scope="col">Not found</th></tr></thead>
       <tbody>
-        {kinds.map(([kind, label]) => {
-          const counts = report.per_kind?.[kind];
-          return <tr key={kind} data-testid={`sb-safety-report-${kind}`}>
-            <th scope="row">{label}</th>
-            <td>{n(counts?.in_copy ?? report.source?.lines_per_kind?.[kind])}</td>
-            <td>{cell(counts?.restored)}</td>
-            <td>{cell(counts?.already)}</td>
-            <td>{cell(counts?.kept)}</td>
-            <td>{cell(counts?.not_matched)}</td>
-          </tr>;
-        })}
+        {rows.map(({ key: kind, ...row }) => <tr key={kind} data-testid={`sb-safety-report-${kind}`} data-kinds={row.kinds.join(" ")}>
+          <th scope="row" title={row.kinds.length > 1 || kind !== row.kinds[0] ? row.kinds.join(", ") : undefined}>{row.label}</th>
+          <td>{n(row.inCopy)}</td>
+          <td>{cell(row.restored)}</td>
+          <td>{cell(row.already)}</td>
+          <td>{cell(row.kept)}</td>
+          <td>{cell(row.notMatched)}</td>
+        </tr>)}
       </tbody>
     </table>
+    {subjects ? <p className="sb-sumline" data-testid="sb-safety-report-subjects-summary">{subjects}</p> : null}
     {damaged ? null : <p className="sb-sumline" data-testid="sb-safety-report-summary">
       Found by: same item <strong>{n(mapped.item_id)}</strong> · scrape id <strong>{n(mapped.hash)}</strong> · source <strong>{n(mapped.source)}</strong> · path <strong>{n(mapped.path)}</strong>.{" "}
       {mode === "preview" ? "Pictures the pictures folder would add" : "Pictures added"}: <strong>{n(report.registered)}</strong>; files missing: <strong>{n(report.file_missing)}</strong>; files that {mode === "preview" ? "do" : "did"} not match their name: <strong>{n(report.hash_mismatch)}</strong>.

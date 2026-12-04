@@ -12,6 +12,12 @@
 //! every item line. `tag.name` and `tag.state` lines carry no item (see `DefinitionFolder`). An
 //! item with links and no other value is listed.
 //!
+//! WP-0361 (VV-0361-TD-021): `book.member` and `book.hidden` lines fold into `books` of the item of
+//! their key, per subject id (the last non-void `basis` and `hidden`); they name the item's identity
+//! too. `note.text` lines whose key holds `target_kind` `subject` are a subject's note and never an
+//! item's (see `SubjectFolder`); the subject kinds and `source.*` carry no item. Lines of a kind this
+//! build does not know are skipped and counted ([`ItemFolder::unknown_kind_lines`]).
+//!
 //! Lines may be pushed with or without their void lines: a void line removes the value it names
 //! when [`ItemFolder::finish`] runs (voids only name earlier lines), so pushing every line of a
 //! journal and pushing what [`crate::fold_source`] visits give the same facts.
@@ -40,6 +46,17 @@ pub struct ItemFacts {
     /// WP-0360: the item's links per tag id.
     #[serde(default)]
     pub links: BTreeMap<String, LinkFacts>,
+    /// WP-0361: the item's books per subject id.
+    #[serde(default)]
+    pub books: BTreeMap<String, BookFacts>,
+}
+
+/// WP-0361: the folded book row of one item in one subject's book: the last `book_basis`
+/// (`{sources, group_sources, added}`) and `book_hidden` values.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BookFacts {
+    pub basis: Option<FoldValue>,
+    pub hidden: Option<FoldValue>,
 }
 
 /// The folded link of one item to one tag or album: the last `linked` and `pos` values and the
@@ -54,10 +71,19 @@ pub struct LinkFacts {
 /// Per tag id: the tag kind and the histories of `linked` and `pos`.
 type LinkHistory = BTreeMap<String, (Option<String>, Vec<FoldValue>, Vec<FoldValue>)>;
 
+/// Per subject id: the histories of `book_basis` and `book_hidden`.
+type BookHistory = BTreeMap<String, (Vec<FoldValue>, Vec<FoldValue>)>;
+
 #[derive(Default)]
 pub struct ItemFolder {
     voided: BTreeSet<u64>,
-    items: BTreeMap<String, (SourceIdentity, BTreeMap<EntryKind, Vec<FoldValue>>, LinkHistory)>,
+    items: BTreeMap<String, (SourceIdentity, BTreeMap<EntryKind, Vec<FoldValue>>, LinkHistory, BookHistory)>,
+    unknown: u64,
+}
+
+/// True for a `note.text` (or its repair) key that names a subject, not an item (WP-0361).
+pub(crate) fn is_subject_note(line: &Line) -> bool {
+    line.key.get("target_kind").and_then(Value::as_str) == Some("subject")
 }
 
 fn key_text(line: &Line, field: &str) -> Option<String> {
@@ -75,13 +101,30 @@ impl ItemFolder {
                 return;
             }
             EntryKind::Checkpoint => return,
+            EntryKind::Unknown(_) => {
+                self.unknown += 1;
+                return;
+            }
             EntryKind::Repair => match value_kind_for_field(&line.field) {
                 Some(kind) => kind,
                 None => return,
             },
             kind => kind,
         };
-        if matches!(kind, EntryKind::TagName | EntryKind::TagState) {
+        if matches!(
+            kind,
+            EntryKind::TagName
+                | EntryKind::TagState
+                | EntryKind::SubjectNames
+                | EntryKind::SubjectInfo
+                | EntryKind::SubjectState
+                | EntryKind::SubjectMember
+                | EntryKind::SourceDef
+                | EntryKind::SourceLink
+        ) {
+            return;
+        }
+        if kind == EntryKind::NoteText && is_subject_note(line) {
             return;
         }
         let tag_id = match kind {
@@ -91,9 +134,16 @@ impl ItemFolder {
             },
             _ => None,
         };
+        let book_of = match kind {
+            EntryKind::BookMember | EntryKind::BookHidden => match key_text(line, "subject_id") {
+                Some(subject_id) => Some(subject_id),
+                None => return,
+            },
+            _ => None,
+        };
         let Some(item_id) = key_text(line, "item_id") else { return };
-        let (identity, values, links) = self.items.entry(item_id.clone()).or_insert_with(|| {
-            (SourceIdentity { item_id, ..SourceIdentity::default() }, BTreeMap::new(), BTreeMap::new())
+        let (identity, values, links, books) = self.items.entry(item_id.clone()).or_insert_with(|| {
+            (SourceIdentity { item_id, ..SourceIdentity::default() }, BTreeMap::new(), BTreeMap::new(), BTreeMap::new())
         });
         for (field, slot) in [
             ("hash", &mut identity.hash),
@@ -106,26 +156,36 @@ impl ItemFolder {
             }
         }
         let value = FoldValue { seq: line.seq, rev: line.rev, save_id: line.save_id.clone(), after: line.after.clone() };
-        match tag_id {
-            Some(tag_id) => {
+        match (tag_id, book_of) {
+            (Some(tag_id), _) => {
                 let (tag_kind, linked, pos) = links.entry(tag_id).or_default();
                 if let Some(text) = key_text(line, "tag_kind") {
                     *tag_kind = Some(text);
                 }
                 if kind == EntryKind::TagLink { linked.push(value) } else { pos.push(value) }
             }
-            None => values.entry(kind).or_default().push(value),
+            (None, Some(subject_id)) => {
+                let (basis, hidden) = books.entry(subject_id).or_default();
+                if kind == EntryKind::BookMember { basis.push(value) } else { hidden.push(value) }
+            }
+            (None, None) => values.entry(kind).or_default().push(value),
         }
     }
 
-    /// The facts per source item id: the last value per kind (and per tag, of `linked` and `pos`)
-    /// that no void line names. Items left without any value or link are not listed.
+    /// WP-0361: lines of a kind this build does not know, pushed so far (skipped).
+    pub fn unknown_kind_lines(&self) -> u64 {
+        self.unknown
+    }
+
+    /// The facts per source item id: the last value per kind (and per tag, of `linked` and `pos`;
+    /// per subject, of `basis` and `hidden`) that no void line names. Items left without any
+    /// value, link or book are not listed.
     pub fn finish(self) -> BTreeMap<String, ItemFacts> {
         let voided = self.voided;
         let last = |history: Vec<FoldValue>| history.into_iter().rev().find(|v| !voided.contains(&v.seq));
         self.items
             .into_iter()
-            .filter_map(|(item_id, (identity, values, links))| {
+            .filter_map(|(item_id, (identity, values, links, books))| {
                 let values: BTreeMap<EntryKind, FoldValue> = values
                     .into_iter()
                     .filter_map(|(kind, history)| last(history).map(|v| (kind, v)))
@@ -137,7 +197,14 @@ impl ItemFolder {
                         (facts.linked.is_some() || facts.pos.is_some()).then_some((tag_id, facts))
                     })
                     .collect();
-                (!values.is_empty() || !links.is_empty()).then_some((item_id, ItemFacts { identity, values, links }))
+                let books: BTreeMap<String, BookFacts> = books
+                    .into_iter()
+                    .filter_map(|(subject_id, (basis, hidden))| {
+                        let facts = BookFacts { basis: last(basis), hidden: last(hidden) };
+                        (facts.basis.is_some() || facts.hidden.is_some()).then_some((subject_id, facts))
+                    })
+                    .collect();
+                (!values.is_empty() || !links.is_empty() || !books.is_empty()).then_some((item_id, ItemFacts { identity, values, links, books }))
             })
             .collect()
     }
@@ -415,6 +482,164 @@ mod tests {
             assert!(defs.finish().is_empty());
         }
         for kind in [EntryKind::NoteText, EntryKind::ItemHidden, EntryKind::ItemHash, EntryKind::ItemRemoved, EntryKind::Void, EntryKind::Checkpoint] {
+            assert!(kinds_seen.contains(&kind), "the copies hold {kind:?} lines");
+        }
+    }
+
+    const S1: &str = "33333333-4444-4555-8666-777777777777";
+    const S2: &str = "44444444-5555-4666-8777-888888888888";
+
+    fn book(kind: EntryKind, item: &str, subject: &str, rev: u64, after: Value) -> EntryDraft {
+        let mut d = note(item, rev, "");
+        d.kind = kind;
+        d.field = kind.field().unwrap().into();
+        d.key.insert("subject_id".into(), json!(subject));
+        d.after = after;
+        d
+    }
+
+    #[test]
+    fn wp0361_item_fold_books() {
+        let basis = |sources: &[&str], added: bool| json!({"sources": sources, "group_sources": [], "added": added});
+        let mut sourced = book(EntryKind::BookMember, "i1", S1, 1, basis(&["k1"], false));
+        sourced.key.insert("service".into(), json!("youtube"));
+        sourced.key.insert("media_id".into(), json!("v1"));
+        let mut repair = book(EntryKind::BookHidden, "i1", S2, 4, json!(false));
+        repair.kind = EntryKind::Repair;
+        let folded_lines = lines(vec![
+            sourced,                                                          // 1: i1 in S1's book, names its identity
+            book(EntryKind::BookMember, "i1", S2, 1, basis(&[], true)),       // 2
+            book(EntryKind::BookHidden, "i1", S2, 2, json!(true)),            // 3
+            book(EntryKind::BookMember, "i1", S1, 2, basis(&[], false)),      // 4: voided by 5
+            void_of(4),                                                       // 5
+            repair,                                                           // 6: repair of i1's hide in S2
+            note("i1", 1, "text"),                                            // 7
+            book(EntryKind::BookMember, "i2", S1, 1, basis(&["k1"], false)),  // 8: an item with only a book
+            book(EntryKind::BookHidden, "i3", S1, 1, json!(true)),            // 9: voided by 10
+            void_of(9),                                                       // 10
+            tag_line(EntryKind::TagLink, Some("i1"), T1, "tag", 1, json!(true)), // 11
+        ]);
+        let mut folder = ItemFolder::default();
+        folded_lines.iter().for_each(|l| folder.push(l));
+        let facts = folder.finish();
+        assert_eq!(facts.keys().collect::<Vec<_>>(), ["i1", "i2"], "i3's only book line is voided");
+        let i1 = &facts["i1"];
+        assert_eq!((i1.identity.service.as_deref(), i1.identity.media_id.as_deref()), (Some("youtube"), Some("v1")), "book lines name the identity");
+        assert_eq!(i1.values.keys().collect::<Vec<_>>(), [&EntryKind::NoteText], "books are not item values");
+        assert!(i1.links.contains_key(T1));
+        let b1 = &i1.books[S1];
+        assert_eq!(b1.basis.as_ref().map(|v| (v.seq, v.after.clone())), Some((1, basis(&["k1"], false))), "the void brings back seq 1");
+        assert!(b1.hidden.is_none());
+        let b2 = &i1.books[S2];
+        assert_eq!(b2.basis.as_ref().map(|v| v.after.clone()), Some(basis(&[], true)));
+        assert_eq!(b2.hidden.as_ref().map(|v| (v.seq, v.after.clone())), Some((6, json!(false))), "a repair of book_hidden is the hide");
+        assert!(facts["i2"].values.is_empty() && facts["i2"].links.is_empty());
+        assert_eq!(facts["i2"].books[S1].basis.as_ref().map(|v| v.after.clone()), Some(basis(&["k1"], false)));
+        // the facts agree with journal::fold per subject (two books on one item never collide)
+        let all = fold(&folded_lines);
+        for (item, f) in &facts {
+            for (subject, b) in &f.books {
+                let key = format!("{subject}.{item}");
+                assert_eq!(b.basis.as_ref(), all.get(&(EntryKind::BookMember, key.clone(), "book_basis".into())));
+                assert_eq!(b.hidden.as_ref(), all.get(&(EntryKind::BookHidden, key, "book_hidden".into())));
+            }
+        }
+        let value = serde_json::to_value(&i1.books[S2]).unwrap();
+        assert_eq!(value["hidden"]["after"], json!(false));
+        assert_eq!(value["basis"]["after"]["added"], json!(true));
+    }
+
+    /// The fold of WP-0360 (before WP-0361): the subject rules of VV-0360-TD-011 only.
+    fn fold_before_wp0361(lines: &[Line]) -> Fold {
+        let voided: BTreeSet<u64> = lines.iter().filter(|l| l.kind == EntryKind::Void).filter_map(|l| l.key.get("of_seq").and_then(Value::as_u64)).collect();
+        let text = |l: &Line, f: &str| l.key.get(f).and_then(Value::as_str).map(str::to_owned);
+        let mut out = Fold::new();
+        for line in lines {
+            if voided.contains(&line.seq) {
+                continue;
+            }
+            let kind = match line.kind {
+                EntryKind::Void | EntryKind::Checkpoint => continue,
+                EntryKind::Repair => match value_kind_for_field(&line.field) {
+                    Some(kind) => kind,
+                    None => continue,
+                },
+                kind => kind,
+            };
+            let subject = match kind {
+                EntryKind::NoteText | EntryKind::ItemHidden | EntryKind::ItemHash | EntryKind::ItemRemoved => text(line, "item_id"),
+                EntryKind::TagName | EntryKind::TagState => text(line, "tag_id"),
+                EntryKind::TagLink | EntryKind::TagPos => text(line, "tag_id").zip(text(line, "item_id")).map(|(t, i)| format!("{t}.{i}")),
+                other => panic!("a WP-0360 journal holds no {other:?} line"),
+            };
+            let Some(subject) = subject else { continue };
+            out.insert((kind, subject, line.field.clone()), FoldValue { seq: line.seq, rev: line.rev, save_id: line.save_id.clone(), after: line.after.clone() });
+        }
+        out
+    }
+
+    #[test]
+    fn wp0361_old_journals_fold_unchanged() {
+        // Copies of a WP-0359, a WP-0364 and a WP-0360 proof journal, each in this test's own
+        // folder (the evidence is only read by fs::copy): fold, the item folder, the tag definition
+        // folder and the subject folder give the WP-0360 values; no book, no subject, no unknown.
+        let runs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/build_target/tool_artifacts/wp_runs");
+        let sources = [
+            runs.join("WP-0359/d1d2_rerun/p08_replay/journal_primary"),
+            runs.join("WP-0364/profiles_evidence/A/journal_primary"),
+            runs.join("WP-0360/profiles_evidence/A/safety_copy"),
+        ];
+        let mut kinds_seen = BTreeSet::new();
+        for (i, evidence) in sources.iter().enumerate() {
+            assert!(evidence.join("sbj_00000001.jsonl").exists(), "evidence journal at {}", evidence.display());
+            let dir = test_dir(&format!("wp0361_old_journal_{i}"));
+            let mut names: Vec<_> = fs::read_dir(evidence).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().starts_with("sbj_")).collect();
+            names.sort();
+            let mut all = Vec::new();
+            for name in &names {
+                fs::copy(evidence.join(name), dir.join(name)).unwrap();
+                assert_eq!(fs::read(evidence.join(name)).unwrap(), fs::read(dir.join(name)).unwrap());
+                all.extend(complete(&dir.join(name)));
+            }
+            assert!(!all.is_empty());
+            kinds_seen.extend(all.iter().map(|l| l.kind));
+            let summary = check_source(&dir, u64::MAX).unwrap();
+            assert!(summary.damage.is_none(), "{:?}", summary.damage);
+            let reference = fold_before_wp0361(&all);
+            let now = fold(&all);
+            assert_eq!(now, reference, "{}", evidence.display());
+            assert_eq!(crate::unknown_kind_lines(&all), 0);
+            // the item folder (as fold_source visits): values and links equal the reference, no books
+            let mut folder = ItemFolder::default();
+            fold_source(&dir, &summary, &mut |l| folder.push(l)).unwrap();
+            assert_eq!(folder.unknown_kind_lines(), 0);
+            let facts = folder.finish();
+            assert_eq!(as_fold(&facts), reference.iter().filter(|((k, _, _), _)| !matches!(k, EntryKind::TagName | EntryKind::TagState | EntryKind::TagLink | EntryKind::TagPos)).map(|(k, v)| (k.clone(), v.clone())).collect::<Fold>());
+            for (item, f) in &facts {
+                assert!(f.books.is_empty());
+                for (tag, link) in &f.links {
+                    let subject = format!("{tag}.{item}");
+                    assert_eq!(link.linked.as_ref(), reference.get(&(EntryKind::TagLink, subject.clone(), "linked".into())));
+                    assert_eq!(link.pos.as_ref(), reference.get(&(EntryKind::TagPos, subject, "tag_pos".into())));
+                }
+            }
+            let links_in_facts: usize = facts.values().map(|f| f.links.values().map(|l| l.linked.is_some() as usize + l.pos.is_some() as usize).sum::<usize>()).sum();
+            assert_eq!(links_in_facts, reference.keys().filter(|(k, _, _)| matches!(k, EntryKind::TagLink | EntryKind::TagPos)).count());
+            // tag definitions as before; no subject facts
+            let mut defs = crate::DefinitionFolder::default();
+            let mut subjects = crate::SubjectFolder::default();
+            all.iter().for_each(|l| {
+                defs.push(l);
+                subjects.push(l);
+            });
+            for (tag, d) in defs.finish() {
+                assert_eq!(d.name.as_ref(), reference.get(&(EntryKind::TagName, tag.clone(), "tag_name".into())));
+                assert_eq!(d.state.as_ref(), reference.get(&(EntryKind::TagState, tag, "tag_state".into())));
+            }
+            let s = subjects.finish();
+            assert!(s.subjects.is_empty() && s.members.is_empty() && s.sources.is_empty() && s.source_links.is_empty() && s.subject_notes.is_empty());
+        }
+        for kind in [EntryKind::NoteText, EntryKind::ItemHidden, EntryKind::ItemHash, EntryKind::ItemRemoved, EntryKind::TagName, EntryKind::TagLink, EntryKind::Void, EntryKind::Checkpoint] {
             assert!(kinds_seen.contains(&kind), "the copies hold {kind:?} lines");
         }
     }

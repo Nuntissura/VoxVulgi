@@ -288,6 +288,8 @@ struct ItemRowFull {
 
 #[derive(Deserialize)]
 struct NoteRowFull {
+    #[serde(default)]
+    target_kind: Option<String>,
     target_id: String,
     text: String,
     #[serde(default)]
@@ -298,7 +300,7 @@ struct NoteRowFull {
 pub(crate) fn row_fields(host: &Host) -> Result<BTreeMap<(EntryKind, String, String), (Value, String)>, SbError> {
     let port = host.port();
     let items: Vec<ItemRowFull> = read_at(port, "SELECT item_id, hash, hidden_everywhere, removed, field_save FROM sb_item;", no_params(), 0)?;
-    let notes: Vec<NoteRowFull> = read_at(port, "SELECT target_id, text, field_save FROM sb_note;", no_params(), 0)?;
+    let notes: Vec<NoteRowFull> = read_at(port, "SELECT target_kind, target_id, text, field_save FROM sb_note;", no_params(), 0)?;
     let mut out = BTreeMap::new();
     for row in items {
         for (field, save) in &row.field_save {
@@ -315,7 +317,9 @@ pub(crate) fn row_fields(host: &Host) -> Result<BTreeMap<(EntryKind, String, Str
     }
     for row in notes {
         if let Some(save) = row.field_save.get("text") {
-            out.insert((EntryKind::NoteText, row.target_id.clone(), "text".into()), (json!(row.text), save.clone()));
+            // A subject note folds under "subject:<subject_id>" (VV-0361-TD-021).
+            let subject = if row.target_kind.as_deref() == Some("subject") { format!("subject:{}", row.target_id) } else { row.target_id.clone() };
+            out.insert((EntryKind::NoteText, subject, "text".into()), (json!(row.text), save.clone()));
         }
     }
     Ok(out)
@@ -330,10 +334,9 @@ pub(crate) fn verify(host: &Host) -> Result<Value, SbError> {
     };
     let folded = fold(&lines);
     let mut rows = row_fields(host)?;
-    // WP-0360 (VV-0360-TD-013): the tag kinds' rows, read for the subjects the journal names.
-    let tag_keys: Vec<(EntryKind, String, String)> = folded.keys()
-        .filter(|(kind, _, _)| matches!(kind, EntryKind::TagName | EntryKind::TagState | EntryKind::TagLink | EntryKind::TagPos))
-        .cloned().collect();
+    // WP-0360 (VV-0360-TD-013) and WP-0361 (VV-0361-TD-025): the rows of the tag and subject kinds
+    // and of subject notes, read for the subjects the journal names.
+    let tag_keys: Vec<(EntryKind, String, String)> = folded.keys().filter(|key| voxvulgi_sourcebook::verify::covers(key)).cloned().collect();
     for (key, value) in voxvulgi_sourcebook::verify::row_values(host.port(), &tag_keys)? {
         rows.insert(key, (value, String::new()));
     }
@@ -362,6 +365,7 @@ pub(crate) fn verify(host: &Host) -> Result<Value, SbError> {
     Ok(json!({
         "lines": lines.len(), "chain_ok": chain_ok, "folded_fields": folded.len(),
         "rows_checked": rows.len(), "equal": equal, "mismatches": mismatches,
+        "unknown_kind_lines": lines.iter().filter(|l| l.kind.is_unknown()).count(),
     }))
 }
 

@@ -17,6 +17,7 @@ use voxvulgi_journal::Journal;
 use voxvulgi_kernel::lock_order::{self, LockViolation};
 use voxvulgi_kernel::{now_ms, CancelFlag, SaveGate, StorePort};
 use voxvulgi_sourcebook::repair::{plan_repair, read_rows};
+use voxvulgi_subjects::schema::SUBJECT_SCHEMA;
 
 use crate::gallery::{CensusCache, KIND_INDEX};
 use crate::journal_service::{data_root, open_journal};
@@ -33,6 +34,8 @@ pub struct RepairReport {
     pub lines_read: u64,
     pub voided: u64,
     pub repaired: u64,
+    /// WP-0361: lines of a kind this build does not know, skipped (VV-0361-TD-021).
+    pub unknown_kind_lines: u64,
     pub elapsed_ms: u64,
     pub finished: bool,
 }
@@ -44,6 +47,8 @@ pub struct SchemaReport {
     pub kind_index_ms: u64,
     /// WP-0360: time of the tag name index and the two link indexes (their build on first start).
     pub tag_index_ms: u64,
+    /// WP-0361: time of the subject tables and indexes (VV-0361-TD-023).
+    pub subject_index_ms: u64,
     pub repair: RepairReport,
     pub saves_enabled: bool,
     pub reason: Option<String>,
@@ -93,6 +98,10 @@ impl Host {
         let index_started = Instant::now();
         store.define(&tag_statements()).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let tag_index_ms = index_started.elapsed().as_millis() as u64;
+        // WP-0361: the subject tables and indexes, after the tag indexes, timed.
+        let index_started = Instant::now();
+        store.define(SUBJECT_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        let subject_index_ms = index_started.elapsed().as_millis() as u64;
         let _ = VIOLATION_TRACE.set(Arc::clone(&trace));
         lock_order::set_violation_sink(report_violation);
         // WP-0364 store binding: this store's id (sb_meta:store, created once).
@@ -127,6 +136,8 @@ impl Host {
             upkeep_cancel: CancelFlag::new(),
             upkeep_thread: Mutex::new(None),
             started_ms: now_ms(),
+            book_opens: Mutex::default(),
+            queue_runs: AtomicBool::new(false),
         });
         let _ = host.me.set(Arc::downgrade(&host));
         let mut repair = RepairReport::default();
@@ -187,6 +198,7 @@ impl Host {
             defined: defined_names(),
             kind_index_ms,
             tag_index_ms,
+            subject_index_ms,
             repair,
             saves_enabled: reason.is_none(),
             reason,
@@ -194,6 +206,7 @@ impl Host {
         };
         host.emit("sourcebook_schema", json!({
             "defined": report.defined, "tag_defined": names_of(tag_statements()), "kind_index_ms": report.kind_index_ms, "tag_index_ms": report.tag_index_ms, "elapsed_ms": report.elapsed_ms,
+            "subject_index_ms": report.subject_index_ms, "subject_defined": names_of(SUBJECT_SCHEMA.iter().copied()),
             "saves_enabled": report.saves_enabled, "reason": report.reason,
         }), if report.saves_enabled { "info" } else { "warn" });
         Ok((host, report))
@@ -236,6 +249,7 @@ pub(crate) fn run_repair(host: &Host, journal: &Journal, budget: Duration) -> Re
     }
     report.voided = plan.voids.len() as u64;
     report.repaired = plan.repairs.len() as u64;
+    report.unknown_kind_lines = plan.unknown_kind_lines;
     report.finished = !over(&mut report);
     Ok(report)
 }
@@ -274,5 +288,19 @@ pub(crate) mod tests {
             assert!(!statement.to_ascii_uppercase().contains("CONCURRENTLY"), "{statement}");
         }
         assert_eq!(tag_statements()[tag_statements().len() - 2..], [TAG_ITEM_INDEX, TAG_POS_INDEX]);
+    }
+
+    #[test]
+    fn wp0361_schema_defines_subject_tables_after_tag_indexes() {
+        let source = include_str!("schema.rs");
+        let step = &source[source.find("pub fn schema_step_with_report(").unwrap()..];
+        let (tags, subjects) = (step.find("store.define(&tag_statements())").unwrap(), step.find("store.define(SUBJECT_SCHEMA)").unwrap());
+        assert!(tags < subjects && subjects < step.find("run_repair(").unwrap() && subjects < step.find("open_journal(").unwrap());
+        let names = names_of(SUBJECT_SCHEMA.iter().copied());
+        for name in ["sb_subject", "sb_member", "sb_source", "sb_source_link", "sb_book_item", "idx_sb_book_when", "idx_sb_book_item", "idx_sb_book_item_subject"] {
+            assert!(names.contains(&name.to_owned()), "{name} in {names:?}");
+        }
+        assert!(SUBJECT_SCHEMA.iter().all(|s| voxvulgi_kernel::schema::is_additive(s) && !s.to_ascii_uppercase().contains("CONCURRENTLY")));
+        assert_eq!(defined_names().len(), SCHEMA.len() + 1, "SchemaReport.defined keeps its WP-0359 shape");
     }
 }

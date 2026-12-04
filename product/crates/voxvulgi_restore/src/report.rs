@@ -10,6 +10,11 @@ use voxvulgi_journal::{SourceIdentity, SourceSummary};
 pub const KINDS: [&str; 4] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed"];
 /// WP-0360: the tag kinds a restore also carries (a run's report lists all eight).
 pub const TAG_KINDS: [&str; 4] = ["tag.name", "tag.state", "tag.link", "tag.pos"];
+/// WP-0361: the subject kinds a restore also carries, with `note.text (subjects)`.
+pub const SUBJECT_KINDS: [&str; 8] = [
+    "subject.names", "subject.info", "subject.state", "subject.member", "source.def", "source.link", "book.member", "book.hidden",
+];
+pub const SUBJECT_NOTES: &str = "note.text (subjects)";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct KindCounts {
@@ -47,6 +52,12 @@ pub struct RestoreReport {
     pub tags_mapped_by: BTreeMap<String, u64>,
     /// WP-0360: links whose tag is not defined in the copy.
     pub links_tag_not_found: u64,
+    /// WP-0361: source subjects mapped per rung (`id`, `name`, `created`, `ambiguous`).
+    pub subjects_mapped_by: BTreeMap<String, u64>,
+    /// WP-0361: book rows whose item maps to no library item here.
+    pub book_items_not_found: u64,
+    /// WP-0361: lines of a kind this build does not know (skipped).
+    pub unknown_kind_lines: u64,
     pub elapsed_ms: u64,
 }
 
@@ -74,13 +85,16 @@ impl RestoreReport {
             unmatched_sample: Vec::new(),
             tags_mapped_by: ["id", "name", "created"].iter().map(|r| ((*r).to_owned(), 0)).collect(),
             links_tag_not_found: 0,
+            subjects_mapped_by: ["id", "name", "created", "ambiguous"].iter().map(|r| ((*r).to_owned(), 0)).collect(),
+            book_items_not_found: 0,
+            unknown_kind_lines: 0,
             elapsed_ms: 0,
         }
     }
 
-    /// The per-kind rows of the tag kinds too (a restore run's report).
+    /// The per-kind rows of the tag and (WP-0361) subject kinds too (a restore run's report).
     pub(crate) fn with_tag_kinds(mut self) -> RestoreReport {
-        for kind in TAG_KINDS {
+        for kind in TAG_KINDS.iter().chain(SUBJECT_KINDS.iter()).chain([SUBJECT_NOTES].iter()) {
             self.kind(kind);
         }
         self
@@ -104,6 +118,8 @@ impl RestoreReport {
             "damage": self.source.damage.is_some(), "torn_tail": self.source.torn_tail,
             "unmatched": self.unmatched_sample.len(),
             "tags_mapped_by": self.tags_mapped_by, "links_tag_not_found": self.links_tag_not_found,
+            "subjects_mapped_by": self.subjects_mapped_by, "book_items_not_found": self.book_items_not_found,
+            "unknown_kind_lines": self.unknown_kind_lines,
         })
     }
 }

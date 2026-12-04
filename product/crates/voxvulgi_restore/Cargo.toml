@@ -10,5 +10,6 @@ voxvulgi_kernel = { path = "../voxvulgi_kernel" }
 voxvulgi_annotations = { path = "../voxvulgi_annotations" }
 voxvulgi_journal = { path = "../voxvulgi_journal" }
 voxvulgi_handoff = { path = "../voxvulgi_handoff" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

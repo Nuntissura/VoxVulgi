@@ -1,4 +1,5 @@
 import type { LibraryItem } from "../../components/archiver/libraryTypes";
+import type { RowBook } from "./sourcebookApi";
 
 export type GalleryKind = "all" | "pictures" | "videos" | "favourites" | "hidden";
 export type MediaKind = "image" | "video" | "audio" | "other";
@@ -10,6 +11,8 @@ export type GalleryItem = LibraryItem & {
   scrape_id?: string | null; sb_hidden?: boolean; sb_has_note?: boolean; sb_full?: boolean; kind?: MediaKind | null;
   /** WP-0360 tile marks: linked tags of kind tag (at most 8, newest link first) and how many more; "note" for a note-only Find hit. */
   sb_tag_ids?: string[]; sb_tag_more?: number; sb_match?: string | null;
+  /** WP-0361 marks: up to 3 subjects whose book holds the item and how many more; with a Subject filter, that book's row. */
+  sb_who?: string[]; sb_who_more?: number; sb_book?: RowBook | null;
 };
 
 export const SB_IDS = {
@@ -100,6 +103,72 @@ export const SB_IDS = {
   viewerMoveEarlier: "sb-viewer-move-earlier",
   viewerMoveLater: "sb-viewer-move-later",
   viewerMoveEnd: "sb-viewer-move-end",
+  // WP-0361 interface.frontend.ids with VV-0361-TD-047; ids ending in "." are prefixes for a subject id, source key,
+  // service or name index. The three subject note button ids are this microtask's (the contract names the field only).
+  tabSubjects: "sb-tab-subjects",
+  helpSubjects: "sb-help-subjects",
+  subjectsFilter: "sb-subjects-filter",
+  subjectsNew: "sb-subjects-new",
+  subjectsNewSave: "sb-subjects-new-save",
+  subjectsRow: "sb-subjects-row.",
+  subjectNewName: "sb-subject-new-name",
+  subjectNewKind: "sb-subject-new-kind",
+  subjectNewCancel: "sb-subject-new-cancel",
+  subjectBack: "sb-subject-back",
+  subjectEdit: "sb-subject-edit",
+  subjectNameAdd: "sb-subject-name-add",
+  subjectNameRemove: "sb-subject-name-remove.",
+  subjectNameUp: "sb-subject-name-up.",
+  subjectNameMatch: "sb-subject-name-match.",
+  subjectNameInput: "sb-subject-name-input.",
+  subjectKind: "sb-subject-kind",
+  subjectBegin: "sb-subject-begin",
+  subjectSave: "sb-subject-save",
+  subjectNamesCancel: "sb-subject-names-cancel",
+  subjectUndo: "sb-subject-undo",
+  subjectGroupAdd: "sb-subject-group-add",
+  subjectGroupRemove: "sb-subject-group-remove.",
+  subjectMemberAdd: "sb-subject-member-add",
+  subjectMemberRemove: "sb-subject-member-remove.",
+  subjectNote: "sb-subject-note",
+  subjectNoteSave: "sb-subject-note-save",
+  subjectNoteUndo: "sb-subject-note-undo",
+  subjectNoteReload: "sb-subject-note-reload",
+  subjectLinkOpen: "sb-subject-link-open",
+  subjectUnlink: "sb-subject-unlink.",
+  subjectSourceView: "sb-subject-source-view.",
+  subjectSync: "sb-subject-sync",
+  bookUpdateCancel: "sb-book-update-cancel",
+  subjectOpenBook: "sb-subject-open-book",
+  subjectDelete: "sb-subject-delete",
+  subjectDeleteConfirm: "sb-subject-delete-confirm",
+  subjectDeleteCancel: "sb-subject-delete-cancel.",
+  subjectMerge: "sb-subject-merge",
+  subjectMergeTarget: "sb-subject-merge-target.",
+  subjectMergeConfirm: "sb-subject-merge-confirm",
+  subjectMergeCancel: "sb-subject-merge-cancel.",
+  linkFilter: "sb-link-filter",
+  linkService: "sb-link-service.",
+  linkPick: "sb-link-pick.",
+  linkConfirm: "sb-link-confirm",
+  linkClose: "sb-link-close",
+  subjectMenu: "sb-gallery-subject-menu",
+  subjectFilterSearch: "sb-subject-filter-search",
+  filterSubject: "sb-gallery-filter-subject.",
+  filterSubjectRemove: "sb-gallery-filter-subject-remove",
+  filterSourceRemove: "sb-gallery-filter-source-remove",
+  selectionBookAdd: "sb-selection-book-add",
+  selectionBookHide: "sb-selection-book-hide",
+  selectionBookShow: "sb-selection-book-show",
+  selectionBookRemove: "sb-selection-book-remove",
+  bookPicker: "sb-book-picker",
+  viewerBookInput: "sb-viewer-book-input",
+  viewerBookAdd: "sb-viewer-book-add",
+  viewerBookRemove: "sb-viewer-book-remove.",
+  viewerBookHide: "sb-viewer-book-hide",
+  viewerBookShow: "sb-viewer-book-show",
+  viewerBookUndo: "sb-viewer-book-undo",
+  viewerSourceView: "sb-viewer-source-view.",
 } as const;
 
 /** The agent id of a per-tag, per-album or per-item control: an SB_IDS prefix plus the id. */
@@ -197,10 +266,17 @@ export function itemTitle(item: Pick<LibraryItem, "title" | "media_path">): stri
   return path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1) || "Untitled";
 }
 
-export function captionLines(item: GalleryItem): { title: string; line: string } {
+/** WP-0361: a book view dates a tile by its book date, "up" (uploaded) or "dl" (downloaded) after it (VV-0361-POLICY-027). */
+export function bookDateText(book: Pick<RowBook, "when_ms" | "when_basis"> | null | undefined): string {
+  const day = formatDay(book?.when_ms);
+  return day ? `${day} ${book?.when_basis === "upload" ? "up" : "dl"}` : "";
+}
+
+export function captionLines(item: GalleryItem, inBook = false): { title: string; line: string } {
   // A lean row has no canonical service yet; its line shows the date alone until the full row arrives.
   const source = item.sb_full === false ? "" : sourceLabel(item);
-  return { title: itemTitle(item), line: [source, formatDay(item.created_at_ms)].filter(Boolean).join(" · ") };
+  const date = inBook && item.sb_book ? bookDateText(item.sb_book) : formatDay(item.created_at_ms);
+  return { title: itemTitle(item), line: [source, date].filter(Boolean).join(" · ") };
 }
 
 /** m:ss or h:mm:ss; empty when the length is unknown. */
@@ -220,8 +296,11 @@ export function pageLink(sourceUri: string | null | undefined): string | null {
   return /^https?:\/\//i.test(value) ? value : null;
 }
 
-/** What the library knows about one item, in the viewer's order (A08). */
-export function viewerFacts(item: GalleryItem): ViewerFact[] {
+/**
+ * What the library knows about one item, in the viewer's order (A08). WP-0361: `date` (the upload or download
+ * date of the item's books, VV-0361-POLICY-045 g) takes the place of the Downloaded row.
+ */
+export function viewerFacts(item: GalleryItem, date: ViewerFact | null = null): ViewerFact[] {
   const kind = mediaKind(item);
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "";
   const length = kind === "video" ? durationText(item.duration_ms) : "";
@@ -229,7 +308,7 @@ export function viewerFacts(item: GalleryItem): ViewerFact[] {
   const facts: ViewerFact[] = [
     { label: "Title", value: itemTitle(item) },
     { label: "Source", value: sourceLabel(item), ...(link ? { link } : {}) },
-    { label: "Downloaded", value: formatDay(item.created_at_ms) || "Not known" },
+    date ?? { label: "Downloaded", value: formatDay(item.created_at_ms) || "Not known" },
     { label: "Size", value: [dimensions, length].filter(Boolean).join(" · ") || "Not known" },
     { label: "Kind", value: kindWord(kind) },
   ];
@@ -256,12 +335,23 @@ export function tileColumns(gridWidth: number, tileSize: number, gap: number): n
 
 /** WP-0360 decision native-snapshot: the bridge asks the WebView to settle before a native capture of Sourcebook. */
 export const SNAPSHOT_SETTLE_EVENT = "agent-snapshot-settle";
-export type SnapshotSettleAnswer = { requestId: string; settled: boolean; waitedMs: number };
+/** `reason` "no_gallery": the Sourcebook page shows a tab without the gallery grid, so there are no tiles to wait for. */
+export type SnapshotSettleAnswer = { requestId: string; settled: boolean; waitedMs: number; reason?: "no_gallery" };
+
+/** WP-0361: which Sourcebook tab is on screen; SourcebookPage keeps it current (decision D-2026-12-04-wp0361-mt05-gaps, 11). */
+const sourcebookSurface = { visible: false, tab: "gallery" };
+export function setSourcebookSurface(next: { visible: boolean; tab: string }) {
+  sourcebookSurface.visible = next.visible;
+  sourcebookSurface.tab = next.tab;
+}
+/** True while the Sourcebook page is shown on a tab without the gallery grid (Subjects, a subject's page). */
+export const galleryGridAbsent = (): boolean => sourcebookSurface.visible && sourcebookSurface.tab !== "gallery";
 
 /**
  * Answers one `agent-snapshot-settle {request_id}`: after the tiles-settled wait while the gallery is the
- * current or pending page, at once with settled true elsewhere. A failed answer is logged; the bridge then
- * captures after its own 3,500 ms limit.
+ * current or pending page, at once with settled true elsewhere. WP-0361: on a Sourcebook tab without the gallery
+ * grid it answers at once with settled true and reason "no_gallery" (logged for /agent/dump), instead of letting
+ * the bridge wait its full limit. A failed answer is logged; the bridge then captures after its own 3,500 ms limit.
  */
 export async function answerSnapshotSettle(requestId: string, deps: {
   current: () => boolean;
@@ -269,11 +359,16 @@ export async function answerSnapshotSettle(requestId: string, deps: {
   timeoutMs: number;
   answer: (answer: SnapshotSettleAnswer) => Promise<unknown>;
   now?: () => number;
+  /** Defaults to galleryGridAbsent; App.tsx passes nothing for it. */
+  noGallery?: () => boolean;
 }): Promise<SnapshotSettleAnswer> {
   const now = deps.now ?? (() => performance.now());
   const started = now();
-  const settled = deps.current() ? await deps.wait(deps.timeoutMs) : true;
-  const result = { requestId, settled, waitedMs: Math.max(0, Math.round(now() - started)) };
+  const current = deps.current();
+  const noGallery = current && (deps.noGallery ?? galleryGridAbsent)();
+  if (noGallery) console.log("[Sourcebook] snapshot settle: no gallery grid on this tab; answered at once (no_gallery)");
+  const settled = current && !noGallery ? await deps.wait(deps.timeoutMs) : true;
+  const result: SnapshotSettleAnswer = { requestId, settled, waitedMs: Math.max(0, Math.round(now() - started)), ...(noGallery ? { reason: "no_gallery" as const } : {}) };
   try {
     await deps.answer(result);
   } catch (error) {

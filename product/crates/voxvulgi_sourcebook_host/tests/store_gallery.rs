@@ -123,6 +123,7 @@ fn wp0359_gallery_page_rows_equal_library_query_rows() {
         assert_eq!(map.remove("sb_has_note"), Some(json!(false)));
         assert_eq!(map.remove("sb_full"), Some(json!(true)));
         assert_eq!((map.remove("sb_tag_ids"), map.remove("sb_tag_more")), (Some(json!([])), Some(json!(0))));
+        assert_eq!((map.remove("sb_who"), map.remove("sb_who_more")), (Some(json!([])), Some(json!(0))));
         assert_eq!(row, serde_json::to_value(engine_row).unwrap());
     }
     let some = call(&host, "sourcebook.gallery.rows", json!({"item_ids": ["g-0001", "missing-id"]}), None).unwrap();

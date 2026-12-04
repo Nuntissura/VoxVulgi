@@ -72,7 +72,7 @@ test("Select turns tiles into picks (click or Space, a check mark); the selectio
   fireEvent.keyDown(pick(ui, 3), { key: " " });
   assert.equal(pick(ui, 3).getAttribute("aria-pressed"), "true", "Space picks too");
   assert.equal(ui.getByTestId("sb-selection-count").textContent, "2 selected");
-  assert.equal(ui.getByTestId("sb-selection-bar").textContent, "2 selected|Tag…Remove tag…Add to album…Remove from album…Hide everywhereClearClick a picture or press Space to pick it; up to 2,000.");
+  assert.equal(ui.getByTestId("sb-selection-bar").textContent, "2 selected|Tag…Remove tag…Add to album…Remove from album…Add to book…Hide everywhereClearClick a picture or press Space to pick it; up to 2,000.");
   for (const [name, id, effect] of [["Tag…", "sb-selection-tag", "reversible_state_change"], ["Remove tag…", "sb-selection-untag", "reversible_state_change"], ["Add to album…", "sb-selection-album-add", "reversible_state_change"], ["Remove from album…", "sb-selection-album-remove", "reversible_state_change"], ["Hide everywhere", "sb-selection-hide", "reversible_state_change"], ["Clear", "sb-selection-clear", "read_only"]]) {
     const button = bar(ui).getByRole("button", { name });
     assert.equal(button.getAttribute("data-agent-action-id"), id, name);

@@ -80,6 +80,8 @@ pub struct RowField {
 pub struct RepairPlan {
     pub voids: Vec<u64>,
     pub repairs: Vec<EntryDraft>,
+    /// WP-0361: lines of a kind this build does not know (skipped, never voided).
+    pub unknown_kind_lines: u64,
 }
 
 /// The value kind and subject of a value or repair line (None for void and checkpoint lines).
@@ -92,8 +94,9 @@ pub fn field_key(line: &Line) -> Option<FieldKey> {
     Some((kind, subject_of(kind, &line.key)?, line.field.clone()))
 }
 
+/// Kinds whose row may be gone with its library item (tag links, WP-0361: book rows).
 fn is_link_kind(kind: EntryKind) -> bool {
-    matches!(kind, EntryKind::TagLink | EntryKind::TagPos)
+    matches!(kind, EntryKind::TagLink | EntryKind::TagPos | EntryKind::BookMember | EntryKind::BookHidden)
 }
 
 /// Compares the tail lines of each (kind, subject, field) with the row's last save. A link row
@@ -108,7 +111,7 @@ pub fn plan_repair(lines: &[Line], rows: &BTreeMap<FieldKey, RowField>, items_go
             by_key.entry(key).or_default().push(line);
         }
     }
-    let mut plan = RepairPlan::default();
+    let mut plan = RepairPlan { unknown_kind_lines: lines.iter().filter(|l| l.kind.is_unknown()).count() as u64, ..RepairPlan::default() };
     for (key, key_lines) in by_key {
         let row = rows.get(&key);
         let row_save = row.and_then(|r| r.save.as_deref());
@@ -158,7 +161,7 @@ pub const ITEM_ROWS_SQL: &str = "SELECT item_id, hash, hidden_everywhere, remove
 pub const NOTE_ROWS_SQL: &str = "SELECT target_id, text, rev, field_save FROM $keys.map(|$k| type::record('sb_note', $k));";
 pub const TAG_ROWS_SQL: &str = "SELECT vv_id, name, sb_state, merged_into, rev, field_save FROM $ids.map(|$i| type::record('tag', $i)) WHERE vv_id != NONE;";
 pub const LINK_ROWS_SQL: &str = "SELECT item_id, sb_tag_id, linked, pos, rev, field_save FROM $keys.map(|$k| type::record('library_item_tag', $k)) WHERE sb_tag_id != NONE AND sb_tag_id != NULL;";
-pub const ITEMS_PRESENT_SQL: &str = "SELECT VALUE vv_id FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
+pub const ITEMS_PRESENT_SQL: &str = concat!("SELECT VALUE vv_id FROM ", crate::lib_records!("$ids", "$i"), " WHERE vv_id != NONE;");
 
 /// The row fields of the given keys (any kind): item and note rows as WP-0359 read them, tag
 /// rows by tag id (`tag_name` from `name`, `tag_state` from `sb_state` and `merged_into`) and
@@ -168,8 +171,14 @@ pub fn read_fields(port: &dyn StorePort, keys: &BTreeSet<FieldKey>) -> Result<BT
     let mut notes = BTreeSet::new();
     let mut tags = BTreeSet::new();
     let mut links = BTreeSet::new();
+    let mut subjects = Vec::new();
     for (kind, subject, _) in keys {
         match kind {
+            // WP-0361: the eight subject kinds and subject notes are read by voxvulgi_subjects.
+            k if crate::verify::SUBJECT_KINDS.contains(k) || (*k == EntryKind::NoteText && subject.starts_with("subject:")) => {
+                subjects.push((*k, subject.clone()));
+            }
+            k if k.is_unknown() => {}
             EntryKind::NoteText => { notes.insert(format!("item.{subject}")); }
             EntryKind::TagName | EntryKind::TagState => { tags.insert(subject.clone()); }
             EntryKind::TagLink | EntryKind::TagPos => { links.insert(subject.clone()); }
@@ -177,6 +186,10 @@ pub fn read_fields(port: &dyn StorePort, keys: &BTreeSet<FieldKey>) -> Result<BT
         }
     }
     let mut out = BTreeMap::new();
+    subjects.dedup();
+    for (key, (save, value, rev)) in voxvulgi_subjects::rows::read_repair_rows(port, &subjects)? {
+        out.insert(key, RowField { save, value, rev });
+    }
     let items: Vec<String> = items.into_iter().collect();
     for batch in items.chunks(ID_BATCH) {
         let rows: Vec<RepairItemRow> = read_at(port, ITEM_ROWS_SQL, json!({"ids": batch}), 0)?;

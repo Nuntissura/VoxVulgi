@@ -161,7 +161,7 @@ test("Tag this view… asks with the view's count, sends the whole view as the t
   fireEvent.click(within(runLine(ui)).getByRole("button", { name: "Confirm" }));
   await waitFor(() => assert.equal(runLine(ui).getAttribute("data-run-state"), "running"));
   const [apply] = fake.of("sourcebook.bulk.apply");
-  assert.deepEqual(apply.input, { action: "link", tag_id: red, target: { view: { view: "pictures", query: null, favourite_ids: [], tag_ids: [], album_id: null } } });
+  assert.deepEqual(apply.input, { action: "link", tag_id: red, target: { view: { view: "pictures", query: null, favourite_ids: [], tag_ids: [], album_id: null, subject_id: null, source_key: null } } });
   assert.match(apply.operationId ?? "", UUID);
   assert.match(runLine(ui).textContent ?? "", /^Tagging 1 of 108…/);
   assert.equal(within(runLine(ui)).getByRole("button", { name: "Cancel" }).getAttribute("data-agent-action-id"), "sb-gallery-run-cancel");

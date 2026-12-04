@@ -58,3 +58,22 @@ fn wp0360_no_delete_or_remove_in_sourcebook_crates() {
     assert_eq!(offending("x;\nREMOVE TABLE tag;").len(), 1);
     assert!(offending("// detach; never delete rows").is_empty());
 }
+
+/// WP-0361 (decision standing-rule): the subject crate joins the scan; unlink, leaving a book,
+/// leaving a group and deleting a subject keep their rows.
+#[test]
+fn wp0361_no_delete_or_remove_in_sourcebook_crates() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut bad = Vec::new();
+    for name in ["voxvulgi_sourcebook", "voxvulgi_annotations", "voxvulgi_restore", "voxvulgi_subjects"] {
+        let mut files = Vec::new();
+        sources(&crates.join(name).join("src"), &mut files);
+        assert!(!files.is_empty(), "{name} has source files");
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            bad.extend(offending(&text).into_iter().map(|hit| format!("{}: {hit}", file.display())));
+        }
+    }
+    assert!(bad.is_empty(), "DELETE or REMOVE statements: {bad:#?}");
+    assert_eq!(offending("const UNLINK: &str = \"DELETE sb_source_link WHERE subject_id = $s;\";").len(), 1);
+}

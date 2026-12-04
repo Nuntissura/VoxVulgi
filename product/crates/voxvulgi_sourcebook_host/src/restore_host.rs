@@ -94,9 +94,27 @@ pub(crate) fn isolated_root(host: &Host) -> Option<PathBuf> {
 
 /// Runs `work` with the restore crate's environment for this host.
 pub(crate) fn with_env<R>(host: &Host, work: impl FnOnce(&Env) -> R) -> R {
+    with_env_after(host, &|_| {}, work)
+}
+
+fn with_env_after<R>(host: &Host, after_run: &dyn Fn(&[String]), work: impl FnOnce(&Env) -> R) -> R {
     let (saver, registrar, pictures) = (HostSaver(host), HostRegistrar(host), HostPictures(host));
-    let env = Env { port: host.port(), saver: &saver, registrar: &registrar, pictures: &pictures, isolated_root: isolated_root(host), now_ms: &now_ms };
+    let env = Env { port: host.port(), saver: &saver, registrar: &registrar, pictures: &pictures, isolated_root: isolated_root(host), now_ms: &now_ms, after_run };
     work(&env)
+}
+
+/// After a restore that wrote anything: a `book_sync` run of the restored subjects, started once the
+/// restore run has ended (one exclusive run at a time; VV-0361-TD-027). Answers its run id.
+fn sync_after(host: &Host, restore_run: String, subject_ids: Vec<String>) -> Option<String> {
+    let (arc, sync_run) = (host.arc()?, new_uuid());
+    let id = sync_run.clone();
+    std::thread::Builder::new().name("vv-sourcebook-restore-sync".into()).spawn(move || {
+        while arc.runs.status(Some(&restore_run)).is_ok_and(|r| r["state"] == "running") && !arc.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = crate::subjects::start_sync(&arc, id, subject_ids, None, "restore", true);
+    }).ok()?;
+    Some(sync_run)
 }
 
 /// This profile's own primary and mirror: never a restore source.
@@ -133,10 +151,14 @@ pub(crate) fn restore(host: &Host, input: &Value, operation: Option<&OperationId
     }
     let run_id = operation.map_or_else(new_uuid, |op| op.as_str().to_owned());
     let kind = if dry_run { "restore_preview" } else { "restore" };
-    runs::start(host, run_id, kind, canonical_sha256(input), move |host: &Host, ctx: &RunCtx| {
-        let result = with_env(host, |env| run_restore(env, &parsed, dry_run, &|p| ctx.progress(p), &ctx.cancel));
+    runs::start(host, run_id.clone(), kind, canonical_sha256(input), move |host: &Host, ctx: &RunCtx| {
+        let restored = std::sync::Mutex::new(Vec::new());
+        let note = |ids: &[String]| restored.lock().map_or((), |mut r| r.extend_from_slice(ids));
+        let result = with_env_after(host, &note, |env| run_restore(env, &parsed, dry_run, &|p| ctx.progress(voxvulgi_sourcebook::bulk::Progress { phase: p.phase, done: p.done, total: p.total }), &ctx.cancel));
+        let restored = restored.into_inner().unwrap_or_default();
+        let sync = (!restored.is_empty()).then(|| sync_after(host, run_id, restored)).flatten();
         match result {
-            Ok(report) => Ok(Finished { counts: report.trace_counts(), report: json!(report) }),
+            Ok(report) => Ok(Finished { counts: report.trace_counts(), report: { let mut r = json!(report); r["book_sync_run_id"] = json!(sync); r } }),
             Err(error) => {
                 let report = damage_report(&parsed, isolated_root(host).as_deref()).map_or(Value::Null, |r| json!(r));
                 Err((error, report))
@@ -193,7 +215,7 @@ fn upkeep_allowed(host: &Host) -> Result<(), SbError> {
 pub(crate) fn removed_check(host: &Host, operation: &OperationId) -> Result<Value, SbError> {
     upkeep_allowed(host)?;
     runs::start(host, operation.as_str().to_owned(), "removed_check", canonical_sha256(&json!({"command": "removed"})), |host: &Host, ctx: &RunCtx| {
-        ctx.progress(voxvulgi_restore::Progress { phase: "check", done: 0, total: 0 });
+        ctx.progress(voxvulgi_sourcebook::bulk::Progress { phase: "check", done: 0, total: 0 });
         match removed_daily(host, &ctx.cancel) {
             Ok(report) => Ok(Finished { counts: json!(report), report: json!(report) }),
             Err(error) => Err((error, Value::Null)),
@@ -211,7 +233,7 @@ pub(crate) fn pictures_hash(host: &Host, input: &Value, operation: &OperationId)
     upkeep_allowed(host)?;
     let limits = HashLimits { max_files, ..HashLimits::daily() };
     runs::start(host, operation.as_str().to_owned(), "pictures_hash", canonical_sha256(input), move |host: &Host, ctx: &RunCtx| {
-        match hash_pictures(host, limits, &|p| ctx.progress(p), &ctx.cancel) {
+        match hash_pictures(host, limits, &|p| ctx.progress(voxvulgi_sourcebook::bulk::Progress { phase: p.phase, done: p.done, total: p.total }), &ctx.cancel) {
             Ok(report) => Ok(Finished { counts: json!(report), report: json!(report) }),
             Err(error) => Err((error, Value::Null)),
         }

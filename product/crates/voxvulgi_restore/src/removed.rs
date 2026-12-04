@@ -30,7 +30,7 @@ pub(crate) const UPKEEP_READ_SQL: &str = "SELECT removed_cursor, removed_last_ru
 pub(crate) const WALK_SQL: &str = "\
 SELECT VALUE item_id FROM sb_item WHERE item_id > $after ORDER BY item_id LIMIT $limit;
 SELECT VALUE target_id FROM sb_note WHERE target_id > $after ORDER BY target_id LIMIT $limit;";
-pub(crate) const STATUS_SQL: &str = "SELECT VALUE [vv_id, file_status] FROM $ids.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
+pub(crate) const STATUS_SQL: &str = concat!("SELECT VALUE [vv_id, file_status] FROM ", crate::ladder::lib_records!(), " WHERE vv_id != NONE;");
 /// Items set to operator_deleted since this start (idx_vv_library_status_created), bounded.
 pub(crate) const SHUTDOWN_SQL: &str = "SELECT VALUE vv_id FROM library_item WHERE file_status = 'operator_deleted' AND file_status_changed_at_ms >= $since ORDER BY created_at_ms DESC LIMIT 500;";
 pub(crate) const KEYED_SQL: &str = "\

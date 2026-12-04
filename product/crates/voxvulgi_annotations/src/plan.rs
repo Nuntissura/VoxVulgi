@@ -98,7 +98,8 @@ pub fn commit_outcome(plan: &WritePlan, results: &[Value]) -> Result<CommitOutco
 }
 
 /// The journal key of an item kind: item id, media path, service, media id, hash (absent as null).
-pub(crate) fn identity_key(identity: &ItemIdentity, hash: Option<&str>) -> Map<String, Value> {
+/// Public from WP-0361 (book lines carry it plus `subject_id`), body unchanged.
+pub fn identity_key(identity: &ItemIdentity, hash: Option<&str>) -> Map<String, Value> {
     let mut key = Map::new();
     key.insert("item_id".into(), json!(identity.item_id));
     key.insert("media_path".into(), json!(identity.media_path));
@@ -108,7 +109,8 @@ pub(crate) fn identity_key(identity: &ItemIdentity, hash: Option<&str>) -> Map<S
     key
 }
 
-pub(crate) fn draft(kind: EntryKind, key: Map<String, Value>, rev: u64, after: Value, ctx: &SaveContext) -> EntryDraft {
+/// One journal draft of a value kind (public from WP-0361 for `voxvulgi_subjects`).
+pub fn draft(kind: EntryKind, key: Map<String, Value>, rev: u64, after: Value, ctx: &SaveContext) -> EntryDraft {
     EntryDraft {
         kind,
         key,
@@ -125,12 +127,13 @@ pub(crate) fn draft(kind: EntryKind, key: Map<String, Value>, rev: u64, after: V
 
 /// Operation replay against a row's last operation (decision save-sequence, idempotency).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Replay {
+pub enum Replay {
     Other,
     Same,
 }
 
-pub(crate) fn replay(last_op_id: Option<&str>, last_op_hash: Option<&str>, ctx: &SaveContext) -> Result<Replay, SbError> {
+/// Public from WP-0361 for `voxvulgi_subjects`.
+pub fn replay(last_op_id: Option<&str>, last_op_hash: Option<&str>, ctx: &SaveContext) -> Result<Replay, SbError> {
     if last_op_id != Some(ctx.op_id.as_str()) {
         return Ok(Replay::Other);
     }
@@ -146,7 +149,8 @@ pub(crate) fn replay(last_op_id: Option<&str>, last_op_hash: Option<&str>, ctx: 
 
 /// Refuse a chunk whose journal lines would pass MAX_CHUNK_BYTES (estimate: draft JSON plus the
 /// line header of about 128 bytes each).
-pub(crate) fn check_chunk_bytes(entries: &[EntryDraft]) -> Result<(), SbError> {
+/// Public from WP-0361 for `voxvulgi_subjects`.
+pub fn check_chunk_bytes(entries: &[EntryDraft]) -> Result<(), SbError> {
     let bytes: usize = entries
         .iter()
         .map(|e| serde_json::to_vec(e).map(|v| v.len()).unwrap_or(usize::MAX / 2) + 128)
@@ -160,7 +164,8 @@ pub(crate) fn check_chunk_bytes(entries: &[EntryDraft]) -> Result<(), SbError> {
     Ok(())
 }
 
-pub(crate) fn rows_param(rows: Vec<(String, u64, Value)>) -> (Value, Vec<(String, u64)>) {
+/// `(params {rows}, expected)` of a conditional commit (public from WP-0361 for `voxvulgi_subjects`).
+pub fn rows_param(rows: Vec<(String, u64, Value)>) -> (Value, Vec<(String, u64)>) {
     let expected = rows.iter().map(|(key, rev, _)| (key.clone(), *rev)).collect();
     let rows: Vec<Value> = rows
         .into_iter()

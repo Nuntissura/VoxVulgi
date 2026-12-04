@@ -8,6 +8,7 @@ import type { GalleryState } from "./Gallery";
 import { NoteEditor } from "./NoteEditor";
 import { SourcebookHelp } from "./SourcebookHelp";
 import { ViewerMoves, ViewerTagRows, useViewerTags } from "./ViewerTags";
+import { ViewerBookButton, ViewerBookStatus, ViewerWhoRows, useViewerWho } from "./ViewerWho";
 import { SB_IDS, SLIDESHOW_INTERVAL_MS, hasTile, itemTitle, kindWord, mediaKind, nextSlideshowIndex, viewerFacts } from "./galleryModel";
 import { setHiddenEverywhere, toSourcebookError } from "./sourcebookApi";
 import { isFullRow } from "./galleryCollection";
@@ -35,9 +36,11 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
   const [openError, setOpenError] = useState("");
   const [waiting, setWaiting] = useState(false);
   const tags = useViewerTags(gallery, item, state.index);
+  const who = useViewerWho(gallery, item);
+  const clearBookStatus = who.clearStatus;
 
   // Moving to another item drops the last save line; only a shrinking result set keeps it (see saveLine).
-  const show = useCallback((index: number, slideshow = false) => { setSave(null); setHide(null); setViewer({ index, slideshow }); }, [setViewer]);
+  const show = useCallback((index: number, slideshow = false) => { setSave(null); setHide(null); clearBookStatus(); setViewer({ index, slideshow }); }, [setViewer, clearBookStatus]);
   const move = useCallback((delta: number) => {
     if (total <= 0) return;
     show(Math.min(total - 1, Math.max(0, state.index + delta)));
@@ -136,7 +139,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
   // The save line stays after the saved item left the result set (un-favouriting in the Favourites kind).
   const savedElsewhere = save !== null && save.itemId !== item?.id;
   const word = kind ? kindWord(kind) : "";
-  const facts = item && full ? viewerFacts(item) : [];
+  const facts = item && full ? viewerFacts(item, who.dateFact) : [];
   const position = total > 0 ? { text: `${state.index + 1} / ${gallery.totalText}`, label: `Item ${state.index + 1} of ${gallery.totalText}` }
     : empty ? { text: "0 / 0", label: "No items in this view" } : { text: "… / …", label: "Loading items" };
   return <div className="sb-viewer" role="dialog" aria-modal="true" aria-label="Viewer" data-testid="sb-viewer" data-no-drag="true" data-slideshow={state.slideshow ? "on" : "off"}>
@@ -145,6 +148,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
       <span className="sb-spacer" />
       <span className="sb-viewer-pos" data-testid="sb-viewer-position" aria-label={position.label}>{position.text}</span>
       {tags.albumId ? <span className="sb-viewer-album" data-testid="sb-viewer-album">Album: {tags.nameOf(tags.albumId)}</span> : null}
+      {gallery.subjectId ? <span className="sb-viewer-album" data-testid="sb-viewer-subject">Subject: {gallery.subjectLabel(gallery.subjectId)}</span> : null}
       <span className="sb-spacer" />
       <button type="button" aria-pressed={state.slideshow} disabled={empty} data-agent-action-id={SB_IDS.viewerSlideshow} data-agent-effect-class="read_only" onClick={() => show(state.index, !state.slideshow)}>{state.slideshow ? "❚❚ Pause" : "▶ Slideshow"}</button>
       <button type="button" className="sb-help-btn" aria-label="Help for the viewer" aria-expanded={helpOpen} data-agent-action-id={SB_IDS.viewerHelp} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
@@ -165,6 +169,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
     <div className="sb-viewer-meta">
       <div className="sb-viewer-about">
       {item && !full ? <p className="sb-viewer-wait" role="status" data-testid="sb-viewer-details-wait">{gallery.status.fullError ? `Could not load the details: ${gallery.status.fullError}` : "Loading details…"}</p> : null}
+      {item ? <ViewerWhoRows who={who} /> : null}
       <dl className="sb-facts" data-testid="sb-viewer-facts" data-full-row={full ? "true" : "false"}>
         {facts.map((fact) => <div key={fact.label} className="sb-fact">
           <dt>{fact.label}</dt>
@@ -179,6 +184,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
         {save?.state === "saving" ? <span className="sb-savestate" role="status">Saving…</span> : null}
         {save?.state === "saved" ? <span className="sb-savestate" role="status">{savedElsewhere ? "Saved. It is no longer in this view." : "Saved"}</span> : null}
         {save?.state === "error" ? <span className="sb-saveerror" role="alert">{save.message}</span> : null}
+        {item ? <ViewerBookButton who={who} /> : null}
         {item ? hidden
           ? <button type="button" disabled={hide?.state === "saving"} data-agent-action-id={SB_IDS.viewerUnhide} data-agent-effect-class="reversible_state_change" onClick={() => void changeHidden(item.id, false)}>Show again</button>
           : <button type="button" disabled={hide?.state === "saving"} data-agent-action-id={SB_IDS.viewerHide} data-agent-effect-class="reversible_state_change" onClick={() => void changeHidden(item.id, true)}>Hide everywhere</button>
@@ -187,6 +193,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
         {hide?.state === "hidden" ? <span className="sb-savestate" role="status" data-testid="sb-viewer-hide-state">Hidden everywhere. <button type="button" className="sb-btn-small" data-agent-action-id={SB_IDS.viewerHideUndo} data-agent-effect-class="reversible_state_change" onClick={() => void changeHidden(hide.itemId, false)}>Undo</button></span> : null}
         {hide?.state === "shown" ? <span className="sb-savestate" role="status" data-testid="sb-viewer-hide-state">Shown again</span> : null}
         {hide?.state === "error" ? <span className="sb-saveerror" role="alert">{hide.message}</span> : null}
+        <ViewerBookStatus who={who} />
         {item ? <ViewerMoves tags={tags} position={position.text.replace(" / ", " of ")} /> : null}
         {gallery.saveNotice ? <span className="sb-saveerror" role="alert">{gallery.saveNotice}</span> : null}
         {item && kind === "video" ? <button type="button" onClick={() => void openPathBestEffort(item.media_path).catch((error: unknown) => setOpenError(String(error)))}>Open in your player</button> : null}

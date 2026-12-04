@@ -10,7 +10,7 @@ fn library(store: &FakeStore, n: usize) -> Vec<String> {
 }
 
 fn bulk(action: Action, tag: &str, ids: &[String]) -> BulkInput {
-    BulkInput { action, tag_id: tag.to_owned(), target: BulkTarget::Items { item_ids: ids.to_vec() } }
+    BulkInput { action, tag_id: tag.to_owned(), subject_id: None, target: BulkTarget::Items { item_ids: ids.to_vec() } }
 }
 
 fn quiet(_: Progress) {}
@@ -67,7 +67,7 @@ fn wp0360_bulk_view_over_cap_refused_before_write() {
     store.tag(&t(1), "tag", "stage");
     let host = FakeHost::new(&store);
     *host.view.lock().unwrap() = Some(ViewIds { ids: (0..MAX_VIEW_ITEMS + 1).map(|i| format!("v{i}")).collect(), over_cap: true });
-    let input = BulkInput { action: Action::Link, tag_id: t(1), target: BulkTarget::View { view: json!({"view": "all"}) } };
+    let input = BulkInput { action: Action::Link, tag_id: t(1), subject_id: None, target: BulkTarget::View { view: json!({"view": "all"}) } };
     let error = run_bulk(&store, &host, &input, &quiet, &CancelFlag::new()).unwrap_err();
     assert_eq!(error.code, ErrorCode::TooLarge);
     assert!(error.message.contains("more than 20,000 items"), "{}", error.message);

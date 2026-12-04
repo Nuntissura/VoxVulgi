@@ -14,6 +14,10 @@
 //!
 //! WP-0360 adds tags and albums (`collections`) and moves the engine-free gallery plans and the
 //! repair planner to `voxvulgi_sourcebook`; the host keeps the engine calls and the wiring.
+//!
+//! WP-0361 adds subjects, linked subscriptions and books (`subjects`): the records live in
+//! `voxvulgi_subjects`; the host reads the operator's subscriptions only through the engine's four
+//! public subscription read functions and never writes an archiver row.
 
 mod binding;
 mod collections;
@@ -29,6 +33,7 @@ mod restore_host;
 mod runs;
 mod save;
 mod schema;
+mod subjects;
 mod upkeep;
 #[cfg(test)]
 mod store_tests;
@@ -54,6 +59,7 @@ pub use schema::{RepairReport, SchemaReport, REPAIR_BUDGET};
 pub use voxvulgi_kernel::{
     lock_order, CancelFlag, CommandDescriptor, Effect, ErrorCode, SaveGate, SbError, StoreError, StorePort,
 };
+pub(crate) use voxvulgi_sourcebook::save::SavesState;
 
 /// Which profile the app runs: the operator's installed profile, the hidden installed-layout
 /// proof copy, or the isolated `--agent-headless` copy (the only one serving proof commands).
@@ -91,31 +97,6 @@ pub struct CommandRequest {
     pub actor_verified: bool,
     pub surface: Surface,
     pub cancel: CancelFlag,
-}
-
-/// Whether saves may run, and why not.
-#[derive(Default)]
-pub(crate) struct SavesState {
-    state: Mutex<(bool, Option<String>)>,
-}
-
-impl SavesState {
-    pub(crate) fn new(enabled: bool, reason: Option<String>) -> Self {
-        SavesState { state: Mutex::new((enabled, reason)) }
-    }
-    pub(crate) fn get(&self) -> (bool, Option<String>) {
-        self.state.lock().map(|s| s.clone()).unwrap_or((false, Some("Sourcebook state is unavailable; restart VoxVulgi.".into())))
-    }
-    pub(crate) fn disable(&self, reason: &str) {
-        if let Ok(mut state) = self.state.lock() {
-            *state = (false, Some(reason.to_owned()));
-        }
-    }
-    pub(crate) fn set(&self, enabled: bool, reason: Option<String>) {
-        if let Ok(mut state) = self.state.lock() {
-            *state = (enabled, reason);
-        }
-    }
 }
 
 /// Operation ids of saves this process has seen, for `sourcebook.operation.cancel`.
@@ -178,6 +159,11 @@ pub struct Host {
     pub(crate) upkeep_cancel: voxvulgi_kernel::CancelFlag,
     pub(crate) upkeep_thread: Mutex<Option<JoinHandle<()>>>,
     pub(crate) started_ms: i64,
+    /// WP-0361: when each subject's book last started a book-open sync (at most once per 10 minutes).
+    pub(crate) book_opens: Mutex<BTreeMap<String, std::time::Instant>>,
+    /// WP-0361: set by `start_upkeep` (called only where the queue runs): book-open syncs start
+    /// only then, so never in Safe Mode (VV-0361-TD-015).
+    pub(crate) queue_runs: AtomicBool,
 }
 
 impl Host {
@@ -253,6 +239,7 @@ impl Host {
     /// after start, then every 24 hours). Called from publish only where the queue runs, so never
     /// in Safe Mode.
     pub fn start_upkeep(self: &Arc<Self>) {
+        self.queue_runs.store(true, Ordering::SeqCst);
         upkeep::start(self);
     }
 

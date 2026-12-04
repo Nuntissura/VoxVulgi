@@ -9,7 +9,9 @@ import { BulkRunLine, useTagRuns, type RunTarget } from "./BulkRunLine";
 import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFolderBar";
 import { GalleryTile } from "./GalleryTile";
 import { SelectionBar, type SelectionAction } from "./SelectionBar";
-import { FilterLine, TagDrawer, TagMenu } from "./TagMenus";
+import { FilterLine, SubjectMenu, useBookOpen, useBookUpdate } from "./SubjectMenu";
+import { TagDrawer, TagMenu } from "./TagMenus";
+import { createSubjectCatalog, labelOf, tileWhoText } from "./subjectCatalog";
 import { GALLERY_PAGE_SIZE, createGalleryCollection, exactTotal, galleryCountText, galleryRequest, galleryTotalText, isFullRow } from "./galleryCollection";
 import {
   CAPTIONS_KEY,
@@ -36,11 +38,13 @@ const ROW_GAP = 14;
 /** Title, source and date, and (WP-0360) the tag chip line. */
 const CAPTION_HEIGHT = 58;
 
-/** A full row replaces the lean one; the lean row's Find and tag marks stay when the full row has none. */
+/** A full row replaces the lean one; the lean row's Find, tag, subject and book marks stay when the full row has none. */
 function withMarks(lean: GalleryItem, full: GalleryItem | undefined): GalleryItem {
   if (!full) return lean;
   const keep = (full.sb_match == null && lean.sb_match != null) || (full.sb_tag_ids === undefined && lean.sb_tag_ids !== undefined);
-  return keep ? { ...full, sb_match: full.sb_match ?? lean.sb_match, sb_tag_ids: full.sb_tag_ids ?? lean.sb_tag_ids, sb_tag_more: full.sb_tag_more ?? lean.sb_tag_more } : full;
+  const merged = keep ? { ...full, sb_match: full.sb_match ?? lean.sb_match, sb_tag_ids: full.sb_tag_ids ?? lean.sb_tag_ids, sb_tag_more: full.sb_tag_more ?? lean.sb_tag_more } : full;
+  const keepWho = (full.sb_who === undefined && lean.sb_who !== undefined) || (full.sb_book == null && lean.sb_book != null);
+  return keepWho ? { ...merged, sb_who: full.sb_who ?? lean.sb_who, sb_who_more: full.sb_who_more ?? lean.sb_who_more, sb_book: full.sb_book ?? lean.sb_book } : merged;
 }
 
 function readPreference(key: string): string | null {
@@ -83,6 +87,12 @@ export function useGallery(visible: boolean) {
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [tagMarks, setTagMarks] = useState<ReadonlyMap<string, string[]>>(() => new Map());
+  // WP-0361: the Subject filter (one book at a time), "Everything from this source", and the subjects list.
+  const [subjectId, setSubjectId] = useState<string | null>(null);
+  const [source, setSource] = useState<{ key: string; label: string } | null>(null);
+  const subjects = useMemo(() => createSubjectCatalog(), []);
+  const subjectsState = useSyncExternalStore(subjects.subscribe, subjects.snapshot);
+  const [whoMarks, setWhoMarks] = useState<ReadonlyMap<string, string[]>>(() => new Map());
   const [refreshWanted, setRefreshWanted] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, 0]);
   const [grid, setGrid] = useState({ width: 0, height: 0 });
@@ -101,6 +111,7 @@ export function useGallery(visible: boolean) {
   }, [setFavourites]);
   useEffect(() => { if (visible) setFavourites(readFavourites()); }, [visible, setFavourites]);
   useEffect(() => { if (visible) void catalog.refresh(); }, [visible, catalog]);
+  useEffect(() => { if (visible) void subjects.refresh(); }, [visible, subjects]);
 
   useEffect(() => {
     registry.setPage({ mounted: true, visible });
@@ -108,7 +119,8 @@ export function useGallery(visible: boolean) {
   useEffect(() => () => registry.setPage({ mounted: false, visible: false }), [registry]);
 
   const favouriteIds = kind === "favourites" ? [...favourites] : [];
-  const request = useMemo(() => galleryRequest(kind, query, favouriteIds, { tagIds, albumId }), [kind, query, favouriteIds.join("\n"), tagIds.join("\n"), albumId]);
+  const sourceKey = source?.key ?? null;
+  const request = useMemo(() => galleryRequest(kind, query, favouriteIds, { tagIds, albumId, subjectId, sourceKey }), [kind, query, favouriteIds.join("\n"), tagIds.join("\n"), albumId, subjectId, sourceKey]);
   const queryKey = useMemo(() => JSON.stringify(request), [request]);
   const collection = useMemo(() => createGalleryCollection(request), [request]);
   const rows = usePagedRows<GalleryItem>({ queryKey, enabled: visible, pageSize: GALLERY_PAGE_SIZE, loadPage: collection.loadPage });
@@ -267,7 +279,25 @@ export function useGallery(visible: boolean) {
       setTagIds((current) => current.filter((id) => id !== tagId));
       setAlbumId((current) => (current === tagId ? null : current));
     },
-    clearFilters: () => { setTagIds([]); setAlbumId(null); },
+    clearFilters: () => { setTagIds([]); setAlbumId(null); setSubjectId(null); setSource(null); },
+    // WP-0361 subjects, books and sources.
+    subjects,
+    subjectsState,
+    subjectId,
+    source,
+    /** One subject at a time: choosing another replaces it, choosing it again turns it off (VV-0361-POLICY-023). */
+    chooseSubject: (id: string) => { setNotice(""); setSubjectId((current) => (current === id ? null : id)); },
+    removeSubject: () => setSubjectId(null),
+    removeSource: () => setSource(null),
+    /** Open book: the gallery with that subject's book (from the subject page). */
+    showBook: (id: string) => { setNotice(""); setSource(null); setSubjectId(id); setViewer(null); },
+    /** Everything from this source (subject page, viewer): that source's items, without a Subject filter. */
+    showSource: (key: string, label: string) => { setNotice(""); setSubjectId(null); setSource({ key, label }); setViewer(null); },
+    /** A tile's subject chips: the row's marks, or the books the viewer read after a change in this session. */
+    whoOf: (item: GalleryItem) => (whoMarks.has(item.id) ? tileWhoText(subjectsState, (whoMarks.get(item.id) ?? []).slice(0, 3), Math.max(0, (whoMarks.get(item.id) ?? []).length - 3)) : tileWhoText(subjectsState, item.sb_who, item.sb_who_more ?? 0)),
+    markWho: (itemId: string, ids: string[]) => setWhoMarks((current) => new Map(current).set(itemId, ids)),
+    /** "Summer (ODD YOUTH)" for the filter line, the viewer's top bar and the run line. */
+    subjectLabel: (id: string | null) => (id ? labelOf(subjectsState, id) : ""),
     /** A deleted or merged tag leaves the filters. */
     forgetTag: (tagId: string) => {
       setTagIds((current) => current.filter((id) => id !== tagId));
@@ -280,6 +310,7 @@ export function useGallery(visible: boolean) {
     refreshView: () => {
       collection.dropFull();
       setTagMarks(new Map());
+      setWhoMarks(new Map());
       setRefreshWanted((value) => value + 1);
     },
     selecting,
@@ -323,8 +354,18 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
     if (what.hidden) gallery.clearPicks();
     void gallery.catalog.refresh();
+    void gallery.subjects.refresh();
     gallery.refreshView();
-  });
+  }, undefined, gallery.subjectsState);
+  // WP-0361: a book opened by the Subject filter updates behind the view; its status shares the filter line.
+  const book = useBookUpdate(() => { gallery.refreshView(); void gallery.subjects.refresh(); });
+  useBookOpen(gallery.subjectId, book);
+  // The book's first page may answer the open-sync run id too; the same run is followed once.
+  const pageSync = gallery.status.syncRunId;
+  const trackRef = useRef(book.track);
+  trackRef.current = book.track;
+  useEffect(() => { if (pageSync && gallery.subjectId) trackRef.current(pageSync, "gallery"); }, [pageSync, gallery.subjectId]);
+  const inBook = gallery.subjectId !== null;
   const countText = rows.error ? "Could not load items" : rows.loading && rows.total === 0 ? "Loading…" : gallery.countText;
   /** "This view": the backend walks the whole filtered view; the count only words the question. */
   const viewTarget = (): RunTarget => {
@@ -335,6 +376,12 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
   const onSelection = (action: SelectionAction) => {
     const ids = [...gallery.picked];
     if (action === "hide") { void runs.hide(ids); return; }
+    if (action === "book_add") { runs.askBook({ book: "book_add", target: { kind: "selection", ids }, subjectId: null, exclude: gallery.subjectId }); return; }
+    if (action === "book_remove" || action === "book_hide" || action === "book_show") {
+      const bookAction = action === "book_remove" ? "book_remove_added" : action;
+      runs.askBook({ book: bookAction, target: { kind: "selection", ids }, subjectId: gallery.subjectId });
+      return;
+    }
     runs.ask({ action: action === "untag" || action === "album_remove" ? "unlink" : "link", tagKind: action === "album_add" || action === "album_remove" ? "album" : "tag", target: { kind: "selection", ids } });
   };
   const newAlbum = async (name: string): Promise<string | null> => {
@@ -372,6 +419,7 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
           onChange={(event) => gallery.setFindText(event.currentTarget.value)}
         />
       </label>
+      <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
       <TagMenu kind="tag" catalog={gallery.catalogState} active={gallery.tagIds} busy={runs.running} onChoose={gallery.toggleTagFilter} onOpen={() => void gallery.catalog.refresh()}
         onViewRun={() => runs.ask({ action: "link", tagKind: "tag", target: viewTarget() })} onManage={() => setDrawer("tag")} />
       <TagMenu kind="album" catalog={gallery.catalogState} active={gallery.albumId ? [gallery.albumId] : []} busy={runs.running} onChoose={gallery.chooseAlbum} onOpen={() => void gallery.catalog.refresh()}
@@ -409,9 +457,10 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
     </div>
     <FacialFolderBar facial={facial} />
     {gallery.picked.size > 0
-      ? <SelectionBar count={gallery.picked.size} busy={runs.running} onAction={onSelection} onClear={gallery.clearPicks} />
-      : <FilterLine catalog={gallery.catalogState} tagIds={gallery.tagIds} albumId={gallery.albumId} onRemove={gallery.removeFilter} onClear={gallery.clearFilters} />}
-    <BulkRunLine runs={runs} catalog={gallery.catalogState} />
+      ? <SelectionBar count={gallery.picked.size} busy={runs.running} onAction={onSelection} onClear={gallery.clearPicks} inBook={inBook} />
+      : <FilterLine catalog={gallery.catalogState} tagIds={gallery.tagIds} albumId={gallery.albumId} onRemove={gallery.removeFilter} onClear={gallery.clearFilters} subject={gallery.subjectId ? { id: gallery.subjectId, label: gallery.subjectLabel(gallery.subjectId) } : null} source={gallery.source} onRemoveSubject={gallery.removeSubject} onRemoveSource={gallery.removeSource} book={book} />}
+    <BulkRunLine runs={runs} catalog={gallery.catalogState} subjects={gallery.subjectsState} />
+    {inBook && gallery.kind === "hidden" ? <p className="sb-notice sb-muted" data-testid="sb-book-hidden-note">Hidden in the book of {gallery.subjectLabel(gallery.subjectId)}. Open an item for “Show in this book again” or “Show again”.</p> : null}
     {gallery.notice ? <p className="sb-notice" role="status">{gallery.notice}</p> : null}
     {gallery.saveNotice ? <p className="sb-notice" role="alert">{gallery.saveNotice} <button type="button" className="sb-btn-small" data-agent-action-id="sb-gallery-save-notice-close" data-agent-effect-class="read_only" onClick={() => gallery.setSaveNotice("")}>Dismiss</button></p> : null}
     {rows.error ? <p className="sb-notice" role="alert">Could not load the gallery: {rows.error} <button type="button" className="sb-btn-small" data-agent-action-id="sb-gallery-retry" data-agent-effect-class="read_only" onClick={rows.retry}>Retry</button></p> : null}
@@ -434,6 +483,9 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
           selecting={gallery.selecting}
           picked={gallery.picked.has(item.id)}
           onPick={gallery.togglePick}
+          who={gallery.whoOf(item)}
+          inBook={inBook}
+          hiddenEverywhere={gallery.isHidden(item)}
         />}
         renderPlaceholder={(index) => <div className="sb-tile-placeholder" style={{ height: gallery.rowHeight - ROW_GAP }} aria-label={`Loading item ${index + 1}`} />}
         onRangeChange={gallery.onRangeChange}

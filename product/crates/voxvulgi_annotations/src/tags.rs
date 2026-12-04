@@ -159,7 +159,15 @@ fn nfc() -> ComposingNormalizerBorrowed<'static> {
 /// The display name (decision tag-names): refuses a control character (Cc), U+2028, U+2029 and
 /// U+FFFD; then NFC, trimmed, every run of Unicode white space as one U+0020; refuses an empty
 /// result (INVALID_INPUT) and more than [`MAX_TAG_CHARS`] characters (TOO_LARGE). ZWJ and ZWNJ stay.
+/// Calls [`normalise_display_name`] (WP-0361), so tag behaviour and its sentences are unchanged.
 pub fn normalise_tag_name(text: &str) -> Result<String, SbError> {
+    normalise_display_name(text)
+}
+
+/// A display name of a tag, album or subject (WP-0361, VV-0361-TD-006): the rule of
+/// [`normalise_tag_name`] with sentences that say "name": refuses Cc, U+2028, U+2029 and U+FFFD;
+/// NFC, trimmed, white space collapsed to one U+0020; 1 to [`MAX_TAG_CHARS`] (64) characters.
+pub fn normalise_display_name(text: &str) -> Result<String, SbError> {
     if let Some(c) = text.chars().find(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FFFD}')) {
         return Err(SbError::invalid_input(format!(
             "Remove the control or line-break character U+{:04X} from the name and save again.",
@@ -180,6 +188,11 @@ pub fn normalise_tag_name(text: &str) -> Result<String, SbError> {
         ));
     }
     Ok(name)
+}
+
+/// Unicode NFC of `text`, nothing else (WP-0361: YouTube handles in profile links).
+pub fn nfc_text(text: &str) -> String {
+    nfc().normalize(text).into_owned()
 }
 
 /// The comparison key `name_fold`: NFC(to_lowercase(NFC(name))), a canonical caseless match
@@ -832,6 +845,42 @@ mod tests {
         assert_eq!(long.code, ErrorCode::TooLarge);
         assert!(long.message.contains("65 characters"), "{}", long.message);
         for error in [normalise_tag_name("").unwrap_err(), normalise_tag_name("a\u{2028}").unwrap_err(), long] {
+            assert!(error.message.ends_with('.'), "{}", error.message);
+        }
+    }
+
+    #[test]
+    fn wp0361_display_name_neutral_sentences() {
+        // normalise_display_name holds the rule; normalise_tag_name gives exactly its answers
+        let inputs = [
+            "Summer", "  Summer   ODD  ", "\u{1109}\u{1165}\u{11BC}\u{1106}\u{1165}", "\u{C368}\u{BA38}", "Lee\u{00A0}Eunseo", "",
+            "   ", "a\tb", "a\u{2028}b", "a\u{FFFD}", "\u{928}\u{94D}\u{200D}",
+        ];
+        let long = "x".repeat(MAX_TAG_CHARS + 1);
+        for input in inputs.iter().copied().chain([long.as_str()]) {
+            let display = normalise_display_name(input);
+            let tag = normalise_tag_name(input);
+            match (&display, &tag) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{input:?}"),
+                (Err(a), Err(b)) => assert_eq!((a.code, &a.message), (b.code, &b.message), "{input:?}"),
+                _ => panic!("{input:?}: {display:?} vs {tag:?}"),
+            }
+        }
+        assert_eq!(normalise_display_name("  Summer   ODD  ").unwrap(), "Summer ODD");
+        // decomposed and composed Hangul are one name
+        assert_eq!(normalise_display_name("\u{110A}\u{1165}\u{1106}\u{1165}").unwrap(), normalise_display_name("\u{C368}\u{BA38}").unwrap());
+        // the sentences say "name", never "tag" or "album"
+        let errors = [
+            normalise_display_name("").unwrap_err(),
+            normalise_display_name("a\u{2028}").unwrap_err(),
+            normalise_display_name(&long).unwrap_err(),
+        ];
+        assert_eq!(errors[0].code, ErrorCode::InvalidInput);
+        assert_eq!(errors[1].code, ErrorCode::InvalidInput);
+        assert_eq!(errors[2].code, ErrorCode::TooLarge);
+        for error in errors {
+            assert!(error.message.contains("name"), "{}", error.message);
+            assert!(!error.message.to_lowercase().contains("tag") && !error.message.to_lowercase().contains("album"), "{}", error.message);
             assert!(error.message.ends_with('.'), "{}", error.message);
         }
     }

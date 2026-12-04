@@ -9,11 +9,16 @@ import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sour
  * sourcebook.gallery.rows in small batches, only for tiles in view and for the viewer. The total comes from
  * sourcebook.gallery.count, asked after the first page.
  */
-export type GalleryCursor = { created_at_ms: number; item_id: string; pos?: string | null; find_pos?: number | null };
-/** WP-0360: `tag_ids` (0 to 4 tags, an item must carry all) and `album_id` (0 or 1 album) filter every view. */
-export type GalleryRequest = { view: GalleryKind; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null };
-export type GalleryFilters = { tagIds?: readonly string[]; albumId?: string | null };
-export type GalleryPageAnswer = { rows: GalleryItem[]; next_cursor: GalleryCursor | null; plan: string; chunks: number; scanned: number; elapsed_ms: number };
+/** WP-0361: a book view's cursor may carry book_when_ms (VV-0361-TD-030); it is passed back unread. */
+export type GalleryCursor = { created_at_ms: number; item_id: string; pos?: string | null; find_pos?: number | null; book_when_ms?: number | null };
+/**
+ * WP-0360: `tag_ids` (0 to 4 tags, an item must carry all) and `album_id` (0 or 1 album) filter every view. WP-0361:
+ * `subject_id` (0 or 1, the book of that subject) and `source_key` (0 or 1, "Everything from this source").
+ */
+export type GalleryRequest = { view: GalleryKind; query: string | null; favourite_ids: string[]; tag_ids: string[]; album_id: string | null; subject_id: string | null; source_key: string | null };
+export type GalleryFilters = { tagIds?: readonly string[]; albumId?: string | null; subjectId?: string | null; sourceKey?: string | null };
+/** WP-0361: the first page of a book (subject_id, no cursor) also answers the book's open-sync run id (MT-04, relayed by the lead). */
+export type GalleryPageAnswer = { rows: GalleryItem[]; next_cursor: GalleryCursor | null; plan: string; chunks: number; scanned: number; elapsed_ms: number; sync_run_id?: string | null };
 export type GalleryRowsAnswer = { rows: GalleryItem[]; missing: string[]; elapsed_ms: number };
 export type GalleryCountAnswer = { total: number; exact: boolean; elapsed_ms: number };
 export type GalleryCall = <T>(command: string, input: Record<string, unknown>, view: GalleryKind) => Promise<T>;
@@ -41,6 +46,8 @@ export type GalleryCollectionStatus = {
   /** Ids sourcebook.gallery.rows reported as gone; the view re-reads when this grows. */
   missing: number;
   fullError: string | null;
+  /** WP-0361: the book update the view's first page answered (sync_run_id), followed on the filter line. */
+  syncRunId: string | null;
 };
 
 export function galleryRequest(kind: GalleryKind, query: string, favouriteIds: readonly string[], filters: GalleryFilters = {}): GalleryRequest {
@@ -50,14 +57,22 @@ export function galleryRequest(kind: GalleryKind, query: string, favouriteIds: r
     favourite_ids: kind === "favourites" ? [...favouriteIds] : [],
     tag_ids: [...(filters.tagIds ?? [])],
     album_id: filters.albumId ?? null,
+    subject_id: filters.subjectId ?? null,
+    source_key: filters.sourceKey ?? null,
   };
 }
 
 /**
  * Album order (pos) and Find order (find_pos) continue only from the server's own cursor (VV-0360-TD-016:
  * next_cursor is passed back unread); a row's keyset continues the date-ordered plans (all, kinds, tag views).
+ * WP-0361: a book (book_when_ms, item_id) and a source view (sorted like a book) also continue only from the
+ * server's cursor, since a lean row does not carry their ordering key.
  */
-export const keysetPlan = (request: GalleryRequest): boolean => request.album_id === null && request.query === null;
+export const keysetPlan = (request: GalleryRequest): boolean =>
+  request.album_id === null && request.query === null && (request.subject_id ?? null) === null && (request.source_key ?? null) === null;
+
+/** The filters every view call carries (page, count; rows takes the Subject and source filters for its marks). */
+const viewFilters = (request: GalleryRequest) => ({ tag_ids: request.tag_ids, album_id: request.album_id, subject_id: request.subject_id ?? null, source_key: request.source_key ?? null });
 
 const defaultCall: GalleryCall = (command, input, view) => sourcebookInvoke(command, input, { requestId: sourcebookRequestId(command, view) });
 
@@ -114,11 +129,12 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
   let fullFlight = false;
   let fullVersion = 0;
   let fullError: string | null = null;
-  let snapshot: GalleryCollectionStatus = { known: 0, more: true, count: null, countError: null, fullVersion: 0, missing: 0, fullError: null };
+  let syncRunId: string | null = null;
+  let snapshot: GalleryCollectionStatus = { known: 0, more: true, count: null, countError: null, fullVersion: 0, missing: 0, fullError: null, syncRunId: null };
   let chain: Promise<unknown> = Promise.resolve();
 
   const publish = () => {
-    snapshot = { known, more: end === null, count, countError, fullVersion, missing: missing.size, fullError };
+    snapshot = { known, more: end === null, count, countError, fullVersion, missing: missing.size, fullError, syncRunId };
     for (const listener of [...listeners]) listener();
   };
 
@@ -133,7 +149,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
   const startCount = (forEpoch: number) => {
     if (countStarted || end !== null) return;
     countStarted = true;
-    call<GalleryCountAnswer>("sourcebook.gallery.count", { view: request.view, favourite_ids: favouriteIds(), query: request.query, tag_ids: request.tag_ids, album_id: request.album_id }, request.view)
+    call<GalleryCountAnswer>("sourcebook.gallery.count", { view: request.view, favourite_ids: favouriteIds(), query: request.query, ...viewFilters(request) }, request.view)
       .then((answer) => {
         if (forEpoch !== epoch) return;
         if (!Number.isSafeInteger(answer.total) || answer.total < 0) throw new Error("The gallery count was not a whole number.");
@@ -175,7 +191,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
       const first = page === 0 && rows.length === 0 && cursor === null;
       const limit = first ? P : Math.min(200, Math.max(need + drop, GALLERY_LATER_LIMIT));
       const from = cursor;
-      const answer = await call<GalleryPageAnswer>("sourcebook.gallery.page", { view: request.view, cursor: from, limit, favourite_ids: favouriteIds(), query: request.query, tag_ids: request.tag_ids, album_id: request.album_id }, request.view);
+      const answer = await call<GalleryPageAnswer>("sourcebook.gallery.page", { view: request.view, cursor: from, limit, favourite_ids: favouriteIds(), query: request.query, ...viewFilters(request) }, request.view);
       if (forEpoch !== epoch) return;
       if (!Array.isArray(answer.rows) || answer.rows.length > limit) throw new Error("The gallery page had more rows than asked for.");
       answer.rows.forEach((row, index) => {
@@ -183,6 +199,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
         rows.push(row);
         marks.push({ cursor: from, skip: index });
       });
+      if (from === null && request.subject_id && typeof answer.sync_run_id === "string" && answer.sync_run_id) syncRunId = answer.sync_run_id;
       cursor = answer.next_cursor ?? null;
       if (cursor === null) { ended = true; break; }
     }
@@ -228,7 +245,7 @@ export function createGalleryCollection(request: GalleryRequest, call: GalleryCa
     queue = queue.slice(FULL_ROWS_BATCH);
     fullFlight = true;
     try {
-      const answer = await call<GalleryRowsAnswer>("sourcebook.gallery.rows", { item_ids: batch, query: request.query }, request.view);
+      const answer = await call<GalleryRowsAnswer>("sourcebook.gallery.rows", { item_ids: batch, query: request.query, subject_id: request.subject_id ?? null, source_key: request.source_key ?? null }, request.view);
       for (const row of answer.rows ?? []) full.set(row.id, row);
       for (const id of answer.missing ?? []) missing.add(id);
       fullError = null;

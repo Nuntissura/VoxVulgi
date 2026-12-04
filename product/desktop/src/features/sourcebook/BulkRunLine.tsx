@@ -13,11 +13,13 @@ import {
   runErrorCode,
   runErrorText,
   setHiddenEverywhere,
+  startBookBulk,
   startBulk,
   startBulkUndo,
   startTagRetire,
   toSourcebookError,
   type BulkAction,
+  type BulkBookAction,
   type BulkReport,
   type RunPoll,
   type RunStatus,
@@ -25,14 +27,18 @@ import {
   type TagKind,
 } from "./sourcebookApi";
 import { entriesOf, entryById, itemsText, type TagCatalogState } from "./tagCatalog";
+import { labelOf, sortedSubjects, subjectLabel, type SubjectCatalogState } from "./subjectCatalog";
 
 /**
  * WP-0360 run line (VV-0360-POLICY-009 to 012, POLICY-027): one status line under the toolbar, the pattern of
  * the Facial line, for tagging many items, album adds and removals, delete, merge, rename Undo, the selection's
  * Hide everywhere and every Undo. "This view" goes to the backend as the request, which walks it to its end.
+ * WP-0361 (VV-0361-POLICY-025, 045 c, i): the selection's book actions run the same way, with their own sentences.
  */
 export type RunTarget = { kind: "view"; count: number | null; plus: boolean } | { kind: "selection"; ids: string[] };
 export type RunAsk = { action: BulkAction; tagKind: TagKind; target: RunTarget };
+/** A book run: Add to book… asks which book; the others act on the book of the Subject filter (`subjectId`). */
+export type BookAsk = { book: BulkBookAction; target: RunTarget; subjectId: string | null; exclude?: string | null };
 
 type Undo =
   | { kind: "run"; runId: string }
@@ -44,11 +50,13 @@ export type RunWhat =
   | { kind: "bulk"; action: BulkAction; tagKind: TagKind; name: string }
   | { kind: "delete"; tagKind: TagKind; name: string; tagId: string }
   | { kind: "merge"; tagKind: TagKind; name: string; target: string; tagId: string }
+  | { kind: "book"; action: BulkBookAction; name: string }
   | { kind: "undo" };
 
 export type RunLineState =
   | { step: "idle" }
   | { step: "confirm"; ask: RunAsk; tagId: string }
+  | { step: "confirm"; book: BookAsk; subjectId: string }
   | { step: "over" }
   | { step: "running"; runId: string | null; verb: string; done: number; total: number; cancelling: boolean }
   | { step: "done"; text: string; extra: string; undo: Undo | null }
@@ -61,9 +69,20 @@ const verbOf = (what: RunWhat): string => {
       return what.action === "link" ? "Adding to the album" : "Removing from the album";
     case "delete": return "Deleting";
     case "merge": return "Merging";
+    case "book": return { book_add: "Adding to the book", book_remove_added: "Removing from the book", book_hide: "Hiding in the book", book_show: "Showing in the book" }[what.action];
     case "undo": return "Undoing";
   }
 };
+
+/** The fixed book run sentences of VV-0361-POLICY-045 (i), word for word ("1 item" singular). */
+export function bookSentence(action: BulkBookAction, name: string, changed: number, already: number): string {
+  switch (action) {
+    case "book_add": return `Added ${itemsText(changed)} to the book of ${name}; ${groupDigits(already)} ${already === 1 ? "was" : "were"} in it already.`;
+    case "book_remove_added": return `Removed ${itemsText(changed)} from the book of ${name}.`;
+    case "book_hide": return `Hidden ${itemsText(changed)} in the book of ${name}.`;
+    case "book_show": return `Shown ${itemsText(changed)} in the book of ${name} again.`;
+  }
+}
 
 /** The fixed status sentences of VV-0360-POLICY-027 (f). */
 export function doneSentence(what: RunWhat, report: BulkReport | null): string {
@@ -74,6 +93,7 @@ export function doneSentence(what: RunWhat, report: BulkReport | null): string {
       return what.action === "link" ? `Added ${itemsText(changed)} to the album ${what.name}.` : `Removed ${itemsText(changed)} from the album ${what.name}.`;
     case "delete": return what.tagKind === "tag" ? `Deleted the tag ${what.name}.` : `Deleted the album ${what.name}.`;
     case "merge": return `Merged ${what.name} into ${what.target}: ${itemsText(report?.items ?? changed)}.`;
+    case "book": return bookSentence(what.action, what.name, changed, report?.already ?? 0);
     case "undo": return `Undone: ${itemsText(changed)} put back.`;
   }
 }
@@ -109,7 +129,20 @@ export function askText(ask: RunAsk): { before: string; after: string } {
   return ask.action === "link" ? { before: `Add ${many} to the album`, after: "?" } : { before: `Remove ${many} from the album`, after: "?" };
 }
 
-export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, onChanged: (what: { tagRetired?: string; hidden?: boolean }) => void, pollMs = RUN_POLL_MS) {
+/** The question of a book run; Add to book… shows a book picker between `before` and `after`. */
+export function bookAskText(ask: BookAsk, name: string): { before: string; after: string; hint: string } {
+  const many = ask.target.kind === "view"
+    ? `the ${ask.target.count === null ? "" : `${groupDigits(ask.target.count)}${ask.target.plus ? "+" : ""} `}items of this view`
+    : `the ${groupDigits(ask.target.ids.length)} selected ${ask.target.ids.length === 1 ? "item" : "items"}`;
+  switch (ask.book) {
+    case "book_add": return { before: `Add ${many} to the book of`, after: "?", hint: "Added items stay in the book whatever their sources do." };
+    case "book_remove_added": return { before: `Remove ${many} from the book of ${name}?`, after: "", hint: "Only items you added leave; an item a source brings stays." };
+    case "book_hide": return { before: `Hide ${many} in the book of ${name}?`, after: "", hint: "They stay in the gallery, in other books and in the Media Library." };
+    case "book_show": return { before: `Show ${many} in the book of ${name} again?`, after: "", hint: "" };
+  }
+}
+
+export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, onChanged: (what: { tagRetired?: string; hidden?: boolean }) => void, pollMs = RUN_POLL_MS, subjects: SubjectCatalogState | null = null) {
   const [state, setState] = useState<RunLineState>({ step: "idle" });
   const poll = useRef<RunPoll<BulkReport> | null>(null);
   const stopHide = useRef(false);
@@ -119,7 +152,7 @@ export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, on
   // A question about "this view" belongs to the view it was asked for; another view drops it (runs and results stay).
   const viewKey = JSON.stringify(request);
   useEffect(() => {
-    setState((current) => (current.step === "confirm" && current.ask.target.kind === "view" ? { step: "idle" } : current));
+    setState((current) => (current.step === "confirm" && ("ask" in current ? current.ask.target : current.book.target).kind === "view" ? { step: "idle" } : current));
   }, [viewKey]);
 
   const running = state.step === "running";
@@ -166,10 +199,37 @@ export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, on
     setState({ step: "confirm", ask: next, tagId: preset });
   }, [running, catalog]);
 
-  const choose = useCallback((tagId: string) => setState((current) => (current.step === "confirm" ? { ...current, tagId } : current)), []);
+  const choose = useCallback((tagId: string) => setState((current) => (current.step === "confirm" && "ask" in current ? { ...current, tagId } : current)), []);
+
+  /** Opens the confirm line of a book run (selection only in this packet's UI; the backend also takes a view). */
+  const askBook = useCallback((next: BookAsk) => {
+    if (running) return;
+    if (next.target.kind === "selection" && (next.target.ids.length === 0 || next.target.ids.length > MAX_SELECTION)) return;
+    if (next.target.kind === "view" && next.target.count !== null && !next.target.plus && next.target.count > MAX_VIEW_ITEMS) { setState({ step: "over" }); return; }
+    const choices = subjects ? sortedSubjects(subjects).filter((entry) => entry.subject_id !== next.exclude) : [];
+    const preset = next.book === "book_add" ? (choices.length === 1 ? choices[0].subject_id : "") : next.subjectId ?? "";
+    setState({ step: "confirm", book: next, subjectId: preset });
+  }, [running, subjects]);
+
+  const chooseBook = useCallback((subjectId: string) => setState((current) => (current.step === "confirm" && "book" in current ? { ...current, subjectId } : current)), []);
+
+  const acceptBook = useCallback(async () => {
+    if (state.step !== "confirm" || !("book" in state) || !state.subjectId) return;
+    const { book: asked, subjectId } = state;
+    const what: RunWhat = { kind: "book", action: asked.book, name: subjects ? labelOf(subjects, subjectId) : "" };
+    const total = asked.target.kind === "selection" ? asked.target.ids.length : asked.target.count ?? 0;
+    try {
+      const target = asked.target.kind === "selection" ? { item_ids: [...asked.target.ids] } : { view: request };
+      const { run_id: runId } = await startBookBulk(asked.book, subjectId, target);
+      track(runId, what, total);
+    } catch (error) {
+      fail(error);
+    }
+  }, [state, subjects, request, track]);
 
   const accept = useCallback(async () => {
-    if (state.step !== "confirm" || !state.tagId) return;
+    if (state.step === "confirm" && "book" in state) { await acceptBook(); return; }
+    if (state.step !== "confirm" || !("ask" in state) || !state.tagId) return;
     const { ask: asked, tagId } = state;
     const entry = entryById(catalog, tagId);
     const what: RunWhat = { kind: "bulk", action: asked.action, tagKind: asked.tagKind, name: entry?.name ?? "" };
@@ -181,7 +241,7 @@ export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, on
     } catch (error) {
       fail(error);
     }
-  }, [state, catalog, request, track]);
+  }, [state, catalog, request, track, acceptBook]);
 
   const retire = useCallback(async (entry: TagEntry, into: TagEntry | null) => {
     if (running) return;
@@ -259,13 +319,13 @@ export function useTagRuns(request: GalleryRequest, catalog: TagCatalogState, on
     setState({ step: "idle" });
   }, [state]);
 
-  return { state, running, ask, choose, accept, retire, hide, renamed, undo, cancel, close: () => setState({ step: "idle" }), report: fail };
+  return { state, running, ask, choose, askBook, chooseBook, accept, retire, hide, renamed, undo, cancel, close: () => setState({ step: "idle" }), report: fail };
 }
 
 export type TagRuns = ReturnType<typeof useTagRuns>;
 
 /** The one status line under the toolbar while a question, run or result is shown. */
-export function BulkRunLine({ runs, catalog }: { runs: TagRuns; catalog: TagCatalogState }) {
+export function BulkRunLine({ runs, catalog, subjects = null }: { runs: TagRuns; catalog: TagCatalogState; subjects?: SubjectCatalogState | null }) {
   const { state } = runs;
   const button = (label: string, id: string, effect: "read_only" | "reversible_state_change", onClick: () => void, primary = false, disabled = false) =>
     <button type="button" className={primary ? "btn-primary" : undefined} disabled={disabled} data-agent-action-id={id} data-agent-effect-class={effect} onClick={onClick}>{label}</button>;
@@ -274,6 +334,25 @@ export function BulkRunLine({ runs, catalog }: { runs: TagRuns; catalog: TagCata
     case "idle":
       return null;
     case "confirm": {
+      if ("book" in state) {
+        const ask = state.book;
+        const words = bookAskText(ask, subjects ? labelOf(subjects, state.subjectId) : "");
+        const choices = subjects ? sortedSubjects(subjects).filter((entry) => entry.subject_id !== ask.exclude) : [];
+        body = ask.book === "book_add" && choices.length === 0
+          ? <><span className="sb-say sb-say-warn">There are no other subjects yet. The Subjects tab makes one.</span>{button("Close", SB_IDS.runCancel, "read_only", runs.cancel)}</>
+          : <>
+            <span>{words.before}</span>
+            {ask.book === "book_add" ? <select aria-label="Book to add to" value={state.subjectId} data-agent-action-id={SB_IDS.bookPicker} data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => runs.chooseBook(event.currentTarget.value)}>
+              <option value="">Choose a subject</option>
+              {choices.map((entry) => <option key={entry.subject_id} value={entry.subject_id}>{subjects ? subjectLabel(subjects, entry) : entry.name}</option>)}
+            </select> : null}
+            {words.after ? <span>{words.after}</span> : null}
+            {button("Confirm", SB_IDS.runConfirm, "reversible_state_change", () => void runs.accept(), true, !state.subjectId)}
+            {button("Cancel", SB_IDS.runCancel, "read_only", runs.cancel)}
+            {words.hint ? <span className="sb-muted">{words.hint}</span> : null}
+          </>;
+        break;
+      }
       const { ask } = state;
       const words = askText(ask);
       const choices = entriesOf(catalog, ask.tagKind);

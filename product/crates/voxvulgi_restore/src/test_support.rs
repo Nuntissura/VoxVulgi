@@ -100,10 +100,21 @@ impl StorePort for FakePort {
                 vec![Value::Null, json!(t.library.values().filter(|r| r["media_path"].as_str().is_some_and(|p| bound.contains(&p.to_lowercase())))
                     .map(|r| json!([r["vv_id"], r["media_path"], r["file_status"], r["created_at_ms"]])).collect::<Vec<_>>())]
             }
-            s if s == crate::ladder::IDENTITY_SQL => {
+            s if s.starts_with(crate::ladder::IDENTITY_HEAD) || s.starts_with("LET $o0 = $c0") => {
+                // WP-0361: the head (library facts, lineage), then per chunk of 32 the LET of the other form and its two reads.
+                let head = s.starts_with(crate::ladder::IDENTITY_HEAD);
                 let facts: Vec<Value> = ids.iter().filter_map(|id| row_of(id)).map(|r| json!({"vv_id": r["vv_id"], "created_at_ms": r["created_at_ms"], "media_path": r["media_path"]})).collect();
-                let sources: Vec<Value> = t.sources.iter().filter(|(i, _, _)| ids.contains(i)).map(|(i, s, m)| json!([i, s, m])).collect();
-                vec![json!(facts), json!([]), json!(sources)]
+                let chunks = (s.lines().count() - if head { 2 } else { 0 }) / 3;
+                assert_eq!(s, format!("{}{}", if head { crate::ladder::IDENTITY_HEAD } else { "" }, crate::ladder::sources_sql(chunks)));
+                let mut out = if head { vec![json!(facts), json!([])] } else { Vec::new() };
+                for c in 0..chunks {
+                    let chunk = list(&params[format!("c{c}")]);
+                    assert!(chunk.len() <= 32);
+                    out.push(Value::Null);
+                    out.push(json!(t.sources.iter().filter(|(i, _, _)| chunk.contains(i)).map(|(i, s, m)| json!([i, s, m])).collect::<Vec<_>>()));
+                    out.push(json!([]));
+                }
+                out
             }
             s if s == READ_ITEMS_SQL => {
                 let ids = list(&params["item_ids"]);
@@ -145,9 +156,6 @@ impl StorePort for FakePort {
                     let (kind, fold) = (&params[format!("k{i}")], &params[format!("f{i}")]);
                     json!(t.tag.values().filter(|r| r["kind"] == *kind && r["name_fold"] == *fold && r["sb_state"] == "active").take(1).map(tag_view).collect::<Vec<_>>())
                 }).collect()
-            }
-            s if s.starts_with("SELECT VALUE [library_item_id, service, media_id] FROM media_source_identity") => {
-                vec![json!(t.sources.iter().filter(|(i, _, _)| ids.contains(i)).map(|(i, s, m)| json!([i, s, m])).collect::<Vec<_>>())]
             }
             other => panic!("the fake store does not know: {other}"),
         })
@@ -290,23 +298,31 @@ pub struct Fake {
     pub saver: FakeSaver,
     pub registrar: FakeRegistrar,
     pub pictures: FakePictures,
+    /// WP-0361: the subject ids of each after-run book sync request.
+    pub synced: Arc<Mutex<Vec<Vec<String>>>>,
+    after: Box<dyn Fn(&[String]) + Send + Sync>,
 }
 
 impl Default for Fake {
     fn default() -> Self {
         let port = FakePort::default();
-        Fake {
+        let mut fake = Fake {
             saver: FakeSaver { port: port.clone(), ..FakeSaver::default() },
             registrar: FakeRegistrar { port: port.clone(), calls: Mutex::default() },
             pictures: FakePictures(port.clone()),
             port,
-        }
+            synced: Arc::default(),
+            after: Box::new(|_| {}),
+        };
+        let synced = Arc::clone(&fake.synced);
+        fake.after = Box::new(move |ids: &[String]| synced.lock().unwrap().push(ids.to_vec()));
+        fake
     }
 }
 
 impl Fake {
     pub fn env(&self, isolated_root: Option<PathBuf>) -> Env<'_> {
-        Env { port: &self.port, saver: &self.saver, registrar: &self.registrar, pictures: &self.pictures, isolated_root, now_ms: &voxvulgi_kernel::now_ms }
+        Env { port: &self.port, saver: &self.saver, registrar: &self.registrar, pictures: &self.pictures, isolated_root, now_ms: &voxvulgi_kernel::now_ms, after_run: &*self.after }
     }
 
     pub fn library_item(&self, id: &str, status: &str, created_at_ms: i64, path: &str) {

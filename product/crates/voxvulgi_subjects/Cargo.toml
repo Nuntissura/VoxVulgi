@@ -1,0 +1,14 @@
+[package]
+name = "voxvulgi_subjects"
+description = "Sourcebook subjects (WP-0361): subjects, members, sources, source links and book items; names, profile links, planners, reads, archiver reads and the book sync driver; reaches the store only through the store port"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_annotations = { path = "../voxvulgi_annotations" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

@@ -136,7 +136,7 @@ test("Send to Facial… sits in the toolbar, counts the whole view server-side, 
 
   fireEvent.click(send);
   await waitFor(() => assert.equal(line(ui).getAttribute("data-facial-state"), "confirm"));
-  assert.deepEqual(of("sourcebook.facial.preview")[0].input, { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null });
+  assert.deepEqual(of("sourcebook.facial.preview")[0].input, { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null, subject_id: null, source_key: null });
   assert.equal(of("sourcebook.facial.preview")[0].operationId, null, "the preview is a read");
   assert.ok(line(ui).previousElementSibling?.classList.contains("sb-strip"), "the line sits under the toolbar");
   assert.match(line(ui).textContent ?? "", /^Make a Facial folder with the 2 pictures of this view\? Videos are left out\./);
@@ -149,7 +149,7 @@ test("Send to Facial… sits in the toolbar, counts the whole view server-side, 
   fireEvent.click(make);
   await waitFor(() => assert.equal(line(ui).getAttribute("data-facial-state"), "placing"));
   const [call] = of("sourcebook.facial.make");
-  assert.deepEqual(call.input, { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null, verify: false });
+  assert.deepEqual(call.input, { view: "all", query: null, favourite_ids: [], tag_ids: [], album_id: null, subject_id: null, source_key: null, verify: false });
   assert.match(call.operationId ?? "", UUID);
   await waitFor(() => assert.match(line(ui).textContent ?? "", /^Placing 1 of 2…/));
   assert.equal(sendButton(ui).disabled, true, "one Facial run at a time");
@@ -182,7 +182,7 @@ test("Pictures with Find sends its view; Hidden disables the button with its sen
   await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-count").textContent, "1 item"));
   fireEvent.click(sendButton(ui));
   await waitFor(() => assert.equal(line(ui).getAttribute("data-facial-state"), "confirm"));
-  assert.deepEqual(of("sourcebook.facial.preview").at(-1)!.input, { view: "pictures", query: "stage", favourite_ids: [], tag_ids: [], album_id: null });
+  assert.deepEqual(of("sourcebook.facial.preview").at(-1)!.input, { view: "pictures", query: "stage", favourite_ids: [], tag_ids: [], album_id: null, subject_id: null, source_key: null });
 
   fireEvent.click(kinds(ui).getByRole("button", { name: "Hidden" }));
   await waitFor(() => assert.equal(line(ui).getAttribute("data-facial-state"), "idle"), "another view drops the question");

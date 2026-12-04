@@ -437,3 +437,123 @@ fn wp0360_vv_verify_counts_tag_kinds() {
     assert_eq!(per_kind["note.text"], 6);
 }
 
+
+const P1: &str = "11111111-aaaa-4bbb-8ccc-000000000001";
+const P2: &str = "11111111-aaaa-4bbb-8ccc-000000000002";
+const G1: &str = "11111111-aaaa-4bbb-8ccc-0000000000g1";
+const K1: &str = "0123456789abcdef0123456789abcdef";
+
+/// A WP-0361 line whose key is exactly `pairs`.
+fn keyed(kind: EntryKind, pairs: &[(&str, &str)], rev: u64, after: Value) -> EntryDraft {
+    let mut d = draft(EntryKind::NoteText, 0, rev, after, false);
+    d.kind = kind;
+    d.field = kind.field().map(str::to_owned).unwrap_or_else(|| "later_field".into());
+    d.key = pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    d
+}
+
+/// A book line: the item key of `draft` plus subject_id.
+fn book(kind: EntryKind, item: u64, subject: &str, rev: u64, after: Value) -> EntryDraft {
+    let mut d = draft(EntryKind::NoteText, item, rev, after, item < 2);
+    d.kind = kind;
+    d.field = kind.field().unwrap().into();
+    d.key.insert("subject_id".into(), json!(subject));
+    d
+}
+
+/// Two persons and a group, a member, a source linked to the group, books, a hide, a subject note
+/// and a line of a kind this build does not know.
+fn subject_source() -> PathBuf {
+    let dir = fresh("subjects");
+    let journal = Journal::open(JournalConfig::new(dir.join("safety_copy"), dir.join("mirror"))).unwrap();
+    journal.set_store_id(STORE);
+    let names = |list: &[&str]| json!(list.iter().map(|n| json!({"name": n, "match": true})).collect::<Vec<_>>());
+    for (id, kind, list) in [(P1, "person", vec!["Summer", "\u{C368}\u{BA38}"]), (P2, "person", vec!["Aria"]), (G1, "group", vec!["ODD YOUTH"])] {
+        journal
+            .append(&[
+                keyed(EntryKind::SubjectNames, &[("subject_id", id), ("subject_kind", kind)], 1, names(&list)),
+                keyed(EntryKind::SubjectInfo, &[("subject_id", id)], 1, json!({"kind": kind, "begin_date": if id == P1 { json!("2004") } else { Value::Null }})),
+                keyed(EntryKind::SubjectState, &[("subject_id", id)], 1, json!("active")),
+            ])
+            .unwrap();
+    }
+    journal.append(&[keyed(EntryKind::SubjectMember, &[("group_id", G1), ("person_id", P1)], 1, json!(true))]).unwrap();
+    journal.append(&[keyed(EntryKind::SourceDef, &[("source_key", K1), ("service", "youtube"), ("profile_link", "youtube:@odd_youth/videos")], 1, json!({"profile_id": null, "label": "ODD YOUTH", "via": "subscription", "state": "listed"}))]).unwrap();
+    journal.append(&[keyed(EntryKind::SourceLink, &[("subject_id", G1), ("source_key", K1), ("service", "youtube"), ("profile_link", "youtube:@odd_youth/videos")], 1, json!(true))]).unwrap();
+    for item in 0..3u64 {
+        journal.append(&[book(EntryKind::BookMember, item, G1, 1, json!({"sources": [K1], "group_sources": [], "added": false}))]).unwrap();
+    }
+    journal.append(&[book(EntryKind::BookMember, 0, P1, 1, json!({"sources": [], "group_sources": [K1], "added": false}))]).unwrap();
+    journal.append(&[book(EntryKind::BookHidden, 0, P1, 2, json!(true))]).unwrap();
+    journal.append(&[keyed(EntryKind::NoteText, &[("target_kind", "subject"), ("subject_id", P1)], 1, json!("her note"))]).unwrap();
+    journal.append(&[draft(EntryKind::NoteText, 9, 1, json!("item note"), false)]).unwrap();
+    journal.append(&[keyed(EntryKind::from_wire("event.place"), &[("event_id", "e1")], 1, json!("Seoul"))]).unwrap();
+    journal.append(&[keyed(EntryKind::SubjectState, &[("subject_id", P2)], 2, json!("deleted"))]).unwrap();
+    dir.join("safety_copy")
+}
+
+#[test]
+fn wp0361_vv_facts_have_subjects_and_books() {
+    let src = subject_source();
+    let out_dir = fresh("subjects_out");
+    let out = vv(&["rebuild", s(&src), "--out", s(&out_dir)]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let head = check_source(&src, u64::MAX).unwrap().head_sha;
+    let text = fs::read_to_string(out_dir.join(format!("{head}.jsonl"))).unwrap();
+    let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let header = &lines[0];
+    let subjects = header["subjects"].as_array().unwrap();
+    assert_eq!(subjects.iter().map(|s| s["subject_id"].as_str().unwrap()).collect::<Vec<_>>(), [P1, P2, G1], "sorted by subject id");
+    assert_eq!(subjects[0], json!({"subject_id": P1, "kind": "person", "names": [{"name": "Summer", "match": true}, {"name": "\u{C368}\u{BA38}", "match": true}], "begin_date": "2004", "state": "active", "note": "her note"}));
+    assert_eq!((subjects[1]["state"].clone(), subjects[1]["note"].clone()), (json!("deleted"), Value::Null));
+    assert_eq!(header["members"], json!([{"group_id": G1, "person_id": P1, "linked": true}]));
+    assert_eq!(header["sources"], json!([{"source_key": K1, "service": "youtube", "profile_link": "youtube:@odd_youth/videos", "profile_id": null, "label": "ODD YOUTH"}]));
+    assert_eq!(header["source_links"], json!([{"subject_id": G1, "source_key": K1, "linked": true}]));
+    assert_eq!(header["items"], json!(4), "items 0 to 2 by their books and item 9 by its note; subject notes are not items");
+    let item = |id: &str| lines[1..].iter().find(|l| l["identity"]["item_id"] == json!(id)).unwrap_or_else(|| panic!("{id}")).clone();
+    let item0 = item("item000");
+    assert_eq!(item0["books"][G1]["basis"], json!({"sources": [K1], "group_sources": [], "added": false}));
+    assert_eq!((item0["books"][P1]["hidden"].clone(), item0["books"][P1]["basis"]["group_sources"].clone()), (json!(true), json!([K1])));
+    assert!(item0["books"][P1]["seq"].as_u64().unwrap() > item0["books"][G1]["seq"].as_u64().unwrap());
+    assert_eq!(item0["facts"], json!({}));
+    assert_eq!(item("item009").get("books"), None);
+    assert_eq!(item0["identity"]["hash"], json!(hash_of(0)), "book lines carry the identity");
+    for line in text.lines() {
+        assert_eq!(serde_json::to_string(&serde_json::from_str::<Value>(line).unwrap()).unwrap(), line);
+    }
+    // show prints an item's books and the subjects they name
+    let shown = json_out(&vv(&["show", s(&src), "--item-id", "item000"]));
+    assert_eq!(shown["items"][0]["books"][P1]["hidden"], json!(true));
+    let named: Vec<&str> = shown["subjects"].as_array().unwrap().iter().map(|t| t["subject_id"].as_str().unwrap()).collect();
+    assert_eq!(named, [P1, G1]);
+    assert!(json_out(&vv(&["show", s(&src), "--item-id", "item009"])).get("subjects").is_none());
+    // a copy without subject lines keeps the earlier shape (no subject keys)
+    let plain_out = fresh("plain_out");
+    let plain_src = tagged_source();
+    assert_eq!(vv(&["rebuild", s(&plain_src), "--out", s(&plain_out)]).status.code(), Some(0));
+    let name = format!("{}.jsonl", check_source(&plain_src, u64::MAX).unwrap().head_sha);
+    let plain_text = fs::read_to_string(plain_out.join(name)).unwrap();
+    for key in ["\"subjects\"", "\"members\"", "\"sources\"", "\"source_links\"", "\"books\""] {
+        assert!(!plain_text.contains(key), "{key}");
+    }
+}
+
+#[test]
+fn wp0361_vv_verify_counts_subject_kinds() {
+    let src = subject_source();
+    let out = vv(&["verify", s(&src)]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let report = json_out(&out);
+    for (kind, lines) in [("subject.names", 3), ("subject.info", 3), ("subject.state", 4), ("subject.member", 1), ("source.def", 1), ("source.link", 1), ("book.member", 4), ("book.hidden", 1), ("note.text", 2), ("event.place", 1)] {
+        assert_eq!(report["lines_per_kind"][kind], json!(lines), "{kind}");
+    }
+    assert_eq!(report["unknown_kind_lines"], json!(1));
+    assert_eq!(report["subjects"], json!(3));
+    let per_kind = &report["facts_per_kind"];
+    for (kind, facts) in [("subject.names", 3), ("subject.info", 3), ("subject.state", 3), ("subject.member", 1), ("source.def", 1), ("source.link", 1), ("book.member", 4), ("book.hidden", 1), ("note.text (subjects)", 1), ("note.text", 1)] {
+        assert_eq!(per_kind[kind], json!(facts), "{kind}");
+    }
+    assert!(per_kind.get("event.place").is_none(), "an unknown kind has no facts");
+    // the earlier copies report no unknown lines
+    assert_eq!(json_out(&vv(&["verify", s(&tagged_source())]))["unknown_kind_lines"], json!(0));
+}

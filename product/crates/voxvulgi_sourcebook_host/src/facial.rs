@@ -12,7 +12,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use voxvulgi_handoff::{create_folder, folder_id, sha256_file, How, ListedPicture, Placed, Placer, PlacementList};
 use voxvulgi_kernel::{now_ms, ErrorCode, OperationId, SbError};
-use voxvulgi_restore::{write_hashes, Progress};
+use voxvulgi_restore::write_hashes;
+use voxvulgi_sourcebook::bulk::Progress;
 
 use crate::gallery::view_pictures;
 use crate::journal_service::{data_root, display};
