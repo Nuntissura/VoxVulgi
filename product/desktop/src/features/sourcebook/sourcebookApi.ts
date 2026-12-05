@@ -80,8 +80,24 @@ export async function sourcebookWrite<T>(command: string, input: unknown, view =
 export type SourcebookNote = { text: string; rev: number; updated_at_ms: number };
 /** WP-0360: a linked tag or album of an item (sourcebook.item.get `links`, linked only). */
 export type ItemLink = { tag_id: string; kind: TagKind; pos: string | null; rev: number };
-/** WP-0361: item.get adds the item's book rows (`books`) and the sources of those rows (`sources`). */
-export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[]; books?: BookRow[]; sources?: ItemSource[] };
+/** WP-0361: item.get adds the item's book rows (`books`) and the sources of those rows (`sources`). WP-0365: `brought_in`. */
+export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[]; brought_in?: ItemBroughtIn[]; books?: BookRow[]; sources?: ItemSource[] };
+/** WP-0365 (decision claims): the source facts of one old list row, as the claims keep them. */
+export type OldListSource = {
+  direct_url?: string; source_url?: string; source_status_url?: string; source_page_title?: string; source_family?: string; source_account?: string;
+  event_date?: string; event_date_token?: string; event_label?: string; event_id?: string; event_type?: string; seed_id?: string; target_subject?: string;
+};
+/** One old list row naming the picture (item.get brought_in `claims`); only the fields the row had are present. */
+export type OldListRow = {
+  ledger: "media_items" | "sub1080" | string; line: number; item_id?: string; sub1080_item_id?: string; canonical_filename?: string; original_filename?: string;
+  current_lane?: string; review_status?: string; gate_result?: string; width?: number; height?: number; short_side?: number; sha256?: string; accepted_at?: string;
+  source?: OldListSource; truncated?: boolean;
+};
+/** item.get `brought_in`: the item's captures, at most 4 (VV-0365-TD-034, TD-048 claims_dropped). */
+export type ItemBroughtIn = {
+  batch_id: string; label: string; lane: "kept" | "rejects" | "small"; lanes: Array<"kept" | "rejects" | "small">; claim_day: number; claim_day_basis: string | null;
+  claims: OldListRow[]; claims_dropped?: number;
+};
 export type NoteSetResult = { item_id: string; rev: number; saved_at_ms: number; journal_seq: number };
 export type HiddenSetResult = { changed: string[]; unchanged: string[]; journal_seqs: [number, number] | null; retries: number };
 

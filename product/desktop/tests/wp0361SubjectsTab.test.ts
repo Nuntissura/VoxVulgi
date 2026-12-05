@@ -56,6 +56,7 @@ test("the page opens on Gallery; the Subjects tab lists every kind with groups, 
   assert.deepEqual(first.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("aria-selected"), tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class")]), [
     ["Gallery", "true", "sb-tab-gallery", "read_only"],
     ["Subjects", "false", "sb-tab-subjects", "read_only"],
+    ["Brought in", "false", "sb-tab-brought-in", "read_only"],
   ]);
   first.unmount();
 

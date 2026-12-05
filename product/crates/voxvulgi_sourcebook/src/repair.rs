@@ -171,24 +171,21 @@ pub fn read_fields(port: &dyn StorePort, keys: &BTreeSet<FieldKey>) -> Result<BT
     let mut notes = BTreeSet::new();
     let mut tags = BTreeSet::new();
     let mut links = BTreeSet::new();
-    let mut subjects = Vec::new();
+    let mut owned = vec![BTreeSet::new(); crate::verify::READERS.len()];
     for (kind, subject, _) in keys {
-        match kind {
-            // WP-0361: the eight subject kinds and subject notes are read by voxvulgi_subjects.
-            k if crate::verify::SUBJECT_KINDS.contains(k) || (*k == EntryKind::NoteText && subject.starts_with("subject:")) => {
-                subjects.push((*k, subject.clone()));
-            }
-            k if k.is_unknown() => {}
-            EntryKind::NoteText => { notes.insert(format!("item.{subject}")); }
-            EntryKind::TagName | EntryKind::TagState => { tags.insert(subject.clone()); }
-            EntryKind::TagLink | EntryKind::TagPos => { links.insert(subject.clone()); }
+        match (crate::verify::READERS.iter().position(|(owns, _)| owns(*kind, subject)), kind) {
+            // WP-0361, WP-0365: kinds another crate reads (verify::READERS: subjects and subject notes; captures and batches).
+            (Some(at), _) => { owned[at].insert((*kind, subject.clone())); }
+            (_, k) if k.is_unknown() => {}
+            (_, EntryKind::NoteText) => { notes.insert(format!("item.{subject}")); }
+            (_, EntryKind::TagName | EntryKind::TagState) => { tags.insert(subject.clone()); }
+            (_, EntryKind::TagLink | EntryKind::TagPos) => { links.insert(subject.clone()); }
             _ => { items.insert(subject.clone()); }
         }
     }
     let mut out = BTreeMap::new();
-    subjects.dedup();
-    for (key, (save, value, rev)) in voxvulgi_subjects::rows::read_repair_rows(port, &subjects)? {
-        out.insert(key, RowField { save, value, rev });
+    for ((_, read), owned) in crate::verify::READERS.iter().zip(&owned).filter(|(_, o)| !o.is_empty()) {
+        out.extend(read(port, owned)?.into_iter().map(|(key, (save, value, rev))| (key, RowField { save, value, rev })));
     }
     let items: Vec<String> = items.into_iter().collect();
     for batch in items.chunks(ID_BATCH) {

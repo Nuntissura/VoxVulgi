@@ -21,8 +21,8 @@ use crate::bulk::{Change, Progress, MAX_CHANGES};
 
 pub const KEEP_FINISHED: usize = 20;
 /// Kinds of which only one runs at a time, together.
-/// WP-0361 (VV-0361-TD-015): book_sync and subject_retire join them.
-pub const EXCLUSIVE: [&str; 9] = ["restore", "restore_preview", "facial", "bulk", "bulk_undo", "tag_retire", "album_respace", "book_sync", "subject_retire"];
+/// WP-0361 (VV-0361-TD-015): book_sync and subject_retire join them; WP-0365 (VV-0365-TD-025, TD-049): adopt_preview and adopt.
+pub const EXCLUSIVE: [&str; 11] = ["restore", "restore_preview", "facial", "bulk", "bulk_undo", "tag_retire", "album_respace", "book_sync", "subject_retire", "adopt_preview", "adopt"];
 /// Kinds whose change list Undo can write back (WP-0361: subject_retire too).
 pub const UNDOABLE: [&str; 4] = ["bulk", "tag_retire", "album_respace", "subject_retire"];
 

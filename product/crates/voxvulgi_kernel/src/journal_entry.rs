@@ -104,6 +104,11 @@ pub enum EntryKind {
     BookMember,
     /// WP-0361: hidden from this book (`book.hidden`, field `book_hidden`, the key of `book.member`).
     BookHidden,
+    /// WP-0365: one picture of an old job brought in (`capture.def`, field `capture`, key
+    /// `{capture_id, batch_id, scrape_id}`).
+    CaptureDef,
+    /// WP-0365: one old job brought in (`batch.def`, field `batch_def`, key `{batch_id}`).
+    BatchDef,
     /// `void`
     Void,
     /// `repair`
@@ -141,7 +146,7 @@ impl<'de> Deserialize<'de> for EntryKind {
 
 impl EntryKind {
     /// The kinds that carry a field value (repair lines fold under one of these).
-    pub const VALUE_KINDS: [EntryKind; 16] = [
+    pub const VALUE_KINDS: [EntryKind; 18] = [
         EntryKind::NoteText,
         EntryKind::ItemHidden,
         EntryKind::ItemHash,
@@ -158,7 +163,12 @@ impl EntryKind {
         EntryKind::SourceLink,
         EntryKind::BookMember,
         EntryKind::BookHidden,
+        EntryKind::CaptureDef,
+        EntryKind::BatchDef,
     ];
+
+    /// WP-0365: the two kinds of an old job brought in, in their order.
+    pub const ADOPT_KINDS: [EntryKind; 2] = [EntryKind::CaptureDef, EntryKind::BatchDef];
 
     /// WP-0361: the eight subject kinds, in their order.
     pub const SUBJECT_KINDS: [EntryKind; 8] = [
@@ -190,6 +200,8 @@ impl EntryKind {
             EntryKind::SourceLink => "source.link",
             EntryKind::BookMember => "book.member",
             EntryKind::BookHidden => "book.hidden",
+            EntryKind::CaptureDef => "capture.def",
+            EntryKind::BatchDef => "batch.def",
             EntryKind::Void => "void",
             EntryKind::Repair => "repair",
             EntryKind::Checkpoint => "checkpoint",
@@ -199,7 +211,7 @@ impl EntryKind {
 
     /// The kind of a wire name; a name this build does not know is `Unknown`.
     pub fn from_wire(name: &str) -> EntryKind {
-        const KNOWN: [EntryKind; 19] = [
+        const KNOWN: [EntryKind; 21] = [
             EntryKind::NoteText,
             EntryKind::ItemHidden,
             EntryKind::ItemHash,
@@ -216,6 +228,8 @@ impl EntryKind {
             EntryKind::SourceLink,
             EntryKind::BookMember,
             EntryKind::BookHidden,
+            EntryKind::CaptureDef,
+            EntryKind::BatchDef,
             EntryKind::Void,
             EntryKind::Repair,
             EntryKind::Checkpoint,
@@ -250,6 +264,8 @@ impl EntryKind {
             EntryKind::SourceLink => Some("source_linked"),
             EntryKind::BookMember => Some("book_basis"),
             EntryKind::BookHidden => Some("book_hidden"),
+            EntryKind::CaptureDef => Some("capture"),
+            EntryKind::BatchDef => Some("batch_def"),
             _ => None,
         }
     }
@@ -268,7 +284,8 @@ pub fn value_kind_for_field(field: &str) -> Option<EntryKind> {
 /// `tag.pos`, the subject id for `subject.names`, `subject.info` and `subject.state`,
 /// `<group_id>.<person_id>` for `subject.member`, the source key for `source.def`,
 /// `<subject_id>.<source_key>` for `source.link` and `<subject_id>.<item_id>` for `book.member`
-/// and `book.hidden`; None for void and checkpoint lines, for repair lines (callers resolve the
+/// and `book.hidden`, and (WP-0365) the capture id for `capture.def` and the batch id for
+/// `batch.def`; None for void and checkpoint lines, for repair lines (callers resolve the
 /// kind with [`value_kind_for_field`] first), for unknown kinds and when the key lacks the id.
 pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let text = |field: &str| key.get(field).and_then(serde_json::Value::as_str).map(str::to_owned);
@@ -285,6 +302,8 @@ pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Val
         EntryKind::SourceDef => text("source_key"),
         EntryKind::SourceLink => pair("subject_id", "source_key"),
         EntryKind::BookMember | EntryKind::BookHidden => pair("subject_id", "item_id"),
+        EntryKind::CaptureDef => text("capture_id"),
+        EntryKind::BatchDef => text("batch_id"),
         EntryKind::Void | EntryKind::Repair | EntryKind::Checkpoint | EntryKind::Unknown(_) => None,
     }
 }
@@ -329,8 +348,8 @@ mod tests {
         assert_eq!(kind.field(), Some("removed"));
         assert_eq!(value_kind_for_field("removed"), Some(EntryKind::ItemRemoved));
         // WP-0360 (decision earlier-tests): VALUE_KINDS length 4 to 8 (the four tag kinds);
-        // WP-0361 (decision earlier-tests): 8 to 16 (the eight subject kinds)
-        assert_eq!(EntryKind::VALUE_KINDS.len(), 16, "no other kind is added");
+        // WP-0361 (decision earlier-tests): 8 to 16 (the eight subject kinds); WP-0365: 16 to 18
+        assert_eq!(EntryKind::VALUE_KINDS.len(), 18, "no other kind is added");
         for kind in [EntryKind::Void, EntryKind::Repair, EntryKind::Checkpoint] {
             assert_eq!(kind.field(), None);
         }
@@ -461,12 +480,12 @@ mod tests {
         }
         assert_eq!(EntryKind::SUBJECT_KINDS.map(EntryKind::as_str), subjects.map(|(_, w, _)| w));
         // VALUE_KINDS: the earlier eight in their order, then the eight subject kinds after tag.pos
-        assert_eq!(EntryKind::VALUE_KINDS.len(), 16);
-        assert_eq!(EntryKind::VALUE_KINDS[8..], EntryKind::SUBJECT_KINDS);
+        assert_eq!(EntryKind::VALUE_KINDS.len(), 18); // WP-0365: 16 to 18
+        assert_eq!(EntryKind::VALUE_KINDS[8..16], EntryKind::SUBJECT_KINDS); // WP-0365: the two adopt kinds follow
         assert_eq!(EntryKind::VALUE_KINDS[7], EntryKind::TagPos);
-        // fields unique across all 16 value kinds
+        // fields unique across all 16 value kinds (WP-0365: 18)
         let fields: std::collections::BTreeSet<&str> = EntryKind::VALUE_KINDS.iter().filter_map(|k| k.field()).collect();
-        assert_eq!(fields.len(), 16);
+        assert_eq!(fields.len(), 18);
         for kind in EntryKind::VALUE_KINDS {
             assert_eq!(value_kind_for_field(kind.field().unwrap()), Some(kind));
         }

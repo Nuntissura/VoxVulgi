@@ -6,8 +6,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use voxvulgi_journal::{SourceIdentity, SourceSummary};
 
-/// The journaled kinds restore carries, by wire name.
-pub const KINDS: [&str; 4] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed"];
+/// The journaled kinds restore carries, by wire name (WP-0365: with the bring-in records of old
+/// jobs and pictures, `capture.def` and `batch.def`).
+pub const KINDS: [&str; 6] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed", "capture.def", "batch.def"];
 /// WP-0360: the tag kinds a restore also carries (a run's report lists all eight).
 pub const TAG_KINDS: [&str; 4] = ["tag.name", "tag.state", "tag.link", "tag.pos"];
 /// WP-0361: the subject kinds a restore also carries, with `note.text (subjects)`.
@@ -23,6 +24,22 @@ pub struct KindCounts {
     pub already: u64,
     pub kept: u64,
     pub not_matched: u64,
+}
+
+/// WP-0365: old-job records restored (`written`) or already there (`existing`, never overwritten).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct BatchCounts {
+    pub written: u64,
+    pub existing: u64,
+}
+
+/// WP-0365: brought-in picture records restored, already there, or whose picture is neither found
+/// nor registered here (never written).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct CaptureCounts {
+    pub written: u64,
+    pub existing: u64,
+    pub item_not_found: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +75,9 @@ pub struct RestoreReport {
     pub book_items_not_found: u64,
     /// WP-0361: lines of a kind this build does not know (skipped).
     pub unknown_kind_lines: u64,
+    /// WP-0365 (VV-0365-TD-029): the `batch.def` and `capture.def` rows of `per_kind` by outcome.
+    pub batches: BatchCounts,
+    pub captures: CaptureCounts,
     pub elapsed_ms: u64,
 }
 
@@ -88,8 +108,18 @@ impl RestoreReport {
             subjects_mapped_by: ["id", "name", "created", "ambiguous"].iter().map(|r| ((*r).to_owned(), 0)).collect(),
             book_items_not_found: 0,
             unknown_kind_lines: 0,
+            batches: BatchCounts::default(),
+            captures: CaptureCounts::default(),
             elapsed_ms: 0,
         }
+    }
+
+    /// WP-0365: `batches` and `captures` from their `per_kind` rows (restored is written; already
+    /// and kept are existing; not matched is a picture not found).
+    pub(crate) fn adopt_counts(&mut self) {
+        let (batch, capture) = (*self.kind("batch.def"), *self.kind("capture.def"));
+        self.batches = BatchCounts { written: batch.restored, existing: batch.already + batch.kept };
+        self.captures = CaptureCounts { written: capture.restored, existing: capture.already + capture.kept, item_not_found: capture.not_matched };
     }
 
     /// The per-kind rows of the tag and (WP-0361) subject kinds too (a restore run's report).
@@ -119,7 +149,7 @@ impl RestoreReport {
             "unmatched": self.unmatched_sample.len(),
             "tags_mapped_by": self.tags_mapped_by, "links_tag_not_found": self.links_tag_not_found,
             "subjects_mapped_by": self.subjects_mapped_by, "book_items_not_found": self.book_items_not_found,
-            "unknown_kind_lines": self.unknown_kind_lines,
+            "unknown_kind_lines": self.unknown_kind_lines, "batches": self.batches, "captures": self.captures,
         })
     }
 }
@@ -141,7 +171,7 @@ mod tests {
         report.kind("note.text").in_copy = 4;
         let counts = report.trace_counts().to_string();
         assert!(!counts.contains("secret") && !counts.contains("\"x\""), "{counts}");
-        assert_eq!(report.per_kind.len(), 4);
+        assert_eq!(report.per_kind.len(), 6);
         assert_eq!(serde_json::to_value(&report).unwrap()["per_kind"]["note.text"]["in_copy"], 4);
     }
 }

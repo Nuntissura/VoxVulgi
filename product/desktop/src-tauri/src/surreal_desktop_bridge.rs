@@ -1388,7 +1388,7 @@ mod surreal_desktop_bridge_tests {
         assert!(listed.iter().all(|entry| entry["name"] != "sourcebook.proof.hold_lock"));
         assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.gallery.page" && entry["effect"] == "read"));
         let writes = listed.iter().filter(|entry| entry["effect"] == "write").count();
-        assert_eq!(writes, if capabilities["actions_enabled"] == true { 18 } else { 0 });
+        assert_eq!(writes, if capabilities["actions_enabled"] == true { 19 } else { 0 });
     }
 }
 

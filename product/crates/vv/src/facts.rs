@@ -8,11 +8,17 @@
 //! crate's `SubjectFolder`, books per item with `ItemFolder`; the header gains `subjects`,
 //! `members`, `sources` and `source_links` and each item line `books` when the copy holds any, so
 //! the files of earlier copies stay byte-identical; lines of an unknown kind are skipped and counted.
+//! WP-0365 (VV-0365-TD-031): captures and batches of old jobs brought in fold with the journal
+//! crate's `AdoptFolder`; the header gains `batches` and one `{capture}` line per capture follows the
+//! item lines when the copy holds any, so the files of earlier copies stay byte-identical.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-use voxvulgi_journal::{check_source, encode_canonical, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, JournalError, SourceSummary, SubjectDefinitions, SubjectFolder, TagFacts};
+use voxvulgi_journal::{
+    check_source, encode_canonical, fold_source, AdoptDefinitions, AdoptFolder, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, JournalError, SourceSummary,
+    SubjectDefinitions, SubjectFolder, TagFacts,
+};
 
 /// Facts of the good lines (seq 1 to `summary.last_good_seq`).
 pub struct Facts {
@@ -24,6 +30,8 @@ pub struct Facts {
     pub subjects: SubjectDefinitions,
     /// WP-0361: good lines of a kind this build does not know (skipped).
     pub unknown_kind_lines: u64,
+    /// WP-0365: captures and batches of old jobs brought in.
+    pub adopt: AdoptDefinitions,
     at_ms: BTreeMap<u64, i64>,
 }
 
@@ -33,15 +41,17 @@ pub fn read_facts(dir: &Path) -> Result<Facts, JournalError> {
     let mut folder = ItemFolder::default();
     let mut definitions = DefinitionFolder::default();
     let mut subjects = SubjectFolder::default();
+    let mut adopt = AdoptFolder::default();
     let mut at_ms = BTreeMap::new();
     fold_source(dir, &summary, &mut |line| {
         at_ms.insert(line.seq, line.at_ms);
         folder.push(line);
         definitions.push(line);
         subjects.push(line);
+        adopt.push(line);
     })?;
     let unknown_kind_lines = folder.unknown_kind_lines();
-    Ok(Facts { summary, items: folder.finish(), tags: definitions.finish(), subjects: subjects.finish(), unknown_kind_lines, at_ms })
+    Ok(Facts { summary, items: folder.finish(), tags: definitions.finish(), subjects: subjects.finish(), unknown_kind_lines, adopt: adopt.finish(), at_ms })
 }
 
 impl Facts {
@@ -104,6 +114,8 @@ impl Facts {
         for _ in s.subject_notes.values() {
             count("note.text (subjects)");
         }
+        self.adopt.captures.values().filter(|c| c.value.is_some()).for_each(|_| count("capture.def"));
+        self.adopt.batches.values().filter(|b| b.value.is_some()).for_each(|_| count("batch.def"));
         out
     }
 
@@ -199,6 +211,34 @@ impl Facts {
             .collect()
     }
 
+    /// WP-0365: one record's after value with its ids, `seq` and `at_ms` added.
+    fn adopt_record(&self, ids: &[(&str, &str)], value: &Option<FoldValue>) -> Value {
+        let mut out = value.as_ref().map(|v| v.after.clone()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        for (k, v) in ids {
+            out[*k] = json!(v);
+        }
+        out["seq"] = json!(value.as_ref().map(|v| v.seq));
+        out["at_ms"] = json!(value.as_ref().map(|v| self.at(v)));
+        out
+    }
+
+    /// WP-0365: the header's `batches`: `[{batch_id, label, format, root_display, store_root, lists,
+    /// state, runs, started_at_ms, finished_at_ms, seq, at_ms}]` sorted by batch id.
+    pub fn batches_value(&self) -> Value {
+        Value::Array(self.adopt.batches.values().map(|b| self.adopt_record(&[("batch_id", &b.batch_id)], &b.value)).collect())
+    }
+
+    /// WP-0365: the captures as `{capture: {capture_id, batch_id, scrape_id, <after>, seq, at_ms}}`,
+    /// sorted by capture id; `scrape_id` keeps only the captures of that picture.
+    pub fn capture_values(&self, scrape_id: Option<&str>) -> Vec<Value> {
+        self.adopt
+            .captures
+            .values()
+            .filter(|c| scrape_id.is_none_or(|s| c.scrape_id.eq_ignore_ascii_case(s)))
+            .map(|c| json!({"capture": self.adopt_record(&[("capture_id", &c.capture_id), ("batch_id", &c.batch_id), ("scrape_id", &c.scrape_id)], &c.value)}))
+            .collect()
+    }
+
     /// The tags of the header: `[{tag_id, kind, name, state}]` sorted by tag id.
     pub fn tags_value(&self) -> Value {
         Value::Array(
@@ -236,10 +276,17 @@ impl Facts {
         for (name, list) in self.subject_lists() {
             header[name] = list;
         }
+        if !self.adopt.batches.is_empty() {
+            header["batches"] = self.batches_value();
+        }
         let mut out = encode_canonical(&header)?;
         out.push(b'\n');
         for facts in self.items.values() {
             out.extend(encode_canonical(&self.item_value(facts))?);
+            out.push(b'\n');
+        }
+        for capture in self.capture_values(None) {
+            out.extend(encode_canonical(&capture)?);
             out.push(b'\n');
         }
         Ok(out)

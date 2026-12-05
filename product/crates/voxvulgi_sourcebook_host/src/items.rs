@@ -157,7 +157,7 @@ pub(crate) fn host_save(
 /// gate hold from it, WP-0360 remediation D4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn host_save_observed(
-    host: &Host, command: &'static str, op: &str, actor: &str, items: usize, cancel: &CancelFlag,
+    host: &Host, command: &str, op: &str, actor: &str, items: usize, cancel: &CancelFlag,
     mut plan_fn: impl FnMut() -> Result<voxvulgi_annotations::PlanOutcome, SbError>, on_stale: OnStale, on_save: &dyn Fn(&Value),
 ) -> Result<SaveResult, SbError> {
     // D9: every album order key a link save writes is unique in its album (all link saves pass here).
@@ -214,7 +214,7 @@ pub(crate) fn item_get(host: &Host, input: &Value) -> Result<Value, SbError> {
         "hidden_everywhere": row.as_ref().is_some_and(|r| r.hidden_everywhere),
         "item_rev": row.as_ref().map_or(0, |r| r.rev),
         "links": crate::collections::item_links(host, id.as_str())?,
-        "books": books, "sources": sources,
+        "books": books, "sources": sources, "brought_in": voxvulgi_adopt::brought_in_answer(host.port(), input)?,
     }))
 }
 

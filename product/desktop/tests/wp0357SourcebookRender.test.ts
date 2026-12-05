@@ -98,7 +98,7 @@ function undeclaredControls(root: ParentNode) {
 test("the page shows one Gallery tab, packet-1 controls only, all declared for agents", async (t) => {
   const ui = await renderPage(t);
   assert.ok(ui.getByTestId("sb-page-gallery"));
-  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Gallery", "Subjects"]);
+  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Gallery", "Subjects", "Brought in"]);
   const names = ui.getAllByRole("button").map((button) => button.textContent ?? "").filter((name) => !["Tag ▾", "Album ▾"].includes(name));
   for (const forbidden of [/^New$/, /Calendar/, /Subjects/, /Undo/, /Hide/, /Tag/, /Note/, /Album/, /Clear selection/]) {
     assert.ok(!names.some((name) => forbidden.test(name)), `no ${forbidden} control`);

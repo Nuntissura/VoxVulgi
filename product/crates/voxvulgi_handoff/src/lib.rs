@@ -20,7 +20,7 @@ mod sniff;
 
 pub use hash::{folder_id, is_scrape_id, sha256_file, BUFFER_BYTES};
 pub use list::{ListedPicture, PlacementList};
-pub use place::{create_folder, How, Placed, Placer, LINK_UNSUPPORTED_CODES};
+pub use place::{create_folder, recover_part, How, Placed, Placer, LINK_UNSUPPORTED_CODES};
 pub use sniff::{sniff_type, SNIFF_BYTES};
 
 #[cfg(test)]

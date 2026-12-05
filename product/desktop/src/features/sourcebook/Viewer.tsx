@@ -7,6 +7,7 @@ import type { TileOutcome } from "../../shared/tiles/tileLoader";
 import type { GalleryState } from "./Gallery";
 import { NoteEditor } from "./NoteEditor";
 import { SourcebookHelp } from "./SourcebookHelp";
+import { ViewerBroughtIn } from "./ViewerBroughtIn";
 import { ViewerMoves, ViewerTagRows, useViewerTags } from "./ViewerTags";
 import { ViewerBookButton, ViewerBookStatus, ViewerWhoRows, useViewerWho } from "./ViewerWho";
 import { SB_IDS, SLIDESHOW_INTERVAL_MS, hasTile, itemTitle, kindWord, mediaKind, nextSlideshowIndex, viewerFacts } from "./galleryModel";
@@ -19,7 +20,8 @@ type Playback = "loading" | "ready" | "failed";
 const PLAYER_CLASS = "media-library-inline-playback";
 const fromPlayer = (event: Event) => event.target instanceof Element && event.target.classList.contains(PLAYER_CLASS);
 
-export function Viewer({ gallery }: { gallery: GalleryState }) {
+/** WP-0365: `scope` names the shelf the viewer walks ("No event yet · Kept · Sat 4 Apr 2026") on the Brought in tab. */
+export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: string }) {
   const state = gallery.viewer!;
   const { rows, setViewer, ensureIndex, kindAt, loader } = gallery;
   const total = rows.total;
@@ -149,6 +151,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
       <span className="sb-viewer-pos" data-testid="sb-viewer-position" aria-label={position.label}>{position.text}</span>
       {tags.albumId ? <span className="sb-viewer-album" data-testid="sb-viewer-album">Album: {tags.nameOf(tags.albumId)}</span> : null}
       {gallery.subjectId ? <span className="sb-viewer-album" data-testid="sb-viewer-subject">Subject: {gallery.subjectLabel(gallery.subjectId)}</span> : null}
+      {scope ? <span className="sb-viewer-album" data-testid="sb-viewer-scope">{scope}</span> : null}
       <span className="sb-spacer" />
       <button type="button" aria-pressed={state.slideshow} disabled={empty} data-agent-action-id={SB_IDS.viewerSlideshow} data-agent-effect-class="read_only" onClick={() => show(state.index, !state.slideshow)}>{state.slideshow ? "❚❚ Pause" : "▶ Slideshow"}</button>
       <button type="button" className="sb-help-btn" aria-label="Help for the viewer" aria-expanded={helpOpen} data-agent-action-id={SB_IDS.viewerHelp} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
@@ -170,6 +173,7 @@ export function Viewer({ gallery }: { gallery: GalleryState }) {
       <div className="sb-viewer-about">
       {item && !full ? <p className="sb-viewer-wait" role="status" data-testid="sb-viewer-details-wait">{gallery.status.fullError ? `Could not load the details: ${gallery.status.fullError}` : "Loading details…"}</p> : null}
       {item ? <ViewerWhoRows who={who} /> : null}
+      {item ? <ViewerBroughtIn itemId={item.id} /> : null}
       <dl className="sb-facts" data-testid="sb-viewer-facts" data-full-row={full ? "true" : "false"}>
         {facts.map((fact) => <div key={fact.label} className="sb-fact">
           <dt>{fact.label}</dt>

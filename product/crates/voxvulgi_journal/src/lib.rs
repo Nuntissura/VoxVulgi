@@ -12,9 +12,11 @@
 //! WP-0361: `SubjectFolder` folds subjects, members, sources, source links and subject notes;
 //! `ItemFolder` also folds each item's books and skips subject notes; unknown kinds are skipped and
 //! counted.
+//! WP-0365: `AdoptFolder` folds `capture.def` per capture id and `batch.def` per batch id.
 //! Appends happen only while the host holds a `SaveGuard`; the journal keeps its own mutex for
 //! the file handle.
 
+mod adopt;
 mod definitions;
 mod file;
 mod fold;
@@ -29,6 +31,7 @@ use std::fmt;
 use std::path::PathBuf;
 use voxvulgi_kernel::{ErrorCode, SbError};
 
+pub use adopt::{AdoptDefinitions, AdoptFolder, BatchFacts, CaptureFacts};
 pub use definitions::{DefinitionFolder, TagFacts};
 pub use file::{Appended, Journal, JournalConfig, CHECKPOINT_EVERY, SEGMENT_MAX_BYTES};
 pub use fold::{fold, Fold, FoldKey, FoldValue};

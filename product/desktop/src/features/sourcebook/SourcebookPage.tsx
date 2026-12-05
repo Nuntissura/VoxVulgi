@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BroughtInTab } from "./BroughtInTab";
 import { Gallery, useGallery } from "./Gallery";
 import { SourcebookHelp } from "./SourcebookHelp";
 import { SubjectsTab } from "./SubjectsTab";
@@ -44,11 +45,12 @@ function useViewerHost(rootRef: { current: HTMLDivElement | null }) {
   return host;
 }
 
-export type SourcebookTab = "gallery" | "subjects";
+export type SourcebookTab = "gallery" | "subjects" | "brought_in";
 
 /**
  * WP-0361 (VV-0361-POLICY-019): the tabs Gallery and Subjects; the page keeps opening on Gallery. Open book and
- * Everything from this source on the subject page show the Gallery with that Subject or source filter.
+ * Everything from this source on the subject page show the Gallery with that Subject or source filter. WP-0365
+ * (VV-0365-POLICY-023, TD-048): the third tab Brought in; the page mounts the viewer for its No event yet shelf too.
  */
 export function SourcebookPage({ visible }: { visible: boolean }) {
   const [tab, setTab] = useState<SourcebookTab>("gallery");
@@ -57,6 +59,7 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const { rootRef, height } = useContentHeight(visible);
   const viewerHost = useViewerHost(rootRef);
+  const [headSlot, setHeadSlot] = useState<HTMLSpanElement | null>(null);
   // The snapshot settle answer reads which tab shows: no gallery grid, no tiles to wait for (decision mt05-gaps, 11).
   useEffect(() => {
     setSourcebookSurface({ visible, tab });
@@ -70,13 +73,23 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
       <div className="sb-tabs" role="tablist" aria-label="Sourcebook tabs">
         {tabButton("gallery", "Gallery", SB_IDS.tab)}
         {tabButton("subjects", "Subjects", SB_IDS.tabSubjects)}
+        {tabButton("brought_in", "Brought in", SB_IDS.tabBroughtIn)}
       </div>
       <span className="sb-spacer" />
-      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={tab === "subjects" ? SB_IDS.helpSubjects : SB_IDS.help} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
+      <span className="sb-head-slot" ref={setHeadSlot} />
+      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={tab === "subjects" ? SB_IDS.helpSubjects : tab === "brought_in" ? SB_IDS.helpBroughtIn : SB_IDS.help} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
     </div>
     {helpOpen ? <SourcebookHelp closeActionId={SB_IDS.helpClose} onClose={() => setHelpOpen(false)} /> : null}
     {tab === "gallery"
       ? <Gallery gallery={gallery} visible={visible} />
+      : tab === "brought_in"
+      ? <BroughtInTab
+        gallery={gallery}
+        visible={visible}
+        headSlot={headSlot}
+        onShowGallery={() => setTab("gallery")}
+        renderViewer={(shelf, scope) => (viewerHost ? createPortal(<Viewer gallery={shelf} scope={scope} />, viewerHost) : null)}
+      />
       : <SubjectsTab
         gallery={gallery}
         visible={visible}

@@ -1699,6 +1699,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "voxvulgi_adopt"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_annotations",
+ "voxvulgi_handoff",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
+
+[[package]]
 name = "voxvulgi_annotations"
 version = "0.1.0"
 dependencies = [
@@ -1778,6 +1792,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "voxvulgi_adopt",
  "voxvulgi_annotations",
  "voxvulgi_handoff",
  "voxvulgi_journal",
@@ -1791,6 +1806,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "voxvulgi_adopt",
  "voxvulgi_annotations",
  "voxvulgi_journal",
  "voxvulgi_kernel",
@@ -1807,6 +1823,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "uuid",
+ "voxvulgi_adopt",
  "voxvulgi_annotations",
  "voxvulgi_engine",
  "voxvulgi_handoff",

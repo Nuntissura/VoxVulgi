@@ -468,6 +468,75 @@ pub fn plan_link_stats(rows: &[(SourceLinkRow, Value)], ctx: &SaveContext) -> Re
     plan_of(Vec::new(), SOURCE_LINK_COMMIT_SQL, out)
 }
 
+/// WP-0365 (VV-0365-TD-022): a source to define directly (not from a subscription): an old job's
+/// roster account is service `x`, profile link `x:@<handle lowercase>`, via `old_job`, state
+/// `out_of_reach`. The subscription values (the four services, via `subscription`, state `listed`)
+/// are accepted too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceDefInput {
+    pub service: String,
+    pub profile_link: String,
+    pub profile_id: Option<String>,
+    pub label: String,
+    pub via: String,
+    pub state: String,
+}
+
+/// The values a directly defined source may carry: (service, via, state).
+fn source_values_allowed(def: &SourceDefInput) -> bool {
+    let subscription = crate::profile::SERVICES.contains(&def.service.as_str()) && def.via == "subscription" && def.state == "listed";
+    let old_job = def.service == "x" && def.via == "old_job" && def.state == "out_of_reach" && def.profile_link.starts_with("x:@");
+    subscription || old_job
+}
+
+/// WP-0365: plan `source.def` lines for `defs` (at most `CHUNK_ITEMS`): a new source is created; an
+/// existing one whose `{profile_id, label, via, state}` differs is updated (rev + 1); one equal to
+/// its def writes nothing. Answers `NothingToDo({defined: 0})` when nothing differs.
+pub fn plan_source_defs(port: &dyn voxvulgi_kernel::StorePort, defs: &[SourceDefInput], ctx: &SaveContext) -> Result<PlanOutcome, SbError> {
+    if defs.len() > CHUNK_ITEMS {
+        return Err(SbError::invalid_input(format!("Define at most {CHUNK_ITEMS} sources at once.")));
+    }
+    for def in defs {
+        if !source_values_allowed(def) {
+            return Err(SbError::invalid_input(format!("'{}' with via '{}' and state '{}' is not a source this version defines.", def.service, def.via, def.state)));
+        }
+        if def.profile_link.is_empty() || def.profile_link.chars().count() > 2_048 {
+            return Err(SbError::invalid_input("A profile link has 1 to 2,048 characters."));
+        }
+    }
+    let keys: Vec<String> = defs.iter().map(|d| source_key(&d.profile_link)).collect();
+    let existing = crate::rows::source_rows(port, &keys)?;
+    let (mut entries, mut rows, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
+    for (def, key) in defs.iter().zip(keys) {
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let label: String = def.label.trim().chars().take(256).collect();
+        let wanted = SourceRow {
+            source_key: key.clone(), service: def.service.clone(), profile_link: def.profile_link.clone(), profile_id: def.profile_id.clone(),
+            label, via: def.via.clone(), state: def.state.clone(), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
+        };
+        match existing.iter().find(|r| r.source_key == key) {
+            None => {
+                entries.push(draft(EntryKind::SourceDef, source_entry_key(&wanted), 1, wanted.def_value(), ctx));
+                rows.push((key, 0, new_source_fields(&wanted, ctx)));
+            }
+            Some(row) if row.def_value() == wanted.def_value() => {}
+            Some(row) => {
+                let rev = row.rev + 1;
+                let mut fields = json!({"profile_id": wanted.profile_id, "label": wanted.label, "via": wanted.via, "state": wanted.state, "rev": rev, "field_save": {"source_def": ctx.save_id}});
+                op_fields(&mut fields, ctx);
+                entries.push(draft(EntryKind::SourceDef, source_entry_key(row), rev, wanted.def_value(), ctx));
+                rows.push((key, row.rev, fields));
+            }
+        }
+    }
+    if entries.is_empty() {
+        return Ok(PlanOutcome::NothingToDo(json!({"defined": 0})));
+    }
+    plan_of(entries, SOURCE_COMMIT_SQL, rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

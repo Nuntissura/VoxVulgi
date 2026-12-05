@@ -13,6 +13,8 @@
 //! item found). Run it from `product/` with `cargo run --offline -p vv -- verify <folder>`.
 //! WP-0361: the facts file and `show` carry subjects, members, sources, source links and books;
 //! `verify` counts the subject kinds and the lines of an unknown kind (`unknown_kind_lines`).
+//! WP-0365: the facts file carries batches and captures; `verify` counts them; `show --hash` also
+//! prints the captures of that picture and their batches.
 
 mod facts;
 
@@ -94,6 +96,8 @@ fn summary_value(facts: &Facts) -> Value {
         "items": facts.items.len(),
         "tags": facts.tags.len(),
         "subjects": facts.subjects.subjects.len(),
+        "batches": facts.adopt.batches.len(),
+        "captures": facts.adopt.captures.len(),
         "unknown_kind_lines": facts.unknown_kind_lines,
     })
 }
@@ -224,6 +228,15 @@ fn show(args: &Args) -> ExitCode {
     if !subjects.is_empty() {
         answer["subjects"] = Value::Array(subjects);
     }
+    // WP-0365: a picture's captures by its scrape id, and the batches they name.
+    let captures = hash.map(|h| facts.capture_values(Some(h))).unwrap_or_default();
+    if !captures.is_empty() {
+        let named: std::collections::BTreeSet<&str> = captures.iter().filter_map(|c| c["capture"]["batch_id"].as_str()).collect();
+        let batches: Vec<Value> = facts.batches_value().as_array().into_iter().flatten().filter(|b| b["batch_id"].as_str().is_some_and(|id| named.contains(id))).cloned().collect();
+        answer["captures"] = Value::Array(captures.clone());
+        answer["batches"] = Value::Array(batches);
+    }
+    let none = none && captures.is_empty();
     print(&answer);
     if facts.summary.damage.is_some() {
         ExitCode::from(2)

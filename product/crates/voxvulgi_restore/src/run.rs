@@ -11,6 +11,10 @@
 //! WP-0361 (VV-0361-TD-027): the copy's subjects, members, sources, source links, books and
 //! subject notes are folded too, subjects mapped (`ladder_subjects`) and written after the tags in
 //! the decided order; after a run that wrote anything the host syncs the mapped subjects' books.
+//!
+//! WP-0365 (VV-0365-TD-029): the copy's `batch.def` and `capture.def` lines are folded too; after
+//! items are mapped or registered, batch rows and then capture rows (item mapped by scrape id,
+//! `ladder_adopt`) are written before the existing item facts, tags and subject records.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,11 +27,12 @@ use voxvulgi_annotations::{
     plan_restore_items, plan_restore_notes, ItemIdentity, ItemRow, NoteRow, PlanOutcome, RestoreItemFields, RestoreTally,
     SaveContext, MAX_ITEMS_PER_CHUNK,
 };
-use voxvulgi_journal::{check_source, fold_source, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, SubjectFolder, TagFacts};
+use voxvulgi_journal::{check_source, fold_source, AdoptFolder, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, SubjectFolder, TagFacts};
 use voxvulgi_kernel::{CancelFlag, EntryKind, ErrorCode, SbError, StorePort};
 
 use crate::hashing::{run_picture_hashing, HashLimits};
 use crate::ladder::{is_sha256, map_batch, read_final, read_identities, Mapping, LADDER_BATCH};
+use crate::ladder_adopt::{self as adopt, AdoptChunk};
 use crate::ladder_subjects::{self as subjects, BookWant, SubjectChunk};
 use crate::ladder_tags::{map_tags, name_of, read_tags, MappedTag, TagMapping};
 use crate::paths::{PathPrefix, MAX_PATH_PREFIXES};
@@ -275,6 +280,8 @@ enum Chunk<'a> {
     Links(Vec<LinkWant>, BTreeMap<String, TagRow>),
     /// WP-0361: subjects, sources, members, source links, books or subject notes.
     Subjects(SubjectChunk),
+    /// WP-0365: old-job batches or brought-in captures.
+    Adopt(AdoptChunk),
 }
 
 impl Chunk<'_> {
@@ -285,6 +292,7 @@ impl Chunk<'_> {
             Chunk::TagDefs(defs) => defs.len(),
             Chunk::Links(links, _) => links.len(),
             Chunk::Subjects(chunk) => chunk.len(),
+            Chunk::Adopt(chunk) => chunk.len(),
         }
     }
 
@@ -310,6 +318,10 @@ impl Chunk<'_> {
                 let (a, b) = chunk.split();
                 (Chunk::Subjects(a), Chunk::Subjects(b))
             }
+            Chunk::Adopt(chunk) => {
+                let (a, b) = chunk.split();
+                (Chunk::Adopt(a), Chunk::Adopt(b))
+            }
         }
     }
 
@@ -317,7 +329,7 @@ impl Chunk<'_> {
         match self {
             Chunk::Items(items) => items.iter().map(|(id, _)| (*id).clone()).collect(),
             Chunk::Notes(notes) => notes.iter().map(|(id, _)| (*id).clone()).collect(),
-            Chunk::TagDefs(_) | Chunk::Subjects(_) => Vec::new(),
+            Chunk::TagDefs(_) | Chunk::Subjects(_) | Chunk::Adopt(_) => Vec::new(),
             Chunk::Links(links, _) => {
                 let mut ids: Vec<String> = links.iter().map(|l| l.item.clone()).collect();
                 ids.sort();
@@ -336,6 +348,10 @@ impl Chunk<'_> {
             Chunk::Subjects(chunk) => {
                 let (plan, tally, gone) = chunk.plan(port, ctx)?;
                 return Ok(Planned { plan, tally, gone, unmatched: Vec::new() });
+            }
+            Chunk::Adopt(chunk) => {
+                let (plan, tally, unmatched) = chunk.plan(port, ctx)?;
+                return Ok(Planned { plan, tally, gone: Vec::new(), unmatched });
             }
             _ => {}
         }
@@ -363,7 +379,7 @@ impl Chunk<'_> {
                 }
                 plan_restore_notes(&rows, ctx)?
             }
-            Chunk::TagDefs(_) | Chunk::Links(..) | Chunk::Subjects(_) => unreachable!("planned above"),
+            Chunk::TagDefs(_) | Chunk::Links(..) | Chunk::Subjects(_) | Chunk::Adopt(_) => unreachable!("planned above"),
         };
         Ok(Planned { plan, tally, gone, unmatched: Vec::new() })
     }
@@ -373,7 +389,7 @@ impl Chunk<'_> {
         match self {
             Chunk::Notes(_) => targets.get(id).filter(|t| t.values.contains_key(&EntryKind::NoteText)).map(|_| vec![EntryKind::NoteText.as_str()]).unwrap_or_default(),
             Chunk::Items(_) => targets.get(id).map(|t| t.values.keys().filter(|k| **k != EntryKind::NoteText).map(|k| k.as_str()).collect()).unwrap_or_default(),
-            Chunk::TagDefs(_) => Vec::new(),
+            Chunk::TagDefs(_) | Chunk::Adopt(_) => Vec::new(),
             Chunk::Links(links, _) => links.iter().filter(|l| l.item == id).flat_map(LinkWant::kinds).collect(),
             Chunk::Subjects(chunk) => chunk.gone_kinds(id),
         }
@@ -539,16 +555,21 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     let mut folder = ItemFolder::default();
     let mut definitions = DefinitionFolder::default();
     let mut subject_folder = SubjectFolder::default();
+    let mut adopt_folder = AdoptFolder::default();
     fold_source(&valid.source, &summary, &mut |line: &Line| {
         folder.push(line);
         definitions.push(line);
         subject_folder.push(line);
+        adopt_folder.push(line);
     })?;
     report.unknown_kind_lines = subject_folder.unknown_kind_lines();
     let facts = folder.finish();
     let defs = definitions.finish();
     let subject_defs = subject_folder.finish();
     subjects::count_in_copy(&subject_defs, &mut report);
+    // WP-0365: the copy's old-job batches and brought-in captures.
+    let (adopt_batches, captures) = adopt::folded(&adopt_folder.finish());
+    adopt::count_in_copy(&adopt_batches, &captures, &mut report);
     for item in facts.values() {
         for kind in item.values.keys() {
             if kind.field().is_some() {
@@ -672,6 +693,15 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
             }
         }
     }
+    // WP-0365: each capture's item by its scrape id: the target of the source item with that hash
+    // (a preview's would-be registration stands in as the source item id), else this profile's.
+    let mut by_hash: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    for ((id, _, identity), target) in sources.iter().zip(&targets_of) {
+        if let (Some(hash), Some((target, _, pending))) = (&identity.hash, target) {
+            by_hash.entry(hash.clone()).or_insert_with(|| (if *pending { (*id).clone() } else { target.clone() }, *pending));
+        }
+    }
+    let capture_targets = adopt::targets(env.port, &captures, &by_hash)?;
     // WP-0360: map every source tag (reads only, so a preview maps as the run does).
     let tag_map = if defs.is_empty() { TagMapping::default() } else { map_tags(env.port, &defs)? };
     for mapped in tag_map.tags.values() {
@@ -840,9 +870,11 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     let books: BTreeMap<(String, String), BookWant> = targets.iter().filter(|(_, t)| !t.pending)
         .flat_map(|(item, t)| t.books.iter().map(move |(subject, want)| ((item.clone(), subject.clone()), want.clone()))).collect();
     let subject_chunks: Vec<Chunk> = subjects::chunks(&subject_defs, &subject_map, &books, &mut report).into_iter().map(Chunk::Subjects).collect();
-    let total = (item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len() + subject_chunks.len()) as u64;
+    // WP-0365: batches, then captures, before the existing item facts (hidden marks) and sources.
+    let adopt_chunks: Vec<Chunk> = adopt::chunks(adopt_batches, captures, capture_targets).into_iter().map(Chunk::Adopt).collect();
+    let total = (adopt_chunks.len() + item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len() + subject_chunks.len()) as u64;
     let mut cancelled = false;
-    for (done, chunk) in item_chunks.into_iter().chain(note_chunks).chain(def_chunks).chain(link_chunks).chain(subject_chunks).enumerate() {
+    for (done, chunk) in adopt_chunks.into_iter().chain(item_chunks).chain(note_chunks).chain(def_chunks).chain(link_chunks).chain(subject_chunks).enumerate() {
         if cancel.is_cancelled() {
             cancelled = true;
             break;
@@ -863,6 +895,7 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
         (env.after_run)(&ids);
     }
     progress(Progress { phase: "report", done: total, total });
+    report.adopt_counts();
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(report)
 }

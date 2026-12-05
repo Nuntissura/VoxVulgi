@@ -16,6 +16,10 @@
 //!
 //! An existing final name is `AlreadyThere` when its size equals the source size (hashed too when
 //! `verify` is true), else `Conflict`; it is left untouched either way.
+//!
+//! WP-0365 (VV-0365-TD-012): [`Placer::link_only`] never copies (a link that is not possible here
+//! answers `Unreadable` "not linkable (OS error N)"), and [`recover_part`] finishes a `.part` a
+//! crash left in the Sourcebook store.
 
 use crate::hash::{is_scrape_id, sha256_file, BUFFER_BYTES};
 use crate::list::PlacementList;
@@ -54,6 +58,8 @@ type Linker = Box<dyn Fn(&Path, &Path) -> io::Result<()> + Send + Sync>;
 
 pub struct Placer {
     linker: Linker,
+    /// WP-0365: never copy; a link that is not possible here is `Unreadable`.
+    link_only: bool,
 }
 
 impl Default for Placer {
@@ -74,6 +80,10 @@ pub fn create_folder(root: &Path, folder_id: &str) -> io::Result<PathBuf> {
 
 fn link_unsupported(error: &io::Error) -> bool {
     error.raw_os_error().is_some_and(|code| LINK_UNSUPPORTED_CODES.contains(&code))
+}
+
+fn not_linkable(error: &io::Error) -> Placed {
+    Placed::Unreadable { reason: format!("not linkable (OS error {})", error.raw_os_error().unwrap_or(0)) }
 }
 
 /// Stream `from` into a new file `to` (create_new: fails when `to` exists), then sync it.
@@ -124,12 +134,23 @@ fn extension(path: &Path) -> Option<String> {
 impl Placer {
     /// The production placer: `std::fs::hard_link`.
     pub fn new() -> Placer {
-        Placer { linker: Box::new(|from, to| fs::hard_link(from, to)) }
+        Placer { linker: Box::new(|from, to| fs::hard_link(from, to)), link_only: false }
     }
 
     /// A placer with another linker (tests fail it by raw OS error code).
     pub fn with_linker(linker: impl Fn(&Path, &Path) -> io::Result<()> + Send + Sync + 'static) -> Placer {
-        Placer { linker: Box::new(linker) }
+        Placer { linker: Box::new(linker), link_only: false }
+    }
+
+    /// WP-0365: the production placer that never copies: a link failing with raw OS error 17, 1,
+    /// 50 or 1142 answers `Unreadable { reason: "not linkable (OS error N)" }`.
+    pub fn link_only() -> Placer {
+        Placer { link_only: true, ..Placer::new() }
+    }
+
+    /// WP-0365: [`Placer::link_only`] with another linker (tests).
+    pub fn link_only_with_linker(linker: impl Fn(&Path, &Path) -> io::Result<()> + Send + Sync + 'static) -> Placer {
+        Placer { link_only: true, ..Placer::with_linker(linker) }
     }
 
     /// An existing final name: the same picture when the size equals (and, with `verify`, the
@@ -178,6 +199,7 @@ impl Placer {
         }
         let how = match (self.linker)(source, &part) {
             Ok(()) => How::Link,
+            Err(e) if link_unsupported(&e) && self.link_only => return not_linkable(&e),
             Err(e) if link_unsupported(&e) => match copy_new(source, &part) {
                 Ok(()) => How::Copy,
                 Err(e) => return unreadable("the picture could not be copied", e),
@@ -202,6 +224,7 @@ impl Placer {
         let final_path = folder.join(format!("{scrape_id}.{file_type}"));
         let placed = match (self.linker)(part, &final_path) {
             Ok(()) => Ok(()),
+            Err(e) if link_unsupported(&e) && self.link_only => return not_linkable(&e),
             Err(e) if link_unsupported(&e) => copy_new(part, &final_path),
             Err(e) => Err(e),
         };
@@ -230,6 +253,47 @@ impl Placer {
             return self.place(source, folder, Some(&candidate), verify);
         }
         self.place(source, folder, expected, verify)
+    }
+}
+
+/// WP-0365 (VV-0365-TD-012): finish a `<scrape_id>.part` a crash left in `folder`. `AlreadyThere`
+/// when `<scrape_id>.<file_type>` already holds bytes hashing to the scrape id (a leftover `.part`
+/// with those bytes is then removed); `Placed` when the `.part` hashes to the scrape id and gave the
+/// final name by a hard link (copied with `create_new` where links are not possible), the `.part`
+/// then removed; `Conflict` when the final name or the `.part` holds other bytes (left untouched);
+/// `Unreadable { reason: "no part" }` when there is no `.part`.
+pub fn recover_part(folder: &Path, scrape_id: &str, file_type: &str) -> Placed {
+    let final_path = folder.join(format!("{scrape_id}.{file_type}"));
+    let part = folder.join(format!("{scrape_id}.part"));
+    let hashes_to_id = |path: &Path| sha256_file(path, &|| false).ok().filter(|(h, _)| h == scrape_id).map(|(_, bytes)| bytes);
+    let part_there = fs::symlink_metadata(&part).is_ok();
+    if fs::symlink_metadata(&final_path).is_ok() {
+        if hashes_to_id(&final_path).is_none() {
+            return Placed::Conflict { name: format!("{scrape_id}.{file_type}") };
+        }
+        if part_there && hashes_to_id(&part).is_some() {
+            // the `.part` of this store's own placement, holding the same bytes as the final name
+            let _ = fs::remove_file(&part);
+        }
+        return Placed::AlreadyThere { scrape_id: scrape_id.to_owned() };
+    }
+    if !part_there {
+        return Placed::Unreadable { reason: "no part".into() };
+    }
+    let Some(bytes) = hashes_to_id(&part) else {
+        return Placed::Conflict { name: format!("{scrape_id}.part") };
+    };
+    let placed = match fs::hard_link(&part, &final_path) {
+        Ok(()) => Ok(()),
+        Err(e) if link_unsupported(&e) => copy_new(&part, &final_path),
+        Err(e) => Err(e),
+    };
+    match placed {
+        Ok(()) => {
+            let _ = fs::remove_file(&part);
+            Placed::Placed { scrape_id: scrape_id.to_owned(), file_type: file_type.to_owned(), bytes, how: How::Link }
+        }
+        Err(e) => Placed::Unreadable { reason: format!("the picture could not be placed: {e}") },
     }
 }
 

@@ -1,0 +1,1033 @@
+{
+  "id": "WP-0365",
+  "version": 1,
+  "title": "Sourcebook packet 9: job 0007 stills by hard link: a preview report that writes nothing over the old job's lists and three folders (kept, your rejects, small; one level deep); after the operator approves that exact report, each picture hashed, hard-linked into the Sourcebook store as <3 hex>/<scrape id>.<type>, registered once by hash, recorded as a capture with the old facts as claims; rejects arrive Hidden; the 21 roster accounts arrive out of reach; rerun adds 0; nothing written under the job; the Brought in tab with the 'No event yet' shelf grouped by claimed date; journal, repair, Check now, restore and vv for the two new kinds (G3 rerun); new crate voxvulgi_adopt",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0365_SOURCEBOOK_JOB0007_STILLS_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md Part 1 item 7 ('Your last job's 5,300 kept pictures, once you approve a preview report; most land under \"No event yet\", grouped by date for one-click placing. From here on pictures are named only by their scrape id'); topic delivery, packet table row 9 ('Job 0007 stills by hard link | No write under the job; rerun adds 0 | Needs 5, 8, G3'), 'Packet 9 precedes digging: its 5,300 hashes prevent re-downloads', gate G3 ('packets 4, 5, 6, 9, 12 and 15 extend and rerun'), thin order 0, 1, 2, 3, 8, 4, 5, 9, 6, 7 ('packet 6 places packet 9's pictures by a repeatable \"attach from batch\" step')",
+    "SOURCEBOOK_PLAN.md topic migration ('Job 0007: 2,422,993 files; 5,305 stills named by its lists ... Packet 9, operator-started: a dry run over the lists and three folders (accepted, operator rejects, small images), one level deep; then per file: sb_item hash check, journal line, hard link under the hash name, existing local import. Old facts are claims; rejects arrive Hidden; placement by date on confirmed events only; the 21 fan accounts arrive out of reach; nothing starts Dug or is written inside the job'); topic capture ('Adoption lines are never replayed'); topic age-rule (names are scrape ids; no age filter; keep everything pre-debut to now); packet-0-results spike 12 and decision E16 (own idempotent register-by-hash); Appendix C (sb_capture, sb_link packet 9; journal covers captures; restore registers through the adoption path); readiness row 12 (store and job tree on one volume)",
+    "round_3/data_model.md topics adoption-and-ledgers (desktop_import_local_file registers in place; check sb_item by hash first; three folders; hashes verified, not trusted; dates from titles and old names as claims; every picture lands with no event), m9-journal ('adopt lines are never replayed'; restore registers through the adoption path), spike D3 (50 hard links, zero writes under the source, rerun adds 0, library-root behaviour recorded); round_3/workflow.md D3 (thin order: adoption files and old facts only; the batch gets its subject with one click, placed by date when the calendar arrives), D7 (join by date only; three folders one level deep); round_3/critique_operator_advocate.md ('brought in', not 'adopted'; date-sorted shelf with one click per group); round_3/critique_red_team.md (save lock covers only the journal append and one commit; about 2 s per adopted file must stay outside it)",
+    "context/02_scrape_task_lived_digest.md (job 0007 root, lanes, ledgers, field lists, 21-account roster, naming, count disagreements)",
+    "PRODUCT_SPEC.md VV-0356-POLICY-004, 011, 012, 041; VV-0359-POLICY-005, 010; VV-0364-POLICY-009, 021, 022, 030; VV-0361 source rules",
+    "TECHNICAL_DESIGN.md VV-0356-TD-002, 013, 014, 022, 048, 053; VV-0359-TD-023, 025, 038; VV-0364-TD-018, 021, 024, 035; VV-0361-TD-013, 020, 021",
+    "WP-0361 contract decisions typed-strings (board stub WP-0372 not done), uuid-correction, book-index, interface-answers, mt06-remediation (retired records), memory-gate; WP-0360 defects D1-D10",
+    "Code read 2026-12-05 at a721d5a: voxvulgi_sourcebook_host/src/register.rs (register_by_hash: Known, Linked, Registered, single flight per hash, item.hash through the save sequence; 'packet 9 uses it'); voxvulgi_handoff (sha256_file, sniff_type, Placer link-or-copy with create_new and hard_link final names, LINK_UNSUPPORTED_CODES 17, 1, 50, 1142); engine surreal_desktop_localization.rs:363-492 (desktop_import_local_file; isolated profiles refuse sources outside the profile; installed profile canonical path in place; bind_literal_text_fields '~' prefix), library.rs:686-701 (title = file stem); voxvulgi_journal::same_volume (prefix compare); voxvulgi_sourcebook runs.rs EXCLUSIVE and KEEP_FINISHED 20, commands.rs DESCRIPTORS, repair.rs subject branch; host registry.rs Surface::Window|Bridge; voxvulgi_subjects rows.rs (uuid-shaped strings normalised on read); sizes per decision crates"
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) and O2 to O5."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "No names, event dates or locations in name, just a scrape id.",
+        "I want all images from predebut to current time."
+      ],
+      "note": "O3 and O2: store names are scrape ids; nothing is filtered by age."
+    },
+    {
+      "date": "2026-12-05",
+      "quotes": [
+        "proceed"
+      ],
+      "note": "Relayed by the lead: write this packet's contract."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule (decision standing-rule)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-05-wp0365-lead",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": [
+        "1. Scope: (a) the new crate voxvulgi_adopt (decision crates); (b) a preview run over an old scrape job that writes nothing: its lists (media_items and sub1080 ledgers, the account roster) and its three folders (kept, operator rejects, small), one level deep, every picture hashed (decision preview); (c) approval of that exact report, then the bring-in run: per picture hash check, hard link into the Sourcebook store as <3 hex>/<scrape id>.<type>, register-by-hash, a capture row with the old facts as claims, rejects Hidden everywhere (decisions approval, adoption, store-and-links, claims); (d) the 21 roster accounts as sources out of reach (decision accounts); (e) rerun adds 0, crash and resume, cancel, chunks, pacing, copy only with a tick (decisions resume, pacing, copy-mode); (f) the Brought in tab: bring-in flow, report, progress, the batch line, and the 'No event yet' shelf grouped by claimed date with day actions (decision ui); (g) item.get and the viewer's 'Brought in' block; (h) journal kinds capture.def and batch.def with repair, Check now, restore and vv (gate G3 rerun for 18 kinds) (decisions journal-kinds, repair, restore); (i) the manual topic 'Bringing in an old job'; (j) proofs on fixture jobs J1, J2, J5 and a read-only preview of the real job 0007; the real bring-in is the operator's own action at the next stop (decision real-job).",
+        "2. Non-goals: events, placement on events and the 'attach from batch' step (packet 6, WP-0362, which reads claim_day); colours, walks and 'Dug' (packets 7 and 12; nothing here writes a colour or walk row); 'Mentioned, not listed' rows (sb_link) beyond the roster (the claims keep every account and site the lists name, so packet 15 computes them without rereading the job); linking the out-of-reach accounts to a subject (packet 7, which owns the 'N of M' label); the 174,995 video stills, the review batches, the quarantine folders and every other folder of the job; jobs 0004 to 0006 (Milestone 3 D); any fetch or network request (old links are stored as text, never opened); any write, rename, move or delete under the job; removing brought-in pictures from the library (VoxVulgi deletes nothing; Hide everywhere is the operator's tool); moving the store when the data folder moves; face or identity checks; any age computation or filter; any engine file.",
+        "3. Crates: voxvulgi_adopt (new) owns the job reader, the preview and its report, claims, the capture and batch records, their planners, repair rows, restore planners, the shelf plans, the bring-in run driver behind the AdoptHost trait, and its command table; voxvulgi_handoff gains a link-only placer and leftover-.part recovery; voxvulgi_subjects accepts service 'x', via 'old_job' and state 'out_of_reach'; voxvulgi_kernel gains two kinds; voxvulgi_journal folds them; voxvulgi_restore restores them; vv shows them; voxvulgi_sourcebook's repair and verify dispatch reaches them without growing; the host keeps only engine calls and wiring. Only the host names the engine.",
+        "4. Microtasks: MT-06 step S0 (spec rules and mock-up) first; MT-01 alone (S1 skeleton, manifest lines, lock); then MT-02 (voxvulgi_adopt and the small pure crates), MT-03 (voxvulgi_sourcebook dispatch and voxvulgi_restore), MT-04 (host and two src-tauri count lines) and MT-05 (frontend) in parallel on disjoint files; MT-06 then builds and proves.",
+        "5. Operator compile rules (decision memory-gate): foreign compiler check and memory gate before every cargo run and build; warm product/desktop/build_target/cargo_cache; -j 4; CARGO_NET_OFFLINE=true. Version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing committed until the operator asks. No GPU. Hidden launches only."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-standing-rule",
+      "date": "2026-12-05",
+      "by": "lead, relaying the operator (carried from WP-0359, WP-0364, WP-0360 and WP-0361)",
+      "decision": "No microtask runs a command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE or /MOV, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than an in-memory test server the microtask started. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0365/, to isolated profiles and fixture folders the microtask creates, and to the cargo target cache. Nothing is ever written, renamed, moved or deleted under D:\\Projects\\Image_sourcing\\ (job 0007 and its siblings); proofs only read it. Product code this packet adds deletes nothing except the `<scrape id>.part` names it created itself inside the Sourcebook store (VV-0364-TD-024 rule), and no Sourcebook crate source contains a DELETE or REMOVE statement (source test, extended to voxvulgi_adopt). Proof profiles and fixture folders stay in place and are listed in summary.md under 'Left for the lead'."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-crates",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan Appendix G and the crate sizes at a721d5a",
+      "decision": [
+        "Sizes at a721d5a (workspace rules count): voxvulgi_sourcebook 4,605, host 4,296 (limit 4,400), voxvulgi_subjects 4,279, voxvulgi_restore 3,589, voxvulgi_journal 3,836, voxvulgi_annotations 3,334, voxvulgi_kernel 1,774, voxvulgi_handoff 825, vv 496. Plan Appendix C puts sb_capture in 'sourcebook'; voxvulgi_sourcebook must not grow (lead), so the packet-9 records get their own crate voxvulgi_adopt (product/crates/voxvulgi_adopt; version.workspace, edition.workspace, publish = false, no build.rs, no [features], no absolute path; src at most 5,000 lines). It names no engine and no HTTP client; it reaches the store only through voxvulgi_kernel::StorePort, the filesystem through its JobFs trait and the host through AdoptHost.",
+        "Dependencies of voxvulgi_adopt: voxvulgi_kernel, voxvulgi_annotations, voxvulgi_handoff, voxvulgi_subjects (paths), serde (derive), serde_json, sha2 0.10.9, hex 0.4.3 (all in both locks). voxvulgi_sourcebook, voxvulgi_restore and the host gain the dependency voxvulgi_adopt; no cycle (voxvulgi_adopt depends on none of them).",
+        "Budgets (the workspace rules test reports the real numbers): voxvulgi_adopt about 3,300; voxvulgi_sourcebook at most 4,605 (no growth; its repair and verify dispatch is generalised so the new kinds add no net line, decision repair); host at most 4,380 (limit 4,400 unchanged; never raised); voxvulgi_restore about 3,850; voxvulgi_journal about 3,990; voxvulgi_subjects about 4,340; voxvulgi_handoff about 885; voxvulgi_kernel about 1,815; vv about 545. A microtask that would pass a budget stops and reports the number to the lead; nothing is compacted to meet a number.",
+        "This amends VV-0356-TD-002 (sb_capture lives in voxvulgi_adopt, not voxvulgi_sourcebook) and VV-0361's crate list (eleven crates).",
+        "Alternatives beaten: adoption code in voxvulgi_sourcebook (no room; lead rule); in the host (104 lines left; engine-free code does not belong there); in voxvulgi_handoff (a file-work crate with no store or kernel by design); raising MAX_HOST_SRC_LINES (rejected in WP-0361)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-skeleton-first",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from WP-0361 decision skeleton-first",
+      "decision": "MT-01 step S1 alone writes product/crates/voxvulgi_adopt/Cargo.toml and a one-line src/lib.rs, adds `voxvulgi_adopt = { path = \"../voxvulgi_adopt\" }` to the manifests of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore, updates the crate map and the expected dependency lines in voxvulgi_kernel/tests/workspace_rules.rs (MAX_HOST_SRC_LINES stays 4,400), and resolves product/Cargo.lock once with `cargo tree --offline -e normal --target x86_64-pc-windows-msvc` in product/, then product/desktop/src-tauri/Cargo.lock once the same way. The allowed lock change: the local package voxvulgi_adopt and the dependency name voxvulgi_adopt in the entries of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore. Any added registry package or version change stops the microtask and goes to the lead. After S1 no microtask edits a crate manifest or a lock. lock_compare.py (copied from wp_runs/WP-0361/) passes with its allow-list gaining voxvulgi_adopt and the three edges."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-job-format",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from context/02 and the read-only look at job 0007 (refinement topic current-state)",
+      "decision": [
+        "The operator chooses a job folder. Accepted: the task folder holding intake/ and logs/ (job 0007: D:\\Projects\\Image_sourcing\\lora_avatar_test_0007\\task_cwb_isrc_0007_01K9Z8Y7X6W5V4T3S2R1Q0P9N8), or its parent when that holds exactly one task_* child with intake/ and logs/ (the report names the child it used). Refused with a sentence: a path that is not an existing absolute directory, a UNC path, a drive root, a folder inside the app data folder or inside the Sourcebook data folder, or a folder without intake/accepted.",
+        "Format 'scrape job lists v1' (job 0007's layout), read through a fixed relative-path table and nothing else: lists `logs/<task>.media_items.jsonl` (exactly one match of `logs/*.media_items.jsonl`, required) and `logs/<task>.supplemental_sub1080_unique_images.jsonl` (optional); roster `assistant_workspace/notes/*_fansite_registry.json` (optional, exactly one match, else none); folders `intake/accepted` (lane kept), `intake/accepted/operator_rejects` (lane rejects) and `intake/supplemental_sub1080_unique_images` (lane small), each listed one level deep (files only; subfolders counted by number, never opened; the three quarantine folders of the small lane are not read).",
+        "Never opened: any other file of the job (media_events, the screen-grab ledgers and their .bak copies, task YAML, scratch, review batches, .git, .facial) and any name containing 'cookie', 'credential', 'token' or 'auth' (case-insensitive), even inside the listed folders. JobFs (voxvulgi_adopt::fs) is the only door: `list_files(dir) -> Vec<FileEntry>` (one level, no recursion), `open(path)` refusing every path outside the table and the three folders' direct files; a recording fake in the tests proves the exact opened set on a fixture holding cookie.json, x_cookies.txt and a deeper folder (A05).",
+        "Pictures: a listed file whose name starts with '.', has 0 bytes, or whose first 16 bytes sniff (voxvulgi_handoff::sniff_type) to none of jpg, png, gif, webp, bmp, tif is 'not a picture' (job 0007's two .gitkeep files) and is counted, never adopted. '.jpeg' sniffs to jpg.",
+        "Lists are streamed line by line (25 MB and 3 MB for job 0007); each row keeps only the claim fields of decision claims; a row that does not parse is counted 'unreadable list lines' with its line number. Lists are joined to files by file name (the row's canonical_filename, else the file name of current_path) and to each other by sha256. Hashes in the lists are claims: the computed SHA-256 of the file is the truth (plan Appendix C 'hashes are verified, not trusted')."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-preview",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan packet-9 paragraph ('a dry run over the lists and three folders'), Part 1 item 7 ('once you approve a preview report'), and the research topic (Lightroom import preview and 'New photos' filter, immich-go dry run, hydrus pre-import status)",
+      "decision": [
+        "`sourcebook.adopt.preview {job_root, include_unlisted?: false}` starts a background run of kind 'adopt_preview' (Effect::Read like sourcebook.restore.preview) that writes nothing: no store row, no journal line, no file anywhere (no store file, no .part, no report file); its report lives in the run table's finished record (sourcebook.run.status) and is approvable for 60 minutes while the record is kept (KEEP_FINISHED 20).",
+        "It lists the three folders, reads the lists and the roster, hashes every picture (streamed, 1 MiB buffer, cancel checked between buffers), checks each hash against sb_item (Known, and whether the item is removed), checks whether `<data root>/<3 hex>/<hash>.<type>` already exists ('in the store, not registered'), and checks same-volume of job and data root (voxvulgi_journal::same_volume, read by the host and passed in).",
+        "Report (interface.commands sourcebook.adopt.preview result): job label, task id, format, the folder it read; per folder: files, pictures, bytes, not pictures, subfolders not read; lists: rows, unreadable lines, file sha256; pictures: total, distinct, listed and hash equal, listed with another hash, not in any list, the same picture in two files or folders, already in VoxVulgi, removed earlier (not brought back), already in the store, to register, rejects to arrive hidden, small; listed but file missing, per lane; claimed dates by basis and undated; bytes total, to link, to copy; same disk yes or no; an estimate (pictures to register x 1.2 s, labelled an estimate); library pictures without a scrape id (with the existing 'Give pictures a scrape id' run offered first, sourcebook.pictures.hash); the roster accounts (handle and type); samples of at most 200 file names per problem list with ledger line numbers; report_hash = SHA-256 of the report's canonical JSON without run id and elapsed time; listing_digest = SHA-256 over the sorted (lane, name, size, last write time) of every listed picture.",
+        "Budget (A18): job 0007 shape at 5,303 pictures and 3.52 GB, preview within 180 s on the hidden app (disk-bound; measured value recorded), window live, memory under 300 MB for the report and the list index.",
+        "Alternatives beaten: a preview that only counts names (the plan wants duplicates and 'already in library', which need hashes); writing the report to a file (a file VoxVulgi names would carry the job's file names; the run record suffices); trusting the lists' sha256 (29 hashes occur twice in media_items, files moved by hand diverge from the rows, context/02)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-approval",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan 'operator-started' and 'once you approve a preview report'",
+      "decision": [
+        "`sourcebook.adopt.start {preview_run_id, report_hash, copy_allowed: bool, include_unlisted: bool, book_subject_id: null|id}` (Effect::Write, operation_id = the run id) is accepted only when: the preview run finished within 60 minutes and is still kept; report_hash equals it; a fresh listing of the three folders gives the same listing_digest (else 'The folder changed since the check; check again.'); copy_allowed is true when the report said 'not the same disk' (else refused before any write); the profile is not in Safe Mode ('Bringing in needs normal mode; preview works in Safe Mode.').",
+        "On the operator's installed app the start is served only from the window (request surface Window): over /agent/command it answers 403 not_permitted 'The operator starts a bring-in from the window.' On an isolated --agent-headless profile the bridge may start it (proofs). Preview, status, batches, page and days are reads on every profile. The report button reads 'Bring in 5,303 pictures' with the counts beside it; the operator's press is the approval (VV-0356-POLICY-011 undo does not apply to a whole bring-in; decision ui says what can be undone).",
+        "Alternatives beaten: a typed confirmation phrase (the button beside the exact counts is the approval the plan asks for; agents could type a phrase too); letting agents start it on the installed app (the plan says operator-started; the bridge rule makes it mechanical)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-store-and-links",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from VV-0356-TD-013, VV-0364-TD-018 and TD-024, spike 12, spike D3, CreateHardLinkW documentation",
+      "decision": [
+        "The store is the Sourcebook data folder (VV-0359-TD-023: `<config dir>/sourcebook_data_dir.txt`, else `<app data>/sourcebook_data`): a picture lives at `<data root>/<first 3 hex of scrape id>/<scrape id>.<type>`, the layout restore already reads (VV-0364-TD-018). No new infrastructure folder name; VV-0364-POLICY-022 already allows <3 hex> folders there.",
+        "Placement reuses voxvulgi_handoff::Placer (hard link to `<scrape id>.part` in the <3 hex> folder, hash the placed bytes, final name by hard_link from the .part, never rename, never overwrite, remove only its own .part). Two additions in voxvulgi_handoff: `Placer::link_only()` (when a link is not possible, raw OS error 17, 1, 50 or 1142, it answers Unreadable with reason 'not linkable (OS error N)' instead of copying) and `recover_part(folder, scrape_id, type)` (a leftover `<scrape id>.part` from a crash whose bytes hash to the scrape id gives the final name by hard_link and is then removed; one whose bytes differ is left and reported as a conflict).",
+        "A hard link makes the store name and the job name one file on one NTFS volume (all links of a file on one volume; at most 1023 links per file). Nothing under the job is created, written, renamed or moved; the file's link count, its NTFS change time and (with system-managed last-access updates enabled on this machine) its last access time change; its name, size, last write time, creation time and bytes do not. Deleting the job later leaves the store name holding the bytes. A program that edits a job picture in place edits the library picture too; a rerun preview reports it as 'changed since brought in' (hash differs from the stored scrape id).",
+        "The engine registers the store path in place (installed profile: any canonical path; isolated profiles: only inside the profile, so proof profiles keep the default data root inside the profile). The library title is the file stem, so it is the scrape id (engine library.rs:686-701); media_path is the store path. Thumbnails and probes go to the engine's own app-data folders, never next to the picture (spike 12: no extra files in the store).",
+        "Alternatives beaten: copying by default (3.52 GB twice; plan says hard link); symbolic links (need a privilege on Windows and break when the job moves); registering the job's own files in place (names would carry the job and sequence, against O3; plan says hash name); a `pictures` subfolder (a new infrastructure name for no gain)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-copy-mode",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from the plan's same-volume requirement and spike 12",
+      "decision": "When the report says job and data folder are not on one disk (prefix check), the start needs copy_allowed (the report shows 'Copy instead (3.52 GB onto <disk of the data folder>)' as a tick, default off). With it, Placer::new() copies into `<scrape id>.part` opened with create_new and links the final name from it (never overwrites). Without it the Placer is link_only and a link that still fails stops the run after that file with 'Hard links are not possible between these folders; check again and tick Copy instead.' The free-space guard of VV-0356-POLICY-041 applies to copies: the run stops before a copy that would leave under 25 GB free on the data folder's disk."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-adoption",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan packet-9 paragraph, spike 12, E16, VV-0359-TD-038 and round_3/data_model.md adoption path",
+      "decision": [
+        "Per picture, in listing order (lane kept, rejects, small; names ascending), outside the save gate: (1) hash again while placing (the Placer hashes the placed bytes; a hash that differs from the preview's means the file changed: skipped, counted 'changed since the check'); (2) register_by_hash (VV-0359-TD-038) answers Known (hash in sb_item and its item present), Linked (a library item with the store path) or Registered (desktop_import_local_file(paths, store path, false, false)); it writes item.hash itself; (3) when the hash is known but the item is folded removed, nothing is placed or registered ('removed earlier, not brought back').",
+        "Order within a picture: Known check first (no store write for a known picture already in the store); else recover_part, then place, then register. No intent line is written before the link: the job's own files are the intent, and a rerun from the same lists recovers every crash point (decision resume). Adoption lines are never replayed at startup (plan); the startup repair only checks that saved rows match their lines, as for every value kind.",
+        "Then per chunk of at most 50 pictures (and at most 262,144 journal bytes), one save through the save sequence: the capture rows and capture.def lines (decision claims), item.hidden_everywhere true for every picture with lane rejects (the existing Hide everywhere kind; rejects arrive Hidden, plan), and at the first chunk of a run the batch.def line and the source.def lines of the roster accounts (decision accounts). The same picture in two folders is one item with one capture holding both lanes; rejects wins Hidden. A Known picture gets its capture (a second find of the same bytes) and no new item.",
+        "include_unlisted (report tick 'Also bring in N files no list names', default off): when false, files no list names are counted and left (plan 'from the old job's lists only'); when true they come in with lane from their folder and empty claims.",
+        "book_subject_id (report box 'Also add to the book of', default none; operator question 2): after the last chunk, kept and small pictures that are not hidden are added to that subject's book (book.member added true, voxvulgi_subjects book planners, chunks of 200); rejects never.",
+        "Never: a write under the job, a fetch, a new subscription or source row other than the roster's, an event or placement, a colour or walk row, a library row other than what the engine's local import writes for a registered picture (its item and finished import job row)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-claims",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan 'Old facts are claims', context/02 field lists and the job 0007 sample rows, WP-0372 stub",
+      "decision": [
+        "One capture per batch and picture: `sb_capture:<capture_id>` with capture_id = SHA-256 hex (64) of `<batch_id>\\n<scrape_id>`: {capture_id, batch_id, scrape_id, item_id, lanes (sorted subset of 'kept', 'rejects', 'small'), lane (primary: rejects if present, else kept, else small), type, size, how ('link', 'copy', 'known'), claims_json, claim_day, claim_day_basis, listed (bool), ledger_hash_differs (bool), rev, field_save {capture}, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms}.",
+        "claims_json: the canonical JSON array (RFC 8785, the journal's canonicaliser) of at most 8 list rows naming this picture, each {ledger: 'media_items'|'sub1080', line, and only these fields when present: item_id or sub1080_item_id, canonical_filename, original_filename, current_lane, review_status, gate_result, width, height, short_side, sha256, accepted_at, source.{direct_url, source_url, source_status_url, source_page_title, source_family, source_account, event_date, event_date_token, event_label, event_id, event_type, seed_id, target_subject}}; a string over 1,024 characters is cut with '…' and the row gets truncated true; the array is at most 16 KiB (rows beyond are counted in claims_rows_dropped). Agent reasoning fields (correction, headshot_review, quality_checks, notes) are not kept.",
+        "Typed-strings class (WP-0361 finding; board stub WP-0372 not done): a JSON string that fully parses as a datetime, a record id (word:word) or a uuid is stored typed. The lists hold such strings (event_date '2025-09-23', accepted_at '2026-05-24T16:30:21Z'). So this packet writes no free text as a plain string field: claims live inside claims_json, a single text that starts with '[' and so never parses as one of those types; claim_day is an integer; lanes, lane, how, type are fixed words; ids are 64 hex. Free text on the batch (label, root_display, store_root) is sent with a '~' prefix and stored through string::slice($v, 1), the engine's own pattern (bind_literal_text_fields, register.rs PATH_MATCH_SQL). Library item ids are uuid-shaped and arrive as uuid values: every read of item_id normalises to the lowercase hyphenated string (as voxvulgi_subjects rows do). A round-trip test on the pinned server over /rpc writes and reads back every field with the risky shapes '2004-02-29', '2026-08-15T08:46:44Z', 'a:b', 'x:@summer', a uuid, 'D:\\\\x', '250426', '' and a 64-hex id, each equal after reading (A14). Exposure stated plainly: notes, tags and subject names the operator later puts on brought-in pictures stay exposed exactly as before (WP-0372); nothing in this packet widens it.",
+        "claim_day (integer YYYYMMDD, 0 when none) and claim_day_basis: over the rows in list-line order, the first rule giving a valid calendar day from 2000-01-01 to tomorrow: (1) source.event_date 'YYYY-MM-DD' -> 'event_date'; (2) source.event_date_token 'YYMMDD' (20YY) -> 'event_date_token'; (3) a 6-digit YYMMDD token bounded by non-digits in source.event_label -> 'label'; (4) in source.event_id ('evt_YYMMDD_' or 'evt_YYYYMMDD_') -> 'event_id'; (5) in seed_id -> 'seed'; (6) in original_filename -> 'file_name'. Else 0 and null. Table test with the sample rows' shapes (e.g. '01_seed_kpopping_260404_music_core_daily_fanmeeting.jpg' -> 20260404 'seed'), invalid days ('261340') refused (A14). The claimed day is shown as 'Date from the old list', never as confirmed; packet 6 places on confirmed events only.",
+        "Alternatives beaten: copying whole rows (agent prose of the old job's correction notes; 2 KB to 8 KB per row with no use); claims as separate typed fields (each date-like string would be stored typed until WP-0372); claims on sb_item (annotations' table; one item can come from several batches later)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-batch",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": [
+        "One batch per old job: `sb_adopt_batch:<batch_id>` with batch_id = SHA-256 hex of `sourcebook-adopt-v1\\n<task id>` (the lists' task_id, else the task folder name, lowercased), so a rerun, or the same job copied elsewhere, is the same batch: {batch_id, label (the task folder's name), format, root_display, store_root, lists {media_items: {sha256, rows}, sub1080: {...}, roster: {sha256, accounts}}, state ('running' | 'stopped' | 'done'), runs, started_at_ms, finished_at_ms, rev, field_save {batch_def}, ...}. A batch whose state is running with no live run shows 'Stopped' (crash or close). Counts are not stored: they are read from sb_capture through its indexes, so they never drift (context/02's three diverging counters).",
+        "Pattern taken from the asset repository's Ferric_Forager import markers (source identity, source digest and line number per imported row): the lists' sha256 on the batch and the line number per claim row."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-accounts",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan 'the 21 fan accounts arrive out of reach', question 8 and the roster read at header level",
+      "decision": "The roster's accounts (job 0007: 21 X accounts {handle, uid, type}) become sources: sb_source with service 'x', profile_link 'x:@<handle ASCII-lowercased>' (the '@' keeps it from ever reading as word:word; MT-04's round-trip probe confirms), profile_id the uid text, label the handle, via 'old_job', state 'out_of_reach', written through voxvulgi_subjects' source planner (one source.def line each; the existing kind). They are linked to no subject, never synced (no subscription matches service x), never fetched, and listed on the batch line as 'Accounts named in the old job: 21 (out of reach in this version)'. Restore finds them by profile link like every source. VoxVulgi makes no request to X (question 8 stays open)."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-resume",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from the research topic (idempotent sinks, deterministic names, rerun equals plan minus done) and plan 'rerun adds 0'",
+      "decision": [
+        "Every step is idempotent by content: the store name is the hash; register_by_hash answers Known or Linked on a rerun; capture rows are keyed by (batch, scrape id) and a save writes only rows whose values differ; source.def and batch.def lines are written only when their after value changes. So a rerun of the same approved job adds 0 library items, 0 store files and 0 journal lines except one batch.def line for the run's start and one for its end (A10 counts exactly these two).",
+        "Crash points (A11, each provoked on a hidden profile by stopping this proof's own process): after the .part link (rerun: recover_part or place again); after the final link before registering (rerun: AlreadyThere, then Registered); after registering before the chunk save (rerun: Known, then the capture); inside a chunk save (the save sequence's own rule: the line without a committed row is voided by the startup repair; rerun writes it). After a restart the batch line says 'Stopped at 2,140 of 5,303 · Check again and continue': continue means a new preview and start; nothing resumes by itself at startup (VV-STARTUP order untouched).",
+        "Cancel: sourcebook.run.cancel; the run stops after the current picture (hashing checks the cancel flag between 1 MiB buffers), then saves the chunk it holds; within 3 s on fixture J5. Shutdown cancels the run the same way before the store server stops (VV-DBRUNTIME-005)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-pacing",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan pacing rules, spike 5, VV-DBRUNTIME-003 and the operator's gaming load",
+      "decision": [
+        "One bring-in or preview at a time per process: 'adopt_preview' and 'adopt' join the run table's EXCLUSIVE kinds (one edited line in voxvulgi_sourcebook::runs, no added line). One picture at a time, one thread: hashing streamed with a 1 MiB buffer, then the engine import (its two child processes). A 20 ms pause between pictures and 200 ms between chunks. No file, child-process or network work under the save gate (VV-DBRUNTIME-003); each chunk save holds the gate under 250 ms (A18). Store requests: on average at most 15 per picture, counted by a counting port in the store test (A18).",
+        "Expected time for job 0007: preview disk-bound (about 3.52 GB read once); bring-in about 0.5 s per picture on an isolated profile without thumbnails (spike 12) and about 1.1 to 1.2 s with thumbnails on the installed app (spike 12 estimate, UNVERIFIED), so roughly 1.5 to 2 hours in the background for 5,303 pictures while VoxVulgi stays open; the progress line shows the measured rate and time left."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-journal-kinds",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from VV-0359-TD-021, VV-0361-TD-020 and plan journal coverage ('captures (links, job, time)')",
+      "decision": [
+        "Two new value kinds, line format v 1 unchanged, fields unique across all kinds: `capture.def` (field capture; key {capture_id, batch_id, scrape_id}; after {lanes, lane, type, size, how, claims_json, claim_day, claim_day_basis, listed, ledger_hash_differs}) and `batch.def` (field batch_def; key {batch_id}; after {label, format, root_display, store_root, lists, state, runs, started_at_ms, finished_at_ms}). VALUE_KINDS grows from 16 to 18. kernel::subject_of: capture.def -> capture_id; batch.def -> batch_id. item_id is not in the line (restore maps the item by scrape id).",
+        "Existing kinds used unchanged: item.hash (register_by_hash), item.hidden_everywhere (rejects), source.def (accounts), book.member (optional book).",
+        "A rollback to the WP-0361 build reads these two kinds as Unknown (WP-0361 VV-0361-TD-021): skipped and counted, start not refused (A33)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-repair",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from VV-0359-TD-025, WP-0364 D1 and WP-0361 decision repair",
+      "decision": [
+        "voxvulgi_sourcebook::repair reaches the new kinds through voxvulgi_adopt::rows::read_repair_rows (sb_capture by capture_id: capture -> the after shape exactly; sb_adopt_batch by batch_id: batch_def -> the after shape exactly, the '~' text read back as plain text). The subjects-specific branch and the new one become one table of (kinds, reader) entries so voxvulgi_sourcebook does not grow (A02 size report); verify.rs's kind sets likewise.",
+        "A test builds each kind's line and row from one fixture and checks the repair sees them equal (A20: every journaled field read back). A restart after a preview (0 lines), a full bring-in, a cancelled one, a rerun, a book add and an Undo of Hide everywhere on a reject voids 0 lines and Check now is equal. The repair keeps its 2,000 ms budget and reads the journal tail from the segment end (WP-0360 D7, D8): 5,303 captures add about 5,303 lines of about 2 KB, so the bring-in of job 0007 spans about two 8 MiB segments; the startup repair time after it is measured (A20)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-restore",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from VV-0364-TD-018, plan restore ('register through the adoption path, map ids by hash') and gate G3",
+      "decision": [
+        "voxvulgi_restore folds capture.def and batch.def; after items are matched or registered by hash (existing ladder, pictures folder = a store copy laid out <3 hex>/<scrape id>.<type>), it writes batch rows, then capture rows with item_id mapped by scrape_id (a capture whose picture is neither found nor registrable is counted captures_item_not_found and not written), then the existing hidden facts and sources (the roster accounts by profile link). Never overwriting; a second restore writes 0 rows and 0 lines. RestoreReport gains batches and captures counts per outcome; report.rs KINDS gains the two kinds.",
+        "G3 (A22): the drill restores a copy of profile A's safety copy (after a J1 bring-in and every other kind) into a fresh profile B with a copy of A's store inside B as the pictures folder; per-kind tables for all 18 kinds and subject notes show 0 differences; sources found by profile link; Check now equal. If the store is lost but the job remains, a new preview and start of the same job rebuilds the same batch and captures (A22 second case)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-vv",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": "vv show, verify and rebuild cover capture.def and batch.def (rebuilt rows equal the store's rows on a copy of A's primary, A24); vv never opens the job or the store."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-ui",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan Part 1 item 7, Appendix A screen words, round_3 critique_operator_advocate (say 'brought in', not 'adopted'; a date-sorted shelf with one click per group) and the WP-0360/WP-0361 layout lessons",
+      "decision": [
+        "A third Sourcebook tab 'Brought in' (after Gallery and Subjects). Before any bring-in it shows one line 'Bring pictures in from an old job…' and the help '?'. The flow: a folder field with Browse… (the existing folder picker pattern of Move folder…), 'Check' (starts the preview; progress 'Checking 1,240 of 5,303 pictures…' with Stop), then the report as a short table (per folder: pictures, bytes; then the problem lines, each with a 'Show names' disclosure of at most 200 names), the ticks 'Copy instead' (only when not on one disk), 'Also bring in N files no list names' (only when N > 0), the box 'Also add to the book of: No book ▾', and the button 'Bring in 5,303 pictures'. During the run: 'Bringing in 2,140 of 5,303 · 1.1 s each · about 58 min left · Stop'. After: 'Brought in 4,760 pictures and 543 of your rejects (hidden) from task_cwb_isrc_0007_… · Check again'.",
+        "The batch line (one per batch): label, state, counts (kept, rejects hidden, small, known before, failed), 'Accounts named in the old job: 21 (out of reach in this version)', 'Check again'.",
+        "'No event yet' below the batch line: the batch's pictures as gallery tiles (the existing tile and viewer components), newest claimed date first, a header per day 'Sat 4 Apr 2026 · 37 pictures · date from the old list' and a final group 'No date · 512'; a lane switch Kept | Small | Your rejects (rejects shows the hidden ones with 'Show again'); each day header has 'Select this day', and the existing selection bar then offers Tag, Album, Add to a book, Hide everywhere (all existing commands on item ids, at most 2,000). Placing a day on an event arrives with the calendar (packet 6); the header says nothing about events until then. Today every brought-in picture is 'No event yet', because there are no events.",
+        "Elsewhere: brought-in pictures appear in Gallery > All by their bring-in time (rejects only in Hidden); in books once added; in Facial folders made from any gallery view (they already have scrape ids, so the Facial folder hard-links them from the store without hashing again); subjects are added by the operator (Add to a book) or the optional book box. The viewer's facts block gains 'Brought in: task_cwb_isrc_0007_… · Kept · Date from the old list: 4 Apr 2026 (from the seed name)' and a disclosure 'Old list' (old page link, picture link, old title or label, old file name, source family, account), links shown as text with Copy, never opened by VoxVulgi; the block keeps the WP-0360 D1 height limit and own scroll.",
+        "Undo: Hide everywhere on rejects and book adds have their existing session Undo; a bring-in itself has no Undo (VoxVulgi deletes nothing; Hide everywhere on a selection is the way to put pictures away). The tab, report and shelf fit the hidden 800x600 window and 1280x800 (A27).",
+        "Alternatives beaten: a Batch filter inside the Gallery (voxvulgi_sourcebook's gallery plans cannot grow; the shelf needs its own day grouping anyway); a system tag 'From the old job' (tags are the operator's own, VV-0360); showing a disabled 'Place on event' (confusing before events exist)."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-interface-answers",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from WP-0360 D9 and WP-0361 decision interface-answers",
+      "decision": "Every answer the frontend reads is in interface.commands; MT-05's contract test fails on any field the UI reads that the interface does not list, and MT-04's host test checks each command's answer carries every listed field."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-real-job",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; the brief asks the author to decide",
+      "decision": "The packet's proofs bring in fixture jobs only (J1 shape, J2 copy, J5 scale). The real job 0007 is touched by the proofs only through one read-only preview on a hidden isolated profile (P17): it gives the operator the real report numbers ahead of the next stop and proves zero writes under the real job (listing hashes before and after, last access excluded and said why). The real bring-in is the operator's own action at the next stop in the installed app (after operator question 1), started from the window; an agent then checks read-only: batch counts against the report, the real job's listing hash against the one taken before the operator pressed Bring in, link counts of a 50-picture sample with fsutil hardlink list, and the Hidden view count. Alternative beaten: a real bring-in into a throwaway profile (5,303 extra hard links on the operator's files for a proof the fixtures already give)."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-schema",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": "voxvulgi_adopt::schema::ADOPT_SCHEMA: DEFINE TABLE IF NOT EXISTS sb_capture and sb_adopt_batch (TYPE NORMAL SCHEMALESS PERMISSIONS NONE); DEFINE INDEX IF NOT EXISTS idx_sb_capture_day ON sb_capture FIELDS batch_id, claim_day, item_id; idx_sb_capture_lane ON sb_capture FIELDS batch_id, lane, claim_day, item_id; idx_sb_capture_item ON sb_capture FIELDS item_id; idx_sb_capture_scrape ON sb_capture FIELDS scrape_id. The host runs them inside the schema step after the subject DEFINEs and before the repair, timed as adopt_index_ms in SchemaReport and the sourcebook_schema trace row. Every shelf page ends its ORDER BY in item_id and is an index scan without Sort (WP-0361 book-index lesson; EXPLAIN proof, A17)."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-earlier-tests",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": "Earlier tests change only on count lines: the kernel VALUE_KINDS count (16 to 18) and the kind wire-name list; the registry's read and write name lists (reads gain sourcebook.adopt.preview, .batches, .page, .days; writes gain sourcebook.adopt.start); src-tauri surreal_desktop_bridge.rs:1391 write count (18 to 19) and the matching read count line if one exists; restore report.rs KINDS; the workspace rules crate map. Every other changed earlier test is listed in the MT log for the lead's review (A30)."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-fixtures",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from WP-0361 decision fixtures",
+      "decision": [
+        "Fixtures are built by wp_runs/WP-0365/scripts/make_job_fixtures.py under D:\\VoxVulgi_wp0365_fixtures\\<UTC stamp>\\ (J1, J5) and %TEMP%\\voxvulgi_wp0365_copy\\<stamp>\\ (J2, another volume), in job 0007's layout (task_* folder, intake/accepted, accepted/operator_rejects, supplemental_sub1080_unique_images with two quarantine subfolders, logs/<task>.media_items.jsonl, logs/<task>.supplemental_sub1080_unique_images.jsonl, assistant_workspace/notes/<x>_fansite_registry.json, plus decoys: a cookie.json and x_cookies.txt in the root and notes, a .gitkeep in each folder, a media_events.jsonl, a deeper folder in accepted). Pictures are copies of the 250 JPEGs of wp_runs/WP-0356/fixture_list.csv (re-copied read-only from their recorded source if the WP-0356 copies are gone), each made distinct by a JPEG comment segment holding a counter.",
+        "J1 (shape, 60 files): 40 kept, 10 rejects, 10 small; one picture in kept and rejects; one hash named by two media_items rows; one row whose sha256 differs from its file; two rows naming missing files; one file no list names; one 0-byte file and one text file with a .jpg name; claim rows covering every claim_day rule, an invalid day and the risky typed shapes; a roster of 3 accounts. J2 (copy, 10 files) on C:. J5 (scale): 5,303 pictures split 4,105 / 543 / 655 like job 0007, about 3.5 GB, lists in the same proportions of claim shapes. Every expected count and set is written into a seed file before any run and checked by an independent read (store reads, fsutil, listings), never by the product's own answer alone."
+      ]
+    },
+    {
+      "id": "D-2026-12-05-wp0365-rollback-check",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm; from plan 'every rollback'",
+      "decision": "Rollback is a revert of this packet's commit; sb_capture and sb_adopt_batch stay inert. Proof (P15): the WP-0361 build (old_versions) started hidden on a copy of profile A after the bring-in and drill; its gallery answers (brought-in pictures show as plain library pictures; rejects stay hidden), its journal open counts the two unknown kinds instead of refusing, the archiver row hashes equal A's."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-memory-gate",
+      "date": "2026-12-05",
+      "by": "lead, relaying the operator's compile rules and the WP-0360/WP-0361 run scripts",
+      "decision": "Before every cargo test, cargo build, governed build, preview of J5 or P17 and scale test: (1) foreign compiler check: list cargo, rustc and link processes this task did not start; if any, wait 60 s and check again; (2) memory gate: free commit (Win32_OperatingSystem.FreeVirtualMemory) at least 24 GB, else wait 60 s and check again, logging each check (the operator may be gaming); (3) CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4. Pattern: wp_runs/WP-0361's run_tests.ps1. A timed proof is not started while the gate fails."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-no-authority-text",
+      "date": "2026-12-05",
+      "by": "contract author, for the lead; lead to confirm",
+      "decision": "No rule in CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md changes; bringing in is described in /agent/capabilities, the manual topic 'Bringing in an old job' and the spec sections."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-no-commits",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree; no microtask reverts another packet's work."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-lead-confirm",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "The lead confirms every contract-author decision above and settles the open decisions with their defaults: (1) the report checks whether the Sourcebook data folder is on the job's disk (D:); if not, it says so and offers Copy instead only with the operator's tick; the operator moves the folder to D: at the next stop before the real bring-in (the plan already decided that pictures and the safety copy go on the data disk). (2) Pictures do not go straight into Summer's book; the report's box stays on No book. (3) Files no list names are left out, counted, with a tick to include. (4) The start limits stand. (5) Mentioned-not-listed rows are deferred to packet 15. (6) No repo authority text. The real bring-in of job 0007 is the operator's own action at the next stop, after the operator approves the real preview (P17 runs only that read-only preview). Status set to IN_PROGRESS."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-s0-gaps",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "S0 gaps settled in VV-0365-POLICY-042 and VV-0365-TD-048: the start button has an agent action id (reversible_state_change) only on isolated hidden profiles and none on the installed app, so the window-only start holds; batches gain failed and planned; run.status progress for adopt_preview and adopt_run with voxvulgi_adopt's own Progress type; report gains data_folder_disk and changed_since_brought_in; sb_capture gains claims_dropped (echoed in item.get); the missing frontend ids are added and the ambiguous ones replaced; N means the pictures this run brings in; Check again only on the batch line; Show again in the viewer; scrape-id hint points to the existing Upkeep Run now; Add to book… unchanged; manual topic after Subjects and their books; the mock-up's drawn sentences are the fixed wording; the viewer mounts on the Brought in tab. The extra amended rules S0 named are accepted as amended by the WP-0365 rules that name them."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-mt01-tests",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "MT-01's two earlier-test changes beyond count lines are accepted, because interface.crates requires them: wp0361_crate_list_ten adds voxvulgi_adopt to the dependents of voxvulgi_subjects, and wp0364_handoff_dependencies allows voxvulgi_adopt to name voxvulgi_handoff. The new test wp0365_crate_list_eleven follows the WP-0361 precedent. voxvulgi_sourcebook's no-growth budget is checked from the size report in MT-06 S1."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-host-budget",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "Run kinds are exactly adopt_preview and adopt (TD-048's adopt_run was a slip; VV-0365-TD-049). The host has about 84 lines left (4,296 of the 4,380 target), so voxvulgi_adopt builds every command answer JSON itself and keeps preview plans in its own store keyed by run id; the host implements AdoptHost (about 25 lines), dispatches the command names, starts the two runs, applies the window and Safe Mode rule, and adds one item.get line and one schema line. MT-02 publishes the API in that shape."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-mt04-points",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "(1) voxvulgi_adopt tracks the live bring-in run itself (a process store set by start_run, like the plan store), so batches_answer shows a batch whose row says running but has no live run as stopped with run_id null; the host passes nothing extra. (2) StartGate facts from the host are accepted as MT-04 proposes: installed = profile is not --agent-headless (the hidden installed-layout proof copy is also refused for agent starts, stricter than the rule), safe_mode = queue workers not running, from_window = surface is the window; after approve_start passes, the host also refuses when Sourcebook saves are off (JOURNAL_UNAVAILABLE). (3) Copy mode needs a free-space answer: the engine's read-only function engine::paths::free_space_available_bounded is added to the host's allowed engine calls (the engine-call source test lists it), and AdoptHost::free_bytes returns its value; if it still answers nothing, a copy is refused with a sentence (the 25 GB floor cannot be checked). Probe result accepted: x:@summer and x:@summer_fan_01 stay plain strings over /rpc on the pinned server."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-host-size",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "The host may end this packet at 4,396 src lines (under the 4,400 limit, over the 4,380 target); no compaction to meet a number. The next packet that adds to the host first moves engine-free host code out (as WP-0361 did). MT-04 may also update the one stale doc line in voxvulgi_sourcebook_host/src/register.rs that says register-by-hash is reached from no command in this packet (it is now reached from sourcebook.adopt.start). MT-03's RestoreReport serialises its new counts itself, so restore_host.rs needs no new lines."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-mt05-points",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "(1) MT-05 updates the two earlier tab-list lines forced by the third tab: tests/wp0357SourcebookRender.test.ts line 101 (adds Brought in) and tests/wp0361SubjectsTab.test.ts lines 56-59 (adds the Brought in row); logged before and after. (2) The window detects an isolated profile by reading GET /agent/capabilities through the bridge port it already knows (profile surrealdb_normal_start_copy and agent_headless true); any failure means no agent id on the start button; this matches MT-04's rule (installed = not --agent-headless). (3) Interface additions for the UI (MT-02 adds, MT-05 uses): batches[] carry root_display (the job folder shown and reused by Check again after a restart); the report carries to_register_by_lane {kept, rejects, small} so the text beside the button reads as the mock-up (\"4,104 kept · 543 your rejects arrive hidden · 654 small\"); each sample name carries its list (media_items, sub1080) and lane so lines read \"media items line 412\" and \"(kept)\". The job-format refusals show the backend sentence word for word. (4) Browse… carries no agent action id (it opens the native folder picker, like the WP-0364 pickers); agents fill sb-adopt-folder with set_value."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-mt04-close",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "MT-04 accepted: host src 4,398 lines (the two later AdoptHost methods on top of the accepted 4,396; under 4,400; no compaction). Earlier-test changes accepted: registry and proof-count lines (19 reads, 19 writes, 38 listed), the bridge write count 18 to 19, the allowed engine path free_space_available_bounded, and store_notes_hide's whole-answer comparison gaining \"brought_in\": [] (same class as WP-0360/0361). The stale function doc in register.rs is left for the next packet that touches the host. MT-04's NTFS finding (a folder's entry in its parent listing updates lazily; read each entry by its own path) applies to MT-06's job listing."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-mt06-remediation",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "MT-06 review. D1 (A08) is fixed by tests in two places: MT-02 adds a fake-port test in voxvulgi_adopt (one J1 picture's sb_item row folded removed: preview removed_before 1 and the picture not in to_register; start removed_skipped 1 with no store file, no capture and no register call), and MT-04 adds a store test on the pinned in-memory server (DELETE is allowed there) that marks one picture removed through the existing removal check and proves the same counts end to end. O1 is a defect (D2), not an observation: the trace of profile S shows 5,311 per-picture `sourcebook.item.hash` saves holding the save gate 267.5 s in total (p50 45 ms, p99 162 ms, max 3,019 ms, 16 over 250 ms) against 7.2 s for all 328 chunk saves; one journal commit per picture is the disk hammering the operator ruled out. Fix (VV-0365-TD-050): a bring-in registers with register_by_hash's hash write off; the run keeps the (item id, scrape id) pairs it brought and, at each chunk boundary, writes their `item.hash` lines in one save of their own (`plan_hashes_set`, at most 50 per save since CHUNK_PICTURES is 50) directly before the chunk's capture save, also for the chunk saved after a cancel or stop. Not merged into the capture save, because a reject's sb_item row would then take `item.hash` and `item.hidden_everywhere` from two planners in one save. Crash semantics stay as today: a stop after register and before the hash save leaves a library item without a hash, which the rerun finds by path (Linked) and hashes; a stop after the hash save and before the capture save gives a Known capture on the rerun. The host change: register_one in register.rs becomes pub(crate) with a write_hash parameter; HostAdopt::register calls it with false; register_by_hash passes true, so restore and the earlier store_register_by_hash test are unchanged (no net lines; host stays at most 4,400). O2 is accepted: A18's 180 s preview budget is for fixture J5 (32.4 s); job 0007's cold preview (191.8 s) reads 3.52 GB once and is disk-bound, as VV-0365-TD-025 states; the window shows progress. O3, O4 and O5 are accepted as observations: O3 and O4 are hidden-profile behaviour outside this packet (Safe Mode and the actions-off listing rest on the host and bridge tests), O5 scrolls inside its region with nothing overlapping. Order: MT-02, then MT-04, then MT-06 rebuilds with the governed build and reruns S1 for the changed crates, P03, P05 (X1 to X3), P06, P07, P09 (J5: every item.hash and chunk save under 250 ms, saves per picture recorded) and P18 for the new launches; A08 from the two test logs."
+    },
+    {
+      "id": "D-2026-12-05-wp0365-close",
+      "date": "2026-12-05",
+      "by": "lead",
+      "decision": "Close. The lead checked the rerun evidence: Current/release/desktop.exe hashes E6D63AD9..., equal to the rerun build; A18 recomputed from the 216 raw save rows of RS (215 sourcebook.adopt.start, 1 sourcebook.pictures.hash; longest hold 114 ms); the RS journal counts 5,303 item.hash lines and sourcebook.journal.verify answers chain_ok and equal with 0 mismatches; RA's J1 run made 6 saves with every hash equal to its scrape id; 0 monitor samples with a VoxVulgi window visible or in the foreground; two P11 rerun snapshots opened and judged. The upkeep save's empty trace `lines` field (class no_lines) is a trace-labelling gap, not a missing write: its 39 item.hash lines are in the journal. MT-04's update of the register_one doc comment in register.rs, which decision mt04-close said to leave, is accepted: it describes the write_hash parameter of VV-0365-TD-050 correctly. O6 and O7 are accepted as observations. The operator smoke text's button count (5,303) is the file count; the P17 preview reports 5,298 distinct pictures, so the button reads 'Bring in 5,298 pictures' (summary.md topic operator-smoke). A37 passes with wp_runs/WP-0365/summary.md, written by the lead from MT-06's first-run and rerun text plus the lead checks. Every acceptance item passes; WP-0365 is DONE."
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (skeleton, lock), MT-02 (voxvulgi_adopt and the small pure crates), MT-03 (voxvulgi_sourcebook dispatch and voxvulgi_restore), MT-04 (host and shell), MT-05 (frontend) and MT-06 (specs, mock-up, fixtures, proofs). No microtask changes it without the lead updating this file first; then every microtask re-reads it. Rust signatures are normative for names, argument types and return types; private helpers are free.",
+    "crates": {
+      "voxvulgi_adopt": "[dependencies] voxvulgi_kernel, voxvulgi_annotations, voxvulgi_handoff, voxvulgi_subjects (paths ../voxvulgi_*), serde = { version = \"1\", features = [\"derive\"] }, serde_json = \"1\", sha2 = \"0.10.9\", hex = \"0.4.3\". Nothing else: no engine, no journal, no restore, no sourcebook, no HTTP client.",
+      "voxvulgi_sourcebook, voxvulgi_restore, voxvulgi_sourcebook_host": "[dependencies] each gains voxvulgi_adopt = { path = \"../voxvulgi_adopt\" } (MT-01 S1); nothing else changes.",
+      "unchanged": "every other manifest; product/Cargo.toml; product/engine (every file); src-tauri/Cargo.toml.",
+      "locks": "product/Cargo.lock and product/desktop/src-tauri/Cargo.lock gain the local package voxvulgi_adopt and that dependency name in the three entries; nothing else."
+    },
+    "kernel": "EntryKind gains, after BookHidden: CaptureDef 'capture.def' (field capture), BatchDef 'batch.def' (field batch_def). VALUE_KINDS 18. subject_of: capture.def -> key.capture_id; batch.def -> key.batch_id. Existing wire names, fields and v 1 unchanged; Unknown handling unchanged.",
+    "handoff": "impl Placer { pub fn link_only() -> Placer }  (link-unsupported codes answer Placed::Unreadable { reason: 'not linkable (OS error N)' }); pub fn recover_part(folder: &Path, scrape_id: &str, file_type: &str) -> Placed (AlreadyThere when the final name holds the bytes; Placed when a leftover .part hashing to scrape_id gave the final name, the .part then removed; Conflict when its bytes differ; Unreadable { reason: 'no part' } when there is none). Existing names and behaviour unchanged.",
+    "subjects": "sources accept service 'x' with profile_link 'x:@<handle lowercase>', via 'old_job' and state 'out_of_reach'; pub fn plan_source_defs(port, defs: &[SourceDefInput], ctx) -> Result<PlanOutcome, SbError> usable by voxvulgi_adopt (or the existing planner made pub with these values allowed; MT-02 reports which). No other subject behaviour changes; sync ignores sources with no matching subscription as before.",
+    "adopt": {
+      "fs": "pub struct FileEntry { pub name: String, pub size: u64, pub modified_ms: i64 }; pub trait JobFs { fn list_files(&self, dir: &Path) -> io::Result<(Vec<FileEntry>, usize /*subfolders*/)>; fn open(&self, path: &Path) -> io::Result<Box<dyn Read>>; } ; pub struct RealFs; pub fn allowed_open(root: &Path, path: &Path) -> bool (the table of decision job-format; refuses cookie/credential/token/auth names).",
+      "job": "pub struct JobLayout { pub task_dir: PathBuf, pub task_id: String, pub media_items: PathBuf, pub sub1080: Option<PathBuf>, pub roster: Option<PathBuf>, pub folders: [(Lane, PathBuf); 3] }; pub fn resolve_job(fs: &dyn JobFs, chosen: &Path, app_data: &Path, data_root: &Path) -> Result<JobLayout, SbError>; pub enum Lane { Kept, Rejects, Small }.",
+      "lists": "pub struct ListRow { pub ledger: LedgerName, pub line: u64, pub file_name: Option<String>, pub sha256: Option<String>, pub claims: serde_json::Map<String, Value> }; pub fn read_list(fs, path, ledger) -> Result<(Vec<ListRow>, ListStats), SbError> (streaming; ListStats { rows, unreadable_lines, sha256 }); pub fn read_roster(fs, path) -> Result<Vec<RosterAccount>, SbError> (RosterAccount { handle, uid, kind }).",
+      "claims": "pub fn claims_json(rows: &[&ListRow]) -> (String, u32 /*dropped*/); pub fn claim_day(rows: &[&ListRow], today_yyyymmdd: u32) -> (u32, Option<&'static str>).",
+      "preview": "pub struct PreviewInput { pub job: JobLayout, pub include_unlisted: bool, pub same_volume: bool, pub data_root: PathBuf, pub today_yyyymmdd: u32 }; pub fn run_preview(fs: &dyn JobFs, port: &dyn StorePort, input: &PreviewInput, cancel: &CancelFlag, progress: &mut dyn FnMut(Progress)) -> Result<(Report, Plan), SbError>; Report as interface.commands sourcebook.adopt.preview; Plan (kept in memory with the run record) lists per picture {lanes, names, size, hash, type, rows, known_item, removed, in_store}.",
+      "run": "pub trait AdoptHost { fn port(&self) -> &dyn StorePort; fn data_root(&self) -> PathBuf; fn register(&self, store_path: &Path, scrape_id: &str, size: u64) -> Result<RegisterAnswer, SbError> /* register_by_hash */; fn save(&self, command: &str, op_id: &str, items: usize, cancel: &CancelFlag, plan: &mut dyn FnMut() -> Result<PlanOutcome, SbError>) -> Result<SaveResult, SbError>; fn trace(&self, row: Value); fn free_bytes(&self, path: &Path) -> Option<u64>; } ; pub enum RegisterAnswer { Known(String), Linked(String), Registered(String) }; pub fn run_adopt(host: &dyn AdoptHost, fs: &dyn JobFs, plan: &Plan, start: &StartInput, ctx: &RunCtx, cancel: &CancelFlag) -> Result<AdoptReport, SbError>.",
+      "rows": "pub struct CaptureRow { capture_id, batch_id, scrape_id, item_id (normalised string), lanes, lane, file_type, size, how, claims_json, claim_day, claim_day_basis, listed, ledger_hash_differs, rev, field_save }; pub struct BatchRow {...}; pub fn read_repair_rows(port, keys: &BTreeSet<(EntryKind, String)>) -> Result<BTreeMap<(EntryKind, String, String), (Option<String>, Value, u64)>, SbError>; pub fn captures_of_item(port, item_id) -> Result<Vec<CaptureRow>, SbError> (at most 4).",
+      "plans": "pub fn plan_captures(port, batch: &BatchRow, rows: &[CaptureRow], ctx: &SaveContext) -> Result<PlanOutcome, SbError> (writes only differing rows; free text through the '~' guard); pub fn plan_batch(port, batch: &BatchRow, ctx) -> Result<PlanOutcome, SbError>.",
+      "shelf": "pub fn shelf_page(port, req: &ShelfRequest) -> Result<ShelfPage, SbError> (keyset cursor {claim_day, item_id}, index idx_sb_capture_day or idx_sb_capture_lane walked backward, hidden and removed checked by point reads per chunk as book views do); pub fn shelf_days(port, batch_id, lane) -> Result<Vec<(u32, u64)>, SbError>; pub fn plan_statements() -> Vec<(&'static str, String, Value)> (for EXPLAIN tests).",
+      "restore": "pub fn plan_restore_batches(...), pub fn plan_restore_captures(port, folded: &[FoldedCapture], item_by_scrape: &BTreeMap<String, String>, ctx) -> Result<(PlanOutcome, CaptureRestoreCounts), SbError>.",
+      "commands": "pub const DESCRIPTORS: &[CommandDescriptor] (the five commands of interface.commands); the host's registry serves voxvulgi_sourcebook::commands::DESCRIPTORS followed by these.",
+      "constants": "CHUNK_PICTURES 50; CHUNK_JOURNAL_BYTES 262_144; PAUSE_BETWEEN_PICTURES_MS 20; PAUSE_BETWEEN_CHUNKS_MS 200; PREVIEW_APPROVABLE_MS 3_600_000; MAX_SAMPLE_NAMES 200; MAX_CLAIM_ROWS 8; MAX_CLAIMS_JSON 16_384; MAX_CLAIM_STRING 1_024; MAX_PICTURES 50_000 (a job with more is refused before hashing); FREE_SPACE_FLOOR 25 GB (copies only)."
+    },
+    "sourcebook": "repair.rs and verify.rs: the subject branch and the adoption branch become one (kinds, reader) table; runs.rs EXCLUSIVE gains 'adopt_preview' and 'adopt' on its existing line. Net source lines of the crate: 0 or fewer.",
+    "restore": "run.rs folds capture.def and batch.def; writes as decision restore; RestoreReport gains batches {written, existing} and captures {written, existing, item_not_found}; report.rs KINDS gains the two kinds; preview stays write-free.",
+    "host": {
+      "modules": "New: adopt.rs (impl AdoptHost over register.rs's register_one, data_root, the save sequence, trace; command wiring for the five commands; run starts for 'adopt_preview' and 'adopt'; the Window-only start rule on installed profiles; Safe Mode refusal). Edited: registry.rs (serve both descriptor tables; dispatch the five names to adopt.rs), items.rs (item.get gains brought_in), schema.rs (ADOPT_SCHEMA timed), restore_host.rs (report rows), lib.rs (module line).",
+      "engine_calls": "Exactly the engine functions the host calls at a721d5a; no new engine function (registration uses the existing register_by_hash path over desktop_import_local_file). Source test.",
+      "trace_rows": "sourcebook_adopt {run_id, phase: preview|start|chunk|end, pictures, linked, copied, known, registered, removed_skipped, changed, failed, chunks, max_hold_ms, bytes_hashed, store_requests, elapsed_ms} (no names, no paths, no URLs)."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.adopt.preview",
+        "effect": "read (run)",
+        "input": "{job_root: string, include_unlisted?: bool}",
+        "output": "{run_id}; sourcebook.run.status result = {report: Report}",
+        "report": "{report_hash, listing_digest, job: {label, task_id, format, folder_read, used_child: bool}, same_disk: bool, folders: [{lane: kept|rejects|small, folder, files, pictures, bytes, not_pictures, subfolders_not_read}], lists: {media_items: {rows, unreadable_lines, sha256}, sub1080: {...}|null, roster: {accounts}|null}, pictures: {total, distinct, listed_equal, listed_other_hash, not_listed, same_picture_twice, known, removed_before, in_store, to_register, rejects_hidden, small}, listed_missing: {kept, rejects, small}, dates: {event_date, event_date_token, label, event_id, seed, file_name, undated}, bytes: {total, to_link, to_copy}, estimate_ms, library_pictures_without_scrape_id, samples: {listed_other_hash: [{name, line}], not_listed: [name], listed_missing: [{name, line}], not_pictures: [name]}, accounts: [{handle, kind}], elapsed_ms}",
+        "rules": "Writes nothing (A05). Refusals as decision job-format."
+      },
+      {
+        "name": "sourcebook.adopt.start",
+        "effect": "write (run)",
+        "input": "{preview_run_id, report_hash, copy_allowed: bool, include_unlisted: bool, book_subject_id: null|id}; operation_id required (the run id)",
+        "output": "{run_id, batch_id}; run.status result = {pictures, registered, linked, copied, known, removed_skipped, changed, failed: [{name, reason}] (at most 200) , failed_total, captures_written, hidden_set, accounts_defined, book_added, chunks, max_hold_ms, cancelled, elapsed_ms}",
+        "rules": "Decision approval; Window-only on installed profiles; refused in Safe Mode."
+      },
+      {
+        "name": "sourcebook.adopt.batches",
+        "effect": "read",
+        "input": "{}",
+        "output": "{batches: [{batch_id, label, format, state: running|stopped|done, run_id|null, counts: {kept, rejects_hidden, small, known_before, total}, accounts: [{handle, kind}], started_at_ms, finished_at_ms}]}",
+        "rules": "Counts read from sb_capture indexes."
+      },
+      {
+        "name": "sourcebook.adopt.page",
+        "effect": "read",
+        "input": "{batch_id, lane: kept|small|rejects|visible, day: null|int (YYYYMMDD, 0 = no date), cursor: null|{claim_day, item_id}, limit: 1..400}",
+        "output": "{rows: [{item_id, scrape_id, claim_day, claim_day_basis, lane, hidden}], next_cursor, plan, elapsed_ms}",
+        "rules": "visible = kept and small not hidden; rejects shows hidden; removed items never; index scan, no Sort; 150 ms per page at 6,000 captures."
+      },
+      {
+        "name": "sourcebook.adopt.days",
+        "effect": "read",
+        "input": "{batch_id, lane}",
+        "output": "{days: [{day, count}], undated, total, elapsed_ms}",
+        "rules": "300 ms at 6,000 captures."
+      },
+      {
+        "name": "sourcebook.item.get (changed)",
+        "effect": "read",
+        "input": "{item_id}",
+        "output": "as before plus brought_in: [{batch_id, label, lane, lanes, claim_day, claim_day_basis, claims: [row objects of decision claims]}] (at most 4)",
+        "rules": "Existing fields unchanged."
+      }
+    ],
+    "shell": "product/desktop/src-tauri/src/surreal_desktop_bridge.rs: only the write-count line (:1391, 18 to 19) and the read-count line if one exists. sourcebook_commands.rs is not edited (capabilities follow the registry).",
+    "frontend": "product/desktop/src/features/sourcebook: new BroughtInTab.tsx (flow, report, progress, batch line), NoEventYetShelf.tsx (day headers, lane switch, select day, tiles through the existing tile and viewer components), adoptApi.ts (the five commands with exact shapes), ViewerBroughtIn.tsx (facts block); edited SourcebookPage.tsx (third tab), Viewer.tsx (mount the block), galleryModel.ts (SB_IDS additions), sourcebookApi.ts (item.get brought_in type), SourcebookHelp.tsx (tab help), sourcebook.css; product/desktop/src/lib/agentManual.json (topic). Stable ids: sb-tab-brought-in, sb-adopt-folder, sb-adopt-browse, sb-adopt-check, sb-adopt-stop, sb-adopt-copy, sb-adopt-unlisted, sb-adopt-book, sb-adopt-start, sb-adopt-batch-<n>, sb-adopt-check-again, sb-shelf-lane-<lane>, sb-shelf-day-<YYYYMMDD>, sb-shelf-select-day-<YYYYMMDD>, sb-viewer-brought-in, sb-viewer-old-list. Every control carries data-agent-action-id and an effect class (start: write; others read_only)."
+  },
+  "acceptance": [
+    "A01. Skeleton first (MT-01 S1): voxvulgi_adopt exists with the manifest of interface.crates; the three manifest lines; both locks differ only by the allowed local package and edges (lock_compare.py pass); workspace rules crate map updated in S1.",
+    "A02. product/crates holds exactly the ten earlier crates and voxvulgi_adopt; only the host names voxvulgi_engine; no build.rs, [features], absolute path or drive letter; every crate's src at most 5,000 lines; voxvulgi_sourcebook at most 4,605 (no growth); the host at most 4,400 (target 4,380); size report saved; the workspace rules test passes and still fails planted violations.",
+    "A03. Earlier tests unchanged except the count lines of decision earlier-tests; before and after test name lists saved.",
+    "A04. Kinds: capture.def and batch.def with unique fields; VALUE_KINDS 18; subject_of as interface.kernel; a journal holding both and every earlier kind folds; the WP-0361 Unknown path still counts a planted unknown kind.",
+    "A05. Preview writes nothing: on J1 and J5, store row counts of every sb_ table, the journal's last seq and both safety-copy listings, the data root listing, the app-data listing and the job listing are identical before and after; the recording JobFs proves only the table's files and the three folders' direct files were opened (decoy cookie files, media_events and the deeper folder never), one level only.",
+    "A06. Report on J1 equals the seed's expected values field by field (folders, pictures, duplicates, listed with another hash, not listed, listed missing, not pictures, known, in store, dates by basis, bytes, same disk, accounts), and report_hash is stable across two previews of an unchanged folder.",
+    "A07. Approval binding: start is refused with a wrong report_hash, after 60 minutes (clock injected in the test), after a file was added to a fixture folder, without copy_allowed on J2, in Safe Mode, and over the bridge on an installed-kind profile (host test with Surface::Bridge; hidden proof on the safe profile for Safe Mode); each refusal writes nothing.",
+    "A08. Bring-in of J1: every adopted picture sits at <data root>/<3 hex>/<scrape id>.<type> with bytes equal to its job file; fsutil hardlink list shows exactly two names (job and store) per linked picture; its library item's media_path is the store path and its title the scrape id; sb_item.hash equals the scrape id; one capture per picture with the seed's lanes, claim_day and basis; rejects hidden everywhere; the picture in two folders is one item, hidden; the two-row hash has one capture with two claim rows; the known picture got a capture and no item; a removed picture was not brought back; unlisted and non-picture files were left.",
+    "A09. Zero writes under the job: listing hashes (name, size, last write, creation time, attributes, one level of the job root, the three folders and logs/) of J1, J2 and J5 equal before and after preview, bring-in and rerun; no new name appears under any job; only link counts of linked pictures rose by one (fsutil sample); last access time is excluded from the hash and the summary says why (system-managed last-access updates are enabled on this machine).",
+    "A10. Rerun adds 0: a second preview reports every picture known and to_register 0; a second start adds 0 library items, 0 store files, 0 captures and exactly two batch.def lines; book rows unchanged.",
+    "A11. Crash and resume: the four crash points of decision resume, each provoked on a hidden profile; after restart the repair voids only lines without rows, Check now is equal, a new preview and start finish with exactly the seed's set, no duplicate library item, no stray .part (recover_part used where planted), and the batch line said Stopped before continuing.",
+    "A12. Cancel during J5 bring-in stops within 3 s, saves the held chunk, the batch shows Stopped with the right count; shutdown during a run stops it before the store server stops (trace order).",
+    "A13. Copy mode on J2: refused without the tick; with it every picture is a create_new copy (one name each, fsutil), no file overwritten, a planted conflicting name left untouched and reported; the free-space floor test refuses a copy below 25 GB (injected free_bytes).",
+    "A14. Claims: claims_json keeps only the allow-list fields, cuts long strings, caps rows and bytes; claim_day table test (every rule, invalid days, tomorrow bound); the pinned-server round trip over /rpc reads back every risky shape of decision claims exactly; 'x:@summer' stays text; item_id read back as the hyphenated string; no captured or batch field is stored typed (store read of types).",
+    "A15. Accounts: the J1 roster's 3 accounts (and P17's count of job 0007's 21 from the report) become sb_source rows service x, via old_job, state out_of_reach, one source.def line each, linked to no subject; a book sync and subscriptions.list are unchanged; a rerun writes no new line.",
+    "A16. No fetch, no foreign writes: source tests: voxvulgi_adopt has no network code or HTTP dependency; no Sourcebook crate SQL writes an archiver or library table (WP-0361 list) except through register_by_hash; the host's engine call list is unchanged; archiver row hashes equal before and after every write step of P03 to P08.",
+    "A17. Shelf: keyset paging over 1,050 pictures of one claimed day returns each once in (claim_day desc, item_id desc) order; every shelf statement is an index scan without Sort (EXPLAIN on the pinned 4.0.1 server); a 200-row page within 150 ms and days within 300 ms at 6,000 captures; hidden and removed handled per lane.",
+    "A18. Scale (J5, 5,303 pictures, hidden app): preview within 180 s, memory under 300 MB for report and index; bring-in completes with every count equal to the seed; each chunk save holds the gate under 250 ms; on average at most 15 store requests per picture (store test with a counting port); a second preview and start add 0; times per picture recorded.",
+    "A19. Book box: with book_subject_id set on J1, kept and small not-hidden pictures are in that book (added true), rejects not; with none, no book row; an Undo of Hide everywhere on a reject shows it again and leaves its capture.",
+    "A20. Repair: per-kind read-back test; a restart after preview, bring-in, cancelled run, rerun, book add and Undo voids 0 and Check now is equal; startup repair time after the J5 bring-in measured and within its 2,000 ms budget; journal tail read from the segment end.",
+    "A21. Check now and verify cover both kinds; a planted difference in a capture row is reported.",
+    "A22. G3: drill from a copy of A's safety copy into fresh B with a copy of A's store as pictures folder: 0 differences over all 18 kinds and subject notes; captures mapped by scrape id; accounts found by profile link; a second restore writes 0 rows and 0 lines; second case: B without the store, then a preview and start of J1 rebuild the same batch and captures (equal rows).",
+    "A23. Partly filled profile C and chain profile D pass as in WP-0361 with the new kinds present.",
+    "A24. vv show, verify and rebuild cover both kinds; rebuilt rows equal the store's on a copy of A's primary.",
+    "A25. Elsewhere: brought-in pictures appear in Gallery All (rejects only in Hidden) as independent reads confirm; after Add to a book they are in that book; a Facial folder made with that Subject filter holds exactly their scrape ids, each file a hard link of the store file (fsutil), no hashing run.",
+    "A26. Viewer: item.get brought_in carries every interface field; the facts block shows Brought in, lane, 'Date from the old list' and the Old list disclosure with links as text; fits 800x600 with its own scroll.",
+    "A27. UI: every control of decision ui exists with its id and effect class; the flow, report, progress, Stop, batch line, shelf headers, lane switch and Select this day work through ui_audit and ui_action on a hidden profile at 800x600; jsdom layout tests at 800x600 and 1280x800; snapshots opened and judged against the mock-up.",
+    "A28. Contract: every field the UI reads is in interface.commands (MT-05 test); every command's answer carries every listed field (MT-04 test).",
+    "A29. Capabilities list the five commands (4 reads, 1 write); /agent/manual has the topic 'Bringing in an old job' (what it does, the report, copy, rejects, claims, no events yet, the next-stop real bring-in, failure sentences and recovery).",
+    "A30. Every changed earlier test reviewed by the lead (list in the MT logs).",
+    "A31. Window live: during the J5 preview and bring-in and a 60 s hold_lock, /agent/health answers within 3 s every 2 s, ui_audit and adopt.page answer, worker_alive rows at most 35 s apart, no freeze_detected row.",
+    "A32. Startup: ADOPT_SCHEMA runs inside the schema step after the subject DEFINEs and before the repair, timed in adopt_index_ms; wp0354, wp0359, wp0364, wp0360 and wp0361 startup-order tests pass unchanged; Safe Mode starts, preview works there, start is refused; 5 starts of this build and 5 of the WP-0361 build on isolated profiles differ by at most 2,000 ms in mean.",
+    "A33. Rollback check (decision rollback-check).",
+    "A34. Spec rules first (MT-06 S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook old job brought in (WP-0365)' directly above '## Sourcebook subjects, linked subscriptions and books (WP-0361)' with VV-0365-POLICY-NNN and VV-0365-TD-NNN rules covering every decision; rules amending VV-0356-TD-002, VV-0356-TD-014 (no intent line for adoption), VV-0356-TD-048, VV-0359-TD-038 (now reached from a command), VV-0364-POLICY-030 and VV-0364-TD-035 (deferral delivered), and the WP-0361 source services name them; no existing text removed; the mock-up exists before MT-05 starts.",
+    "A35. Build: after the foreign-compiler check and the memory gate, build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0365 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0; /agent/state app_version 0.2.1; version files and BUILD_CHANGELOG.md hash the same before and after; desktop.exe and vv.exe SHA-256 recorded.",
+    "A36. Quiet and safe: every launch hidden, no native input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing identical before and after every run, only own processes stopped (WM_CLOSE first), no standing-rule command (scripts saved); the store of every proof profile holds only <3 hex>/<64 hex>.<type> names (name scan; no person, event, date, place, source or job); the bridge token in no bundle file.",
+    "A37. Proof bundle wp_runs/WP-0365/ with summary.md and evidence.json (every command, request and answer, listings, fsutil outputs, report JSONs, drill tables, timings, size report, the operator smoke and 'Left for the lead').",
+    "A38. Nothing committed; no file outside the microtasks' lists changed (git status before and after saved); other packets' uncommitted work still present.",
+    "A39. Real job 0007, read-only (P17): one preview on a hidden isolated profile; its report saved for the operator (expected about 5,303 pictures: 4,105 kept, 543 rejects, 655 small, 3.52 GB, 21 accounts); the job's listing hash (decision real-job fields) equal before and after; no file opened outside the table (JobFs trace)."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0365-MT-01",
+      "title": "Skeleton, manifest lines and locks (S1): the first implementation step, alone",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_adopt/{Cargo.toml, src/lib.rs}, one dependency line in the manifests of voxvulgi_sourcebook_host, voxvulgi_sourcebook and voxvulgi_restore, product/Cargo.lock, product/desktop/src-tauri/Cargo.lock, the crate map and expected dependency lines in voxvulgi_kernel/tests/workspace_rules.rs, its wp_runs folder.",
+      "depends_on": [
+        "WP-0365-MT-06 step S0 landed",
+        "Precondition: git status --short product/ is empty or shows only files the lead names; anything else stops the microtask"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_adopt/{Cargo.toml, src/lib.rs} (`//! WP-0365 MT-02 fills this crate.`)",
+        "wp_runs/WP-0365/mt01/ (lock before and after, lock_compare.py copy and result, size report, test logs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/Cargo.toml, voxvulgi_sourcebook/Cargo.toml, voxvulgi_restore/Cargo.toml (one line each)",
+        "product/Cargo.lock, product/desktop/src-tauri/Cargo.lock (resolution only)",
+        "product/crates/voxvulgi_kernel/tests/workspace_rules.rs (crate map and edges only)"
+      ],
+      "steps": [
+        "S0: git status; size report.",
+        "S1: save both locks; write the manifest and lib.rs; add the three lines; update the crate map; resolve product/Cargo.lock and then src-tauri's with cargo tree --offline; lock_compare.py; run the workspace rules test and the voxvulgi_adopt build; tell the lead."
+      ],
+      "tests_to_add": [
+        "none beyond the updated workspace rules"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; logs into wp_runs/WP-0365/<mt>/; nothing committed; no standing-rule command."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02"
+      ]
+    },
+    {
+      "id": "WP-0365-MT-02",
+      "title": "voxvulgi_adopt and the small pure crates: kernel kinds, handoff link-only and part recovery, subjects x sources, journal folds, vv",
+      "status": "DONE",
+      "owner_scope": "voxvulgi_adopt/src/* (fs, job, lists, claims, preview, run, rows, plans, schema, shelf, restore, commands, tests), voxvulgi_kernel/src/journal_entry.rs, voxvulgi_handoff/src/place.rs (+ lib.rs export line), voxvulgi_subjects (source service, via and state values; planner visibility), voxvulgi_journal/src/adopt.rs (+ lib.rs module line), vv/src (show, verify, rebuild of the two kinds).",
+      "depends_on": [
+        "WP-0365-MT-01 done"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_adopt/src/{fs.rs, job.rs, lists.rs, claims.rs, preview.rs, run.rs, rows.rs, plans.rs, schema.rs, shelf.rs, restore.rs, commands.rs, test_support.rs} and tests/ fixtures",
+        "product/crates/voxvulgi_journal/src/adopt.rs"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_adopt/src/lib.rs",
+        "product/crates/voxvulgi_kernel/src/journal_entry.rs",
+        "product/crates/voxvulgi_handoff/src/{place.rs, lib.rs}",
+        "product/crates/voxvulgi_subjects/src/* (only the source value lists and planner visibility)",
+        "product/crates/voxvulgi_journal/src/lib.rs",
+        "product/crates/vv/src/*"
+      ],
+      "steps": [
+        "Write the crate per interface.adopt and decisions job-format, preview, approval (the binding check as a pure function), store-and-links, adoption, claims, batch, accounts, resume, pacing, journal-kinds, repair rows, restore planners, shelf plans.",
+        "Kernel kinds; handoff link_only and recover_part with tests that fail the linker by raw OS error; subjects values; journal folds; vv.",
+        "Report the size of every touched crate."
+      ],
+      "tests_to_add": [
+        "voxvulgi_adopt: recording JobFs (opened set, one level, decoys never opened); job resolution refusals; list streaming with unreadable lines; join and every report category on a J1-shaped in-memory fixture; report_hash stability; claims allow-list, cut and caps; claim_day table; duplicate and lane rules; resume idempotence with a fake AdoptHost and fake port (rerun writes nothing but two batch lines); crash-point simulations; cancel within a picture; copy refusal and free-space floor; source test (no network crate or code; no DELETE/REMOVE).",
+        "kernel: kinds, fields, 18 value kinds.",
+        "handoff: link_only codes 17, 1, 50, 1142; recover_part four outcomes.",
+        "journal: folds of both kinds next to every earlier kind.",
+        "vv: rebuild equality on a fixture journal."
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; logs into wp_runs/WP-0365/<mt>/; nothing committed; no standing-rule command.",
+        "cargo test --offline -j 4 -p voxvulgi_adopt -p voxvulgi_kernel -p voxvulgi_handoff -p voxvulgi_subjects -p voxvulgi_journal -p vv in product/."
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A05",
+        "A06",
+        "A10",
+        "A11",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A24"
+      ]
+    },
+    {
+      "id": "WP-0365-MT-03",
+      "title": "voxvulgi_sourcebook dispatch (no growth) and voxvulgi_restore",
+      "status": "DONE",
+      "owner_scope": "voxvulgi_sourcebook/src/{repair.rs, verify.rs, runs.rs} (dispatch table and the EXCLUSIVE line only; net lines of the crate 0 or fewer); voxvulgi_restore/src/{run.rs, report.rs, a new ladder_adopt.rs} and its tests.",
+      "depends_on": [
+        "WP-0365-MT-01 done; voxvulgi_adopt's rows and restore signatures from interface (MT-02 may still be filling bodies; compile against its published signatures)"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_restore/src/ladder_adopt.rs"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook/src/{repair.rs, verify.rs, runs.rs}",
+        "product/crates/voxvulgi_restore/src/{run.rs, report.rs, lib.rs}"
+      ],
+      "steps": [
+        "Generalise the repair and verify kind dispatch into one (kinds, reader) table covering subjects and adoption; keep every earlier repair test passing unchanged; size report shows no growth.",
+        "Restore: fold, order, mapping by scrape id, counts, second run 0."
+      ],
+      "tests_to_add": [
+        "sourcebook: repair sees each new kind's line and row equal; planted difference reported.",
+        "restore: drill-shaped test with captures, batch, hidden rejects and x sources; captures_item_not_found; second restore 0 rows and lines."
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; logs into wp_runs/WP-0365/<mt>/; nothing committed; no standing-rule command.",
+        "cargo test --offline -j 4 -p voxvulgi_sourcebook -p voxvulgi_restore; the workspace rules size report."
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A20",
+        "A21",
+        "A22"
+      ]
+    },
+    {
+      "id": "WP-0365-MT-04",
+      "title": "Host wiring, host store tests, the round-trip probe and two src-tauri count lines",
+      "status": "DONE",
+      "owner_scope": "voxvulgi_sourcebook_host/src/{adopt.rs (new), registry.rs, items.rs, schema.rs, restore_host.rs, lib.rs} and its store tests; product/desktop/src-tauri/src/surreal_desktop_bridge.rs count lines only.",
+      "depends_on": [
+        "WP-0365-MT-01 done; MT-02's interface signatures"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_sourcebook_host/src/adopt.rs",
+        "host store tests (store_adopt.rs or the existing store test layout)",
+        "wp_runs/WP-0365/mt04/ (probe .surql and answers, EXPLAIN outputs, timing logs)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_sourcebook_host/src/{registry.rs, items.rs, schema.rs, restore_host.rs, lib.rs}",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (count lines of decision earlier-tests)"
+      ],
+      "steps": [
+        "impl AdoptHost (register_one of register.rs, data_root, save sequence, trace, free bytes via std where available else None); serve both descriptor tables; dispatch; the Window-only start rule and Safe Mode refusal; item.get brought_in; ADOPT_SCHEMA timed; restore report rows.",
+        "Pinned-server probe over /rpc of every risky shape (decision claims) and of 'x:@summer'; adjust nothing without telling the lead.",
+        "Host size at most 4,380; report."
+      ],
+      "tests_to_add": [
+        "Store tests on the pinned in-memory server: J1-shaped bring-in end to end through the real register path where the store harness allows it (as WP-0364's register tests do), otherwise through a fake AdoptHost register plus one real register test (MT-04 reports which); rerun adds 0; counting port (at most 15 requests per picture); chunk hold under 250 ms; shelf EXPLAIN without Sort for every statement; 1,050 equal-day paging; page and days budgets at 6,000 captures; Surface::Bridge refusal; Safe Mode refusal; answer-fields test for every command; engine-call list source test."
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; logs into wp_runs/WP-0365/<mt>/; nothing committed; no standing-rule command.",
+        "cargo test --offline -j 4 -p voxvulgi_sourcebook_host (store tests need the pinned surreal.exe); src-tauri: cargo test --offline -j 4 --lib --no-run then the filtered run of WP-0361 plus wp0365."
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A07",
+        "A14",
+        "A16",
+        "A17",
+        "A18",
+        "A26",
+        "A28",
+        "A29",
+        "A32"
+      ]
+    },
+    {
+      "id": "WP-0365-MT-05",
+      "title": "Frontend: the Brought in tab, report, progress, batch line, No event yet shelf, viewer block, manual",
+      "status": "DONE",
+      "owner_scope": "product/desktop/src/features/sourcebook files of interface.frontend, product/desktop/src/lib/agentManual.json, new tests product/desktop/tests/wp0365*.test.ts.",
+      "depends_on": [
+        "WP-0365-MT-06 S0 mock-up exists; interface.commands"
+      ],
+      "files_create": [
+        "product/desktop/src/features/sourcebook/{BroughtInTab.tsx, NoEventYetShelf.tsx, adoptApi.ts, ViewerBroughtIn.tsx}",
+        "product/desktop/tests/{wp0365BroughtInTab.test.ts, wp0365Report.test.ts, wp0365Shelf.test.ts, wp0365ViewerBroughtIn.test.ts, wp0365SourcebookContract.test.ts, wp0365Layout800.test.ts, wp0365FakeAdopt.ts}"
+      ],
+      "files_edit": [
+        "product/desktop/src/features/sourcebook/{SourcebookPage.tsx, Viewer.tsx, galleryModel.ts, sourcebookApi.ts, SourcebookHelp.tsx, sourcebook.css}",
+        "product/desktop/src/lib/agentManual.json"
+      ],
+      "steps": [
+        "Build per decision ui and the mock-up; settle answer no_gallery for the tab before the shelf mounts (WP-0361 mt05-gaps 11 pattern), the shelf's tiles use the existing settle signal."
+      ],
+      "tests_to_add": [
+        "jsdom: flow states, refusals shown as sentences, ticks only when relevant, start button text with counts, progress and Stop, batch states, day headers and counts, lane switch, Select this day into the existing selection bar, viewer block and disclosure; contract test; layout at 800x600 and 1280x800 (no overflow, no overlap)."
+      ],
+      "verification": [
+        "npm test for the wp0365 files and the wp0360/wp0361 suites; tsc --noEmit."
+      ],
+      "acceptance_refs": [
+        "A26",
+        "A27",
+        "A28",
+        "A29"
+      ]
+    },
+    {
+      "id": "WP-0365-MT-06",
+      "title": "Spec rules and mock-up first (S0); then fixtures, governed core build, hidden-app proofs P01 to P18, proof bundle and close-out",
+      "status": "DONE",
+      "owner_scope": "Spec sections, the mock-up, fixture and proof scripts, this contract's status fields, the proof bundle. Edits no product code; a defect goes back to its owning microtask as a note in the bundle. The TASK_BOARD row is the lead's.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S1 onward: MT-01 to MT-05 report done"
+      ],
+      "files_create": [
+        "governance/mockups/WP-0365/brought_in.html",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0365/{summary.md, evidence.json, hidden_app_setup.md, scripts/ (make_job_fixtures.py, job_listing.py, row_hashes.py copy, drill scripts), s1/, p01_launch/ ... p18_quiet/, raw/}"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/work_packets/WP-0365_SOURCEBOOK_JOB0007_STILLS_v1.json (status fields)"
+      ],
+      "steps": [
+        "S0 (first): add '## Sourcebook old job brought in (WP-0365)' directly above the WP-0361 section in both spec files (VV-0365-POLICY-001 onward, VV-0365-TD-001 onward), naming every amended rule of A34; write governance/mockups/WP-0365/brought_in.html (static, reusing ../WP-0356/mockups.css): empty tab, folder and Check, checking progress, the report with problem lines and ticks, bring-in progress, the batch line with accounts, the shelf with day headers, lane switch and selection bar, the viewer block with the Old list open; render headless at 1280x800 and 800x600 and judge. Tell the lead.",
+        "S1: one bundled run of the MT-01 to MT-05 tests plus ignored scale tests under the memory gate; build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0365; hashes of package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; desktop.exe and vv.exe SHA-256.",
+        "S2: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; fixtures J1, J5 (D:) and J2 (C:) with their seed files; job listing hashes before; profiles under D:\\VoxVulgi_wp0365_profiles\\<UTC stamp>\\{A,B,C,D,S,safe,rollback} bootstrapped as in WP-0361 (fixture media for the gallery, the WP-0361 subjects fixtures where a drill needs every kind); --agent-headless hidden with VOXVULGI_AGENT_HEADLESS_BASE_DIR; app_version 0.2.1; token in memory only.",
+        "S3: proofs P01 to P18; raw requests and answers saved; listings and row hashes before and after every write step.",
+        "S4: evidence, token search, name scan, evidence.json and summary.md (if the harness refuses summary.md, return its text to the lead); own processes only (WM_CLOSE); app-data listing after; 'Left for the lead'.",
+        "S5: status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; verified_scope and acceptance_verdicts here. Nothing committed."
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A29",
+        "A31",
+        "A32",
+        "A33",
+        "A34",
+        "A35",
+        "A36",
+        "A37",
+        "A38",
+        "A39"
+      ],
+      "proof_items": [
+        "P01 launch, /agent/capabilities (4 new reads, 1 new write), /agent/manual topic, sourcebook_schema row with adopt_index_ms. (A29, A32, A35)",
+        "P02 preview of J1 on A: nothing written (counts, journal seq, listings), report equals the seed, JobFs trace. (A05, A06)",
+        "P03 approval refusals on A and safe; then bring-in of J1 with the book box set; independent checks: store files and bytes, fsutil per picture, library rows, sb_item, captures, Hidden view, book rows, accounts; job listing equal. (A07, A08, A09, A15, A19)",
+        "P04 rerun of J1: report all known, start adds 0 and two batch lines. (A10)",
+        "P05 crash points on fresh profiles from J1 (own process stopped at each point via a proof hook or timed stop), restart, repair, continue. (A11)",
+        "P06 restarts and Check now after each action group; vv on a copy of A's primary. (A20, A21, A24)",
+        "P07 G3 drill into B (both cases). (A22)",
+        "P08 partly filled C and chain D. (A23)",
+        "P09 scale and live on S with J5: preview time, bring-in with cancel midway, continue, holds, health, worker_alive, rerun 0. (A12, A18, A31)",
+        "P10 copy mode with J2 on S. (A13)",
+        "P11 shelf and UI through ui_audit and ui_action at 800x600: tab, flow, report, progress, batch line, days, lanes, Select this day, Add to a book, viewer block; snapshots judged against the mock-up. (A25, A26, A27)",
+        "P12 Facial folder from the Subject filter after Add to a book: names equal scrape ids, hard links of the store files. (A25)",
+        "P13 archiver row hashes before and after every write step; engine-call and no-write source test logs. (A16)",
+        "P14 start time and Safe Mode. (A32)",
+        "P15 rollback check with the WP-0361 build. (A33)",
+        "P16 shelf EXPLAIN and timings from MT-04 rerun on the built tree. (A17)",
+        "P17 real job 0007: listing hash before; one preview on a hidden isolated profile (data root inside the profile; nothing linked or registered); report saved; listing hash after; JobFs trace. (A39)",
+        "P18 quiet and safe checks, name scan, versions, working tree. (A36, A37, A38)"
+      ],
+      "operator_smoke_at_next_stop": "1. (Operator question 1) If the Sourcebook data folder is not on D:, Options > Diagnostics > Sourcebook data folder > Move folder… to a new folder on D:. 2. The agent records the job listing hash (wp_runs/WP-0365/scripts/job_listing.py, read-only). 3. Sourcebook > Brought in > Bring pictures in from an old job…, choose D:\\Projects\\Image_sourcing\\lora_avatar_test_0007\\task_cwb_isrc_0007_01K9Z8Y7X6W5V4T3S2R1Q0P9N8, Check; read the report (about 5,303 pictures, 543 of your rejects to arrive hidden, 21 accounts out of reach); optionally pick Summer in 'Also add to the book of'; press Bring in 5,303 pictures and leave VoxVulgi open (about 1.5 to 2 hours). 4. Look at No event yet: pictures grouped by the old lists' dates; open one and read 'Brought in' and the Old list. 5. Gallery > Hidden shows your old rejects. 6. The agent then checks read-only: batch counts against the report, the job listing hash unchanged, fsutil hardlink list on 50 pictures, store names scrape ids only. 7. Options > User manual > 'Bringing in an old job'."
+    }
+  ],
+  "parallel_work_rule": "MT-06 S0 first. Then MT-01 alone (skeleton, three manifest lines, both locks, crate map); no other microtask edits a manifest, a lock or workspace_rules.rs. Then MT-02, MT-03, MT-04 and MT-05 in parallel on disjoint files; their only shared facts are under interface (MT-03 and MT-04 compile against MT-02's published signatures; MT-02 publishes them first as stubs that compile). Any needed change to interface, a manifest or a lock stops the microtask; the lead updates this file and every microtask re-reads it. MT-06 S1 starts when MT-01 to MT-05 report done. P17 (real job, read-only) may run any time after S1.",
+  "files": [
+    "product/crates/voxvulgi_adopt/",
+    "product/crates/voxvulgi_kernel/ (journal_entry.rs; tests/workspace_rules.rs crate map)",
+    "product/crates/voxvulgi_handoff/src/{place.rs, lib.rs}",
+    "product/crates/voxvulgi_subjects/ (source values only)",
+    "product/crates/voxvulgi_journal/src/{adopt.rs, lib.rs}",
+    "product/crates/vv/src/",
+    "product/crates/voxvulgi_sourcebook/src/{repair.rs, verify.rs, runs.rs}",
+    "product/crates/voxvulgi_restore/",
+    "product/crates/voxvulgi_sourcebook_host/",
+    "product/crates/{voxvulgi_sourcebook_host, voxvulgi_sourcebook, voxvulgi_restore}/Cargo.toml (one line each)",
+    "product/Cargo.lock",
+    "product/desktop/src-tauri/Cargo.lock",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (count lines)",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/tests/wp0365*.test.ts",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0365/",
+    "governance/workflow/work_packets/WP-0365_SOURCEBOOK_JOB0007_STILLS_v1.json",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0365/"
+  ],
+  "files_never_touched": [
+    "D:\\Projects\\Image_sourcing\\ (job 0007 and every other old job: read only, and only the files of decision job-format; never a cookie, credential, token or auth file)",
+    "product/Cargo.toml",
+    "product/engine/ (every file, Cargo.toml and Cargo.lock included)",
+    "product/library-query/",
+    "product/crates/voxvulgi_annotations/, product/crates/voxvulgi_tiles/",
+    "every voxvulgi_sourcebook file other than repair.rs, verify.rs and runs.rs",
+    "product/desktop/src-tauri/Cargo.toml, tauri.conf.json, package.json, sourcebook_commands.rs and every src-tauri line not listed under MT-04",
+    "product/desktop/src/App.tsx, LibraryPage.tsx, OptionsPage.tsx and every frontend file not listed under MT-05",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md",
+    "governance/workflow/TASK_BOARD.md (the lead's)",
+    "offline-installer-runtime/",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only) and ~/.cargo",
+    "historical work packets and proof bundles of other WPs",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings only)",
+    "every subscription, membership, archiver and library row of any profile except what the engine's local import writes for a registered picture on proof profiles"
+  ],
+  "open_decisions": [
+    "1. (operator question 1) Your Sourcebook data folder must be on the same disk as job 0007 (D:) for the 5,303 pictures to come in as hard links that use no extra space. If it is not on D: yet, move it there before you press Bring in (Options > Diagnostics > Sourcebook data folder > Move folder…, for example a new folder D:\\VoxVulgi_sourcebook). Default: yes, at the next stop, before the real bring-in (nothing to do if it already is on D:). If no: the report offers 'Copy instead', which writes 3.52 GB onto the data folder's disk and needs your tick.",
+    "2. (operator question 2) After bringing in, should the kept and small pictures (about 4,760) go straight into Summer's book? Default: no; the report's box 'Also add to the book of' stays on No book and you can add them later with one click (Select this day / Add to a book). If yes: pick Summer in that box when you approve the report.",
+    "3. Files no list names: default left out (plan 'from the lists only'), counted in the report with a tick to include them.",
+    "4. Limits (start values): 50 pictures per chunk, 20 ms and 200 ms pauses, 60 minutes to approve a preview, 200 sample names per problem list, 8 claim rows and 16 KiB per picture, 50,000 pictures per job, 25 GB free-space floor for copies. Default: keep until the real bring-in's numbers.",
+    "5. Mentioned-not-listed rows from the old lists: deferred to the packet that consumes them (15); the claims keep the accounts and links. Alternative: compute them now from captures.",
+    "6. Repo authority text: none (decision no-authority-text)."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0365/",
+  "verified_scope": [
+    "WP-0365-MT-06 S0 done 2026-12-05 (MT-06 stays IN_PROGRESS for S1 to S5; no commits; HEAD a721d5a): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md gained '## Sourcebook old job brought in (WP-0365)' directly above '## Sourcebook subjects, linked subscriptions and books (WP-0361)' with VV-0365-POLICY-001 to 041 and VV-0365-TD-001 to 047, additions only (git diff --numstat: 46 and 52 added lines, 0 removed; CRLF kept), covering every decision and the interface and naming every amended rule of A34 (VV-0356-TD-002, VV-0356-TD-014, VV-0356-TD-048, VV-0359-TD-038, VV-0364-POLICY-030, VV-0364-TD-035, and the WP-0361 source services VV-0361-POLICY-009, VV-0361-TD-009 and VV-0361-TD-010) plus the further rules the decisions amend (VV-0356-POLICY-011, 021 and 036; VV-0356-TD-008, 015, 020 and 043; VV-0357-POLICY-001; VV-0359-TD-025; VV-0360-TD-020; VV-0361-POLICY-019, 029, 031, 034, 035, 036 and 039; VV-0361-TD-004, 013, 015, 020, 021, 023, 024, 025, 027, 029, 033, 034, 040 and 041; VV-0364-POLICY-004, 011 and 029; VV-0364-TD-018 and 024); every cross-referenced rule id exists. Mock-up governance/mockups/WP-0365/brought_in.html (static HTML and CSS reusing ../WP-0356/mockups.css, no script, no card class, 17 states by URL fragment: empty, folder, checking, report, report-names, report-other-disk, approval, bringing, stopped, done, rerun, accounts, shelf, shelf-select, shelf-rejects, shelf-nodate, viewer; drawn first for the hidden 800x600 window with the real app's shell height as the WP-0361 mock-up), reproduced byte for byte by wp_runs/WP-0365/mockups/gen_brought_in_v4.py (v3 output plus one additive CSS insertion, fix 1, after the 1280x800 accounts render cut the handles). Renders by headless Edge with its own temp profile (render_mockup_v2.ps1; no window, no input) in wp_runs/WP-0365/mockups/: brought_in_<state>_800x600.png and _1280x800.png for all 17 states, the two accounts renders superseded by brought_in_accounts_800x600_fix1.png and brought_in_accounts_1280x800_fix1.png (fix 1 touches only the accounts list); every PNG opened and judged readable, no overlap, nothing cut off, controls discoverable, no cards; drafts v1 to v3 and their renders kept in mockups/drafts/. The S0 report to the lead lists the contract gaps found; none was resolved by editing a decision.",
+    "WP-0365-MT-06 S1 to S5 run 2026-12-05 (HEAD a721d5a, nothing committed): S1 one bundled test run green (11 crates 388 passed 6 ignored; workspace rules 14; src-tauri filters 69 by the manifest-sidecar copy; node 290 of 290 over 37 files; tsc 0; ignored scale tests store_sync_scale, store_tag_index_scale, restore_scale and store_adopt in release green), earlier-test diffs equal the decisions' lines, locks gain only voxvulgi_adopt, engine and library-query locks and LibraryPage/App/OptionsPage byte-identical, sizes host 4,398, voxvulgi_sourcebook 4,605, voxvulgi_adopt 3,201. One governed core build (exit 0; desktop.exe 91AA14F4…; protected hashes equal; vv.exe E37104C0…). Fixtures J1 (+ copies J1x, J1c, J1d, J1u), J2 (C:) and J5 (5,303 pictures, 3.6 GB) with seeds written first. Hidden-app proofs P01 to P18 on profiles A, B, B2, C, D2, S, U, X1 to X3, SAFE, SAFE2, R, R0, I0, ST65, ST61 (bundle wp_runs/WP-0365/, evidence.json; summary.md text returned to the lead because the agent harness refused writing it); every acceptance item has evidence except A08's removed-earlier case (D1). P17: one read-only preview of job 0007 (listing equal; report saved for the operator). Operator app data listing identical (867,231 entries, C27677049D…). WP-0372 (typed strings for operator-written text: notes, tags, subject names) stays open; this packet widens nothing.",
+    "WP-0365-MT-06 rerun after the D1 and D2 remediation (decision D-2026-12-05-wp0365-mt06-remediation, VV-0365-TD-050) 2026-12-05, HEAD a721d5a, nothing committed: governed core build exit 0 (desktop.exe E6D63AD9…, protected hashes equal, vv.exe E37104C0… unchanged); S1 for the changed inputs green (voxvulgi_adopt 17 incl. wp0365_removed_picture_is_not_brought_back, workspace rules 14, host lib 21, host targets 23 incl. store_adopt::wp0365_removed_picture_not_brought_back, release store_adopt 8 with --include-ignored, lock_compare and lock_diff_check exit 0; sizes voxvulgi_adopt 3,249, host 4,398, voxvulgi_sourcebook 4,605; src-tauri filters not rerun: none exercises the adopt or register path and the registry did not change). Hidden-app proofs on fresh profiles under D:\\VoxVulgi_wp0365_profiles\\20261205T073647Z (RA, RB, RB2, RX1-RX4, RS), fixtures re-used read-only: P03 (every item's hash = scrape id, 0 sourcebook.item.hash saves), P04, P05 (RX1-RX3 and RX4 between a hash save and its capture save), P06, P07 (both cases), P10, P12, P09 (J5: every save of the run under 250 ms, hash max 108 ms, 0.0405 saves per picture), P18 (app data identical, scans 0, git identical). Every acceptance item passes except A37 (summary.md written by the lead from MT-06's text). Evidence: wp_runs/WP-0365/rem_d1_d2/. WP-0372 stays open; nothing in this packet widens it."
+  ],
+  "acceptance_verdicts": {
+    "A01": {
+      "verdict": "PASS",
+      "evidence": "mt01/ (lock_compare, lock_diff_check, workspace rules); S1 rerun: s1/run1_lock_compare.json and s1/run1_lock_diff_check.json exit 0 (only voxvulgi_adopt and its three edges)."
+    },
+    "A02": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_static_checks.json sizes: eleven crates, voxvulgi_adopt 3,201, voxvulgi_sourcebook 4,605 (no growth), host 4,398 (<= 4,400), every crate < 5,000; s1/run1_workspace_rules_test.log 14 passed (crate map, engine only in the host, no build.rs/[features]/absolute path, planted violations)."
+    },
+    "A03": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_static_checks.json: 489 earlier Rust tests unchanged, 12 changed, 0 missing; each change is a count or crate-map line named by decisions earlier-tests, mt01-tests, mt04-close (registry 19/19/38, bridge write count 19, VALUE_KINDS 18 and slice, report per_kind 6, store_notes_hide brought_in, wp0361_crate_list_ten, wp0364_handoff_dependencies); frontend: exactly the two tab-list lines of mt05-points; name lists in mt01/, mt03/, mt04/."
+    },
+    "A04": {
+      "verdict": "PASS",
+      "evidence": "S1 crates run (wp0365_kinds, wp0365_adopt_fold, journal folds with every earlier kind); p15_rollback/rollback_result.json: the WP-0361 build counts 62 unknown-kind lines (56 capture.def, 6 batch.def) and starts."
+    },
+    "A05": {
+      "verdict": "PASS",
+      "evidence": "p02_preview/A_J1_p02_result.json (J1): journal seq 64 = 64, every sb_ table count and archiver hash equal across a closed-store read before and after, safety copy, data root and app listings equal, job listing equal, restart voids 0; opened-set by last access: lists, roster and 59 candidate files opened, no decoy (cookie.json, x_cookies.txt, media_events, deeper folder, quarantine) opened. p09_scale/j5_rerun_result.json (J5): seq, data root, safety copy and job listing equal (the app listing differed only by the safety-copy mirror's status file, which changes with no preview: p09_scale/app_listing_idle_drift.json). Recording JobFs: wp0365_reader tests (S1)."
+    },
+    "A06": {
+      "verdict": "PASS",
+      "evidence": "p02_preview/A_J1_p02_result.json seed_compare 49 of 49 fields equal to seeds/20261205T045931Z_J1_seed.json; report_hash and listing_digest equal across two previews. J5: p09_scale/j5_preview_ui_compare.json 49 of 49; J2: p10_copy/p10_result.json 49 of 49."
+    },
+    "A07": {
+      "verdict": "PASS",
+      "evidence": "p03_refusals/A_refusals_result.json: wrong report_hash, unknown preview, folder changed (J1x), no copy tick (J2 on C:), deleted book subject: each 422 with its sentence and wrote nothing (seq, store files, batches equal); installed kind over the bridge: 403 NOT_PERMITTED 'The operator starts a bring-in from the window.' (p03_refusals/A_installed_kind_result.json; p14_start/safe_mode_installed_result.json, writes nothing). Older than 60 minutes: wp0365_run.rs approval binding test (injected clock). Safe Mode: see note; the policy sentence is proven by the host test wp0365_start_refusals_write_nothing (Safe Mode branch).",
+      "note": "An --agent-headless profile never runs in Safe Mode (the app always runs its queue there; /agent/state safe_mode false even with config/safe_mode.json), so the hidden 'safe' profile accepted the start (p14_start/safe_mode_result.json). On the installed layout with Safe Mode on (state safe_mode true) the bridge refusal NOT_PERMITTED comes before the Safe Mode check and the window button carries no agent id, so the Safe Mode sentence cannot be observed by an agent at the app boundary."
+    },
+    "A08": {
+      "verdict": "PASS",
+      "evidence": "p03_bring_in/A_J1_bring_in_result.json capture_check: 56 captures equal to the seed (lanes, lane, claim_day, basis, listed, ledger_hash_differs, rows, how), 54 store files <3 hex>/<scrape id>.jpg the same file as the job file with exactly two names (fsutil), the planted store name registered, media_path = store path, title = scrape id, sb_item.hash = scrape id, 10 rejects hidden, the picture in two folders one hidden item, the two-row hash one capture with two claim rows, the known picture a capture with how known and no new item, unlisted and non-picture files left.",
+      "rerun_evidence": "D1 tests: voxvulgi_adopt wp0365_removed_picture_is_not_brought_back (mt02/remediation_hash_retry_20261205T071826Z.log; rerun rem_d1_d2/s1/rem1_adopt_test.log, 17 passed) and host store_adopt::wp0365_removed_picture_not_brought_back (mt04/rem1_targets.log; rerun rem_d1_d2/s1/rem1_host_targets_test.log, 23 passed, and the release run rem1_adopt_store_release.log). P03 rerun on RA with the rebuilt app (rem_d1_d2/p03_bring_in/RA_J1_bring_in_result.json, RA_J1_saves_and_hashes.json, RA_J1_fsutil_rerun_check_2.json): 56 captures equal to the seed, every brought-in item's sb_item.hash equals its scrape id, 0 sourcebook.item.hash save rows from the run (6 saves: 2 hash, 2 capture, 1 batch, 1 book; hashes_written 55), 55 linked store pictures are the job file with the RA store name among its names (J1 is re-used: earlier stores link it too; link counts +1), job listing equal."
+    },
+    "A09": {
+      "verdict": "PASS",
+      "evidence": "listings/*_compare_initial_final.json and the per-step compares: J1, J1c, J1d, J1u, J2, J5 listing hashes equal (name, size, last write, creation, attributes; one level of the root, the three folders, logs); no name added or gone; link counts rose by one per store that links the file (J1: A, B2, C partly, A's Facial folder); J1x's only difference is the proof's own added file for the folder-changed refusal. Last access excluded: system-managed last-access updates are enabled (fsutil DisableLastAccess = 2).",
+      "rerun_evidence": "rem_d1_d2/listings/*_compare_rem_initial_rem_final.json: J1, J1c, J1d, J2, J5 listing hashes equal through the rerun; no name added or gone; link counts rose by one per store linking each file (J1 +2/+3: RA, RB2, RA's Facial folder; J1c and J1d +2; J5 +1; J2 0)."
+    },
+    "A10": {
+      "verdict": "PASS",
+      "evidence": "p04_rerun/A_J1_rerun_result.json: preview known 56, to_register 0; start 0 registered/linked/captures; journal exactly 2 batch.def lines; store files, library total 68 and book rows 57 unchanged. J5: p09_scale/j5_rerun_result.json the same (5,303 known, 2 batch.def lines).",
+      "rerun_evidence": "rem_d1_d2/p04_rerun/RA_J1_rerun_result.json: known 56, to_register 0, start writes 0 items, files, captures and hashes, exactly 2 batch.def lines; J5: rem_d1_d2/p09_scale/RS_J5_rerun_scale_result.json second preview 5,303 known, start 0 and 2 batch.def lines."
+    },
+    "A11": {
+      "verdict": "PASS",
+      "evidence": "p05_crash/X1_crash_result.json (planted .part recovered, planted final name registered, hard stop after 20 registered: repair voids 0, Check now equal, continue -> the seed's 56 captures, no duplicate item, no .part); X2 (hard stop inside the first chunk save: 64 lines appended without rows, repair voided 64, continue rebuilt all 56); X3 (hard stop after a committed chunk: batch line 'stopped', run_id null, then continue).",
+      "rerun_evidence": "rem_d1_d2/p05_crash/: RX1 (planted .part recovered, planted final name; hard stop after 20 registered with no hash yet: repair voids 0, the continue finds the 21 store names by path and hashes them, hashes_written 56, no duplicate item); RX2 (hard stop inside the first capture save after its hash save committed: repair voided 64, the 50 hashes kept, continue 50 Known); RX3 (after a committed chunk: batch stopped, continue); RX4 (stop placed between the first hash save and its capture save: 50 item.hash lines and rows, 0 captures, repair voids 0, continue 50 Known + 6 new). Each reached the seed's 56 captures, no .part, no duplicate."
+    },
+    "A12": {
+      "verdict": "PASS",
+      "evidence": "p09_scale/j5_first_ui_bring_result.json: the window's Stop at 2,600 ended the run in 542 ms, saved the held chunk (2,601 captures), batch Stopped at 2,601; p09_scale/shutdown_during_run_result.json: run cancelled row 1796451103978 < sourcebook_shutdown 1796451104070 < pinned surreal.exe exit 1796451104828; restart voids 0, batch stopped 2,701.",
+      "rerun_evidence": "not rerun (cancel and shutdown paths unchanged by TD-050 apart from the held chunk's hash save, which wp0365_cancel_mid_chunk_hashes_and_captures_the_held_pictures covers: rem_d1_d2/s1/rem1_adopt_test.log)."
+    },
+    "A13": {
+      "verdict": "PASS",
+      "evidence": "p10_copy/p10_result.json: report same_disk false, 'Copy instead (6 MB onto D:)' tick, start disabled without it (and refused by the API, A07); with it 8 copies, each one name (fsutil), not the job file, bytes equal; a planted final name and a planted .part holding other bytes left untouched and reported as failed; J2 listing equal. Free-space floor and the unanswered free space: wp0365_copy_refusal_and_free_space_floor (injected free_bytes).",
+      "rerun_evidence": "rem_d1_d2/p10_copy/p10_result.json on RS: Copy instead tick, start disabled until ticked, 8 copies with one name each (hashes_written 8, max hold 116 ms), two planted names (a final store name and a .part, both proof-made) untouched and reported as failed, J2 listing equal; seed compare 49 of 49."
+    },
+    "A14": {
+      "verdict": "PASS",
+      "evidence": "p03_bring_in/a_claims_accounts_book_checks.json: allow-list kept (no agent prose, quota_bucket dropped), a 2,000-character title cut to 1,024 with '…' and truncated true, every risky shape read back as text inside claims_json; claim_day table and caps in wp0365_reader tests; mt04 probe over /rpc (x:@summer text); item_id read back hyphenated (item.get, batches). Stored types: every free-text field string, claim_day int, lanes array.",
+      "note": "item_id and last_op_id are stored as uuid values (ids, as decision claims expects: 'arrive as uuid values', normalised on read)."
+    },
+    "A15": {
+      "verdict": "PASS",
+      "evidence": "p03_bring_in/a_claims_accounts_book_checks.json: three sb_source rows service x, profile_link x:@<handle lowercase>, via old_job, state out_of_reach, label plain, linked to no subject; journal 3 source.def lines; subscriptions.list shows only F1; a book sync after the bring-in changed nothing; reruns write no source.def. P17 report: 21 accounts."
+    },
+    "A16": {
+      "verdict": "PASS",
+      "evidence": "S1: wp0365_adopt_has_no_network_engine_or_delete, store_archiver_untouched (engine-call list with free_space_available_bounded); p0*/*_store.json archiver hashes on A equal from P02 to P06 except library_item (the engine's own import rows); B, B2, C, D2 subscription tables keep their seeded row counts; X profiles' archiver tables empty before and after."
+    },
+    "A17": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_adopt_shelf_release_result.json (store test rerun on the built tree): 14 statements IndexScan, no Sort; 1,050 same-day pictures paged once each; 200-row page median 6 ms and days median 71 ms at 6,000 captures; hidden/removed per lane. Hidden app: page elapsed <= 35 ms and days <= 133 ms at up to 5,303 captures (p09_scale/health_*.jsonl); P03 order checks (claim_day desc, item_id desc)."
+    },
+    "A18": {
+      "verdict": "PASS",
+      "evidence": "J5 preview 32.4 s from the window (p09_scale/j5_preview_ui_compare.json); app process private bytes <= 50.4 MB (p09_scale/live_summary.json); bring-in counts kept 4,105, rejects hidden 543, small 655, 21 accounts = seed; chunk saves (sourcebook.adopt.start) max hold 140 ms, 0 over 250 ms; <= 15 store requests per picture: store test counting port (S1); second preview and start add 0; about 0.57 to 0.65 s per picture.",
+      "note": "First run: Per-picture item.hash saves of register-by-hash held the save gate up to 3,019 ms (15 of 5,303 over 250 ms, commit_ms up to 2,611) early in the J5 bring-in; the window stayed live (health <= 503 ms). The real job 0007's cold preview took 191.8 s (P17). (defect D2). Rerun: The daily upkeep's first picture-hashing slot (10 minutes after start) hashed 39 pictures registered by the run before their chunk hash save (one sourcebook.pictures.hash save, 14 ms); the run's hash saves left those rows out: 5,264 + 39 = 5,303 item.hash lines.",
+      "rerun_evidence": "rem_d1_d2/p09_scale/RS_J5_rerun_scale_result.json and RS_J5_hash_and_save_summary.json (fresh RS, rebuilt app E6D63AD9…): preview 4.0 s (warm cache; first run 32.4 s), seed 49 of 49; bring-in 5,303 in 2,068 s (390 ms per picture), counts 4,105 / 543 hidden / 655 = seed, 21 accounts; run saves 215 (0.0405 saves and journal commits per picture; first run about 1.06): hash 107 (p50 25, p99 85, max 108 ms), capture 107 (p50 36, p99 105, max 114 ms), batch 1 (41 ms), 0 over 250 ms, 0 sourcebook.item.hash saves; every one of 5,303 items has sb_item.hash = scrape id; second preview and start add 0 (2 batch.def lines); window live (rerun_live_summary.json: health <= 332 ms, 0 failures, 0 freeze rows); restart repair 24 ms."
+    },
+    "A19": {
+      "verdict": "PASS",
+      "evidence": "p03_bring_in: book_added 46 (kept and small not hidden), rejects in book 0; X profiles (no book) have no book rows; p06_restarts/A_show_again_result.json: Show again on a reject shows it, keeps its capture, and a rerun does not hide it again."
+    },
+    "A20": {
+      "verdict": "PASS",
+      "evidence": "MT-03 read-back test (S1); p02/p03/p06 restarts after preview, bring-in, rerun, book add and Show again, and p09 after the shutdown-cancelled run and after J5: voided 0, Check now equal; startup repair after the J5 bring-in 25 ms (<= 2,000), lines_read 202 (journal tail from the segment end).",
+      "rerun_evidence": "Restarts voided 0 and Check now equal after the RA bring-in, the RA rerun and the RS J5 bring-in (rem_d1_d2/p03_bring_in, p06_restarts/RA_restarts.jsonl, p09_scale/RS_restarts.jsonl: repair 24 ms, lines_read 202)."
+    },
+    "A21": {
+      "verdict": "PASS",
+      "evidence": "journal.verify equal everywhere with capture and batch rows checked (e.g. 5,424 fields on S); planted difference reported: wp0365_adopt_repair (S1)."
+    },
+    "A22": {
+      "verdict": "PASS",
+      "evidence": "p07_drill/b_drill_drill18_result.json: 16 earlier kinds by WP-0361's drill16 (its 3 differences are its subject.get lookup of the roster sources, which are linked to no subject; checked by source key: p07_drill/b_drill_source_def_by_key.json 4 of 4 equal), capture.def 56 of 56 equal with items mapped by scrape id, batch.def 1 of 1; second restore 0 lines; Check now equal. p07_drill/B2_no_store_result.json: without the store 55 captures item_not_found, then a preview and start of J1 rebuilt the same batch and 56 equal captures.",
+      "note": "item.removed has 0 lines in A's copy (D1).",
+      "rerun_evidence": "rem_d1_d2/p07_drill/rb_drill_drill18_result.json (RB from RA's copy and store: capture.def 56 of 56, batch.def 1 of 1, 16 earlier kinds by drill16 with sources by key 4 of 4, second restore 0 lines, Check now equal) and RB2_no_store_result.json (restore wrote 1 capture and 1 batch, 55 item_not_found; then the J1 preview and start wrote the other 55, hashes_written 55: 56 captures equal to RA's, 0 differences, the same batch)."
+    },
+    "A23": {
+      "verdict": "PASS",
+      "evidence": "p08_partly_c/c_drill_drill18_result.json: C partly filled (Subject A again, a J1 bring-in cancelled after 9): per kind already + kept + restored = in_copy, captures 9 existing + 47 written, C's own batch row and book row kept (never overwritten), second restore 0 lines; p08_chain_d/d2_drill_drill18_result.json and compare61_b_d2.json: chain D2 equal to B (0 subject and 0 item differences, 56 captures, 1 batch). Profile D (first attempt) had an empty pictures folder (setup error) and is superseded by D2."
+    },
+    "A24": {
+      "verdict": "PASS",
+      "evidence": "p06_vv/vv_vvA_result.json: verify captures 56, batches 1 (= in-app), rebuild's 56 capture lines and 1 batch equal the store rows, show --hash prints the picture's capture and batch, the copy unchanged.",
+      "rerun_evidence": "rem_d1_d2/p06_vv/vv_vvRA_result.json: verify captures 56, batches 1; rebuild equal to the store rows (0 differences); copy unchanged."
+    },
+    "A25": {
+      "verdict": "PASS",
+      "evidence": "p03_bring_in: Gallery All holds 46 brought-in kept and small, rejects only in Hidden (10); the book holds them after the book box; p12_facial/facial_result.json: the Subject filter Facial folder holds exactly the book's 57 scrape ids, each brought-in store picture as a hard link of its store file (45; the 46th is the known picture, linked from its media file), no hashing run.",
+      "rerun_evidence": "rem_d1_d2/p12_facial/facial_result.json and facial_ra_store_links.json: 57 names = the book's scrape ids, the 45 brought-in store pictures are the same files as RA's store files, no hashing run."
+    },
+    "A26": {
+      "verdict": "PASS",
+      "evidence": "item.get brought_in carries batch_id, label, lane, lanes, claim_day, claim_day_basis, claims_dropped, claims (p03_bring_in item_get_*.json); p11_ui/brought_in_viewer_800x600_*.png with Old list open, facts panel with its own scroll."
+    },
+    "A27": {
+      "verdict": "PASS",
+      "evidence": "p11_ui/*_ids_*.json and s_shelf_ui_result.json: every control with its id and effect class (start reversible_state_change on isolated profiles only; none on the installed layout); flow, report, progress, Stop, batch line, day headers, lane switch, Select this day and selection bar, accounts, viewer driven by ui_action at 800x600; jsdom layout tests green (S1); p11_ui/snapshot_verdicts.json."
+    },
+    "A28": {
+      "verdict": "PASS",
+      "evidence": "S1: wp0365SourcebookContract.test.ts and the host answer-fields test green."
+    },
+    "A29": {
+      "verdict": "PASS",
+      "evidence": "p01_launch/A_p01_result.json: 4 new reads and 1 new write listed (19 reads, 19 writes); manual topic 'Bringing in an old job' directly after 'Subjects and their books' (index 37 after 36).",
+      "note": "Hidden launches report actions_enabled true even with VOXVULGI_AGENT_LIVE_ACTIONS=0 (p01_launch/I0_actions_result.json, as in WP-0361), so 'write listed only while actions are on' rests on the registry unit test (reads only: 19) and the src-tauri test (writes 19 or 0)."
+    },
+    "A30": {
+      "verdict": "PASS",
+      "evidence": "Lead decisions mt01-tests, mt04-close and mt05-points review every changed earlier test; S1 static checks show no other change."
+    },
+    "A31": {
+      "verdict": "PASS",
+      "evidence": "p09_scale/live_summary.json and hold_lock_live.json: health answered every ~2 s within 503 ms (0 failures, 1,841 samples; 29 during the 60 s hold_lock, max 26 ms), ui_audit <= 423 ms, adopt.page and days answered, worker_alive gaps <= 30.1 s; no freeze_detected row inside the J5 preview, the bring-in segments or the hold.",
+      "note": "Three freeze rows (300 to 311 ms) at S startup/navigation and at a window snapshot capture, outside every run window."
+    },
+    "A32": {
+      "verdict": "PASS",
+      "evidence": "sourcebook_schema rows carry adopt_index_ms (320 ms on A; 2 to 3 ms on fresh profiles); startup-order tests in the src-tauri filters (S1); Safe Mode on the installed layout starts, the preview works, the agent start is refused and writes nothing (p14_start/safe_mode_installed_result.json); p14_start/starts_summary.json: 5 starts mean 1,839 ms vs 1,951 ms for the WP-0361 build (difference -112 ms).",
+      "note": "See A07 note on Safe Mode."
+    },
+    "A33": {
+      "verdict": "PASS",
+      "evidence": "p15_rollback/rollback_result.json: the WP-0361 build (old_versions/20261205-060057, 2F0293FE…) on a copy of A: brought-in pictures in Gallery All as plain pictures, rejects hidden (the one shown again in P06 is in All), journal open counts 62 unknown lines, start not refused, archiver hashes equal."
+    },
+    "A34": {
+      "verdict": "PASS",
+      "evidence": "S0 in verified_scope (spec sections, mock-up and renders)."
+    },
+    "A35": {
+      "verdict": "PASS",
+      "evidence": "s1/run1_run_log.txt: core build exit 0 (CARGO_BUILD_JOBS 4, CARGO_NET_OFFLINE true), desktop.exe 91AA14F4EF2823CC7C24799B4323A0AC574B5C50C90F54B223409B79C6F51D39 fileversion 0.2.1, /agent/state app_version 0.2.1; package.json, tauri.conf.json, src-tauri Cargo.toml and Cargo.lock, BUILD_CHANGELOG.md hashes equal before and after; vv.exe E37104C04D1AF83D2E946B5C24B101A5198BE5BB28AD9CC95A7871B5B698DC80.",
+      "rerun_evidence": "rem_d1_d2/s1/rem1_run_log.txt: governed core build exit 0, desktop.exe E6D63AD9353203CF87FFD1963F43A969FCABAE331713C09CE21A11E4935AEC8D fileversion 0.2.1, protected hashes equal (rem1_hashes_before.txt = rem1_hashes_after.txt), vv.exe E37104C04D1AF83D2E946B5C24B101A5198BE5BB28AD9CC95A7871B5B698DC80 (vv unchanged); the previous build archived to old_versions/20261205-082903."
+    },
+    "A36": {
+      "verdict": "PASS",
+      "evidence": "p18_quiet/monitor_summary.json: 76 hidden launches, 0 samples with a visible app window, 0 with the foreground in the app tree (the only new visible windows are the 16x16 Tao tool windows), 72 WM_CLOSE closes + 1 timed close, 0 forced, 3 hard stops of the proof's own processes for crash points; p18_quiet/appdata_compare.json: operator app data listing identical before and after; p18_quiet/name_scan.json: 5,711 store files, every Sourcebook name an allowed pattern, 0 name hits; p18_quiet/token_scan.json: 0 hits; scripts in scripts/.",
+      "rerun_evidence": "rem_d1_d2/p18_quiet: 35 hidden launches, 31 WM_CLOSE closes, 0 forced, 4 hard stops for crash points; monitor_owner_check.json: 0 samples with a visible desktop.exe window, 0 with desktop.exe in the foreground (monitor_summary's 3 flagged samples are PID-reuse attributions of explorer, Chrome, CUI-Studio and Obsidian windows: monitor_rs_pid_reuse_analysis.json); appdata_compare_rerun.json identical; name_scan.json 5,647 store files, 0 not allowed, 0 hits; token_scan.json 0 hits."
+    },
+    "A37": {
+      "verdict": "PASS",
+      "evidence": "summary.md (written by the lead from MT-06's first-run and rerun text, with topic lead-checks) and evidence.json in wp_runs/WP-0365/ (index of every proof file, the build, S1, listings, seeds and snapshots); rerun evidence in rem_d1_d2/."
+    },
+    "A38": {
+      "verdict": "PASS",
+      "evidence": "p18_quiet/git_compare.json: HEAD a721d5a before and after, git status identical outside the bundle (85 lines), nothing committed; other packets' uncommitted work present.",
+      "rerun_evidence": "rem_d1_d2/p18_quiet/git_status_after_rerun.txt identical to p18_quiet/git_status_before.txt; HEAD a721d5a; nothing committed."
+    },
+    "A39": {
+      "verdict": "PASS",
+      "evidence": "p17_real_job/p17_result.json: one sourcebook.adopt.preview of job 0007 on a hidden isolated profile (data root inside the profile on D:), never adopt.start; listing 5,415 entries equal before and after (9610cfc8…), no name added or gone, link counts unchanged; journal seq 2 = 2, no store file, no batch; report saved (5,303 pictures, 4,105 / 543 / 655, 3.52 GB, 21 accounts).",
+      "note": "JobFs opened-set proof is the unit test; on this volume last access is not a reliable signal (kept pictures read by the preview kept their 49.9-hour-old last access); no cookie, credential, token or auth name exists in the listed folders; the logs' decoy ledgers kept their last access. Cold preview 191.8 s."
+    }
+  },
+  "remaining_scope": [
+    "Next stop (operator): question 1 (data folder on D:), then the real bring-in of job 0007 from the window and the read-only agent checks (operator_smoke_at_next_stop); the P17 report is the preview to approve.",
+    "WP-0372 (typed strings for operator text: notes, tags and subject names on brought-in pictures stay exposed exactly as before) stays open; nothing in this packet widens it."
+  ],
+  "defects": [
+    {
+      "id": "D1",
+      "status": "FIXED",
+      "owner": "WP-0365-MT-02 (fake-port test) and WP-0365-MT-04 (store test)",
+      "acceptance": "A08",
+      "summary": "No proof for 'a removed picture was not brought back': run.rs:548 (KnownState::Removed -> removed_skipped) and preview.rs:506 (removed_before) are never exercised; voxvulgi_adopt/tests/support/mod.rs:316 always writes removed false and wp0365_reader.rs:73 / wp0365_run.rs:79 assert removed 0. A hidden-app proof would need a deleted library row or file, which files_never_touched and the standing rule forbid on proof profiles.",
+      "fix": "Add a test that feeds sb_item.removed true for one J1 picture (fake port in voxvulgi_adopt, or the in-memory store with the removal check after a library-row delete, which the standing rule allows on an in-memory test server): preview removed_before 1 and not in to_register; start removed_skipped 1, no store file, no capture, no library item.",
+      "decision": "D-2026-12-05-wp0365-mt06-remediation",
+      "fixed_by": "WP-0365-MT-02 and WP-0365-MT-04 tests",
+      "evidence": "voxvulgi_adopt wp0365_removed_picture_is_not_brought_back and store_adopt::wp0365_removed_picture_not_brought_back pass (mt02/remediation_hash_retry_20261205T071826Z.log, mt04/rem1_targets.log; MT-06 rerun rem_d1_d2/s1/rem1_adopt_test.log, rem1_host_targets_test.log, rem1_adopt_store_release.log)."
+    },
+    {
+      "id": "D2",
+      "status": "FIXED",
+      "owner": "WP-0365-MT-02 (run driver) and WP-0365-MT-04 (register_one write_hash parameter, host)",
+      "acceptance": "A18",
+      "summary": "One item.hash save per brought-in picture: on profile S, 5,311 such saves held the save gate 267.5 s in total (max 3,019 ms, 16 over 250 ms) and committed the journal once per picture.",
+      "fix": "VV-0365-TD-050: register without the hash write; one item.hash save per chunk (at most 50 lines) directly before the capture save.",
+      "decision": "D-2026-12-05-wp0365-mt06-remediation",
+      "fixed_by": "WP-0365-MT-02 (run driver) and WP-0365-MT-04 (register_one write_hash false)",
+      "evidence": "rem_d1_d2/p09_scale/RS_J5_hash_and_save_summary.json: 107 hash saves (max 108 ms) and 107 capture saves (max 114 ms) for 5,303 pictures, 0 sourcebook.item.hash saves, 0.0405 journal commits per picture (first run about 1.06), every item hashed; rem_d1_d2/p03_bring_in/RA_J1_saves_and_hashes.json; RX1-RX4 crash points."
+    }
+  ],
+  "observations": [
+    "O1 (A18, now defect D2): register-by-hash's per-picture item.hash save held the save gate up to 3,019 ms (commit 2,611 ms; 15 of 5,303 over 250 ms) early in the J5 bring-in; chunk saves stayed under 140 ms; the window stayed live. Rerun: fixed (D2 FIXED; rem_d1_d2/p09_scale: hash saves max 108 ms, capture saves max 114 ms, 0 over 250 ms).",
+    "O2 (A18/A39): the real job 0007's cold preview took 191.8 s (fixture J5: 32.4 s). Accepted (decision mt06-remediation): A18's 180 s budget is for fixture J5 (rerun preview 4.0 s warm).",
+    "O3 (A07/A32): --agent-headless ignores config/safe_mode.json (queue always runs), so the Safe Mode refusal sentence is observable only in the host test; the proof's SAFE profile therefore brought J1u in (its own fixture; profile left in place). Accepted (decision mt06-remediation).",
+    "O4 (A29): hidden launches report actions_enabled true even with VOXVULGI_AGENT_LIVE_ACTIONS=0 (same as WP-0361). Accepted (decision mt06-remediation).",
+    "O5: the report's folder rows open below the fold inside the report's scroll region at 800x600 (the mock-up shows the first rows); nothing overlaps. Accepted (decision mt06-remediation).",
+    "O6 (rerun): the daily upkeep's first picture-hashing slot can run during a long bring-in and hash pictures the run registered but has not hashed yet; the run's chunk hash save then leaves those rows out (every item hashed, 39 on J5).",
+    "O7 (rerun): the proof monitor's PID-based app tree can include foreign processes when a dead parent PID is reused (3 samples on RS counted explorer, Chrome, CUI-Studio and Obsidian windows); counted by window owner, no VoxVulgi window was visible or in the foreground."
+  ]
+}

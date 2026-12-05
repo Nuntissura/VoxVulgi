@@ -2,8 +2,8 @@
 //! becomes a library item once. Known hash -> Known; an existing library item with that path ->
 //! Linked; else the engine's local import without the Localization workspace or batch automation
 //! -> Registered; then the hash is written through the save sequence (journal kind item.hash).
-//! The import runs outside the save gate. Built and tested now; reached from no UI or bridge
-//! command in this packet (packet 9 uses it).
+//! The import runs outside the save gate. WP-0365: reached from `sourcebook.adopt.start` through
+//! `AdoptHost::register` (adopt.rs) and from restore.
 
 use std::path::{Path, PathBuf};
 
@@ -88,7 +88,7 @@ impl Drop for Flight<'_> {
     }
 }
 
-fn register_one(host: &Host, store: &SurrealTrial, paths: &AppPaths, file: &RegisterFile) -> Result<RegisterOutcome, SbError> {
+pub(crate) fn register_one(host: &Host, store: &SurrealTrial, paths: &AppPaths, file: &RegisterFile, write_hash: bool) -> Result<RegisterOutcome, SbError> {
     let hash = file.sha256.trim().to_ascii_lowercase();
     if !is_sha256(&hash) {
         return Err(SbError::invalid_input("Send the file's SHA-256 as 64 hex characters."));
@@ -126,14 +126,14 @@ fn register_one(host: &Host, store: &SurrealTrial, paths: &AppPaths, file: &Regi
         RegisterOutcome::Linked { item_id } | RegisterOutcome::Registered { item_id } | RegisterOutcome::Known { item_id } => item_id.clone(),
         RegisterOutcome::Failed { .. } => unreachable!(),
     };
-    items::hash_set(host, &item_id, &hash)?;
+    if write_hash { items::hash_set(host, &item_id, &hash)?; } // a bring-in writes item.hash per chunk (VV-0365-TD-050)
     Ok(outcome)
 }
 
-/// Registers each file (already at its hash path, with its SHA-256 and size). Never reached from
-/// a window or bridge command in this packet.
+/// Registers each file (already at its hash path, with its SHA-256 and size) and writes its hash
+/// (restore; a bring-in calls `register_one` without the hash write, VV-0365-TD-050).
 pub fn register_by_hash(host: &Host, store: &SurrealTrial, paths: &AppPaths, files: &[RegisterFile]) -> Vec<RegisterOutcome> {
-    files.iter().map(|file| register_one(host, store, paths, file)
+    files.iter().map(|file| register_one(host, store, paths, file, true)
         .unwrap_or_else(|error| RegisterOutcome::Failed { path: file.path.clone(), error }))
         .collect()
 }

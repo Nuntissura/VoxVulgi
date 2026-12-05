@@ -19,6 +19,7 @@
 //! `voxvulgi_subjects`; the host reads the operator's subscriptions only through the engine's four
 //! public subscription read functions and never writes an archiver row.
 
+mod adopt;
 mod binding;
 mod collections;
 mod facial;
@@ -182,7 +183,8 @@ impl Host {
 
     /// The registry's command descriptors (names, effects, input limits, summaries).
     pub fn descriptors() -> &'static [CommandDescriptor] {
-        registry::DESCRIPTORS
+        static ALL: OnceLock<Vec<CommandDescriptor>> = OnceLock::new();
+        ALL.get_or_init(|| registry::all().copied().collect())
     }
 
     pub fn serves(command: &str) -> bool {

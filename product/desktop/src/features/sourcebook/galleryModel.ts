@@ -169,6 +169,30 @@ export const SB_IDS = {
   viewerBookShow: "sb-viewer-book-show",
   viewerBookUndo: "sb-viewer-book-undo",
   viewerSourceView: "sb-viewer-source-view.",
+  // WP-0365 interface.frontend with VV-0365-TD-048 (which replaces sb-adopt-batch-<n> and sb-adopt-check-again by the
+  // batch-id forms); ids ending in "." or "-" are prefixes for a batch id, list name, lane, YYYYMMDD day or copy field.
+  // Decision D-2026-12-05-wp0365-mt05-points (4): Browse… (the native folder picker) has no agent id, so no sb-adopt-browse.
+  tabBroughtIn: "sb-tab-brought-in",
+  helpBroughtIn: "sb-help-brought-in",
+  adoptOpen: "sb-adopt-open",
+  adoptFolder: "sb-adopt-folder",
+  adoptCheck: "sb-adopt-check",
+  adoptCancel: "sb-adopt-cancel",
+  adoptStop: "sb-adopt-stop",
+  adoptCopy: "sb-adopt-copy",
+  adoptUnlisted: "sb-adopt-unlisted",
+  adoptBook: "sb-adopt-book",
+  adoptStart: "sb-adopt-start",
+  adoptShowNames: "sb-adopt-show-names.",
+  adoptAccounts: "sb-adopt-accounts",
+  adoptBatch: "sb-adopt-batch.",
+  adoptBatchCheck: "sb-adopt-batch-check.",
+  shelfLane: "sb-shelf-lane-",
+  shelfDay: "sb-shelf-day-",
+  shelfSelectDay: "sb-shelf-select-day-",
+  viewerBroughtIn: "sb-viewer-brought-in",
+  viewerOldList: "sb-viewer-old-list",
+  viewerBroughtInCopy: "sb-viewer-brought-in-copy.",
 } as const;
 
 /** The agent id of a per-tag, per-album or per-item control: an SB_IDS prefix plus the id. */
@@ -339,13 +363,21 @@ export const SNAPSHOT_SETTLE_EVENT = "agent-snapshot-settle";
 export type SnapshotSettleAnswer = { requestId: string; settled: boolean; waitedMs: number; reason?: "no_gallery" };
 
 /** WP-0361: which Sourcebook tab is on screen; SourcebookPage keeps it current (decision D-2026-12-04-wp0361-mt05-gaps, 11). */
-const sourcebookSurface = { visible: false, tab: "gallery" };
+const sourcebookSurface = { visible: false, tab: "gallery", shelf: false };
 export function setSourcebookSurface(next: { visible: boolean; tab: string }) {
   sourcebookSurface.visible = next.visible;
   sourcebookSurface.tab = next.tab;
 }
-/** True while the Sourcebook page is shown on a tab without the gallery grid (Subjects, a subject's page). */
-export const galleryGridAbsent = (): boolean => sourcebookSurface.visible && sourcebookSurface.tab !== "gallery";
+/** WP-0365 (VV-0365-TD-039): the Brought in tab's No event yet shelf is mounted; its tiles use the gallery's settle signal. */
+export function setSourcebookShelf(mounted: boolean) {
+  sourcebookSurface.shelf = mounted;
+}
+/**
+ * True while the Sourcebook page is shown on a tab without the gallery grid (Subjects, a subject's page, and the Brought in
+ * tab until its shelf mounts).
+ */
+export const galleryGridAbsent = (): boolean =>
+  sourcebookSurface.visible && sourcebookSurface.tab !== "gallery" && !(sourcebookSurface.tab === "brought_in" && sourcebookSurface.shelf);
 
 /**
  * Answers one `agent-snapshot-settle {request_id}`: after the tiles-settled wait while the gallery is the

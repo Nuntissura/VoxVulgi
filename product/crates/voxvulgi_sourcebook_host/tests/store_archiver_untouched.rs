@@ -14,13 +14,14 @@ use serde_json::json;
 use store_harness::{run_to_end, Rig};
 
 /// The engine functions the host calls (interface.host.engine_calls): those of daa133e and the four
-/// subscription read functions of WP-0361. No engine write function is added.
+/// subscription read functions of WP-0361, and (WP-0365, lead decision mt04-points) the engine's
+/// bounded free-space probe for copies. No engine write function is added.
 const ENGINE_CALLS: [&str; 7] = [
     "desktop_import_local_file", "desktop_library_query_rows", "desktop_library_selection_snapshot",
     "desktop_youtube_subscriptions", "desktop_instagram_subscriptions", "desktop_tiktok_subscriptions", "desktop_image_subscriptions",
 ];
-const ENGINE_PATHS: [&str; 4] = [
-    "voxvulgi_engine::library::LibraryQueryOptions", "voxvulgi_engine::paths::AppPaths",
+const ENGINE_PATHS: [&str; 5] = [
+    "voxvulgi_engine::library::LibraryQueryOptions", "voxvulgi_engine::paths::AppPaths", "voxvulgi_engine::paths::free_space_available_bounded",
     "voxvulgi_engine::sourcebook_port::map_engine_error", "voxvulgi_engine::surreal_trial::SurrealTrial",
 ];
 

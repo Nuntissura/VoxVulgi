@@ -9,8 +9,13 @@ use crate::{collections, facial, gallery, items, journal_service, proof, restore
 
 pub(crate) use voxvulgi_sourcebook::commands::DESCRIPTORS;
 
+/// Both tables: voxvulgi_sourcebook's, then voxvulgi_adopt's five commands (WP-0365).
+pub(crate) fn all() -> impl Iterator<Item = &'static CommandDescriptor> {
+    DESCRIPTORS.iter().chain(voxvulgi_adopt::DESCRIPTORS)
+}
+
 pub(crate) fn descriptor(name: &str) -> Option<&'static CommandDescriptor> {
-    DESCRIPTORS.iter().find(|d| d.name == name)
+    all().find(|d| d.name == name)
 }
 
 fn served_on(profile: ProfileKind, descriptor: &CommandDescriptor) -> bool {
@@ -18,7 +23,7 @@ fn served_on(profile: ProfileKind, descriptor: &CommandDescriptor) -> bool {
 }
 
 pub(crate) fn listed(profile: ProfileKind, actions_enabled: bool) -> Vec<CommandDescriptor> {
-    DESCRIPTORS.iter().filter(|d| served_on(profile, d) && (actions_enabled || !d.effect.mutates())).copied().collect()
+    all().filter(|d| served_on(profile, d) && (actions_enabled || !d.effect.mutates())).copied().collect()
 }
 
 /// Checks that do not need the store: known command, size, profile, operation id.
@@ -51,6 +56,7 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
     let actor = request.actor.trim();
     let actor = if actor.is_empty() { "operator" } else { actor };
     match descriptor.name {
+        name if name.starts_with("sourcebook.adopt.") => crate::adopt::dispatch(host, &request, &input, actor),
         "sourcebook.gallery.page" => gallery::page(host, &input),
         "sourcebook.gallery.count" => gallery::count(host, &input),
         "sourcebook.gallery.rows" => gallery::full_rows(host, &input),
@@ -175,8 +181,8 @@ mod tests {
         // Without actions_enabled only reads are listed.
         let reads = listed(ProfileKind::Headless, false);
         assert!(reads.iter().all(|d| d.effect == Effect::Read));
-        assert_eq!(reads.len(), 15);
-        assert_eq!(listed(ProfileKind::Installed, true).len(), 33);
+        assert_eq!(reads.len(), 19);
+        assert_eq!(listed(ProfileKind::Installed, true).len(), 38);
     }
 
     #[test]
@@ -226,7 +232,7 @@ mod tests {
             assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput, "{name}");
         }
         let installed = listed(ProfileKind::Installed, true);
-        assert_eq!((installed.iter().filter(|d| d.effect == Effect::Read).count(), installed.iter().filter(|d| d.effect == Effect::Write).count()), (15, 18));
+        assert_eq!((installed.iter().filter(|d| d.effect == Effect::Read).count(), installed.iter().filter(|d| d.effect == Effect::Write).count()), (19, 19));
         let links: Vec<Value> = (0..64).map(|i| json!({"service": "youtube", "profile_link": format!("https://www.youtube.com/@channel_name_{i:03}/videos")})).collect();
         let input = json!({"subject_id": "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4", "profile_links": links, "linked": true});
         assert!(admit(ProfileKind::Installed, &request("sourcebook.source.link", input, Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());

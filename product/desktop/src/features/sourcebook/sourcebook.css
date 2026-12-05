@@ -573,3 +573,87 @@ table.sb-srctable td { vertical-align: top; }
 .sb-chip-hid { opacity: 0.7; font-style: italic; }
 .sb-viewer .sb-linkbtn { color: #9fd0ff; font-weight: 400; text-decoration: underline; }
 .sb-fromsrc { overflow-wrap: anywhere; }
+
+/* WP-0365: the Brought in tab, its report and Bring in bar, the progress line, the batch lines, the No event yet shelf and
+   the viewer's Brought in block, as governance/mockups/WP-0365/brought_in.html. Strips, a table, lines, disclosures and
+   status lines; no boxed panels. At the hidden 800 x 600 window the report (or the shelf) is the tab's one scroller, the
+   Bring in bar and the batch lines stay above or below it, and every line wraps instead of overlapping (VV-0365-TD-040). */
+.sb-head-slot { display: inline-flex; align-items: center; min-width: 0; }
+.sb-brought { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; font-size: 0.82rem; }
+.sb-brought > * { flex: 0 0 auto; }
+.sb-brought > .sb-report, .sb-brought > .sb-shelf { flex: 1 1 auto; min-height: 0; }
+.sb-folder label { color: #3d4957; white-space: nowrap; }
+.sb-folder input[type="text"] { flex: 1 1 260px; min-width: 0; min-height: 30px; padding: 3px 8px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.8rem; }
+.sb-flowhint { margin: 6px 4px 0; color: #3d4957; }
+.sb-spin { display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #2f74c9; border-right-color: transparent; }
+.sb-report { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 4px 4px 6px; }
+.sb-rjob { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0 4px; }
+.sb-pathv { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; }
+.sb-rl { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid rgba(72, 78, 88, 0.2); overflow-wrap: anywhere; }
+.sb-rl-k { min-width: 128px; color: #3d4957; }
+.sb-strong { font-weight: 600; }
+.sb-ok { color: #1f5a2a; font-weight: 600; }
+.sb-warn { color: #6a4300; font-weight: 600; }
+table.sb-reptable { width: 100%; border-collapse: collapse; margin: 2px 0; }
+table.sb-reptable th, table.sb-reptable td { padding: 3px 6px; border-bottom: 1px solid rgba(72, 78, 88, 0.2); background: none; position: static; text-align: left; vertical-align: top; }
+table.sb-reptable th { font-weight: 500; font-size: 0.76rem; color: #3d4957; white-space: nowrap; }
+table.sb-reptable .sb-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.sb-reptable tr.sb-total td { font-weight: 600; }
+.sb-fpath { display: block; color: #3d4957; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.74rem; overflow-wrap: anywhere; }
+details.sb-prob { border-bottom: 1px solid rgba(72, 78, 88, 0.2); }
+details.sb-prob > summary { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding: 4px 0; cursor: pointer; list-style: none; }
+details.sb-prob > summary::-webkit-details-marker { display: none; }
+.sb-show { color: #1d5aa6; text-decoration: underline; }
+.sb-snames { list-style: none; margin: 0 0 6px 136px; padding: 0; max-height: 120px; overflow-y: auto; overscroll-behavior: contain; border-left: 2px solid var(--sb-rule); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.76rem; }
+.sb-snames li { padding: 1px 8px; overflow-wrap: anywhere; }
+.sb-ln { color: #4b5563; }
+.sb-approve { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 6px 4px 2px; border-top: 1px solid var(--sb-rule); }
+.sb-approve .sb-approve-counts { flex: 1 1 100%; order: 9; color: #3d4957; font-size: 0.78rem; }
+.sb-approve select { min-height: 28px; max-width: 210px; font: inherit; }
+.sb-approve label { white-space: normal; }
+.sb-bookbox { gap: 6px; flex-wrap: wrap; }
+.sb-warnline { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; padding: 3px 8px; border-radius: 4px; background: rgba(247, 223, 166, 0.75); color: #6a4300; }
+.sb-batchname { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.sb-inline-prob { border-bottom: 0; }
+.sb-bline { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; padding: 5px 4px; border-bottom: 1px solid var(--sb-rule); }
+.sb-page .sb-blabel { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-bcounts { font-variant-numeric: tabular-nums; }
+details.sb-acc { display: inline; }
+details.sb-acc > summary { display: inline; cursor: pointer; list-style: none; }
+details.sb-acc > summary::-webkit-details-marker { display: none; }
+.sb-oor { text-decoration: underline; }
+.sb-state-grey { background: #e3e7ec; color: #3d4957; }
+.sb-accwrap { max-height: 112px; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px; border-bottom: 1px solid var(--sb-rule); }
+.sb-acchint { margin: 2px 0 4px; color: #3d4957; font-size: 0.78rem; }
+ul.sb-accs { list-style: none; margin: 0; padding: 4px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 12px; }
+ul.sb-accs li { display: flex; gap: 6px; align-items: center; min-width: 0; padding: 2px 0; border-bottom: 1px solid rgba(72, 78, 88, 0.15); }
+.sb-acch { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-shelfhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 5px 4px; border-bottom: 1px solid var(--sb-rule); }
+.sb-shelftitle { font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #212834; }
+.sb-shelf { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 4px; }
+.sb-dayblock { margin: 0; }
+.sb-dayhead { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; padding: 4px 6px; background: #dfe3e8; border-bottom: 1px solid var(--sb-rule); }
+.sb-dayname { font-weight: 600; }
+.sb-basis { color: #3d4957; }
+.sb-dayhead button { margin-left: auto; }
+.sb-shelfgrid { display: grid; grid-template-columns: repeat(auto-fill, 92px); gap: 8px; padding: 6px 0 8px; }
+.sb-shelf-wait { aspect-ratio: 4 / 5; }
+.sb-bifacts { margin-top: 2px; }
+.sb-biline { overflow-wrap: anywhere; }
+.sb-bi-claimed { color: #ffd98a; }
+details.sb-oldlist { margin-top: 3px; }
+details.sb-oldlist > summary { display: inline; cursor: pointer; color: #9fd0ff; text-decoration: underline; list-style: none; }
+details.sb-oldlist > summary::-webkit-details-marker { display: none; }
+.sb-oldrow { margin: 4px 0 2px; padding: 4px 8px; border-left: 2px solid #3a4655; }
+.sb-oldhead { color: #9fb2c9; font-size: 0.76rem; }
+.sb-oldrow dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 10px; margin: 2px 0 0; }
+.sb-oldrow dt { color: #9fb2c9; }
+.sb-oldrow dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.sb-oldlink { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.74rem; overflow-wrap: anywhere; }
+.sb-viewer .sb-oldrow button { min-height: 20px; padding: 0 6px; margin-left: 6px; font-size: 0.72rem; }
+.sb-oldnote { margin: 2px 0 0; color: #9fb2c9; font-size: 0.74rem; }
+@media (max-width: 960px) {
+  .sb-rl-k { min-width: 0; }
+  .sb-snames { margin-left: 12px; }
+  .sb-page .sb-blabel { max-width: 200px; }
+}
