@@ -7,6 +7,7 @@ import { galleryRequest, type GalleryRowsAnswer } from "./galleryCollection";
 import { SB_IDS, groupDigits, idFor, mediaKind, setSourcebookShelf, type GalleryItem } from "./galleryModel";
 import { MAX_SELECTION, sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sourcebookApi";
 import { tileTagText } from "./tagCatalog";
+import { placeButtonText, readNearest, setPlacement, undoRun, type NearestEvent } from "./calendarApi";
 import {
   LANE_WORDS,
   SHELF_DAY_LIMIT,
@@ -27,7 +28,9 @@ import {
  * tiles, newest claimed day first, under a sticky header per day ("Sat 4 Apr 2026 · 37 pictures · date from the old
  * list") and a last group "No date · 512"; the lane switch Kept | Small | Your rejects; "Select this day" puts every
  * picture of that day (read through sourcebook.adopt.page with the day, not only the ones on screen; at most 2,000) into
- * the existing selection bar. Tiles register with the gallery's settle signal; the viewer is the existing one.
+ * the existing selection bar. Tiles register with the gallery's settle signal; the viewer is the existing one. WP-0362
+ * (VV-0362-POLICY-035, TD-032): each dated header also shows its nearest events (sourcebook.calendar.nearest) with one button each,
+ * "Place 37 on …" or "Confirm and place 37 on …" (sourcebook.calendar.placement.set place with batch_day; Undo).
  */
 export const SHELF_LANES: readonly AdoptLane[] = ["kept", "small", "rejects"];
 /** Ids per sourcebook.gallery.rows call (the command takes at most 50). */
@@ -89,6 +92,9 @@ export function NoEventYetShelf({ gallery: g, batch, running, visible, refreshKe
   const [hiddenMarks, setHiddenMarks] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [notice, setNotice] = useState("");
   const [selectingDay, setSelectingDay] = useState<number | null>(null);
+  const [nearest, setNearest] = useState<{ key: string; days: Record<string, NearestEvent[]> }>({ key: "", days: {} });
+  const [placed, setPlaced] = useState<{ text: string; ok: boolean; runId: string | null } | null>(null);
+  const [placing, setPlacing] = useState(false);
   const keyRef = useRef(key);
   keyRef.current = key;
   const loadedRef = useRef(loaded);
@@ -229,6 +235,40 @@ export function NoEventYetShelf({ gallery: g, batch, running, visible, refreshKe
   const total = Math.max(answer?.total ?? 0, rows.length);
   const counts = useMemo(() => new Map((answer?.days ?? []).map((entry) => [entry.day > 0 ? entry.day : 0, entry.count])), [answer]);
   const groups = useMemo(() => groupByDay(rows), [rows]);
+  // WP-0362: the nearest events of the dated days shown (at most 400 a call); a backend without the calendar shows none.
+  const shownDays = groups.map((group) => group.day).filter((day) => day > 0).slice(0, 400).join(",");
+  useEffect(() => {
+    if (!visible || !shownDays) return;
+    let live = true;
+    readNearest(null, shownDays.split(",").map(Number), "brought_in")
+      .then((answer) => { if (live) setNearest({ key, days: answer.days ?? {} }); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [shownDays, key, visible]);
+  const nearestOf = (day: number) => (nearest.key === key ? nearest.days[String(day)] ?? [] : []).slice(0, 2);
+
+  async function placeDay(day: number, event: NearestEvent) {
+    setPlacing(true);
+    try {
+      const answer = await setPlacement({ event_id: event.event_id, action: "place", batch_day: { batch_id: batch.batch_id, lane, day }, confirm_event: event.confirm_state !== "confirmed" }, "brought_in");
+      setPlaced({ ok: true, runId: answer.run_id, text: `Saved: ${picturesText(answer.changed)} placed on ${event.name}${answer.event_confirmed ? ", now confirmed" : ""}.` });
+      setReloadTick((value) => value + 1);
+    } catch (error) {
+      setPlaced({ ok: false, runId: null, text: toSourcebookError(error).message });
+    } finally {
+      setPlacing(false);
+    }
+  }
+  async function undoPlace(runId: string) {
+    setPlaced(null);
+    try {
+      await undoRun(runId, "brought_in");
+      setPlaced({ ok: true, runId: null, text: "Undone." });
+      setReloadTick((value) => value + 1);
+    } catch (error) {
+      setPlaced({ ok: false, runId: null, text: toSourcebookError(error).message });
+    }
+  }
   const rowById = useMemo(() => new Map(rows.map((row) => [row.item_id, row])), [rows]);
 
   const runs = useTagRuns(SHELF_REQUEST, g.catalogState, (what) => {
@@ -352,6 +392,8 @@ export function NoEventYetShelf({ gallery: g, batch, running, visible, refreshKe
     {picked.size > 0 ? <SelectionBar count={picked.size} busy={runs.running} onAction={onSelection} onClear={() => setPicked(new Set())} /> : null}
     <BulkRunLine runs={runs} catalog={g.catalogState} subjects={g.subjectsState} />
     {notice ? <p className="sb-notice" role="status">{notice}</p> : null}
+    {placed ? <p className={`sb-notice ${placed.ok ? "" : "sb-say sb-say-stop"}`} role={placed.ok ? "status" : "alert"} data-testid="sb-shelf-placed">{placed.text}
+      {placed.runId ? <> <button type="button" className="sb-btn-small" data-agent-action-id={SB_IDS.statusUndo} data-agent-effect-class="reversible_state_change" onClick={() => void undoPlace(placed.runId!)}>Undo</button></> : null}</p> : null}
     {error ? <p className="sb-notice" role="alert">Could not read the shelf: {error}</p> : null}
     <div className="sb-shelf" ref={shelfRef} role="region" aria-label="No event yet" data-agent-scroll-region="true" data-testid="sb-shelf" data-total-count={total} data-rendered-count={rows.length} data-lane={lane}>
       {groups.map((group) => {
@@ -363,6 +405,11 @@ export function NoEventYetShelf({ gallery: g, batch, running, visible, refreshKe
               ? <><span className="sb-dayname">{claimDayText(group.day, true)}</span><span className="sb-sep">·</span><span>{picturesText(count)}</span><span className="sb-sep">·</span><span className="sb-basis">date from the old list</span></>
               : <><span className="sb-dayname">No date</span><span className="sb-sep">·</span><span>{groupDigits(count)}</span></>}
             <button type="button" className="sb-btn-small" disabled={selectingDay !== null} data-agent-action-id={idFor(SB_IDS.shelfSelectDay, dayId)} data-agent-effect-class="read_only" onClick={() => void selectDay(group.day)}>Select this day</button>
+            {group.day && nearestOf(group.day).length ? <span className="sb-nearline" data-testid={`sb-shelf-nearest-${dayId}`}><span className="sb-muted">Nearest:</span>
+              {nearestOf(group.day).map((event, at) => <span key={event.event_id} className="sb-nearevent"><span>{event.name}</span> <span className={event.confirm_state === "confirmed" ? "sb-muted" : "sb-warn"}>({event.day_text}, {event.confirm_state})</span>
+                <button type="button" className="sb-btn-small" disabled={placing} data-agent-action-id={idFor(SB_IDS.shelfPlace, `${dayId}-${at + 1}`)} data-agent-effect-class="reversible_state_change"
+                  onClick={() => void placeDay(group.day, event)}>{placeButtonText(count, event.name, event.confirm_state === "confirmed")}</button></span>)}
+            </span> : null}
           </div>
           <div className="sb-shelfgrid">
             {group.rows.map(({ row, index }) => {

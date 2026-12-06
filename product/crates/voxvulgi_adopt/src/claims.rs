@@ -134,6 +134,17 @@ pub fn claims_json(rows: &[&ListRow]) -> (String, u32) {
     (text, (rows.len() - kept.len()) as u32)
 }
 
+/// WP-0362 (VV-0362-TD-030): the old lists' labels of a picture, for "Confirm N": every
+/// `source.event_label` and `source.source_page_title` of the claim rows, in row order.
+pub fn labels(claims_json: &str) -> Vec<String> {
+    let rows: Vec<Value> = serde_json::from_str(claims_json).unwrap_or_default();
+    rows.iter()
+        .flat_map(|row| ["event_label", "source_page_title"].map(|field| row.get("source").and_then(|s| s.get(field)).and_then(Value::as_str).map(str::to_owned)))
+        .flatten()
+        .filter(|t| !t.trim().is_empty())
+        .collect()
+}
+
 fn days_in_month(year: u32, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,

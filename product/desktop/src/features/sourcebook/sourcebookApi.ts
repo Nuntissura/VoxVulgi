@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ItemEvent } from "./calendarApi";
 import type { GalleryRequest } from "./galleryCollection";
 
 /** WP-0359 interface.window_commands.sourcebook_invoke: one window command runs every Sourcebook registry command. */
@@ -80,8 +81,8 @@ export async function sourcebookWrite<T>(command: string, input: unknown, view =
 export type SourcebookNote = { text: string; rev: number; updated_at_ms: number };
 /** WP-0360: a linked tag or album of an item (sourcebook.item.get `links`, linked only). */
 export type ItemLink = { tag_id: string; kind: TagKind; pos: string | null; rev: number };
-/** WP-0361: item.get adds the item's book rows (`books`) and the sources of those rows (`sources`). WP-0365: `brought_in`. */
-export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[]; brought_in?: ItemBroughtIn[]; books?: BookRow[]; sources?: ItemSource[] };
+/** WP-0361: item.get adds the item's book rows (`books`) and the sources of those rows (`sources`). WP-0365: `brought_in`. WP-0362: `events`. */
+export type SourcebookItemState = { item_id: string; note: SourcebookNote | null; hidden_everywhere: boolean; item_rev: number; links?: ItemLink[]; events?: ItemEvent[]; brought_in?: ItemBroughtIn[]; books?: BookRow[]; sources?: ItemSource[] };
 /** WP-0365 (decision claims): the source facts of one old list row, as the claims keep them. */
 export type OldListSource = {
   direct_url?: string; source_url?: string; source_status_url?: string; source_page_title?: string; source_family?: string; source_account?: string;

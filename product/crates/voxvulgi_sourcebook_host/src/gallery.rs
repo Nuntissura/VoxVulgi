@@ -52,12 +52,14 @@ pub(crate) fn request(input: &Value) -> Result<Request, SbError> {
     })
 }
 
-/// The request with its source filter resolved to the source's member items (VV-0361-TD-030).
+/// The request with its source filter resolved to the source's member items (VV-0361-TD-030) and
+/// its event, day and place filter to the events' placed items (WP-0362, VV-0362-TD-033).
 fn resolved(host: &Host, input: &Value) -> Result<Request, SbError> {
     let mut req = request(input)?;
     if req.filters.source_key.is_some() {
         resolve_source(host.port(), &mut req.filters, &crate::subjects::subscriptions(host)?)?;
     }
+    crate::calendar::resolve(host.port(), &mut req.filters)?;
     Ok(req)
 }
 
@@ -187,7 +189,7 @@ pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
     let ids: Vec<String> = picked.rows.iter().map(|r| r.id.clone()).collect();
     let noted = noted_among(port, &ids)?;
     let hashes = hashes_among(port, &ids)?;
-    let tags = tag_marks(port, &ids)?;
+    let (tags, events) = (tag_marks(port, &ids)?, voxvulgi_calendar::reads::event_marks(port, &ids)?);
     let (who, books) = (who_marks(port, &ids)?, req.filters.subject_id.as_deref().map(|s| book_marks(port, s, &ids)).transpose()?);
     // A book's Hidden view also holds items hidden only from that book (VV-0361-TD-019).
     let everywhere = (req.view == View::Hidden && books.is_some()).then(|| hidden_among(port, &ids)).transpose()?;
@@ -196,6 +198,7 @@ pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
         let mut row = lean_row(r, hidden, noted.contains(&r.id), hashes.get(&r.id));
         if let Value::Object(map) = &mut row {
             mark(map, &r.id, &tags, find.as_ref().map(|f| &f.note_only));
+            map.insert("sb_event".into(), events.get(&r.id).cloned().unwrap_or(Value::Null));
         }
         add_marks(&mut row, who.get(&r.id), books.as_ref().and_then(|b| b.get(&r.id)));
         row
@@ -214,6 +217,9 @@ pub(crate) fn page(host: &Host, input: &Value) -> Result<Value, SbError> {
     // D1: the book of a deleted or merged-away subject is empty; say why ("deleted", "merged:<id>").
     if picked.plan == "subject_retired" {
         answer["subject_state"] = json!(req.filters.subject_id.as_deref().map(|s| retired_state(port, s)).transpose()?.flatten());
+    }
+    if let Some(label) = crate::calendar::label(port, &req.filters)? {
+        answer["filter_label"] = json!(label);
     }
     Ok(answer)
 }

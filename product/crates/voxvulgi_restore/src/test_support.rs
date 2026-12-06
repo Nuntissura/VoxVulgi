@@ -322,7 +322,7 @@ impl Default for Fake {
 
 impl Fake {
     pub fn env(&self, isolated_root: Option<PathBuf>) -> Env<'_> {
-        Env { port: &self.port, saver: &self.saver, registrar: &self.registrar, pictures: &self.pictures, isolated_root, now_ms: &voxvulgi_kernel::now_ms, after_run: &*self.after }
+        Env { port: &self.port, saver: &self.saver, registrar: &self.registrar, pictures: &self.pictures, isolated_root, data_root: None, now_ms: &voxvulgi_kernel::now_ms, after_run: &*self.after }
     }
 
     pub fn library_item(&self, id: &str, status: &str, created_at_ms: i64, path: &str) {

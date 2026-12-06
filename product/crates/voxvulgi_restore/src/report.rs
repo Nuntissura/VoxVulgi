@@ -4,11 +4,15 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use voxvulgi_calendar::restore::CalendarRestoreCounts;
 use voxvulgi_journal::{SourceIdentity, SourceSummary};
 
 /// The journaled kinds restore carries, by wire name (WP-0365: with the bring-in records of old
-/// jobs and pictures, `capture.def` and `batch.def`).
-pub const KINDS: [&str; 6] = ["note.text", "item.hidden_everywhere", "item.hash", "item.removed", "capture.def", "batch.def"];
+/// jobs and pictures, `capture.def` and `batch.def`; WP-0362: the eight calendar kinds).
+pub const KINDS: [&str; 14] = [
+    "note.text", "item.hidden_everywhere", "item.hash", "item.removed", "capture.def", "batch.def",
+    "event.def", "event.origin", "event.confirm", "event.state", "event.place", "event.attach", "calendar.import", "vault.link",
+];
 /// WP-0360: the tag kinds a restore also carries (a run's report lists all eight).
 pub const TAG_KINDS: [&str; 4] = ["tag.name", "tag.state", "tag.link", "tag.pos"];
 /// WP-0361: the subject kinds a restore also carries, with `note.text (subjects)`.
@@ -78,6 +82,9 @@ pub struct RestoreReport {
     /// WP-0365 (VV-0365-TD-029): the `batch.def` and `capture.def` rows of `per_kind` by outcome.
     pub batches: BatchCounts,
     pub captures: CaptureCounts,
+    /// WP-0362 (VV-0362-TD-038): calendar records written or existing per record kind, events'
+    /// subject links and placements not matched here, attachment files missing or copied.
+    pub calendar: CalendarRestoreCounts,
     pub elapsed_ms: u64,
 }
 
@@ -110,6 +117,7 @@ impl RestoreReport {
             unknown_kind_lines: 0,
             batches: BatchCounts::default(),
             captures: CaptureCounts::default(),
+            calendar: CalendarRestoreCounts::default(),
             elapsed_ms: 0,
         }
     }
@@ -149,7 +157,7 @@ impl RestoreReport {
             "unmatched": self.unmatched_sample.len(),
             "tags_mapped_by": self.tags_mapped_by, "links_tag_not_found": self.links_tag_not_found,
             "subjects_mapped_by": self.subjects_mapped_by, "book_items_not_found": self.book_items_not_found,
-            "unknown_kind_lines": self.unknown_kind_lines, "batches": self.batches, "captures": self.captures,
+            "unknown_kind_lines": self.unknown_kind_lines, "batches": self.batches, "captures": self.captures, "calendar": self.calendar,
         })
     }
 }
@@ -171,7 +179,7 @@ mod tests {
         report.kind("note.text").in_copy = 4;
         let counts = report.trace_counts().to_string();
         assert!(!counts.contains("secret") && !counts.contains("\"x\""), "{counts}");
-        assert_eq!(report.per_kind.len(), 6);
+        assert_eq!(report.per_kind.len(), 14);
         assert_eq!(serde_json::to_value(&report).unwrap()["per_kind"]["note.text"]["in_copy"], 4);
     }
 }

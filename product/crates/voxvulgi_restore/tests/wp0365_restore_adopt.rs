@@ -172,7 +172,7 @@ fn rig_with(no_hash_line: Option<usize>) -> Rig {
         root_display: "D:\\x".into(), store_root: store_dir.to_string_lossy().into_owned(),
         lists: json!({"media_items": {"sha256": "ab".repeat(32), "rows": 4}, "sub1080": null, "roster": {"sha256": "cd".repeat(32), "accounts": 2}}),
         state: state.into(), runs: 1, started_at_ms: 1_764_000_000_000, finished_at_ms: (state == "done").then_some(1_764_000_100_000), planned: 4, failed: 0,
-        rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None,
+        rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None, book_subject_id: None,
     };
     save(&a, plan_batch(&a, &running("running"), &ctx(10)).unwrap(), &mut drafts);
     let lanes = [vec!["kept"], vec!["kept", "rejects"], vec!["small"], vec!["kept"]];
@@ -258,7 +258,7 @@ fn profile_b(rig: &Rig, held: &[usize]) -> (Store, Option<PathBuf>) {
 /// A restore (or preview) of A's copy into `b`: the report and the kinds of each save in order.
 fn restore(b: &Store, registrar: &RegisterB, primary: &Path, pictures: Option<&Path>, dry_run: bool) -> (RestoreReport, Vec<Vec<&'static str>>) {
     let saver = SaveB { store: b, saves: Mutex::default() };
-    let env = Env { port: b, saver: &saver, registrar, pictures: &NoPictures, isolated_root: None, now_ms: &voxvulgi_kernel::now_ms, after_run: &|_: &[String]| {} };
+    let env = Env { port: b, saver: &saver, registrar, pictures: &NoPictures, isolated_root: None, data_root: None, now_ms: &voxvulgi_kernel::now_ms, after_run: &|_: &[String]| {} };
     let input = RestoreInput {
         source_dir: primary.to_string_lossy().into_owned(), pictures_dir: pictures.map(|p| p.to_string_lossy().into_owned()), path_prefixes: vec![], allow_partial: false,
     };
@@ -341,11 +341,11 @@ fn wp0365_g3_every_kind_adds_up_and_preview_matches() {
     let (run, _) = restore(&b, &registrar, &rig.primary, pictures.as_deref(), false);
     assert_eq!(run.per_kind, preview.per_kind, "the preview's counts are the run's");
     assert_eq!((preview.captures, preview.batches), (run.captures, run.batches));
-    for kind in EntryKind::VALUE_KINDS {
+    for kind in EntryKind::VALUE_KINDS.iter().filter(|k| !EntryKind::CALENDAR_KINDS.contains(k)) {
         let k = run.per_kind.get(kind.as_str()).unwrap_or_else(|| panic!("{} has a report row", kind.as_str()));
         assert!(k.in_copy > 0, "{} is in the copy", kind.as_str());
     }
-    assert_eq!(EntryKind::VALUE_KINDS.len(), 18);
+    assert_eq!(EntryKind::VALUE_KINDS.len(), 26);
     for report in [&preview, &run] {
         for (kind, k) in &report.per_kind {
             assert_eq!(k.restored + k.already + k.kept + k.not_matched, k.in_copy, "{kind}: {k:?}");

@@ -11,5 +11,6 @@ voxvulgi_annotations = { path = "../voxvulgi_annotations" }
 voxvulgi_journal = { path = "../voxvulgi_journal" }
 voxvulgi_subjects = { path = "../voxvulgi_subjects" }
 voxvulgi_adopt = { path = "../voxvulgi_adopt" }
+voxvulgi_calendar = { path = "../voxvulgi_calendar" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

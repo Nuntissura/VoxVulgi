@@ -76,8 +76,8 @@ fn wp0365_adopt_folder_next_to_every_kind() {
     let mut repair = capture(C2, B1, S2, 3, "rejects");
     repair.kind = EntryKind::Repair;
     let mut unknown = batch(B2, 1, "done");
-    unknown.kind = EntryKind::from_wire("event.place");
-    unknown.field = "event_place".into();
+    unknown.kind = EntryKind::from_wire("future.kind");
+    unknown.field = "future_kind".into();
     let all = lines(vec![
         item(EntryKind::NoteText, "i1", 1, json!("note"), &[]),                                                   // 1
         item(EntryKind::ItemHidden, "i1", 1, json!(true), &[]),                                                   // 2

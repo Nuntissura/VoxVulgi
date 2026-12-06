@@ -109,6 +109,24 @@ pub enum EntryKind {
     CaptureDef,
     /// WP-0365: one old job brought in (`batch.def`, field `batch_def`, key `{batch_id}`).
     BatchDef,
+    /// WP-0362: an event's fields (`event.def`, field `event_def`, key `{event_id}`).
+    EventDef,
+    /// WP-0362: where an event came from (`event.origin`, field `event_origin`, key `{event_id}`).
+    EventOrigin,
+    /// WP-0362: confirmed or not (`event.confirm`, field `event_confirmed`, key `{event_id}`).
+    EventConfirm,
+    /// WP-0362: active, deleted or merged (`event.state`, field `event_state`, key `{event_id}`).
+    EventState,
+    /// WP-0362: an item placed on an event (`event.place`, field `placement`, key the item identity
+    /// plus `event_id`).
+    EventPlace,
+    /// WP-0362: a link or picture attached to an event (`event.attach`, field `attachment`, key
+    /// `{attachment_id, event_id}`).
+    EventAttach,
+    /// WP-0362: an old job's events brought in (`calendar.import`, field `cal_import`, key `{import_id}`).
+    CalendarImport,
+    /// WP-0362: a notes id matched to a subject (`vault.link`, field `vault_link`, key `{vault_id}`).
+    VaultLink,
     /// `void`
     Void,
     /// `repair`
@@ -146,7 +164,7 @@ impl<'de> Deserialize<'de> for EntryKind {
 
 impl EntryKind {
     /// The kinds that carry a field value (repair lines fold under one of these).
-    pub const VALUE_KINDS: [EntryKind; 18] = [
+    pub const VALUE_KINDS: [EntryKind; 26] = [
         EntryKind::NoteText,
         EntryKind::ItemHidden,
         EntryKind::ItemHash,
@@ -165,6 +183,26 @@ impl EntryKind {
         EntryKind::BookHidden,
         EntryKind::CaptureDef,
         EntryKind::BatchDef,
+        EntryKind::EventDef,
+        EntryKind::EventOrigin,
+        EntryKind::EventConfirm,
+        EntryKind::EventState,
+        EntryKind::EventPlace,
+        EntryKind::EventAttach,
+        EntryKind::CalendarImport,
+        EntryKind::VaultLink,
+    ];
+
+    /// WP-0362: the eight calendar kinds, in their order.
+    pub const CALENDAR_KINDS: [EntryKind; 8] = [
+        EntryKind::EventDef,
+        EntryKind::EventOrigin,
+        EntryKind::EventConfirm,
+        EntryKind::EventState,
+        EntryKind::EventPlace,
+        EntryKind::EventAttach,
+        EntryKind::CalendarImport,
+        EntryKind::VaultLink,
     ];
 
     /// WP-0365: the two kinds of an old job brought in, in their order.
@@ -202,6 +240,14 @@ impl EntryKind {
             EntryKind::BookHidden => "book.hidden",
             EntryKind::CaptureDef => "capture.def",
             EntryKind::BatchDef => "batch.def",
+            EntryKind::EventDef => "event.def",
+            EntryKind::EventOrigin => "event.origin",
+            EntryKind::EventConfirm => "event.confirm",
+            EntryKind::EventState => "event.state",
+            EntryKind::EventPlace => "event.place",
+            EntryKind::EventAttach => "event.attach",
+            EntryKind::CalendarImport => "calendar.import",
+            EntryKind::VaultLink => "vault.link",
             EntryKind::Void => "void",
             EntryKind::Repair => "repair",
             EntryKind::Checkpoint => "checkpoint",
@@ -211,7 +257,7 @@ impl EntryKind {
 
     /// The kind of a wire name; a name this build does not know is `Unknown`.
     pub fn from_wire(name: &str) -> EntryKind {
-        const KNOWN: [EntryKind; 21] = [
+        const KNOWN: [EntryKind; 29] = [
             EntryKind::NoteText,
             EntryKind::ItemHidden,
             EntryKind::ItemHash,
@@ -230,6 +276,14 @@ impl EntryKind {
             EntryKind::BookHidden,
             EntryKind::CaptureDef,
             EntryKind::BatchDef,
+            EntryKind::EventDef,
+            EntryKind::EventOrigin,
+            EntryKind::EventConfirm,
+            EntryKind::EventState,
+            EntryKind::EventPlace,
+            EntryKind::EventAttach,
+            EntryKind::CalendarImport,
+            EntryKind::VaultLink,
             EntryKind::Void,
             EntryKind::Repair,
             EntryKind::Checkpoint,
@@ -266,6 +320,14 @@ impl EntryKind {
             EntryKind::BookHidden => Some("book_hidden"),
             EntryKind::CaptureDef => Some("capture"),
             EntryKind::BatchDef => Some("batch_def"),
+            EntryKind::EventDef => Some("event_def"),
+            EntryKind::EventOrigin => Some("event_origin"),
+            EntryKind::EventConfirm => Some("event_confirmed"),
+            EntryKind::EventState => Some("event_state"),
+            EntryKind::EventPlace => Some("placement"),
+            EntryKind::EventAttach => Some("attachment"),
+            EntryKind::CalendarImport => Some("cal_import"),
+            EntryKind::VaultLink => Some("vault_link"),
             _ => None,
         }
     }
@@ -284,8 +346,11 @@ pub fn value_kind_for_field(field: &str) -> Option<EntryKind> {
 /// `tag.pos`, the subject id for `subject.names`, `subject.info` and `subject.state`,
 /// `<group_id>.<person_id>` for `subject.member`, the source key for `source.def`,
 /// `<subject_id>.<source_key>` for `source.link` and `<subject_id>.<item_id>` for `book.member`
-/// and `book.hidden`, and (WP-0365) the capture id for `capture.def` and the batch id for
-/// `batch.def`; None for void and checkpoint lines, for repair lines (callers resolve the
+/// and `book.hidden`, (WP-0365) the capture id for `capture.def` and the batch id for
+/// `batch.def`, and (WP-0362) the event id for `event.def`, `event.origin`, `event.confirm` and
+/// `event.state`, `<event_id>.<item_id>` for `event.place` (one subject per placement, as `tag.link`
+/// and `book.member`), the attachment id for `event.attach`, the import id for `calendar.import`
+/// and the notes id for `vault.link`; None for void and checkpoint lines, for repair lines (callers resolve the
 /// kind with [`value_kind_for_field`] first), for unknown kinds and when the key lacks the id.
 pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let text = |field: &str| key.get(field).and_then(serde_json::Value::as_str).map(str::to_owned);
@@ -304,6 +369,11 @@ pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Val
         EntryKind::BookMember | EntryKind::BookHidden => pair("subject_id", "item_id"),
         EntryKind::CaptureDef => text("capture_id"),
         EntryKind::BatchDef => text("batch_id"),
+        EntryKind::EventDef | EntryKind::EventOrigin | EntryKind::EventConfirm | EntryKind::EventState => text("event_id"),
+        EntryKind::EventPlace => pair("event_id", "item_id"),
+        EntryKind::EventAttach => text("attachment_id"),
+        EntryKind::CalendarImport => text("import_id"),
+        EntryKind::VaultLink => text("vault_id"),
         EntryKind::Void | EntryKind::Repair | EntryKind::Checkpoint | EntryKind::Unknown(_) => None,
     }
 }
@@ -348,8 +418,8 @@ mod tests {
         assert_eq!(kind.field(), Some("removed"));
         assert_eq!(value_kind_for_field("removed"), Some(EntryKind::ItemRemoved));
         // WP-0360 (decision earlier-tests): VALUE_KINDS length 4 to 8 (the four tag kinds);
-        // WP-0361 (decision earlier-tests): 8 to 16 (the eight subject kinds); WP-0365: 16 to 18
-        assert_eq!(EntryKind::VALUE_KINDS.len(), 18, "no other kind is added");
+        // WP-0361 (decision earlier-tests): 8 to 16 (the eight subject kinds); WP-0365: 16 to 18; WP-0362: 18 to 26
+        assert_eq!(EntryKind::VALUE_KINDS.len(), 26, "no other kind is added");
         for kind in [EntryKind::Void, EntryKind::Repair, EntryKind::Checkpoint] {
             assert_eq!(kind.field(), None);
         }
@@ -480,12 +550,12 @@ mod tests {
         }
         assert_eq!(EntryKind::SUBJECT_KINDS.map(EntryKind::as_str), subjects.map(|(_, w, _)| w));
         // VALUE_KINDS: the earlier eight in their order, then the eight subject kinds after tag.pos
-        assert_eq!(EntryKind::VALUE_KINDS.len(), 18); // WP-0365: 16 to 18
+        assert_eq!(EntryKind::VALUE_KINDS.len(), 26); // WP-0365: 16 to 18; WP-0362: 18 to 26
         assert_eq!(EntryKind::VALUE_KINDS[8..16], EntryKind::SUBJECT_KINDS); // WP-0365: the two adopt kinds follow
         assert_eq!(EntryKind::VALUE_KINDS[7], EntryKind::TagPos);
         // fields unique across all 16 value kinds (WP-0365: 18)
         let fields: std::collections::BTreeSet<&str> = EntryKind::VALUE_KINDS.iter().filter_map(|k| k.field()).collect();
-        assert_eq!(fields.len(), 18);
+        assert_eq!(fields.len(), 26); // WP-0362: 18 to 26
         for kind in EntryKind::VALUE_KINDS {
             assert_eq!(value_kind_for_field(kind.field().unwrap()), Some(kind));
         }
@@ -543,7 +613,7 @@ mod tests {
             (EntryKind::BookMember, &item, None),
             (EntryKind::BookHidden, &info, None),
             // unknown kinds carry no subject
-            (EntryKind::from_wire("event.place"), &book, None),
+            (EntryKind::from_wire("future.kind"), &book, None),
         ];
         for (kind, k, want) in rows {
             assert_eq!(subject_of(kind, k), want, "{kind:?} {k:?}");
@@ -559,24 +629,25 @@ mod tests {
 
     #[test]
     fn wp0361_unknown_kind_round_trip() {
-        let kind: EntryKind = serde_json::from_value(serde_json::json!("event.place")).unwrap();
+        // WP-0362: event.place became a known kind; the unknown example is future.kind
+        let kind: EntryKind = serde_json::from_value(serde_json::json!("future.kind")).unwrap();
         assert!(kind.is_unknown());
-        assert_eq!(kind.as_str(), "event.place");
-        assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!("event.place"));
+        assert_eq!(kind.as_str(), "future.kind");
+        assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!("future.kind"));
         assert_eq!(kind.field(), None);
         assert!(!EntryKind::VALUE_KINDS.contains(&kind));
         assert_eq!(value_kind_for_field("event_place"), None);
         // interned: the same name gives an equal, Copy kind; another name differs
-        let again = EntryKind::from_wire("event.place");
+        let again = EntryKind::from_wire("future.kind");
         assert_eq!(kind, again);
         let copied = kind;
         assert_eq!(copied, kind);
         assert_ne!(EntryKind::from_wire("event.date"), kind);
         match kind {
             EntryKind::Unknown(name) => {
-                assert_eq!(name, "event.place");
-                assert_eq!(&*name, "event.place");
-                assert_eq!(name.to_string(), "event.place");
+                assert_eq!(name, "future.kind");
+                assert_eq!(&*name, "future.kind");
+                assert_eq!(name.to_string(), "future.kind");
             }
             other => panic!("expected Unknown, got {other:?}"),
         }
@@ -584,8 +655,8 @@ mod tests {
         let mut keyed = std::collections::BTreeMap::new();
         keyed.insert(kind, 1);
         keyed.insert(EntryKind::NoteText, 2);
-        assert_eq!(serde_json::to_value(&keyed).unwrap(), serde_json::json!({"note.text": 2, "event.place": 1}));
-        let back: std::collections::BTreeMap<EntryKind, u32> = serde_json::from_value(serde_json::json!({"note.text": 2, "event.place": 1})).unwrap();
+        assert_eq!(serde_json::to_value(&keyed).unwrap(), serde_json::json!({"note.text": 2, "future.kind": 1}));
+        let back: std::collections::BTreeMap<EntryKind, u32> = serde_json::from_value(serde_json::json!({"note.text": 2, "future.kind": 1})).unwrap();
         assert_eq!(back, keyed);
         // known names never decode as Unknown; non-strings are refused
         for kind in EntryKind::VALUE_KINDS.into_iter().chain([EntryKind::Void, EntryKind::Repair, EntryKind::Checkpoint]) {

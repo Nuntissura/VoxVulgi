@@ -99,7 +99,10 @@ pub(crate) fn with_env<R>(host: &Host, work: impl FnOnce(&Env) -> R) -> R {
 
 fn with_env_after<R>(host: &Host, after_run: &dyn Fn(&[String]), work: impl FnOnce(&Env) -> R) -> R {
     let (saver, registrar, pictures) = (HostSaver(host), HostRegistrar(host), HostPictures(host));
-    let env = Env { port: host.port(), saver: &saver, registrar: &registrar, pictures: &pictures, isolated_root: isolated_root(host), now_ms: &now_ms, after_run };
+    let env = Env {
+        port: host.port(), saver: &saver, registrar: &registrar, pictures: &pictures, isolated_root: isolated_root(host),
+        data_root: Some(data_root(&host.paths)), now_ms: &now_ms, after_run,
+    };
     work(&env)
 }
 
@@ -112,7 +115,7 @@ fn sync_after(host: &Host, restore_run: String, subject_ids: Vec<String>) -> Opt
         while arc.runs.status(Some(&restore_run)).is_ok_and(|r| r["state"] == "running") && !arc.closing.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let _ = crate::subjects::start_sync(&arc, id, subject_ids, None, "restore", true);
+        let _ = crate::subjects::start_sync(&arc, id, subject_ids, None, "restore", true, false);
     }).ok()?;
     Some(sync_run)
 }

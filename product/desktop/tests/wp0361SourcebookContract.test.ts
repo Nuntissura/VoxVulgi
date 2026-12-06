@@ -246,7 +246,7 @@ test("the manual has one plain-text 'Subjects and their books' topic right after
 
 test("the Subjects tab comes after Gallery and the page keeps opening on Gallery; Subject ▾ sits before Tag ▾ in the toolbar; the filter line keeps the WP-0360 layout", () => {
   const page = sourcebook("SourcebookPage.tsx");
-  assert.match(page, /useState<SourcebookTab>\("gallery"\)/);
+  assert.match(page, /useState<SourcebookTab>\("calendar"\)/); // WP-0362: the page opens on Calendar
   assert.ok(page.indexOf('tabButton("gallery", "Gallery", SB_IDS.tab)') < page.indexOf('tabButton("subjects", "Subjects", SB_IDS.tabSubjects)'));
   const gallery = sourcebook("Gallery.tsx");
   const strip = gallery.slice(gallery.indexOf('<div className="sb-strip">'), gallery.indexOf("</div>\n    <FacialFolderBar"));

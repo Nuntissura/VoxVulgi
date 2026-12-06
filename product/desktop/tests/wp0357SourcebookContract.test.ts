@@ -20,7 +20,9 @@ test("Sourcebook and shared files stay off the Media Library page, base64 tiles 
   assert.ok(sourcebookFiles.length >= 10);
   for (const { path, text } of sourcebookFiles) {
     assert.doesNotMatch(text, /LibraryPage/, `${path} must not import LibraryPage`);
-    assert.doesNotMatch(text, /library_thumbnail_data_url|base64|data:image/, `${path} must load tiles through vvtile`);
+    // WP-0362 (VV-0362-TD-040): a pasted picture attachment travels through the registry as base64 parts (data_base64); tiles still load through vvtile.
+    const attachments = /(calendarApi\.ts|EventAttachments\.tsx)$/.test(path);
+    assert.doesNotMatch(attachments ? text.replace(/data_base64|toBase64|fromBase64|base64 parts/g, "") : text, /library_thumbnail_data_url|base64|data:image/, `${path} must load tiles through vvtile`);
     assert.doesNotMatch(text, /@tauri-apps\/api\/event/, `${path} must not subscribe to backend events`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, path);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${path} must not use card UI`);

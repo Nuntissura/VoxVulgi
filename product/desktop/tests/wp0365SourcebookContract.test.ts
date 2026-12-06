@@ -67,7 +67,11 @@ test("every answer field the UI reads is in interface.commands, VV-0365-TD-048 o
   const points = decision("D-2026-12-05-wp0365-mt05-points");
   const report = `${command("sourcebook.adopt.preview")} ${td048} ${points}`;
   const start = command("sourcebook.adopt.start");
-  const batches = `${command("sourcebook.adopt.batches")} ${td048} ${points}`;
+  // WP-0362 decision D-2026-12-05-wp0362-mt06-defects (D4): batches gain book_subject_id.
+  const calendar = JSON.parse(read("..", "..", "governance", "workflow", "work_packets", "WP-0362_SOURCEBOOK_CALENDAR_v1.json"));
+  const mt06 = JSON.stringify(calendar.decisions.find((entry: { id: string }) => entry.id === "D-2026-12-05-wp0362-mt06-defects").decision);
+  assert.match(mt06, /sourcebook\.adopt\.batches gains book_subject_id/);
+  const batches = `${command("sourcebook.adopt.batches")} ${td048} ${points} ${mt06}`;
   const where: Record<string, string> = {
     AdoptJob: report, AdoptFolderRow: report, AdoptListStats: report, AdoptRosterStats: report, AdoptLists: report, AdoptPictures: report, AdoptListedMissing: report,
     AdoptDates: report, AdoptBytes: report, AdoptLaneCounts: points, AdoptSample: report, AdoptSamples: report, AdoptAccount: report, AdoptReport: report, AdoptPreviewResult: report,
@@ -212,7 +216,8 @@ test("the fixed wording of VV-0365-POLICY-042 g is the final mock-up's, word for
 test("the manual has one plain-text topic 'Bringing in an old job' right after 'Subjects and their books'; Safety copy stays last; the help names the tab", () => {
   const titles: string[] = manual.topics.map((topic: { title: string }) => topic.title);
   assert.equal(titles.filter((title) => title === "Bringing in an old job").length, 1);
-  assert.equal(titles.indexOf("Bringing in an old job"), titles.indexOf("Subjects and their books") + 1);
+  assert.equal(titles.indexOf("Calendar"), titles.indexOf("Subjects and their books") + 1); // WP-0362 (decision s0-gaps 12)
+  assert.equal(titles.indexOf("Bringing in an old job"), titles.indexOf("Calendar") + 1);
   assert.equal(titles.at(-1), "Safety copy and Facial folder");
   const body: string = manual.topics.find((topic: { title: string }) => topic.title === "Bringing in an old job").body;
   for (const needle of [
@@ -242,7 +247,7 @@ test("the manual has one plain-text topic 'Bringing in an old job' right after '
 
 test("SourcebookPage: Brought in comes after Gallery and Subjects; the page keeps opening on Gallery; it mounts the viewer for the shelf; the settle lines are unchanged", () => {
   const page = sourcebook("SourcebookPage.tsx");
-  assert.match(page, /useState<SourcebookTab>\("gallery"\)/);
+  assert.match(page, /useState<SourcebookTab>\("calendar"\)/); // WP-0362: the page opens on Calendar
   const order = ['tabButton("gallery", "Gallery", SB_IDS.tab)', 'tabButton("subjects", "Subjects", SB_IDS.tabSubjects)', 'tabButton("brought_in", "Brought in", SB_IDS.tabBroughtIn)'].map((needle) => page.indexOf(needle));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `tab order ${order}`);
   assert.match(page, /renderViewer=\{\(shelf, scope\) => \(viewerHost \? createPortal\(<Viewer gallery=\{shelf\} scope=\{scope\} \/>, viewerHost\) : null\)\}/);

@@ -85,6 +85,7 @@ async function renderPage(t: { mock: { getter: (object: object, name: string, ge
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: "Open picture 1: Fan sign" });
   return ui;
 }
@@ -98,7 +99,7 @@ function undeclaredControls(root: ParentNode) {
 test("the page shows one Gallery tab, packet-1 controls only, all declared for agents", async (t) => {
   const ui = await renderPage(t);
   assert.ok(ui.getByTestId("sb-page-gallery"));
-  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Gallery", "Subjects", "Brought in"]);
+  assert.deepEqual(ui.getAllByRole("tab").map((tab) => tab.textContent), ["Calendar", "Gallery", "Subjects", "Brought in"]);
   const names = ui.getAllByRole("button").map((button) => button.textContent ?? "").filter((name) => !["Tag ▾", "Album ▾"].includes(name));
   for (const forbidden of [/^New$/, /Calendar/, /Subjects/, /Undo/, /Hide/, /Tag/, /Note/, /Album/, /Clear selection/]) {
     assert.ok(!names.some((name) => forbidden.test(name)), `no ${forbidden} control`);
@@ -222,6 +223,7 @@ test("the viewer renders into the app shell, outside the scrolling content, and 
   for (const name of auditGlobals) Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] });
   t.after(() => { for (const name of ["ResizeObserver", ...auditGlobals]) delete (globalThis as Record<string, unknown>)[name]; });
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   fireEvent.click(await ui.findByRole("button", { name: "Open picture 1: Fan sign" }));
   const dialog = ui.getByRole("dialog", { name: "Viewer" });
   assert.equal(dialog.parentElement?.className, "app-shell");

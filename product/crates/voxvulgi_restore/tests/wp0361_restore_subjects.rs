@@ -165,7 +165,7 @@ fn restore(b: &Store, primary: &Path, dry_run: bool) -> (RestoreReport, Vec<Vec<
     let saver = B { store: Some(b), saves: Mutex::default() };
     let synced: Mutex<Vec<Vec<String>>> = Mutex::default();
     let after = |ids: &[String]| synced.lock().unwrap().push(ids.to_vec());
-    let env = Env { port: b, saver: &saver, registrar: &NoFiles, pictures: &NoFiles, isolated_root: None, now_ms: &voxvulgi_kernel::now_ms, after_run: &after };
+    let env = Env { port: b, saver: &saver, registrar: &NoFiles, pictures: &NoFiles, isolated_root: None, data_root: None, now_ms: &voxvulgi_kernel::now_ms, after_run: &after };
     let input = RestoreInput { source_dir: primary.to_string_lossy().into_owned(), pictures_dir: None, path_prefixes: vec![], allow_partial: false };
     let report = run_restore(&env, &input, dry_run, &|_| {}, &CancelFlag::new()).unwrap();
     let saves = saver.saves.into_inner().unwrap();

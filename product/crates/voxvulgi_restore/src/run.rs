@@ -15,6 +15,11 @@
 //! WP-0365 (VV-0365-TD-029): the copy's `batch.def` and `capture.def` lines are folded too; after
 //! items are mapped or registered, batch rows and then capture rows (item mapped by scrape id,
 //! `ladder_adopt`) are written before the existing item facts, tags and subject records.
+//!
+//! WP-0362 (VV-0362-TD-038): the copy's eight calendar kinds are folded too (`ladder_calendar`;
+//! the item path drops the `event.place` values `ItemFolder` folds with the item facts); after the
+//! subject records, import records, events with their subject links, notes matches, placements
+//! (items mapped) and attachments are written, attachment picture files copied before the saves.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -27,12 +32,14 @@ use voxvulgi_annotations::{
     plan_restore_items, plan_restore_notes, ItemIdentity, ItemRow, NoteRow, PlanOutcome, RestoreItemFields, RestoreTally,
     SaveContext, MAX_ITEMS_PER_CHUNK,
 };
-use voxvulgi_journal::{check_source, fold_source, AdoptFolder, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, SubjectFolder, TagFacts};
+use voxvulgi_calendar::restore::{restore_attachment_files, CalendarRestoreCounts, RestoreMaps};
+use voxvulgi_journal::{check_source, fold_source, AdoptFolder, CalendarFolder, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, Line, SourceIdentity, SubjectFolder, TagFacts};
 use voxvulgi_kernel::{CancelFlag, EntryKind, ErrorCode, SbError, StorePort};
 
 use crate::hashing::{run_picture_hashing, HashLimits};
 use crate::ladder::{is_sha256, map_batch, read_final, read_identities, Mapping, LADDER_BATCH};
 use crate::ladder_adopt::{self as adopt, AdoptChunk};
+use crate::ladder_calendar::{self as calendar, CalendarChunk};
 use crate::ladder_subjects::{self as subjects, BookWant, SubjectChunk};
 use crate::ladder_tags::{map_tags, name_of, read_tags, MappedTag, TagMapping};
 use crate::paths::{PathPrefix, MAX_PATH_PREFIXES};
@@ -282,6 +289,8 @@ enum Chunk<'a> {
     Subjects(SubjectChunk),
     /// WP-0365: old-job batches or brought-in captures.
     Adopt(AdoptChunk),
+    /// WP-0362: calendar records of one kind.
+    Calendar(CalendarChunk<'a>),
 }
 
 impl Chunk<'_> {
@@ -293,6 +302,7 @@ impl Chunk<'_> {
             Chunk::Links(links, _) => links.len(),
             Chunk::Subjects(chunk) => chunk.len(),
             Chunk::Adopt(chunk) => chunk.len(),
+            Chunk::Calendar(chunk) => chunk.len(),
         }
     }
 
@@ -322,6 +332,10 @@ impl Chunk<'_> {
                 let (a, b) = chunk.split();
                 (Chunk::Adopt(a), Chunk::Adopt(b))
             }
+            Chunk::Calendar(chunk) => {
+                let (a, b) = chunk.split();
+                (Chunk::Calendar(a), Chunk::Calendar(b))
+            }
         }
     }
 
@@ -329,7 +343,7 @@ impl Chunk<'_> {
         match self {
             Chunk::Items(items) => items.iter().map(|(id, _)| (*id).clone()).collect(),
             Chunk::Notes(notes) => notes.iter().map(|(id, _)| (*id).clone()).collect(),
-            Chunk::TagDefs(_) | Chunk::Subjects(_) | Chunk::Adopt(_) => Vec::new(),
+            Chunk::TagDefs(_) | Chunk::Subjects(_) | Chunk::Adopt(_) | Chunk::Calendar(_) => Vec::new(),
             Chunk::Links(links, _) => {
                 let mut ids: Vec<String> = links.iter().map(|l| l.item.clone()).collect();
                 ids.sort();
@@ -347,11 +361,15 @@ impl Chunk<'_> {
             Chunk::Links(links, made) => return plan_links(port, links, made, ctx),
             Chunk::Subjects(chunk) => {
                 let (plan, tally, gone) = chunk.plan(port, ctx)?;
-                return Ok(Planned { plan, tally, gone, unmatched: Vec::new() });
+                return Ok(Planned { plan, tally, gone, unmatched: Vec::new(), calendar: CalendarRestoreCounts::default() });
             }
             Chunk::Adopt(chunk) => {
                 let (plan, tally, unmatched) = chunk.plan(port, ctx)?;
-                return Ok(Planned { plan, tally, gone: Vec::new(), unmatched });
+                return Ok(Planned { plan, tally, gone: Vec::new(), unmatched, calendar: CalendarRestoreCounts::default() });
+            }
+            Chunk::Calendar(chunk) => {
+                let (plan, tally, calendar, unmatched) = chunk.plan(port, ctx)?;
+                return Ok(Planned { plan, tally, gone: Vec::new(), unmatched, calendar });
             }
             _ => {}
         }
@@ -379,9 +397,9 @@ impl Chunk<'_> {
                 }
                 plan_restore_notes(&rows, ctx)?
             }
-            Chunk::TagDefs(_) | Chunk::Links(..) | Chunk::Subjects(_) | Chunk::Adopt(_) => unreachable!("planned above"),
+            Chunk::TagDefs(_) | Chunk::Links(..) | Chunk::Subjects(_) | Chunk::Adopt(_) | Chunk::Calendar(_) => unreachable!("planned above"),
         };
-        Ok(Planned { plan, tally, gone, unmatched: Vec::new() })
+        Ok(Planned { plan, tally, gone, unmatched: Vec::new(), calendar: CalendarRestoreCounts::default() })
     }
 
     /// The kinds a target that went away loses with this chunk.
@@ -389,7 +407,7 @@ impl Chunk<'_> {
         match self {
             Chunk::Notes(_) => targets.get(id).filter(|t| t.values.contains_key(&EntryKind::NoteText)).map(|_| vec![EntryKind::NoteText.as_str()]).unwrap_or_default(),
             Chunk::Items(_) => targets.get(id).map(|t| t.values.keys().filter(|k| **k != EntryKind::NoteText).map(|k| k.as_str()).collect()).unwrap_or_default(),
-            Chunk::TagDefs(_) | Chunk::Adopt(_) => Vec::new(),
+            Chunk::TagDefs(_) | Chunk::Adopt(_) | Chunk::Calendar(_) => Vec::new(),
             Chunk::Links(links, _) => links.iter().filter(|l| l.item == id).flat_map(LinkWant::kinds).collect(),
             Chunk::Subjects(chunk) => chunk.gone_kinds(id),
         }
@@ -401,7 +419,7 @@ fn plan_tag_defs(port: &dyn StorePort, defs: &[RestoreTagFields], ctx: &SaveCont
     let rows = read_tags(port, &defs.iter().map(|d| d.tag_id.clone()).collect::<Vec<_>>())?;
     let pairs: Vec<(Option<TagRow>, RestoreTagFields)> = defs.iter().map(|d| (rows.get(&d.tag_id).cloned(), d.clone())).collect();
     let (plan, tally) = plan_restore_tag_defs(&pairs, ctx)?;
-    Ok(Planned { plan, tally, gone: Vec::new(), unmatched: Vec::new() })
+    Ok(Planned { plan, tally, gone: Vec::new(), unmatched: Vec::new(), calendar: CalendarRestoreCounts::default() })
 }
 
 /// Fresh reads of the items, tags and link rows, then the fill-rule planner of links. Links of a
@@ -447,18 +465,19 @@ fn plan_links(port: &dyn StorePort, links: &[LinkWant], made: &BTreeMap<String, 
     Ok(planned)
 }
 
-/// A chunk's plan: the save plan, its tally, targets whose library row went away and the kinds
-/// of facts whose tag this profile does not hold.
+/// A chunk's plan: the save plan, its tally, targets whose library row went away, the kinds of
+/// facts whose tag this profile does not hold and (WP-0362) a calendar chunk's counts.
 struct Planned {
     plan: PlanOutcome,
     tally: RestoreTally,
     gone: Vec<String>,
     unmatched: Vec<&'static str>,
+    calendar: CalendarRestoreCounts,
 }
 
 impl Planned {
     fn nothing(gone: Vec<String>) -> Planned {
-        Planned { plan: PlanOutcome::NothingToDo(Value::Null), tally: RestoreTally::default(), gone, unmatched: Vec::new() }
+        Planned { plan: PlanOutcome::NothingToDo(Value::Null), tally: RestoreTally::default(), gone, unmatched: Vec::new(), calendar: CalendarRestoreCounts::default() }
     }
 }
 
@@ -498,6 +517,7 @@ fn write_or_split(env: &Env, chunk: Chunk, dry_run: bool, cancel: &CancelFlag, r
     match write_chunk(env, &chunk, dry_run, cancel) {
         Ok(Written::Done(planned)) => {
             add_tally(report, &planned.tally);
+            report.calendar.add(&planned.calendar);
             // A target whose library row went away after mapping: its facts were not written.
             for id in planned.gone {
                 for kind in chunk.gone_kinds(&id, targets) {
@@ -556,20 +576,25 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     let mut definitions = DefinitionFolder::default();
     let mut subject_folder = SubjectFolder::default();
     let mut adopt_folder = AdoptFolder::default();
+    let mut calendar_folder = CalendarFolder::default();
     fold_source(&valid.source, &summary, &mut |line: &Line| {
         folder.push(line);
         definitions.push(line);
         subject_folder.push(line);
         adopt_folder.push(line);
+        calendar_folder.push(line);
     })?;
     report.unknown_kind_lines = subject_folder.unknown_kind_lines();
-    let facts = folder.finish();
+    let facts = calendar::without_placements(folder.finish());
     let defs = definitions.finish();
     let subject_defs = subject_folder.finish();
     subjects::count_in_copy(&subject_defs, &mut report);
     // WP-0365: the copy's old-job batches and brought-in captures.
     let (adopt_batches, captures) = adopt::folded(&adopt_folder.finish());
     adopt::count_in_copy(&adopt_batches, &captures, &mut report);
+    // WP-0362: the copy's calendar records.
+    let calendar_facts = calendar::folded(&calendar_folder.finish())?;
+    calendar::count_in_copy(&calendar_facts, &mut report);
     for item in facts.values() {
         for kind in item.values.keys() {
             if kind.field().is_some() {
@@ -872,9 +897,28 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     let subject_chunks: Vec<Chunk> = subjects::chunks(&subject_defs, &subject_map, &books, &mut report).into_iter().map(Chunk::Subjects).collect();
     // WP-0365: batches, then captures, before the existing item facts (hidden marks) and sources.
     let adopt_chunks: Vec<Chunk> = adopt::chunks(adopt_batches, captures, capture_targets).into_iter().map(Chunk::Adopt).collect();
-    let total = (adopt_chunks.len() + item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len() + subject_chunks.len()) as u64;
+    // WP-0362: calendar records after the subjects, with the copy's subjects and items mapped (a
+    // preview's would-be registration stands in as its source item id); picture files first.
+    let maps = RestoreMaps {
+        subjects: subject_map.targets.clone(),
+        items: sources.iter().zip(&targets_of)
+            .filter_map(|((id, _, _), target)| target.as_ref().map(|(t, _, pending)| ((*id).clone(), if *pending { (*id).clone() } else { t.clone() })))
+            .collect(),
+    };
+    let calendar_chunks: Vec<Chunk> = calendar::chunks(&calendar_facts, &maps).into_iter().map(Chunk::Calendar).collect();
+    if let Some(root) = env.data_root.as_deref().filter(|_| !calendar_facts.attachments.is_empty() && !cancel.is_cancelled()) {
+        let (copied, missing) = if dry_run {
+            calendar::files_preview(root, valid.pictures.as_deref(), &calendar_facts)
+        } else {
+            restore_attachment_files(root, valid.pictures.as_deref(), &calendar_facts)
+        };
+        report.calendar.attachments_copied += copied;
+        report.calendar.attachments_file_missing += missing;
+    }
+    let total = (adopt_chunks.len() + item_chunks.len() + note_chunks.len() + def_chunks.len() + link_chunks.len() + subject_chunks.len() + calendar_chunks.len()) as u64;
     let mut cancelled = false;
-    for (done, chunk) in adopt_chunks.into_iter().chain(item_chunks).chain(note_chunks).chain(def_chunks).chain(link_chunks).chain(subject_chunks).enumerate() {
+    let chunks = adopt_chunks.into_iter().chain(item_chunks).chain(note_chunks).chain(def_chunks).chain(link_chunks).chain(subject_chunks).chain(calendar_chunks);
+    for (done, chunk) in chunks.enumerate() {
         if cancel.is_cancelled() {
             cancelled = true;
             break;

@@ -13,13 +13,17 @@
 //! `ItemFolder` also folds each item's books and skips subject notes; unknown kinds are skipped and
 //! counted.
 //! WP-0365: `AdoptFolder` folds `capture.def` per capture id and `batch.def` per batch id.
+//! WP-0362: `CalendarFolder` folds the eight calendar kinds into `FoldedCalendar`.
 //! Appends happen only while the host holds a `SaveGuard`; the journal keeps its own mutex for
 //! the file handle.
 
 mod adopt;
+pub mod binding;
+mod calendar;
 mod definitions;
 mod file;
 mod fold;
+pub mod folder;
 mod item_fold;
 mod line;
 mod mirror;
@@ -32,6 +36,7 @@ use std::path::PathBuf;
 use voxvulgi_kernel::{ErrorCode, SbError};
 
 pub use adopt::{AdoptDefinitions, AdoptFolder, BatchFacts, CaptureFacts};
+pub use calendar::{AttachmentFacts, CalendarFolder, EventFacts, FoldedCalendar, ImportFacts, PlacementFacts, VaultLinkFacts};
 pub use definitions::{DefinitionFolder, TagFacts};
 pub use file::{Appended, Journal, JournalConfig, CHECKPOINT_EVERY, SEGMENT_MAX_BYTES};
 pub use fold::{fold, Fold, FoldKey, FoldValue};

@@ -112,6 +112,7 @@ test("in the gallery's viewer the block sits in the scrolling facts panel after 
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   fireEvent.click(await ui.findByRole("button", { name: /^Open picture 1:/ }));
   const viewer = await ui.findByRole("dialog", { name: "Viewer" });
   const block = await within(viewer).findByTestId("sb-viewer-brought-in");

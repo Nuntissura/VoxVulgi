@@ -54,10 +54,13 @@ export type AdoptRunReport = {
 
 export type AdoptBatchState = "running" | "stopped" | "done";
 export type AdoptBatchCounts = { kept: number; rejects_hidden: number; small: number; known_before: number; total: number };
-/** sourcebook.adopt.batches entries, with TD-048's failed and planned and decision mt05-points' root_display (the task folder shown). */
+/**
+ * sourcebook.adopt.batches entries, with TD-048's failed and planned, decision mt05-points' root_display (the task folder shown) and
+ * decision wp0362-mt06-defects' book_subject_id (the bring-in's book subject, or null; Attach to events… defaults to it).
+ */
 export type AdoptBatch = {
   batch_id: string; label: string; format: string; root_display: string; state: AdoptBatchState; run_id: string | null; counts: AdoptBatchCounts; accounts: AdoptAccount[];
-  started_at_ms: number; finished_at_ms: number | null; failed: number; planned: number;
+  started_at_ms: number; finished_at_ms: number | null; failed: number; planned: number; book_subject_id: string | null;
 };
 export type AdoptBatchesAnswer = { batches: AdoptBatch[] };
 

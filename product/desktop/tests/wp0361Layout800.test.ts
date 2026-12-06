@@ -61,6 +61,7 @@ test("the subject page is one scroller: only .sb-subject-page scrolls, its head 
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${summer}`)));
@@ -115,6 +116,7 @@ test("the link drawer sits at the right edge inside the Sourcebook frame at 800 
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${summer}`)));
@@ -159,6 +161,7 @@ test("Subject ▾'s popover is placed against the Sourcebook frame at both sizes
     return rect({ left: 0, top: 0, right: 0, bottom: 0 });
   });
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   (ui.getByTestId("sb-page-gallery") as HTMLElement).style.overflow = "hidden";
   fireEvent.click(ui.getByRole("button", { name: "Subject ▾" }));

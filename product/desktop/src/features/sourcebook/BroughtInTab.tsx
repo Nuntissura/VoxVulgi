@@ -6,6 +6,7 @@ import { NoEventYetShelf } from "./NoEventYetShelf";
 import { SB_IDS, groupDigits, idFor } from "./galleryModel";
 import { RUN_POLL_MS, cancelRun, pollRun, runErrorCode, runErrorText, toSourcebookError } from "./sourcebookApi";
 import { sortedSubjects, subjectLabel } from "./subjectCatalog";
+import { awaitRun, dayText, previewAttachBatch, startAttachBatch, undoRun, type AttachPreview, type AttachResult } from "./calendarApi";
 import {
   ACCOUNTS_HINT,
   BASIS_WORDS,
@@ -134,6 +135,8 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
   const [accountsOpen, setAccountsOpen] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [countsKey, setCountsKey] = useState(0);
+  // WP-0362 (VV-0362-POLICY-036): the batch whose "Attach to events…" preview shows in place of its shelf.
+  const [attachFor, setAttachFor] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -333,6 +336,8 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
                   {accountsText(batch.accounts.length)} <span className="sb-oor">{OUT_OF_REACH}</span>
                 </summary>
               </details> : null}
+              {!live && !runLive && batch.state === "done" && shelfBatch?.batch_id === batch.batch_id ? <button type="button" className="sb-btn-small" aria-expanded={attachFor === batch.batch_id} data-agent-action-id={SB_IDS.adoptAttachEvents} data-agent-effect-class="read_only"
+                onClick={() => setAttachFor((current) => (current === batch.batch_id ? null : batch.batch_id))}>Attach to events…</button> : null}
               {!live && !runLive ? <button type="button" className="sb-btn-small" data-agent-action-id={idFor(SB_IDS.adoptBatchCheck, batch.batch_id)} data-agent-effect-class="read_only" onClick={() => checkAgain(batch)}>
                 {stopped ? "Check again and continue" : "Check again"}
               </button> : null}
@@ -345,7 +350,8 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
             </div> : null}
           </div>;
         })}
-        {shelfBatch ? <NoEventYetShelf
+        {shelfBatch && attachFor === shelfBatch.batch_id ? <AttachToEvents gallery={g} batch={shelfBatch} onClose={() => { setAttachFor(null); setRefreshKey((value) => value + 1); }} /> : null}
+        {shelfBatch && attachFor !== shelfBatch.batch_id ? <NoEventYetShelf
           key={shelfBatch.batch_id}
           gallery={g}
           batch={shelfBatch}
@@ -358,6 +364,104 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
         /> : null}
       </>}
   </div>;
+}
+
+/**
+ * WP-0362 attach from batch (VV-0362-POLICY-036, TD-035; decision attach-from-batch; mock-up state attach-preview): what
+ * sourcebook.calendar.attach_batch.preview counts by the date from the old list (only confirmed events, no two-day window), then
+ * "Attach N pictures by date" (a run with Undo) for the subject chosen (the batch's book subject when active, else the only
+ * subject, else picked). Repeatable: a rerun adds
+ * only days of events confirmed since.
+ */
+export function attachDefaultSubject(batch: Pick<AdoptBatch, "book_subject_id">, subjects: readonly { subject_id: string }[]): string {
+  if (batch.book_subject_id && subjects.some((entry) => entry.subject_id === batch.book_subject_id)) return batch.book_subject_id;
+  return subjects.length === 1 ? subjects[0].subject_id : "";
+}
+
+function AttachToEvents({ gallery: g, batch, onClose }: { gallery: GalleryState; batch: AdoptBatch; onClose: () => void }) {
+  const subjects = sortedSubjects(g.subjectsState);
+  // The batch's book subject when it is active, else the only subject, else asked (decision attach-from-batch; D4). Follows the
+  // catalog until the operator picks.
+  const [picked, setSubject] = useState<string | null>(null);
+  const subject = picked ?? attachDefaultSubject(batch, subjects);
+  const [preview, setPreview] = useState<{ key: string; value: AttachPreview | null; error: string | null }>({ key: "", value: null, error: null });
+  const [daysOpen, setDaysOpen] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<{ text: string; ok: boolean; runId: string | null } | null>(null);
+  const [tick, setTick] = useState(0);
+  const selectId = useId();
+  const key = `${batch.batch_id}|${subject}|${tick}`;
+  useEffect(() => {
+    if (!subject) return;
+    let live = true;
+    previewAttachBatch(batch.batch_id, subject)
+      .then((value) => { if (live) setPreview({ key, value, error: null }); })
+      .catch((error) => { if (live) setPreview({ key, value: null, error: toSourcebookError(error).message }); });
+    return () => { live = false; };
+  }, [key]);
+  const value = preview.key === key ? preview.value : null;
+  async function start() {
+    if (!value || !subject) return;
+    setRunning(true);
+    try {
+      const { run_id: runId } = await startAttachBatch(batch.batch_id, subject, value.preview_hash);
+      const done = await awaitRun<AttachResult>(runId, undefined, RUN_POLL_MS, "brought_in");
+      setResult({ ok: true, runId, text: `Saved: ${groupDigits(done.report?.placed ?? 0)} pictures placed by date on their events; they stay By date until you say yes.` });
+      setTick((now) => now + 1);
+    } catch (error) {
+      setResult({ ok: false, runId: null, text: toSourcebookError(error).message });
+    } finally {
+      setRunning(false);
+    }
+  }
+  async function undo(runId: string) {
+    setResult(null);
+    try {
+      await undoRun(runId, "brought_in");
+      setResult({ ok: true, runId: null, text: "Undone." });
+      setTick((now) => now + 1);
+    } catch (error) {
+      setResult({ ok: false, runId: null, text: toSourcebookError(error).message });
+    }
+  }
+  const unconfirmed = value?.days_unconfirmed_only ?? [];
+  return <>
+    <div className="sb-shelfhead" data-testid="sb-adopt-attach">
+      <span className="sb-shelftitle">Attach to events</span>
+      <span className="sb-muted">by the date from the old list; only confirmed events</span>
+    </div>
+    <div className="sb-report" role="region" aria-label="Attach to events" data-agent-scroll-region="true" data-testid="sb-adopt-attach-report">
+      {!subject ? <p className="sb-notice">Choose whose events below.</p> : null}
+      {preview.key === key && preview.error ? <p className="sb-say sb-say-stop" role="alert">{preview.error}</p> : null}
+      {subject && !value && !preview.error ? <p className="sb-notice" role="status">Counting…</p> : null}
+      {value ? <>
+        <div className="sb-rl"><span className="sb-rl-k">Days with one confirmed event</span><strong>{groupDigits(value.days_one_event)} days</strong><span className="sb-sep">·</span><strong>{groupDigits(value.pictures_to_place)} pictures to place by date</strong></div>
+        {unconfirmed.length ? <details className="sb-prob" open={daysOpen}>
+          <summary data-agent-action-id={SB_IDS.adoptAttachDays} data-agent-effect-class="read_only" aria-expanded={daysOpen} onClick={(event) => { event.preventDefault(); setDaysOpen(!daysOpen); }}>
+            <span className="sb-rl-k">Only an unconfirmed event</span><span>{groupDigits(unconfirmed.length)} days, {groupDigits(unconfirmed.reduce((sum, day) => sum + day.pictures, 0))} pictures: confirm the event first</span><span className="sb-show">Show days</span>
+          </summary>
+          {daysOpen ? <ul className="sb-snames">{unconfirmed.map((day) => <li key={`${day.day}.${day.event_id}`}>{dayText(day.day)} · {day.name} · {groupDigits(day.pictures)} pictures</li>)}</ul> : null}
+        </details> : <div className="sb-rl"><span className="sb-rl-k">Only an unconfirmed event</span>0 days</div>}
+        <div className="sb-rl"><span className="sb-rl-k">Days with no event</span>{groupDigits(value.days_no_event)} days<span className="sb-sep"> · </span>{groupDigits(value.pictures_no_event)} pictures</div>
+        <div className="sb-rl"><span className="sb-rl-k">No date from the old list</span>{groupDigits(value.pictures_no_day)} pictures</div>
+        <div className="sb-rl"><span className="sb-rl-k">Already placed</span>{groupDigits(value.already_placed)}</div>
+        <div className="sb-rl"><span className="sb-rl-k">Not counted</span>{groupDigits(batch.counts.rejects_hidden)} of your rejects (hidden)</div>
+      </> : null}
+    </div>
+    <div className="sb-approve" role="group" aria-label="Attach to events" data-testid="sb-adopt-attach-approve">
+      <label htmlFor={selectId}>Events of</label>
+      <select id={selectId} value={subject} disabled={running} data-agent-action-id={SB_IDS.adoptAttachSubject} data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setSubject(event.currentTarget.value)}>
+        <option value="">Choose a subject</option>
+        {subjects.map((entry) => <option key={entry.subject_id} value={entry.subject_id}>{subjectLabel(g.subjectsState, entry)}</option>)}
+      </select>
+      <button type="button" className="btn-primary" disabled={running || !value || value.pictures_to_place <= 0} data-agent-action-id={SB_IDS.adoptAttachStart} data-agent-effect-class="reversible_state_change" onClick={() => void start()}>
+        {running ? "Attaching…" : `Attach ${groupDigits(value?.pictures_to_place ?? 0)} pictures by date`}</button>
+      <button type="button" data-agent-action-id={SB_IDS.adoptAttachCancel} data-agent-effect-class="read_only" onClick={onClose}>{result?.ok ? "Close" : "Cancel"}</button>
+      {result ? <span className={result.ok ? "sb-say sb-say-ok" : "sb-say sb-say-stop"} role={result.ok ? "status" : "alert"} data-testid="sb-adopt-attach-result">{result.text}
+        {result.runId ? <> <button type="button" className="sb-btn-small" data-agent-action-id={SB_IDS.statusUndo} data-agent-effect-class="reversible_state_change" onClick={() => void undo(result.runId!)}>Undo</button></> : null}</span>
+        : <span className="sb-approve-counts">marked By date until you say yes · Undo</span>}
+    </div>
+  </>;
 }
 
 /** The running line, or the result of the last bring-in (VV-0365-POLICY-020, 022; Check again sits on the batch line). */

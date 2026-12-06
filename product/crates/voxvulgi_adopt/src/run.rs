@@ -399,7 +399,7 @@ impl Runner<'_> {
         batch.cloned().unwrap_or_else(|| BatchRow {
             batch_id: self.plan.batch_id.clone(), label: String::new(), format: String::new(), root_display: String::new(), store_root: String::new(),
             lists: Value::Null, state: String::new(), runs: 0, started_at_ms: 0, finished_at_ms: None, rev: 0, field_save: BTreeMap::new(),
-            last_op_id: None, last_op_hash: None, planned: 0, failed: 0,
+            last_op_id: None, last_op_hash: None, planned: 0, failed: 0, book_subject_id: None,
         })
     }
 
@@ -567,6 +567,7 @@ pub(crate) fn run_inner(host: &dyn AdoptHost, _fs: &dyn JobFs, plan: &Plan, star
         format: FORMAT.to_owned(), root_display: plan.job.task_dir.to_string_lossy().into_owned(), store_root: data_root.to_string_lossy().into_owned(),
         lists: plan.lists.clone(), state: "running".into(), runs: prior.as_ref().map_or(0, |b| b.runs) + 1, started_at_ms: host.now_ms(), finished_at_ms: None,
         rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None, planned: pictures.len() as u64, failed: 0,
+        book_subject_id: start.book_subject_id.clone(),
     };
     host.trace(json!({"run_id": start.run_id, "phase": "start", "pictures": pictures.len()}));
     let mut stop: Option<SbError> = None;

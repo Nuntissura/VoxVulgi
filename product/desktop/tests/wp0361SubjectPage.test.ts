@@ -47,6 +47,7 @@ async function openSubject(t: { mock: { getter: (object: object, name: string, g
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${subjectId}`)));

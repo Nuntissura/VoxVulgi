@@ -3,7 +3,10 @@
 //! WP-0360 A01, A02, VV-0360-TD-001: nine crates, voxvulgi_sourcebook, the annotations
 //! icu_normalizer line and the host's 4,700-line limit; WP-0361 A01, A02, VV-0361-TD-004: ten
 //! crates, voxvulgi_subjects and its three edges, the host's 4,400-line limit; WP-0365 A01, A02,
-//! VV-0365-TD-001/003: eleven crates, voxvulgi_adopt and its three edges):
+//! VV-0365-TD-001/003: eleven crates, voxvulgi_adopt and its three edges; WP-0362 A01, A03,
+//! VV-0362-TD-001/003: twelve crates, voxvulgi_calendar and its three edges, the third from
+//! voxvulgi_sourcebook by D-2026-12-05-wp0362-mt03-points; D-2026-12-05-wp0362-mt02-split:
+//! thirteen crates, voxvulgi_calendar_io and its one edge from the host):
 //! the exact crate set, dependencies equal to the contract, only the host names the engine, no
 //! build script, no [features], no absolute path, at most 5,000 lines of src per crate, and no
 //! copied canonical-JSON functions anywhere under product/ (outside build output).
@@ -44,6 +47,8 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
     let sourcebook = r#"voxvulgi_sourcebook={path="../voxvulgi_sourcebook"}"#;
     let subjects = r#"voxvulgi_subjects={path="../voxvulgi_subjects"}"#;
     let adopt = r#"voxvulgi_adopt={path="../voxvulgi_adopt"}"#;
+    let calendar = r#"voxvulgi_calendar={path="../voxvulgi_calendar"}"#;
+    let calendar_io = r#"voxvulgi_calendar_io={path="../voxvulgi_calendar_io"}"#;
     // WP-0360 decision skeleton-first: the fallback form, because icu_normalizer's default features
     // add utf16_iter and write16 to the lock (MT-01 S1 attempt 1, wp_runs/WP-0360/mt01).
     let icu_normalizer = r#"icu_normalizer={version="2.1.1",default-features=false,features=["compiled_data"]}"#;
@@ -79,6 +84,8 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
                         sourcebook,
                         subjects,
                         adopt,
+                        calendar,
+                        calendar_io,
                         r#"voxvulgi_engine={path="../../engine"}"#,
                         serde,
                         serde_json,
@@ -92,7 +99,7 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
         ),
         (
             "voxvulgi_restore",
-            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, handoff, subjects, adopt, serde, serde_json])]),
+            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, handoff, subjects, adopt, calendar, serde, serde_json])]),
         ),
         (
             "voxvulgi_handoff",
@@ -101,7 +108,7 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
         ("vv", BTreeMap::from([("dependencies", vec![kernel, journal, serde, serde_json])])),
         (
             "voxvulgi_sourcebook",
-            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, subjects, adopt, serde, serde_json])]),
+            BTreeMap::from([("dependencies", vec![kernel, annotations, journal, subjects, adopt, calendar, serde, serde_json])]),
         ),
         (
             "voxvulgi_subjects",
@@ -115,6 +122,20 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
             BTreeMap::from([(
                 "dependencies",
                 vec![kernel, annotations, handoff, subjects, serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#],
+            )]),
+        ),
+        (
+            "voxvulgi_calendar",
+            BTreeMap::from([(
+                "dependencies",
+                vec![kernel, annotations, subjects, adopt, handoff, serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#],
+            )]),
+        ),
+        (
+            "voxvulgi_calendar_io",
+            BTreeMap::from([(
+                "dependencies",
+                vec![calendar, kernel, annotations, subjects, adopt, handoff, serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#],
             )]),
         ),
     ])
@@ -384,6 +405,8 @@ fn wp0364_crate_list() {
         [
             "voxvulgi_adopt",
             "voxvulgi_annotations",
+            "voxvulgi_calendar",
+            "voxvulgi_calendar_io",
             "voxvulgi_handoff",
             "voxvulgi_journal",
             "voxvulgi_kernel",
@@ -402,19 +425,21 @@ fn wp0364_crate_list() {
         assert!(*lines <= MAX_SRC_LINES, "{name} src has {lines} lines");
     }
     // WP-0360 (decision earlier-tests): crate list 8 to 9 (voxvulgi_sourcebook); WP-0361: 9 to 10
-    // (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt)
-    assert_eq!(sizes.len(), 11);
+    // (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12 (voxvulgi_calendar),
+    // 12 to 13 (voxvulgi_calendar_io)
+    assert_eq!(sizes.len(), 13);
 }
 
 #[test]
 fn wp0360_crate_list_nine() {
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    // WP-0361: 9 to 10 (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt)
-    assert_eq!(names.len(), 11);
+    // WP-0361: 9 to 10 (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12
+    // (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io)
+    assert_eq!(names.len(), 13);
     assert!(names.iter().any(|n| n == "voxvulgi_sourcebook"), "{names:?}");
     // voxvulgi_sourcebook: workspace version and edition, publish = false, no build.rs, no
     // [features], and only kernel, annotations, journal, serde and serde_json (WP-0361: and
-    // voxvulgi_subjects; WP-0365: and voxvulgi_adopt)
+    // voxvulgi_subjects; WP-0365: and voxvulgi_adopt; WP-0362: and voxvulgi_calendar)
     let dir = crates_dir().join("voxvulgi_sourcebook");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
     let package = manifest.get("package").cloned().unwrap_or_default();
@@ -431,6 +456,7 @@ fn wp0360_crate_list_nine() {
             r#"serde_json="1""#,
             r#"voxvulgi_adopt={path="../voxvulgi_adopt"}"#,
             r#"voxvulgi_annotations={path="../voxvulgi_annotations"}"#,
+            r#"voxvulgi_calendar={path="../voxvulgi_calendar"}"#,
             r#"voxvulgi_journal={path="../voxvulgi_journal"}"#,
             r#"voxvulgi_kernel={path="../voxvulgi_kernel"}"#,
             r#"voxvulgi_subjects={path="../voxvulgi_subjects"}"#,
@@ -476,13 +502,13 @@ fn wp0364_handoff_dependencies() {
     assert_eq!(deps, [r#"hex="0.4.3""#, r#"serde={version="1",features=["derive"]}"#, r#"serde_json="1""#, r#"sha2="0.10.9""#]);
     assert!(manifest.keys().filter(|s| s.contains("dependencies")).count() == 1, "no dev or build dependencies");
     // only the host names voxvulgi_restore and voxvulgi_handoff besides restore itself (WP-0365:
-    // voxvulgi_adopt also names voxvulgi_handoff)
+    // voxvulgi_adopt also names voxvulgi_handoff; WP-0362: voxvulgi_calendar and voxvulgi_calendar_io too)
     for (name, dir) in crate_dirs(&crates_dir()) {
         let text = read(&dir.join("Cargo.toml"));
         if text.contains("voxvulgi_restore") && !["voxvulgi_restore", "voxvulgi_sourcebook_host"].contains(&name.as_str()) {
             panic!("{name} depends on voxvulgi_restore");
         }
-        if text.contains("voxvulgi_handoff") && !["voxvulgi_handoff", "voxvulgi_restore", "voxvulgi_sourcebook_host", "voxvulgi_adopt"].contains(&name.as_str()) {
+        if text.contains("voxvulgi_handoff") && !["voxvulgi_handoff", "voxvulgi_restore", "voxvulgi_sourcebook_host", "voxvulgi_adopt", "voxvulgi_calendar", "voxvulgi_calendar_io"].contains(&name.as_str()) {
             panic!("{name} depends on voxvulgi_handoff");
         }
     }
@@ -573,8 +599,9 @@ fn wp0361_crate_list_ten() {
     // manifest of interface.crates, and its three edges (voxvulgi_sourcebook, voxvulgi_restore and
     // the host depend on it; it depends on none of them and on no engine, journal or restore).
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    // WP-0365: 10 to 11 (voxvulgi_adopt)
-    assert_eq!(names.len(), 11, "{names:?}");
+    // WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12 (voxvulgi_calendar), 12 to 13
+    // (voxvulgi_calendar_io)
+    assert_eq!(names.len(), 13, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_subjects"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_subjects");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -605,8 +632,9 @@ fn wp0361_crate_list_ten() {
             dependents.push(name);
         }
     }
-    // WP-0365: voxvulgi_adopt depends on voxvulgi_subjects too (interface.crates)
-    assert_eq!(dependents, ["voxvulgi_adopt", "voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host"]);
+    // WP-0365: voxvulgi_adopt depends on voxvulgi_subjects too (interface.crates); WP-0362:
+    // voxvulgi_calendar and voxvulgi_calendar_io too
+    assert_eq!(dependents, ["voxvulgi_adopt", "voxvulgi_calendar", "voxvulgi_calendar_io", "voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host"]);
     assert_none(check_crate_set_and_dependencies(&crates_dir()));
     let sizes = crate_sizes(&crates_dir());
     println!("size report: voxvulgi_subjects src {} lines", sizes.get("voxvulgi_subjects").copied().unwrap_or(0));
@@ -634,7 +662,8 @@ fn wp0365_crate_list_eleven() {
     // voxvulgi_restore and the host depend on it; it depends on none of them and on no engine,
     // journal or HTTP client); a planted cycle edge is found.
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names.len(), 11, "{names:?}");
+    // WP-0362: 11 to 12 (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io)
+    assert_eq!(names.len(), 13, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_adopt"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_adopt");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -666,7 +695,8 @@ fn wp0365_crate_list_eleven() {
             dependents.push(name);
         }
     }
-    assert_eq!(dependents, ["voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host"]);
+    // WP-0362: voxvulgi_calendar and voxvulgi_calendar_io depend on voxvulgi_adopt too (interface.crates)
+    assert_eq!(dependents, ["voxvulgi_calendar", "voxvulgi_calendar_io", "voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host"]);
     assert_none(check_crate_set_and_dependencies(&crates_dir()));
     let sizes = crate_sizes(&crates_dir());
     println!("size report: voxvulgi_adopt src {} lines", sizes.get("voxvulgi_adopt").copied().unwrap_or(0));
@@ -687,4 +717,155 @@ fn wp0365_crate_list_eleven() {
     }
     let problems = check_crate_set_and_dependencies(&crates);
     assert!(!problems.is_empty() && problems.iter().all(|p| p.contains("voxvulgi_adopt [dependencies]")), "{problems:?}");
+}
+
+#[test]
+fn wp0362_crate_list_twelve() {
+    // WP-0362 A01, A03 (VV-0362-TD-001, TD-003): exactly twelve crates, voxvulgi_calendar among
+    // them with the manifest of interface.crates, and its three edges (voxvulgi_restore, the host
+    // and, by D-2026-12-05-wp0362-mt03-points, voxvulgi_sourcebook depend on it; it depends on none
+    // of voxvulgi_sourcebook, voxvulgi_restore, voxvulgi_journal or the host, and on no engine, HTTP
+    // client or chrono); planted cycle edges are found.
+    let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
+    // D-2026-12-05-wp0362-mt02-split: 12 to 13 (voxvulgi_calendar_io)
+    assert_eq!(names.len(), 13, "{names:?}");
+    assert!(names.iter().any(|n| n == "voxvulgi_calendar"), "{names:?}");
+    let dir = crates_dir().join("voxvulgi_calendar");
+    let manifest = sections(&read(&dir.join("Cargo.toml")));
+    let package = manifest.get("package").cloned().unwrap_or_default();
+    for required in ["version.workspace=true", "edition.workspace=true", "publish=false"] {
+        assert!(package.iter().any(|l| l == required), "voxvulgi_calendar [package] lacks {required}");
+    }
+    assert!(!dir.join("build.rs").exists());
+    assert!(!manifest.keys().any(|s| s == "features"));
+    assert_eq!(manifest.keys().filter(|s| s.contains("dependencies")).count(), 1, "no dev or build dependencies");
+    let mut deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    deps.sort();
+    assert_eq!(
+        deps,
+        [
+            r#"hex="0.4.3""#,
+            r#"serde={version="1",features=["derive"]}"#,
+            r#"serde_json="1""#,
+            r#"sha2="0.10.9""#,
+            r#"voxvulgi_adopt={path="../voxvulgi_adopt"}"#,
+            r#"voxvulgi_annotations={path="../voxvulgi_annotations"}"#,
+            r#"voxvulgi_handoff={path="../voxvulgi_handoff"}"#,
+            r#"voxvulgi_kernel={path="../voxvulgi_kernel"}"#,
+            r#"voxvulgi_subjects={path="../voxvulgi_subjects"}"#,
+        ]
+    );
+    for line in &deps {
+        for forbidden in ["voxvulgi_sourcebook", "voxvulgi_restore", "voxvulgi_journal", "chrono", "reqwest", "hyper", "ureq", "curl"] {
+            assert!(!line.contains(forbidden), "voxvulgi_calendar names {forbidden}: {line}");
+        }
+    }
+    let mut dependents: Vec<String> = Vec::new();
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        if name != "voxvulgi_calendar" && read(&dir.join("Cargo.toml")).contains("voxvulgi_calendar") {
+            dependents.push(name);
+        }
+    }
+    // D-2026-12-05-wp0362-mt03-points: voxvulgi_sourcebook names voxvulgi_calendar (its verify and
+    // repair READERS table), as it names voxvulgi_adopt; D-2026-12-05-wp0362-mt02-split:
+    // voxvulgi_calendar_io depends on it
+    assert_eq!(dependents, ["voxvulgi_calendar_io", "voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host"]);
+    assert_none(check_crate_set_and_dependencies(&crates_dir()));
+    assert_eq!(MAX_HOST_SRC_LINES, 4_400, "VV-0362-TD-002: the host limit stays 4,400");
+    let sizes = crate_sizes(&crates_dir());
+    println!("size report: voxvulgi_calendar src {} lines", sizes.get("voxvulgi_calendar").copied().unwrap_or(0));
+    assert!(sizes.get("voxvulgi_calendar").copied().unwrap_or(0) <= MAX_SRC_LINES);
+
+    // A temp copy of the manifests inside the cargo target folder (left in place: tests delete
+    // nothing) in which voxvulgi_calendar names voxvulgi_sourcebook and voxvulgi_subjects names
+    // voxvulgi_calendar (both close a cycle): both edges are found, while the allowed edge
+    // voxvulgi_sourcebook -> voxvulgi_calendar raises nothing.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let crates = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0362_planted_{}_{nanos}", std::process::id())).join("crates");
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let to = crates.join(&name);
+        fs::create_dir_all(&to).unwrap();
+        let mut text = read(&dir.join("Cargo.toml"));
+        if name == "voxvulgi_calendar" {
+            text.push_str("voxvulgi_sourcebook = { path = \"../voxvulgi_sourcebook\" }\n");
+        }
+        if name == "voxvulgi_subjects" {
+            text.push_str("voxvulgi_calendar = { path = \"../voxvulgi_calendar\" }\n");
+        }
+        fs::write(to.join("Cargo.toml"), text).unwrap();
+    }
+    assert!(read(&crates.join("voxvulgi_sourcebook").join("Cargo.toml")).contains("voxvulgi_calendar"), "the copy keeps sourcebook -> calendar");
+    let problems = check_crate_set_and_dependencies(&crates);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_calendar [dependencies]")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_subjects [dependencies]")), "{problems:?}");
+    assert!(!problems.iter().any(|p| p.contains("voxvulgi_sourcebook [dependencies]")), "{problems:?}");
+}
+
+#[test]
+fn wp0362_crate_list_thirteen() {
+    // D-2026-12-05-wp0362-mt02-split: exactly thirteen crates, voxvulgi_calendar_io among them with
+    // voxvulgi_calendar's dependency set plus voxvulgi_calendar itself; only the host depends on it;
+    // voxvulgi_calendar never names it; src at most 5,000 lines; planted refused edges
+    // voxvulgi_calendar -> voxvulgi_calendar_io and voxvulgi_sourcebook -> voxvulgi_calendar_io are found.
+    let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names.len(), 13, "{names:?}");
+    assert!(names.iter().any(|n| n == "voxvulgi_calendar_io"), "{names:?}");
+    let dir = crates_dir().join("voxvulgi_calendar_io");
+    let manifest = sections(&read(&dir.join("Cargo.toml")));
+    let package = manifest.get("package").cloned().unwrap_or_default();
+    for required in ["version.workspace=true", "edition.workspace=true", "publish=false"] {
+        assert!(package.iter().any(|l| l == required), "voxvulgi_calendar_io [package] lacks {required}");
+    }
+    assert!(!dir.join("build.rs").exists());
+    assert!(!manifest.keys().any(|s| s == "features"));
+    assert_eq!(manifest.keys().filter(|s| s.contains("dependencies")).count(), 1, "no dev or build dependencies");
+    let mut deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    deps.sort();
+    assert_eq!(
+        deps,
+        [
+            r#"hex="0.4.3""#,
+            r#"serde={version="1",features=["derive"]}"#,
+            r#"serde_json="1""#,
+            r#"sha2="0.10.9""#,
+            r#"voxvulgi_adopt={path="../voxvulgi_adopt"}"#,
+            r#"voxvulgi_annotations={path="../voxvulgi_annotations"}"#,
+            r#"voxvulgi_calendar={path="../voxvulgi_calendar"}"#,
+            r#"voxvulgi_handoff={path="../voxvulgi_handoff"}"#,
+            r#"voxvulgi_kernel={path="../voxvulgi_kernel"}"#,
+            r#"voxvulgi_subjects={path="../voxvulgi_subjects"}"#,
+        ]
+    );
+    let mut dependents: Vec<String> = Vec::new();
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        if name != "voxvulgi_calendar_io" && read(&dir.join("Cargo.toml")).contains("voxvulgi_calendar_io") {
+            dependents.push(name);
+        }
+    }
+    assert_eq!(dependents, ["voxvulgi_sourcebook_host"]);
+    assert_none(check_crate_set_and_dependencies(&crates_dir()));
+    let sizes = crate_sizes(&crates_dir());
+    println!("size report: voxvulgi_calendar_io src {} lines", sizes.get("voxvulgi_calendar_io").copied().unwrap_or(0));
+    assert!(sizes.get("voxvulgi_calendar_io").copied().unwrap_or(0) <= MAX_SRC_LINES);
+    assert_none(check_crate_size(&crates_dir()));
+
+    // A temp copy of the manifests inside the cargo target folder (left in place: tests delete
+    // nothing) in which voxvulgi_calendar and voxvulgi_sourcebook name voxvulgi_calendar_io: both
+    // edges are found.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let crates = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0362_io_planted_{}_{nanos}", std::process::id())).join("crates");
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let to = crates.join(&name);
+        fs::create_dir_all(&to).unwrap();
+        let mut text = read(&dir.join("Cargo.toml"));
+        if name == "voxvulgi_calendar" || name == "voxvulgi_sourcebook" {
+            text.push_str("voxvulgi_calendar_io = { path = \"../voxvulgi_calendar_io\" }\n");
+        }
+        fs::write(to.join("Cargo.toml"), text).unwrap();
+    }
+    let problems = check_crate_set_and_dependencies(&crates);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_calendar [dependencies]")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_sourcebook [dependencies]")), "{problems:?}");
 }

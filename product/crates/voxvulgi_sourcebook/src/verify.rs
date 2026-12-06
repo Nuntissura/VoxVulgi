@@ -13,9 +13,11 @@ use crate::repair::{read_fields, FieldKey};
 
 pub const TAG_KINDS: [EntryKind; 4] = [EntryKind::TagName, EntryKind::TagState, EntryKind::TagLink, EntryKind::TagPos];
 /// The (kinds, reader) table of the kinds whose rows another crate reads (WP-0365 decision repair): whether a (kind, subject) is the entry's, and its reader.
-pub const READERS: [(fn(EntryKind, &str) -> bool, fn(&dyn StorePort, &BTreeSet<(EntryKind, String)>) -> Result<voxvulgi_subjects::rows::RepairRows, SbError>); 2] = [
+/// WP-0362 (VV-0362-TD-037): the eight calendar kinds, so none falls to `repair::read_fields`' item-field reads.
+pub const READERS: [(fn(EntryKind, &str) -> bool, fn(&dyn StorePort, &BTreeSet<(EntryKind, String)>) -> Result<voxvulgi_subjects::rows::RepairRows, SbError>); 3] = [
     (|k, s| EntryKind::SUBJECT_KINDS.contains(&k) || (k == EntryKind::NoteText && s.starts_with("subject:")), |p, keys| voxvulgi_subjects::rows::read_repair_rows(p, &keys.iter().cloned().collect::<Vec<_>>())),
     (|k, _| matches!(k, EntryKind::CaptureDef | EntryKind::BatchDef), voxvulgi_adopt::rows::read_repair_rows),
+    (voxvulgi_calendar::repair::owns, voxvulgi_calendar::repair::read_repair_rows),
 ];
 
 /// Whether `row_values` answers a key: the tag kinds and the kinds of every `READERS` entry.

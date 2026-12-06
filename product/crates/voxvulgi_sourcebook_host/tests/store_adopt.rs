@@ -178,8 +178,8 @@ fn fsutil_links(path: &Path) -> usize {
 #[test]
 fn wp0365_registry_serves_both_tables() {
     let names: Vec<&str> = Host::descriptors().iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 39);
-    assert_eq!(names[34..], ADOPT, "voxvulgi_adopt's five commands after voxvulgi_sourcebook's");
+    assert_eq!(names.len(), 65);
+    assert_eq!(names[34..39], ADOPT, "voxvulgi_adopt's five commands after voxvulgi_sourcebook's");
     for name in ADOPT {
         assert!(Host::serves(name), "{name}");
         assert_eq!(Host::mutates(name), name == "sourcebook.adopt.start", "{name}");
@@ -195,7 +195,7 @@ fn wp0365_registry_serves_both_tables() {
     }
     let installed = Host::descriptors_for(ProfileKind::Installed, true);
     let count = |effect| installed.iter().filter(|d| d.effect == effect).count();
-    assert_eq!((count(Effect::Read), count(Effect::Write)), (19, 19));
+    assert_eq!((count(Effect::Read), count(Effect::Write)), (30, 34));
 }
 
 /// A32: the schema step defines the bring-in tables after the subject DEFINEs and before the journal
@@ -501,6 +501,9 @@ fn wp0365_book_box_undo_and_restarts() {
     let want: BTreeSet<String> = expected.iter().filter(|h| !rejects.contains(*h)).map(|h| by_hash[h].to_ascii_lowercase()).collect();
     assert_eq!(in_book, want, "kept and small not hidden are in the book; rejects never");
     let host = restart(&rig, host, "a bring-in with the book box");
+    // WP-0362 D4 (A25): the batch answers the bring-in's book subject (after a restart).
+    let batches = cmd(&host, "sourcebook.adopt.batches", json!({}), None, Surface::Window).unwrap();
+    assert_eq!(batches["batches"][0]["book_subject_id"].as_str().map(str::to_ascii_lowercase), Some(summer.to_ascii_lowercase()), "{batches}");
     // Undo of Hide everywhere on one reject: shown again, its capture stays.
     let reject_item = &by_hash[rejects.iter().next().unwrap()];
     let captures = store_harness::count(&rig, "sb_capture");

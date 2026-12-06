@@ -52,6 +52,7 @@ async function renderPage(t: { mock: { getter: (object: object, name: string, ge
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-count").textContent, "120 items"));
   return ui;

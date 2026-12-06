@@ -53,6 +53,7 @@ async function openTab(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   fireEvent.click(ui.getByRole("tab", { name: "Brought in" }));
   return ui;

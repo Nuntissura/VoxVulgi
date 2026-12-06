@@ -237,7 +237,7 @@ struct LaneCount {
     n: u64,
 }
 
-/// `sourcebook.adopt.batches`: `{batches: [{batch_id, label, format, root_display, state, run_id, counts: {kept,
+/// `sourcebook.adopt.batches`: `{batches: [{batch_id, label, format, root_display, state, run_id, book_subject_id, counts: {kept,
 /// rejects_hidden, small, known_before, total}, failed, planned, accounts, started_at_ms,
 /// finished_at_ms}]}`; a batch whose row says running without a live run here is `stopped`.
 pub fn batches_answer(port: &dyn StorePort, _input: &Value) -> Result<Value, SbError> {
@@ -250,6 +250,7 @@ pub fn batches_answer(port: &dyn StorePort, _input: &Value) -> Result<Value, SbE
         let accounts: Vec<Value> = batch.lists["roster"]["handles"].as_array().cloned().unwrap_or_default();
         out.push(json!({
             "batch_id": batch.batch_id, "label": batch.label, "format": batch.format, "root_display": batch.root_display, "state": state, "run_id": run_id,
+            "book_subject_id": batch.book_subject_id,
             "counts": {
                 "kept": sum(&|c| c.lane.as_deref() == Some("kept")), "rejects_hidden": sum(&|c| c.lane.as_deref() == Some("rejects")),
                 "small": sum(&|c| c.lane.as_deref() == Some("small")), "known_before": sum(&|c| c.how.as_deref() == Some("known")), "total": sum(&|_| true),

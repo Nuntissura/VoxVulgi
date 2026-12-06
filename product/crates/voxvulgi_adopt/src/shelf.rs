@@ -95,12 +95,41 @@ struct Flags {
     removed: Option<bool>,
 }
 
-/// (hidden, removed) of each item by point reads (absent rows: neither).
-fn flags(port: &dyn StorePort, ids: &[String]) -> Result<HashMap<String, (bool, bool)>, SbError> {
+/// The pictures among `$ids` placed on a calendar event (WP-0362 D15; idx_sb_place_item). The
+/// calendar's table is read by name, as [`FLAGS_SQL`] reads `sb_item`: voxvulgi_calendar depends on
+/// this crate, never the reverse.
+pub const PLACED_SQL: &str = "SELECT item_id, event_id FROM sb_placement WHERE item_id IN $ids AND state IN ['confirmed', 'by_date'];";
+/// Which of `$keys` are active events (point reads).
+pub const ACTIVE_EVENTS_SQL: &str = "SELECT VALUE event_id FROM $keys.map(|$k| type::record('sb_event', $k)) WHERE state = 'active';";
+
+#[derive(Deserialize)]
+struct Placed {
+    #[serde(deserialize_with = "item_id_text")]
+    item_id: String,
+    #[serde(default)]
+    event_id: String,
+}
+
+/// (hidden, removed, placed on an active calendar event) of each item: point reads of `sb_item`
+/// and the placements in one request, the events' states in a second only when one is placed
+/// (absent rows: none of them).
+fn flags(port: &dyn StorePort, ids: &[String]) -> Result<HashMap<String, (bool, bool, bool)>, SbError> {
     let mut out = HashMap::new();
     for chunk in ids.chunks(crate::rows::READ_CHUNK) {
-        let rows: Vec<Flags> = read_at(port, FLAGS_SQL, json!({"ids": chunk}), 0)?;
-        out.extend(rows.into_iter().map(|f| (f.item_id, (f.hidden_everywhere.unwrap_or(false), f.removed.unwrap_or(false)))));
+        let mut results = port.read(&format!("{FLAGS_SQL}\n{PLACED_SQL}"), json!({"ids": chunk}))?;
+        let mut take = |i: usize| results.get_mut(i).map(Value::take).unwrap_or(Value::Null);
+        let (rows, placed) = (take(0), take(1));
+        let rows: Vec<Flags> = serde_json::from_value(rows).map_err(|e| decode(&e.to_string()))?;
+        let placed: Vec<Placed> = if placed.is_null() { Vec::new() } else { serde_json::from_value(placed).map_err(|e| decode(&e.to_string()))? };
+        out.extend(rows.into_iter().map(|f| (f.item_id, (f.hidden_everywhere.unwrap_or(false), f.removed.unwrap_or(false), false))));
+        if placed.is_empty() {
+            continue;
+        }
+        let keys: Vec<&String> = placed.iter().map(|p| &p.event_id).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let active: std::collections::BTreeSet<String> = read_at::<Vec<String>>(port, ACTIVE_EVENTS_SQL, json!({"keys": keys}), 0)?.into_iter().collect();
+        for p in placed.into_iter().filter(|p| active.contains(&p.event_id)) {
+            out.entry(p.item_id).or_insert((false, false, false)).2 = true;
+        }
     }
     Ok(out)
 }
@@ -113,10 +142,11 @@ fn check_lane(lane: &str) -> Result<(), SbError> {
     }
 }
 
-/// Whether a row with these flags shows in `lane`: removed never; kept and small without the
-/// hidden ones; rejects with them; visible = kept and small not hidden.
-fn shows(lane: &str, row_lane: &str, hidden: bool, removed: bool) -> bool {
+/// Whether a row with these flags shows in `lane`: removed or placed on an event (D15) never; kept
+/// and small without the hidden ones; rejects with them; visible = kept and small not hidden.
+fn shows(lane: &str, row_lane: &str, (hidden, removed, placed): (bool, bool, bool)) -> bool {
     !removed
+        && !placed
         && match lane {
             "rejects" => true,
             "visible" => row_lane != "rejects" && !hidden,
@@ -168,9 +198,9 @@ pub fn shelf_page(port: &dyn StorePort, req: &ShelfRequest) -> Result<ShelfPage,
         let walked_len = walked.len();
         for (i, mut row) in walked.into_iter().enumerate() {
             cursor = Some(ShelfCursor { claim_day: row.claim_day, item_id: row.item_id.clone() });
-            let (hidden, removed) = marks.get(&row.item_id).copied().unwrap_or((false, false));
-            if shows(&req.lane, &row.lane, hidden, removed) {
-                row.hidden = hidden;
+            let flags = marks.get(&row.item_id).copied().unwrap_or((false, false, false));
+            if shows(&req.lane, &row.lane, flags) {
+                row.hidden = flags.0;
                 out.push(row);
                 if out.len() == req.limit {
                     let at_end = exhausted && i + 1 == walked_len;
@@ -213,8 +243,7 @@ pub fn shelf_days(port: &dyn StorePort, batch_id: &str, lane: &str) -> Result<Ve
     let marks = flags(port, &ids)?;
     let mut days: BTreeMap<u32, u64> = BTreeMap::new();
     for row in rows {
-        let (hidden, removed) = marks.get(&row.item_id).copied().unwrap_or((false, false));
-        if shows(lane, &row.lane, hidden, removed) {
+        if shows(lane, &row.lane, marks.get(&row.item_id).copied().unwrap_or((false, false, false))) {
             *days.entry(row.claim_day).or_default() += 1;
         }
     }
@@ -252,5 +281,6 @@ pub fn plan_statements() -> Vec<(&'static str, String, Value)> {
         ("shelf_days_all", days_sql(false), all.clone()),
         ("batch_counts", crate::commands::COUNTS_SQL.to_owned(), all),
         ("captures_of_item", format!("SELECT {} FROM sb_capture WHERE item_id = $item_id LIMIT 4;", crate::rows::CAPTURE_COLS), json!({"item_id": id})),
+        ("shelf_placed", PLACED_SQL.to_owned(), json!({"ids": [id]})),
     ]
 }

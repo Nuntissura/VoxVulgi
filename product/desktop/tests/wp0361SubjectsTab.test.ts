@@ -40,6 +40,7 @@ async function renderSubjects(t: { mock: { getter: (object: object, name: string
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await ui.findByTestId("sb-subjects-tab");
@@ -52,8 +53,11 @@ test("the page opens on Gallery; the Subjects tab lists every kind with groups, 
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const first = render(createElement(SourcebookPage, { visible: true }));
+  assert.equal(first.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected"), "true"); // WP-0362: the page opens on Calendar
+  fireEvent.click(first.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await first.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   assert.deepEqual(first.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("aria-selected"), tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class")]), [
+    ["Calendar", "false", "sb-tab-calendar", "read_only"],
     ["Gallery", "true", "sb-tab-gallery", "read_only"],
     ["Subjects", "false", "sb-tab-subjects", "read_only"],
     ["Brought in", "false", "sb-tab-brought-in", "read_only"],

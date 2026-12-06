@@ -32,6 +32,7 @@ async function renderPage(t: { mock: { getter: (object: object, name: string, ge
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-count").textContent, "120 items"));
   return ui;
@@ -219,7 +220,7 @@ test("Manage tags: rename with Undo, a held name refused with the sentence, merg
   await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-run-text").textContent, "Merged stage into red gown: 2 items."), { timeout: 3000 });
   assert.deepEqual(fake.of("sourcebook.tag.retire")[0].input, { tag_id: stage, into_tag_id: red });
   assert.equal(fake.tags.get(stage)!.state, "merged");
-  await waitFor(() => assert.equal(ui.queryByTestId(`sb-tags-row-${stage}`), null, "a merged tag leaves the list"));
+  await waitFor(() => assert.ok(ui.queryByTestId(`sb-tags-row-${stage}`) === null, "a merged tag leaves the list"));
   fireEvent.click(within(runLine(ui)).getByRole("button", { name: "Undo" }));
   await waitFor(() => assert.equal(fake.tags.get(stage)!.state, "active"), { timeout: 3000 });
   await waitFor(() => assert.ok(ui.getByTestId(`sb-tags-row-${stage}`)));

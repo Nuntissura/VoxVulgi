@@ -13,19 +13,19 @@ use voxvulgi_subjects::rows::{book_key, book_rows_by_key, source_rows, subject_r
 use voxvulgi_subjects::sync::SubscriptionRef;
 use voxvulgi_subjects::{book_plans, reads};
 
-use crate::gallery_plans::{admit, find_page, Cursor, Filters, Picked, View, WalkRow, MAX_CHUNKS, WALK_CHUNK};
+use crate::gallery_plans::{admit, find_page, Cursor, Filters, Listed, Picked, View, WalkRow, MAX_CHUNKS, WALK_CHUNK};
 
 /// At most this many member items of one source are paged (VV-0361-TD-030).
 pub const MAX_SOURCE_ITEMS: usize = 20_000;
 
-/// Reads the source of `filters.source_key` and its member items in book order (no source: none).
+/// Lists the source of `filters.source_key`: its member items in book order (no source: none).
 pub fn resolve_source(port: &dyn StorePort, filters: &mut Filters, subs: &[SubscriptionRef]) -> Result<(), SbError> {
     let Some(key) = filters.source_key.clone() else { return Ok(()) };
-    let items = match source_rows(port, &[key])?.into_iter().next() {
+    let ids = match source_rows(port, &[key])?.into_iter().next() {
         Some(source) => book_plans::source_items(port, &source, subs, MAX_SOURCE_ITEMS)?,
         None => Vec::new(),
     };
-    filters.source_items = Some(Arc::new(items));
+    filters.listed = Some(Arc::new(Listed { plan: "source_items", ids }));
     Ok(())
 }
 
@@ -52,15 +52,15 @@ pub(crate) fn book_state(port: &dyn StorePort, subject_id: &str, ids: &[String])
     Ok(book_marks(port, subject_id, ids)?.into_iter().map(|(id, r)| (id, (r.in_book, r.hidden_in_book))).collect())
 }
 
-/// The source's member items in book order (`resolve_source` must have run).
-fn source_list(filters: &Filters) -> Result<Arc<Vec<String>>, SbError> {
-    filters.source_items.clone().ok_or_else(|| SbError::invalid_input("The source of this view was not read; open the view again."))
+/// The list filter's items (`resolve_source` or the host must have filled `listed`).
+fn listed(filters: &Filters) -> Result<Arc<Listed>, SbError> {
+    filters.listed.clone().ok_or_else(|| SbError::invalid_input("The list of this view was not read; open the view again."))
 }
 
-/// The ids of `ids` in the source's member items.
-pub(crate) fn in_source(filters: &Filters, ids: &mut Vec<String>) -> Result<(), SbError> {
-    let items = source_list(filters)?;
-    let set: HashSet<&str> = items.iter().map(String::as_str).collect();
+/// The ids of `ids` in the list filter's items.
+pub(crate) fn in_listed(filters: &Filters, ids: &mut Vec<String>) -> Result<(), SbError> {
+    let listed = listed(filters)?;
+    let set: HashSet<&str> = listed.ids.iter().map(String::as_str).collect();
     ids.retain(|id| set.contains(id.as_str()));
     Ok(())
 }
@@ -103,12 +103,13 @@ pub fn book_when(port: &dyn StorePort, view: View, filters: &Filters, favourites
     Ok(Picked { rows: picked, next: at.map(|(when, id)| book_cursor(&id, when)), plan: "book_when", chunks, scanned })
 }
 
-/// "Everything from this source": its member items in book order, paged like a Find list.
-pub fn source_page(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
-    let list = source_list(filters)?;
-    let rest = Filters { source_key: None, source_items: None, ..filters.clone() };
-    let mut picked = find_page(port, view, &rest, favourites, &list, cursor, limit)?;
-    picked.plan = "source_items";
+/// "Everything from this source" (WP-0362: an event's, a day range's or a place's items): the
+/// list's items in its order, paged like a Find list, under the list's plan name.
+pub fn listed_page(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
+    let listed = listed(filters)?;
+    let rest = Filters { source_key: None, event_id: None, from_day: None, to_day: None, place: None, listed: None, ..filters.clone() };
+    let mut picked = find_page(port, view, &rest, favourites, &listed.ids, cursor, limit)?;
+    picked.plan = listed.plan;
     Ok(picked)
 }
 

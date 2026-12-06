@@ -1,4 +1,5 @@
 import type { LibraryItem } from "../../components/archiver/libraryTypes";
+import type { GalleryEventMark } from "./calendarApi";
 import type { RowBook } from "./sourcebookApi";
 
 export type GalleryKind = "all" | "pictures" | "videos" | "favourites" | "hidden";
@@ -13,6 +14,8 @@ export type GalleryItem = LibraryItem & {
   sb_tag_ids?: string[]; sb_tag_more?: number; sb_match?: string | null;
   /** WP-0361 marks: up to 3 subjects whose book holds the item and how many more; with a Subject filter, that book's row. */
   sb_who?: string[]; sb_who_more?: number; sb_book?: RowBook | null;
+  /** WP-0362 (VV-0362-TD-034): the event the item sits on (confirmed or by date), or null. */
+  sb_event?: GalleryEventMark | null;
 };
 
 export const SB_IDS = {
@@ -193,7 +196,104 @@ export const SB_IDS = {
   viewerBroughtIn: "sb-viewer-brought-in",
   viewerOldList: "sb-viewer-old-list",
   viewerBroughtInCopy: "sb-viewer-brought-in-copy.",
+  // WP-0362 decision ui-ids with decision s0-gaps (8, 9): the Calendar tab, the event page, No event yet, attach from batch, the
+  // viewer's events and the gallery's Event, When and Where filters. Ids ending in "-" or "." are prefixes for an event id, a
+  // YYYYMMDD day, a field name, a year-month or a 1-based number; every id is unique on its screen.
+  tabCalendar: "sb-tab-calendar",
+  calHelp: "sb-cal-help",
+  calHelpClose: "sb-cal-help-close",
+  calWho: "sb-cal-who",
+  calSwitchEvents: "sb-cal-switch-events",
+  calSwitchUnplaced: "sb-cal-switch-unplaced",
+  calShowAll: "sb-cal-show-all",
+  calShowAllLink: "sb-cal-show-all-link",
+  calAddLine: "sb-cal-add-line",
+  calAddSave: "sb-cal-add-save",
+  calChipDrop: "sb-cal-chip-drop-",
+  calStrip: "sb-cal-strip-",
+  calMoreYears: "sb-cal-more-years",
+  calNewerYears: "sb-cal-strip-newer",
+  calStripOneLine: "sb-cal-strip-one-line",
+  calStripShow: "sb-cal-strip-show",
+  calRow: "sb-cal-row-",
+  calRowConfirm: "sb-cal-row-confirm-",
+  calRowConfirmNamed: "sb-cal-row-confirm-named-",
+  calAroundClear: "sb-cal-around-clear",
+  calImportOpen: "sb-cal-import-open",
+  calImportFolder: "sb-cal-import-folder",
+  calImportCheck: "sb-cal-import-check",
+  calImportStop: "sb-cal-import-stop",
+  calImportCancel: "sb-cal-import-cancel",
+  calImportNotEvents: "sb-cal-import-not-events",
+  calImportSubject: "sb-cal-import-subject",
+  calImportStart: "sb-cal-import-start",
+  calImportConfirmAuthority: "sb-cal-import-confirm-authority",
+  calImportRemove: "sb-cal-import-remove",
+  calFolded: "sb-cal-folded-",
+  calNotesFolder: "sb-cal-notes-folder",
+  calNotesFolderPath: "sb-cal-notes-folder-path",
+  calNotesFolderSave: "sb-cal-notes-folder-save",
+  calNotesFolderCancel: "sb-cal-notes-folder-cancel",
+  calNotesRefresh: "sb-cal-notes-refresh",
+  calNotesMatch: "sb-cal-notes-match-",
+  calSync: "sb-cal-sync",
+  eventBack: "sb-event-back",
+  eventEdit: "sb-event-edit-",
+  eventSave: "sb-event-save",
+  eventConfirm: "sb-event-confirm",
+  eventUnconfirm: "sb-event-unconfirm",
+  eventDelete: "sb-event-delete",
+  eventDeleteConfirm: "sb-event-delete-confirm",
+  eventDeleteCancel: "sb-event-delete-cancel",
+  eventMerge: "sb-event-merge",
+  eventMergeFilter: "sb-event-merge-filter",
+  eventMergePick: "sb-event-merge-pick-",
+  eventMergeCancel: "sb-event-merge-cancel",
+  eventConfirmNamed: "sb-event-confirm-named",
+  eventLookOthers: "sb-event-look-others",
+  eventAttach: "sb-event-attach",
+  eventAttachLink: "sb-event-attach-link",
+  eventAttachChoose: "sb-event-attach-choose",
+  eventAttachSave: "sb-event-attach-save",
+  eventAttachCancel: "sb-event-attach-cancel",
+  eventAttachmentRemove: "sb-event-attachment-remove-",
+  eventAttachmentCopy: "sb-event-attachment-copy-",
+  eventAttachmentOpen: "sb-event-attachment-open-",
+  eventAttachmentsAll: "sb-event-attachments-all",
+  eventOldRows: "sb-event-old-rows",
+  unplacedDay: "sb-unplaced-day-",
+  unplacedPlace: "sb-unplaced-place-",
+  unplacedMore: "sb-unplaced-more-",
+  shelfPlace: "sb-shelf-place-",
+  adoptAttachEvents: "sb-adopt-attach-events",
+  adoptAttachSubject: "sb-adopt-attach-subject",
+  adoptAttachDays: "sb-adopt-attach-days",
+  adoptAttachStart: "sb-adopt-attach-start",
+  adoptAttachCancel: "sb-adopt-attach-cancel",
+  viewerEvent: "sb-viewer-event",
+  viewerEventYes: "sb-viewer-event-yes",
+  viewerEventNo: "sb-viewer-event-no",
+  viewerEventUndo: "sb-viewer-event-undo",
+  galleryFilterEvent: "sb-gallery-filter-event",
+  galleryEventPick: "sb-gallery-filter-event.",
+  galleryEventSearch: "sb-gallery-event-search",
+  galleryFilterWhen: "sb-gallery-filter-when",
+  galleryWhenFrom: "sb-gallery-when-from",
+  galleryWhenTo: "sb-gallery-when-to",
+  galleryWhenApply: "sb-gallery-when-apply",
+  galleryWhenClear: "sb-gallery-when-clear",
+  galleryFilterWhere: "sb-gallery-filter-where",
+  galleryWherePlace: "sb-gallery-where-place",
+  galleryWhereApply: "sb-gallery-where-apply",
+  galleryWhereClear: "sb-gallery-where-clear",
+  galleryEventRemove: "sb-gallery-filter-event-remove",
+  galleryWhenRemove: "sb-gallery-filter-when-remove",
+  galleryWhereRemove: "sb-gallery-filter-where-remove",
+  statusUndo: "sb-status-undo",
 } as const;
+
+/** WP-0362: the n-th (1-based) of several same controls on one screen: the plain id for the first, `<id>-<n>` after it. */
+export const nthId = (id: string, n: number) => (n <= 1 ? id : `${id}-${n}`);
 
 /** The agent id of a per-tag, per-album or per-item control: an SB_IDS prefix plus the id. */
 export const idFor = (prefix: string, id: string) => `${prefix}${id}`;
@@ -299,8 +399,10 @@ export function bookDateText(book: Pick<RowBook, "when_ms" | "when_basis"> | nul
 export function captionLines(item: GalleryItem, inBook = false): { title: string; line: string } {
   // A lean row has no canonical service yet; its line shows the date alone until the full row arrives.
   const source = item.sb_full === false ? "" : sourceLabel(item);
-  const date = inBook && item.sb_book ? bookDateText(item.sb_book) : formatDay(item.created_at_ms);
-  return { title: itemTitle(item), line: [source, date].filter(Boolean).join(" · ") };
+  // WP-0362 (VV-0362-POLICY-040): an item on an event is dated by the event's day ("by date" until confirmed) and placed by its city.
+  const event = item.sb_event ?? null;
+  const date = event ? `${event.day_text}${event.state === "by_date" ? " by date" : ""}` : inBook && item.sb_book ? bookDateText(item.sb_book) : formatDay(item.created_at_ms);
+  return { title: itemTitle(item), line: [source, date, event?.city ?? ""].filter(Boolean).join(" · ") };
 }
 
 /** m:ss or h:mm:ss; empty when the length is unknown. */
@@ -363,7 +465,7 @@ export const SNAPSHOT_SETTLE_EVENT = "agent-snapshot-settle";
 export type SnapshotSettleAnswer = { requestId: string; settled: boolean; waitedMs: number; reason?: "no_gallery" };
 
 /** WP-0361: which Sourcebook tab is on screen; SourcebookPage keeps it current (decision D-2026-12-04-wp0361-mt05-gaps, 11). */
-const sourcebookSurface = { visible: false, tab: "gallery", shelf: false };
+const sourcebookSurface = { visible: false, tab: "gallery", shelf: false, calendarTiles: false };
 export function setSourcebookSurface(next: { visible: boolean; tab: string }) {
   sourcebookSurface.visible = next.visible;
   sourcebookSurface.tab = next.tab;
@@ -373,11 +475,19 @@ export function setSourcebookShelf(mounted: boolean) {
   sourcebookSurface.shelf = mounted;
 }
 /**
- * True while the Sourcebook page is shown on a tab without the gallery grid (Subjects, a subject's page, and the Brought in
- * tab until its shelf mounts).
+ * WP-0362 (VV-0362-TD-047): a Calendar tile grid (the list's rows, an event's pictures, No event yet) is mounted as the registry's
+ * grid; until then the Calendar answers no_gallery.
+ */
+export function setSourcebookCalendarTiles(mounted: boolean) {
+  sourcebookSurface.calendarTiles = mounted;
+}
+/**
+ * True while the Sourcebook page is shown on a tab without the gallery grid (Subjects, a subject's page, the Brought in tab
+ * until its shelf mounts, and the Calendar until a tile grid of it mounts).
  */
 export const galleryGridAbsent = (): boolean =>
-  sourcebookSurface.visible && sourcebookSurface.tab !== "gallery" && !(sourcebookSurface.tab === "brought_in" && sourcebookSurface.shelf);
+  sourcebookSurface.visible && sourcebookSurface.tab !== "gallery" && !(sourcebookSurface.tab === "brought_in" && sourcebookSurface.shelf) &&
+  !(sourcebookSurface.tab === "calendar" && sourcebookSurface.calendarTiles);
 
 /**
  * Answers one `agent-snapshot-settle {request_id}`: after the tiles-settled wait while the gallery is the

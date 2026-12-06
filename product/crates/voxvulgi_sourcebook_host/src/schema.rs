@@ -51,6 +51,8 @@ pub struct SchemaReport {
     pub subject_index_ms: u64,
     /// WP-0365: time of the bring-in tables and indexes, after the subject DEFINEs (VV-0365-TD-032).
     pub adopt_index_ms: u64,
+    /// WP-0362: time of the calendar tables and indexes, after the bring-in DEFINEs (VV-0362-TD-044).
+    pub calendar_index_ms: u64,
     pub repair: RepairReport,
     pub saves_enabled: bool,
     pub reason: Option<String>,
@@ -107,6 +109,9 @@ impl Host {
         let index_started = Instant::now();
         store.define(voxvulgi_adopt::ADOPT_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let adopt_index_ms = index_started.elapsed().as_millis() as u64;
+        let index_started = Instant::now();
+        store.define(voxvulgi_calendar::CALENDAR_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        let calendar_index_ms = index_started.elapsed().as_millis() as u64;
         let _ = VIOLATION_TRACE.set(Arc::clone(&trace));
         lock_order::set_violation_sink(report_violation);
         // WP-0364 store binding: this store's id (sb_meta:store, created once).
@@ -196,6 +201,8 @@ impl Host {
                 }
             }
         }
+        // WP-0362: pasted pictures' own staging names older than an hour, after the repair, outside the save gate.
+        voxvulgi_calendar::attach::sweep_staging(&data_root(paths), now_ms());
         if reason.is_some() {
             host.saves.set(false, reason.clone());
         }
@@ -205,6 +212,7 @@ impl Host {
             tag_index_ms,
             subject_index_ms,
             adopt_index_ms,
+            calendar_index_ms,
             repair,
             saves_enabled: reason.is_none(),
             reason,
@@ -212,7 +220,7 @@ impl Host {
         };
         host.emit("sourcebook_schema", json!({
             "defined": report.defined, "tag_defined": names_of(tag_statements()), "kind_index_ms": report.kind_index_ms, "tag_index_ms": report.tag_index_ms, "elapsed_ms": report.elapsed_ms,
-            "subject_index_ms": report.subject_index_ms, "subject_defined": names_of(SUBJECT_SCHEMA.iter().copied()), "adopt_index_ms": report.adopt_index_ms,
+            "subject_index_ms": report.subject_index_ms, "subject_defined": names_of(SUBJECT_SCHEMA.iter().copied()), "adopt_index_ms": report.adopt_index_ms, "calendar_index_ms": report.calendar_index_ms,
             "saves_enabled": report.saves_enabled, "reason": report.reason,
         }), if report.saves_enabled { "info" } else { "warn" });
         Ok((host, report))

@@ -34,6 +34,7 @@ async function openTab(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   fireEvent.click(ui.getByRole("tab", { name: "Brought in" }));
   return ui;
@@ -45,7 +46,7 @@ const pages = () => fake.of("sourcebook.adopt.page").map((call) => call.input);
 test("the third tab Brought in follows Gallery and Subjects; its help names the tab; the snapshot settle answers no_gallery until the shelf mounts, then waits for its tiles", async (t) => {
   const ui = await openTab(t);
   assert.deepEqual(ui.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class"), tab.getAttribute("aria-selected")]), [
-    ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Brought in", "sb-tab-brought-in", "read_only", "true"],
+    ["Calendar", "sb-tab-calendar", "read_only", "false"], ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Brought in", "sb-tab-brought-in", "read_only", "true"],
   ]);
   assert.ok(await ui.findByTestId("sb-adopt-empty"));
   assert.equal(ui.getByTestId("sb-page-gallery").getAttribute("data-tab"), "brought_in");
@@ -143,7 +144,7 @@ test("pages continue from the server's keyset cursor as the shelf scrolls; Selec
   fireEvent.click(within(bar).getByRole("button", { name: "Hide everywhere" }));
   await waitFor(() => assert.equal(fake.of("sourcebook.item.hidden.set").length, 1));
   assert.deepEqual([...(fake.of("sourcebook.item.hidden.set")[0].input.item_ids as string[])].sort(), Array.from({ length: 12 }, (_, index) => `item-${String(index).padStart(3, "0")}`));
-  await waitFor(() => assert.equal(ui.queryByTestId("sb-selection-bar"), null));
+  await waitFor(() => assert.ok(ui.queryByTestId("sb-selection-bar") === null));
   await waitFor(() => assert.ok(within(ui.getByTestId("sb-gallery-run-line")).getByText("Hidden everywhere: 12 items.")));
   assert.ok(within(ui.getByTestId("sb-gallery-run-line")).getByRole("button", { name: "Undo" }), "the existing session Undo");
 });
@@ -164,7 +165,7 @@ test("the shelf's viewer: the existing viewer over the lane, its scope, the Brou
   fireEvent.click(within(viewer).getByRole("button", { name: "Next" }));
   await waitFor(() => assert.equal(ui.getByTestId("sb-viewer-position").textContent, "2 / 40"));
   fireEvent.keyDown(dom.window, { key: "Escape" });
-  await waitFor(() => assert.equal(ui.queryByRole("dialog"), null));
+  await waitFor(() => assert.ok(ui.queryByRole("dialog") === null));
   fireEvent.click(within(ui.getByRole("group", { name: "Folder" })).getByRole("button", { name: "Your rejects" }));
   await waitFor(() => assert.equal(shelf(ui).querySelectorAll(".sb-tile").length, 10));
   fireEvent.click(shelf(ui).querySelector(".sb-tile-open")!);

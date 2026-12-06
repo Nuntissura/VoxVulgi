@@ -65,7 +65,7 @@ pub(crate) fn capture_fields(row: &CaptureRow, rev: u64, new: bool, ctx: &SaveCo
 pub(crate) fn batch_fields(row: &BatchRow, rev: u64, new: bool, ctx: &SaveContext) -> (Value, Value) {
     let mut fields = json!({
         "batch_id": row.batch_id, "format": row.format, "lists": row.lists, "state": row.state, "runs": row.runs,
-        "started_at_ms": row.started_at_ms, "finished_at_ms": row.finished_at_ms, "planned": row.planned, "failed": row.failed,
+        "started_at_ms": row.started_at_ms, "finished_at_ms": row.finished_at_ms, "planned": row.planned, "failed": row.failed, "book_subject_id": row.book_subject_id,
         "rev": rev, "field_save": {"batch_def": ctx.save_id},
     });
     if new {

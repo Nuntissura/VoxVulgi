@@ -55,7 +55,7 @@ fn batch(state: &str, runs: u64) -> BatchRow {
         root_display: "D:\\x".into(), store_root: "a:b".into(),
         lists: json!({"media_items": {"sha256": "ab".repeat(32), "rows": 42}, "sub1080": null, "roster": {"sha256": "cd".repeat(32), "accounts": 3, "handles": [{"handle": "summer", "kind": "fansite"}]}}),
         state: state.into(), runs, started_at_ms: 1_764_000_000_000, finished_at_ms: (state == "done").then_some(1_764_000_100_000), planned: 3, failed: 0,
-        rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None,
+        rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None, book_subject_id: None,
     }
 }
 
@@ -129,7 +129,7 @@ fn wp0365_repair_reads_back_every_adopt_field() {
     crashed.extend(save(&store, plan_batch(&store, &running, &ctx(5)).unwrap(), &mut lines, true));
     let mut unknown = lines[0].clone();
     unknown.seq = lines.len() as u64 + 1;
-    unknown.kind = EntryKind::from_wire("event.place");
+    unknown.kind = EntryKind::from_wire("future.kind");
     lines.push(unknown);
     let (read, gone) = read_rows(&store, &lines).unwrap();
     let plan = plan_repair(&lines, &read, &gone);

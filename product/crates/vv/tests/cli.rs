@@ -487,7 +487,7 @@ fn subject_source() -> PathBuf {
     journal.append(&[book(EntryKind::BookHidden, 0, P1, 2, json!(true))]).unwrap();
     journal.append(&[keyed(EntryKind::NoteText, &[("target_kind", "subject"), ("subject_id", P1)], 1, json!("her note"))]).unwrap();
     journal.append(&[draft(EntryKind::NoteText, 9, 1, json!("item note"), false)]).unwrap();
-    journal.append(&[keyed(EntryKind::from_wire("event.place"), &[("event_id", "e1")], 1, json!("Seoul"))]).unwrap();
+    journal.append(&[keyed(EntryKind::from_wire("future.kind"), &[("event_id", "e1")], 1, json!("Seoul"))]).unwrap();
     journal.append(&[keyed(EntryKind::SubjectState, &[("subject_id", P2)], 2, json!("deleted"))]).unwrap();
     dir.join("safety_copy")
 }
@@ -544,7 +544,7 @@ fn wp0361_vv_verify_counts_subject_kinds() {
     let out = vv(&["verify", s(&src)]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let report = json_out(&out);
-    for (kind, lines) in [("subject.names", 3), ("subject.info", 3), ("subject.state", 4), ("subject.member", 1), ("source.def", 1), ("source.link", 1), ("book.member", 4), ("book.hidden", 1), ("note.text", 2), ("event.place", 1)] {
+    for (kind, lines) in [("subject.names", 3), ("subject.info", 3), ("subject.state", 4), ("subject.member", 1), ("source.def", 1), ("source.link", 1), ("book.member", 4), ("book.hidden", 1), ("note.text", 2), ("future.kind", 1)] {
         assert_eq!(report["lines_per_kind"][kind], json!(lines), "{kind}");
     }
     assert_eq!(report["unknown_kind_lines"], json!(1));
@@ -553,7 +553,7 @@ fn wp0361_vv_verify_counts_subject_kinds() {
     for (kind, facts) in [("subject.names", 3), ("subject.info", 3), ("subject.state", 3), ("subject.member", 1), ("source.def", 1), ("source.link", 1), ("book.member", 4), ("book.hidden", 1), ("note.text (subjects)", 1), ("note.text", 1)] {
         assert_eq!(per_kind[kind], json!(facts), "{kind}");
     }
-    assert!(per_kind.get("event.place").is_none(), "an unknown kind has no facts");
+    assert!(per_kind.get("future.kind").is_none(), "an unknown kind has no facts");
     // the earlier copies report no unknown lines
     assert_eq!(json_out(&vv(&["verify", s(&tagged_source())]))["unknown_kind_lines"], json!(0));
 }

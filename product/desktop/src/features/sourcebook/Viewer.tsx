@@ -8,6 +8,7 @@ import type { GalleryState } from "./Gallery";
 import { NoteEditor } from "./NoteEditor";
 import { SourcebookHelp } from "./SourcebookHelp";
 import { ViewerBroughtIn } from "./ViewerBroughtIn";
+import { ViewerEvents } from "./ViewerEvents";
 import { ViewerMoves, ViewerTagRows, useViewerTags } from "./ViewerTags";
 import { ViewerBookButton, ViewerBookStatus, ViewerWhoRows, useViewerWho } from "./ViewerWho";
 import { SB_IDS, SLIDESHOW_INTERVAL_MS, hasTile, itemTitle, kindWord, mediaKind, nextSlideshowIndex, viewerFacts } from "./galleryModel";
@@ -173,6 +174,7 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
       <div className="sb-viewer-about">
       {item && !full ? <p className="sb-viewer-wait" role="status" data-testid="sb-viewer-details-wait">{gallery.status.fullError ? `Could not load the details: ${gallery.status.fullError}` : "Loading details…"}</p> : null}
       {item ? <ViewerWhoRows who={who} /> : null}
+      {item ? <ViewerEvents itemId={item.id} /> : null}
       {item ? <ViewerBroughtIn itemId={item.id} /> : null}
       <dl className="sb-facts" data-testid="sb-viewer-facts" data-full-row={full ? "true" : "false"}>
         {facts.map((fact) => <div key={fact.label} className="sb-fact">

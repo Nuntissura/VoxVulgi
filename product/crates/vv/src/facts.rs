@@ -11,14 +11,19 @@
 //! WP-0365 (VV-0365-TD-031): captures and batches of old jobs brought in fold with the journal
 //! crate's `AdoptFolder`; the header gains `batches` and one `{capture}` line per capture follows the
 //! item lines when the copy holds any, so the files of earlier copies stay byte-identical.
+//! WP-0362 (VV-0362-TD-039): the eight calendar kinds fold with the journal crate's
+//! `CalendarFolder`; the header gains `imports`, `events` and `vault_links` and one `{placement}`
+//! and `{attachment}` line each follows the captures when the copy holds any; `event.place` values
+//! the item fold also sees are left out of the items (placements have their own lines).
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use voxvulgi_journal::{
-    check_source, encode_canonical, fold_source, AdoptDefinitions, AdoptFolder, DefinitionFolder, FoldValue, ItemFacts, ItemFolder, JournalError, SourceSummary,
-    SubjectDefinitions, SubjectFolder, TagFacts,
+    check_source, encode_canonical, fold_source, AdoptDefinitions, AdoptFolder, CalendarFolder, DefinitionFolder, FoldValue, FoldedCalendar, ItemFacts, ItemFolder, JournalError,
+    SourceSummary, SubjectDefinitions, SubjectFolder, TagFacts,
 };
+use voxvulgi_kernel::EntryKind;
 
 /// Facts of the good lines (seq 1 to `summary.last_good_seq`).
 pub struct Facts {
@@ -32,6 +37,8 @@ pub struct Facts {
     pub unknown_kind_lines: u64,
     /// WP-0365: captures and batches of old jobs brought in.
     pub adopt: AdoptDefinitions,
+    /// WP-0362: events, placements, attachments, old-job event imports and notes matches.
+    pub calendar: FoldedCalendar,
     at_ms: BTreeMap<u64, i64>,
 }
 
@@ -42,6 +49,7 @@ pub fn read_facts(dir: &Path) -> Result<Facts, JournalError> {
     let mut definitions = DefinitionFolder::default();
     let mut subjects = SubjectFolder::default();
     let mut adopt = AdoptFolder::default();
+    let mut calendar = CalendarFolder::default();
     let mut at_ms = BTreeMap::new();
     fold_source(dir, &summary, &mut |line| {
         at_ms.insert(line.seq, line.at_ms);
@@ -49,9 +57,15 @@ pub fn read_facts(dir: &Path) -> Result<Facts, JournalError> {
         definitions.push(line);
         subjects.push(line);
         adopt.push(line);
+        calendar.push(line);
     })?;
     let unknown_kind_lines = folder.unknown_kind_lines();
-    Ok(Facts { summary, items: folder.finish(), tags: definitions.finish(), subjects: subjects.finish(), unknown_kind_lines, adopt: adopt.finish(), at_ms })
+    let mut items = folder.finish();
+    for facts in items.values_mut() {
+        facts.values.remove(&EntryKind::EventPlace);
+    }
+    items.retain(|_, f| !f.values.is_empty() || !f.links.is_empty() || !f.books.is_empty());
+    Ok(Facts { summary, items, tags: definitions.finish(), subjects: subjects.finish(), unknown_kind_lines, adopt: adopt.finish(), calendar: calendar.finish(), at_ms })
 }
 
 impl Facts {
@@ -116,7 +130,40 @@ impl Facts {
         }
         self.adopt.captures.values().filter(|c| c.value.is_some()).for_each(|_| count("capture.def"));
         self.adopt.batches.values().filter(|b| b.value.is_some()).for_each(|_| count("batch.def"));
+        let c = &self.calendar;
+        for e in c.events.values() {
+            for (fact, kind) in [(&e.def, "event.def"), (&e.origin, "event.origin"), (&e.confirm, "event.confirm"), (&e.state, "event.state")] {
+                if fact.is_some() {
+                    count(kind);
+                }
+            }
+        }
+        c.placements.values().for_each(|_| count("event.place"));
+        c.attachments.values().for_each(|_| count("event.attach"));
+        c.imports.values().for_each(|_| count("calendar.import"));
+        c.vault_links.values().for_each(|_| count("vault.link"));
         out
+    }
+
+    /// WP-0362: the header's `imports`, `events` and `vault_links` and the `{placement}` and
+    /// `{attachment}` lines (each record its after values with its ids, `seq` and `at_ms`).
+    pub fn calendar_lists(&self) -> (Vec<(&'static str, Value)>, Vec<Value>) {
+        let c = &self.calendar;
+        let events: Vec<Value> = c.events.values().map(|e| {
+            let part = |v: &Option<FoldValue>| self.adopt_record(&[], v);
+            json!({"event_id": e.event_id, "def": part(&e.def), "origin": part(&e.origin), "confirm": part(&e.confirm), "state": part(&e.state)})
+        }).collect();
+        let imports: Vec<Value> = c.imports.values().map(|i| self.adopt_record(&[("import_id", &i.import_id)], &i.value)).collect();
+        let links: Vec<Value> = c.vault_links.values().map(|l| self.adopt_record(&[("vault_id", &l.vault_id)], &l.value)).collect();
+        let header = [("imports", imports), ("events", events), ("vault_links", links)].into_iter().filter(|(_, l)| !l.is_empty()).map(|(n, l)| (n, Value::Array(l))).collect();
+        let mut lines: Vec<Value> = c.placements.values().map(|p| {
+            let id = &p.identity;
+            let mut record = self.adopt_record(&[("event_id", &p.event_id), ("item_id", &id.item_id)], &p.value);
+            record["identity"] = json!({"hash": id.hash, "service": id.service, "media_id": id.media_id, "media_path": id.media_path, "item_id": id.item_id});
+            json!({"placement": record})
+        }).collect();
+        lines.extend(c.attachments.values().map(|a| json!({"attachment": self.adopt_record(&[("attachment_id", &a.attachment_id), ("event_id", &a.event_id)], &a.value)})));
+        (header, lines)
     }
 
     fn at(&self, value: &FoldValue) -> i64 {
@@ -279,14 +326,18 @@ impl Facts {
         if !self.adopt.batches.is_empty() {
             header["batches"] = self.batches_value();
         }
+        let (calendar_header, calendar_lines) = self.calendar_lists();
+        for (name, list) in calendar_header {
+            header[name] = list;
+        }
         let mut out = encode_canonical(&header)?;
         out.push(b'\n');
         for facts in self.items.values() {
             out.extend(encode_canonical(&self.item_value(facts))?);
             out.push(b'\n');
         }
-        for capture in self.capture_values(None) {
-            out.extend(encode_canonical(&capture)?);
+        for line in self.capture_values(None).into_iter().chain(calendar_lines) {
+            out.extend(encode_canonical(&line)?);
             out.push(b'\n');
         }
         Ok(out)

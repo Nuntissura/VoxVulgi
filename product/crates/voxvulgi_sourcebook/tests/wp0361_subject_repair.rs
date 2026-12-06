@@ -101,7 +101,7 @@ fn wp0361_repair_every_new_kind_read_back() {
     // A line of a kind this build does not know (a later packet's) is skipped and counted.
     let mut unknown = lines[0].clone();
     unknown.seq = lines.len() as u64 + 1;
-    unknown.kind = EntryKind::from_wire("event.place");
+    unknown.kind = EntryKind::from_wire("future.kind");
     lines.push(unknown);
     let (rows, gone) = read_rows(&store, &lines).unwrap();
     let plan = plan_repair(&lines, &rows, &gone);

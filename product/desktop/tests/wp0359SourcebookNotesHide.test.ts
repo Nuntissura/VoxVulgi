@@ -139,6 +139,7 @@ async function renderPage(t: { mock: { getter: (object: object, name: string, ge
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: "Open picture 1: Fan sign" });
   return ui;
 }
@@ -364,7 +365,11 @@ test("tiles show lean rows at once and take the full row when it arrives; the vi
   gone.add("item-c");
   fireEvent.click(within(ui.getByRole("group", { name: "Kind" })).getByRole("button", { name: "Pictures" }));
   const pagesBefore = writes("sourcebook.gallery.page").length;
-  await waitFor(() => assert.equal(ui.getByTestId("sb-gallery-count").textContent, "1 item"));
-  assert.equal(ui.queryByRole("button", { name: /Airport/ }), null, "the gone item left the view");
+  // The count and the grid change in separate renders, so wait for both. Compare presence, not the node:
+  // a failing assert.equal on a DOM node makes Node 24 inspect the whole React tree (depth 1000) and run out of memory.
+  await waitFor(() => {
+    assert.equal(ui.getByTestId("sb-gallery-count").textContent, "1 item");
+    assert.equal(ui.queryByRole("button", { name: /Airport/ }) === null, true, "the gone item left the view");
+  });
   assert.ok(writes("sourcebook.gallery.page").length >= pagesBefore + 2, "the view was read again after the gone report");
 });

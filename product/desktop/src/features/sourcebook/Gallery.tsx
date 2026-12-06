@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { VirtualCollection } from "../../components/VirtualCollection";
 import { UI_PREFERENCES_CHANGED, safeLocalStorageGet, verifiedLocalStorageSet } from "../../lib/persist";
 import { usePagedRows } from "../../lib/usePagedRows";
@@ -10,9 +10,9 @@ import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFo
 import { GalleryTile } from "./GalleryTile";
 import { SelectionBar, type SelectionAction } from "./SelectionBar";
 import { FilterLine, SubjectMenu, useBookOpen, useBookUpdate } from "./SubjectMenu";
-import { TagDrawer, TagMenu } from "./TagMenus";
+import { POP_GAP, POP_WIDTH, TagDrawer, TagMenu, frameBox, placePopover, type PopoverPlace } from "./TagMenus";
 import { createSubjectCatalog, labelOf, tileWhoText } from "./subjectCatalog";
-import { GALLERY_PAGE_SIZE, createGalleryCollection, exactTotal, galleryCountText, galleryRequest, galleryTotalText, isFullRow } from "./galleryCollection";
+import { GALLERY_PAGE_SIZE, createGalleryCollection, exactTotal, galleryCountText, galleryRequest, galleryTotalText, isFullRow, type GalleryCall } from "./galleryCollection";
 import {
   CAPTIONS_KEY,
   FIND_DELAY_MS,
@@ -23,6 +23,7 @@ import {
   clampTileSize,
   groupDigits,
   hasTile,
+  idFor,
   mediaKind,
   nextSlideshowIndex,
   tileColumns,
@@ -30,7 +31,8 @@ import {
   type GalleryKind,
   type MediaKind,
 } from "./galleryModel";
-import { MAX_SELECTION, MAX_TAG_FILTERS, defineTag, toSourcebookError, type TagKind } from "./sourcebookApi";
+import { MAX_SELECTION, MAX_TAG_FILTERS, defineTag, sourcebookInvoke, sourcebookRequestId, toSourcebookError, type TagKind } from "./sourcebookApi";
+import { dayFromText, dayText, isoDay, readCalendarPage, todayOf, type EventRowAnswer } from "./calendarApi";
 import { createTagCatalog, tileTagText } from "./tagCatalog";
 
 const GRID_GAP = 12;
@@ -44,8 +46,29 @@ function withMarks(lean: GalleryItem, full: GalleryItem | undefined): GalleryIte
   const keep = (full.sb_match == null && lean.sb_match != null) || (full.sb_tag_ids === undefined && lean.sb_tag_ids !== undefined);
   const merged = keep ? { ...full, sb_match: full.sb_match ?? lean.sb_match, sb_tag_ids: full.sb_tag_ids ?? lean.sb_tag_ids, sb_tag_more: full.sb_tag_more ?? lean.sb_tag_more } : full;
   const keepWho = (full.sb_who === undefined && lean.sb_who !== undefined) || (full.sb_book == null && lean.sb_book != null);
-  return keepWho ? { ...merged, sb_who: full.sb_who ?? lean.sb_who, sb_who_more: full.sb_who_more ?? lean.sb_who_more, sb_book: full.sb_book ?? lean.sb_book } : merged;
+  const withWho = keepWho ? { ...merged, sb_who: full.sb_who ?? lean.sb_who, sb_who_more: full.sb_who_more ?? lean.sb_who_more, sb_book: full.sb_book ?? lean.sb_book } : merged;
+  // WP-0362: the event mark (sb_event) of the page row stays on the full row.
+  return full.sb_event === undefined && lean.sb_event !== undefined ? { ...withWho, sb_event: lean.sb_event } : withWho;
 }
+
+/**
+ * WP-0362 (VV-0362-POLICY-039, TD-034; decision gallery-viewer): the Event, When and Where filters go to sourcebook.gallery.page and
+ * .count as event_id, from_day, to_day and place; tag, album, subject and Find still apply on top.
+ */
+export type EventFilters = { event: { id: string; name: string } | null; when: { from: number; to: number } | null; place: string | null };
+export const NO_EVENT_FILTERS: EventFilters = { event: null, when: null, place: null };
+export function eventFilterInput(filters: EventFilters): Record<string, unknown> {
+  return {
+    ...(filters.event ? { event_id: filters.event.id } : {}),
+    ...(filters.when ? { from_day: filters.when.from, to_day: filters.when.to } : {}),
+    ...(filters.place ? { place: filters.place } : {}),
+  };
+}
+export const hasEventFilters = (filters: EventFilters) => Boolean(filters.event || filters.when || filters.place);
+export const WHEN_WHERE_HINT = "Date range and place pick pictures by the event they are placed on; pictures with no event are under No event yet.";
+export const VIEW_RUN_EVENT_TEXT = "Tag this view… and Send to Facial… do not take the Event, When or Where filter yet; remove those filters, or pick the pictures with Select.";
+/** "1 Nov 2025 – 31 Dec 2025". */
+export const whenText = (when: { from: number; to: number }) => `${dayText(when.from, { weekday: false })} – ${dayText(when.to, { weekday: false })}`;
 
 function readPreference(key: string): string | null {
   try {
@@ -94,6 +117,8 @@ export function useGallery(visible: boolean) {
   const subjectsState = useSyncExternalStore(subjects.subscribe, subjects.snapshot);
   const [whoMarks, setWhoMarks] = useState<ReadonlyMap<string, string[]>>(() => new Map());
   const [refreshWanted, setRefreshWanted] = useState(0);
+  const [eventFilters, setEventFilters] = useState<EventFilters>(NO_EVENT_FILTERS);
+  const [filterLabel, setFilterLabel] = useState<string | null>(null);
   const [range, setRange] = useState<[number, number]>([0, 0]);
   const [grid, setGrid] = useState({ width: 0, height: 0 });
   const rangeRef = useRef<[number, number]>([0, 0]);
@@ -121,8 +146,19 @@ export function useGallery(visible: boolean) {
   const favouriteIds = kind === "favourites" ? [...favourites] : [];
   const sourceKey = source?.key ?? null;
   const request = useMemo(() => galleryRequest(kind, query, favouriteIds, { tagIds, albumId, subjectId, sourceKey }), [kind, query, favouriteIds.join("\n"), tagIds.join("\n"), albumId, subjectId, sourceKey]);
-  const queryKey = useMemo(() => JSON.stringify(request), [request]);
-  const collection = useMemo(() => createGalleryCollection(request), [request]);
+  const eventInput = useMemo(() => eventFilterInput(eventFilters), [eventFilters]);
+  const eventKey = JSON.stringify(eventInput);
+  const queryKey = useMemo(() => JSON.stringify({ ...request, ...eventInput }), [request, eventKey]);
+  // The page and count calls carry the event filters; the collection pages the event list like a source view (server order).
+  const call = useMemo<GalleryCall>(() => <T,>(command: string, input: Record<string, unknown>, view: GalleryKind) => {
+    const filtered = command === "sourcebook.gallery.page" || command === "sourcebook.gallery.count";
+    return sourcebookInvoke<T>(command, filtered ? { ...input, ...eventInput } : input, { requestId: sourcebookRequestId(command, view) }).then((answer) => {
+      if (command === "sourcebook.gallery.page" && !input.cursor) setFilterLabel(typeof (answer as { filter_label?: unknown })?.filter_label === "string" ? (answer as { filter_label: string }).filter_label : null);
+      return answer;
+    });
+  }, [eventKey]);
+  // Without an Event, When or Where filter the collection calls the backend as before; with one, through `call`.
+  const collection = useMemo(() => (eventKey === "{}" ? createGalleryCollection(request) : createGalleryCollection(request, call)), [request, call]);
   const rows = usePagedRows<GalleryItem>({ queryKey, enabled: visible, pageSize: GALLERY_PAGE_SIZE, loadPage: collection.loadPage });
   const { ensureRange, getItem, total, loading, error, refresh } = rows;
   const status = useSyncExternalStore(collection.subscribe, collection.status);
@@ -279,7 +315,16 @@ export function useGallery(visible: boolean) {
       setTagIds((current) => current.filter((id) => id !== tagId));
       setAlbumId((current) => (current === tagId ? null : current));
     },
-    clearFilters: () => { setTagIds([]); setAlbumId(null); setSubjectId(null); setSource(null); },
+    clearFilters: () => { setTagIds([]); setAlbumId(null); setSubjectId(null); setSource(null); setEventFilters(NO_EVENT_FILTERS); },
+    // WP-0362 Event, When and Where filters.
+    eventFilters,
+    filterLabel,
+    eventFiltered: hasEventFilters(eventFilters),
+    /** One event at a time: choosing another replaces it, choosing it again turns it off. */
+    chooseEvent: (id: string, name: string) => { setNotice(""); setEventFilters((current) => ({ ...current, event: current.event?.id === id ? null : { id, name } })); },
+    setWhen: (when: { from: number; to: number } | null) => { setNotice(""); setEventFilters((current) => ({ ...current, when })); },
+    setPlace: (place: string | null) => { setNotice(""); setEventFilters((current) => ({ ...current, place: place && place.trim() ? place.trim() : null })); },
+    eventNotice: (text: string) => setNotice(text),
     // WP-0361 subjects, books and sources.
     subjects,
     subjectsState,
@@ -349,6 +394,8 @@ export type GalleryState = ReturnType<typeof useGallery>;
 export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: boolean }) {
   const { rows, favourites, captions } = gallery;
   const facial = useFacialFolder(gallery.request);
+  // WP-0362: Send to Facial… sends the view without the Event, When and Where filters, so it waits until they are off.
+  if (gallery.eventFiltered) facial.begin = async () => gallery.eventNotice(VIEW_RUN_EVENT_TEXT);
   const [drawer, setDrawer] = useState<TagKind | null>(null);
   const runs = useTagRuns(gallery.request, gallery.catalogState, (what) => {
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
@@ -368,6 +415,10 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
   const inBook = gallery.subjectId !== null;
   const countText = rows.error ? "Could not load items" : rows.loading && rows.total === 0 ? "Loading…" : gallery.countText;
   /** "This view": the backend walks the whole filtered view; the count only words the question. */
+  const viewRun = (tagKind: TagKind) => {
+    if (gallery.eventFiltered) { gallery.eventNotice(VIEW_RUN_EVENT_TEXT); return; }
+    runs.ask({ action: "link", tagKind, target: viewTarget() });
+  };
   const viewTarget = (): RunTarget => {
     const exact = exactTotal(gallery.status);
     const seen = Math.max(gallery.status.known, gallery.status.count?.total ?? 0);
@@ -421,9 +472,12 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
       </label>
       <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
       <TagMenu kind="tag" catalog={gallery.catalogState} active={gallery.tagIds} busy={runs.running} onChoose={gallery.toggleTagFilter} onOpen={() => void gallery.catalog.refresh()}
-        onViewRun={() => runs.ask({ action: "link", tagKind: "tag", target: viewTarget() })} onManage={() => setDrawer("tag")} />
+        onViewRun={() => viewRun("tag")} onManage={() => setDrawer("tag")} />
       <TagMenu kind="album" catalog={gallery.catalogState} active={gallery.albumId ? [gallery.albumId] : []} busy={runs.running} onChoose={gallery.chooseAlbum} onOpen={() => void gallery.catalog.refresh()}
-        onViewRun={() => runs.ask({ action: "link", tagKind: "album", target: viewTarget() })} onManage={() => setDrawer("album")} onNewAlbum={newAlbum} />
+        onViewRun={() => viewRun("album")} onManage={() => setDrawer("album")} onNewAlbum={newAlbum} />
+      <EventMenu gallery={gallery} />
+      <WhenMenu gallery={gallery} />
+      <WhereMenu gallery={gallery} />
       <button type="button" aria-pressed={gallery.selecting} data-agent-action-id={SB_IDS.select} data-agent-effect-class="read_only" onClick={gallery.toggleSelecting}>Select</button>
       <span className="sb-count" role="status" data-testid="sb-gallery-count">{countText}</span>
       <span className="sb-spacer" />
@@ -460,6 +514,7 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
       ? <SelectionBar count={gallery.picked.size} busy={runs.running} onAction={onSelection} onClear={gallery.clearPicks} inBook={inBook} />
       : <FilterLine catalog={gallery.catalogState} tagIds={gallery.tagIds} albumId={gallery.albumId} onRemove={gallery.removeFilter} onClear={gallery.clearFilters} subject={gallery.subjectId ? { id: gallery.subjectId, label: gallery.subjectLabel(gallery.subjectId) } : null} source={gallery.source} onRemoveSubject={gallery.removeSubject} onRemoveSource={gallery.removeSource} book={book} />}
     <BulkRunLine runs={runs} catalog={gallery.catalogState} subjects={gallery.subjectsState} />
+    {gallery.eventFiltered && gallery.picked.size === 0 ? <EventFilterLine gallery={gallery} own={!(gallery.tagIds.length || gallery.albumId || gallery.subjectId || gallery.source)} /> : null}
     {inBook && gallery.kind === "hidden" ? <p className="sb-notice sb-muted" data-testid="sb-book-hidden-note">Hidden in the book of {gallery.subjectLabel(gallery.subjectId)}. Open an item for “Show in this book again” or “Show again”.</p> : null}
     {gallery.notice ? <p className="sb-notice" role="status">{gallery.notice}</p> : null}
     {gallery.saveNotice ? <p className="sb-notice" role="alert">{gallery.saveNotice} <button type="button" className="sb-btn-small" data-agent-action-id="sb-gallery-save-notice-close" data-agent-effect-class="read_only" onClick={() => gallery.setSaveNotice("")}>Dismiss</button></p> : null}
@@ -518,4 +573,159 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
     /> : null}
     </div>
   </>;
+}
+
+/** Places an open filter popover inside the frame that clips it (WP-0360 D2), as Tag ▾ and Subject ▾ do. */
+function useFramePopover(open: boolean, anchor: { current: HTMLElement | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<() => void>(() => undefined);
+  const [place, setPlace] = useState<PopoverPlace | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const button = anchor.current;
+    if (!open || !element || !button) { setPlace(null); return; }
+    const view = element.ownerDocument.defaultView;
+    const measure = () => {
+      const rect = button.getBoundingClientRect();
+      const next = placePopover({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, { width: POP_WIDTH, height: element.scrollHeight }, frameBox(button));
+      setPlace((current) => (current && current.left === next.left && current.width === next.width && current.up === next.up && current.maxHeight === next.maxHeight ? current : next));
+    };
+    measure();
+    view?.addEventListener("resize", measure);
+    return () => view?.removeEventListener("resize", measure);
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const doc = anchor.current?.ownerDocument;
+    if (!doc) return;
+    const outside = (event: Event) => { if (!anchor.current?.contains(event.target as Node)) closeRef.current(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") closeRef.current(); };
+    doc.addEventListener("mousedown", outside);
+    doc.addEventListener("keydown", escape);
+    return () => { doc.removeEventListener("mousedown", outside); doc.removeEventListener("keydown", escape); };
+  }, [open]);
+  const style = place ? { left: place.left, width: place.width, maxHeight: place.maxHeight, ...(place.up ? { top: "auto", bottom: `calc(100% + ${POP_GAP}px)` } : {}) } : undefined;
+  return { ref, style, up: place?.up ?? false, onClose: (close: () => void) => { closeRef.current = close; } };
+}
+
+/** Event ▾: confirmed events and events with pictures placed by date, newest first; one at a time. */
+function EventMenu({ gallery }: { gallery: GalleryState }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [events, setEvents] = useState<{ rows: EventRowAnswer[]; loaded: boolean; error: string | null }>({ rows: [], loaded: false, error: null });
+  const anchor = useRef<HTMLSpanElement>(null);
+  const place = useFramePopover(open, anchor);
+  place.onClose(() => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    readCalendarPage({ subject_id: gallery.subjectId, show_all: true, today: todayOf(), limit: 100 })
+      .then((answer) => { if (live) setEvents({ rows: answer.rows.filter((row) => row.confirm_state === "confirmed" || row.by_date > 0), loaded: true, error: null }); })
+      .catch((error) => { if (live) setEvents({ rows: [], loaded: true, error: toSourcebookError(error).message }); });
+    return () => { live = false; };
+  }, [open, gallery.subjectId]);
+  const query = text.trim().toLowerCase();
+  const shown = [...events.rows].sort((a, b) => b.earliest_day - a.earliest_day || (a.event_id < b.event_id ? 1 : -1))
+    .filter((row) => !query || row.name.toLowerCase().includes(query) || row.other_names.some((name) => name.toLowerCase().includes(query)));
+  const active = gallery.eventFilters.event?.id ?? null;
+  return <span className="sb-anchor" ref={anchor}>
+    <button type="button" className={active ? "sb-menu-on" : undefined} aria-haspopup="true" aria-expanded={open} data-agent-action-id={SB_IDS.galleryFilterEvent} data-agent-effect-class="read_only"
+      onClick={() => { if (!open) setText(""); setOpen(!open); }}>Event ▾</button>
+    {open ? <div className={`sb-pop${place.up ? " sb-pop-up" : ""}`} ref={place.ref} style={place.style} role="group" aria-label="Event filter" data-testid="sb-gallery-event-menu">
+      <input type="search" value={text} placeholder="Filter events…" aria-label="Filter events" data-agent-action-id={SB_IDS.galleryEventSearch} data-agent-effect-class="read_only" data-agent-input-kind="text"
+        onChange={(event) => setText(event.currentTarget.value)} />
+      {events.error ? <p className="sb-pophint" role="alert">Could not read the events: {events.error}</p> : null}
+      {shown.length ? <ul className="sb-optlist">
+        {shown.map((row) => {
+          const on = active === row.event_id;
+          return <li key={row.event_id}><button type="button" className="sb-opt" aria-pressed={on} data-agent-action-id={idFor(SB_IDS.galleryEventPick, row.event_id)} data-agent-effect-class="read_only"
+            onClick={() => { gallery.chooseEvent(row.event_id, row.name); setOpen(false); }}>
+            <span className="sb-optday">{row.precision === "month" ? row.day_text : dayText(row.earliest_day, { weekday: false })}</span><span className="sb-optname">{on ? "✓ " : ""}{row.name}</span><span className="sb-optcount">{groupDigits(row.pictures + row.videos)}</span>
+          </button></li>;
+        })}
+      </ul> : <p className="sb-pophint">{events.loaded ? (query ? "Nothing matches." : "No confirmed event and none with pictures by date yet.") : "Loading…"}</p>}
+      <p className="sb-pophint">Confirmed events and events with pictures placed by date. One event at a time.</p>
+    </div> : null}
+  </span>;
+}
+
+/** When ▾: a date range From and To (YYYY-MM-DD) picking pictures by the day of the event they are placed on. */
+function WhenMenu({ gallery }: { gallery: GalleryState }) {
+  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const place = useFramePopover(open, anchor);
+  place.onClose(() => setOpen(false));
+  const current = gallery.eventFilters.when;
+  const apply = () => {
+    const a = dayFromText(from);
+    const b = dayFromText(to || from);
+    if (a === null || b === null) { setProblem("Write the days as 2025-11-01."); return; }
+    if (b < a) { setProblem("The last day comes before the first."); return; }
+    gallery.setWhen({ from: a, to: b });
+    setOpen(false);
+  };
+  return <span className="sb-anchor" ref={anchor}>
+    <button type="button" className={current ? "sb-menu-on" : undefined} aria-haspopup="true" aria-expanded={open} data-agent-action-id={SB_IDS.galleryFilterWhen} data-agent-effect-class="read_only"
+      onClick={() => { if (!open) { setFrom(current ? isoDay(current.from) : ""); setTo(current ? isoDay(current.to) : ""); setProblem(null); } setOpen(!open); }}>When ▾</button>
+    {open ? <div className={`sb-pop${place.up ? " sb-pop-up" : ""}`} ref={place.ref} style={place.style} role="group" aria-label="When filter" data-testid="sb-gallery-when-menu">
+      <div className="sb-poprow sb-poprow-dates">
+        <label>From <input type="text" value={from} placeholder="2025-11-01" spellCheck={false} data-agent-action-id={SB_IDS.galleryWhenFrom} data-agent-effect-class="read_only" data-agent-input-kind="text" onChange={(event) => setFrom(event.currentTarget.value)} /></label>
+        <label>To <input type="text" value={to} placeholder="2025-12-31" spellCheck={false} data-agent-action-id={SB_IDS.galleryWhenTo} data-agent-effect-class="read_only" data-agent-input-kind="text" onChange={(event) => setTo(event.currentTarget.value)} /></label>
+      </div>
+      <div className="sb-poprow sb-poprow-when">
+        <button type="button" className="btn-primary" data-agent-action-id={SB_IDS.galleryWhenApply} data-agent-effect-class="read_only" onClick={apply}>Apply</button>
+        <button type="button" data-agent-action-id={SB_IDS.galleryWhenClear} data-agent-effect-class="read_only" onClick={() => { gallery.setWhen(null); setOpen(false); }}>Clear</button>
+      </div>
+      {problem ? <p className="sb-pophint" role="alert">{problem}</p> : null}
+      <p className="sb-pophint">{WHEN_WHERE_HINT}</p>
+    </div> : null}
+  </span>;
+}
+
+/** Where ▾: a place matched against the venues and cities of the events pictures are placed on. */
+function WhereMenu({ gallery }: { gallery: GalleryState }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const anchor = useRef<HTMLSpanElement>(null);
+  const place = useFramePopover(open, anchor);
+  place.onClose(() => setOpen(false));
+  const current = gallery.eventFilters.place;
+  const apply = () => { gallery.setPlace(text.slice(0, 120)); setOpen(false); };
+  return <span className="sb-anchor" ref={anchor}>
+    <button type="button" className={current ? "sb-menu-on" : undefined} aria-haspopup="true" aria-expanded={open} data-agent-action-id={SB_IDS.galleryFilterWhere} data-agent-effect-class="read_only"
+      onClick={() => { if (!open) setText(current ?? ""); setOpen(!open); }}>Where ▾</button>
+    {open ? <div className={`sb-pop${place.up ? " sb-pop-up" : ""}`} ref={place.ref} style={place.style} role="group" aria-label="Where filter" data-testid="sb-gallery-where-menu">
+      <input type="text" value={text} maxLength={120} placeholder="Seoul, KSPO Dome…" aria-label="Place" spellCheck={false} data-agent-action-id={SB_IDS.galleryWherePlace} data-agent-effect-class="read_only" data-agent-input-kind="text"
+        onChange={(event) => setText(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); apply(); } }} />
+      <div className="sb-poprow">
+        <button type="button" className="btn-primary" disabled={!text.trim()} data-agent-action-id={SB_IDS.galleryWhereApply} data-agent-effect-class="read_only" onClick={apply}>Apply</button>
+        <button type="button" data-agent-action-id={SB_IDS.galleryWhereClear} data-agent-effect-class="read_only" onClick={() => { gallery.setPlace(null); setOpen(false); }}>Clear</button>
+      </div>
+      <p className="sb-pophint">{WHEN_WHERE_HINT}</p>
+    </div> : null}
+  </span>;
+}
+
+/** The Event, When and Where chips; with no other filter on, the line also holds "Showing:" and Clear filters. */
+function EventFilterLine({ gallery, own }: { gallery: GalleryState; own: boolean }) {
+  const f = gallery.eventFilters;
+  const chips: Array<{ key: string; text: string; removeId: string; onRemove: () => void }> = [
+    ...(f.event ? [{ key: "event", text: `Event: ${gallery.filterLabel ?? f.event.name}`, removeId: SB_IDS.galleryEventRemove, onRemove: () => gallery.chooseEvent(f.event!.id, f.event!.name) }] : []),
+    ...(f.when ? [{ key: "when", text: `When: ${whenText(f.when)}`, removeId: SB_IDS.galleryWhenRemove, onRemove: () => gallery.setWhen(null) }] : []),
+    ...(f.place ? [{ key: "where", text: `Where: ${f.place}`, removeId: SB_IDS.galleryWhereRemove, onRemove: () => gallery.setPlace(null) }] : []),
+  ];
+  return <div className="sb-fline" data-testid="sb-gallery-event-filter-line">
+    {own ? <span className="sb-fline-head">Showing:</span> : null}
+    {chips.map((chip, index) => <span key={chip.key} className="sb-fline-item">
+      {index > 0 ? <span className="sb-sep" aria-hidden="true">·</span> : null}
+      <span className="sb-chip" data-testid={`sb-filter-chip-${chip.key}`}>{chip.text}
+        <button type="button" className="sb-chip-x" aria-label={`Remove the filter ${chip.text}`} data-agent-action-id={chip.removeId} data-agent-effect-class="read_only" onClick={chip.onRemove}>×</button>
+      </span>
+    </span>)}
+    {own ? <button type="button" className="sb-btn-small" data-agent-action-id={SB_IDS.filtersClear} data-agent-effect-class="read_only" onClick={gallery.clearFilters}>Clear filters</button> : null}
+    {f.when || f.place ? <span className="sb-muted">{WHEN_WHERE_HINT}</span> : null}
+  </div>;
 }

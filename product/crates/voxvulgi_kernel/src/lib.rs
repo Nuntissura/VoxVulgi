@@ -2,7 +2,8 @@
 //!
 //! No engine, no store client, no file work: ids, time, typed errors, the store port trait the
 //! host implements over the engine, the additive-schema guard, the lock-order assertion, the
-//! process-wide save gate, command descriptors and journal entry drafts.
+//! process-wide save gate, command descriptors and journal entry drafts; WP-0362: the notes' time
+//! shape and day bounds (`when`).
 
 pub mod command;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod schema;
 pub mod store;
 pub mod store_ext;
 pub mod time;
+pub mod when;
 
 pub use command::{CommandDescriptor, Effect};
 pub use error::{ErrorCode, SbError};

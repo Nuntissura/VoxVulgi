@@ -128,8 +128,9 @@ pub(crate) fn list(host: &Host, input: &Value) -> Result<Value, SbError> {
 }
 
 /// Starts a `book_sync` run of the subjects (`unlink`: those sources leave the subject's books,
-/// without a source read). Answers `{run_id}`; BUSY while another exclusive run runs.
-pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, unlink: Option<(String, Vec<String>)>, actor: &str, verified: bool) -> Result<Value, SbError> {
+/// without a source read), then their calendar syncs (WP-0362; throttled when a book `opened`).
+/// Answers `{run_id}`; BUSY while another exclusive run runs.
+pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, unlink: Option<(String, Vec<String>)>, actor: &str, verified: bool, opened: bool) -> Result<Value, SbError> {
     let actor = actor.to_owned();
     let hash = canonical_sha256(&json!({"command": "sourcebook.book.sync", "subjects": subject_ids, "unlink": unlink, "run_id": run_id}));
     runs::start(host, run_id.clone(), "book_sync", hash, move |host: &Host, ctx: &RunCtx| {
@@ -144,6 +145,7 @@ pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, 
             "run_id": run_id, "subjects": report.subjects, "sources": report.sources, "members_read": report.members_read, "changed": report.changed,
             "chunks": report.chunks, "max_hold_ms": sync.3.load(Ordering::SeqCst), "read_ms": report.read_ms, "elapsed_ms": report.elapsed_ms,
         }), "info");
+        crate::calendar::follow(host, &subject_ids, &actor, verified, opened);
         Ok(Finished { counts: json!({"items": report.members_read, "changed": report.changed}), report: json!(report) })
     })
 }
@@ -151,7 +153,7 @@ pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, 
 /// A sync started by a change (link, member, names): its run id, or null while another exclusive
 /// run runs (the next open or Update now brings the book up to date).
 fn follow_up(host: &Host, subject_ids: Vec<String>, actor: &str, verified: bool) -> Value {
-    start_sync(host, new_uuid(), subject_ids, None, actor, verified).map_or(Value::Null, |v| v["run_id"].clone())
+    start_sync(host, new_uuid(), subject_ids, None, actor, verified, false).map_or(Value::Null, |v| v["run_id"].clone())
 }
 
 /// A book opened (subject page or Subject filter): a sync behind it, at most once per subject per
@@ -164,7 +166,7 @@ pub(crate) fn book_opened(host: &Host, subject_id: &str) -> Value {
     if opens.get(subject_id).is_some_and(|at| at.elapsed() < OPEN_SYNC_EVERY) {
         return Value::Null;
     }
-    let run = follow_up(host, vec![subject_id.to_owned()], "voxvulgi", true);
+    let run = start_sync(host, new_uuid(), vec![subject_id.to_owned()], None, "voxvulgi", true, true).map_or(Value::Null, |v| v["run_id"].clone());
     if !run.is_null() {
         opens.insert(subject_id.to_owned(), Instant::now());
     }
@@ -178,7 +180,7 @@ pub(crate) fn sync_start(host: &Host, input: &Value, op: &OperationId, actor: &s
         Some(_) => vec![subject(host.port(), &id_of(input, "subject_id")?)?.subject_id],
     };
     crate::restore_host::saves_on(host)?;
-    start_sync(host, op.as_str().to_owned(), ids, None, actor, verified)
+    start_sync(host, op.as_str().to_owned(), ids, None, actor, verified, false)
 }
 
 /// `sourcebook.subject.get`: the subject, its groups, members, note, sources (with the
@@ -366,7 +368,7 @@ pub(crate) fn source_link(host: &Host, input: &Value, op: &OperationId, actor: &
         let (changed, unchanged): (Vec<String>, Vec<String>) = keys.into_iter()
             .partition(|k| reads::link_row(port, &row.subject_id, k).ok().flatten().is_some_and(|l| l.linked));
         let run = if changed.is_empty() { Ok(Value::Null) }
-            else { start_sync(host, op.as_str().to_owned(), concerned, Some((row.subject_id.clone(), changed.clone())), actor, verified).map(|v| v["run_id"].clone()) };
+            else { start_sync(host, op.as_str().to_owned(), concerned, Some((row.subject_id.clone(), changed.clone())), actor, verified, false).map(|v| v["run_id"].clone()) };
         run.map(|run| json!({"changed": changed, "unchanged": unchanged, "sync_run_id": run}))
     };
     trace(host, "sourcebook.source.link", Some(row.kind), &result);

@@ -84,6 +84,8 @@ export function createAdoptFake(count = 120) {
     /** At most this many rows per sourcebook.adopt.page answer (the backend takes up to 400). */
     pageCap: 400,
     batches: [] as Array<Record<string, unknown>>,
+    /** book_subject_id on each batches entry (the bring-in's book subject; D4); a start with a book subject sets it. */
+    bookSubjectId: null as string | null,
     previewInputs: [] as Array<Record<string, unknown>>,
     startInputs: [] as Array<{ input: Record<string, unknown>; operationId: string | null }>,
   };
@@ -118,6 +120,7 @@ export function createAdoptFake(count = 120) {
       batch_id: batchId, label, format: "scrape job lists v1", root_display: batchId === BATCH ? JOB_ROOT : `D:\\Old\\${label}`, state, run_id: runId,
       counts: { kept: ofBatch.filter((c) => c.lane === "kept").length, rejects_hidden: ofBatch.filter((c) => c.lane === "rejects").length, small: ofBatch.filter((c) => c.lane === "small").length, known_before: 0, total: ofBatch.length },
       accounts, started_at_ms: batchId === BATCH ? 2_000 : 1_000, finished_at_ms: state === "done" ? 3_000 : null, failed: 0, planned: 5303,
+      book_subject_id: adopt.bookSubjectId,
     };
   }
 
@@ -143,6 +146,7 @@ export function createAdoptFake(count = 120) {
         adopt.startInputs.push({ input, operationId });
         if (!operationId) throw new Error("a start needs an operation id");
         if (adopt.startFailure) throw adopt.startFailure;
+        if (typeof input.book_subject_id === "string") adopt.bookSubjectId = input.book_subject_id;
         const run: Run = { run_id: operationId, kind: "adopt", reads: 0, cancelled: false, input };
         runs.set(run.run_id, run);
         adopt.batches = adopt.batches.filter((batch) => batch.batch_id !== BATCH);
@@ -226,7 +230,7 @@ export function createAdoptFake(count = 120) {
       captures.clear();
       runs.clear();
       previewSeq = 0;
-      Object.assign(adopt, { variant: "same", previewFailure: null, startFailure: null, runningReads: 1, pageCap: 400, batches: [], previewInputs: [], startInputs: [] });
+      Object.assign(adopt, { variant: "same", previewFailure: null, startFailure: null, runningReads: 1, pageCap: 400, batches: [], bookSubjectId: null, previewInputs: [], startInputs: [] });
     },
   };
   return api;

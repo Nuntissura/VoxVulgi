@@ -215,6 +215,7 @@ pub(crate) fn item_get(host: &Host, input: &Value) -> Result<Value, SbError> {
         "item_rev": row.as_ref().map_or(0, |r| r.rev),
         "links": crate::collections::item_links(host, id.as_str())?,
         "books": books, "sources": sources, "brought_in": voxvulgi_adopt::brought_in_answer(host.port(), input)?,
+        "events": voxvulgi_calendar::reads::item_events(host.port(), id.as_str())?,
     }))
 }
 

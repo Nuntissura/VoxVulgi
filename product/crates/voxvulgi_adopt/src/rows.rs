@@ -14,7 +14,7 @@ use voxvulgi_kernel::{EntryKind, SbError, StorePort};
 pub const READ_CHUNK: usize = 500;
 
 pub const CAPTURE_COLS: &str = "capture_id, batch_id, scrape_id, item_id, lanes, lane, type, size, how, claims_json, claims_dropped, claim_day, claim_day_basis, listed, ledger_hash_differs, rev, field_save, last_op_id, last_op_hash";
-pub const BATCH_COLS: &str = "batch_id, label, format, root_display, store_root, lists, state, runs, started_at_ms, finished_at_ms, rev, field_save, last_op_id, last_op_hash, planned, failed";
+pub const BATCH_COLS: &str = "batch_id, label, format, root_display, store_root, lists, state, runs, started_at_ms, finished_at_ms, rev, field_save, last_op_id, last_op_hash, planned, failed, book_subject_id";
 
 /// A field the store answers as null reads as its default.
 fn null_as_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
@@ -142,15 +142,23 @@ pub struct BatchRow {
     /// Pictures that failed in the last run (a row field, not journaled).
     #[serde(default)]
     pub failed: u64,
+    /// The last run's book subject (WP-0362 D4; `batch.def`, null for batches brought in before).
+    #[serde(default, deserialize_with = "opt_item_id")]
+    pub book_subject_id: Option<String>,
+}
+
+fn opt_item_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.map(|t| normal_item_id(&t)))
 }
 
 impl BatchRow {
     /// `batch.def`'s after: `{label, format, root_display, store_root, lists, state, runs,
-    /// started_at_ms, finished_at_ms}` (the free text without its `~` guard).
+    /// started_at_ms, finished_at_ms, book_subject_id}` (the free text without its `~` guard).
     pub fn after(&self) -> Value {
         json!({
             "label": self.label, "format": self.format, "root_display": self.root_display, "store_root": self.store_root, "lists": self.lists,
             "state": self.state, "runs": self.runs, "started_at_ms": self.started_at_ms, "finished_at_ms": self.finished_at_ms,
+            "book_subject_id": self.book_subject_id,
         })
     }
 }

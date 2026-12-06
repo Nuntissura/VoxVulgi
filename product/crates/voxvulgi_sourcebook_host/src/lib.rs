@@ -21,6 +21,7 @@
 
 mod adopt;
 mod binding;
+mod calendar;
 mod collections;
 mod facial;
 mod gallery;

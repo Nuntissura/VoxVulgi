@@ -19,11 +19,11 @@ fn wp0365_adopt_kinds_wire_names_fields_and_subjects() {
         assert_eq!(value_kind_for_field(field), Some(kind));
         assert!(!kind.is_unknown());
     }
-    assert_eq!(EntryKind::VALUE_KINDS.len(), 18);
-    assert_eq!(EntryKind::VALUE_KINDS[16..], EntryKind::ADOPT_KINDS);
+    assert_eq!(EntryKind::VALUE_KINDS.len(), 26); // WP-0362: 18 to 26
+    assert_eq!(EntryKind::VALUE_KINDS[16..18], EntryKind::ADOPT_KINDS); // WP-0362: the calendar kinds follow
     assert_eq!(EntryKind::VALUE_KINDS[..16].last(), Some(&EntryKind::BookHidden));
     let fields: std::collections::BTreeSet<&str> = EntryKind::VALUE_KINDS.iter().filter_map(|k| k.field()).collect();
-    assert_eq!(fields.len(), 18, "fields unique across all value kinds");
+    assert_eq!(fields.len(), 26, "fields unique across all value kinds"); // WP-0362: 18 to 26
     assert!(EntryKind::BookHidden < EntryKind::CaptureDef && EntryKind::BatchDef < EntryKind::Void);
     let capture = map(&[("capture_id", serde_json::json!("c".repeat(64))), ("batch_id", serde_json::json!("b".repeat(64))), ("scrape_id", serde_json::json!("a".repeat(64)))]);
     let batch = map(&[("batch_id", serde_json::json!("b".repeat(64)))]);

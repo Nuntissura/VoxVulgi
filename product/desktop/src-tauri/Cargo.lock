@@ -4886,6 +4886,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_calendar"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_adopt",
+ "voxvulgi_annotations",
+ "voxvulgi_handoff",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
+
+[[package]]
+name = "voxvulgi_calendar_io"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_adopt",
+ "voxvulgi_annotations",
+ "voxvulgi_calendar",
+ "voxvulgi_handoff",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
+
+[[package]]
 name = "voxvulgi_engine"
 version = "0.1.0"
 dependencies = [
@@ -4957,6 +4988,7 @@ dependencies = [
  "serde_json",
  "voxvulgi_adopt",
  "voxvulgi_annotations",
+ "voxvulgi_calendar",
  "voxvulgi_handoff",
  "voxvulgi_journal",
  "voxvulgi_kernel",
@@ -4971,6 +5003,7 @@ dependencies = [
  "serde_json",
  "voxvulgi_adopt",
  "voxvulgi_annotations",
+ "voxvulgi_calendar",
  "voxvulgi_journal",
  "voxvulgi_kernel",
  "voxvulgi_subjects",
@@ -4987,6 +5020,8 @@ dependencies = [
  "uuid",
  "voxvulgi_adopt",
  "voxvulgi_annotations",
+ "voxvulgi_calendar",
+ "voxvulgi_calendar_io",
  "voxvulgi_engine",
  "voxvulgi_handoff",
  "voxvulgi_journal",

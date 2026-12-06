@@ -10,6 +10,7 @@
 pub mod hashing;
 pub mod ladder;
 pub mod ladder_adopt;
+pub mod ladder_calendar;
 pub mod ladder_subjects;
 pub mod ladder_tags;
 pub mod paths;
@@ -67,6 +68,10 @@ pub struct Env<'a> {
     pub pictures: &'a dyn PictureSource,
     /// Set on isolated proof profiles: files outside it are never read.
     pub isolated_root: Option<PathBuf>,
+    /// WP-0362 (VV-0362-TD-038): this profile's Sourcebook data root, whose
+    /// `attachments/<3 hex>/<scrape id>.<type>` files a restore copies from the pictures folder when
+    /// missing; None (tests without attachments) checks and copies no attachment file.
+    pub data_root: Option<PathBuf>,
     pub now_ms: &'a dyn Fn() -> i64,
     /// WP-0361 (VV-0361-TD-027): after a run that wrote anything (never after a preview), the
     /// mapped subject ids whose books the host syncs (a `book_sync` run).

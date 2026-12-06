@@ -59,6 +59,7 @@ test("by default the answer reads the page's tab: Subjects and a subject's page 
   t.mock.method(console, "log", () => undefined);
   assert.equal(galleryGridAbsent(), false, "nothing mounted: a selected but still loading page is waited for");
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
   await ui.findByRole("button", { name: /^Open picture 1:/ });
   assert.equal(galleryGridAbsent(), false, "the Gallery tab has its grid");
   let waits = 0;

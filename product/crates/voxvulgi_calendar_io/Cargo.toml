@@ -1,0 +1,18 @@
+[package]
+name = "voxvulgi_calendar_io"
+description = "Sourcebook calendar edges (WP-0362, decision mt02-split): the calendar command table and dispatch, the old-job event reader and import runs, the notes reader and refresh; reaches the store only through the store port"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_calendar = { path = "../voxvulgi_calendar" }
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_annotations = { path = "../voxvulgi_annotations" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
+voxvulgi_adopt = { path = "../voxvulgi_adopt" }
+voxvulgi_handoff = { path = "../voxvulgi_handoff" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

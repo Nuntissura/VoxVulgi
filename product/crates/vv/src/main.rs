@@ -15,6 +15,8 @@
 //! `verify` counts the subject kinds and the lines of an unknown kind (`unknown_kind_lines`).
 //! WP-0365: the facts file carries batches and captures; `verify` counts them; `show --hash` also
 //! prints the captures of that picture and their batches.
+//! WP-0362: the facts file and `verify` carry the eight calendar kinds; `show` also prints the
+//! item's placements and the events they name. vv never opens an old job, the notes or the store.
 
 mod facts;
 
@@ -98,6 +100,9 @@ fn summary_value(facts: &Facts) -> Value {
         "subjects": facts.subjects.subjects.len(),
         "batches": facts.adopt.batches.len(),
         "captures": facts.adopt.captures.len(),
+        "events": facts.calendar.events.len(),
+        "placements": facts.calendar.placements.len(),
+        "attachments": facts.calendar.attachments.len(),
         "unknown_kind_lines": facts.unknown_kind_lines,
     })
 }
@@ -236,7 +241,17 @@ fn show(args: &Args) -> ExitCode {
         answer["captures"] = Value::Array(captures.clone());
         answer["batches"] = Value::Array(batches);
     }
-    let none = none && captures.is_empty();
+    // WP-0362: the placements of the found items (or of the --item-id) and the events they name.
+    let ids: std::collections::BTreeSet<String> = found.iter().filter_map(|i| i["identity"]["item_id"].as_str().map(str::to_owned)).chain(item_id.map(str::to_owned)).collect();
+    let (_, lines) = facts.calendar_lists();
+    let placements: Vec<Value> = lines.into_iter().filter(|l| l["placement"]["item_id"].as_str().is_some_and(|i| ids.contains(i))).collect();
+    if !placements.is_empty() {
+        let named: std::collections::BTreeSet<&str> = placements.iter().filter_map(|p| p["placement"]["event_id"].as_str()).collect();
+        let events: Vec<Value> = facts.calendar.events.values().filter(|e| named.contains(e.event_id.as_str())).map(|e| json!({"event_id": e.event_id, "def": e.def.as_ref().map(|v| v.after.clone())})).collect();
+        answer["placements"] = Value::Array(placements.clone());
+        answer["events"] = Value::Array(events);
+    }
+    let none = none && captures.is_empty() && placements.is_empty();
     print(&answer);
     if facts.summary.damage.is_some() {
         ExitCode::from(2)

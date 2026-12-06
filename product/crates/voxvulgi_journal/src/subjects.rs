@@ -357,8 +357,8 @@ mod tests {
     #[test]
     fn wp0361_unknown_kind_skipped_and_counted() {
         let mut later = names(S1, "person", 1, &["Summer"]);
-        later.kind = EntryKind::from_wire("event.place");
-        later.field = "event_place".into();
+        later.kind = EntryKind::from_wire("future.kind");
+        later.field = "future_kind".into();
         let mut later_item = note("i1", 3, "");
         later_item.kind = EntryKind::from_wire("item.colour");
         later_item.field = "colour".into();
@@ -374,7 +374,7 @@ mod tests {
             unknown_repair,                      // 5: a repair of a field no kind owns
         ]);
         // the line round-trips through encode and decode with its unknown wire name
-        assert_eq!(all[1].kind.as_str(), "event.place");
+        assert_eq!(all[1].kind.as_str(), "future.kind");
         assert!(all[1].kind.is_unknown());
         assert_eq!(unknown_kind_lines(&all), 2);
         let mut items = ItemFolder::default();

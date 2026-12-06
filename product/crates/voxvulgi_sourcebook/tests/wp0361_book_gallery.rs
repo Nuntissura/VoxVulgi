@@ -173,7 +173,7 @@ fn wp0361_source_filter_members() {
     resolve_source(&store, &mut f, &subs).unwrap();
     let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     // Book order: upload date, else download date, newest first; s2 not available, s3 hidden.
-    assert_eq!(f.source_items.as_deref().cloned().unwrap_or_default(), ids(&["s1", "s3", "s0", "s4"]));
+    assert_eq!(f.listed.as_deref().cloned().unwrap_or_default().ids, ids(&["s1", "s3", "s0", "s4"]));
     assert_eq!(pages(&store, View::All, &f, &[], 1), ids(&["s1", "s0", "s4"]));
     assert_eq!(pages(&store, View::Pictures, &f, &[], 2), ids(&["s1", "s0"]));
     assert_eq!(pages(&store, View::Hidden, &f, &[], 2), ids(&["s3"]));

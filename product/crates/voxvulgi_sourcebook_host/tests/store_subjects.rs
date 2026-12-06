@@ -13,11 +13,11 @@ use voxvulgi_sourcebook_host::{ErrorCode, Host, ProfileKind};
 #[test]
 fn wp0361_proof_counts() {
     let _serial = serial();
-    // Without actions only reads are listed (19 with WP-0365); an installed profile with actions lists 38.
+    // Without actions only reads are listed (30 with WP-0362); an installed profile with actions lists 64.
     let reads = Host::descriptors_for(ProfileKind::Headless, false);
-    assert_eq!(reads.len(), 19);
-    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 38);
-    assert_eq!(Host::descriptors_for(ProfileKind::Headless, true).len(), 39, "plus the proof command");
+    assert_eq!(reads.len(), 30);
+    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 64);
+    assert_eq!(Host::descriptors_for(ProfileKind::Headless, true).len(), 65, "plus the proof command");
 }
 
 fn define(host: &Host, input: Value) -> Result<Value, voxvulgi_sourcebook_host::SbError> {

@@ -603,24 +603,34 @@ pub fn query_text(input: &Value) -> Option<String> {
 pub const MAX_TAG_FILTERS: usize = 4;
 
 /// The gallery request's tag and album filters: 0 to 4 tag ids of kind tag and 0 or 1 album id;
-/// WP-0361: 0 or 1 subject id (the book of) and 0 or 1 source key (Everything from this source).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+/// WP-0361: 0 or 1 subject id (the book of) and 0 or 1 source key (Everything from this source);
+/// WP-0362: 0 or 1 event id, a day range (YYYYMMDD) and a place, listed by the host's calendar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
-    #[serde(default)]
     pub tag_ids: Vec<String>,
-    #[serde(default)]
     pub album_id: Option<String>,
-    #[serde(default)]
     pub subject_id: Option<String>,
-    #[serde(default)]
     pub source_key: Option<String>,
-    /// The source's member item ids in book order, set by `book_filters::resolve_source`.
-    #[serde(skip)]
-    pub source_items: Option<std::sync::Arc<Vec<String>>>,
+    pub event_id: Option<String>,
+    pub from_day: Option<u32>,
+    pub to_day: Option<u32>,
+    pub place: Option<String>,
+    /// The items the source, event, day or place filter lists, set before planning (`book_filters::resolve_source`, the host).
+    pub listed: Option<std::sync::Arc<Listed>>,
 }
 
+/// A list filter's item ids in their order and the plan its pages name (`source_items`, `event_items`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub plan: &'static str,
+    pub ids: Vec<String>,
+}
+
+/// The longest place filter (VV-0362-TD-033).
+pub const MAX_PLACE_FILTER_CHARS: usize = 120;
+
 impl Filters {
-    /// `tag_ids` and `album_id` of a request (absent or null: none), validated.
+    /// The filters of a request (absent or null: none), validated.
     pub fn parse(input: &Value) -> Result<Filters, SbError> {
         let tag_ids = match input.get("tag_ids") {
             None | Some(Value::Null) => Vec::new(),
@@ -631,10 +641,16 @@ impl Filters {
         };
         let one = |field: &str| match input.get(field) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(id)) => Ok(Some(id.clone())),
-            Some(_) => Err(SbError::invalid_input(format!("Send {field} as one id, or null."))),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(SbError::invalid_input(format!("Send {field} as one text, or null."))),
         };
-        let mut filters = Filters { tag_ids, album_id: one("album_id")?, subject_id: one("subject_id")?, source_key: one("source_key")?, source_items: None };
+        let day = |field: &str| match input.get(field) {
+            None | Some(Value::Null) => Ok(None),
+            Some(day) => day.as_u64().and_then(|d| u32::try_from(d).ok()).map(Some)
+                .ok_or_else(|| SbError::invalid_input(format!("Send {field} as a day YYYYMMDD, or null."))),
+        };
+        let mut filters = Filters { tag_ids, album_id: one("album_id")?, subject_id: one("subject_id")?, source_key: one("source_key")?,
+            event_id: one("event_id")?, from_day: day("from_day")?, to_day: day("to_day")?, place: one("place")?, listed: None };
         let mut seen = HashSet::new();
         filters.tag_ids.retain(|id| seen.insert(id.clone()));
         filters.validate()?;
@@ -642,6 +658,8 @@ impl Filters {
     }
 
     pub fn validate(&self) -> Result<(), SbError> {
+        let hex = |text: &Option<String>, len: usize| text.as_deref().is_none_or(|k| k.len() == len && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        let day = |day: &Option<u32>| day.is_none_or(voxvulgi_kernel::when::is_real_day);
         if self.tag_ids.len() > MAX_TAG_FILTERS {
             return Err(SbError::invalid_input(format!("Filter by at most {MAX_TAG_FILTERS} tags at once.")));
         }
@@ -651,15 +669,29 @@ impl Filters {
         if !self.subject_id.as_deref().is_none_or(crate::is_tag_id) {
             return Err(SbError::invalid_input("Send subject_id as the id sourcebook.subjects.list gives."));
         }
-        if !self.source_key.as_deref().is_none_or(|k| k.len() == 32 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+        if !hex(&self.source_key, 32) {
             return Err(SbError::invalid_input("Send source_key as the 32-character key sourcebook.subject.get gives."));
+        }
+        if !hex(&self.event_id, 64) {
+            return Err(SbError::invalid_input("Send event_id as the 64-character id sourcebook.calendar.page gives."));
+        }
+        if !day(&self.from_day) || !day(&self.to_day) || self.from_day.zip(self.to_day).is_some_and(|(from, to)| from > to) {
+            return Err(SbError::invalid_input("Send from_day and to_day as real days YYYYMMDD, from_day not after to_day."));
+        }
+        if self.place.as_deref().is_some_and(|p| p.trim().is_empty() || p.chars().count() > MAX_PLACE_FILTER_CHARS) {
+            return Err(SbError::invalid_input(format!("Send place as 1 to {MAX_PLACE_FILTER_CHARS} characters, or null.")));
         }
         Ok(())
     }
 
-    /// No tag, album, subject or source filter.
+    /// No tag, album, subject or list filter.
     pub fn is_empty(&self) -> bool {
-        self.tag_ids.is_empty() && self.album_id.is_none() && self.subject_id.is_none() && self.source_key.is_none()
+        self.tag_ids.is_empty() && self.album_id.is_none() && self.subject_id.is_none() && !self.lists()
+    }
+
+    /// A list filter is set: its items come from `listed`, which must be filled before planning.
+    pub fn lists(&self) -> bool {
+        self.listed.is_some() || self.source_key.is_some() || self.event_id.is_some() || self.from_day.is_some() || self.to_day.is_some() || self.place.is_some()
     }
 }
 
@@ -711,7 +743,7 @@ pub fn marks_sql(batches: usize) -> String {
 pub const MAX_TILE_TAGS: usize = 8;
 
 /// The ids of `ids` linked to every tag of `filters` (tags and album), by point reads; WP-0361:
-/// also in the book of `subject_id` and among the source's items.
+/// also in the book of `subject_id` and among the listed items.
 pub fn filter_ids(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Result<HashSet<String>, SbError> {
     let mut keep = link_filter(port, filters, ids)?;
     if let Some(subject) = &filters.subject_id {
@@ -721,11 +753,11 @@ pub fn filter_ids(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Re
     Ok(keep.into_iter().collect())
 }
 
-/// The ids of `ids` (in their order) linked to every tag of `filters` and among the source's items.
+/// The ids of `ids` (in their order) linked to every tag of `filters` and among the listed items.
 fn link_filter(port: &dyn StorePort, filters: &Filters, ids: &[String]) -> Result<Vec<String>, SbError> {
     let mut keep: Vec<String> = ids.to_vec();
-    if filters.source_key.is_some() {
-        crate::book_filters::in_source(filters, &mut keep)?;
+    if filters.lists() {
+        crate::book_filters::in_listed(filters, &mut keep)?;
     }
     for tag in filters.tag_ids.iter().chain(filters.album_id.iter()) {
         if keep.is_empty() {
@@ -914,14 +946,14 @@ pub fn find_page(port: &dyn StorePort, view: View, filters: &Filters, favourites
     Ok(Picked { rows: picked, next, plan: "search", chunks, scanned })
 }
 
-/// The page plan of a request without Find text: source_items, album_order, book_when (WP-0361),
-/// tag_index, or the view's own plan.
+/// The page plan of a request without Find text: the list's plan (source_items, WP-0362
+/// event_items), album_order, book_when (WP-0361), tag_index, or the view's own plan.
 pub fn page_plan(port: &dyn StorePort, view: View, filters: &Filters, favourites: &[String], cursor: Option<Cursor>, limit: usize) -> Result<Picked, SbError> {
     if let Some(retired) = crate::book_filters::retired_page(port, filters)? {
         return Ok(retired);
     }
-    if filters.source_key.is_some() {
-        crate::book_filters::source_page(port, view, filters, favourites, cursor, limit)
+    if filters.lists() {
+        crate::book_filters::listed_page(port, view, filters, favourites, cursor, limit)
     } else if filters.album_id.is_some() {
         album_order(port, view, filters, favourites, cursor, limit)
     } else if filters.subject_id.is_some() {

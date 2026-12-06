@@ -160,7 +160,19 @@ impl StorePort for FakePort {
             return Ok(vec![self.rows_by_key("sb_item", &texts(&params, "item_ids"), "item_id")]);
         }
         if sql.contains("SELECT item_id, hidden_everywhere, removed FROM $ids") {
-            return Ok(vec![self.rows_by_key("sb_item", &texts(&params, "ids"), "item_id")]);
+            let ids = texts(&params, "ids");
+            let mut out = vec![self.rows_by_key("sb_item", &ids, "item_id")];
+            if sql.contains("FROM sb_placement WHERE item_id IN $ids") {
+                let placed: Vec<Value> = self.table("sb_placement").into_values()
+                    .filter(|r| r["item_id"].as_str().is_some_and(|i| ids.iter().any(|x| x == i)) && matches!(r["state"].as_str(), Some("confirmed" | "by_date"))).collect();
+                out.push(json!(placed));
+            }
+            return Ok(out);
+        }
+        if sql.contains("type::record('sb_event', $k)) WHERE state = 'active'") {
+            let events = self.table("sb_event");
+            let active: Vec<Value> = texts(&params, "keys").iter().filter(|k| events.get(k.as_str()).is_some_and(|e| e["state"] == "active")).map(|k| json!(k)).collect();
+            return Ok(vec![json!(active)]);
         }
         if sql.contains("type::record('sb_source', $k)") {
             return Ok(vec![self.rows_by_key("sb_source", &texts(&params, "keys"), "source_key")]);

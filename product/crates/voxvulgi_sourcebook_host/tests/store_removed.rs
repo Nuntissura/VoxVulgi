@@ -10,12 +10,21 @@ use serde_json::{json, Value};
 use store_harness::{call, insert, item, op, run_to_end, Rig};
 use voxvulgi_kernel::EntryKind;
 
+/// The save gate is process-wide (`SaveGate::global`): a save by the other test's host would make
+/// the shutdown window's zero-wait probe skip it (`gate_busy`), so the tests here run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn removed(rig: &Rig) -> Vec<Value> {
     rig.sql("SELECT VALUE item_id FROM sb_item WHERE removed = true ORDER BY item_id;", json!({}))[0].as_array().unwrap().clone()
 }
 
 #[test]
 fn wp0364_removed_check_states_and_budget() {
+    let _serial = serial();
     let rig = Rig::memory("removed");
     let (host, _) = rig.host();
     let ids = ["r-avail", "r-deleted", "r-gone", "r-missing", "r-pending", "r-note-only"];
@@ -53,7 +62,8 @@ fn wp0364_removed_check_states_and_budget() {
     // The shutdown window marks items set to operator_deleted since this start, before the checkpoint.
     rig.write("UPDATE library_item:`r-avail` SET file_status = 'operator_deleted', file_status_changed_at_ms = $now RETURN NONE;", json!({"now": voxvulgi_kernel::now_ms()}));
     host.shutdown(Duration::from_secs(2));
-    assert!(removed(&rig).contains(&json!("r-avail")), "marked by the shutdown window");
+    assert!(removed(&rig).contains(&json!("r-avail")), "marked by the shutdown window: shutdown {:?}, checks {:?}",
+        rig.traced("sourcebook_shutdown"), rig.traced("sourcebook_removed_check"));
     let journal = host.journal().unwrap();
     assert_eq!(journal.last_checkpoint_seq(), journal.last().unwrap().seq, "the checkpoint comes after the window");
     let window = rig.traced("sourcebook_removed_check");
@@ -64,6 +74,7 @@ fn wp0364_removed_check_states_and_budget() {
 /// voided at the next start and verify stays equal.
 #[test]
 fn wp0364_removed_lines_survive_restart_repair() {
+    let _serial = serial();
     let rig = Rig::memory("removed_restart");
     let (host, _) = rig.host();
     insert(&rig, "library_item", &[item("d-1", 1, "D_media/d-1.mkv", true), item("d-2", 2, "D_media/d-2.mkv", true)]);
