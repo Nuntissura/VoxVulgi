@@ -494,16 +494,36 @@ fn bridge_localization_proof_start(body: &str) -> (&'static str, String) {
     }
 }
 
+/// WP-0366: verifies against `agent_seats::SEATS`, copied under its read guard, which is dropped
+/// before verification and dispatch; an empty registry unless the seat list was read and valid.
 fn bridge_command(body: &str) -> (&'static str, String) {
-    bridge_command_with(body, &guard::PRODUCTION_SEATS)
+    let (seats, limiter) = super::agent_seats::bridge_view();
+    bridge_command_with(body, &seats, &limiter)
+}
+
+/// The bridge's answer to `sourcebook.status`: the app version for every caller and, for a seat,
+/// its name and calls left counted at admission; every other answer passes through unchanged.
+fn fill_status(answer: (&'static str, String), admitted: Option<&guard::Admitted>) -> (&'static str, String) {
+    let Ok(mut body) = serde_json::from_str::<Value>(&answer.1) else { return answer };
+    if answer.0 != "200 OK" || !body["result"].is_object() {
+        return answer;
+    }
+    body["result"]["app_version"] = json!(env!("CARGO_PKG_VERSION"));
+    if let Some(admitted) = admitted {
+        body["result"]["seat"] = json!(admitted.seat);
+        body["result"]["calls_left"] = json!({"this_second": admitted.this_second, "this_minute": admitted.this_minute});
+    }
+    (answer.0, body.to_string())
 }
 
 /// WP-0358: the full token (constant time; `actor_id` self-declared, unverified) or a seat key
 /// (the actor is the seat name, verified; `SEAT_ALLOWED_COMMANDS`); both present is 400.
-fn bridge_command_with(body: &str, seats: &guard::SeatRegistry) -> (&'static str, String) {
+fn bridge_command_with(body: &str, seats: &guard::SeatRegistry, limiter: &guard::SeatLimiter) -> (&'static str, String) {
     let mut request = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    let mut admitted = None;
     let actor_verified = match guard::command_credentials(
-        &mut request, desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str), seats, guard::SEAT_ALLOWED_COMMANDS,
+        &mut request, desktop::AGENT_UI_ACTION_TOKEN.get().map(String::as_str), seats, limiter,
+        guard::SEAT_ALLOWED_COMMANDS, &mut admitted,
     ) {
         Ok(actor_verified) => actor_verified,
         Err(refusal) => return guard::refuse(refusal, "POST", "/agent/command"),
@@ -521,6 +541,9 @@ fn bridge_command_with(body: &str, seats: &guard::SeatRegistry) -> (&'static str
     }
     if manual::serves(request["command"].as_str().unwrap_or_default()) {
         return manual::handle(&request, actor_verified);
+    }
+    if request["command"] == "sourcebook.status" {
+        return fill_status(super::sourcebook_commands::bridge_dispatch(&request, actor_verified), admitted.as_ref());
     }
     if super::sourcebook_commands::serves(request["command"].as_str().unwrap_or_default()) {
         return super::sourcebook_commands::bridge_dispatch(&request, actor_verified);
@@ -1213,10 +1236,10 @@ mod surreal_desktop_bridge_tests {
             seat: "agent-1".into(), key_sha256: guard::seat_key_sha256(&seat_key), enabled: true, created_at_ms: 0,
         }]);
         let body = json!({"seat_key": seat_key, "operation_id": OPERATION, "command": "jobs_list", "input": {}}).to_string();
-        let response = bridge_command_with(&body, &registry);
+        let response = bridge_command_with(&body, &registry, &guard::SeatLimiter::new());
         assert_eq!((response.0, parsed(&response)["code"].as_str()), ("403 Forbidden", Some("not_permitted")));
         let body = json!({"seat_key": seat_key, "actor_id": "agent-2", "operation_id": OPERATION, "command": "jobs_list"}).to_string();
-        assert_eq!(parsed(&bridge_command_with(&body, &registry))["code"], "actor_mismatch");
+        assert_eq!(parsed(&bridge_command_with(&body, &registry, &guard::SeatLimiter::new()))["code"], "actor_mismatch");
         // Source check: the plain compare is gone and the command route uses the constant-time path.
         let source = include_str!("surreal_desktop_bridge.rs");
         let command = &source[source.find("fn bridge_command_with").unwrap()..source.find("/// The job's current attempt").unwrap()];
@@ -1240,7 +1263,7 @@ mod surreal_desktop_bridge_tests {
         assert!(description("/agent/command").as_str().unwrap().contains("or seat_key"));
         assert_eq!(description("/agent/freeze_event"), "Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall.");
         assert_eq!(description("/agent/freeze_dump"), "{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung.");
-        assert_eq!(capabilities["seat_commands"], json!([]));
+        assert_eq!(capabilities["seat_commands"], json!(["sourcebook.status", "sourcebook.lookup"]));
         assert_eq!(capabilities["bridge_limits"], json!({
             "max_connections": 16, "max_body_bytes": 16384, "command_max_body_bytes": 131072,
             "max_header_bytes": 16384, "max_header_lines": 100, "request_deadline_ms": 10000,
@@ -1251,6 +1274,8 @@ mod surreal_desktop_bridge_tests {
             "freeze_event_names": ["freeze_detected", "freeze_recovered", "worker_alive", "heartbeat_source_acknowledged"],
             "refusal_rows_per_code_and_path_per_second": 1, "refusal_rows_per_second_total": 10,
             "allowed_origins": guard::allowed_origins(),
+            "seat_calls_per_second": 2, "seat_calls_per_minute": 60, "max_seats": 4, "max_enabled_seats": 3,
+            "seat_lookup_max_rows": 100,
         }));
         // The guard's served-path list (trace rows) is exactly this route table's paths.
         let mut table: Vec<&str> = BRIDGE_ENDPOINTS.iter().map(|endpoint| endpoint.path).collect();
@@ -1363,8 +1388,8 @@ mod surreal_desktop_bridge_tests {
         assert_eq!(response.0, "503 Service Unavailable");
         assert_eq!(parsed(&response)["code"], "NOT_READY");
         assert!(!response.1.contains(token));
-        // The seat allow-list stays empty.
-        assert!(guard::SEAT_ALLOWED_COMMANDS.is_empty());
+        // The seat allow-list holds exactly the two Sourcebook reads (WP-0366).
+        assert_eq!(guard::SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
     }
 
     #[test]
@@ -1389,6 +1414,49 @@ mod surreal_desktop_bridge_tests {
         assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.gallery.page" && entry["effect"] == "read"));
         let writes = listed.iter().filter(|entry| entry["effect"] == "write").count();
         assert_eq!(writes, if capabilities["actions_enabled"] == true { 35 } else { 0 });
+    }
+
+    #[test]
+    fn wp0366_status_fill() {
+        let crate_answer = json!({"status": "completed", "operation_id": OPERATION, "result": {
+            "v": 1, "app_version": null, "seat": null, "calls_left": null, "subjects_active": 3}}).to_string();
+        let admitted = guard::Admitted { seat: "agent-2".into(), this_second: 1, this_minute: 57 };
+        let seat = parsed(&fill_status(("200 OK", crate_answer.clone()), Some(&admitted)));
+        assert_eq!(seat["result"]["app_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(seat["result"]["seat"], "agent-2");
+        assert_eq!(seat["result"]["calls_left"], json!({"this_second": 1, "this_minute": 57}));
+        assert_eq!((seat["result"]["subjects_active"].as_u64(), seat["operation_id"].as_str()), (Some(3), Some(OPERATION)));
+        let token = parsed(&fill_status(("200 OK", crate_answer), None));
+        assert_eq!(token["result"]["app_version"], env!("CARGO_PKG_VERSION"));
+        assert!(token["result"]["seat"].is_null() && token["result"]["calls_left"].is_null());
+        // Any other answer passes through unchanged.
+        for other in [("503 Service Unavailable", r#"{"status":"failed","error":"x","code":"NOT_READY"}"#.to_string()),
+            ("429 Too Many Requests", r#"{"status":"failed","error":"x","code":"BUSY","retry_after_ms":500}"#.to_string()),
+            ("200 OK", "not json".to_string())] {
+            assert_eq!(fill_status(other.clone(), Some(&admitted)), other);
+        }
+        // Without a running app the status branch answers NOT_READY, for the token as for a seat.
+        let body = json!({"bridge_token": bridge_token(), "actor_id": "test.agent", "operation_id": OPERATION,
+            "command": "sourcebook.status", "input": {}}).to_string();
+        assert_eq!(parsed(&bridge_route("POST", "/agent/command", &body))["code"], "NOT_READY");
+        // The pinned texts stay, and the status branch sits between the manual and Sourcebook branches.
+        let source = include_str!("surreal_desktop_bridge.rs");
+        let command = &source[source.find("fn bridge_command_with").unwrap()..source.find("/// The job's current attempt").unwrap()];
+        let manual = command.find("if manual::serves(").unwrap();
+        let status = command.find("if request[\"command\"] == \"sourcebook.status\" {").unwrap();
+        let sourcebook = command.find("if super::sourcebook_commands::serves(").unwrap();
+        let matched = command.find("let output = match request[\"command\"].as_str() {").unwrap();
+        assert!(manual < status && status < sourcebook && sourcebook < matched);
+        assert!(command.contains("return fill_status(super::sourcebook_commands::bridge_dispatch(&request, actor_verified), admitted.as_ref());"));
+        assert!(command.contains("return super::sourcebook_commands::bridge_dispatch(&request, actor_verified);"));
+        assert!(command.contains("guard::command_credentials("));
+        let gate = command.find("return refusal;\n    }\n    if manual::serves(").unwrap();
+        assert!(gate < manual);
+        // bridge_command copies the seat state and drops its guard before verifying.
+        let entry = &source[source.find("fn bridge_command(body: &str)").unwrap()..source.find("fn fill_status(").unwrap()];
+        assert!(entry.contains("let (seats, limiter) = super::agent_seats::bridge_view();"));
+        assert!(entry.contains("bridge_command_with(body, &seats, &limiter)"));
+        assert!(!source.contains(concat!("PRODUCTION", "_SEATS")));
     }
 }
 

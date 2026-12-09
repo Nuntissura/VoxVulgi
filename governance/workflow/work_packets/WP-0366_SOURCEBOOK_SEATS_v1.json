@@ -1,0 +1,1358 @@
+{
+  "id": "WP-0366",
+  "version": 1,
+  "title": "Sourcebook packet 10: agent seats with status and lookup; read client. The operator makes up to four named seats in Options > Diagnostics > Agent seats (at most three enabled; Enable, Disable, New key; no delete); each seat's key lives only in its seat file and VoxVulgi keeps only its SHA-256; a seat reaches exactly sourcebook.status and sourcebook.lookup, at 2 calls a second and 60 a minute; the vv tool gains a loopback read client (vv doctor, vv sourcebook status, vv sourcebook lookup) that maps every answer to the plan's eight errors; manual topic 'For agents: words, quick start'.",
+  "status": "DONE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0366_SOURCEBOOK_SEATS_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md delivery table row 10 ('| 10 | 0366 | Seats with `status`, `lookup`; read client | Seat refused outside its list | 2, 6 |'); F17 ('seats get the read commands'); 'Agents.' paragraph ('from packet 10 an agent can read status'); glossary 'Seat: an agent's narrow key.'",
+    "SOURCEBOOK_PLAN.md line 216 ('Five commands through `vv`: `sourcebook.status`, `sourcebook.lookup` (packet 10); ... Eight errors. Limits: Appendix F.') and Appendix F (lines 462 to 478: 'Seats | 4 may exist, 3 enabled at once', 'Calls | 2 a second, 60 a minute, reads included, no burst', 'Rows per call | 100, within the body cap', 'Over a limit: `TOO_MANY`, naming the limit and its reset time.', 'Seat files live in app data; VoxVulgi keeps only a hash. Seats are made in Options (packet 10).', the honest limits and the never-list); line 479 (manual topic '10 for agents: words, quick start (10)'); Appendix E ('Reads | 2 at once; 200 rows a page; 3 queries per view'); Appendix G ('`vv` | standalone rebuild; read client from 10; agent client from 15').",
+    "round_3/agent_tooling.md lines 104 to 105 ('`sourcebook.status` | Counts, my tasks, what waits; `--for operator` in plain lines | nothing'; '`sourcebook.lookup` | Read subjects, events, sources, links, pictures (filter, fields, cursor) | nothing'), line 122 (the eight errors), lines 155 to 178 (the agent session with vv doctor and vv sourcebook status); a round file, used where the plan names but does not define.",
+    "PRODUCT_SPEC.md VV-0358-POLICY-004, 006, 007, 008, 010, 012, 013; VV-0359-POLICY-018; VV-0360-POLICY-022; VV-0361-POLICY-039; VV-0363-POLICY-023, 031; VV-0364-POLICY-024, 026; VV-0356-POLICY-023, 039.",
+    "TECHNICAL_DESIGN.md VV-0358-TD-006, 007, 012, 013, 014, 015, 016, 017, 020, 022; VV-0359-TD-028, 043; VV-0360-TD-026; VV-0361-TD-033; VV-0363-TD-042, 044; VV-0364-TD-027, 028, 035; VV-0356-TD-002, 040, 041, 042.",
+    "Repo authority (read, not changed): CLAUDE.md VV-BRIDGE-001 to 005 and the honest limit (lines 170 to 175, identical in AGENTS.md, build_rules.md lines 25 to 30 and PROJECT_CODEX.md lines 102 to 107); build_rules.md VV-BUILD-AGENT-002 and 005 and the no-cards rule (lines 72 to 78); CLAUDE.md headless bridge discovery (port file plus a short timeout).",
+    "WP-0358 contract: decision D-2026-12-03-wp0358-seat-format; interface.seat_key (seat_file_written_by_wp0366, voxvulgi_record 'storage chosen by WP-0366', verifier, actor_rule, where_accepted); interface.rule_text (bound by tests/wp0358BridgeDocs.test.ts). WP-0364 contract: decisions vv and open decision 1 ('the read client of packet 10 decides shipping'). WP-0365 contract decision D-2026-12-05-wp0365 start button (an agent action id only on isolated hidden profiles) and observations O3 and O4.",
+    "Code read 2026-12-09 at df25be3 (lead inputs 01_repo_state.md, 02_authority.md, 03_field_research.md and asset_note.md, plus the contract author's own reads): agent_bridge_guard.rs (SEAT_KEY_PREFIX :744, SEAT_ALLOWED_COMMANDS :746, parse_seat_key :756, seat_key_sha256 :766, SeatRecord :772, SeatRegistry :781, PRODUCTION_SEATS :800, verify_seat :803, seat_may_run :819, command_credentials :826, Refusal :110 to :202, bridge_limits :86); surreal_desktop_bridge.rs (bridge_command :497, bridge_command_with :503 to :530, capabilities :174 to :241); lib.rs (spawn_agent_bridge :239 to :299, trace redaction :2288 to :2310, diagnostics_trace_clear :7414 to :7436); engine persistence.rs atomic_write_text :9 (pub); src-tauri Cargo.toml (sha2, uuid v4, hex; no rand); registry.rs :14 to :16 and :55 to :122; voxvulgi_walks commands.rs :52 (dispatch slices by 'sourcebook.depth.'.len(), 17 bytes, the length of 'sourcebook.status' and 'sourcebook.lookup'); vv main.rs and workspace_rules.rs :314 to :350 and :573 to :581; crate sizes (host 4,279 of 4,400; walks 2,082; vv 622).",
+    "Frontend read at df25be3: OptionsPage.tsx (CRLF; SafetyCopyPanel import :72 and element :5206; Diagnostics module :5164 to :5226); optionsSettingsRegistry.test.ts module and count pins (:29 to :50; a panel component needs no registry entry, WP-0364 precedent); adoptApi.ts :110 to :146 and BroughtInTab.tsx :96 to :119, :679 to :680 (the isolated-profile probe and the omitted action id); agentUiAudit.ts :236 to :262 (credential words refused for text actions); agentManual.json (CRLF, 41 topics; 'Agents and the bridge' index 6; 'Colours' index 39; 'Safety copy and Facial folder' last and pinned last by six tests); tests/wp0358BridgeDocs.test.ts :97 to :110 (the topic must contain 'seat'; the sentence's wording is not asserted)."
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) plus O2 to O5; seats, their two read commands and the read client are packet 10 of the approved plan."
+    },
+    {
+      "date": "2026-12-08",
+      "quotes": [
+        "also no large crates",
+        "also bundle tests and compile jobs, reuse warm target, be mindfull of resources and time",
+        "i hate branches"
+      ],
+      "note": "Standing rules relayed by the lead; no HTTP crate, no new crate, bundled test runs, no branch."
+    },
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "never run any command that discards, overwrites or deletes anything (git restore, reset, checkout of files, clean, stash, rm/Remove-Item on user or repo content) anywhere"
+      ],
+      "note": "Standing rule (decision standing-rule)."
+    },
+    {
+      "date": "2026-12-09",
+      "quotes": [
+        "start 10"
+      ],
+      "note": "Relayed by the lead: packets WP-0356 to WP-0365 are committed (df25be3); write this packet's contract (thin order 0, 1, 2, 3, 8, 4, 5, 9, 6, 7, then 10 onward as the operator says)."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-09-wp0366-lead",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L1 to L15 of 2026-12-09, plan delivery row 10 and Appendix F",
+      "decision": [
+        "1. Scope: (a) seats: make, list, enable, disable, new key; VoxVulgi's seat record config/agent_seats.json and the seat files agent_seats/<seat>.json under the active profile root; a shared in-memory registry the bridge checks on every request, replacing the immutable PRODUCTION_SEATS (decisions seat-record, seat-file, seat-rules, registry); (b) the allow-list in code: exactly sourcebook.status and sourcebook.lookup (decision allow-list); (c) the per-seat call limit, 2 a second and 60 a minute, as an exact sliding log, over the limit 429 too_many (decision call-limit); (d) the two read commands (decisions status, lookup, placement, read-budget); (e) the read client in the vv crate (decisions read-client, vv-errors); (f) Options > Diagnostics > Agent seats (decisions options, who-makes, ui-ids); (g) manual topic 'For agents: words, quick start' and the corrected seat sentence of 'Agents and the bridge' (decision manual); (h) spec rules first, additions only, and the mock-up first; (i) hidden-app proof (decision fixtures; MT-05 proof_items); (j) the operator smoke, added to the stop-1 list (decision stop).",
+        "2. Non-goals (packets 11 to 15): tasks, sourcebook.task.next, sourcebook.task.answer, sourcebook.suggest, hand-ins, sb_link, per-day and per-answer limits, the reject-a-seat's-day button, sourcebook.operation.get for seats, the New tab, notifications, shipping vv.exe in the installer (operator question 1), any engine file, any file under voxvulgi_kernel/src, any change to a subscription, archiver or library row, any Sourcebook store write by a seat, any journal kind, any authority-text change (operator question 2).",
+        "3. Where the code goes: src-tauri owns the seats: agent_bridge_guard.rs keeps the parser and verifier and gains the limiter (SeatLimiter, beside FreezeEventGate) and the allow-list; a new file agent_seats.rs, declared in surreal_desktop_mode.rs with #[path] beside sourcebook_commands, holds the seat list, the seat files, the shared registry state and the window commands; surreal_desktop_bridge.rs uses the shared registry and fills the status answer; surreal_desktop_mode.rs gets the module line, the load call directly before spawn_agent_bridge and the handler lines; lib.rs gets only the trace-clear guard line; sourcebook_tiles.rs's display helper becomes pub(super) for the seat file path; surreal_desktop_bridge_manual.rs changes one test call line. voxvulgi_walks owns the two reads in a new module agent.rs with its own descriptor table AGENT_DESCRIPTORS (it already depends on kernel, annotations, subjects and calendar); the host adds one chain line, one route line and one small dispatch function, and its tests change on the lines of decision earlier-tests (decision placement); vv gains client.rs (the only file with a socket) and agent.rs, and its tests/cli.rs changes one line; the frontend gains one panel component inserted into OptionsPage.tsx with one import and one element. No new crate, no manifest change, no lock change, no new dependency.",
+        "4. Microtasks: MT-05 step S0 (spec rules and mock-up) first; the lead judges the mock-up before MT-04 starts; then MT-01 (src-tauri seats), MT-02 (the two reads), MT-03 (vv read client) and MT-04 (frontend and manual) in parallel on disjoint files, stubs first (parallel_work_rule); MT-05 then builds and proves.",
+        "5. Operator compile rules (decision memory-gate): foreign compiler check and memory gate before every cargo run and build; warm product/desktop/build_target/cargo_cache; -j 4; CARGO_NET_OFFLINE=true; bundled test runs per microtask. Version 0.2.1 and governance/release/BUILD_CHANGELOG.md unchanged. Nothing committed until the operator asks; no branch. Hidden launches only (--agent-headless with VOXVULGI_AGENT_HEADLESS_BASE_DIR, closed by WM_CLOSE); never a visible window or native input."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-standing-rule",
+      "date": "2026-12-09",
+      "by": "lead, relaying the operator (carried from WP-0359 to WP-0365)",
+      "decision": "No microtask runs a command that discards, overwrites or deletes anything anywhere: no git restore, reset, checkout of files, clean, stash, rm, del, Remove-Item, robocopy /MIR or /PURGE or /MOV, cleanup_artifacts.ps1 -Force, Recycle Bin moves, DROP, REMOVE TABLE or DELETE statements against any store other than an in-memory test server the microtask started. Writes go only to files this contract lists for that microtask, to new files under wp_runs/WP-0366/, to isolated profiles and fixture folders the microtask creates, and to the cargo target cache. Nothing is ever written, renamed, moved or deleted under D:\\Projects\\Image_sourcing\\, under the operator's notes vault, or under %APPDATA%\\com.voxvulgi.voxvulgi; proofs only list them, never open a cookie, credential, token or auth file, and never open the operator's agent_seats folder, config/agent_seats.json or agent_bridge.json. On isolated profiles the proof reads the seat files and the bridge token it needs and keeps every key and the token in memory only; no seat file is copied into the bundle. The product's own write-then-rename of config/agent_seats.json and of a seat file at make and New key is product behaviour inside the active profile, not a repo action; product code this packet adds removes no file and no seat (no delete), and no source of agent_seats.rs, voxvulgi_walks/src/agent.rs or vv/src/client.rs contains remove_file, remove_dir, a DELETE or a REMOVE statement (source test). Proof profiles, fixture folders and copies stay in place and are listed under 'Left for the lead'."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-memory-gate",
+      "date": "2026-12-09",
+      "by": "lead, relaying the operator's compile rules and the WP-0360 to WP-0363 run scripts",
+      "decision": "Before every cargo test, cargo build, governed build and timed proof (the limiter sequence, the load run, the page timings): (1) foreign compiler check: list cargo, rustc and link processes this task did not start; if any, wait 60 s and check again; (2) memory gate: free commit (Win32_OperatingSystem.FreeVirtualMemory) at least 24 GB, else wait 60 s and check again, logging each check (the operator may be gaming); (3) CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; test runs bundled per microtask. Pattern: wp_runs/WP-0363/scripts/s1_run.ps1. A timed proof is not started while the gate fails, and the background load at its start is recorded."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-no-authority-text",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from WP-0363 decision no-authority-text; lead directive L11; 02_authority.md C11",
+      "decision": "No rule in CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md changes. Their '(none until WP-0366 creates seats)' and '(none until WP-0366; ...)' stay as written: they read as history once this packet ships, and VV-BRIDGE-004's rule ('reaches only the commands in seat_commands of /agent/capabilities') stays true. The manual, /agent/capabilities and the spec sections carry the new facts. Whether to update that wording is operator question 2 (default: not now); doing it later means changing the WP-0358 contract's interface.rule_text and all four files together, CLAUDE.md and AGENTS.md byte-identical, because tests/wp0358BridgeDocs.test.ts binds them."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-no-commits",
+      "date": "2026-12-09",
+      "by": "lead",
+      "decision": "Nothing is committed until the operator asks. Every microtask leaves its changes in the working tree; no microtask reverts another packet's work; no branch is made."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-rollback-check",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from plan 'every rollback' and WP-0363 decision rollback-check",
+      "decision": "Rollback is a revert of this packet's commit. The WP-0363 build's registry is the immutable empty one, so it refuses every seat key with seat_refused, its seat_commands is [] and it never reads config/agent_seats.json or agent_seats/; the files stay inert on disk (an older build never deletes them; a newer build reads them again). No store table, schema step or journal kind is added. Proof (P11): the WP-0363 build (old_versions) started hidden on a copy of profile A after the seat proofs: every issued seat key answers 403 seat_refused; seat_commands is []; sourcebook.status and sourcebook.lookup sent with the full token answer 422 {\"status\":\"failed\",\"error\":\"Unsupported command; GET /agent/capabilities lists the served commands\"} (that build's sourcebook_commands::serves is false for both names, so the bridge's own match answers, surreal_desktop_bridge.rs:684 and :690 at df25be3; review-1 m8); the Calendar and Options pages open; the seat files and the record are byte-equal before and after."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-earlier-tests",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from WP-0363 decision earlier-tests; the pinned lines read at df25be3",
+      "decision": [
+        "Earlier tests change only on the lines below, each in its owning microtask's files_edit (review-1 B1; every line read at df25be3 by the contract author). Before editing, each of MT-01, MT-02 and MT-03 greps the whole repository for every caller of a signature it changes and every pin of a list or count it changes, saves the list in its log, and stops if a line outside this decision must change.",
+        "MT-01, product/desktop/src-tauri/src/agent_bridge_guard.rs: wp0358_empty_registry_refuses_every_seat :1410 `assert!(SEAT_ALLOWED_COMMANDS.is_empty())` becomes `assert_eq!(SEAT_ALLOWED_COMMANDS, [\"sourcebook.status\", \"sourcebook.lookup\"])`; :1412, :1414 and :1419 replace `&PRODUCTION_SEATS` (deleted by this packet) with `&SeatRegistry::empty()`, which keeps the test's intent (an empty registry refuses every key); every command_credentials call of that test and of wp0358_one_seat_registry_rules (:1414, :1419, :1441, :1446, :1449, :1452, :1456, :1458, :1459, :1460, :1463, :1465) gains the two new arguments `&SeatLimiter::new(), &mut None` (a fresh limiter per call, so no call meets a limit and no assertion changes; Ok(true) and Ok(false) stay, because the return type stays Result<bool, Refusal>); the comment line above :1437's loop ('The empty allow-list of this packet') becomes 'Commands outside the allow-list'.",
+        "MT-01, product/desktop/src-tauri/src/surreal_desktop_bridge.rs: wp0358_command_credentials :1216 and :1219 `bridge_command_with(&body, &registry)` gain `&guard::SeatLimiter::new()`; its source checks (:1222 to :1226) stay true because bridge_command_with keeps the text `guard::command_credentials(` and the marker comment; wp0358_capabilities_additions :1243 `json!([])` becomes the two names and the bridge_limits JSON (:1244 to :1254) gains the five keys of interface.limiter.bridge_limits_additions; wp0359_bridge_dispatch_after_manual_branch :1366 and :1367 (comment and `assert!(guard::SEAT_ALLOWED_COMMANDS.is_empty())`) become the two-name assertion; the write count at :1390 (35) does not change.",
+        "MT-01, product/desktop/src-tauri/src/surreal_desktop_bridge_manual.rs :538 (wp0358_receipt_records_actor_verified): the command_credentials call gains `&crate::agent_bridge_guard::SeatLimiter::new(), &mut None` (the reviewer cited :537; the call is on :538).",
+        "MT-02, product/crates/voxvulgi_sourcebook_host/tests/wp0363_registry.rs (a host test; the first contract wrongly placed it in voxvulgi_walks): :27 `names[names.len() - 4..]` becomes `names[names.len() - 6..names.len() - 2]` (the walks table is no longer last: AGENT_DESCRIPTORS follows it); :28 stays (walks::DESCRIPTORS keeps 4); :32 (33, 35) becomes (35, 35); :34 `off.len() == 33` becomes 35; :37 68 becomes 70; the doc comment :2 ('33 reads, 68 commands and (33, 35)') follows the numbers.",
+        "MT-02, product/crates/voxvulgi_sourcebook_host/tests/store_calendar.rs :145: both slice bounds subtract `voxvulgi_walks::AGENT_DESCRIPTORS.len()` as well (the calendar table stays directly before the walks table; the assertion's message stays); :159 (33, 35) becomes (35, 35); :161 33 becomes 35; :146 does not change (adopt.days still comes before len - 26).",
+        "MT-02, product/crates/voxvulgi_sourcebook_host/tests/store_adopt.rs :181 `names.len(), 69` becomes 71 (Host::descriptors(), every table); :198 (33, 35) becomes (35, 35); :182 (names[34..39]) does not change.",
+        "MT-02, product/crates/voxvulgi_sourcebook_host/tests/store_subjects.rs :18 33 becomes 35, :19 68 becomes 70, :20 69 becomes 71.",
+        "MT-02, product/crates/voxvulgi_sourcebook_host/src/registry.rs tests :187 33 becomes 35, :188 68 becomes 70, :238 (33, 35) becomes (35, 35).",
+        "MT-03, product/crates/vv/tests/cli.rs :279 (wp0364_vv_sources_open_no_socket_process_or_store): the needle loop skips \"std::net\" and \"TcpStream\" for the one file src/client.rs and keeps every other needle for every file (UdpSocket, process::Command, Command::new, StorePort, surreal, voxvulgi_annotations stay forbidden in client.rs too); :284 (the read count) and :286 (the dependency list) do not change.",
+        "MT-03, product/crates/voxvulgi_kernel/tests/workspace_rules.rs check_vv_isolated (:337 to :348): the forbidden-source loop skips \"std::net\" and \"TcpStream\" for src/client.rs only, and the client checks of interface.vv.source_rules are added; the planted-violation test (:573 to :581) keeps planting src/net.rs and stays unchanged, and MT-03 adds its planted client cases as new lines.",
+        "Frontend: none. The manual topic goes between 'Colours' and 'Safety copy and Facial folder', which no pin forbids; tests/wp0358BridgeDocs.test.ts :97 to :110 asserts only that 'Agents and the bridge' contains 'seat'; OptionsPage.tsx gains an import and an element after the pinned safety-copy section (tests/wp0364SourcebookContract.test.ts :93 to :97 stays true).",
+        "Every other changed earlier test or support file stops the microtask and goes to the lead (A39)."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-interface-answers",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from WP-0363 decision interface-answers; 02_authority.md topic D",
+      "decision": "Every answer the frontend or vv reads is in interface.commands or interface.window_commands; MT-04's contract test fails on any field the Options panel reads that the interface does not list, MT-03's test fails on any field vv reads that the interface does not list, and MT-02's and MT-01's tests check that each answer carries every listed field and no other (A30)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-real-data",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L12 (last item); WP-0363 decision real-data and P14; observation O-MT06-4 of WP-0363",
+      "decision": "Real data, read-only, at most: sourcebook.status's read runs on a copy of the existing copy D:\\VoxVulgi_wp0363_work\\20261208T222627Z\\ (folders job_standin, live_copy and tools; 4.2 GB by du at contract time). That copy is not the pristine live store: WP-0363's P14 wrote into it (an import and a colour run; its report p14_real_data/report.json), so every count is reported as 'live copy of 2026-12-08 plus WP-0363 P14 writes' (review-1 m13). MT-05 first checks free disk on the target drive (at least twice the copy's size plus 10 GB), then copies the store folder into D:\\VoxVulgi_wp0366_work\\<UTC stamp>\\ (the wp0363 folder's listing hash equal before and after), then runs the ignored release store test of voxvulgi_walks::agent::status against the pinned server on the new copy (the WP-0363 P14 method), and reports the counts and the elapsed time. Default departure from lead directive L12, which asked for vv sourcebook status against a hidden app on that copy: launching the app on a store holding the operator's subscriptions runs the engine's start-retry schedule, which rewrites rows at every start (WP-0363 O-MT06-4), and the queue and subscription sync were not shown paused on such a copy before launch (open decision 9). Never a new copy of the live store; never the live profile; if the copy is unusable, report and skip."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-fixtures",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L12; WP-0363 decision fixtures and its seed scripts",
+      "decision": [
+        "The hidden proofs run on isolated profiles under D:\\VoxVulgi_wp0366_profiles\\<UTC stamp>\\{A, B, S, rollback}, each bootstrapped as in WP-0363 (--surreal-installed-profile-proof first, then --agent-headless).",
+        "A (small, every case): seeded through the full-token sourcebook.* writes and the WP-0363 seed method (copies of wp_runs/WP-0363/scripts/seed_colours.py and make_calendar_fixtures.py with the profile root, bundle name and actor changed) with 5 subjects (4 active, 1 deleted, names with a second name for the fold check), 7 sources (one out of reach, one with a clean walk, one with a last walk only, one never measured), 9 active events (6 past, 3 upcoming, 2 unconfirmed), past cells for the five labels plus one stale cell (ev_rev behind the event's rev) and one past event without a cell, and 10 book items (1 hidden in one book only, 1 hidden everywhere, 1 removed, 3 placed, 4 under 'No event yet').",
+        "S (load and budgets, review-1 M6): at least 20,000 distinct book items over at least 50 subjects, at least 2,000 active events (a cell on every past one), at least 200 sources and at least 2,000 placements, written as sb_* rows through the pinned server into the closed isolated profile by seed_load.py (no library or archiver row; the items' library rows are not needed by status or lookup), its counts saved in seeds/S_seed.json. S has no journal lines and no library rows; startup repair reads only the journal tail (voxvulgi_sourcebook_host/src/schema.rs:245 to :270), so seeding the closed store is safe; because the calendar page was never measured on such a profile, P07 records an unloaded baseline first (review-2 n8).",
+        "seeds/A_seed.json and seeds/S_seed.json are written before any run and hold every expected value of interface.commands for status and for each lookup key of P05, computed by the seed scripts from their own rows and the seed's 'today' (the Seoul day of the run).",
+        "Independence (review-1 m16): the seed scripts and the expected values are written by the MT-05 agent, which is not the agent that implements MT-01 to MT-04, and the lead reads A_seed.json before P05 runs. The full-token sourcebook.status and sourcebook.lookup run the same code as the seat's and are not an independent read; the independent reads are the seed and the pinned server reading the closed profile's sb_* rows directly (plus, for colours and events, the existing full-token reads sourcebook.calendar.event.get and sourcebook.depth.*, which are other code).",
+        "Seats in the proofs (review-1 M3): A's seats agent-1 to agent-4 (P02). Each proof that sends seat calls names its seat, waits until that seat had no admitted call for 61 s before a timed sequence, and sends at most 1 call per 1,050 ms otherwise; the order of MT-05 proof_items respects this. Every hidden run reads queue_paused true from /agent/capabilities right after launch and again before closing, and stops at once otherwise."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-seat-record",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L2; VV-0358-TD-012 ('where it is stored is WP-0366's decision'); the code reads of 2026-12-09",
+      "decision": [
+        "Where VoxVulgi keeps its seat records: one VoxVulgi-owned file <profile root>/config/agent_seats.json, not the store. <profile root> is the active profile's AppPaths.base_dir (the normal app-data folder on the installed app, VOXVULGI_AGENT_HEADLESS_BASE_DIR on hidden profiles, resolved by resolve_startup_dirs, surreal_desktop_mode.rs:2053 to :2089); the path is AppPaths::config_dir().join(\"agent_seats.json\") (engine paths.rs:415), no drive letter or user path in code. Format: interface.seats.record. Written whole by voxvulgi_engine::persistence::atomic_write_text (temp sibling, then MoveFileExW replace; persistence.rs:9 to :47) under the registry's write guard.",
+        "States (review-1 M2): not_loaded (the process start), ok, missing (no file: no seats) and unreadable (not JSON, wrong schema, a seat failing the name rule, a key_sha256 that is not 64 lowercase hex, two seats with one name, an unknown field, more than 4 seats or more than 3 enabled). load(paths) reads the file and sets ok, missing or unreadable; it runs only when the state is not_loaded, except that agent_seats_status reads the file again, read only, when the state is unreadable, so moving the damaged file aside recovers on the next status poll without a restart. The bridge path never loads: in not_loaded or unreadable it refuses every seat key with seat_refused (unit tests run with no profile and keep answering seat_refused). The publish step loads the file directly before spawn_agent_bridge (decision startup), and every window command loads first when the state is not_loaded, under the same write guard, so no window command can write the list before the existing file was read (a make before the bridge load keeps a pre-existing 3-seat record: unit test). In unreadable every change is refused with record_unreadable and the file is never written.",
+        "Lock (review-1 m1, m2): SEATS is an RwLock; a poisoned lock is treated as unreadable: every seat key seat_refused and every change write_failed, with one agent_seats_unreadable {reason: poisoned} row. The bridge holds the read guard only to clone the registry and the limiter's Arc, and drops it before verification, dispatch or any store request (review-2 n1); the window commands do their file reads and writes inside tauri::async_runtime::spawn_blocking.",
+        "One trace row agent_seats_unreadable {reason} is written when a load or re-read finds the file unreadable (at most once per state change); never a crash, never a widened grant.",
+        "Why a file and not the store: a seat is a per-profile credential in the same trust zone as the bridge token (round_3/agent_tooling.md:22), not Sourcebook data; the bridge's credential step must never wait on a store request; no schema step, no typed-strings exposure, no host-crate lines.",
+        "Not journaled, not in the safety copy, not in vv rebuild, not restored. Verified in code at df25be3: the safety copy reads and writes only fixed names (config/sourcebook_data_dir.txt, sbj_*.jsonl, the status file) under <root>/sourcebook_data and <root>/sourcebook/safety_copy_mirror* (journal_service.rs:19 to :61; voxvulgi_journal folder.rs:16, :73 to :117); restore reads only sbj_<8 digits>.jsonl and writes the store and <data root>/attachments/ (voxvulgi_restore run.rs:85 to :147; voxvulgi_calendar attach.rs:32); vv rebuild writes one new <head sha>.jsonl into --out with create_new (vv main.rs:128 to :187). So a restore into a fresh profile brings no seat back and an old key cannot return. A source test (MT-01) keeps it so: no source under voxvulgi_journal, voxvulgi_restore, voxvulgi_sourcebook_host or vv names agent_seats.",
+        "One gap found and closed here: diagnostics_trace_clear (lib.rs:7414 to :7436) empties the trace folder, and its guard (:7429) refuses only a folder that holds surrealkv, sqlite_backup, db or config; a trace folder set to <root>/config or <root>/agent_seats would lose the seat list or the seat files. MT-01 extends that one guard line: it also refuses a folder that holds agent_seats.json or is itself named agent_seats (the existing sentence is kept). Unit test in MT-01.",
+        "Rollback (an older build): its empty registry refuses every seat key; the files stay inert. This settles VV-0358-TD-012's 'where it is stored is WP-0366's decision'."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-seat-file",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L3; VV-0358-TD-012; decision D-2026-12-03-wp0358-seat-format",
+      "decision": [
+        "Seat file <profile root>/agent_seats/<seat>.json in the format VV-0358-TD-012 already fixes: {\"schema\":\"voxvulgi.agent_seat.v1\",\"seat\":\"<seat>\",\"seat_key\":\"<key>\",\"created_at_ms\":<int>} and nothing else (interface.seats.seat_file). Departure from lead directive L3, which wrote {\"format\":1,\"seat\",\"key\",\"created_at_ms\"}: the spec rule names the format and the spec wins; vv and the proofs read the spec's field names. Open decision 4 records it.",
+        "Key: vvseat1.<seat>.<secret>, the secret being two UUID v4 simple forms (uuid::Uuid::new_v4, already a src-tauri dependency, from the OS random source), 64 lowercase hex with 244 random bits, the bridge token's own method. Departure from L3 ('32 bytes from the OS random source'): VV-0358-TD-012 names the two-UUID form, and 32 raw random bytes would need a new dependency or a windows-sys feature (a manifest change); 244 random bits are far above the 128 the field sources ask for (03_field_research.md S7). Open decision 4.",
+        "Written by VoxVulgi only at make and at New key, whole, by atomic_write_text into <profile root>/agent_seats/ (the folder is made when missing). VoxVulgi never reads a key back from a seat file for any decision: the record's key_sha256 decides (source test: agent_seats.rs reads no seat file; the only reader is vv). A disabled seat keeps its file. New key replaces the file. The file is the hand-over to vv; agents never open it themselves (never-list). The window shows the file's path and never its content."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-seat-rules",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L4; plan Appendix F; VV-0358-TD-012",
+      "decision": [
+        "Names follow ^[a-z][a-z0-9-]{1,30}$ (the parser's rule; parse_seat_key accepts the same 2 to 31 characters); the name field is filled with the first free of agent-1, agent-2, agent-3, agent-4. At most 4 seats exist and at most 3 are enabled: making a fifth is refused (too_many_seats); a new seat starts enabled when fewer than 3 are enabled, else disabled with the made_disabled sentence; enabling a fourth is refused (too_many_enabled). No delete (the gallery rule 'no delete'): a seat is retired by Disable.",
+        "Write order and failures (review-1 M1), with an injectable writer for fault tests: make and New key (1) write the seat file, (2) write the seat list, (3) update the registry. If (1) fails: write_failed, nothing changed (the old seat file, if any, is intact, because atomic_write_text replaces only after the temp file is complete). If (2) fails after (1): the registry keeps its old state; for make the answer is seat_not_made (the new seat file is left in place, inert, and a later make of the same name replaces it); for New key the answer is key_not_saved (the seat file already holds a key the list does not know, so the seat's old key is gone from its file and the new one is refused until New key succeeds), never 'nothing changed'. Enable and Disable write only the list: if it fails, write_failed and nothing changed. The registry never changes before the list write succeeded, so the bridge never accepts a key whose hash is not on disk.",
+        "New key replaces the hash and the seat file; the old key is refused from the moment the registry is updated, also for a request that parses its body at that moment (the verifier reads under the read guard). The window shows each seat's name, Enabled or Disabled, the made date, the seat file's path (without the \\\\?\\ prefix, decision options), the last call time and the calls in the last minute (both in memory, gone at restart, polled every 5 s); never the key, never the hash. Each successful change writes one trace row agent_seat_changed {seat, action} (action made, enabled, disabled, new_key); the field names avoid the trace redaction's words on purpose, and no row, answer, receipt, dump, capabilities answer or error text ever holds a key or a hash (decision no-key-anywhere)."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-registry",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L2; 01_repo_state.md constraint 1",
+      "decision": "PRODUCTION_SEATS (an immutable static of a type with no mutators) is removed and replaced by one shared state agent_seats::SEATS: a static LazyLock<RwLock<SeatState>>, SeatState {registry: SeatRegistry, state: RecordState (NotLoaded|Ok|Missing|Unreadable), limiter: Arc<SeatLimiter>}. SeatLimiter lives in agent_bridge_guard.rs (beside FreezeEventGate) and holds its logs behind its own Mutex, so admit takes &self. SeatRegistry derives Clone and gains pub(crate) fn from_records, records and find, and keeps empty() (const fn) and the test-only with_seats. bridge_command takes the read guard, clones the registry (at most 4 records; an empty registry when the state is not Ok) and the Arc of the limiter, drops the guard, and only then calls bridge_command_with(body, &registry, &limiter), so no guard is held across verification, dispatch or any store request and New key's writer never waits on a running read (review-2 n1). New key's rule 'the next request with the old key is refused' holds, because each request clones the registry under the guard after the change. bridge_command_with keeps its injectable arguments for tests. The list is loaded before the bridge's listener answers its first request (decision startup; A31)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-who-makes",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L5 and operator question 3; build_rules.md VV-BUILD-AGENT-005 and 002; WP-0365 decision on the start button",
+      "decision": "Seats are made and changed only through the window (Tauri commands of interface.window_commands, registered in main_window_commands, main window only) on the installed app. build_rules.md:16 (VV-BUILD-AGENT-005) reads 'Destructive or credential-revealing behavior is never made agent-operable merely to satisfy test coverage; it requires an explicit product authorization contract appropriate to the same real-world action.' Making a seat writes a credential to a file an agent's tool reads, so this packet treats it as credential-revealing and keeps it out of agent reach on the installed app (review-1 m10: the first draft said 'credential-creating', which the rule does not say). On an isolated --agent-headless profile the seat controls carry agent action ids, so the proofs drive them through ui_audit and ui_action with the bridge token (never a seat): the WP-0365 precedent for its start button, which serves VV-BUILD-AGENT-002 ('Every operator workflow required for development proof ... must expose the same product behavior through the semantic agent surface'). The panel learns the profile kind with adoptApi.ts's exported readIsolatedHeadless probe. No bridge command makes or changes a seat. Seat changes are refused in Safe Mode (AppState.safe_mode_enabled, the pattern of surreal_desktop_commands_job_types.rs:13 to :14) with the safe_mode sentence, and the panel disables those controls while SeatsStatus.safe_mode is true; status and lookup answer in Safe Mode (reads). A hidden launch ignores the Safe Mode setting (WP-0365 O3), so the Safe Mode refusal is proven by MT-01's unit test and MT-04's jsdom test, not at the app boundary. Operator question 3 confirms this split (default yes)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-allow-list",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L6; VV-0358-TD-012; 02_authority.md C3; 01_repo_state.md constraint 4",
+      "decision": "SEAT_ALLOWED_COMMANDS = [\"sourcebook.status\", \"sourcebook.lookup\"], a const in agent_bridge_guard.rs, never read from any file, no wildcard and no prefix match (seat_may_run keeps its exact contains). Every other command, including the Read-marked commands that change state (sourcebook.run.cancel, sourcebook.operation.cancel), the manual commands (operation.get among them) and the underscore commands, is 403 not_permitted for a seat. One list for every seat (per-seat lists are packet 15's if ever). /agent/capabilities seat_commands lists the two. A seat reaches only /agent/command and the GET routes: navigate, snapshot, dump, ui_audit, ui_action and provider_verify ignore seat_key and answer token_required as today (VV-0358 where_accepted). Host and Origin checks run before any credential, unchanged. After the seat is verified and admitted, command_credentials removes seat_key from the request object, so it is gone before any dispatch, so no handler ever sees the key (decision no-key-anywhere)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-call-limit",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L7; plan Appendix F ('2 a second, 60 a minute, reads included, no burst'; 'TOO_MANY, naming the limit and its reset time'); 03_field_research.md R1 to R4 and R14",
+      "decision": [
+        "Per seat, in memory, an exact sliding log of admitted calls on a monotonic, injectable clock (interface.limiter.rule): a call is admitted only when fewer than 2 admitted calls fall in the last 1,000 ms and fewer than 60 in the last 60,000 ms; no burst allowance. governor and every GCRA or fixed-window form are rejected (field research: governor's defaults admit about 119 in the first minute; fixed windows double at an edge).",
+        "Order in command_credentials: parse and verify the seat (seat_refused, actor_mismatch), then the limiter, then the allow-list (not_permitted). Every verified seat call counts, reads and not_permitted calls included (a seat probing other commands spends its own budget); a call the limiter refuses does not count, so the stated reset time stays true and a retry loop does not extend it. GET routes carry no credential and are not counted; the full token is not seat-limited. The log is kept per seat name: New key, Disable and Enable do not reset it; a restart does. Signature (review-1 m3): command_credentials(request, expected_token, registry, limiter: &SeatLimiter, allowed, admitted: &mut Option<Admitted>) -> Result<bool, Refusal>, where Admitted {seat, this_second, this_minute} is filled at admission with the counts that include this call, so the status fill never recomputes against a slid window; the bool return stays, so earlier assertions of Ok(true) and Ok(false) stay.",
+        "Over the limit: HTTP 429 with Retry-After (whole seconds, rounded up) and body {\"error\":<sentence naming the limit>,\"code\":\"too_many\",\"limit\":\"2_per_second\"|\"60_per_minute\",\"retry_after_ms\":<int>,\"reset_at_ms\":<epoch ms>} (interface.limiter.refusal). too_many is a new lowercase bridge code beside rate_limited (bridge codes are lowercase; the plan's TOO_MANY is the word vv prints), amending VV-0358-POLICY-006 and VV-0358-TD-006; one coalesced agent_bridge_refused row as for every refusal, with retry_after_ms and limit and no seat name.",
+        "Packet 15 extends the same per-seat state with per-day counters; the limiter keeps its state keyed by seat name for that (decision packet-15-room)."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-status",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L8 and 02_authority.md C12 default; round_3/agent_tooling.md:104",
+      "decision": [
+        "sourcebook.status {} answers counts only (interface.commands[0]): app version, the calling seat, active subjects; active events past, upcoming and unconfirmed; past events per colour label (the five labels of VV-0356-POLICY-023 as voxvulgi_annotations::depth stores them, plus not_measured for a past event without a fresh cell; a cell is fresh only when its ev_rev equals the event's rev and the event is past, the rule of voxvulgi_calendar reads.rs:203); items in books and items under 'No event yet' (the shelf's own rule, voxvulgi_calendar shelf.rs:1 to :60: in a book, not hidden in that book, no confirmed or by-date placement, not hidden everywhere, not removed; distinct items over all books); out-of-reach sources; tasks, waiting_for_operator and handed_in as null (packets 13 and 15); the seat's calls left this second and this minute; as_of_ms.",
+        "Cost (review-1 M6): the counts are computed at most once per 5,000 ms per process and today (a cache in agent.rs with an injectable clock); every call in between answers the cached counts with their as_of_ms, so three seats polling status cost one computation per 5 s. A computation is exactly 3 store requests (interface.agent_reads.status_requests); R2 reads at most 40,001 in-book rows (a row LIMIT, not a distinct count): when 40,001 rows come back, or the distinct items pass 20,000, items_in_books and items_no_event_yet are null and over_limit is true. Budgets on profile S with the store otherwise idle: a computation p95 at most 1,000 ms, a cached answer p95 at most 50 ms (A43).",
+        "The crate answers app_version, seat and calls_left as null; bridge_command_with fills app_version for every bridge caller and seat and calls_left for a seat from the Admitted captured at admission (decision call-limit); the full token gets seat null and calls_left null; the window path (sourcebook_invoke) keeps the three nulls. Departure from L8 and C12, which said 'pictures': the store tells a picture from a video only through the engine library's media path (voxvulgi_calendar reads.rs kind_of), which would need a fourth request over every book item; the counts are therefore items of every kind (open decision 5). Today is the Seoul day of the host clock (voxvulgi_calendar placement default_offset), as calendar_io's today_of uses when no day is sent."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-lookup",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L8; round_3/agent_tooling.md:105; 03_field_research.md P10 to P13; the read functions found at df25be3",
+      "decision": [
+        "sourcebook.lookup answers 'does VoxVulgi already know this?' for four kinds (interface.commands[1]): source (by source key, canonical profile link or service plus URL, normalised by voxvulgi_subjects::profile::profile_link and source_key, the packet-5 rule), subject (by id or by name, matched by the Subjects tab's own fold over the main and other names), event (by id, or by subject plus an optional day range), picture (by scrape id). The scrape id is the content SHA-256 and is stored as sb_item.hash (voxvulgi_adopt preview.rs:179; voxvulgi_calendar shelf.rs HASHES_SQL), so L8's 'by scrape id, or by content SHA-256' is one key form.",
+        "At most 100 keys or rows a call (Appendix F 'Rows per call | 100'); input at most 65,536 bytes (review-1 m12: 100 {service, url} keys of ordinary links need about 16 KiB; the bridge body cap is 128 KiB; a larger input is TOO_LARGE, which vv shows as BAD_INPUT); a range defaults to 50; rows come in request order for keys and in day order for a range; a batch of up to 100 keys is one call. An unknown key is a row with known false (and the normalised form for a source key), not an error; a malformed input is INVALID_INPUT with the sentences of interface.commands[1].errors. A cursor is opaque and only for a range or for a key batch whose answer would pass 120 KiB.",
+        "Never a file path (no media_path, no seat or data folder), never note text, never an item hidden everywhere or removed beyond {key, known: true, withheld: true} (lead ruling, decision withheld), never the subjects of a book where the item is hidden in that book, never anything proposed (packet 15 has no rows yet), never a deleted subject's links. Lookups never create, change or touch a record (a counting test asserts no write statement is sent; an app-boundary test compares row hashes before and after).",
+        "Reason codes are the 21 codes of voxvulgi_annotations::depth::REASONS and the source read states of interface.commands[1]; sentences for codes live client-side (vv prints the code; the manual names where the sentences are), as in packet 7."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-placement",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L8 (placement); 01_repo_state.md line budgets; registry.rs and voxvulgi_walks commands.rs read at df25be3; WP-0365 decision host-size",
+      "decision": [
+        "The two reads live in voxvulgi_walks, new module src/agent.rs with pub const AGENT_DESCRIPTORS: &[CommandDescriptor] (two Read descriptors: sourcebook.status 4,096 input bytes, sourcebook.lookup 65,536) and pub fn dispatch(host: &dyn WalksHost, command: &str, input: &Value) -> Result<Value, SbError>. Why walks: it already depends on kernel, annotations, subjects and calendar (pinned by workspace_rules.rs contract()), so it reaches sb_subject, sb_source, sb_source_link, sb_book_item, sb_event, sb_event_subject, sb_placement, sb_item and its own sb_cell and sb_walk without a manifest change; calendar_io lacks walks and the host has 121 lines left. Size: walks 2,082 lines now, at most 2,700 after (limit 5,000; WP-0363's own target for walks was 2,400, so the lead confirms the new target, open decision 7).",
+        "Why a separate table and an exact route (review-1 m7 corrects the first draft's reason): voxvulgi_walks::dispatch refuses any name not in its DESCRIPTORS before it slices by 'sourcebook.depth.'.len() (commands.rs:48 to :50), and the host reaches it only on the 'sourcebook.depth.' prefix (registry.rs:62); so a misroute would answer 'Unknown Sourcebook command.', not start a run. The separate table keeps voxvulgi_walks::DESCRIPTORS at 4 (host tests/wp0363_registry.rs:28) and keeps the depth commands' prefix route untouched. Host changes, at most 12 lines: registry.rs all() chains voxvulgi_walks::AGENT_DESCRIPTORS after voxvulgi_walks::DESCRIPTORS (one line; the host tests that read the table order change on the lines of decision earlier-tests); dispatch gains one exact-name arm before the prefix arms, 'sourcebook.status' | 'sourcebook.lookup' => crate::walks::agent_dispatch(host, &request, &input); host walks.rs gains agent_dispatch (at most 8 lines) that builds the existing HostWalks and calls voxvulgi_walks::agent::dispatch. Host 4,279 to at most 4,291, under WP-0363's end budget 4,300 and the 4,400 limit; no split first (open decision 7).",
+        "No new crate (the 14-crate pins stay), no manifest, no lock, no workspace_rules.rs line for this placement."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-read-budget",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L8; plan Appendix E ('Reads | 2 at once; 200 rows a page; 3 queries per view'); the reads found at df25be3",
+      "decision": [
+        "One rule for every request (review-1 M5): each request listed in interface.agent_reads is one port.read with every id bound in one parameter; agent.rs calls no existing function that chunks or loops (read_keyed and event_rows chunk at 500, voxvulgi_subjects' rows at 400, item_flags and book_rows_every loop); it reuses existing statement texts, row types, decoders and rules instead (EVSUB_COLS and the event, cell, walk, source and subject columns; SourceRow, SourceLinkRow, SubjectRow, EventRow, CellRow, WalkRow, BookRow; PlacementRow::is_placed; the fresh-cell rule; profile_link and source_key; the subjects fold). Inputs are bounded so the rule holds. Lookups: at most 100 keys; the ids one lookup request binds are at most 500 and the subject ids of one answer at most 400; beyond either cap the answer ends at the last whole row with next_cursor. Status R3 binds its at most 20,000 ids once, as one parameter of one request with two statements; that one request holds because the store client sends one query with one parameter object whatever its size, and the largest such request proven in code so far is the calendar page's 6,164 point reads in one request (voxvulgi_calendar reads.rs:298 to :301); the size of a 20,000-id request on the pinned server is NOT_INSPECTED and is proven by the S store test and A43 before MT-05 (review-2 n2). Per kind this gives at most 3 store requests for status (a computation; a cached answer makes none) and for source, event (keys and range) and picture lookups, and at most 2 for subject lookups (interface.agent_reads), each proven by a counting port for the largest inputs (100 keys; a range over a subject with 600 events; a picture placed on 10 events).",
+        "Every statement is a SELECT or a LET of a SELECT; a source test refuses CREATE, UPDATE, UPSERT, DELETE, RELATE, INSERT, DEFINE and REMOVE in agent.rs.",
+        "At most 2 agent reads run at once in the process, by a gate passed to agent::dispatch_with(host, command, input, gate) (dispatch uses the process gate; tests inject their own, review-1 m18); a third answers BUSY with retry_after_ms 500, which vv shows as STORE_BUSY. No process-wide read gate exists; VV-0362-TD-042's 'reads run at most 2 at once' is the calendar's own pacing (PARALLEL_READS in voxvulgi_calendar reads.rs:302), so with agent reads the process may run up to 4 reads at once; the spec names VV-0362-TD-042 as clarified (review-1 m19). An answer stays under 120 KiB of JSON: when the rows would pass it, the answer stops at the last whole row and returns next_cursor. Every call runs through the registry's dispatch on the blocking worker, never on the window thread (VV-0356-TD-006). Budgets on S, store otherwise idle: a 100-key lookup of each kind and a 100-row range p95 at most 300 ms (A43)."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-read-client",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L9; 02_authority.md C1, C2, C9; VV-0364-POLICY-024 and VV-0364-TD-027; plan Appendix G",
+      "decision": [
+        "The read client lands in the vv crate (option (a) of C1), amending VV-0364-POLICY-024 and VV-0364-TD-027: the safety-copy subcommands (verify, rebuild, show) stay offline exactly as today; one new module src/client.rs is the only vv source that opens a socket: a hand-written HTTP/1.1 request over std::net::TcpStream::connect_timeout to SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)) only (review-1 m4: SocketAddr, SocketAddrV4 and Ipv4Addr are allowed; no name lookup), Host 127.0.0.1:<port>, no Origin, Content-Type application/json, Content-Length, Connection close, connect, read and write timeouts of 3 s for the GET routes and 10 s for /agent/command; a second module src/agent.rs holds the subcommands, the request bodies, the output and the error mapping and opens no socket. serde_json bodies; no new package, no HTTP crate, no process (operator 'also no large crates'). Both source rules change: workspace_rules.rs check_vv_isolated and vv/tests/cli.rs:279 (decision earlier-tests).",
+        "Discovery: root from --root <dir>, else VOXVULGI_AGENT_HEADLESS_BASE_DIR when set, else <APPDATA>\\com.voxvulgi.voxvulgi built from the APPDATA variable (no drive letter or user path in code); seat from --seat <name>, else VV_SEAT; the key only from <root>/agent_seats/<seat>.json field seat_key (never a command-line argument, never an environment variable, never printed); the port only from <root>/agent_bridge_port.txt. Before any POST (review-1 m5): GET /agent/health within 3 s must answer 200 with the body exactly {\"status\":\"ok\"}, and GET /agent/capabilities must answer a profile_root equal to the root, both sides normalised the same way (review-2 n4): vv applies std::fs::canonicalize to its root (resolving 8.3 short names, forward slashes, relative parts and links), then on both sides turns a leading \\\\?\\UNC\\ into \\\\, strips a leading \\\\?\\, trims trailing separators and compares case-insensitively on Windows, so a stale port reused by another loopback server, or another profile's app, never receives the seat key; otherwise APP_NOT_READY. The port file has no PID, so the short timeout is the staleness check (CLAUDE.md discovery). vv never opens agent_bridge.json (source test, and the planted-file test of A21). An operation_id is a fresh UUID v4 per call, made without a crate from two std RandomState hashes (the bridge only parses it); vv does not retry by itself in this packet.",
+        "Subcommands (interface.vv.commands): vv doctor, vv sourcebook status [--for operator], vv sourcebook lookup <kind> <key>... with the range and paging flags; JSON on stdout by default, plain lines for --for operator; every failure is {\"error\":<one of eight>,\"msg\":...,\"next\":...} on stdout with exit code 3 (decision vv-errors). Not shipped in the installer in this packet (operator question 1, default not now): agents run product/desktop/build_target/cargo_cache/release/vv.exe from the repo build, which reaches the installed app through the port file and a seat file. The vv.exe SHA-256 is recorded at the build step."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-vv-errors",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L9; 02_authority.md C6; round_3/agent_tooling.md:122 and :176",
+      "decision": "The server keeps both existing answer shapes (VV-0358-POLICY-012, a correct caller sees no other change): bridge refusals {error, code} lowercase and registry answers {status, error, code} uppercase. vv maps every answer and every local failure to the plan's eight with the table of interface.vv.errors (review-1 m5 adds: the 10 s /agent/command timeout to STORE_BUSY; an answer cut short, without a status line or without Content-Length, a 200 without result, a health body other than {\"status\":\"ok\"} and a capabilities profile_root of another folder to APP_NOT_READY) and prints {\"error\":<EIGHT>,\"msg\":<the server's sentence, or vv's own for local failures>,\"next\":<the table's next move>} plus retry_after_ms when the answer had one; exit code 3. TASK_EXPIRED and NO_TASKS have no source in this packet and keep their slots for packet 15. The table is in the manual topic word for word."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-options",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L10 and L13; build_rules.md:72 to :78; optionsSettingsRegistry.test.ts pins; WP-0364's SafetyCopyPanel precedent",
+      "decision": "Options > Diagnostics gains the section 'Agent seats', a new component AgentSeatsPanel inserted into OptionsPage.tsx with one import line and one element, placed as the last child of the Diagnostics module after the section 'Batch on import' (OptionsPage.tsx:5208 to :5224), so the safety-copy section and its pinned last element are untouched. No registry setting (no persisted setting; the panel has no data-setting-id), so no Options registry pin changes. Look: one <section className=\"options-setting-section\"> (a bottom rule, not a card), the heading, the intro line, the limits line, the help line with a '?' button that dispatches the existing voxvulgi-open-manual event (OptionsPage.tsx:702 to :704; the manual is found by its title), one list (ul) of seats where each row is one line of facts and the buttons on the row, then the make row (label, field, button) and one status line (role status, or role alert with data-error-code and the interface's refused_prefix 'Refused: ' as text, never CSS content; review-1 m14). Controls whose action would be refused are disabled and their reason is shown as a note (interface.options note_*): all changes in Safe Mode and while the list is unreadable, Make a seat at 4 seats, Enable on a disabled seat while 3 are enabled (the backend still refuses each case; tests cover both). The panel polls agent_seats_status every 5,000 ms while mounted (last call, calls in the last minute, a recovered list). The seat file path is shown without the \\\\?\\ prefix through sourcebook_tiles.rs's display helper (review-1 m11; the profile root is canonicalised, surreal_desktop_mode.rs:2066 and :2070). States as words, never colour alone; no card, no bordered box, no inline style (rules in a new agentSeats.css imported by the panel, App.css untouched); every string is interface.options word for word. It fits the hidden 800x600 window and 1280x800 without horizontal scroll (review-1 m15): the path wraps (overflow-wrap anywhere) and the row's buttons wrap under the facts when the panel is narrow. Mock-up first, judged by the lead (decision mockup)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-manual",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L11; plan line 479 (topic 10); WP-0363 decision manual; the topic pins read at df25be3",
+      "decision": [
+        "New topic 'For agents: words, quick start' in agentManual.json, plain text, at most 600 words, placed directly after 'Colours' and before 'Safety copy and Facial folder', which stays last (six tests pin it last; no pin forbids this place). Content (interface.manual.topic_must_contain): what a seat is; that the operator makes it in Options > Diagnostics > Agent seats and an agent never makes, opens or edits a seat file; vv discovery (--root, VOXVULGI_AGENT_HEADLESS_BASE_DIR, APPDATA; --seat or VV_SEAT; the port file; the 3 s health probe) and the three subcommands; the two commands with their inputs and fields; the limits (4 seats, 3 enabled, 2 calls a second, 60 a minute, 100 rows a call); the eight errors with their next move; the never-list word for word (the plan's line 478 with its markup removed); the honest limit word for word; 'VoxVulgi must be open; agents cannot start it.' (plan line 477). Departure: the house cap of 400 words (WP-0363) is raised to 600 for this topic, because the never-list, the honest limit and the eight errors alone take about 200 words (open decision 8).",
+        "'Agents and the bridge' replaces only its seat sentence: old and new text in interface.manual.bridge_sentence. tests/wp0358BridgeDocs.test.ts asserts only that the topic contains 'seat' (lines 97 to 110), so no earlier test line changes (departure from L11's 'its binding test changes only on that line': nothing to change). The topic's other text, the /agent/manual commands array and every other topic stay byte-equal (MT-04's round-trip script compares them). agentManual.json keeps CRLF and is edited only by a round-trip script saved as a file."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-no-key-anywhere",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L4 and L12; VV-0358-POLICY-006; 01_repo_state.md trace redaction trap; 03_field_research.md F4",
+      "decision": "No answer, trace row, receipt, dump, capabilities answer, WebView event, error text, log line or proof file ever holds a seat key or its hash. Controls: (1) command_credentials removes seat_key from the request object right after admission, before any dispatch or hash; (2) the trace writer redacts keys containing token, secret, path, file, dir and others but not seat_key, key_sha256 or seat (lib.rs:2288 to :2310), so seat code never builds a row from a request or a record: rows are built field by field from {seat, action} or the refusal's fixed fields; (3) the window commands return the seat file's path, never its content, and SeatStatus has no key or hash field (serde test); (4) vv prints no key on any path, error included (unit test over every error path with a fake key); (5) the proof greps every bundle file, the profile's diagnostics traces, dumps, receipts and every saved answer for each issued key and each key's hash: zero hits outside the seat files themselves (A25)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-startup",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from VV-STARTUP-001 to 004; lead directive L2",
+      "decision": "No startup-order change: the seat list is read by agent_seats::load(&paths) in publish (surreal_desktop_mode.rs, a clone of the AppPaths taken before app.manage(paths)), on the line directly before super::spawn_agent_bridge(&profile); (:2300 to :2301), so after bootstrap.mark_ready() and before the listener's first accept; no store request is made for seats. The existing order tests (surreal_desktop_mode.rs:2762 to :2775 ordered list, :2849 positions) find their lines in the same order and pass unchanged; one new test asserts the load line sits between 'bootstrap.mark_ready();' and 'super::spawn_agent_bridge(&profile);' in publish."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-ui-ids",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from VV-0357-POLICY-021; WP-0363 decision ui-ids; agentUiAudit.ts :236 to :262 and the data-agent-input-kind opt-in",
+      "decision": "Stable ids (interface.ui_ids). On an isolated --agent-headless profile only: agent-seats-name (text input, data-agent-effect-class read_only, data-agent-input-kind text), agent-seats-make, agent-seats-toggle.<seat>, agent-seats-new-key.<seat>, agent-seats-new-key-confirm (each reversible_state_change), agent-seats-new-key-cancel and agent-seats-help (read_only); the installed app renders the same controls without data-agent-action-id (spread of an empty object, the BroughtInTab.tsx :679 to :680 pattern). No id, name, aria-label or placeholder of a seat control contains cookie, token, password, secret or credential, so ui_audit does not treat the name field as sensitive and ui_action's set_value stays allowed on the isolated profile. data-testid values mirror the ids on both profiles for jsdom tests."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-typed-strings",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from WP-0363 decision typed-strings",
+      "decision": "Not applicable to storage: this packet writes no store record. Seat names never enter a store statement. Lookup keys are bound as statement parameters, never spliced into statement text; a subject id, an event id and a source key are checked by the existing check functions before use, and a name key is matched in Rust after the fold, so a key like 'a:b' or a 64-hex string cannot become a record id by accident (MT-02 test with such keys)."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-stop",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from lead directive L1 (j); 02_authority.md C13 and topic E",
+      "decision": "This packet's operator smoke is added to the stop-1 list handed over in the WP-0363 summary (stop 1 has not been recorded as run; UNVERIFIED), or, if stop 1 has run by the time MT-05 ends, handed over at stop 2 (G4): on the installed app, Options > Diagnostics > Agent seats: make agent-1 and see its seat file path; disable and enable it; New key and confirm; then from the repo build, vv doctor --seat agent-1 and vv sourcebook status --seat agent-1 --for operator against the open app; disable agent-1 and see vv print NOT_PERMITTED. The summary text quotes it in the stop's ordered list."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-packet-15-room",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from 02_authority.md topic B ('Room packet 10 must leave')",
+      "decision": "Room left: the allow-list grows by name to the three packet-15 commands without reshaping the verifier; the limiter's per-seat state is keyed by seat name and gains per-day counters in packet 15; vv's error table keeps TASK_EXPIRED and NO_TASKS; status keeps tasks, waiting_for_operator and handed_in as null slots; lookup's kind list gains link (after sb_link) and proposed sources in packet 15; vv's command tree gains 'vv sourcebook task next|answer' and 'vv sourcebook suggest' beside doctor, status and lookup; seat calls already reach handlers with actor = seat name and actor_verified true, so packet 15's writes are attributable."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-no-skeleton",
+      "date": "2026-12-09",
+      "by": "contract author, for the lead; lead to confirm; from WP-0363 decision skeleton-first; the placement and read-client decisions",
+      "decision": "No manifest, lock or crate changes, so there is no skeleton step. workspace_rules.rs is edited by MT-03 alone (the vv source rule); no other microtask edits it. If any microtask finds it needs a manifest, lock or workspace-rules change, it stops and reports to the lead."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-withheld",
+      "date": "2026-12-09",
+      "by": "lead, ruling on open decision 6; recorded by the contract author",
+      "decision": "Accepted: a picture hidden everywhere or removed answers {key, known: true, withheld: true} and nothing else. Reason: lookup exists so an agent does not hand in what VoxVulgi already has; 'known' without any detail reveals nothing hidden and prevents re-downloads. This amends lead directive L8's wording ('never items hidden everywhere or removed'): such an item is never described, but its key is answered as known. Open decision 6 is settled."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-mockup",
+      "date": "2026-12-09",
+      "by": "lead, after judging the mock-up; recorded by the contract author",
+      "decision": [
+        "Judged: governance/mockups/WP-0366/seats.html rendered headlessly with Microsoft Edge (--headless=new, hidden, no input; the lead's script scratchpad/wp0366/render_seats.ps1): six states at 800x600 (empty, made, four, newkey, unreadable, safemode) and three at 1280x800 (four, newkey, unreadable); the lead opened seats_four_800x600, seats_made_800x600, seats_four_1280x800 and seats_newkey_1280x800.",
+        "Verdict PASS: the section sits in Options > Diagnostics under the module's earlier sections, no card; heading, two explanation lines and a '?' help line naming the manual topic; one row per seat with name, state word, made-on date, last call, calls in the last minute and the seat file path on the second line; Disable or Enable and New key on the row; New key confirms inline with 'The old key stops working at once.' and two buttons; the refusal is a sentence starting 'Refused:' (words plus colour, never colour alone); 'Make a seat' is disabled at 4 seats; no key or hash is shown; at 800x600 the panel scrolls down inside its region and never sideways; text does not overlap; controls are readable.",
+        "Ruled with the review's small fixes, applied to the mock-up and the interface before MT-04 starts: controls whose action would be refused are disabled in Safe Mode and at the limits, with a note (#safemode, #four); the 'Refused: ' prefix is interface text (interface.options.refused_prefix), not CSS content; 'calls in the last minute' is refreshed by polling agent_seats_status every 5,000 ms while the section is mounted. MT-04 may start. The real component is checked again by app-boundary snapshots at 800x600 and 1280x800 (A27, A42)."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-review-1",
+      "date": "2026-12-09",
+      "by": "lead, after the independent contract review of 2026-12-09 (1 blocker, 7 majors, 20 minors); applied by the contract author, who read each cited line at df25be3 first",
+      "decision": [
+        "B1.1 vv/tests/cli.rs:279 pins 'std::net' and 'TcpStream' for every vv src file: applied; the line skips the two needles for src/client.rs only, in MT-03 files_edit and files (decision earlier-tests).",
+        "B1.2 surreal_desktop_bridge_manual.rs calls command_credentials with 4 arguments: applied (the call is on :538, not :537); MT-01 files_edit and files.",
+        "B1.3 wp0363_registry.rs is a host test, :27 pins the walks table last, :32/:34/:37 pin 33/68: applied; MT-02 files_edit, exact new lines; the wrong 'voxvulgi_walks tests' citation removed.",
+        "B1.4 store_calendar.rs:145 slice: applied (both bounds subtract AGENT_DESCRIPTORS.len()); :159 and :161 counts listed.",
+        "B1.5 guard tests use PRODUCTION_SEATS and would meet a shared limiter: applied; &SeatRegistry::empty() and a fresh SeatLimiter::new() per call, return type kept so no assertion changes.",
+        "B1.6 wp0358_command_credentials calls bridge_command_with, not command_credentials: applied (:1216, :1219 gain the limiter); also store_adopt.rs:181 (69, Host::descriptors()) and registry.rs :187/:188/:238 named; a repo-wide grep step added to MT-01 to MT-03.",
+        "M1 two-file write order: applied; seat file, then list, then registry; codes write_failed, seat_not_made, key_not_saved with true sentences; fault-injection tests (decision seat-rules, A03).",
+        "M2 load and recovery: applied; state not_loaded, window commands load first, status re-reads an unreadable list read-only so moving it aside recovers without a restart; the bridge never loads and refuses in not_loaded (decision seat-record, A01).",
+        "M3 proofs ignore the limiter: applied; P03 rotates agent-1 to agent-3 at one call per 1,050 ms per seat after 61 s quiet, too_many recorded as a retry and the final answer must be not_permitted; P05 at most 1 call per second; P06 on agent-3 after 61 s quiet; order of proof_items fixed (decision fixtures).",
+        "M4 A22 omits manual_mutation_commands: applied; the generated list covers commands, queue_commands, export_commands, manual_commands, manual_mutation_commands and sourcebook_commands names, size asserted.",
+        "M5 event range over 3 requests: applied; one-request rule for every read, no chunking or looping function reused, inputs bounded (100 keys, 500 ids, 400 subject ids), range R1 as one request with a LET over sb_event_subject; counting-port proof per kind at the largest inputs (decision read-budget).",
+        "M6 status cost, budget and S: applied; a 5 s status cache with as_of_ms, R2 row LIMIT 40,001 and over_limit, S defined (20,000 items, 50 subjects, 2,000 events), budgets in new A43, load profile at 60 a minute with one 2-call pair a minute over 3 minutes (P07).",
+        "M7 verification scope: applied; MT-01 runs the 11 frontend tests that read the src-tauri files it edits, MT-04 the 24 that read agentManual.json or OptionsPage.tsx (both lists from grep at df25be3, regenerated at run time), MT-05 S1 the whole frontend suite.",
+        "m1 poisoned lock: applied (refuse every key, changes write_failed, one row).",
+        "m2 lock scope and blocking I/O: applied (read guard dropped before dispatch; window file I/O in spawn_blocking).",
+        "m3 calls_left timing: applied with an out slot admitted: &mut Option<Admitted> filled at admission; return type kept (a changed return type would change every Ok(true)/Ok(false) assertion of the WP-0358 tests).",
+        "m4 connect_timeout needs SocketAddr: applied (SocketAddr, SocketAddrV4, Ipv4Addr allowed; no name lookup).",
+        "m5 vv error gaps and server check: applied (timeouts, cut answers, missing result; exact health body; capabilities profile_root equal to the root before the key is sent).",
+        "m6 swallowed agent_bridge.json failure: applied (a valid planted agent_bridge.json pointing at a second recording listener; it must see no connection).",
+        "m7 wrong rationale: applied (walks dispatch refuses unknown names first, commands.rs:48 to :50; the separate table keeps the pin and the prefix route).",
+        "m8 P11 expected answer: applied (422 'Unsupported command; GET /agent/capabilities lists the served commands', surreal_desktop_bridge.rs:684, :690).",
+        "m9 POLICY-007 overstated routes: applied (names navigate, snapshot, dump, ui_audit, ui_action and provider_verify; the tokenless routes are unchanged).",
+        "m10 VV-BUILD-AGENT-005 misquoted: applied (quoted word for word; VV-BUILD-AGENT-002 and the WP-0365 precedent cited).",
+        "m11 \\\\?\\ prefix on the path: applied (sourcebook_tiles.rs display helper made pub(super); MT-01 files_edit).",
+        "m12 lookup input cap: applied (65,536 bytes).",
+        "m13 real-data copy is not pristine: applied (labelled 'live copy plus WP-0363 P14 writes'; free-disk check; 4.2 GB by du).",
+        "m14 mock-up and panel: applied (disabled controls with notes in #safemode, #four and #unreadable; refused_prefix as interface text in the markup, no CSS content; 5 s poll stated; a seventh state #notsaved shows a refusal with its prefix, key_not_saved, since no judged state shows a refusal any more; the author checked all seven at 800x600: scrollWidth equals clientWidth, 470 px).",
+        "m15 A27 1280x800: applied.",
+        "m16 self-proving: applied (MT-05's agent writes seeds; the lead reads A_seed.json before P05; full-token status named as not independent).",
+        "m17 walks fake grammar: applied (MT-02 writes its own fake in wp0366_agent_reads.rs; multi-statement truth from the host store test on the pinned server).",
+        "m18 shared counter: applied (dispatch_with(gate), injectable).",
+        "m19 VV-0362-TD-042: applied (named as clarified in the spec; the process may run 4 reads at once).",
+        "m20 stale wording: applied; O3 withdrawn (the lead's working-tree row now says committed as df25be3); the limiter is one form, SeatLimiter with an inner Mutex, everywhere."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-review-2",
+      "date": "2026-12-09",
+      "by": "lead, after the recheck of 2026-12-09 (PASS, 11 minors); applied by the contract author, who read each cited line at df25be3 first",
+      "decision": [
+        "n1 guard across dispatch: applied; SeatState.limiter is Arc<SeatLimiter>, SeatRegistry derives Clone, bridge_command clones both under the read guard, drops it, then calls bridge_command_with (decision registry, interface.seats.registry, TD-005).",
+        "n2 500-id cap against status R3: applied; the 500-id and 400-subject caps are scoped to lookups, status R3 binds its at most 20,000 ids once, why one request holds is stated and its size on the pinned server is named NOT_INSPECTED until the S store test (decision read-budget, interface.agent_reads.rule).",
+        "n3 whole-backend readers: applied; MT-01 also runs every test importing tests/support/desktopBackendSource.ts (29 files at df25be3, regenerated by grep).",
+        "n4 profile_root canonical on the vv side: applied; canonicalize the root, normalise both sides (\\\\?\\UNC\\ to \\\\, strip \\\\?\\, trim separators, case-insensitive), tests for a trailing backslash, slashes, case, 8.3 short name and UNC (decision read-client, interface.vv.profile_root_check, A19, MT-03, TD-019).",
+        "n5 P03 Host/Origin order: applied; that step runs first on agent-1 after 61 s quiet, before the rotation (A24, P03).",
+        "n6 A09 spacing: applied; 550 ms, a 100 ms margin.",
+        "n7 A26 on the edge: applied; schedule margins (any 3 calls at least 1,100 ms, any 61 at least 61 s, at send time) and too_many recorded as a retry, not a failure.",
+        "n8 S never measured unloaded: applied; P07 records 20 unloaded calendar-page samples on S first and A26 compares under load only when the baseline passes; the seeding's safety stated (schema.rs:245 to :270).",
+        "n9 refinement rationale: applied; lines 58 and 146 now say walks::dispatch refuses names outside its table first (commands.rs:48 to :50) and the separate table keeps the depth pins and prefix route.",
+        "n10 A23 against P02, and the p95 measure: applied; A23 checks the disabled controls with their notes at the app boundary and leaves the backend refusals to A03 and A27; POLICY-012 and A43 both say the 95th percentile of 20 calls.",
+        "n11 global seat state in tests: applied; every wp0366 test builds its own SeatState, writer and clocks, and a source check keeps tests from naming SEATS."
+      ]
+    },
+    {
+      "id": "D-2026-12-09-wp0366-lead-confirm",
+      "date": "2026-12-09",
+      "by": "lead",
+      "decision": "Contract confirmed by the lead on 2026-12-09 after review-1 (FAIL, all applied), recheck (PASS) and review-2; microtasks may start."
+    },
+    {
+      "id": "D-2026-12-09-wp0366-mt-rulings",
+      "date": "2026-12-09",
+      "by": "lead, ruling during MT-01 to MT-05",
+      "decision": [
+        "R1 (MT-04): permanent tests read only tracked files, never build_target/; wp0366Manual.test.ts and wp0366Contract.test.ts dropped their reads of MT-04 evidence files, which stay MT-04 evidence; every error alert in the Agent seats panel shows 'Refused: ', an unknown code included (new test).",
+        "R2 (MT-01): agent_seats.rs reached 797 lines against its 700 budget; the test module moves as is to src-tauri/src/agent_seats_tests.rs (#[cfg(test)] #[path] mod tests;) with its own 700-line budget; no code shortened.",
+        "R3 (MT-01): the text agent_seats is forbidden in the journal, restore and host sources and in every vv source except src/client.rs and src/agent.rs; the list file name agent_seats.json is forbidden in all of vv.",
+        "R4 (MT-01): accepted departures, each with a test: the module line pub(super) so lib.rs's trace-clear guard calls holds_seat_files (which also refuses a folder holding an agent_seats subfolder); seat_key removed at the start of the seat branch; the publish load line uses try_state; a poisoned limiter mutex refuses every seat.",
+        "R5 (MT-03): R3's vv scan covers vv/src only; the vv release build and vv.exe SHA-256 moved to MT-05 S1; MT-03's proof command lists every vv test target; the error-table gap fills (other 4xx BAD_INPUT, other non-200 APP_NOT_READY, duplicate Content-Length cut short) accepted; the vv Cargo.toml description 'no network' is an observation for a later packet; one heredoc edit against the scripts-as-files rule recorded.",
+        "R6 (MT-02): voxvulgi_walks tests/wp0363_source.rs TABLES extended from 7 to 14 entries (sb_subject, sb_source, sb_event, sb_event_subject, sb_book_item, sb_placement, sb_item appended) with its doc comment; no other line; one more line under decision earlier-tests. MT-02's departures accepted: the real sb_subject column names, FLAGS_SQL written out again in walks, malformed subject or event keys answer known false, as_of_ms of a not_read_to_end source is the last walk's success time else its error time, the range reads limit+1 ids.",
+        "R7 (MT-01 report): accepted after the lead's numstat check; three grep-regenerated frontend readers of lib.rs accepted; the stray folder product/product/ (5.41 GB cargo target made by MT-01's misplaced runner) left for the operator.",
+        "R8 (MT-05 seed): the lead read seeds/A_seed.json before P05; A is written as sb_* rows through the profile's pinned surreal.exe into the closed profile, as decision fixtures already sets for S; independence holds; A has no journal lines so P08's restored B carries no sb_* rows; arithmetic corrections accepted (7 past events; items_no_event_yet 5); the stray folder D:\\VoxVulgi_wp0366_work$STAMP left for the operator.",
+        "Close (2026-12-09): MT-05 reported P01 to P12 PASS and 44 of 44 acceptance items PASS (A27 with its note); the lead re-read desktop.exe and vv.exe hashes, the untouched release and manifest files, P09's seat-file checks, MT-05's 32 verdicts and the P02 and P04 snapshots. MT-01 to MT-05 DONE; the work packet is DONE. Nothing committed."
+      ]
+    }
+  ],
+  "interface": {
+    "summary": "The only contract between MT-01 (src-tauri: seats, registry, limiter, allow-list, window commands), MT-02 (voxvulgi_walks agent reads and the host's route lines), MT-03 (vv read client and the vv source rule), MT-04 (Options panel, manual) and MT-05 (spec, mock-up, fixtures, build, proofs). Field names, codes and strings here are exact; a needed change stops the microtask and goes to the lead.",
+    "crates": "No new crate, no manifest or lock change, no new dependency. Line budgets after this packet: voxvulgi_walks at most 2,700 (2,082 at df25be3); voxvulgi_sourcebook_host at most 4,291 (4,279; limit 4,400); vv at most 1,150 (622); every other crate unchanged. src-tauri has no size rule; agent_seats.rs at most 700 lines.",
+    "seats": {
+      "profile_root": "AppPaths.base_dir of the running profile (state.paths in a Tauri command; publish passes a clone to agent_seats::load). Shown to the operator without the \\\\?\\ prefix (sourcebook_tiles.rs display).",
+      "record": {
+        "path": "<profile root>/config/agent_seats.json (AppPaths::config_dir().join(\"agent_seats.json\"))",
+        "format": "{\"schema\":\"voxvulgi.agent_seats.v1\",\"seats\":[{\"seat\":\"agent-1\",\"key_sha256\":\"<64 lowercase hex>\",\"enabled\":true,\"created_at_ms\":1765000000000}]}",
+        "fields": "schema (exact string); seats (array, at most 4, names unique, at most 3 enabled); per seat exactly the four fields of VV-0358-TD-012: seat (name rule), key_sha256 (lowercase hex SHA-256 of the whole key string, 64 characters), enabled (bool), created_at_ms (integer, the seat's make time; New key does not change it). Unknown fields make the file malformed.",
+        "write": "voxvulgi_engine::persistence::atomic_write_text(path, pretty JSON + '\\n') through an injectable writer (fault tests), inside spawn_blocking, under the registry's write guard; the registry changes only after the write returned Ok.",
+        "states": {
+          "not_loaded": "process start: the bridge refuses every seat key; the first window command or status loads the file",
+          "ok": "file read and valid",
+          "missing": "no file: no seats; the first make writes the file",
+          "unreadable": "file present but not readable or malformed, or the lock poisoned: every seat key refused (seat_refused); every change refused (record_unreadable; write_failed when poisoned); trace row agent_seats_unreadable {reason: not_json|bad_schema|bad_seat|too_many|poisoned} once per state change; agent_seats_status re-reads the file, read only, so a file moved aside gives missing on the next poll"
+        }
+      },
+      "seat_file": {
+        "path": "<profile root>/agent_seats/<seat>.json",
+        "format": "{\"schema\":\"voxvulgi.agent_seat.v1\",\"seat\":\"agent-1\",\"seat_key\":\"vvseat1.agent-1.<64 lowercase hex>\",\"created_at_ms\":1765000000000}",
+        "written": "at make and at New key only, whole, by atomic_write_text; created_at_ms is the time of that write. VoxVulgi never reads it."
+      },
+      "key": "vvseat1.<seat>.<secret>; secret = format!(\"{}{}\", Uuid::new_v4().simple(), Uuid::new_v4().simple()) (64 lowercase hex); key_sha256 = agent_bridge_guard::seat_key_sha256(key).",
+      "name_rule": "^[a-z][a-z0-9-]{1,30}$; default the first free of agent-1, agent-2, agent-3, agent-4 (when all four are taken the field is empty).",
+      "caps": {
+        "max_seats": 4,
+        "max_enabled": 3
+      },
+      "registry": "agent_seats::SEATS: static LazyLock<RwLock<SeatState>>; SeatState {registry: SeatRegistry (Clone), state: RecordState (NotLoaded|Ok|Missing|Unreadable), limiter: Arc<guard::SeatLimiter>}; agent_seats::load(paths) in publish directly before spawn_agent_bridge, and from window commands when NotLoaded; the bridge clones the registry and the Arc under the read guard, drops the guard, then verifies, admits and dispatches; the window commands change under the write guard; a poisoned lock is Unreadable.",
+      "trace_rows": {
+        "agent_seat_changed": "level info, details {seat, action} where action is made|enabled|disabled|new_key; nothing else",
+        "agent_seats_unreadable": "level warn, details {reason} where reason is not_json|bad_schema|bad_seat|too_many|poisoned; written once per state change",
+        "agent_bridge_refused": "unchanged shape (VV-0358-TD-015 as renamed by VV-0358-TD-022: route, not path), plus retry_after_ms and limit when code is too_many; never a seat name"
+      },
+      "write_order": {
+        "make": "(1) seat file, (2) list, (3) registry. (1) fails: write_failed. (2) fails: seat_not_made; the new seat file stays, inert.",
+        "new_key": "(1) seat file, (2) list, (3) registry. (1) fails: write_failed (old file intact). (2) fails: key_not_saved; the registry keeps the old hash, whose key is no longer in the file.",
+        "enable_disable": "(1) list, (2) registry. (1) fails: write_failed."
+      },
+      "module": "agent_seats.rs is declared in surreal_desktop_mode.rs as `#[path = \"agent_seats.rs\"] mod agent_seats;` beside sourcebook_commands; the bridge module reaches it as super::agent_seats."
+    },
+    "limiter": {
+      "constants": "SEAT_CALLS_PER_SECOND = 2; SEAT_CALLS_PER_MINUTE = 60; SECOND_WINDOW_MS = 1_000; MINUTE_WINDOW_MS = 60_000.",
+      "state": "guard::SeatLimiter (agent_bridge_guard.rs, beside FreezeEventGate) { inner: Mutex<SeatLog { logs: HashMap<String, VecDeque<u64>> (admitted call times, monotonic ms, at most 60 kept per seat), last_call_wall_ms: HashMap<String, i64> }>, clocks } with SeatLimiter::new() (production clocks: Instant since the limiter's creation and SystemTime) and SeatLimiter::with_clocks(mono, wall) for tests; admit(&self, seat) -> Result<Admitted, Refusal>.",
+      "rule": "admit(seat, t): drop log entries x with x <= t - 60_000; c1 = #{x in log : x > t - 1_000}; c60 = len(log). Admit iff c1 < 2 and c60 < 60; on admit push t and set last_call_wall_ms. Else refuse with: r1 = (oldest x with x > t - 1_000) + 1_000 when c1 >= 2; r60 = (oldest x in log) + 60_000 when c60 >= 60; reset_mono = max of the violated ones; limit = 60_per_minute when r60 is that max (also on a tie), else 2_per_second; retry_after_ms = reset_mono - t (at least 1); reset_at_ms = wall now + retry_after_ms. A refused call changes nothing.",
+      "calls_left": "Admitted {seat, this_second: 2 - c1', this_minute: 60 - c60'}, c1' and c60' counted with the call just admitted; returned by admit and written into command_credentials' out slot.",
+      "options_view": "calls_last_minute(seat) = #{x : x > now - 60_000}; last_call_wall_ms(seat) or null; read by agent_seats_status, which the panel polls every 5,000 ms.",
+      "edge_table": [
+        "t=0 admit; t=0 admit; t=0 refuse 2_per_second retry 1000; t=999 refuse retry 1; t=1000 admit",
+        "t=0,500,1000,...,29500 (60 calls) all admitted; t=30000 refuse 60_per_minute retry 30000; t=59999 refuse retry 1; t=60000 admit",
+        "after t=0,0 a run of 100 refused calls between t=1 and t=999 does not move the reset: t=1000 admit",
+        "two seats are independent: seat a at its limit does not refuse seat b",
+        "60 calls in 30 s, then the 61st at 30 s is refused by the minute window although the second window has room; the refusal names 60_per_minute"
+      ],
+      "refusal": {
+        "status": "429 Too Many Requests",
+        "header": "Retry-After: ceil(retry_after_ms / 1000) seconds (VV-0358-TD-016's writer)",
+        "body": "{\"error\":<sentence>,\"code\":\"too_many\",\"limit\":\"2_per_second\"|\"60_per_minute\",\"retry_after_ms\":<int>,\"reset_at_ms\":<int>}",
+        "sentences": {
+          "2_per_second": "This seat may make 2 calls a second; wait retry_after_ms milliseconds, until reset_at_ms, then call again.",
+          "60_per_minute": "This seat may make 60 calls a minute; wait retry_after_ms milliseconds, until reset_at_ms, then call again."
+        }
+      },
+      "bridge_limits_additions": "{\"seat_calls_per_second\":2,\"seat_calls_per_minute\":60,\"max_seats\":4,\"max_enabled_seats\":3,\"seat_lookup_max_rows\":100}"
+    },
+    "bridge": {
+      "allow_list": "pub(crate) const SEAT_ALLOWED_COMMANDS: &[&str] = &[\"sourcebook.status\", \"sourcebook.lookup\"];",
+      "command_credentials": "command_credentials(request: &mut Value, expected_token: Option<&str>, registry: &SeatRegistry, limiter: &SeatLimiter, allowed: &[&str], admitted: &mut Option<Admitted>) -> Result<bool, Refusal>: object check; both credentials 400 bad_request (unchanged); seat: verify_seat (seat_refused, actor_mismatch), then limiter.admit (too_many), then seat_may_run (not_permitted), then actor_id = the seat name, seat_key removed from the object and *admitted = Some(..); token: unchanged. bridge_command passes an empty registry when the state is not Ok.",
+      "status_fill": "bridge_command_with gains, after the manual branch and before the line `if super::sourcebook_commands::serves(`, one branch: when the command is sourcebook.status it calls super::sourcebook_commands::bridge_dispatch(&request, actor_verified), and on 200 sets result.app_version = env!(\"CARGO_PKG_VERSION\") for every caller and, for a seat, result.seat and result.calls_left {this_second, this_minute} from the Admitted; any other answer passes through unchanged. Pinned text that stays: `command_mutation_gate(...) return refusal; } if manual::serves(` (tests/agentManual.test.ts:122), the order gate < manual < `if super::sourcebook_commands::serves(` < `let output = match` and the line `return super::sourcebook_commands::bridge_dispatch(&request, actor_verified);` (surreal_desktop_bridge.rs wp0359_bridge_dispatch_after_manual_branch), `guard::command_credentials(` and the marker comment (wp0358_command_credentials).",
+      "capabilities": "seat_commands = SEAT_ALLOWED_COMMANDS; bridge_limits gains interface.limiter.bridge_limits_additions; sourcebook_commands lists the two reads with effect read on every profile; nothing else changes. No GET answer holds a key, a hash or a seat list.",
+      "routes_for_a_seat": "/agent/command only; navigate, snapshot, dump, ui_audit, ui_action and provider_verify answer 403 token_required to a body with seat_key and no bridge_token (unchanged)."
+    },
+    "window_commands": {
+      "registration": "Tauri commands in agent_seats.rs, listed in the main_window_commands handler of surreal_desktop_mode.rs after sourcebook_commands::sourcebook_data_dir_start_new (main window only); each runs its file work in tauri::async_runtime::spawn_blocking.",
+      "commands": [
+        {
+          "name": "agent_seats_status",
+          "input": "{}",
+          "output": "SeatsStatus"
+        },
+        {
+          "name": "agent_seat_make",
+          "input": "{seat: string}",
+          "output": "SeatChange"
+        },
+        {
+          "name": "agent_seat_set_enabled",
+          "input": "{seat: string, enabled: bool}",
+          "output": "SeatChange"
+        },
+        {
+          "name": "agent_seat_new_key",
+          "input": "{seat: string}",
+          "output": "SeatChange"
+        }
+      ],
+      "SeatsStatus": "{record_state: 'ok'|'missing'|'unreadable', safe_mode: bool, max_seats: 4, max_enabled: 3, next_name: string|null, seats: [SeatRow]}",
+      "SeatRow": "{seat: string, enabled: bool, created_at_ms: int, seat_file: string (the seat file's absolute path without the \\\\?\\ prefix), last_call_at_ms: int|null, calls_last_minute: int}",
+      "SeatChange": "{status: SeatsStatus, done: {action: 'made'|'enabled'|'disabled'|'new_key', seat: string, enabled: bool, seat_file: string}}",
+      "error": "Err({code, message}) with code and message from interface.window_commands.errors; checks in this order: safe_mode, record_unreadable (also not loadable), bad_name (make only), unknown_seat (not make), name_taken, too_many_seats, too_many_enabled (make starts disabled instead; set_enabled true refuses); then the write steps of interface.seats.write_order (write_failed, seat_not_made, key_not_saved).",
+      "errors": [
+        {
+          "code": "safe_mode",
+          "message": "Seat changes need normal mode. Seats can still read Sourcebook in Safe Mode."
+        },
+        {
+          "code": "bad_name",
+          "message": "A seat name starts with a lowercase letter and has 2 to 31 lowercase letters, digits or hyphens."
+        },
+        {
+          "code": "name_taken",
+          "message": "A seat with this name exists."
+        },
+        {
+          "code": "too_many_seats",
+          "message": "4 seats exist and VoxVulgi keeps at most 4. Seats are not deleted; disable one you no longer use."
+        },
+        {
+          "code": "too_many_enabled",
+          "message": "3 seats are enabled and at most 3 may be. Disable one first."
+        },
+        {
+          "code": "unknown_seat",
+          "message": "This seat is not known; reload the list."
+        },
+        {
+          "code": "record_unreadable",
+          "message": "VoxVulgi could not read its seat list, so every seat key is refused and seats cannot be changed. The list is config/agent_seats.json in VoxVulgi's data folder; move that file aside, then this section starts a new list (no restart needed)."
+        },
+        {
+          "code": "write_failed",
+          "message": "VoxVulgi could not save this change; nothing changed."
+        },
+        {
+          "code": "seat_not_made",
+          "message": "The seat list could not be saved, so the seat was not made; its unused seat file is left in place and is never accepted."
+        },
+        {
+          "code": "key_not_saved",
+          "message": "The new key could not be saved, so this seat's key no longer works; press New key again."
+        }
+      ],
+      "never": "No field holds a key or a hash; enabling an enabled seat or disabling a disabled one is a no-op answered as done without a trace row.",
+      "poll": "The panel calls agent_seats_status every 5000 ms while the section is mounted, and once after every change."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.status",
+        "effect": "read",
+        "max_input_bytes": 4096,
+        "input": "{} (any other key is INVALID_INPUT: 'sourcebook.status takes no input.')",
+        "output": {
+          "v": 1,
+          "app_version": "string|null (filled by the bridge)",
+          "seat": "string|null (filled by the bridge for a seat)",
+          "today": "YYYY-MM-DD (Seoul day of the host clock)",
+          "subjects_active": "int",
+          "events": "{past: int, upcoming: int, unconfirmed: int} (active events; past = latest_day < today; unconfirmed counts past and upcoming)",
+          "colours": "{dug: int, partly: int, not_started: int, before_start: int, no_source: int, not_measured: int} (past active events by fresh cell label; not_measured = no fresh cell)",
+          "items_in_books": "int|null (distinct items in at least one book and not hidden in that book)",
+          "items_no_event_yet": "int|null (of those, items with no placed placement and not hidden everywhere or removed)",
+          "sources_out_of_reach": "int",
+          "tasks": "null",
+          "waiting_for_operator": "null",
+          "handed_in": "null",
+          "calls_left": "{this_second: int, this_minute: int}|null (filled by the bridge for a seat)",
+          "over_limit": "bool (true when R2 returned 40,001 rows or more than 20,000 distinct items: both item counts null)",
+          "elapsed_ms": "int",
+          "as_of_ms": "int (when the counts were computed; a cached answer keeps its as_of_ms, at most 5,000 ms old)"
+        }
+      },
+      {
+        "name": "sourcebook.lookup",
+        "effect": "read",
+        "max_input_bytes": 65536,
+        "input": {
+          "kind": "'source'|'subject'|'event'|'picture' (required)",
+          "keys": "array of 1 to 100 keys (required except for an event range); source key: a 32-character lowercase source key, a canonical link '<service>:<rest>' with service youtube|instagram|tiktok|image, or {service, url}; subject key: a subject id or a name (1 to 200 characters); event key: an event id; picture key: a 64-character lowercase scrape id",
+          "subject_id": "string (event range only)",
+          "from_day": "YYYY-MM-DD (event range, optional)",
+          "to_day": "YYYY-MM-DD (event range, optional)",
+          "limit": "1 to 100, default 50 (event range)",
+          "cursor": "string|null (as returned)"
+        },
+        "output": {
+          "kind": "as sent",
+          "rows": "array of rows of the kind",
+          "next_cursor": "string|null",
+          "elapsed_ms": "int"
+        },
+        "rows": {
+          "source": "{key, known, source_key, normalised, service, label, state: 'listed'|'out_of_reach', subjects: [{subject_id, name}], read: {state: 'read_to_end'|'not_read_to_end'|'not_measured'|'out_of_reach', reason: code|null, as_of_ms: int|null}}; unknown: {key, known: false, source_key, normalised} (source_key and normalised null when the key could not be normalised). subjects = active subjects whose link to the source is linked. read: out_of_reach for an out-of-reach source; else the per-source read line rule of voxvulgi_walks::reads::source_depths applied to the source's stored walks (clean walk that qualifies: read_to_end with as_of_ms its success time; a last walk only: not_read_to_end with its reason; none: not_measured).",
+          "subject": "{key, known, subject_id, kind: 'person'|'group'|'brand'|'other', name, names: [string], active: bool, sources_linked: int}; a name key returns one row per matching subject (several rows may share one key; at most 100 rows a call); unknown: {key, known: false}. Merged and deleted subjects answer active false and sources_linked 0.",
+          "event": "{key, known, event_id, name, kind, day_text, earliest_day, latest_day, precision, confirmed: bool, upcoming: bool, subjects: [{subject_id, name}], colour: 'green'|'amber'|'grey'|null, label: 'dug'|'partly'|'not_started'|'before_start'|'no_source'|null, n: int|null, m: int|null, reason: code|null}; only active events are known (key null on a range row); colour fields only from a fresh cell of a past event, else null.",
+          "picture": "{key, known, withheld: false, item_id, subjects: [{subject_id, name}], events: [{event_id, name, day_text}]}; hidden everywhere or removed: {key, known: true, withheld: true} and nothing else; unknown: {key, known: false}. subjects = active subjects whose book holds the item and does not hide it; events = active events with a placed placement of the item."
+        },
+        "errors": [
+          {
+            "code": "INVALID_INPUT",
+            "message": "kind must be source, subject, event or picture."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "Send 1 to 100 keys."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "A source key is a 32-character source key, a link like youtube:@name, or {service, url} with service youtube, instagram, tiktok or image."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "A picture key is a 64-character lowercase scrape id."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "An event lookup needs keys or a subject_id."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "from_day and to_day are days like 2026-12-09, from_day not after to_day."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "limit is 1 to 100."
+          },
+          {
+            "code": "INVALID_INPUT",
+            "message": "This cursor does not belong to this lookup; send it back unchanged with the same request."
+          },
+          {
+            "code": "BUSY",
+            "message": "Two agent reads are running; try again in a moment.",
+            "retry_after_ms": 500
+          }
+        ],
+        "reason_codes": "the 21 codes of voxvulgi_annotations::depth::REASONS (VV-0363 interface.reasons), unchanged"
+      }
+    ],
+    "command_counts": "New: 2 reads (sourcebook.status, sourcebook.lookup), served on every profile, also in Safe Mode and with actions off. The registry lists 35 reads on a headless profile without actions (33 before), 70 commands on an installed profile with actions (68), and the pair (reads, writes) (35, 35) (33, 35); writes stay 35. voxvulgi_walks::DESCRIPTORS stays 4; AGENT_DESCRIPTORS holds 2.",
+    "agent_reads": {
+      "module": "product/crates/voxvulgi_walks/src/agent.rs; lib.rs gains `pub mod agent;` and `pub use agent::AGENT_DESCRIPTORS;`.",
+      "signatures": "pub const AGENT_DESCRIPTORS: &[CommandDescriptor]; pub fn dispatch(host: &dyn WalksHost, command: &str, input: &Value) -> Result<Value, SbError> (the process gate); pub fn dispatch_with(host: &dyn WalksHost, command: &str, input: &Value, gate: &ReadGate) -> Result<Value, SbError>; pub struct ReadGate (at most 2 holders; new(max)); pub fn status(port: &dyn StorePort, today: u32, now_ms: i64, cache: &StatusCache) -> Result<Value, SbError>; pub fn lookup(port: &dyn StorePort, input: &Value, today: u32) -> Result<Value, SbError>; today from host.gate().now_ms in the Seoul offset.",
+      "status_requests": [
+        "Cache: when a computation for this today is at most 5,000 ms old, answer it (0 requests).",
+        "R1 (one request, four statements): active subject count (sb_subject, sb_state = 'active', counted in Rust from SELECT VALUE subject_id); out-of-reach source keys (sb_source, state = 'out_of_reach', idx_sb_source_state, counted in Rust); active events (sb_event, state = 'active': event_id, rev, latest_day, confirm_state; idx_sb_event_day); cells (sb_cell: event_id, ev_rev, label)",
+        "R2: in-book rows (sb_book_item WHERE in_book = true AND hidden_in_book = false: item_id) LIMIT 40001; distinct in Rust; 40,001 rows or more than 20,000 distinct items gives over_limit",
+        "R3 (one request, two statements, the at most 20,000 ids bound once as $ids): placements of those items (sb_placement by item_id IN $ids, idx_sb_place_item: item_id, state; PlacementRow::is_placed) and their flags (sb_item point reads over $ids: item_id, hidden_everywhere, removed)"
+      ],
+      "lookup_requests": {
+        "source": "R1 sources by key (sb_source point reads over $keys, the SourceRow columns); R2 (two statements) links by source_key (sb_source_link, source_key IN $keys, idx_sb_source_link_source) and walks (sb_walk point reads of '<key>.last' and '<key>.clean' over $keys, the WalkRow columns); R3 subject rows of the linked subject ids (sb_subject point reads over $ids, at most 400).",
+        "subject": "R1 every subject (sb_subject: subject_id, kind, name, names_json, name_fold, sb_state, merged_into); R2 linked link counts of the matched ids (sb_source_link, subject_id IN $ids, linked = true; idx_sb_source_link_subject).",
+        "event": "keys: R1 event rows (sb_event point reads over $keys, the EventRow columns); R2 cells (sb_cell point reads over $keys); R3 subject rows of the events' subjects (at most 400). range: R1 one request with `LET $ids = (SELECT VALUE event_id FROM sb_event_subject WHERE subject_id = $s AND state = 'active' AND linked = true AND sort_day >= $from AND sort_day <= $to ORDER BY sort_day ASC, event_id ASC LIMIT $n START $o);` and the event rows by $ids (idx_sb_evsub_day; inactive events dropped in Rust); R2 cells over $ids; R3 subject rows.",
+        "picture": "R1 items by hash (sb_item, hash IN $keys, idx_sb_item_hash: item_id, hash, hidden_everywhere, removed); R2 (two statements) book rows (sb_book_item, item_id IN $ids, idx_sb_book_item) and placements (sb_placement, item_id IN $ids, idx_sb_place_item); R3 (two statements) subject rows and event rows of the ids found (at most 400 and 500)."
+      },
+      "cursor": "Opaque string 'c1.' + base16 of a small JSON {k: kind, o: offset, h: first 16 hex of SHA-256 of the canonical request without cursor}; a cursor whose h differs is INVALID_INPUT.",
+      "in_flight": "ReadGate: at most 2 holders; a guard releases on every exit path; the third call answers BUSY with retry_after_ms 500. dispatch uses one process gate; tests use dispatch_with with their own gate.",
+      "answer_cap": "120 KiB of serialized JSON; the answer stops at the last whole row and returns next_cursor (rows counted before serialising each row).",
+      "never": "No statement but SELECT; no media_path, note text, folder or file field; no write, no trace row per call (reads record nothing), no receipt, no journal line.",
+      "rule": "Each request below is one port.read with every id bound in one parameter; no existing function that chunks or loops is called (read_keyed, event_rows, voxvulgi_subjects rows helpers, item_flags, book_rows_every); existing statement texts and row types are reused. Lookup inputs: at most 100 keys; at most 500 ids bound in one lookup request; at most 400 subject ids per answer; past either cap the answer ends at the last whole row with next_cursor. Status R3 binds its at most 20,000 ids once (review-2 n2).",
+      "status_cache": "StatusCache {today, computed_at_ms, counts}; one per process; tests inject their own clock and cache.",
+      "budgets": "On profile S with the store otherwise idle: status computation p95 at most 1,000 ms; cached status p95 at most 50 ms; 100-key lookup of each kind and a 100-row range p95 at most 300 ms (A43)."
+    },
+    "host": "registry.rs: all() chains voxvulgi_walks::AGENT_DESCRIPTORS after voxvulgi_walks::DESCRIPTORS; dispatch gains, before the prefix arms, `\"sourcebook.status\" | \"sourcebook.lookup\" => crate::walks::agent_dispatch(host, &request, &input),`; walks.rs gains pub(crate) fn agent_dispatch(host: &Host, request: &CommandRequest, input: &Value) -> Result<Value, SbError> (HostWalks as the WalksHost, then voxvulgi_walks::agent::dispatch). At most 12 host lines. Host tests change on the lines of decision earlier-tests (wp0363_registry.rs, store_calendar.rs, store_adopt.rs, store_subjects.rs, registry.rs's tests).",
+    "vv": {
+      "modules": "src/client.rs (discovery, health, one request; the only file with std::net), src/agent.rs (subcommands, bodies, output, error mapping, operation id); main.rs routes 'doctor' and 'sourcebook' to agent.rs before the existing parse, which keeps requiring a folder for verify, rebuild and show.",
+      "commands": [
+        {
+          "usage": "vv doctor [--root <dir>] [--seat <name>]",
+          "does": "discovery, GET /agent/health (3 s), GET /agent/capabilities (app_version, seat_commands), then one sourcebook.status as the seat (counts one call)",
+          "prints": "{\"ok\":true,\"app\":<app_version>,\"seat\":<seat>,\"root_from\":\"--root\"|\"VOXVULGI_AGENT_HEADLESS_BASE_DIR\"|\"APPDATA\",\"seat_commands\":[...],\"calls_left\":{\"this_second\":n,\"this_minute\":n}}"
+        },
+        {
+          "usage": "vv sourcebook status [--for operator] [--root <dir>] [--seat <name>]",
+          "does": "health, then sourcebook.status",
+          "prints": "the command's result object; --for operator: the plain lines of interface.vv.operator_lines"
+        },
+        {
+          "usage": "vv sourcebook lookup <source|subject|event|picture> <key>... [--service <s> --url <u>] [--subject <id>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--limit <n>] [--cursor <c>] [--root <dir>] [--seat <name>]",
+          "does": "health, then sourcebook.lookup with the keys in order ('--service s --url u' adds one {service, url} source key)",
+          "prints": "the command's result object"
+        }
+      ],
+      "request": "After GET /agent/health (body exactly {\"status\":\"ok\"}) and GET /agent/capabilities (profile_root equal to the root by interface.vv.profile_root_check): POST /agent/command HTTP/1.1; Host: 127.0.0.1:<port>; Content-Type: application/json; Content-Length; Connection: close; body {\"seat_key\":<from the seat file>,\"operation_id\":<fresh UUID v4>,\"command\":<name>,\"input\":<object>} (no actor_id, no bridge_token).",
+      "fields_read": "seat file: schema, seat, seat_key (schema must equal voxvulgi.agent_seat.v1 and seat must equal --seat, else NOT_PERMITTED); port file: one integer; /agent/health: the body; /agent/capabilities: profile_root, app_version, seat_commands; /agent/command: status, operation_id, result (success) or error, code, retry_after_ms (refusal or failure), and the HTTP status line.",
+      "exit_codes": "0 success; 3 any of the eight errors (JSON on stdout); 1 and 2 keep their meaning for verify, rebuild and show.",
+      "errors": [
+        {
+          "error": "BAD_INPUT",
+          "from": [
+            "bridge 400 bad_request",
+            "bridge 413 body_too_large",
+            "bridge 431 headers_too_large",
+            "bridge 411 length_required",
+            "bridge 400 without a code (the operation UUID and actor check)",
+            "registry INVALID_INPUT",
+            "registry TOO_LARGE",
+            "registry OPERATION_REUSED",
+            "vv: an unknown subcommand, flag or key form"
+          ],
+          "next": "Check the command against vv sourcebook lookup --help and send it again."
+        },
+        {
+          "error": "UNKNOWN_ID",
+          "from": [
+            "registry NOT_FOUND (lookup itself answers unknown keys as rows with known false)"
+          ],
+          "next": "Look the key up with vv sourcebook lookup and use an id it returns."
+        },
+        {
+          "error": "NOT_PERMITTED",
+          "from": [
+            "bridge 403 seat_refused",
+            "bridge 403 not_permitted",
+            "bridge 403 actor_mismatch",
+            "bridge 403 token_required",
+            "bridge 403 origin_refused",
+            "bridge 400 or 421 host_refused",
+            "registry NOT_PERMITTED",
+            "vv: no seat named (--seat or VV_SEAT)",
+            "vv: the seat file is missing or not a seat file"
+          ],
+          "next": "Ask the operator to check this seat in Options > Diagnostics > Agent seats (enabled, or a new key); never open the seat file yourself."
+        },
+        {
+          "error": "TASK_EXPIRED",
+          "from": [
+            "none in this packet (tasks are packet 15)"
+          ],
+          "next": "Ask for the next task (packet 15)."
+        },
+        {
+          "error": "TOO_MANY",
+          "from": [
+            "bridge 429 too_many"
+          ],
+          "next": "Wait retry_after_ms milliseconds, then send the same command again."
+        },
+        {
+          "error": "STORE_BUSY",
+          "from": [
+            "registry BUSY",
+            "registry STORE_SLOW",
+            "registry STORE_CONFLICT",
+            "registry STORE_REFUSED",
+            "registry STORE_UNAVAILABLE",
+            "registry JOURNAL_UNAVAILABLE",
+            "registry JOURNAL_FAILED",
+            "registry REV_CONFLICT",
+            "registry CANCELLED",
+            "bridge 429 rate_limited",
+            "bridge 503 too_many_connections",
+            "bridge 408 request_timeout",
+            "any other HTTP 5xx answer"
+          ],
+          "next": "Wait a few seconds, then send the same command again."
+        },
+        {
+          "error": "NO_TASKS",
+          "from": [
+            "none in this packet (tasks are packet 15)"
+          ],
+          "next": "Run vv sourcebook status --for operator (packet 15)."
+        },
+        {
+          "error": "APP_NOT_READY",
+          "from": [
+            "vv: no agent_bridge_port.txt in the root",
+            "vv: the port does not connect",
+            "vv: /agent/health does not answer 200 within 3 s",
+            "registry NOT_READY (503)",
+            "bridge 404 for /agent/command"
+          ],
+          "next": "Ask the operator to open VoxVulgi; agents cannot start it."
+        },
+        {
+          "error": "STORE_BUSY",
+          "from": [
+            "vv: no complete answer to /agent/command within 10 s"
+          ],
+          "next": "Wait a few seconds, then send the same command again."
+        },
+        {
+          "error": "APP_NOT_READY",
+          "from": [
+            "vv: an answer cut short, without a status line or without Content-Length",
+            "vv: a 200 without result",
+            "vv: a health body other than {\"status\":\"ok\"}",
+            "vv: capabilities profile_root names another folder than the root"
+          ],
+          "next": "Ask the operator to open VoxVulgi; agents cannot start it."
+        }
+      ],
+      "error_output": "{\"error\":<EIGHT>,\"msg\":<string>,\"next\":<string>} plus \"retry_after_ms\":<int> when the answer had one; never a key, a hash or the seat file's content.",
+      "operator_lines": [
+        "VoxVulgi {app_version}, seat {seat}, today {today}.",
+        "{subjects_active} subjects; {past} past and {upcoming} upcoming events, {unconfirmed} unconfirmed.",
+        "Past events: {dug} dug, {partly} partly, {not_started} not started, {before_start} before the archives start, {no_source} with no readable source, {not_measured} not measured yet.",
+        "{items_in_books} items in books, {items_no_event_yet} of them under No event yet. ({over_limit}: 'Too many items to count.')",
+        "{sources_out_of_reach} sources out of reach.",
+        "This seat may make {this_second} more calls this second and {this_minute} more this minute."
+      ],
+      "source_rules": "vv/tests/cli.rs:279 and workspace_rules.rs check_vv_isolated: every vv src file except src/client.rs keeps every forbidden needle (std::net, TcpStream, UdpSocket, process::Command, Command::new, StorePort, surreal, voxvulgi_annotations, the engine); src/client.rs may use std::net::{TcpStream, SocketAddr, SocketAddrV4, Ipv4Addr} and nothing else of std::net, and must not contain UdpSocket, TcpListener, ToSocketAddrs, lookup_host, process::Command, Command::new, agent_bridge.json, bridge_token, a host literal other than 127.0.0.1 or Ipv4Addr::LOCALHOST, or println!/eprintln!/print!/eprint!; no vv src file contains agent_bridge.json or bridge_token. VV_FORBIDDEN_DEPENDENCIES and cli.rs's dependency list unchanged. The planted-violation test is unchanged and still finds std::net in a planted src/net.rs; MT-03 adds planted cases for client.rs (TcpListener, agent_bridge.json, a host name).",
+      "discovery_paths": "<root>/agent_bridge_port.txt; <root>/agent_seats/<seat>.json; never <root>/agent_bridge.json, never config/.",
+      "profile_root_check": "normalise(p) = strip_prefix('\\\\?\\UNC\\' -> '\\\\', '\\\\?\\' -> ''), trim trailing '\\\\' and '/', then lowercase on Windows; vv's side is std::fs::canonicalize(root) first (a root that does not exist has no port file: APP_NOT_READY, as the error table says); equal when normalise(canonical root) == normalise(capabilities.profile_root). std::fs is not std::net, so the source rules allow it."
+    },
+    "options": {
+      "heading": "Agent seats",
+      "intro": "A seat is one agent's own key. With it an agent can read Sourcebook's status and look things up, and nothing else.",
+      "help_line": "Options > User manual > For agents: words, quick start tells more.",
+      "help_button_label": "Help for agent seats",
+      "empty": "No seats yet. Make one, then tell the agent's vv which seat to use.",
+      "name_label": "Seat name",
+      "make_button": "Make a seat",
+      "made": "Made {seat}. Its seat file is {seat_file}. The key is in that file and is never shown here; vv reads it from there.",
+      "made_disabled": "Made {seat}, disabled because 3 seats are enabled. Its seat file is {seat_file}.",
+      "row_enabled": "Enabled",
+      "row_disabled": "Disabled",
+      "row_made": "Made {date}",
+      "row_file": "Seat file: {seat_file}",
+      "row_last_call": "Last call {time}",
+      "row_no_call": "No call since VoxVulgi started",
+      "row_calls_minute": "{n} calls in the last minute",
+      "enable_button": "Enable",
+      "disable_button": "Disable",
+      "new_key_button": "New key",
+      "new_key_confirm": "The old key stops working at once.",
+      "new_key_confirm_yes": "Make a new key",
+      "new_key_confirm_no": "Keep the old key",
+      "new_key_done": "{seat} has a new key in its seat file. The old key stopped working.",
+      "enabled_done": "{seat} is enabled.",
+      "disabled_done": "{seat} is disabled; its key is refused until you enable it again.",
+      "limits_line": "At most 4 seats, 3 of them enabled. Each seat may make 2 calls a second and 60 a minute.",
+      "refused_prefix": "Refused: ",
+      "note_four_seats": "4 seats exist, the most VoxVulgi keeps; Make a seat is off. Seats are not deleted; disable one you no longer use.",
+      "note_three_enabled": "3 seats are enabled, the most at once; Enable is off until you disable one.",
+      "note_safe_mode": "Seat changes need normal mode. Seats can still read Sourcebook in Safe Mode.",
+      "note_unreadable": "VoxVulgi could not read its seat list, so every seat key is refused and seats cannot be changed. The list is config/agent_seats.json in VoxVulgi's data folder; move that file aside, then this section starts a new list (no restart needed)."
+    },
+    "options_note": "Strings word for word; {placeholders} are filled by the panel; dates as YYYY-MM-DD and times as HH:MM:SS, no locale formatter. refused_prefix is rendered as text before a refusal sentence; note_* are shown, not as alerts, next to controls that are disabled because their action would be refused (note_safe_mode in Safe Mode, note_unreadable while the list is unreadable, note_four_seats at 4 seats, note_three_enabled while 3 are enabled). The panel polls agent_seats_status every 5000 ms while mounted.",
+    "ui_ids": {
+      "isolated_only_action_ids": {
+        "agent-seats-name": "read_only, data-agent-input-kind text",
+        "agent-seats-make": "reversible_state_change",
+        "agent-seats-toggle.<seat>": "reversible_state_change",
+        "agent-seats-new-key.<seat>": "reversible_state_change",
+        "agent-seats-new-key-confirm": "reversible_state_change",
+        "agent-seats-new-key-cancel": "read_only",
+        "agent-seats-help": "read_only"
+      },
+      "testids": "data-testid on both profiles: agent-seats-section, agent-seats-list, agent-seats-row.<seat>, agent-seats-name, agent-seats-make, agent-seats-toggle.<seat>, agent-seats-new-key.<seat>, agent-seats-new-key-confirm, agent-seats-new-key-cancel, agent-seats-status (role status or alert, data-error-code when refused), agent-seats-help"
+    },
+    "manual": {
+      "topic_title": "For agents: words, quick start",
+      "position": "directly after 'Colours', directly before 'Safety copy and Facial folder' (which stays last)",
+      "max_words": 600,
+      "topic_must_contain": [
+        "seat",
+        "Options > Diagnostics > Agent seats",
+        "vv doctor",
+        "vv sourcebook status",
+        "vv sourcebook lookup",
+        "--for operator",
+        "--root",
+        "VOXVULGI_AGENT_HEADLESS_BASE_DIR",
+        "VV_SEAT",
+        "agent_bridge_port.txt",
+        "3 s",
+        "sourcebook.status",
+        "sourcebook.lookup",
+        "source",
+        "subject",
+        "event",
+        "picture",
+        "known",
+        "withheld",
+        "next_cursor",
+        "2 calls a second",
+        "60 a minute",
+        "100",
+        "4 seats",
+        "3 enabled",
+        "BAD_INPUT",
+        "UNKNOWN_ID",
+        "NOT_PERMITTED",
+        "TASK_EXPIRED",
+        "TOO_MANY",
+        "STORE_BUSY",
+        "NO_TASKS",
+        "APP_NOT_READY",
+        "VoxVulgi must be open; agents cannot start it.",
+        "Never-list: no fetch scripts or bulk downloads; no navigate, snapshot or screen actions; no file moves; no cookie, token or seat files; never through the operator's signed-in accounts.",
+        "Honest limit: any program running as the same Windows user can read agent_bridge.json and its token. The token, the Host and Origin checks and seats stop web pages, mistakes and injected instructions, not a local program that goes looking for the file."
+      ],
+      "bridge_sentence": {
+        "old": "Seats: a seat key (vvseat1.<seat>.<64 hex>, in <app data>/agent_seats/<seat>.json) works only on /agent/command, in seat_key instead of bridge_token, and reaches only the commands in seat_commands plus the GET routes; no seat exists until WP-0366 creates seats, so every seat key is refused for now.",
+        "new": "Seats: a seat key (vvseat1.<seat>.<64 hex>, in <app data>/agent_seats/<seat>.json) works only on /agent/command, in seat_key instead of bridge_token, and reaches only the commands in seat_commands (sourcebook.status and sourcebook.lookup) plus the GET routes; the operator makes seats in Options > Diagnostics > Agent seats, each seat may make 2 calls a second and 60 a minute, and the topic For agents: words, quick start tells more."
+      },
+      "never_list_source": "SOURCEBOOK_PLAN.md line 478, word for word with its bold and code markup removed"
+    },
+    "frontend": "New: product/desktop/src/features/agentSeats/{AgentSeatsPanel.tsx, agentSeatsApi.ts (types of interface.window_commands, the four invoke wrappers, the strings of interface.options and the error sentences, the poll interval), agentSeats.css}. Edited: OptionsPage.tsx (one import line, one <AgentSeatsPanel /> element as the last child of the Diagnostics module; CRLF kept, edited by a script); agentManual.json (the topic and the one sentence, by a round-trip script; CRLF kept). The panel imports adoptApi.ts's exported readIsolatedHeadless probe (read only; adoptApi.ts is not edited)."
+  },
+  "acceptance": [
+    "A01. Seat record (decision seat-record): config/agent_seats.json has exactly interface.seats.record's format; written by atomic_write_text only; a missing file is no seats; each malformed form of interface.seats.record.states (not JSON, bad schema, bad name, bad hash, duplicate name, 5 seats, 4 enabled, unknown field) puts the registry in unreadable: every seat key refused seat_refused, one agent_seats_unreadable row, every change refused record_unreadable and the file byte-equal afterwards, no panic; a poisoned lock refuses every key and every change; not_loaded: the bridge refuses every key, and a make before the bridge load with a pre-existing 3-seat record keeps all three; recovery: after the damaged file is moved aside the next agent_seats_status answers missing and a make succeeds without a restart (MT-01 unit tests); at the app boundary a malformed record on profile B refuses all keys and the app stays alive (/agent/health 200, P04).",
+    "A02. Seat file (decision seat-file): the spec format exactly, at <profile root>/agent_seats/<seat>.json, written only at make and New key; the key matches vvseat1.<seat>.[0-9a-f]{64}; record key_sha256 = SHA-256 of the whole key; source test: agent_seats.rs never opens a file under agent_seats/ for reading; a disabled seat keeps its file.",
+    "A03. Seat rules (decision seat-rules): the name rule (table test of good and bad names, the parser accepts every name the window accepts); default names agent-1 to agent-4 and next_name null at 4; the fifth make refused too_many_seats; a seat made while 3 are enabled starts disabled with the made_disabled sentence; the fourth enable refused too_many_enabled; no delete command exists; New key: the old key is refused from the next request (unit test with two threads; app boundary P04); write order with an injected failing writer at each step: make step 1 write_failed and nothing on disk changed, make step 2 seat_not_made with the registry unchanged and the orphan file never accepted, New key step 1 write_failed with the old file and key working, New key step 2 key_not_saved with the registry unchanged, enable step 1 write_failed.",
+    "A04. Registry (decision registry): PRODUCTION_SEATS no longer exists; bridge_command verifies against agent_seats::SEATS; a change made through a window command is seen by the very next bridge request; the injected-registry tests of WP-0358 pass with their count lines only changed.",
+    "A05. Not in the safety copy, rebuild or restore (decision seat-record): source test that no source under voxvulgi_journal, voxvulgi_restore, voxvulgi_sourcebook_host or vv names agent_seats; P08: profile A's safety copy restored into a fresh profile B shows no seat (agent_seats_status empty, record missing), and A's seat keys are refused on B; diagnostics_trace_clear refuses a folder holding agent_seats.json or named agent_seats (unit test, nothing removed).",
+    "A06. Who makes seats (decision who-makes): the four window commands are main-window only (the WP-0355 gate test pattern); no bridge command, route or capabilities entry makes or changes a seat; on an isolated hidden profile the seat controls carry the ids of interface.ui_ids and on an installed-profile render they carry none (jsdom with the probe answering false and true); Safe Mode refuses every change with the safe_mode sentence and status and lookup still answer (unit and jsdom tests).",
+    "A07. Allow-list (decision allow-list): SEAT_ALLOWED_COMMANDS is exactly the two names; seat_may_run refuses sourcebook.run.cancel, sourcebook.operation.cancel, operation.get, sourcebook.depth.event and an underscore command with not_permitted (unit); capabilities seat_commands is the two names; seat_key is absent from the request object reaching any handler (unit test with a recording dispatcher).",
+    "A08. Call limit, unit (decision call-limit): every row of interface.limiter.edge_table with the injected clocks; refusals not counted; not_permitted calls counted; the full token never limited; New key, Disable and Enable keep the log.",
+    "A09. Call limit at the app boundary (P06, on agent-3 after it had no admitted call for 61 s): calls sent as fast as the bridge answers for 3 s: exactly 2 admitted in each 1,000 ms window by the bridge's own reset times, the third refused 429 too_many limit 2_per_second with reset_at_ms within 50 ms of the admitted call's time + 1,000; after another 61 s quiet, 60 calls spaced 550 ms (any two calls two apart are 1,100 ms apart, a 100 ms margin; the 60th at about 32.5 s) all admitted and the 61st refused 60_per_minute; refused calls do not move reset_at_ms (two refusals 100 ms apart name the same reset_at_ms within 5 ms) (review-2 n6).",
+    "A10. Refusal shape (decision call-limit): the body has exactly error, code, limit, retry_after_ms and reset_at_ms; Retry-After is ceil(retry_after_ms / 1000); the error sentence is interface.limiter.refusal.sentences word for word; the agent_bridge_refused row has code too_many, route /agent/command, retry_after_ms and limit and no seat name (unit with the injected sink, and the hidden run's trace).",
+    "A11. Status (decision status): every field of interface.commands[0].output, no other; the values on profile A equal seeds/A_seed.json and the pinned server's read of the closed profile's sb_* rows; tasks, waiting_for_operator and handed_in null; seat and calls_left filled for a seat and null for the full token; a second call within 5 s answers the same as_of_ms (cache) and one after 5 s a new one (unit test with an injected clock); over_limit with 20,001 distinct book items and with 40,001 rows (store test).",
+    "A12. Lookup source: by source key, canonical link and {service, url} (each of the four services), the normalised form returned also when unknown; known rows with subjects (linked only, active only), state and read (each read state on A's sources); equal to the seed and to the full-token sourcebook.depth.sources and sourcebook.subjects reads.",
+    "A13. Lookup subject: by id and by name (main name, second name, a different case and accents folded as the Subjects tab folds); two subjects with one name give two rows; a deleted subject answers active false and sources_linked 0; unknown answers known false.",
+    "A14. Lookup event: by ids and by subject range with from_day and to_day and paging by cursor; colour fields only from a fresh cell (the stale cell answers null), upcoming events null; equal to sourcebook.calendar.event.get and sourcebook.depth.event read with the full token.",
+    "A15. Lookup picture: by scrape id; subjects omit the book that hides the item; events only placed placements on active events; hidden everywhere and removed answer exactly {key, known: true, withheld: true}; unknown answers known false.",
+    "A16. Lookup rules: rows in request order; 100 keys accepted and 101 refused; a range defaults to 50; every INVALID_INPUT sentence of interface.commands[1].errors reached by a test; no answer holds media_path, a path, note text or a field not in the interface (field scan); a counting port sees no write statement and the app-boundary row hashes of every sb_* table are equal before and after the lookups (P05).",
+    "A17. Read budget (decision read-budget): a counting port shows at most 3 store requests for a status computation and 0 for a cached answer, at most 3 for source, event by keys, event range and picture lookups and at most 2 for subject lookups, at the largest inputs (100 keys; a range over a subject with 600 events; pictures placed on 10 events each; 100 sources linked to 450 subjects, which ends at 400 subject ids with next_cursor); a source test finds no call of read_keyed, event_rows, item_flags, book_rows_every or voxvulgi_subjects' chunked row helpers in agent.rs; a third concurrent agent read through an injected gate answers BUSY retry_after_ms 500; a 100-key picture lookup whose answer would pass 120 KiB stops at a whole row with next_cursor; a cursor with another request's hash is INVALID_INPUT; agent.rs holds no statement other than SELECT and LET of a SELECT.",
+    "A18. vv client source rules (decision read-client): the rescoped checks of vv/tests/cli.rs:279 and workspace_rules.rs pass; the new planted cases fail as interface.vv.source_rules says; vv's dependencies unchanged; the safety-copy subcommands' tests unchanged and passing.",
+    "A19. vv discovery and doctor: --root, VOXVULGI_AGENT_HEADLESS_BASE_DIR and APPDATA in that order (unit tests with a fake environment); no port file, a closed port, a silent server and a health body other than {\"status\":\"ok\"} each give APP_NOT_READY within 4 s; a capabilities profile_root of another folder gives APP_NOT_READY before any POST (the fake records no POST); interface.vv.profile_root_check accepts the same folder given with a trailing backslash, with forward slashes, in other letter case, through its 8.3 short name (the test asks cmd for it with `for %I in (<dir>) do @echo %~sI`, a process in the test file only, never in src, and records a skip with its reason when the volume has 8.3 names off) and as \\\\?\\UNC\\server\\share against \\\\server\\share (a string test of normalise); a missing or foreign seat file gives NOT_PERMITTED; doctor prints exactly the fields of interface.vv.commands[0].",
+    "A20. vv against the hidden app (P05): vv doctor, vv sourcebook status (JSON and --for operator) and vv sourcebook lookup for each kind on profile A, each answer equal to the seed and to the independent read; the run records vv's arguments and environment names (no value of a key or the token in either); vv's source cannot open agent_bridge.json (A18), and the run passes --root to an isolated profile whose agent_bridge.json the proof script never reads for vv.",
+    "A21. vv error mapping: an in-process fake bridge (tests/wp0366_client.rs) answers every row of interface.vv.errors' 'from' lists; vv prints the right one of the eight, the server's sentence as msg, the table's next, retry_after_ms when present, exit code 3; no key in stdout or stderr on any path; a valid agent_bridge.json planted in the root names the port of a second recording listener, which sees no connection in any test.",
+    "A22. Seat refused outside its list (plan proof; P03): the list of every name in /agent/capabilities commands, queue_commands, export_commands, manual_commands, manual_mutation_commands and sourcebook_commands (the name of each object) minus the two, generated from the answer and saved, its size asserted equal to the sum of those lists' lengths minus 2; each sent with a valid seat key, rotating agent-1, agent-2 and agent-3 at most one call per 1,050 ms per seat after 61 s quiet; a too_many answer is recorded and the same command sent again after retry_after_ms; every final answer 403 not_permitted; navigate, snapshot, dump, ui_audit, ui_action and provider_verify with seat_key: 403 token_required; the counts recorded.",
+    "A23. Seat refusals at the app boundary (P04 and P02): disabled seat seat_refused; wrong secret seat_refused; old key after New key seat_refused and new key 200; actor_id of another seat actor_mismatch; seat_key with bridge_token bad_request; a malformed record refuses every key with the app alive; four seats made through the isolated-profile actions, then Make disabled at 4 seats and Enable disabled at 3 enabled, each with its note (snapshot); the backend refusals too_many_seats and too_many_enabled at the window commands are proven by the unit and jsdom tests of A03 and A27 (review-2 n10).",
+    "A24. Host and Origin on the seat path (P03's first step, on agent-1 after 61 s with no admitted call, before the rotation; review-2 n5): a seat call with Host localhost.evil:<port> or another host 400/421 host_refused and with Origin https://example.com 403 origin_refused, before the seat is verified; then the next two calls of agent-1 inside one second are both admitted (the limiter log was not touched by the refusals).",
+    "A25. No key anywhere (decision no-key-anywhere): grep of every bundle file, the profiles' diagnostics traces, dumps, receipts and saved answers for each issued key and each key's hash: zero hits outside the seat files; unit tests: SeatsStatus and SeatChange serialise no key or hash; agent_seat_changed rows hold only seat and action.",
+    "A26. Load (P07 on S): agent-1, agent-2 and agent-3 of S each send, for at least 3 minutes, a schedule of 60 calls per 61 s period in which any 3 consecutive calls span at least 1,100 ms and any 61 consecutive calls span at least 61 s, both measured at send time (singles 1,000 ms apart and, once per period, a 2-call pair whose second call follows the first by 100 ms and whose next single follows the pair's first call by at least 1,100 ms; a status every fifth call, the rest 100-key lookups of every kind); a too_many answer is recorded with its retry after retry_after_ms and reported with its count, not counted as a failure (review-2 n7); meanwhile /agent/health answers within 3 s every 2 s, worker_alive rows stay at most 35 s apart and no freeze_detected row appears; the calendar page (full token, small page) is compared with its 150 ms budget (VV-0362-TD-014) in at least 95% of 20 samples only when P07's unloaded baseline on S passed that budget, else the loaded samples are reported beside the baseline (review-2 n8); the background load at the start recorded.",
+    "A27. Options section (decision options): every string of interface.options and interface.window_commands.errors word for word (contract test); one section with class options-setting-section, no element with a card class, no bordered box, no style attribute, no CSS content property holding words; the list and the make row as described; controls disabled with their note in Safe Mode, while the list is unreadable, at 4 seats (Make) and at 3 enabled (Enable); the poll every 5,000 ms (fake timers); the seat file path shown without the \\\\?\\ prefix; one import and one element added to OptionsPage.tsx and no other OptionsPage line changed (git diff --numstat 2 added, 0 removed); the registry pins unchanged; jsdom layout rules at 800x600 and 1280x800 (no rule that forces horizontal scroll: no nowrap on the path, buttons wrap); at the app boundary snapshots at 800x600 of the empty state, 3 enabled plus 1 disabled, and a refusal sentence, opened and judged against the mock-up, with ui_audit showing no horizontal overflow of the panel (scrollWidth equal clientWidth).",
+    "A28. Manual (decision manual): the topic's title, position, at most 600 words, plain text and every string of interface.manual.topic_must_contain; 'Agents and the bridge' holds the new sentence and not the old, and its other text is byte-equal; every other topic byte-equal; CRLF only; /agent/manual and Options > User manual show the topic (P01).",
+    "A29. Capabilities (P01): seat_commands is the two names; bridge_limits carries the five additions; sourcebook_commands lists both reads with effect read; the counts 35 reads headless without actions and 70 on installed with actions as interface.command_counts says; no GET answer holds a key or a hash.",
+    "A30. Contract: every field the panel reads is in interface.window_commands (MT-04 test); every field vv reads is in interface.vv.fields_read and interface.commands (MT-03 test); every answer carries every listed field and no other (MT-01, MT-02 tests).",
+    "A31. Startup (decision startup): the database-first and background-order tests pass unchanged; the source test places the seat load line in publish between 'bootstrap.mark_ready();' and 'super::spawn_agent_bridge(&profile);'; 5 hidden starts each of this build and the WP-0363 build within 2,000 ms mean with no more than 100 ms difference.",
+    "A32. Rollback (decision rollback-check, P11).",
+    "A33. Spec rules first (MT-05 S0): PRODUCT_SPEC.md and TECHNICAL_DESIGN.md each gain '## Sourcebook agent seats (WP-0366)' directly above '## Sourcebook colours (WP-0363)' with VV-0366-POLICY-NNN and VV-0366-TD-NNN; each amended rule named (at least VV-0358-POLICY-004, 006, 007, VV-0358-TD-006, 012, 017, VV-0364-POLICY-024, 026, VV-0364-TD-027, 028, 035, VV-0359-POLICY-018, VV-0360-POLICY-022, VV-0361-POLICY-039, VV-0359-TD-028, 043, VV-0360-TD-026, VV-0361-TD-033, VV-0363-POLICY-031, VV-0363-TD-042, 044, VV-0356-TD-040, 041); git diff --numstat shows 0 removed lines in both; CRLF kept; every cross-referenced rule id exists.",
+    "A34. Quiet and safe: every launch hidden, no native input, the operator's %APPDATA%\\com.voxvulgi.voxvulgi listing identical before and after every run, only own processes stopped (WM_CLOSE first), no standing-rule command (scripts saved); every hidden run reads queue_paused true right after launch and before closing and stops at once otherwise.",
+    "A35. Build: after the foreign-compiler check and the memory gate, build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0366 with CARGO_BUILD_JOBS 4 and CARGO_NET_OFFLINE true exits 0; /agent/state app_version 0.2.1; package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md hash the same before and after; desktop.exe and vv.exe SHA-256 recorded (vv.exe from cargo_cache/release after `cargo build --offline -j 4 --release -p vv` in product/ if the governed build does not place it).",
+    "A36. Proof bundle wp_runs/WP-0366/ with evidence.json and the summary text returned to the lead (every command, request and answer with keys and the token redacted, listings, the generated refusal list, the limiter timings, the load samples, the seeds with expected and seen values).",
+    "A37. Nothing committed; no branch; no file outside the microtasks' lists changed (git status before and after saved); other packets' work still present.",
+    "A38. Real data, read-only (decision real-data): the ignored release status test on the copy of the copy reports its counts and elapsed time, with the wp0363 copy's listing hash equal before and after; or the reason it was skipped.",
+    "A39. Earlier tests unchanged except the lines of decision earlier-tests (each listed with its file and line); before and after test name lists saved; each microtask's repo-wide grep of changed signatures and pinned lists saved; every other changed earlier test listed for the lead.",
+    "A40. No engine file, no kernel source, no manifest and no lock changed: git status --short and git diff --stat of product/engine, product/crates/voxvulgi_kernel/src, every Cargo.toml and both Cargo.lock files are empty at the end; status and lookup append no journal line (last seq equal before and after P05) and write no store row.",
+    "A41. Operator smoke (decision stop): the summary text holds this packet's smoke in the stop's ordered list.",
+    "A42. Mock-up first: governance/mockups/WP-0366/seats.html with the six states the lead judged PASS from headless renders at 800x600 and 1280x800 (decision mockup) and, after the fixes, a seventh state #notsaved; the fixes (disabled controls with notes, refused_prefix as text, the 5 s poll) are in the mock-up before MT-04 starts.",
+    "A43. Budgets on S (decisions status, read-budget; P07 start phase, store otherwise idle, background load recorded), each as the 95th percentile of 20 calls (the same measure as VV-0366-POLICY-012, review-2 n10): status computation at most 1,000 ms (cache bypassed by an advancing day in a store test, and at the app boundary by calls 5.1 s apart), cached status at most 50 ms, 100-key lookups of each kind and a 100-row range at most 300 ms.",
+    "A44. Independent expectations (decision fixtures): seeds/A_seed.json and seeds/S_seed.json are written by the MT-05 agent before any run and read by the lead before P05; the summary names who wrote the seeds and who implemented MT-01 to MT-04; every answer of P05 is compared with the seed and with the pinned server's read of the closed profile, not only with the full-token sourcebook.status or sourcebook.lookup."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0366-MT-01",
+      "title": "Bridge seats in src-tauri: the seat record and seat files, the shared registry, the limiter, the allow-list, the window commands, the status fill and the trace-clear guard",
+      "status": "DONE",
+      "owner_scope": "product/desktop/src-tauri/src/agent_seats.rs (new) and its unit tests; the listed lines of agent_bridge_guard.rs, surreal_desktop_bridge.rs, surreal_desktop_bridge_manual.rs (one test call line), lib.rs (the trace-clear guard line only), surreal_desktop_mode.rs (the #[path] module line, the load line in publish, the handler lines) and sourcebook_tiles.rs (the display helper's visibility); no other src-tauri file (sourcebook_commands.rs untouched).",
+      "depends_on": [
+        "WP-0366-MT-05 S0 (spec rules written)",
+        "MT-02's stub publication for the in-repo build of the dispatch path (the unit tests of MT-01 do not need it)"
+      ],
+      "files_create": [
+        "product/desktop/src-tauri/src/agent_seats.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/mt01/ (logs, before and after test name lists)"
+      ],
+      "files_edit": [
+        "product/desktop/src-tauri/src/agent_bridge_guard.rs (SEAT_ALLOWED_COMMANDS; SeatLimiter and Admitted; SeatRegistry gains from_records, records and pub(crate) find; PRODUCTION_SEATS removed; command_credentials gains the limiter step, the out slot and the seat_key removal; Refusal gains too_many with limit and reset_at_ms and its JSON and trace-row fields; bridge_limits gains the five keys; the earlier-test lines of decision earlier-tests)",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge.rs (bridge_command uses agent_seats::SEATS; bridge_command_with takes the registry and limiter; the status branch of interface.bridge.status_fill; the earlier-test lines of decision earlier-tests)",
+        "product/desktop/src-tauri/src/surreal_desktop_bridge_manual.rs (:538, the one command_credentials call line of wp0358_receipt_records_actor_verified)",
+        "product/desktop/src-tauri/src/lib.rs (the diagnostics_trace_clear guard line :7429 only)",
+        "product/desktop/src-tauri/src/surreal_desktop_mode.rs (`#[path = \"agent_seats.rs\"] mod agent_seats;` beside sourcebook_commands; the load line directly before super::spawn_agent_bridge(&profile); in publish with a clone of the AppPaths; the four commands in the main_window_commands handler list after sourcebook_data_dir_start_new)",
+        "product/desktop/src-tauri/src/sourcebook_tiles.rs (`fn display` becomes `pub(super) fn display`, nothing else)"
+      ],
+      "steps": [
+        "First: grep the whole repository for every caller of command_credentials, bridge_command_with, verify_seat and PRODUCTION_SEATS and every pin of SEAT_ALLOWED_COMMANDS, seat_commands and bridge_limits; save the list in the log; compare it with decision earlier-tests and stop if a line outside it must change.",
+        "Stubs: agent_seats.rs with the four Tauri commands returning the interface types (record_state missing, no seats), registered and declared; SeatLimiter and the new command_credentials signature with the earlier-test lines updated so the crate compiles; SEAT_ALLOWED_COMMANDS set; tell the lead.",
+        "Record and files per interface.seats: states with not_loaded and the load rules, validation of every malformed form, the injectable writer, the write order and failure codes, key generation (two Uuid::new_v4().simple()), hash by seat_key_sha256; the registry state in a static RwLock; Safe Mode from AppState.safe_mode_enabled; poisoning; file work in spawn_blocking; trace rows agent_seat_changed and agent_seats_unreadable built field by field; seat_file through sourcebook_tiles::display.",
+        "Limiter per interface.limiter in agent_bridge_guard.rs with injectable clocks; command_credentials order verify, admit, allow-list; seat_key removed; the Admitted out slot; Refusal too_many (status, header through the existing retry_after writer, body fields, coalesced row with retry_after_ms and limit).",
+        "The status branch (interface.bridge.status_fill) keeping every pinned text it names; capabilities additions; the load line in publish; the trace-clear guard line.",
+        "Test isolation (review-2 n11): every wp0366 test builds its own SeatState (with its own writer and clocks) and calls the inner functions (load_into, make_in, verify and admit with injected values); no test loads or changes agent_seats::SEATS, which wp0358_command_credentials relies on staying not_loaded while cargo runs tests in parallel."
+      ],
+      "tests_to_add": [
+        "wp0366_seat_record_formats (every state of interface.seats.record.states; the file byte-equal after a refused change; poisoned lock)",
+        "wp0366_seat_load_rules (not_loaded refuses on the bridge path; a make before the load keeps a pre-existing 3-seat record; an unreadable file moved aside gives missing on the next status and a make succeeds)",
+        "wp0366_seat_make_enable_new_key (caps, defaults, made_disabled, too_many_seats, too_many_enabled, unknown_seat, name_taken, bad_name table, Safe Mode, no-op enable)",
+        "wp0366_seat_write_faults (an injected writer failing at each step of interface.seats.write_order: the code, the registry, the files)",
+        "wp0366_new_key_refuses_old_key_at_once (two threads: a verifier loop and a New key)",
+        "wp0366_limiter_edges (interface.limiter.edge_table rows, refused not counted, not_permitted counted, token not limited, log kept across New key, Disable and Enable; Admitted counts)",
+        "wp0366_too_many_refusal_shape (body fields, Retry-After, sentence, refusal row through the injected sink with no seat name)",
+        "wp0366_allow_list (exactly two; run.cancel, operation.cancel, operation.get, depth.event and an underscore command not_permitted; seat_key absent at a recording dispatcher)",
+        "wp0366_status_fill (seat and calls_left for a seat from Admitted, nulls for the token, app_version for both; the pinned texts of interface.bridge.status_fill still found)",
+        "wp0366_no_key_in_status_types (serde of SeatsStatus and SeatChange holds neither key nor hash)",
+        "wp0366_trace_clear_guard (a folder with agent_seats.json and a folder named agent_seats refused; nothing removed)",
+        "wp0366_seat_load_in_publish (source slice: the load line between 'bootstrap.mark_ready();' and 'super::spawn_agent_bridge(&profile);')",
+        "wp0366_no_delete_in_seat_code (source test: agent_seats.rs holds no remove_file, remove_dir, DELETE or REMOVE; it never opens a file under agent_seats/ for reading)",
+        "wp0366_seats_not_in_safety_copy (source test: no source under product/crates/voxvulgi_journal, voxvulgi_restore, voxvulgi_sourcebook_host or vv names agent_seats)",
+        "wp0366_window_commands_main_only (the WP-0355 gate test pattern over the four names)",
+        "wp0366_tests_never_touch_global_seats (source check: the #[cfg(test)] modules of agent_seats.rs, agent_bridge_guard.rs and surreal_desktop_bridge.rs never name SEATS outside the existing bridge_route path)"
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; one bundled test run per step; logs into wp_runs/WP-0366/<mt>/; nothing committed; no standing-rule command; no edit under voxvulgi_kernel/src or product/engine; no manifest or lock edited.",
+        "src-tauri: cargo test --offline -j 4 --lib --no-run, then the filtered run `cargo test --offline -j 4 --lib -- wp0358 wp0359 wp0364 wp0366 surreal_desktop_mode` in product/desktop/src-tauri; the WP-0358 and WP-0359 tests pass with only the lines of decision earlier-tests changed.",
+        "Frontend tests that read a src-tauri file MT-01 edits (review-1 M7), regenerated at run time by `grep -l` over product/desktop/tests/*.ts for agent_bridge_guard.rs, surreal_desktop_bridge.rs, surreal_desktop_bridge_manual.rs, surreal_desktop_mode.rs, lib.rs and sourcebook_tiles.rs (at df25be3: agentManual, agentUiAuditContract, dbStartupContentionContract, downloadEngineIntegrationContract, localizationTerminalTruthContract, retryStopRules, selectedDownloadStart, subscriptionVideoLifecycleContract, wp0354SurrealOnlyContract, wp0365SourcebookContract, youtubeSignInRecoveryContract, plus dependencyInstallContract, which reads spawn_agent_bridge): `node --import tsx --test` over that list in product/desktop; the list saved in the log. Also every test that imports ./support/desktopBackendSource.ts (readDesktopBackendSource reads every top-level src-tauri/src/*.rs, the new agent_seats.rs included, without naming the files; 29 test files at df25be3), found by `grep -l desktopBackendSource` over product/desktop/tests/*.ts at run time and run in the same node invocation (review-2 n3)."
+      ],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A10",
+        "A25",
+        "A29",
+        "A30",
+        "A31",
+        "A39",
+        "A40"
+      ]
+    },
+    {
+      "id": "WP-0366-MT-02",
+      "title": "The two reads: voxvulgi_walks::agent (sourcebook.status, sourcebook.lookup), the host's route lines and the registry count lines",
+      "status": "DONE",
+      "owner_scope": "product/crates/voxvulgi_walks/src/agent.rs (new), its two lines in voxvulgi_walks/src/lib.rs, voxvulgi_walks/tests/wp0366_agent_reads.rs (new, with its own fake store); product/crates/voxvulgi_sourcebook_host/src/registry.rs (two lines and its test count lines), src/walks.rs (agent_dispatch), tests/store_agent_reads.rs (new) and the lines of decision earlier-tests in tests/wp0363_registry.rs, store_calendar.rs, store_adopt.rs and store_subjects.rs.",
+      "depends_on": [
+        "WP-0366-MT-05 S0"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_walks/src/agent.rs",
+        "product/crates/voxvulgi_walks/tests/wp0366_agent_reads.rs",
+        "product/crates/voxvulgi_sourcebook_host/tests/store_agent_reads.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/mt02/ (logs, size report, before and after test name lists)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_walks/src/lib.rs (`pub mod agent;` and `pub use agent::AGENT_DESCRIPTORS;`)",
+        "product/crates/voxvulgi_sourcebook_host/src/registry.rs (the chain line, the exact-name arm, the test lines :187, :188, :238)",
+        "product/crates/voxvulgi_sourcebook_host/src/walks.rs (agent_dispatch, at most 8 lines)",
+        "product/crates/voxvulgi_sourcebook_host/tests/wp0363_registry.rs (:2 comment, :27, :32, :34, :37; decision earlier-tests)",
+        "product/crates/voxvulgi_sourcebook_host/tests/store_calendar.rs (:145, :159, :161)",
+        "product/crates/voxvulgi_sourcebook_host/tests/store_adopt.rs (:181, :198)",
+        "product/crates/voxvulgi_sourcebook_host/tests/store_subjects.rs (:18, :19, :20)"
+      ],
+      "steps": [
+        "First: grep the repository for every pin of the registry counts (33, 35, 68, 69), of Host::descriptors() order and of voxvulgi_walks::DESCRIPTORS; save the list; compare with decision earlier-tests; stop on any line outside it.",
+        "Stubs: agent.rs with AGENT_DESCRIPTORS (sourcebook.status 4,096 input bytes, sourcebook.lookup 65,536), dispatch and dispatch_with answering INVALID_INPUT 'not built yet'; the host lines and the earlier-test lines; cargo check of the host; tell the lead.",
+        "status per interface.commands[0] and interface.agent_reads.status_requests: the cache, the fresh-cell rule, the shelf rule for items, the Seoul today, the R2 row limit and over_limit.",
+        "lookup per interface.commands[1] and interface.agent_reads.lookup_requests and rule: one port.read per request, no chunking or looping function, the id caps with next_cursor, key parsing and normalisation (profile_link, source_key, check functions, the subjects fold), request order, the range with its LET and cursor, the 120 KiB cap, withheld pictures, hidden-in-book omission, the read states, the ReadGate.",
+        "Only SELECT statements and LET of a SELECT; parameters bound, never spliced; reuse statement texts, row types and decoders; no trace row per call."
+      ],
+      "tests_to_add": [
+        "voxvulgi_walks/tests/wp0366_agent_reads.rs with its own fake StorePort in the same file (review-1 m17: the crate's tests/support fake knows only =, !=, IN, ORDER BY, LIMIT and VALUE and is not edited), answering the statements of interface.agent_reads and counting requests: every output field and no other for status and each kind; the status cache with an injected clock; the fresh-cell rule (stale cell null); each read state; withheld; hidden-in-book omission; request order; 100 and 101 keys; every INVALID_INPUT sentence; cursor round trip and foreign cursor; the id caps; the 120 KiB stop; BUSY through an injected ReadGate; the request counts of A17 at the largest inputs; no write statement seen; keys 'a:b' and a 64-hex string as subject keys stay keys; source tests: agent.rs holds no statement other than SELECT and LET of a SELECT, no remove_file, and no call of read_keyed, event_rows, item_flags, book_rows_every or the subjects chunked row helpers.",
+        "voxvulgi_sourcebook_host/tests/store_agent_reads.rs on the pinned server (the serial lock, own subject ids): the real multi-statement requests answer status and each lookup kind with the expected values; the registry lists both reads on every profile; dispatch of both names never reaches the colour-check write (sb_walk and sb_cell unchanged); 20,001 distinct book items and 40,001 rows give over_limit; an ignored release test agent_reads_budget_s seeds an S-sized store and reports the A43 timings; an ignored release test agent_status_real_copy reads a store folder named by VOXVULGI_WP0366_REAL_COPY and prints the counts and elapsed time (decision real-data)."
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; one bundled test run per step; logs into wp_runs/WP-0366/<mt>/; nothing committed; no standing-rule command; no edit under voxvulgi_kernel/src or product/engine; no manifest or lock edited.",
+        "cargo test --offline -j 4 -p voxvulgi_walks -p voxvulgi_sourcebook_host in product/ (store tests need the pinned surreal.exe; host tests change only on the lines of decision earlier-tests); the size report shows walks at most 2,700 and the host at most 4,291."
+      ],
+      "acceptance_refs": [
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A30",
+        "A38",
+        "A39",
+        "A40",
+        "A43"
+      ]
+    },
+    {
+      "id": "WP-0366-MT-03",
+      "title": "The vv read client: client.rs and agent.rs, the error table, the rescoped source rule and the fake-bridge tests",
+      "status": "DONE",
+      "owner_scope": "product/crates/vv/src/{client.rs, agent.rs} (new), the routing lines of vv/src/main.rs (CRLF, edited by a script), vv/tests/wp0366_client.rs (new), vv/tests/cli.rs (:279 only), and check_vv_isolated with its new planted cases in product/crates/voxvulgi_kernel/tests/workspace_rules.rs (a test file; no file under voxvulgi_kernel/src).",
+      "depends_on": [
+        "WP-0366-MT-05 S0"
+      ],
+      "files_create": [
+        "product/crates/vv/src/client.rs",
+        "product/crates/vv/src/agent.rs",
+        "product/crates/vv/tests/wp0366_client.rs",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/mt03/ (logs, the main.rs edit script, before and after test name lists)"
+      ],
+      "files_edit": [
+        "product/crates/vv/src/main.rs (module lines, the routing of doctor and sourcebook before the existing parse, the USAGE text gains three lines; CRLF kept)",
+        "product/crates/vv/tests/cli.rs (:279, the needle loop's client.rs exemption for std::net and TcpStream only)",
+        "product/crates/voxvulgi_kernel/tests/workspace_rules.rs (check_vv_isolated and the planted cases of interface.vv.source_rules)"
+      ],
+      "steps": [
+        "First: grep the repository for every check of vv sources (std::net, TcpStream, check_vv_isolated, read_dir of vv/src) and save the list; compare with decision earlier-tests; stop on any line outside it. Then the rescoped rules in cli.rs and workspace_rules.rs with the planted cases, run against today's vv (pass).",
+        "client.rs: discovery order, port file, seat file (schema and seat checked), health (exact body) and capabilities (profile_root equal to the root) with 3 s timeouts, one POST with the headers of interface.vv.request and a 10 s timeout, a response reader that needs a status line and Content-Length and stops at it, connect_timeout to Ipv4Addr::LOCALHOST only; no printing.",
+        "agent.rs: the three subcommands and their flags, the request bodies, the UUID v4 from two RandomState hashes, the outputs (JSON and --for operator lines), the error table of interface.vv.errors with exit code 3.",
+        "main.rs: route 'doctor' and 'sourcebook' to agent.rs before parse; verify, rebuild and show unchanged."
+      ],
+      "tests_to_add": [
+        "vv/tests/wp0366_client.rs: an in-process fake bridge on a TcpListener bound to 127.0.0.1:0 in a temporary root with a fake port file and seat file (a fake key): every 'from' row of interface.vv.errors maps to its error, msg, next and retry_after_ms; exit code 3; the success outputs of the three subcommands with exactly the fields of interface.vv.commands; --for operator lines word for word; discovery order with --root, VOXVULGI_AGENT_HEADLESS_BASE_DIR and APPDATA (the discovery function takes the environment as a parameter); no port file, a closed port, a silent server and a wrong health body (APP_NOT_READY within 4 s); a profile_root of another folder (APP_NOT_READY, no POST recorded); a missing seat file and a seat file of another seat (NOT_PERMITTED); the fake records each request: Host 127.0.0.1:<port>, no Origin, seat_key present, no actor_id, no bridge_token, a UUID operation_id; the fake key never appears in stdout or stderr on any path; a valid agent_bridge.json planted in the root names the port of a second recording listener, which records no connection in any test (review-1 m6). The profile_root check of interface.vv.profile_root_check: a trailing backslash, forward slashes, other letter case, an 8.3 short name (skipped with its reason when the volume has 8.3 names off) and the \\\\?\\UNC\\ form against \\\\server\\share (review-2 n4).",
+        "vv/tests/cli.rs and workspace_rules.rs: the planted cases of interface.vv.source_rules; the existing planted std::net case in src/net.rs still found."
+      ],
+      "verification": [
+        "Memory gate and foreign compiler check before each cargo run (decision memory-gate); CARGO_TARGET_DIR product/desktop/build_target/cargo_cache, CARGO_NET_OFFLINE=true, -j 4; one bundled test run per step; logs into wp_runs/WP-0366/<mt>/; nothing committed; no standing-rule command; no edit under voxvulgi_kernel/src or product/engine; no manifest or lock edited.",
+        "cargo test --offline -j 4 -p vv -p voxvulgi_kernel --test workspace_rules in product/ (vv's earlier tests pass with only cli.rs:279 changed); `cargo build --offline -j 4 --release -p vv` once at the end and the vv.exe SHA-256 in the log."
+      ],
+      "acceptance_refs": [
+        "A18",
+        "A19",
+        "A21",
+        "A25",
+        "A30",
+        "A39"
+      ]
+    },
+    {
+      "id": "WP-0366-MT-04",
+      "title": "Frontend and manual: the Agent seats panel in Options > Diagnostics, its API file and CSS, the manual topic and the bridge sentence",
+      "status": "DONE",
+      "owner_scope": "product/desktop/src/features/agentSeats/ (new), the two lines of OptionsPage.tsx, product/desktop/src/lib/agentManual.json (by a round-trip script), new tests product/desktop/tests/wp0366*; no line of an earlier test; no edit of adoptApi.ts, App.css or optionsSettingsRegistry.ts.",
+      "depends_on": [
+        "WP-0366-MT-05 S0 and the lead's mock-up judgement (decision mockup, PASS with fixes); interface.options, interface.window_commands, interface.ui_ids, interface.manual"
+      ],
+      "files_create": [
+        "product/desktop/src/features/agentSeats/{AgentSeatsPanel.tsx, agentSeatsApi.ts, agentSeats.css}",
+        "product/desktop/tests/{wp0366Contract.test.ts, wp0366Panel.test.ts, wp0366Layout800.test.ts, wp0366Manual.test.ts}",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/mt04/ (the OptionsPage.tsx insertion script, the manual round-trip script, test logs)"
+      ],
+      "files_edit": [
+        "product/desktop/src/pages/OptionsPage.tsx (one import line, one element as the last child of the Diagnostics module; CRLF kept; by a script)",
+        "product/desktop/src/lib/agentManual.json (the topic between 'Colours' and 'Safety copy and Facial folder'; the one sentence of 'Agents and the bridge'; CRLF kept; by a round-trip script that compares every other topic byte for byte)"
+      ],
+      "steps": [
+        "First: import readIsolatedHeadless from adoptApi.ts (exported at df25be3, checked by the review); adoptApi.ts is not edited.",
+        "agentSeatsApi.ts: the types and wrappers of interface.window_commands; the strings of interface.options and the error sentences as constants.",
+        "AgentSeatsPanel.tsx per decision options and the judged mock-up: one section, the list, the make row, New key with its one confirm, the status line (role status; role alert with data-error-code and refused_prefix as text for a refusal), the notes and disabled controls of interface.options_note, the poll of agent_seats_status every 5,000 ms while mounted, the help button dispatching voxvulgi-open-manual; ids per interface.ui_ids, action ids only when the probe says isolated; no style attribute; agentSeats.css holds the rules (no card class, no border box, no content property with words).",
+        "OptionsPage.tsx: the import and the element, nothing else; the wp0364 pin (the safety-copy section ends with SafetyCopyPanel) stays true.",
+        "The manual topic and the sentence by the round-trip script (decision manual)."
+      ],
+      "tests_to_add": [
+        "wp0366Contract.test.ts: every string of interface.options and interface.window_commands.errors in agentSeatsApi.ts word for word; every field the panel reads is in interface.window_commands; the ids of interface.ui_ids; no id, name, aria-label or placeholder of a seat control contains cookie, token, password, secret or credential; OptionsPage.tsx names AgentSeatsPanel exactly twice (one import, one element) and the registry pins stay; MT-04's log holds git diff --numstat of OptionsPage.tsx (2 added, 0 removed).",
+        "wp0366Panel.test.ts (jsdom, mocked invoke, fake timers): empty state; make (made sentence with the path without \\\\?\\, no key anywhere in the DOM); made_disabled; 3 enabled plus 1 disabled with Enable disabled and note_three_enabled; 4 seats with Make disabled and note_four_seats; New key confirm and cancel; every refusal code with refused_prefix, role alert and data-error-code (seat_not_made and key_not_saved among them); record_unreadable and safe_mode disable every change control with their notes; the 5,000 ms poll; action ids present with the probe true and absent with it false; no style attribute; Node 24: presence checks, never assert.equal on a DOM node (WP-0362 D18, D19).",
+        "wp0366Layout800.test.ts: from agentSeats.css, at 800x600 and 1280x800 panel widths, the path wraps (overflow-wrap anywhere), the row wraps its buttons, no white-space nowrap on row facts, no fixed width above 520 px, no content property with words.",
+        "wp0366Manual.test.ts: title, position, at most 600 words, plain text, interface.manual.topic_must_contain, the bridge sentence old absent and new present, every other topic byte-equal to the copy saved by the round-trip script, CRLF only."
+      ],
+      "verification": [
+        "In product/desktop: `node --import tsx --test` over tests/wp0366*.test.ts and every test that reads agentManual.json or OptionsPage.tsx (review-1 M7; regenerated at run time by grep -l, at df25be3: agentManual, agentUiAuditContract, completeRecordRows, downloadEngineIntegrationContract, freezeContainmentContract, instagramCapabilityEpoch, optionsSettingsRegistry, phase2Transfer, wp0298ProjectionFreshness, wp0311DiagnosticsDemandContract, wp0340OptionsTimestamp, wp0354SurrealOnlyContract, wp0357SourcebookContract, wp0358BridgeDocs, wp0359SourcebookContract, wp0360SourcebookContract, wp0361SourcebookContract, wp0362Contract, wp0363Contract, wp0364SourcebookContract, wp0365SourcebookContract, youtubeAuthProjection, youtubeProtectionContract, youtubeSignInRecoveryContract); all earlier files unchanged; `npx tsc --noEmit`."
+      ],
+      "acceptance_refs": [
+        "A06",
+        "A27",
+        "A28",
+        "A30",
+        "A39",
+        "A42"
+      ]
+    },
+    {
+      "id": "WP-0366-MT-05",
+      "title": "Spec rules and mock-up first (S0); then fixtures, the governed core build, hidden-app proofs P01 to P12, the real-data read, the bundle and the summary text for the lead",
+      "status": "DONE",
+      "owner_scope": "Spec sections, the mock-up, fixture and proof scripts, this contract's status fields, the proof bundle. Edits no product code; a defect goes back to its owning microtask as a note in the bundle. The TASK_BOARD row and summary.md are the lead's.",
+      "depends_on": [
+        "S0: none (runs first)",
+        "S1 onward: MT-01 to MT-04 report done",
+        "P10 (real data): MT-02's ignored test compiles; VoxVulgi need not be closed (the copy of the copy is read, never the live store)"
+      ],
+      "files_create": [
+        "governance/mockups/WP-0366/seats.html",
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/{evidence.json, hidden_app_setup.md, scripts/ (copies of WP-0363's p.py, vvp.py, monitor.py, health_probe.py, seed_colours.py and make_calendar_fixtures.py with the profile root, bundle name and actor changed; seed_seats.py; p66.py; s1_run.ps1 and s1_checks.py; the spec insertion script; render_mockup.ps1), s0/, s1/, seeds/, p01_launch/ ... p12_quiet/, raw/, mockups/, listings/}"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md (additions only, S0)",
+        "governance/spec/TECHNICAL_DESIGN.md (additions only, S0)",
+        "governance/workflow/work_packets/WP-0366_SOURCEBOOK_SEATS_v1.json (status fields, by a round-trip script saved as a file)"
+      ],
+      "steps": [
+        "S0 (first): written by the contract author with this contract (both spec sections, additions only, and governance/mockups/WP-0366/seats.html); the lead rendered it headlessly at 800x600 (six states) and 1280x800 (three) and judged it PASS with fixes (decision mockup), which are applied; MT-04 may start.",
+        "S1: one bundled run of the MT-01 to MT-04 tests and the whole frontend suite once (every product/desktop/tests/*.test.ts; review-1 M7) under the memory gate; build_desktop_target.ps1 -CoreOnly -ExpectedVersion 0.2.1 -WorkPackets WP-0366 with CARGO_BUILD_JOBS 4; hashes of package.json, tauri.conf.json, src-tauri/Cargo.toml and BUILD_CHANGELOG.md before and after; desktop.exe and vv.exe SHA-256; the size report.",
+        "S2: listing of %APPDATA%\\com.voxvulgi.voxvulgi before; profiles under D:\\VoxVulgi_wp0366_profiles\\<UTC stamp>\\{A, B, S, rollback} bootstrapped as in WP-0363 and seeded (decision fixtures) with seeds/A_seed.json and seeds/S_seed.json written first by the MT-05 agent and A_seed.json read by the lead before P05; --agent-headless hidden with VOXVULGI_AGENT_HEADLESS_BASE_DIR; app_version 0.2.1; the token and every seat key held in memory only.",
+        "S3: proofs P01 to P12 in the order of proof_items (each seat call sequence states its seat and its quiet wait; decision fixtures); every hidden run reads queue_paused true right after launch and again before closing, and stops at once otherwise; raw requests and answers saved with keys and the token replaced by <redacted> before writing; listings and row hashes before and after every write step.",
+        "S4: evidence, the key and hash search, evidence.json and the summary text with this packet's operator smoke in the stop list and 'Left for the lead' (the harness refuses summary.md from a subagent: return its text to the lead); own processes only (WM_CLOSE); app-data listing after.",
+        "S5: status DONE only when every acceptance item has evidence, else IN_PROGRESS with remaining_scope; verified_scope and acceptance_verdicts here. Nothing committed."
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A01",
+        "A03",
+        "A05",
+        "A09",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A20",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A31",
+        "A32",
+        "A33",
+        "A34",
+        "A35",
+        "A36",
+        "A37",
+        "A38",
+        "A40",
+        "A41",
+        "A42",
+        "A43",
+        "A44"
+      ],
+      "proof_items": [
+        "P01 launch on A: queue_paused true; /agent/capabilities (seat_commands, bridge_limits additions, the two reads, the counts of interface.command_counts); /agent/manual and Options > User manual show the topic; Options > Diagnostics > Agent seats renders empty (ui_audit, snapshots at 800x600 and 1280x800). (A28, A29, A34, A35)",
+        "P02 seats through the isolated-profile actions on A: ui_audit lists the ids of interface.ui_ids; make agent-1 to agent-4 (agent-4 starts disabled with made_disabled; Make is then disabled with note_four_seats and Enable on agent-4 disabled with note_three_enabled; the backend refusals too_many_seats and too_many_enabled are proven by MT-01's unit tests and MT-04's jsdom tests, because the window never sends them); snapshots at 800x600 and 1280x800 of the made state and of 3 enabled plus 1 disabled with the notes, judged against the mock-up; ui_audit scrollWidth equal clientWidth on the panel; record and seat files read from the isolated profile (keys kept in memory). (A02, A03, A06, A27)",
+        "P06 limiter timing on agent-3 after 61 s with no admitted call: the sequences of A09 with the bridge's own reset_at_ms; the run's start load recorded; trace rows too_many with retry_after_ms and limit. (A09, A10)",
+        "P03 seat refused outside its list. First (review-2 n5): on agent-1 after 61 s with no admitted call, the Host and Origin refusals of A24 and then two calls of agent-1 inside one second, both admitted. Then, after 61 s quiet on agent-1 to agent-3: the generated list of A22 (manual_mutation_commands included, its size asserted), rotating the three seats at most one call per 1,050 ms each, too_many recorded and retried after retry_after_ms; every final answer 403 not_permitted; the six token routes with seat_key: token_required. (A07, A22, A24)",
+        "P05 status and lookup through vv on A with agent-1, at most 1 call per second after 61 s quiet: vv doctor, vv sourcebook status (JSON and --for operator), vv sourcebook lookup for each kind and every key of seeds/A_seed.json, each compared with the seed and with the pinned server's read of the closed profile (and for colours and events with sourcebook.calendar.event.get and sourcebook.depth.* through the full token); row hashes of every sb_* table before and after: equal; journal last seq equal. (A11 to A16, A20, A40, A44)",
+        "P04 seat refusals on A (after P05, because it changes seats): disable agent-2 then its key seat_refused; wrong secret; New key on agent-3 through the isolated-profile actions: old key seat_refused at once and the new key 200; actor_mismatch; seat_key with bridge_token bad_request; on profile B (after P08) a malformed record: every key refused, /agent/health 200, the Options sentence with every change control disabled (snapshot); then the file moved aside on B and the section answers missing on the next poll without a restart. (A01, A03, A23)",
+        "P07 load and budgets on S. Start phase, store otherwise idle, background load recorded: 20 calendar-page samples (full token, small page) with no seat traffic as the unloaded baseline (review-2 n8: S is written as sb_* rows into the closed store and its page was never measured); then the A43 timings. Then three seats of S on the schedule of A26 for at least 3 minutes, with health every 2 s, worker_alive gaps, freeze rows, too_many retries counted, and 20 loaded calendar-page samples compared with the budget as A26 says. (A26, A43)",
+        "P08 restore: A's safety copy restored into fresh B: no seat on B; A's keys refused on B. (A05)",
+        "P09 no key anywhere: the search of decision no-key-anywhere over the bundle, the profiles' traces, dumps and receipts and every saved answer. (A25)",
+        "P10 real data, read-only: the free-disk check, the copy of the copy, the ignored release status test (decision real-data), the counts labelled 'live copy plus WP-0363 P14 writes'; the wp0363 copy's listing hash before and after. (A38)",
+        "P11 rollback with the WP-0363 build on a copy of A (decision rollback-check: seat_refused, seat_commands [], the 422 'Unsupported command' answer for both names). (A32)",
+        "P12 startup and quiet: 5 starts each of this build and the WP-0363 build; app-data listing, processes, queue_paused per run, git status, sizes; the summary text with the operator smoke and who wrote the seeds. (A31, A34, A36, A37, A41, A44)"
+      ],
+      "acceptance_verdicts": {
+        "A01": "PASS: MT-01 unit tests (S1 src-tauri 86/86) and P04b/P04c on B",
+        "A03": "PASS: P02, P04 (New key at the app boundary); unit tests for the injected-failure steps",
+        "A05": "PASS: P08; source and unit tests (S1); B carries no sb_* rows because A has no journal lines (R8)",
+        "A09": "PASS: P06 (two-apart gap 1,099 ms by send time against the nominal 1,100; all 60 admitted)",
+        "A11": "PASS: P05 equal to seed and store read; P07 cache (as_of equal within 5 s, new after 5.2 s); unit and store tests",
+        "A12": "PASS: P05 source lookups (four services, key, link, {service,url}, unknown with normalised form)",
+        "A13": "PASS: P05 subject lookups (id, main and second name, case and decomposed accent, two subjects one name, deleted, unknown)",
+        "A14": "PASS: P05 event keys and ranges with paging; stale and upcoming null; agrees with depth.event colours",
+        "A15": "PASS: P05 picture lookups (hidden-in-one-book omitted, withheld, placed events only)",
+        "A16": "PASS: P05 order, exact field sets, sb_* hashes equal; unit tests for 100/101 keys and every INVALID_INPUT sentence",
+        "A20": "PASS: P05",
+        "A22": "PASS: P03",
+        "A23": "PASS: P04, P04b/P04c, P02",
+        "A24": "PASS: P03 (421 host_refused, 403 origin_refused, then two admitted 6 ms apart)",
+        "A25": "PASS: P09 0 hits; unit tests",
+        "A26": "PASS: P07 (61-call span 60,999 ms by send time against the nominal 61,000; no too_many)",
+        "A27": "PASS with note: contract, jsdom and numstat tests (S1, MT-04); app-boundary snapshots at 800x600 of the empty state (P01), 3 enabled plus 1 disabled with both notes (P02) and a refusal sentence (P07), judged against the mock-up; no element passes the window. 1280x800 at the app boundary not taken (no resize route) and ui_audit gives rects, not scrollWidth",
+        "A28": "PASS: P01 and MT-04 tests",
+        "A29": "PASS: P01 (35 reads, 35 writes on the headless profile with actions)",
+        "A31": "PASS: P12; startup order tests in S1 (surreal_desktop_mode filter)",
+        "A32": "PASS: P11",
+        "A33": "PASS: S0 (spec numstat 30/0 and 34/0)",
+        "A34": "PASS: every launch hidden, queue_paused 50/50 true, app-data listing equal, own processes only (WM_CLOSE, no forced close), scripts saved",
+        "A35": "PASS: S1 build, hashes, vv.exe",
+        "A36": "PASS: this bundle; summary text returned to the lead",
+        "A37": "PASS: nothing committed, no branch, git status before and after equal",
+        "A38": "PASS: P10",
+        "A40": "PASS: engine, kernel src, Cargo.toml and Cargo.lock status and diff empty; journal last seq equal; sb_* hashes equal",
+        "A41": "PASS: summary text, stop-1 list",
+        "A42": "PASS: S0 (seats.html with #notsaved)",
+        "A43": "PASS: release store test and app boundary (P07)",
+        "A44": "PASS: seeds by the MT-05 agent before any run, read by the lead (R8); P05 compared with seed and store read"
+      }
+    }
+  ],
+  "parallel_work_rule": "MT-05 S0 first (spec rules and mock-up; judged by the lead, decision mockup, so MT-04 may start). Then MT-01, MT-02, MT-03 and MT-04 in parallel on disjoint files; their only shared facts are under interface. Stubs first: MT-02's first steps publish voxvulgi_walks::AGENT_DESCRIPTORS, agent::dispatch and dispatch_with as compiling stubs with the host's lines and the host's earlier-test lines, and MT-01's first steps publish the four window commands with their interface types, SeatLimiter, the new command_credentials signature with every earlier-test call line, and SEAT_ALLOWED_COMMANDS; each tells the lead; neither waits for the other. MT-03 needs nothing from the others (its tests use a fake bridge); MT-04 needs only interface names (its tests mock invoke). No microtask edits a manifest, a lock, a file under voxvulgi_kernel/src or product/engine at any time; workspace_rules.rs and vv/tests/cli.rs are MT-03's alone; OptionsPage.tsx and agentManual.json are MT-04's alone; src-tauri is MT-01's alone; voxvulgi_walks and the host are MT-02's alone. Cargo runs share product/desktop/build_target/cargo_cache: a microtask runs its bundled cargo step only after the foreign-compiler check, so two cargo runs never overlap; MT-02's walks edits rebuild the host and src-tauri for MT-01, so MT-01 runs its filtered src-tauri tests after MT-02 reports its stub. Any needed change to interface, a manifest, a lock or an earlier-test line not in decision earlier-tests stops the microtask; the lead updates this file and every microtask re-reads it. A microtask that would pass a line budget stops and reports the number. MT-05 S1 starts when MT-01 to MT-04 report done.",
+  "files": [
+    "product/desktop/src-tauri/src/agent_seats.rs (new)",
+    "product/desktop/src-tauri/src/{agent_bridge_guard.rs, surreal_desktop_bridge.rs, surreal_desktop_bridge_manual.rs (:538), lib.rs (:7429), surreal_desktop_mode.rs, sourcebook_tiles.rs (one visibility word)} (the lines of MT-01)",
+    "product/crates/voxvulgi_walks/src/{agent.rs (new), lib.rs (two lines)}; tests/wp0366_agent_reads.rs (new)",
+    "product/crates/voxvulgi_sourcebook_host/src/{registry.rs, walks.rs} (the lines of MT-02); tests/store_agent_reads.rs (new); the lines of decision earlier-tests in tests/wp0363_registry.rs, store_calendar.rs, store_adopt.rs and store_subjects.rs",
+    "product/crates/vv/src/{client.rs, agent.rs (new), main.rs (routing lines)}; tests/wp0366_client.rs (new); tests/cli.rs (:279)",
+    "product/crates/voxvulgi_kernel/tests/workspace_rules.rs (check_vv_isolated and its planted cases; no file under voxvulgi_kernel/src)",
+    "product/desktop/src/features/agentSeats/ (new)",
+    "product/desktop/src/pages/OptionsPage.tsx (one import, one element)",
+    "product/desktop/src/lib/agentManual.json (one topic, one sentence)",
+    "product/desktop/tests/wp0366* (new files only)",
+    "governance/spec/PRODUCT_SPEC.md",
+    "governance/spec/TECHNICAL_DESIGN.md",
+    "governance/mockups/WP-0366/",
+    "governance/workflow/work_packets/WP-0366_SOURCEBOOK_SEATS_v1.json and WP-0366_SOURCEBOOK_SEATS_v1_REFINEMENT.md",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/"
+  ],
+  "files_never_touched": [
+    "D:\\Projects\\Image_sourcing\\ (every old job: not read by this packet)",
+    "the operator's notes vault (D:\\Obsidian\\ and any folder chosen as the notes folder): not read",
+    "product/Cargo.toml, product/Cargo.lock, product/desktop/src-tauri/Cargo.lock and every Cargo.toml",
+    "product/engine/ (every file)",
+    "product/crates/voxvulgi_kernel/src/ (every file)",
+    "product/library-query/",
+    "every crate not listed in files (voxvulgi_sourcebook, voxvulgi_adopt, voxvulgi_handoff, voxvulgi_tiles, voxvulgi_calendar, voxvulgi_calendar_io, voxvulgi_subjects, voxvulgi_annotations, voxvulgi_restore, voxvulgi_journal), and every file and line of voxvulgi_walks, the host and vv not listed under MT-02 or MT-03 (voxvulgi_walks/tests/support/ among them)",
+    "product/desktop/src-tauri/tauri.conf.json, package.json, sourcebook_commands.rs and every src-tauri line not listed under MT-01",
+    "product/desktop/src/App.tsx, App.css, adoptApi.ts, optionsSettingsRegistry.ts, LibraryPage.tsx and every frontend file not listed under MT-04; every earlier file under product/desktop/tests/",
+    "governance/release/BUILD_CHANGELOG.md",
+    "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md (decision no-authority-text; operator question 2)",
+    "governance/workflow/TASK_BOARD.md (the lead's)",
+    "offline-installer-runtime/ and the installer templates (operator question 1)",
+    "the asset repository D:/Projects/LLM projects/.assets/assets (read-only, the lead's check) and ~/.cargo",
+    "historical work packets, mock-ups and proof bundles of other WPs (WP-0358 and WP-0363 scripts are copied, never edited; WP-0358's interface.rule_text unchanged)",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings only; never its agent_seats folder, config/agent_seats.json, agent_bridge.json or any credential file; nothing written)",
+    "D:\\VoxVulgi_wp0363_work\\20261208T222627Z\\ (read and copied only, decision real-data)",
+    "every subscription, membership, provider, job, archiver and library row of any profile (fixture seeds write them only into isolated profiles)",
+    "any process this work did not start (VoxVulgi among them: never stopped)"
+  ],
+  "open_decisions": [
+    "1. (operator question 1) Ship vv.exe in the offline installer, so agents can use the read client without the repo build? Default: not now; agents run product/desktop/build_target/cargo_cache/release/vv.exe from the repo build against the installed app (it needs only the port file and a seat file). A new executable in the installer is an installer change under offline-installer-runtime/GUIDE.md.",
+    "2. (operator question 2) Update the 'none until WP-0366' wording in CLAUDE.md, AGENTS.md, build_rules.md and PROJECT_CODEX.md (and WP-0358's interface.rule_text with tests/wp0358BridgeDocs.test.ts)? Default: not now; the manual and /agent/capabilities say seats exist, and VV-BRIDGE-004's rule stays true.",
+    "3. (operator question 3) Seats are made only in the window on your real app; agents can make them only on test profiles. Default: yes.",
+    "4. (lead) Seat file format and key: the contract uses VV-0358-TD-012's format {schema: 'voxvulgi.agent_seat.v1', seat, seat_key, created_at_ms} and its two-UUID-v4 secret (244 random bits, no new dependency), not lead directive L3's {format: 1, seat, key, created_at_ms} and 32 raw random bytes; VoxVulgi's record keeps TD-012's four fields per seat (no key_changed_at_ms, which L2 listed; nothing on screen needs it) plus a file-level schema string. Default: the spec's forms, as written. Alternative: follow L3 and amend VV-0358-TD-012 by name (then 32 bytes need windows-sys's Win32_Security_Cryptography feature, a manifest change).",
+    "5. (lead) Status counts items of every kind (items_in_books, items_no_event_yet), not pictures (L8, C12): telling a picture from a video needs the engine library's media path for every book item, a fourth store request over up to 20,000 rows. Default: items. Alternative: pictures, with a status budget of 4 requests and the library read chunked.",
+    "6. (lead; settled by decision withheld) A picture hidden everywhere or removed answers {key, known: true, withheld: true} and nothing else. Accepted by the lead on 2026-12-09; L8's wording is amended.",
+    "7. (lead) Placement and budgets: the reads in voxvulgi_walks (target 2,700 lines, WP-0363's walks target was 2,400) and at most 12 host lines with no host split first (host at most 4,291 of 4,400; lead practice since WP-0365 was split first). Default: as written. Alternative: move engine-free host code out first and put the two reads in the host.",
+    "8. (lead) The manual topic may hold 600 words (the house cap was 400), because the never-list, the honest limit and the eight errors with their next move are word for word. Default: 600. Alternative: 400 words with the errors table shortened to the six reachable errors.",
+    "9. (lead) Real data: the read of sourcebook.status runs as an ignored store test on a copy of the wp0363 live-store copy, not as vv against a hidden app on it (L12), because launching the app on a store holding the operator's subscriptions rewrites rows at start (WP-0363 O-MT06-4) and the queue was not shown paused on such a copy. Default: the store test. Alternative: the app run, after MT-05 proves from code that a copied live store starts with its queue paused and subscription sync off.",
+    "10. (lead) Lookup batching: the reads use new batched SELECT statements over existing tables and indexes beside the existing batch functions, so that a 100-key call stays within 3 store requests (L8 said 'built only from existing read functions'). Default: as written; every statement is listed by MT-02 in its log and is a SELECT.",
+    "11. (lead) Agent reads get their own cap of 2 at once (a third answers BUSY): there is no process-wide read gate to share (the 2 at once of Appendix E is built into calendar_page only). Default: as written.",
+    "12. (lead) diagnostics_trace_clear's guard gains agent_seats.json and a folder named agent_seats (a pre-existing gap: a trace folder set to <root>/config would lose every file in it). Default: fix the one guard line here. Alternative: record the gap and leave it to its own packet.",
+    "13. Repo authority text: none (decision no-authority-text)."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0366/",
+  "verified_scope": [
+    "MT-05 S1 (2026-12-09): bundled MT-01..MT-04 tests green except two host store timing tests that passed alone (s1/); frontend 899/899; tsc 0; governed core build 0.2.1 desktop.exe DDF39FE8...; vv.exe D724E0EB...; protected files unchanged; crate budgets kept.",
+    "MT-05 S2-S3 (2026-12-09): hidden proofs P01-P12 PASS on D:\\VoxVulgi_wp0366_profiles\\20261209T105018Z (A, B, S, rollback, start_new, start_old); seeds by the MT-05 agent, read by the lead (R8).",
+    "MT-05 S4 (2026-12-09): evidence.json, hidden_app_setup.md, key search 0 hits; summary text returned to the lead (wp_runs/WP-0366/).",
+    "Lead (2026-12-09): MT-01 to MT-04 reports checked against their diffs (numstat, line budgets, line endings, earlier-test lines) with rulings R1 to R8; MT-05 S1 to S4 checked: desktop.exe DDF39FE808C8B09A7FA9F4FAD934AECF047B3FA7B61BC1DBF7384F3C22DB2C9D and vv.exe D724E0EBD23BED6F2746011A7502999F65F52E2F735CD88B727D66FC179FA013 re-read from disk, release and manifest files untouched, P09 seat files in the spec format, P02 and P04 snapshots inspected; summary.md written by the lead."
+  ],
+  "remaining_scope": [
+    "Nothing remains (2026-12-09). Operator smoke E at the next stop and the three open operator questions keep their defaults (summary.md topics operator-smoke and stop-1)."
+  ],
+  "observations": [
+    "O1 (recorded at contract time; lead directive L15). governance/workflow/work_packets/WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1.json is not valid JSON (a trailing comma at line 724). Not this packet's file.",
+    "O2 (recorded; WP-0365 O3 and O4). Hidden launches report actions_enabled true even with VOXVULGI_AGENT_LIVE_ACTIONS=0 and ignore the Safe Mode setting, so the Safe Mode refusal of seat changes is proven by unit and jsdom tests only.",
+    "O3 (withdrawn after review-1 m20). The first draft said the WP-0363 board row read 'Nothing committed'; the lead's working-tree row now says it was committed and pushed as df25be3. Nothing to record.",
+    "O4 (found at contract time). diagnostics_trace_clear empties whatever folder the trace setting names, guarded only against a folder holding surrealkv, sqlite_backup, db or config (lib.rs:7429); a trace folder set to <root>/config would lose safe_mode.json and every config file. This packet closes the agent_seats part (open decision 12); the rest is recorded for the lead.",
+    "O5 (found at contract time). In command_credentials the seat branch leaves seat_key in the request object that reaches the handlers (agent_bridge_guard.rs:838 to :844); no handler writes it today, and this packet removes it (decision no-key-anywhere).",
+    "O6 (contract author's look at the mock-up, 2026-12-09). governance/mockups/WP-0366/seats.html opened in the desktop app's browser pane (Chromium) at an emulated 800x600 viewport; each of the six states shown in turn by a debug script (the pane serves local files as a static snapshot, so :target did not switch): the panel is 470 px wide and 318 px tall under the 250 px bar; scrollWidth equals clientWidth (470) in every state, so nothing scrolls sideways; the panel scrolls down (381 to 736 px of content); rows read as one line of facts with the buttons on the row, a second line for the calls and the wrapped seat-file path. Not a substitute for the S0 renders or the lead's judgement.",
+    "O7 (review-1). The lead rendered the mock-up headlessly (decision mockup); the contract author's own look in the browser pane (O6) agrees with it: no state scrolls sideways at 800x600.",
+    "O8 (after the mock-up fixes). The contract author opened the regenerated seats.html in the browser pane at 800x600 and showed its seven states by a debug script: the panel stays 470 px wide with scrollWidth equal to clientWidth in each (content 399 to 847 px tall, scrolling down); #four shows Enable on agent-4 and Make a seat off with both notes; #notsaved shows 'Refused: ' as text before the key_not_saved sentence.",
+    "Lead (2026-12-09, from the P02 and P04 snapshots): a disabled Make a seat or Enable button looks the same as an enabled one (the Options button style); the disabled state is in the audit and a note sentence says why. A later packet could give disabled buttons a visible look."
+  ]
+}

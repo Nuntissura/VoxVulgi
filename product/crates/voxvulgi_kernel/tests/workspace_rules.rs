@@ -338,12 +338,73 @@ fn check_vv_isolated(root: &Path) -> Vec<String> {
     if files.is_empty() {
         problems.push("vv has no src files".into());
     }
+    // WP-0366 (VV-0366-TD-018): src/client.rs alone may use std::net and TcpStream, under its own
+    // checks; no vv source names the bridge token or its file.
+    let client = dir.join("src").join("client.rs");
     for file in files {
         let text = read(&file);
-        for needle in VV_FORBIDDEN_SOURCE.iter().copied().chain([engine().as_str(), "voxvulgi_annotations", "StorePort"]) {
+        for needle in VV_FORBIDDEN_SOURCE.iter().copied().chain([engine().as_str(), "voxvulgi_annotations", "StorePort", "agent_bridge.json", "bridge_token"]) {
+            if file == client && (needle == "std::net" || needle == "TcpStream") {
+                continue;
+            }
             if text.contains(needle) {
                 problems.push(format!("{} uses {needle}", file.display()));
             }
+        }
+        if file == client {
+            problems.extend(check_vv_client(&text).into_iter().map(|p| format!("{} {p}", file.display())));
+        }
+    }
+    problems
+}
+
+/// What src/client.rs may take from std::net (interface.vv.source_rules, review-1 m4).
+const VV_CLIENT_NET: [&str; 4] = ["TcpStream", "SocketAddr", "SocketAddrV4", "Ipv4Addr"];
+/// Never in src/client.rs: listeners, name lookups, other addresses, processes, printing and
+/// (decision standing-rule) deletes.
+const VV_CLIENT_FORBIDDEN: [&str; 21] = [
+    "UdpSocket", "TcpListener", "ToSocketAddrs", "lookup_host", "process::Command", "Command::new", "TcpStream::connect(", "core::net",
+    "Ipv6Addr", "IpAddr::", "Ipv4Addr::new", "SocketAddrV6", "println!", "eprintln!", "print!", "eprint!", "stdout", "stderr", "remove_file",
+    "remove_dir", "DELETE ",
+];
+/// Endings of a host name in a string (a planted `example.com` is found).
+const VV_CLIENT_HOST_ENDINGS: [&str; 10] = ["com", "net", "org", "io", "dev", "local", "lan", "internal", "localdomain", "arpa"];
+
+/// The checks of src/client.rs beyond the shared needles: std::net only for VV_CLIENT_NET, no
+/// needle of VV_CLIENT_FORBIDDEN, and no host other than 127.0.0.1 or Ipv4Addr::LOCALHOST.
+fn check_vv_client(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (at, _) in text.match_indices("std::net") {
+        let rest = &text[at + "std::net".len()..];
+        let names: Vec<&str> = match rest.strip_prefix("::") {
+            Some(list) if list.starts_with('{') => list[1..list.find('}').unwrap_or(list.len())].split(',').map(str::trim).collect(),
+            Some(one) => vec![&one[..one.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(one.len()).max(1).min(one.len())]],
+            None => vec![""],
+        };
+        for name in names.into_iter().filter(|n| !VV_CLIENT_NET.contains(n)) {
+            problems.push(format!("uses std::net item {name:?} (only {VV_CLIENT_NET:?})"));
+        }
+    }
+    for needle in VV_CLIENT_FORBIDDEN {
+        if text.contains(needle) {
+            problems.push(format!("uses {needle}"));
+        }
+    }
+    if text.replace("Ipv4Addr::LOCALHOST", "").to_ascii_lowercase().contains("localhost") {
+        problems.push("names localhost (only 127.0.0.1 or Ipv4Addr::LOCALHOST)".into());
+    }
+    for (marker, allowed) in [("://", "127.0.0.1"), ("Host:", " 127.0.0.1:")] {
+        for (at, _) in text.match_indices(marker) {
+            if !text[at + marker.len()..].starts_with(allowed) {
+                problems.push(format!("names a host after {marker:?} other than 127.0.0.1"));
+            }
+        }
+    }
+    for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
+        let parts: Vec<&str> = token.split('.').collect();
+        let quad = parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        if (quad && token != "127.0.0.1") || parts.len() > 1 && VV_CLIENT_HOST_ENDINGS.contains(&parts[parts.len() - 1].to_ascii_lowercase().as_str()) {
+            problems.push(format!("names the host {token:?} (only 127.0.0.1)"));
         }
     }
     problems
@@ -602,6 +663,63 @@ fn wp0359_rules_fail_planted_violations() {
     // a copied canonical-JSON function
     fs::write(root.join("copied.rs"), format!("pub {}(v: &[u8]) {{}}\n", ["fn jcs", "_bytes"].concat())).unwrap();
     assert!(!check_no_copied_canonical_json(&root).is_empty());
+}
+
+#[test]
+fn wp0366_vv_client_rules_fail_planted_violations() {
+    // WP-0366 A18 (interface.vv.source_rules): a temp copy of vv (left in place) with a planted
+    // src/client.rs; a lawful client passes, each planted case is found.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let crates = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0366_vv_planted_{}_{nanos}", std::process::id())).join("crates");
+    let vv = crates.join("vv");
+    fs::create_dir_all(&vv).unwrap();
+    fs::copy(crates_dir().join("vv").join("Cargo.toml"), vv.join("Cargo.toml")).unwrap();
+    copy_tree(&crates_dir().join("vv").join("src"), &vv.join("src"));
+    let lawful = "use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};\nuse std::time::Duration;\n\
+        fn open(port: u16) -> std::io::Result<TcpStream> {\n    let to = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));\n    \
+        TcpStream::connect_timeout(&to, Duration::from_secs(3))\n}\nfn head(port: u16) -> String {\n    format!(\"GET /agent/health HTTP/1.1\\r\\nHost: 127.0.0.1:{port}\\r\\n\\r\\n\")\n}\n\
+        const PORT_FILE: &str = \"agent_bridge_port.txt\";\nconst APP: &str = \"com.voxvulgi.voxvulgi\";\n";
+    let client = vv.join("src").join("client.rs");
+    fs::write(&client, lawful).unwrap();
+    assert_none(check_vv_isolated(&crates));
+    let planted = |extra: &str| {
+        fs::write(&client, format!("{lawful}{extra}\n")).unwrap();
+        let problems = check_vv_isolated(&crates);
+        fs::write(&client, lawful).unwrap();
+        problems
+    };
+    for (extra, expected) in [
+        ("use std::net::TcpListener;", "TcpListener"),
+        ("const F: &str = \"agent_bridge.json\";", "agent_bridge.json"),
+        ("const H: &str = \"Host: example.com\\r\\n\";", "example.com"),
+        ("const U: &str = \"http://example.org/agent/health\";", "\"://\""),
+        ("const A: &str = \"10.0.0.7:8080\";", "10.0.0.7"),
+        ("const L: &str = \"localhost\";", "localhost"),
+        ("fn f() { let _ = std::net::TcpStream::connect(\"127.0.0.1:1\"); }", "TcpStream::connect("),
+        ("use std::net::UdpSocket;", "UdpSocket"),
+        ("use std::net::*;", "std::net item \"*\""),
+        ("use std::net::{TcpStream, IpAddr};", "std::net item \"IpAddr\""),
+        ("fn f() { let _ = std::net::Ipv4Addr::new(10, 0, 0, 1); }", "Ipv4Addr::new"),
+        ("fn f() { std::process::Command::new(\"curl\"); }", "process::Command"),
+        ("fn f() { println!(\"x\"); }", "println!"),
+        ("fn f() { eprintln!(\"x\"); }", "eprintln!"),
+        ("fn f() { let _ = std::io::stdout(); }", "stdout"),
+        ("const T: &str = \"bridge_token\";", "bridge_token"),
+        ("fn f() { let _ = std::fs::remove_file(\"x\"); }", "remove_file"),
+    ] {
+        let problems = planted(extra);
+        assert!(problems.iter().any(|p| p.contains(expected)), "{extra}: {expected} not found in {problems:?}");
+    }
+    // outside client.rs every needle stays forbidden, std::net and TcpStream included
+    let main = vv.join("src").join("main.rs");
+    let main_text = read(&main);
+    for (extra, expected) in [("use std::net::TcpStream;", "std::net"), ("const T: &str = \"bridge_token\";", "bridge_token"), ("const F: &str = \"agent_bridge.json\";", "agent_bridge.json")] {
+        fs::write(&main, format!("{main_text}{extra}\n")).unwrap();
+        let problems = check_vv_isolated(&crates);
+        assert!(problems.iter().any(|p| p.contains("main.rs") && p.contains(expected)), "{extra}: {problems:?}");
+        fs::write(&main, &main_text).unwrap();
+    }
+    assert_none(check_vv_isolated(&crates));
 }
 
 #[test]

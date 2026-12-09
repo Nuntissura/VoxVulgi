@@ -100,6 +100,11 @@ pub(crate) fn bridge_limits() -> Value {
         "refusal_rows_per_code_and_path_per_second": REFUSAL_ROWS_PER_CODE_AND_PATH_PER_SECOND,
         "refusal_rows_per_second_total": REFUSAL_ROWS_PER_SECOND_TOTAL,
         "allowed_origins": allowed_origins(),
+        "seat_calls_per_second": SEAT_CALLS_PER_SECOND,
+        "seat_calls_per_minute": SEAT_CALLS_PER_MINUTE,
+        "max_seats": MAX_SEATS,
+        "max_enabled_seats": MAX_ENABLED_SEATS,
+        "seat_lookup_max_rows": SEAT_LOOKUP_MAX_ROWS,
     })
 }
 
@@ -117,6 +122,9 @@ pub(crate) struct Refusal {
     host: Option<String>,
     content_length: Option<u64>,
     in_flight: Option<usize>,
+    /// `too_many` only (WP-0366): the violated seat limit and its wall-clock reset.
+    limit: Option<&'static str>,
+    reset_at_ms: Option<i64>,
 }
 
 impl Refusal {
@@ -124,7 +132,22 @@ impl Refusal {
         Self {
             code, status, error: error.into(),
             retry_after_ms: None, origin: None, host: None, content_length: None, in_flight: None,
+            limit: None, reset_at_ms: None,
         }
+    }
+
+    /// WP-0366: a seat over its call limit. The fixed sentence names the limit, never the seat.
+    pub(crate) fn too_many(limit: &'static str, retry_after_ms: u64, reset_at_ms: i64) -> Self {
+        let error = if limit == LIMIT_PER_MINUTE {
+            "This seat may make 60 calls a minute; wait retry_after_ms milliseconds, until reset_at_ms, then call again."
+        } else {
+            "This seat may make 2 calls a second; wait retry_after_ms milliseconds, until reset_at_ms, then call again."
+        };
+        let mut refusal = Self::new("too_many", "429 Too Many Requests", error);
+        refusal.retry_after_ms = Some(retry_after_ms.max(1));
+        refusal.limit = Some(limit);
+        refusal.reset_at_ms = Some(reset_at_ms);
+        refusal
     }
 
     pub(crate) fn token_required() -> Self {
@@ -223,6 +246,10 @@ impl Refusal {
         if let Some(retry_after_ms) = self.retry_after_ms {
             body["retry_after_ms"] = json!(retry_after_ms);
         }
+        if let (Some(limit), Some(reset_at_ms)) = (self.limit, self.reset_at_ms) {
+            body["limit"] = json!(limit);
+            body["reset_at_ms"] = json!(reset_at_ms);
+        }
         body.to_string()
     }
 
@@ -255,6 +282,10 @@ impl Refusal {
         }
         if self.code == "rate_limited" {
             details["retry_after_ms"] = json!(self.retry_after_ms);
+        }
+        if self.code == "too_many" {
+            details["retry_after_ms"] = json!(self.retry_after_ms);
+            details["limit"] = json!(self.limit);
         }
         details
     }
@@ -742,8 +773,18 @@ pub(crate) fn token_gate(body: &str, expected: Option<&str>) -> Result<(), Refus
 }
 
 pub(crate) const SEAT_KEY_PREFIX: &str = "vvseat1";
-/// Commands a seat key may run. Empty until WP-0366 creates seats and names their commands.
-pub(crate) const SEAT_ALLOWED_COMMANDS: &[&str] = &[];
+/// Commands a seat key may run (WP-0366): exact names, in code only, never read from a file.
+pub(crate) const SEAT_ALLOWED_COMMANDS: &[&str] = &["sourcebook.status", "sourcebook.lookup"];
+/// WP-0366 seat caps and call limits (`/agent/capabilities` `bridge_limits`).
+pub(crate) const MAX_SEATS: usize = 4;
+pub(crate) const MAX_ENABLED_SEATS: usize = 3;
+pub(crate) const SEAT_LOOKUP_MAX_ROWS: usize = 100;
+pub(crate) const SEAT_CALLS_PER_SECOND: usize = 2;
+pub(crate) const SEAT_CALLS_PER_MINUTE: usize = 60;
+pub(crate) const SECOND_WINDOW_MS: u64 = 1_000;
+pub(crate) const MINUTE_WINDOW_MS: u64 = 60_000;
+pub(crate) const LIMIT_PER_SECOND: &str = "2_per_second";
+pub(crate) const LIMIT_PER_MINUTE: &str = "60_per_minute";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SeatKey<'a> {
@@ -768,16 +809,18 @@ pub(crate) fn seat_key_sha256(key: &str) -> String {
     format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
-/// VoxVulgi's record of one seat. Stored by WP-0366; never holds the key itself.
-#[derive(Debug, Clone)]
+/// VoxVulgi's record of one seat (WP-0366 `config/agent_seats.json`); never holds the key itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SeatRecord {
     pub(crate) seat: String,
     pub(crate) key_sha256: String,
     pub(crate) enabled: bool,
-    #[allow(dead_code)] // read by WP-0366's seat screen
     pub(crate) created_at_ms: i64,
 }
 
+/// The seats the bridge verifies against. WP-0366 keeps the live copy in `agent_seats::SEATS`;
+/// the bridge clones it (at most 4 records) for each request.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SeatRegistry {
     seats: Vec<SeatRecord>,
 }
@@ -792,13 +835,102 @@ impl SeatRegistry {
         Self { seats }
     }
 
-    fn find(&self, seat: &str) -> Option<&SeatRecord> {
+    pub(crate) fn from_records(seats: Vec<SeatRecord>) -> Self {
+        Self { seats }
+    }
+
+    pub(crate) fn records(&self) -> &[SeatRecord] {
+        &self.seats
+    }
+
+    pub(crate) fn find(&self, seat: &str) -> Option<&SeatRecord> {
         self.seats.iter().find(|record| record.seat == seat)
     }
 }
 
-/// No seats exist until WP-0366 creates them.
-pub(crate) static PRODUCTION_SEATS: SeatRegistry = SeatRegistry::empty();
+/// Calls left after an admitted seat call, counted with that call (WP-0366 `calls_left`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Admitted {
+    pub(crate) seat: String,
+    pub(crate) this_second: usize,
+    pub(crate) this_minute: usize,
+}
+
+type MonoClock = Box<dyn Fn() -> u64 + Send + Sync>;
+type WallClock = Box<dyn Fn() -> i64 + Send + Sync>;
+
+#[derive(Default)]
+struct SeatLog {
+    /// Admitted call times per seat name, monotonic ms, oldest first, at most 60 kept.
+    logs: HashMap<String, VecDeque<u64>>,
+    last_call_wall_ms: HashMap<String, i64>,
+}
+
+/// WP-0366 per-seat call limit: an exact sliding log, 2 in any 1,000 ms and 60 in any 60,000 ms,
+/// no burst. Keyed by seat name, so New key, Disable and Enable keep the log; a restart clears it.
+pub(crate) struct SeatLimiter {
+    inner: Mutex<SeatLog>,
+    mono: MonoClock,
+    wall: WallClock,
+}
+
+impl SeatLimiter {
+    pub(crate) fn new() -> Self {
+        let start = Instant::now();
+        Self::with_clocks(Box::new(move || start.elapsed().as_millis() as u64), Box::new(crate::now_epoch_ms_i64))
+    }
+
+    pub(crate) fn with_clocks(mono: MonoClock, wall: WallClock) -> Self {
+        Self { inner: Mutex::new(SeatLog::default()), mono, wall }
+    }
+
+    /// Admits one call of a verified seat or refuses it `too_many`; a refused call changes nothing.
+    /// A poisoned log refuses every seat (fail closed).
+    pub(crate) fn admit(&self, seat: &str) -> Result<Admitted, Refusal> {
+        let t = (self.mono)();
+        let mut log = self.inner.lock().map_err(|_| Refusal::seat_refused())?;
+        let entries = log.logs.get(seat);
+        let recent = |entries: &VecDeque<u64>| entries.iter().copied().filter(|&x| x + MINUTE_WINDOW_MS > t).collect::<VecDeque<u64>>();
+        let window = entries.map(recent).unwrap_or_default();
+        let c1 = window.iter().filter(|&&x| x + SECOND_WINDOW_MS > t).count();
+        let c60 = window.len();
+        if c1 < SEAT_CALLS_PER_SECOND && c60 < SEAT_CALLS_PER_MINUTE {
+            let mut window = window;
+            window.push_back(t);
+            log.logs.insert(seat.to_string(), window);
+            log.last_call_wall_ms.insert(seat.to_string(), (self.wall)());
+            return Ok(Admitted {
+                seat: seat.to_string(),
+                this_second: SEAT_CALLS_PER_SECOND - (c1 + 1),
+                this_minute: SEAT_CALLS_PER_MINUTE - (c60 + 1),
+            });
+        }
+        let r1 = (c1 >= SEAT_CALLS_PER_SECOND)
+            .then(|| window.iter().copied().find(|&x| x + SECOND_WINDOW_MS > t).map(|x| x + SECOND_WINDOW_MS))
+            .flatten();
+        let r60 = (c60 >= SEAT_CALLS_PER_MINUTE).then(|| window.front().map(|&x| x + MINUTE_WINDOW_MS)).flatten();
+        let (reset, limit) = match (r1, r60) {
+            (Some(second), Some(minute)) if second > minute => (second, LIMIT_PER_SECOND),
+            (_, Some(minute)) => (minute, LIMIT_PER_MINUTE),
+            (Some(second), None) => (second, LIMIT_PER_SECOND),
+            (None, None) => return Err(Refusal::seat_refused()),
+        };
+        let retry_after_ms = reset.saturating_sub(t).max(1);
+        Err(Refusal::too_many(limit, retry_after_ms, (self.wall)() + retry_after_ms as i64))
+    }
+
+    /// Admitted calls of `seat` in the last 60,000 ms (the Options row).
+    pub(crate) fn calls_last_minute(&self, seat: &str) -> usize {
+        let now = (self.mono)();
+        self.inner.lock().ok()
+            .and_then(|log| log.logs.get(seat).map(|entries| entries.iter().filter(|&&x| x + MINUTE_WINDOW_MS > now).count()))
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn last_call_wall_ms(&self, seat: &str) -> Option<i64> {
+        self.inner.lock().ok().and_then(|log| log.last_call_wall_ms.get(seat).copied())
+    }
+}
 
 /// Verifier then actor rule: the seat name the request acts as.
 pub(crate) fn verify_seat(registry: &SeatRegistry, key: &str, actor_id: Option<&Value>) -> Result<String, Refusal> {
@@ -821,10 +953,14 @@ pub(crate) fn seat_may_run(command: &str, allowed: &[&str]) -> Result<(), Refusa
 }
 
 /// `/agent/command` credentials: the full token (constant time; actor self-declared, unverified)
-/// or a seat key (actor is the seat name, verified). Both present is `bad_request`. On a seat,
-/// `actor_id` is set to the seat name. Returns `actor_verified`.
+/// or a seat key (actor is the seat name, verified). Both present is `bad_request`. A seat is
+/// verified (`seat_refused`, `actor_mismatch`), then counted by the limiter (`too_many`), then
+/// checked against the allow-list (`not_permitted`); `seat_key` is taken out of the request before
+/// any of that, so no handler, receipt or row ever sees it; `actor_id` becomes the seat name and
+/// `admitted` holds the calls left. Returns `actor_verified`.
 pub(crate) fn command_credentials(
-    request: &mut Value, expected_token: Option<&str>, registry: &SeatRegistry, allowed: &[&str],
+    request: &mut Value, expected_token: Option<&str>, registry: &SeatRegistry, limiter: &SeatLimiter,
+    allowed: &[&str], admitted: &mut Option<Admitted>,
 ) -> Result<bool, Refusal> {
     let Some(object) = request.as_object_mut() else {
         return Err(Refusal::bad_request(
@@ -836,10 +972,13 @@ pub(crate) fn command_credentials(
         return Err(Refusal::bad_request("Send either bridge_token or seat_key, not both."));
     }
     if has_seat {
-        let key = object.get("seat_key").and_then(Value::as_str).ok_or_else(Refusal::seat_refused)?;
+        let key = object.remove("seat_key");
+        let key = key.as_ref().and_then(Value::as_str).ok_or_else(Refusal::seat_refused)?;
         let seat = verify_seat(registry, key, object.get("actor_id"))?;
+        let counted = limiter.admit(&seat)?;
         seat_may_run(object.get("command").and_then(Value::as_str).unwrap_or_default(), allowed)?;
         object.insert("actor_id".to_string(), Value::String(seat));
+        *admitted = Some(counted);
         return Ok(true);
     }
     let supplied = object.get("bridge_token").and_then(Value::as_str).unwrap_or_default();
@@ -1407,16 +1546,16 @@ mod tests {
 
     #[test]
     fn wp0358_empty_registry_refuses_every_seat() {
-        assert!(SEAT_ALLOWED_COMMANDS.is_empty());
+        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
         for candidate in [key("agent-1"), "nonsense".to_string(), String::new()] {
-            assert_eq!(verify_seat(&PRODUCTION_SEATS, &candidate, None).unwrap_err().code, "seat_refused");
+            assert_eq!(verify_seat(&SeatRegistry::empty(), &candidate, None).unwrap_err().code, "seat_refused");
             let mut request = json!({"seat_key": candidate, "actor_id": "agent-1", "command": "jobs_list"});
-            let refusal = command_credentials(&mut request, Some("token"), &PRODUCTION_SEATS, SEAT_ALLOWED_COMMANDS).unwrap_err();
+            let refusal = command_credentials(&mut request, Some("token"), &SeatRegistry::empty(), &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err();
             assert_eq!((refusal.code, refusal.status), ("seat_refused", "403 Forbidden"));
             assert!(!refusal.body().contains(&candidate) || candidate.is_empty());
         }
         let mut request = json!({"seat_key": 7, "command": "jobs_list"});
-        assert_eq!(command_credentials(&mut request, Some("token"), &PRODUCTION_SEATS, &[]).unwrap_err().code, "seat_refused");
+        assert_eq!(command_credentials(&mut request, Some("token"), &SeatRegistry::empty(), &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "seat_refused");
     }
 
     #[test]
@@ -1435,34 +1574,34 @@ mod tests {
             let refusal = verify_seat(&registry, &good, Some(&other)).unwrap_err();
             assert_eq!((refusal.code, refusal.status), ("actor_mismatch", "403 Forbidden"), "{other}");
         }
-        // The empty allow-list of this packet: every command is not_permitted.
+        // Commands outside the allow-list: every command is not_permitted.
         for command in ["jobs_list", "operation.get", "queue.pause", ""] {
             let mut request = json!({"seat_key": good, "command": command});
-            let refusal = command_credentials(&mut request, Some("token"), &registry, SEAT_ALLOWED_COMMANDS).unwrap_err();
+            let refusal = command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err();
             assert_eq!((refusal.code, refusal.status), ("not_permitted", "403 Forbidden"), "{command}");
         }
         // With a command allowed (as WP-0366 will), the actor defaults to the seat name, verified.
         let mut request = json!({"seat_key": good, "command": "jobs_list"});
-        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &["jobs_list"]), Ok(true));
+        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), &["jobs_list"], &mut None), Ok(true));
         assert_eq!(request["actor_id"], "agent-1");
         let mut request = json!({"seat_key": good, "command": "jobs_list", "actor_id": "agent-9"});
-        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &["jobs_list"]).unwrap_err().code, "actor_mismatch");
+        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), &["jobs_list"], &mut None).unwrap_err().code, "actor_mismatch");
         // Full token: actor self-declared, unverified; compared in constant time.
         let mut request = json!({"bridge_token": "token", "actor_id": "someone", "command": "jobs_list"});
-        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &[]), Ok(false));
+        assert_eq!(command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), &[], &mut None), Ok(false));
         assert_eq!(request["actor_id"], "someone");
         for supplied in [json!("tokenx"), json!(""), json!("tokeN"), json!(1)] {
             let mut request = json!({"bridge_token": supplied, "command": "jobs_list"});
-            assert_eq!(command_credentials(&mut request, Some("token"), &registry, &[]).unwrap_err().code, "token_required");
+            assert_eq!(command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "token_required");
         }
-        assert_eq!(command_credentials(&mut json!({"command": "jobs_list"}), Some("token"), &registry, &[]).unwrap_err().code, "token_required");
-        assert_eq!(command_credentials(&mut json!({"bridge_token": ""}), Some(""), &registry, &[]).unwrap_err().code, "token_required");
-        assert_eq!(command_credentials(&mut json!({"bridge_token": "t"}), None, &registry, &[]).unwrap_err().code, "token_required");
+        assert_eq!(command_credentials(&mut json!({"command": "jobs_list"}), Some("token"), &registry, &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "token_required");
+        assert_eq!(command_credentials(&mut json!({"bridge_token": ""}), Some(""), &registry, &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "token_required");
+        assert_eq!(command_credentials(&mut json!({"bridge_token": "t"}), None, &registry, &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "token_required");
         // Both credentials, or a non-object body: bad_request.
         let mut both = json!({"bridge_token": "token", "seat_key": good, "command": "jobs_list"});
-        let refusal = command_credentials(&mut both, Some("token"), &registry, &["jobs_list"]).unwrap_err();
+        let refusal = command_credentials(&mut both, Some("token"), &registry, &SeatLimiter::new(), &["jobs_list"], &mut None).unwrap_err();
         assert_eq!((refusal.code, refusal.status), ("bad_request", "400 Bad Request"));
-        assert_eq!(command_credentials(&mut json!([1]), Some("token"), &registry, &[]).unwrap_err().code, "bad_request");
+        assert_eq!(command_credentials(&mut json!([1]), Some("token"), &registry, &SeatLimiter::new(), &[], &mut None).unwrap_err().code, "bad_request");
         for refusal in [refusal, Refusal::seat_refused(), Refusal::actor_mismatch(), Refusal::not_permitted()] {
             assert!(!refusal.body().contains(SECRET) && !refusal.body().contains("token\""));
         }
@@ -1623,5 +1762,167 @@ mod tests {
         }
         let routes: Vec<&str> = rows.iter().map(|row| row["details"]["route"].as_str().unwrap()).collect();
         assert_eq!(routes, ["/agent/navigate", "/agent/freeze_event", "/agent/state", "/agent/command", "other", "/agent/freeze_dump"]);
+    }
+
+    /// A limiter on injected clocks: monotonic `t` set by the test, wall clock 1,000,000 + t.
+    fn clocked() -> (SeatLimiter, Arc<std::sync::atomic::AtomicU64>) {
+        let now = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (mono, wall) = (Arc::clone(&now), Arc::clone(&now));
+        let limiter = SeatLimiter::with_clocks(
+            Box::new(move || mono.load(Ordering::SeqCst)),
+            Box::new(move || 1_000_000 + wall.load(Ordering::SeqCst) as i64),
+        );
+        (limiter, now)
+    }
+
+    fn at(limiter: &SeatLimiter, now: &std::sync::atomic::AtomicU64, t: u64, seat: &str) -> Result<Admitted, Refusal> {
+        now.store(t, Ordering::SeqCst);
+        limiter.admit(seat)
+    }
+
+    fn refused(result: Result<Admitted, Refusal>) -> (&'static str, Option<&'static str>, u64, i64) {
+        let refusal = result.unwrap_err();
+        (refusal.code, refusal.limit, refusal.retry_after_ms.unwrap(), refusal.reset_at_ms.unwrap())
+    }
+
+    #[test]
+    fn wp0366_limiter_edges() {
+        // Row 1: two at t=0, the third refused until 1,000.
+        let (limiter, now) = clocked();
+        assert_eq!(at(&limiter, &now, 0, "a").unwrap(), Admitted { seat: "a".into(), this_second: 1, this_minute: 59 });
+        assert_eq!(at(&limiter, &now, 0, "a").unwrap(), Admitted { seat: "a".into(), this_second: 0, this_minute: 58 });
+        assert_eq!(refused(at(&limiter, &now, 0, "a")), ("too_many", Some(LIMIT_PER_SECOND), 1_000, 1_001_000));
+        assert_eq!(refused(at(&limiter, &now, 999, "a")), ("too_many", Some(LIMIT_PER_SECOND), 1, 1_001_000));
+        assert!(at(&limiter, &now, 1_000, "a").is_ok());
+        // Row 4: seats are independent.
+        assert!(at(&limiter, &now, 1_000, "b").is_ok() && at(&limiter, &now, 1_000, "b").is_ok());
+        assert!(at(&limiter, &now, 1_000, "b").is_err());
+        // Row 3: 100 refused calls between 1 and 999 do not move the reset.
+        let (limiter, now) = clocked();
+        at(&limiter, &now, 0, "a").unwrap();
+        at(&limiter, &now, 0, "a").unwrap();
+        for t in (1..1_000).step_by(10).take(100) {
+            assert_eq!(refused(at(&limiter, &now, t, "a")).1, Some(LIMIT_PER_SECOND));
+        }
+        assert_eq!(limiter.calls_last_minute("a"), 2, "refused calls are not counted");
+        assert!(at(&limiter, &now, 1_000, "a").is_ok());
+        // Rows 2 and 5: 60 calls in 30 s, the 61st refused by the minute window with room in the second.
+        let (limiter, now) = clocked();
+        for call in 0..60u64 {
+            let admitted = at(&limiter, &now, call * 500, "a").unwrap();
+            assert_eq!(admitted.this_minute, 59 - call as usize);
+        }
+        assert_eq!(limiter.calls_last_minute("a"), 60);
+        assert_eq!(limiter.last_call_wall_ms("a"), Some(1_029_500));
+        assert_eq!(refused(at(&limiter, &now, 30_000, "a")), ("too_many", Some(LIMIT_PER_MINUTE), 30_000, 1_060_000));
+        assert_eq!(refused(at(&limiter, &now, 59_999, "a")), ("too_many", Some(LIMIT_PER_MINUTE), 1, 1_060_000));
+        assert!(at(&limiter, &now, 60_000, "a").is_ok());
+        // Both windows full: the later reset wins; a tie names the minute.
+        let (limiter, now) = clocked();
+        for call in 0..58u64 { at(&limiter, &now, call * 1_000, "a").unwrap(); }
+        at(&limiter, &now, 59_500, "a").unwrap();
+        at(&limiter, &now, 59_600, "a").unwrap();
+        assert_eq!(refused(at(&limiter, &now, 59_700, "a")).1, Some(LIMIT_PER_SECOND), "second reset 60,500 after minute reset 60,000");
+        let (limiter, now) = clocked();
+        for call in 0..58u64 { at(&limiter, &now, call * 1_000, "a").unwrap(); }
+        at(&limiter, &now, 59_000, "a").unwrap();
+        at(&limiter, &now, 59_000, "a").unwrap();
+        assert_eq!(refused(at(&limiter, &now, 59_500, "a")).1, Some(LIMIT_PER_MINUTE), "both reset at 60,000");
+        // Through command_credentials: not_permitted counts, the full token is never limited.
+        let good = key("agent-1");
+        let registry = SeatRegistry::with_seats(vec![SeatRecord { seat: "agent-1".into(), key_sha256: seat_key_sha256(&good), enabled: true, created_at_ms: 0 }]);
+        let (limiter, now) = clocked();
+        let mut admitted = None;
+        let call = |command: &str, admitted: &mut Option<Admitted>| {
+            let mut request = json!({"seat_key": good, "command": command});
+            command_credentials(&mut request, Some("token"), &registry, &limiter, SEAT_ALLOWED_COMMANDS, admitted)
+        };
+        assert_eq!(call("jobs_list", &mut admitted).unwrap_err().code, "not_permitted");
+        assert_eq!(admitted, None);
+        assert_eq!(call("sourcebook.status", &mut admitted), Ok(true));
+        assert_eq!(admitted, Some(Admitted { seat: "agent-1".into(), this_second: 0, this_minute: 58 }));
+        assert_eq!(call("sourcebook.status", &mut None).unwrap_err().code, "too_many");
+        for _ in 0..200 {
+            let mut request = json!({"bridge_token": "token", "command": "jobs_list"});
+            assert_eq!(command_credentials(&mut request, Some("token"), &registry, &limiter, &[], &mut None), Ok(false));
+        }
+        assert_eq!(limiter.calls_last_minute("agent-1"), 2);
+        now.store(1_000, Ordering::SeqCst);
+        assert_eq!(call("sourcebook.lookup", &mut None), Ok(true));
+        // A poisoned log refuses every seat (fail closed).
+        let (limiter, _now) = clocked();
+        std::thread::scope(|scope| {
+            let _ = scope.spawn(|| { let _log = limiter.inner.lock().unwrap(); panic!("poison the limiter"); }).join();
+        });
+        assert_eq!(limiter.admit("agent-1").unwrap_err().code, "seat_refused");
+        assert_eq!((limiter.calls_last_minute("agent-1"), limiter.last_call_wall_ms("agent-1")), (0, None));
+    }
+
+    #[test]
+    fn wp0366_too_many_refusal_shape() {
+        let (limiter, now) = clocked();
+        at(&limiter, &now, 0, "agent-1").unwrap();
+        at(&limiter, &now, 0, "agent-1").unwrap();
+        for (t, retry, seconds, limit, sentence) in [
+            (1, 999, "1", LIMIT_PER_SECOND, "This seat may make 2 calls a second; wait retry_after_ms milliseconds, until reset_at_ms, then call again."),
+        ] {
+            let refusal = at(&limiter, &now, t, "agent-1").unwrap_err();
+            assert_eq!((refusal.code, refusal.status, refusal.status_number()), ("too_many", "429 Too Many Requests", 429));
+            let body: Value = serde_json::from_str(&refusal.body()).unwrap();
+            let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+            keys.sort();
+            assert_eq!(keys, ["code", "error", "limit", "reset_at_ms", "retry_after_ms"]);
+            assert_eq!(body, json!({"error": sentence, "code": "too_many", "limit": limit, "retry_after_ms": retry, "reset_at_ms": 1_000_000 + 1_000}));
+            let reply = http_response(refusal.status, &refusal.body(), None);
+            assert_eq!(header_value(&reply, "Retry-After"), Some(seconds));
+            assert!(!reply.contains("agent-1"));
+            let mut row = Value::Null;
+            record_refusal_with(&mut RefusalCoalescer::default(), 0, &refusal, "POST", "/agent/command", |details| row = details);
+            assert_eq!(row, json!({"code": "too_many", "status": 429, "method": "POST", "route": "/agent/command",
+                "suppressed": 0, "retry_after_ms": retry, "limit": limit}));
+            assert!(!row.to_string().contains("agent-1"));
+        }
+        let minute = Refusal::too_many(LIMIT_PER_MINUTE, 30_000, 5);
+        assert_eq!(serde_json::from_str::<Value>(&minute.body()).unwrap()["error"],
+            "This seat may make 60 calls a minute; wait retry_after_ms milliseconds, until reset_at_ms, then call again.");
+        assert_eq!(retry_after_seconds(minute.status, &minute.body()), Some(30));
+        assert_eq!(retry_after_seconds("429 Too Many Requests", &Refusal::too_many(LIMIT_PER_SECOND, 1_001, 0).body()), Some(2));
+    }
+
+    #[test]
+    fn wp0366_allow_list() {
+        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
+        for command in ["sourcebook.status", "sourcebook.lookup"] {
+            assert_eq!(seat_may_run(command, SEAT_ALLOWED_COMMANDS), Ok(()));
+        }
+        for command in ["sourcebook.run.cancel", "sourcebook.operation.cancel", "operation.get", "sourcebook.depth.event",
+            "jobs_list", "sourcebook.status ", "Sourcebook.status", "sourcebook.", "sourcebook.*", "sourcebook.lookup.x", ""] {
+            assert_eq!(seat_may_run(command, SEAT_ALLOWED_COMMANDS).unwrap_err().code, "not_permitted", "{command}");
+        }
+        // A recording dispatcher sees the seat name as actor and never the key.
+        let good = key("agent-1");
+        let registry = SeatRegistry::with_seats(vec![SeatRecord { seat: "agent-1".into(), key_sha256: seat_key_sha256(&good), enabled: true, created_at_ms: 0 }]);
+        let mut dispatched = Vec::new();
+        for command in ["sourcebook.status", "sourcebook.lookup", "sourcebook.run.cancel"] {
+            let mut request = json!({"seat_key": good, "operation_id": "op", "command": command, "input": {}});
+            let mut admitted = None;
+            if command_credentials(&mut request, None, &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut admitted).is_ok() {
+                dispatched.push(request.clone());
+            }
+            assert!(request.get("seat_key").is_none(), "{command}: the key left the request at the credential step");
+            assert!(!request.to_string().contains(SECRET));
+        }
+        assert_eq!(dispatched.len(), 2);
+        // The key leaves the request first, also when the seat is refused.
+        for supplied in [json!(key("agent-2")), json!(format!("vvseat1.agent-1.{}", "f".repeat(64))), json!(7)] {
+            let mut request = json!({"seat_key": supplied, "command": "sourcebook.status"});
+            let refusal = command_credentials(&mut request, None, &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err();
+            assert_eq!(refusal.code, "seat_refused");
+            assert!(request.get("seat_key").is_none());
+        }
+        for request in &dispatched {
+            assert_eq!(request["actor_id"], "agent-1");
+            assert!(!request.to_string().contains(SECRET) && !request.to_string().contains(&seat_key_sha256(&good)));
+        }
     }
 }

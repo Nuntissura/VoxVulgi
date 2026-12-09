@@ -1,0 +1,24 @@
+/* WP-0366 Options > Diagnostics > Agent seats (VV-0366-POLICY-019, VV-0366-TD-021; mock-up governance/mockups/WP-0366/seats.html).
+   One options-setting-section (a rule, not a card), one list with the buttons on each row, the make row and one status line.
+   Rows are separated by rules only, never boxed. States are words; colour only repeats them. Fits the hidden 800 x 600 window
+   and 1280 x 800 without sideways scrolling: the row and its buttons wrap and the seat file path breaks anywhere. */
+.as-section { min-width: 0; }
+.as-help { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.as-help button { width: 30px; min-height: 26px; padding: 0; font-weight: 700; }
+.as-list { list-style: none; margin: 0 0 8px; padding: 0; border-top: 1px solid var(--panel-border); }
+.as-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; padding: 6px 0; border-bottom: 1px solid var(--panel-border); }
+.as-name { font-weight: 700; overflow-wrap: anywhere; }
+.as-state { font-weight: 600; }
+.as-state.as-off { color: var(--ink-soft); }
+.as-fact { color: var(--ink-soft); }
+.as-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.as-buttons button, .as-make button, .as-confirm button { min-height: 28px; padding: 1px 10px; }
+.as-path { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace; font-size: 0.8rem; color: var(--ink); }
+.as-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 1 1 100%; min-width: 0; padding: 4px 0 0; }
+.as-make { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }
+.as-make input[type="text"] { width: 180px; max-width: 100%; min-height: 28px; }
+.as-empty { margin: 4px 0 6px; }
+.as-say { margin: 4px 0; font-weight: 600; overflow-wrap: anywhere; }
+.as-say.as-ok { color: #0f4a25; }
+.as-say.as-stop { color: #6a1212; }
+.as-note { margin: 4px 0; color: var(--ink-soft); font-style: italic; overflow-wrap: anywhere; }

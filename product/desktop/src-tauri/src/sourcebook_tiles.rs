@@ -371,7 +371,7 @@ pub(super) struct TileCacheStatusView {
     counters: serde_json::Value,
 }
 
-fn display(path: &Path) -> String {
+pub(super) fn display(path: &Path) -> String {
     without_verbatim_prefix(path).to_string_lossy().into_owned()
 }
 

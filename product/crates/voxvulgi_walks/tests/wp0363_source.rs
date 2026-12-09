@@ -17,8 +17,8 @@ const SUBSCRIPTION_OR_JOB: [&str; 8] = [
     "youtube_subscription_archive_member", "job",
 ];
 /// The tables the crate's own statements may name: sb_walk and sb_cell, the link rows the depth
-/// read takes per group, and the archiver tables it reads.
-const TABLES: [&str; 7] = ["sb_walk", "sb_cell", "sb_source_link", "media_source_membership", "media_source_identity", "provider_subscription_item", "library_item"];
+/// read takes per group, the archiver tables it reads, and the seven tables the agent reads (agent.rs) name.
+const TABLES: [&str; 14] = ["sb_walk", "sb_cell", "sb_source_link", "media_source_membership", "media_source_identity", "provider_subscription_item", "library_item", "sb_subject", "sb_source", "sb_event", "sb_event_subject", "sb_book_item", "sb_placement", "sb_item"];
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")

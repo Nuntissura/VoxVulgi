@@ -18,6 +18,8 @@
 //! WP-0362: the facts file and `verify` carry the eight calendar kinds; `show` also prints the
 //! item's placements and the events they name. vv never opens an old job, the notes or the store.
 
+mod agent;
+mod client;
 mod facts;
 
 use facts::{read_facts, Facts};
@@ -27,7 +29,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage:\n  vv verify <folder>\n  vv rebuild <folder> --out <folder> [--allow-partial]\n  vv show <folder> (--hash <hex> | --service <s> --media-id <id> | --item-id <id>)";
+const USAGE: &str = "usage:\n  vv verify <folder>\n  vv rebuild <folder> --out <folder> [--allow-partial]\n  vv show <folder> (--hash <hex> | --service <s> --media-id <id> | --item-id <id>)\n  vv doctor [--root <dir>] [--seat <name>]\n  vv sourcebook status [--for operator] [--root <dir>] [--seat <name>]\n  vv sourcebook lookup <source|subject|event|picture> <key>... [--service <s> --url <u>] [--subject <id>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--limit <n>] [--cursor <c>] [--root <dir>] [--seat <name>]";
 
 fn print(value: &Value) {
     println!("{}", serde_json::to_string(value).unwrap_or_else(|_| "{}".into()));
@@ -264,7 +266,12 @@ fn show(args: &Args) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args = match parse(std::env::args().skip(1).collect()) {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    // WP-0366: the read commands go to agent.rs; verify, rebuild and show keep their parser.
+    if matches!(raw.first().map(String::as_str), Some("doctor" | "sourcebook")) {
+        return agent::run(&raw);
+    }
+    let args = match parse(raw) {
         Ok(a) => a,
         Err(e) => return usage(&e),
     };

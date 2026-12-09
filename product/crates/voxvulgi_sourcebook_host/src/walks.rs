@@ -108,6 +108,12 @@ pub(crate) fn dispatch(host: &Host, request: &CommandRequest, input: &Value, act
     voxvulgi_walks::dispatch(&walks, &request.command, input, request.operation_id.as_deref(), &request.cancel)
 }
 
+/// `sourcebook.status` and `sourcebook.lookup` (WP-0366): read only, on every profile.
+pub(crate) fn agent_dispatch(host: &Host, request: &CommandRequest, input: &Value) -> Result<Value, SbError> {
+    let walks = HostWalks { host, actor: request.actor.clone(), verified: request.actor_verified };
+    voxvulgi_walks::agent::dispatch(&walks, &request.command, input)
+}
+
 fn ask(host: &Host, request: Request) -> Option<String> {
     voxvulgi_walks::request(&HostWalks { host, actor: "voxvulgi".into(), verified: true }, request)
 }

@@ -12,7 +12,7 @@ pub(crate) use voxvulgi_sourcebook::commands::DESCRIPTORS;
 /// The four tables: voxvulgi_sourcebook's, voxvulgi_adopt's five commands (WP-0365), the
 /// calendar's 26 (WP-0362, voxvulgi_calendar_io), then the four colour commands (WP-0363).
 pub(crate) fn all() -> impl Iterator<Item = &'static CommandDescriptor> {
-    DESCRIPTORS.iter().chain(voxvulgi_adopt::DESCRIPTORS).chain(voxvulgi_calendar_io::DESCRIPTORS).chain(voxvulgi_walks::DESCRIPTORS)
+    DESCRIPTORS.iter().chain(voxvulgi_adopt::DESCRIPTORS).chain(voxvulgi_calendar_io::DESCRIPTORS).chain(voxvulgi_walks::DESCRIPTORS).chain(voxvulgi_walks::AGENT_DESCRIPTORS)
 }
 
 pub(crate) fn descriptor(name: &str) -> Option<&'static CommandDescriptor> {
@@ -57,6 +57,7 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
     let actor = request.actor.trim();
     let actor = if actor.is_empty() { "operator" } else { actor };
     match descriptor.name {
+        "sourcebook.status" | "sourcebook.lookup" => crate::walks::agent_dispatch(host, &request, &input),
         name if name.starts_with("sourcebook.adopt.") => crate::adopt::dispatch(host, &request, &input, actor),
         name if name.starts_with("sourcebook.calendar.") => crate::calendar::dispatch(host, &request, &input, actor),
         name if name.starts_with("sourcebook.depth.") => crate::walks::dispatch(host, &request, &input, actor),
@@ -184,8 +185,8 @@ mod tests {
         // Without actions_enabled only reads are listed.
         let reads = listed(ProfileKind::Headless, false);
         assert!(reads.iter().all(|d| d.effect == Effect::Read));
-        assert_eq!(reads.len(), 33);
-        assert_eq!(listed(ProfileKind::Installed, true).len(), 68);
+        assert_eq!(reads.len(), 35);
+        assert_eq!(listed(ProfileKind::Installed, true).len(), 70);
     }
 
     #[test]
@@ -235,7 +236,7 @@ mod tests {
             assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput, "{name}");
         }
         let installed = listed(ProfileKind::Installed, true);
-        assert_eq!((installed.iter().filter(|d| d.effect == Effect::Read).count(), installed.iter().filter(|d| d.effect == Effect::Write).count()), (33, 35));
+        assert_eq!((installed.iter().filter(|d| d.effect == Effect::Read).count(), installed.iter().filter(|d| d.effect == Effect::Write).count()), (35, 35));
         let links: Vec<Value> = (0..64).map(|i| json!({"service": "youtube", "profile_link": format!("https://www.youtube.com/@channel_name_{i:03}/videos")})).collect();
         let input = json!({"subject_id": "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4", "profile_links": links, "linked": true});
         assert!(admit(ProfileKind::Installed, &request("sourcebook.source.link", input, Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());

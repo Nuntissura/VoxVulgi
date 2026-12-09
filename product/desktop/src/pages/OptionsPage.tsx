@@ -70,6 +70,7 @@ import {
 import { tileCacheFreeText, tileCachePausedText, tileCacheUsedText, type TileCacheStatus } from "../shared/tiles/tileCacheStatus";
 import { SAME_VOLUME_TEXT, dataDirSavesText, type SourcebookDataDirStatus } from "../features/sourcebook/sourcebookApi";
 import { SafetyCopyPanel } from "../features/sourcebook/SafetyCopyPanel";
+import { AgentSeatsPanel } from "../features/agentSeats/AgentSeatsPanel";
 import { groupDigits } from "../features/sourcebook/galleryModel";
 import {
   reconcileYoutubeAuthStatus,
@@ -5222,6 +5223,7 @@ export function OptionsPage() {
             <div className="row"><button type="button" disabled={diagnosticsBusy || !batchBaseline} onClick={() => saveBatchRules().catch(() => undefined)}>{diagnosticsBusy ? "Saving…" : "Save batch rules"}</button></div>
             {diagnosticsMessage ? <p role="status">{diagnosticsMessage}</p> : null}
           </section>
+          <AgentSeatsPanel />
         </>
       ) : null}
 

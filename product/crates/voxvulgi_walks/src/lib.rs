@@ -9,6 +9,7 @@
 //! `sb_walk` and `sb_cell` only) and the engine's readers only through [`WalksHost`]. Nothing here
 //! deletes a record. No age is computed anywhere.
 
+pub mod agent;
 pub mod archiver;
 pub mod cells;
 pub mod commands;
@@ -23,6 +24,7 @@ use serde_json::Value;
 use voxvulgi_annotations::PlanOutcome;
 use voxvulgi_kernel::{CancelFlag, SbError, StorePort};
 
+pub use agent::AGENT_DESCRIPTORS;
 pub use archiver::{subscription_facts, ITEM_STATES_SQL, ITEM_STATES_TEXT_SQL, LIBRARY_STATUS_SQL, WALK_MEMBERS_SQL};
 pub use cells::{event_cell, known_sources, known_sources_many, source_cell, window_of, EventWindow, KnownSource};
 pub use commands::{dispatch, DESCRIPTORS};

@@ -29,6 +29,7 @@ mod sign_in_window;
 mod sourcebook_tiles;
 #[path = "sourcebook_commands.rs"]
 mod sourcebook_commands;
+#[path = "agent_seats.rs"] pub(super) mod agent_seats;
 // SurrealDB-native replacements for shared commands (see the note in the first file).
 include!("surreal_desktop_commands.rs");
 include!("surreal_desktop_commands_jobs_read.rs");
@@ -2298,6 +2299,7 @@ impl NativeDesktop {
         MIGRATION.set(self.migration).map_err(|_| "SurrealDB desktop already started")?;
         PROFILE_KIND.set(startup.profile()).map_err(|_| "SurrealDB profile already selected")?;
         bootstrap.mark_ready();
+        if let Some(paths) = app.try_state::<AppPaths>() { agent_seats::load(&paths); }
         super::spawn_agent_bridge(&profile);
         Ok(())
     }
@@ -2665,6 +2667,8 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             sourcebook_commands::sourcebook_invoke, sourcebook_commands::sourcebook_data_dir_status,
             sourcebook_commands::sourcebook_data_dir_set, sourcebook_commands::sourcebook_data_dir_use_default,
             sourcebook_commands::sourcebook_data_dir_start_new,
+            agent_seats::agent_seats_status, agent_seats::agent_seat_make,
+            agent_seats::agent_seat_set_enabled, agent_seats::agent_seat_new_key,
         ]))
         .build(context)?
         .run(|app, event| {

@@ -178,7 +178,7 @@ fn fsutil_links(path: &Path) -> usize {
 #[test]
 fn wp0365_registry_serves_both_tables() {
     let names: Vec<&str> = Host::descriptors().iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 69);
+    assert_eq!(names.len(), 71);
     assert_eq!(names[34..39], ADOPT, "voxvulgi_adopt's five commands after voxvulgi_sourcebook's");
     for name in ADOPT {
         assert!(Host::serves(name), "{name}");
@@ -195,7 +195,7 @@ fn wp0365_registry_serves_both_tables() {
     }
     let installed = Host::descriptors_for(ProfileKind::Installed, true);
     let count = |effect| installed.iter().filter(|d| d.effect == effect).count();
-    assert_eq!((count(Effect::Read), count(Effect::Write)), (33, 35));
+    assert_eq!((count(Effect::Read), count(Effect::Write)), (35, 35));
 }
 
 /// A32: the schema step defines the bring-in tables after the subject DEFINEs and before the journal

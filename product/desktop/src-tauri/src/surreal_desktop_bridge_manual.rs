@@ -535,7 +535,7 @@ mod tests {
             seat: "agent-1".into(), key_sha256: crate::agent_bridge_guard::seat_key_sha256(&key), enabled: true, created_at_ms: 0,
         }]);
         let mut request = json!({"seat_key": key, "command": "queue.pause"});
-        assert_eq!(crate::agent_bridge_guard::command_credentials(&mut request, None, &registry, &["queue.pause"]), Ok(true));
+        assert_eq!(crate::agent_bridge_guard::command_credentials(&mut request, None, &registry, &crate::agent_bridge_guard::SeatLimiter::new(), &["queue.pause"], &mut None), Ok(true));
         let receipt = new_receipt("op", request["actor_id"].as_str().unwrap(), "queue.pause", &request_hash(&request), true);
         assert_eq!((receipt["actor_id"].as_str(), receipt["actor_verified"].as_bool()), (Some("agent-1"), Some(true)));
         assert!(!receipt.to_string().contains(&key));

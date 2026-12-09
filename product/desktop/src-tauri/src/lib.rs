@@ -7426,7 +7426,7 @@ async fn diagnostics_trace_clear(
             .effective_diagnostics_trace_dir()
             .map_err(|e| e.to_string())?;
         // Clearing removes every entry: never let a misplaced override reach app data.
-        if ["surrealkv", "sqlite_backup", "db", "config"].iter().any(|name| dir.join(name).exists()) {
+        if ["surrealkv", "sqlite_backup", "db", "config"].iter().any(|name| dir.join(name).exists()) || surreal_desktop_mode::agent_seats::holds_seat_files(&dir) {
             return Err("The diagnostics trace folder contains app data; choose a dedicated folder before clearing".to_string());
         }
         clear_dir_entries_with_bytes(&dir)
