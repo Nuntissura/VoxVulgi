@@ -2,19 +2,16 @@
 //! status and verify, the folder setting with copy-and-verify move, the mirror thread and the
 //! shutdown checkpoint. The old folder of a move is left as it is (nothing is deleted).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
 use serde_json::{json, Value};
 use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_journal::{fold, same_volume, Journal, JournalConfig, JournalError};
-use voxvulgi_kernel::{value_kind_for_field, CancelFlag, EntryKind, ErrorCode, SbError};
+use voxvulgi_kernel::{CancelFlag, EntryKind, ErrorCode, SbError};
 
-use crate::port_ext::{no_params, read_at};
 use crate::Host;
 pub use voxvulgi_journal::folder::DataDirStatus;
 pub(crate) use voxvulgi_journal::folder::*;
@@ -159,57 +156,6 @@ pub(crate) fn write_override(paths: &AppPaths, root: Option<String>) -> Result<(
         .map_err(|e| plain(format!("The folder setting could not be saved ({e}).")))
 }
 
-#[derive(Deserialize)]
-struct ItemRowFull {
-    item_id: String,
-    hash: Option<String>,
-    #[serde(default)]
-    hidden_everywhere: bool,
-    #[serde(default)]
-    removed: bool,
-    #[serde(default)]
-    field_save: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct NoteRowFull {
-    #[serde(default)]
-    target_kind: Option<String>,
-    target_id: String,
-    text: String,
-    #[serde(default)]
-    field_save: BTreeMap<String, String>,
-}
-
-/// `(kind, item, field) -> (value, save_id)` of every Sourcebook row field a save wrote.
-pub(crate) fn row_fields(host: &Host) -> Result<BTreeMap<(EntryKind, String, String), (Value, String)>, SbError> {
-    let port = host.port();
-    let items: Vec<ItemRowFull> = read_at(port, "SELECT item_id, hash, hidden_everywhere, removed, field_save FROM sb_item;", no_params(), 0)?;
-    let notes: Vec<NoteRowFull> = read_at(port, "SELECT target_kind, target_id, text, field_save FROM sb_note;", no_params(), 0)?;
-    let mut out = BTreeMap::new();
-    for row in items {
-        for (field, save) in &row.field_save {
-            let value = match field.as_str() {
-                "hidden_everywhere" => json!(row.hidden_everywhere),
-                "hash" => json!(row.hash),
-                "removed" => json!(row.removed),
-                _ => continue,
-            };
-            if let Some(kind) = value_kind_for_field(field) {
-                out.insert((kind, row.item_id.clone(), field.clone()), (value, save.clone()));
-            }
-        }
-    }
-    for row in notes {
-        if let Some(save) = row.field_save.get("text") {
-            // A subject note folds under "subject:<subject_id>" (VV-0361-TD-021).
-            let subject = if row.target_kind.as_deref() == Some("subject") { format!("subject:{}", row.target_id) } else { row.target_id.clone() };
-            out.insert((EntryKind::NoteText, subject, "text".into()), (json!(row.text), save.clone()));
-        }
-    }
-    Ok(out)
-}
-
 pub(crate) fn verify(host: &Host) -> Result<Value, SbError> {
     let journal = host.journal().ok_or_else(|| SbError::new(ErrorCode::JournalUnavailable, "The safety copy is not open; check the folder in Options."))?;
     let (chain_ok, lines) = match journal.raw_lines_after(0, VERIFY_MAX_BYTES) {
@@ -218,7 +164,7 @@ pub(crate) fn verify(host: &Host) -> Result<Value, SbError> {
         Err(error) => return Err(error.into()),
     };
     let folded = fold(&lines);
-    let mut rows = row_fields(host)?;
+    let mut rows = voxvulgi_annotations::row_fields(host.port())?;
     // WP-0360 (VV-0360-TD-013) and WP-0361 (VV-0361-TD-025): the rows of the tag and subject kinds
     // and of subject notes, read for the subjects the journal names.
     let tag_keys: Vec<(EntryKind, String, String)> = folded.keys().filter(|key| voxvulgi_sourcebook::verify::covers(key)).cloned().collect();

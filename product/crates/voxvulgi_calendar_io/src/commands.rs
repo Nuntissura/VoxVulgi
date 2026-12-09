@@ -139,7 +139,7 @@ pub fn dispatch(host: &dyn CalendarHost, command: &str, input: &Value, operation
         "placement.set" => placement_set(host, input, &require_op(operation_id)?, cancel),
         "sync" => {
             let subject = subject_of(input)?.ok_or_else(|| invalid("Choose a subject (subject_id)."))?;
-            voxvulgi_calendar::placement::start_sync(host, &subject, false)?.ok_or_else(|| SbError::new(ErrorCode::NotReady, SAFE_MODE_SENTENCE))
+            voxvulgi_calendar::placement::start_sync(host, &subject, false)?.ok_or_else(|| SbError::new(ErrorCode::NotReady, SAFE_MODE_SENTENCE)).inspect(|_| host.depth_changed(std::slice::from_ref(&subject), &[], true))
         }
         "attach_batch.start" => attach_start(host, input, operation_id),
         "notes.set" => notes_set(host, input),

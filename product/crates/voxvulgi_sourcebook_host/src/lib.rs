@@ -37,6 +37,7 @@ mod save;
 mod schema;
 mod subjects;
 mod upkeep;
+mod walks;
 #[cfg(test)]
 mod store_tests;
 
@@ -62,6 +63,8 @@ pub use voxvulgi_kernel::{
     lock_order, CancelFlag, CommandDescriptor, Effect, ErrorCode, SaveGate, SbError, StoreError, StorePort,
 };
 pub(crate) use voxvulgi_sourcebook::save::SavesState;
+pub(crate) use voxvulgi_annotations::Operations;
+pub(crate) use voxvulgi_journal::canonical_sha256;
 
 /// Which profile the app runs: the operator's installed profile, the hidden installed-layout
 /// proof copy, or the isolated `--agent-headless` copy (the only one serving proof commands).
@@ -99,42 +102,6 @@ pub struct CommandRequest {
     pub actor_verified: bool,
     pub surface: Surface,
     pub cancel: CancelFlag,
-}
-
-/// Operation ids of saves this process has seen, for `sourcebook.operation.cancel`.
-#[derive(Default)]
-pub(crate) struct Operations {
-    table: Mutex<(BTreeMap<String, (&'static str, CancelFlag)>, std::collections::VecDeque<String>)>,
-}
-
-impl Operations {
-    const KEEP: usize = 512;
-
-    pub(crate) fn set(&self, op: &str, state: &'static str, cancel: &CancelFlag) {
-        if let Ok(mut table) = self.table.lock() {
-            let (map, order) = &mut *table;
-            if map.insert(op.to_owned(), (state, cancel.clone())).is_none() {
-                order.push_back(op.to_owned());
-                while order.len() > Self::KEEP {
-                    if let Some(old) = order.pop_front() {
-                        map.remove(&old);
-                    }
-                }
-            }
-        }
-    }
-
-    pub(crate) fn cancel(&self, op: &str) -> (bool, &'static str) {
-        let Ok(table) = self.table.lock() else { return (false, "unknown") };
-        match table.0.get(op) {
-            Some((state @ "waiting", flag)) => {
-                flag.cancel();
-                (true, state)
-            }
-            Some((state, _)) => (false, state),
-            None => (false, "unknown"),
-        }
-    }
 }
 
 pub struct Host {
@@ -284,53 +251,6 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// Lowercase hex SHA-256 of the canonical JSON of `value` (object keys sorted at every level).
-pub(crate) fn canonical_sha256(value: &Value) -> String {
-    use sha2::{Digest, Sha256};
-    fn sorted(value: &Value) -> Value {
-        match value {
-            Value::Object(map) => {
-                let ordered: BTreeMap<&String, Value> = map.iter().map(|(k, v)| (k, sorted(v))).collect();
-                Value::Object(ordered.into_iter().map(|(k, v)| (k.clone(), v)).collect())
-            }
-            Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
-            other => other.clone(),
-        }
-    }
-    hex::encode(Sha256::digest(serde_json::to_vec(&sorted(value)).unwrap_or_default()))
-}
-
 pub(crate) fn new_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wp0359_canonical_hash_ignores_key_order() {
-        let a = serde_json::json!({"b": 1, "a": {"y": [1, {"d": 1, "c": 2}], "x": null}});
-        let b = serde_json::json!({"a": {"x": null, "y": [1, {"c": 2, "d": 1}]}, "b": 1});
-        assert_eq!(canonical_sha256(&a), canonical_sha256(&b));
-        assert_ne!(canonical_sha256(&a), canonical_sha256(&serde_json::json!({"b": 2})));
-        assert_eq!(canonical_sha256(&a).len(), 64);
-    }
-
-    #[test]
-    fn wp0359_operations_cancel_only_waiting() {
-        let ops = Operations::default();
-        let flag = CancelFlag::new();
-        ops.set("a", "waiting", &flag);
-        assert_eq!(ops.cancel("a"), (true, "waiting"));
-        assert!(flag.is_cancelled());
-        ops.set("b", "running", &CancelFlag::new());
-        assert_eq!(ops.cancel("b"), (false, "running"));
-        assert_eq!(ops.cancel("zzz"), (false, "unknown"));
-        for i in 0..600 {
-            ops.set(&format!("op{i}"), "done", &CancelFlag::new());
-        }
-        assert_eq!(ops.cancel("a"), (false, "unknown"), "old operations are forgotten");
-        assert_eq!(ops.cancel("op599"), (false, "done"));
-    }
 }

@@ -22,7 +22,11 @@ pub const SUBJECT_SCHEMA: &[&str] = &[
     "DEFINE INDEX IF NOT EXISTS idx_sb_book_when ON sb_book_item FIELDS subject_id, in_book, hidden_in_book, book_when_ms, item_id;",
     "DEFINE INDEX IF NOT EXISTS idx_sb_book_item ON sb_book_item FIELDS item_id;",
     "DEFINE INDEX IF NOT EXISTS idx_sb_book_item_subject ON sb_book_item FIELDS subject_id, item_id;",
+    "DEFINE INDEX IF NOT EXISTS idx_sb_source_state ON sb_source FIELDS state, source_key;",
 ];
+
+/// The state of an old job's account (service x): never read, linkable (WP-0363).
+pub const OUT_OF_REACH: &str = "out_of_reach";
 
 /// Active subjects per library (start value, open decision 4).
 pub const MAX_ACTIVE_SUBJECTS: usize = 1_000;
@@ -97,7 +101,7 @@ mod tests {
 
     #[test]
     fn wp0361_subject_schema_is_additive() {
-        assert_eq!(SUBJECT_SCHEMA.len(), 13);
+        assert_eq!(SUBJECT_SCHEMA.len(), 14);
         for statement in SUBJECT_SCHEMA {
             assert!(voxvulgi_kernel::schema::is_additive(statement), "{statement}");
             assert!(!statement.to_ascii_uppercase().contains("CONCURRENTLY"));

@@ -76,6 +76,8 @@ pub trait CalendarHost: Send + Sync {
     /// Starts `work` as a background run of `kind`; answers `{run_id}` at once.
     fn start_run(&self, kind: &'static str, run_id: String, input_hash: String, work: RunWork) -> Result<Value, SbError>;
     fn gate(&self) -> Gate;
+    /// Colours may have changed (WP-0363): subjects to measure (`measure`) or compute, saved events.
+    fn depth_changed(&self, _subjects: &[String], _events: &[String], _measure: bool) {}
 }
 
 /// Events a save (import).

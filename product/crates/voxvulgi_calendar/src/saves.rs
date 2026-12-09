@@ -2,7 +2,7 @@
 //! [`ChunkWriter`] and the run kinds. They stay in the model because placement sync and attach from
 //! batch (here) save through them; `voxvulgi_calendar_io` re-exports them for the commands.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -53,6 +53,8 @@ pub struct Saved {
     pub hold_ms: u64,
     lines: BTreeMap<EntryKind, u64>,
     rows: BTreeMap<String, u64>,
+    /// Events whose `sb_event` or `sb_event_subject` rows the plan writes (WP-0363).
+    events: BTreeSet<String>,
 }
 
 impl Saved {
@@ -123,7 +125,11 @@ impl<'a> ChunkWriter<'a> {
                         *saved.lines.entry(e.kind).or_default() += 1;
                     }
                     for r in p.params["rows"].as_array().into_iter().flatten() {
-                        *saved.rows.entry(r["table"].as_str().unwrap_or_default().to_owned()).or_default() += 1;
+                        let table = r["table"].as_str().unwrap_or_default();
+                        *saved.rows.entry(table.to_owned()).or_default() += 1;
+                        if table == "sb_event" || table == "sb_event_subject" {
+                            saved.events.insert(r["key"].as_str().unwrap_or_default().chars().take(64).collect());
+                        }
                     }
                 }
                 Ok(merged)
@@ -136,6 +142,9 @@ impl<'a> ChunkWriter<'a> {
         self.max_hold_ms = self.max_hold_ms.max(result.hold_ms);
         if result.applied {
             self.chunks += 1;
+            if !saved.events.is_empty() {
+                self.host.depth_changed(&[], &saved.events.iter().cloned().collect::<Vec<_>>(), false);
+            }
         }
         self.host.trace(json!({
             "run_id": self.run_id, "kind": self.kind, "phase": "chunk", "rows": saved.rows.values().sum::<u64>(), "chunks": self.chunks, "max_hold_ms": self.max_hold_ms,

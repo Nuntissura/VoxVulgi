@@ -9,14 +9,18 @@
 
 pub mod items;
 pub mod notes;
+pub mod operations;
 pub mod order_key;
 pub mod plan;
 pub mod restore;
 pub mod schema;
 pub mod tags;
+pub mod verify_rows;
+pub mod depth;
 
 pub use items::{plan_hash_set, plan_hashes_set, plan_hidden_set, plan_removed_set, ItemRow, ITEM_COMMIT_SQL, READ_ITEMS_SQL};
 pub use notes::{normalise_note_text, note_key, plan_note_set, subject_note_key, NoteRow, NoteTarget, NOTE_COMMIT_SQL, READ_NOTE_SQL};
+pub use operations::Operations;
 pub use plan::{check_chunk_bytes, commit_outcome, draft, identity_key, replay, rows_param, CommitOutcome, ItemIdentity, PlanOutcome, Replay, SaveContext, WritePlan};
 pub use restore::{plan_restore_items, plan_restore_notes, RestoreItemFields, RestoreTally};
 pub use schema::{MAX_CHUNK_BYTES, MAX_ITEMS_PER_CHUNK, MAX_NOTE_CHARS, SCHEMA};
@@ -26,3 +30,4 @@ pub use tags::{
     MAX_ACTIVE_TAGS, MAX_ALBUM_ITEMS, MAX_TAGS_PER_ITEM, MAX_TAG_CHARS, READ_LINKS_SQL, READ_TAGS_SQL, TAG_COMMIT_SQL, TAG_ITEM_INDEX, TAG_POS_INDEX,
     TAG_SCHEMA,
 };
+pub use verify_rows::row_fields;

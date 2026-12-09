@@ -106,18 +106,22 @@ fn with_env_after<R>(host: &Host, after_run: &dyn Fn(&[String]), work: impl FnOn
     work(&env)
 }
 
-/// After a restore that wrote anything: a `book_sync` run of the restored subjects, started once the
-/// restore run has ended (one exclusive run at a time; VV-0361-TD-027). Answers its run id.
+/// After a restore that wrote anything, once the restore run has ended: a `book_sync` run of the
+/// restored subjects when there are any (one exclusive run at a time; VV-0361-TD-027), then (WP-0363,
+/// R1) every active event computed again. Answers the book sync's run id (None without subjects).
 fn sync_after(host: &Host, restore_run: String, subject_ids: Vec<String>) -> Option<String> {
-    let (arc, sync_run) = (host.arc()?, new_uuid());
+    let (arc, sync_run) = (host.arc()?, (!subject_ids.is_empty()).then(new_uuid));
     let id = sync_run.clone();
     std::thread::Builder::new().name("vv-sourcebook-restore-sync".into()).spawn(move || {
         while arc.runs.status(Some(&restore_run)).is_ok_and(|r| r["state"] == "running") && !arc.closing.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let _ = crate::subjects::start_sync(&arc, id, subject_ids, None, "restore", true, false);
+        if let Some(id) = id {
+            let _ = crate::subjects::start_sync(&arc, id, subject_ids, None, "restore", true, false);
+        }
+        crate::walks::wanted_all(&arc);
     }).ok()?;
-    Some(sync_run)
+    sync_run
 }
 
 /// This profile's own primary and mirror: never a restore source.
@@ -159,7 +163,9 @@ pub(crate) fn restore(host: &Host, input: &Value, operation: Option<&OperationId
         let note = |ids: &[String]| restored.lock().map_or((), |mut r| r.extend_from_slice(ids));
         let result = with_env_after(host, &note, |env| run_restore(env, &parsed, dry_run, &|p| ctx.progress(voxvulgi_sourcebook::bulk::Progress { phase: p.phase, done: p.done, total: p.total }), &ctx.cancel));
         let restored = restored.into_inner().unwrap_or_default();
-        let sync = (!restored.is_empty()).then(|| sync_after(host, run_id, restored)).flatten();
+        // Whether the restore wrote anything, from its report (a failed restore may have written some).
+        let wrote = result.as_ref().map_or(true, |r| r.per_kind.values().any(|k| k.restored > 0) || r.calendar.events.written > 0);
+        let sync = (!dry_run && (wrote || !restored.is_empty())).then(|| sync_after(host, run_id, restored)).flatten();
         match result {
             Ok(report) => Ok(Finished { counts: report.trace_counts(), report: { let mut r = json!(report); r["book_sync_run_id"] = json!(sync); r } }),
             Err(error) => {

@@ -29,6 +29,9 @@ import {
 } from "./sourcebookApi";
 import { BEGIN_WORDS, KIND_WORDS, dayTimeText, labelOf, refIds, serviceWord, sortedSubjects, subjectById, subjectLabel, updatedText } from "./subjectCatalog";
 import { tidyTagName } from "./tagCatalog";
+import { LinkOutOfReach } from "./LinkOutOfReach";
+import { GroupLine, ReadLine, SubjectReach, ownDepth, useSourceDepths } from "./SubjectReach";
+import { SOURCE_WORDS, isOutOfReach, linkedOutOfReachText, type OutOfReachSource } from "./coloursApi";
 
 /**
  * WP-0361 subject page (VV-0361-POLICY-020, 028, 045; mock-up states person, names, person-sources, group, link,
@@ -36,6 +39,10 @@ import { tidyTagName } from "./tagCatalog";
  * the note, the Sources table with Link a subscription…, the book line with Update now, Open book, Delete… and
  * Merge into…. Every change is one save with Undo on the status line above the scroller; delete and merge are
  * runs whose Undo is sourcebook.bulk.undo.
+ * WP-0363 (VV-0363-POLICY-012, 013; decisions subject-page, out-of-reach): each readable source's read line under "Linked", a
+ * person's group line, and linked out-of-reach accounts out of the table in their own block with Unlink and "Link accounts from
+ * an old job…" (a drawer in the place of Link a subscription…); linking them answers "Linked N accounts as out of reach." with
+ * the status line's Undo, which keeps its Undo when the books are still being updated.
  */
 type Draft = { names: Array<{ name: string; match: boolean }>; kind: SubjectKind; begin: string; error: string; saving: boolean };
 type Status = { text: string; error: boolean; code?: string; undo: (() => Promise<void>) | null };
@@ -81,6 +88,7 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const [status, setStatus] = useState<Status | null>(null);
   const [mode, setMode] = useState<{ kind: "delete" } | { kind: "merge"; target: string } | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const [reachDrawer, setReachDrawer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retire, setRetire] = useState<Retire | null>(null);
   const retirePoll = useRef<RunPoll<unknown> | null>(null);
@@ -105,6 +113,8 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const other = useBookUpdate(() => { void gallery.subjects.refresh(); }, pollMs);
   const bookRef = useRef(book);
   bookRef.current = book;
+  // WP-0363: read again whenever the subject is read again (after a link and at the end of its book update).
+  const depths = useSourceDepths(subjectId, answer, pollMs);
 
   useEffect(() => {
     setAnswer(null);
@@ -211,6 +221,46 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
     return failure;
   }
 
+  /*
+   * WP-0363 out-of-reach accounts (decision out-of-reach): linked through sourcebook.source.link like any source. Undo unlinks
+   * exactly the accounts this link changed; refused as busy while their book update runs (after the write's own retries), it
+   * says so and keeps its Undo.
+   */
+  async function linkReach(entries: OutOfReachSource[]): Promise<string | null> {
+    let failure: string | null = null;
+    await save(async () => {
+      try {
+        const result = await linkSources(subjectId, entries.map((source) => ({ service: source.service, profile_link: source.profile_link })), true);
+        book.track(result.sync_run_id);
+        const moved = entries.filter((source) => result.changed.includes(source.source_key));
+        return { text: linkedOutOfReachText(moved.length), undo: moved.length ? reachUndo(moved) : null };
+      } catch (error) {
+        failure = toSourcebookError(error).message;
+        throw error;
+      }
+    });
+    return failure;
+  }
+  const reachUndo = (moved: OutOfReachSource[]) => {
+    const undo = async () => {
+      setBusy(true);
+      try {
+        const back = await linkSources(subjectId, moved.map((source) => ({ service: source.service, profile_link: source.profile_link })), false);
+        book.track(back.sync_run_id);
+        setStatus({ text: "Undone.", error: false, undo: null });
+      } catch (error) {
+        const failure = toSourcebookError(error);
+        if (failure.code === "BUSY") setStatus({ text: SOURCE_WORDS.oor_undo_busy, error: false, undo });
+        else setStatus({ text: failure.message, error: true, code: failure.code, undo: null });
+      } finally {
+        setBusy(false);
+        void reload();
+        void gallery.subjects.refresh();
+      }
+    };
+    return undo;
+  };
+
   async function updateNow() {
     try {
       const { run_id: runId } = await startBookSync(subjectId);
@@ -291,7 +341,10 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const kind = answer.subject.kind;
   const groups = refsOf(catalog, answer.groups);
   const members = refsOf(catalog, answer.members);
-  const linkedSources = answer.sources.filter((source) => source.linked !== false);
+  const allLinked = answer.sources.filter((source) => source.linked !== false);
+  // WP-0363: linked out-of-reach accounts leave the table for their block (also when the depth read failed: by service).
+  const outOfReach = allLinked.filter((source) => isOutOfReach(source, ownDepth(depths, source.source_key)?.group));
+  const linkedSources = allLinked.filter((source) => !outOfReach.includes(source));
   const groupChoices = sortedSubjects(catalog).filter((other) => other.kind === "group" && !groups.some((group) => group.id === other.subject_id));
   const memberChoices = sortedSubjects(catalog).filter((other) => other.kind === "person" && !members.some((person) => person.id === other.subject_id));
   const mergeTargets = sortedSubjects(catalog).filter((other) => other.kind === kind && other.subject_id !== subjectId);
@@ -365,7 +418,7 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
       <td data-label="In book" className="sb-num">{groupDigits(source.items)}</td>
       <td data-label="Not downloaded yet" className="sb-num">{source.found ? groupDigits(source.not_downloaded) : "–"}</td>
       <td data-label="Last checked">{checked.length ? dayTimeText(Math.max(...checked)) : "–"}</td>
-      <td data-label="State"><span className={source.found ? "sb-state sb-state-ok" : "sb-state sb-state-warn"} data-testid="sb-source-state">{source.found ? "Linked" : "Not found in your subscriptions"}</span></td>
+      <td data-label="State"><span className={source.found ? "sb-state sb-state-ok" : "sb-state sb-state-warn"} data-testid="sb-source-state">{source.found ? "Linked" : "Not found in your subscriptions"}</span>{source.found ? <ReadLine depth={ownDepth(depths, source.source_key)} /> : null}</td>
       <td className="sb-rowacts">
         <button type="button" data-agent-action-id={idFor(SB_IDS.subjectSourceView, source.source_key)} data-agent-effect-class="read_only" onClick={() => onOpenSource(source.source_key, source.label)}>Everything from this source</button>
         <button type="button" disabled={disabled} data-agent-action-id={idFor(SB_IDS.subjectUnlink, source.source_key)} data-agent-effect-class="reversible_state_change" onClick={() => void link([source], false)}>Unlink</button>
@@ -387,13 +440,15 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
       <SubjectNoteEditor key={subjectId} subjectId={subjectId} name={name} initial={answer.note} onLostSave={(message) => setStatus({ text: message, error: true, undo: null })} />
       <div className="sb-subject-row sb-sourcehead">
         <h3 className="sb-section">Sources</h3>
-        <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectLinkOpen} data-agent-effect-class="read_only" onClick={() => setDrawer(true)}>Link a subscription…</button>
+        <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectLinkOpen} data-agent-effect-class="read_only" onClick={() => { setReachDrawer(false); setDrawer(true); }}>Link a subscription…</button>
         <span className="sb-muted">Linking starts no download; the archiver keeps fetching as before.</span>
       </div>
       {linkedSources.length ? <table className="sb-tagtable sb-srctable" data-testid="sb-subject-sources">
         <thead><tr><th scope="col">Source</th><th scope="col">Service</th><th scope="col" className="sb-num">Subscriptions</th><th scope="col" className="sb-num">In book</th><th scope="col" className="sb-num">Not downloaded yet</th><th scope="col">Last checked</th><th scope="col">State</th><th scope="col"><span className="sb-vh">Actions</span></th></tr></thead>
         <tbody>{linkedSources.map(sourceRow)}</tbody>
-      </table> : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
+      </table> : outOfReach.length ? null : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
+      {kind === "person" ? <GroupLine answer={depths} groupName={(id) => groups.find((group) => group.id === id)?.name ?? subjectById(catalog, id)?.name ?? ""} /> : null}
+      <SubjectReach accounts={outOfReach} disabled={disabled} onUnlink={(source) => void link([source], false)} onOpen={() => { setDrawer(false); setReachDrawer(true); }} />
       <div className="sb-bookline" data-testid="sb-subject-book-line">
         <strong>{plural(counts.in_book, "item", "items")}</strong>
         <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.hidden_in_book)} hidden from this book</span>
@@ -426,6 +481,11 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
     {drawer ? <LinkSubscriptions subjectId={subjectId} onClose={() => setDrawer(false)} onLink={async (entries) => {
       const failure = await link(entries, true);
       if (!failure) setDrawer(false);
+      return failure;
+    }} /> : null}
+    {reachDrawer ? <LinkOutOfReach subjectId={subjectId} onClose={() => setReachDrawer(false)} onLink={async (entries) => {
+      const failure = await linkReach(entries);
+      if (!failure) setReachDrawer(false);
       return failure;
     }} /> : null}
   </div>;

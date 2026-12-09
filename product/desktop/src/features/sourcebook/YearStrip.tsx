@@ -1,11 +1,15 @@
 import { SB_IDS, groupDigits, idFor } from "./galleryModel";
 import type { StripAnswer, StripMonth } from "./calendarApi";
+import { monthDepthWords, type StripMonthDepth } from "./coloursApi";
 
 /**
  * WP-0362 year strip (VV-0362-POLICY-008, TD-015; decision year-strip; s0-gaps 14): one line per year that holds a shown
  * event, newest first, three open at a time ("More years" pages three further back, "Newer years" back again), a dot per
  * month sized by its pictures in one neutral colour (colour is packet 7's), "*" on a month with an event today or later.
  * Clicking a month moves the list there. "One line" folds the strip to its one-line year summary.
+ * WP-0363 (VV-0363-POLICY-010; decision strip; interface.glyphs.strip): a coloured month's dot gains sb-dd, its depth class and
+ * sb-dd-oor when a known source is out of reach, and its name gains the words; a month without a colour keeps today's markup and
+ * name (CSS draws it as a small square). Colours come from classes only: the strip holds no style attribute.
  */
 export const STRIP_YEARS_OPEN = 3;
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -61,10 +65,12 @@ export function YearStrip({ answer, oneLine, offset, current, onPick, onOneLine,
         {MONTH_NAMES.map((_, at) => {
           const month = at + 1;
           const value = byMonth.get(month);
+          const depth = value && value.events > 0 ? value as StripMonth & Partial<StripMonthDepth> : undefined;
+          const dd = depth?.colour ? ` sb-dd sb-dd-${depth.colour}${depth.out_of_reach ? " sb-dd-oor" : ""}` : "";
           const key = `${entry.year}-${String(month).padStart(2, "0")}`;
-          return <button key={month} type="button" className={`sb-mcell${current === key ? " sb-mcell-cur" : ""}`} aria-label={monthLabel(entry.year, month, value)}
+          return <button key={month} type="button" className={`sb-mcell${current === key ? " sb-mcell-cur" : ""}`} aria-label={`${monthLabel(entry.year, month, value)}${monthDepthWords(depth)}`}
             data-agent-action-id={stripMonthId(entry.year, month)} data-agent-effect-class="read_only" onClick={() => onPick(entry.year, month)}>
-            {value && value.events > 0 ? <span className={`sb-sd sb-sd${Math.max(0, Math.min(3, value.size))}`} /> : null}
+            {value && value.events > 0 ? <span className={`sb-sd sb-sd${Math.max(0, Math.min(3, value.size))}${dd}`} /> : null}
             {value?.upcoming ? <span className="sb-up" aria-hidden="true">*</span> : null}
           </button>;
         })}

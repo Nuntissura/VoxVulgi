@@ -57,15 +57,27 @@ impl CalendarHost for HostCalendar<'_> {
             from_window: self.from_window, actor: self.actor.clone(), actor_verified: self.verified, now_ms: now_ms(),
         }
     }
+    /// WP-0363: a save wrote events or their subject links (compute), or a placement sync started (measure).
+    fn depth_changed(&self, subjects: &[String], events: &[String], measure: bool) {
+        let (measured, computed) = if measure { (subjects, &[][..]) } else { (&[][..], subjects) };
+        crate::walks::wanted(self.host, measured, computed, events);
+    }
 }
 
 /// `sourcebook.calendar.*` (the registry checked the name, size and operation id). A subject's first
 /// page (no cursor) starts its open-sync, as a book open does (VV-0362-TD-029, lead decision mt05-points).
 pub(crate) fn dispatch(host: &Host, request: &CommandRequest, input: &Value, actor: &str) -> Result<Value, SbError> {
     let calendar = HostCalendar { host, actor: actor.to_owned(), verified: request.actor_verified, from_window: request.surface == Surface::Window };
-    let answer = voxvulgi_calendar_io::dispatch(&calendar, &request.command, input, request.operation_id.as_deref(), &request.cancel)?;
+    let mut answer = voxvulgi_calendar_io::dispatch(&calendar, &request.command, input, request.operation_id.as_deref(), &request.cancel)?;
     if let (Some(subject), true) = (input["subject_id"].as_str(), request.command == "sourcebook.calendar.page" && input["cursor"].is_null()) {
         follow(host, &[subject.to_owned()], "voxvulgi", true, true);
+    }
+    // WP-0363: a first page measures its subject (or Everyone) and every page names the colour run.
+    if request.command == "sourcebook.calendar.page" {
+        if input["cursor"].is_null() {
+            crate::walks::opened(host, input["subject_id"].as_str());
+        }
+        answer["depth_run_id"] = json!(voxvulgi_walks::pending_run());
     }
     Ok(answer)
 }

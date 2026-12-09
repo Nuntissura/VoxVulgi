@@ -65,7 +65,7 @@ fn violations(src_dirs: &[PathBuf]) -> Vec<String> {
 #[test]
 fn wp0361_no_write_to_archiver_tables() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-    let dirs: Vec<PathBuf> = ["voxvulgi_subjects", "voxvulgi_sourcebook", "voxvulgi_annotations", "voxvulgi_restore", "voxvulgi_sourcebook_host"]
+    let dirs: Vec<PathBuf> = ["voxvulgi_subjects", "voxvulgi_sourcebook", "voxvulgi_annotations", "voxvulgi_restore", "voxvulgi_sourcebook_host", "voxvulgi_walks"]
         .iter()
         .map(|c| crates.join(c).join("src"))
         .collect();

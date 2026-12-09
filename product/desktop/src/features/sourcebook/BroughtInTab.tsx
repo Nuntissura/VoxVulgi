@@ -10,6 +10,7 @@ import { awaitRun, dayText, previewAttachBatch, startAttachBatch, undoRun, type 
 import {
   ACCOUNTS_HINT,
   BASIS_WORDS,
+  accountsLinkedHint,
   FOLDER_HINT,
   LANE_WORDS,
   OUT_OF_REACH,
@@ -48,6 +49,7 @@ import {
   type BridgeProbe,
   type DayBasis,
 } from "./adoptApi";
+import { readOutOfReach } from "./coloursApi";
 
 /**
  * WP-0365 Brought in tab (VV-0365-POLICY-003 to 009, 014, 015, 019 to 025, 042; TD-039, TD-048): "Bring pictures in from an
@@ -343,7 +345,7 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
               </button> : null}
             </div>
             {accountsOpen === batch.batch_id ? <div className="sb-accwrap" data-testid="sb-adopt-accounts-list">
-              <p className="sb-acchint">{ACCOUNTS_HINT}</p>
+              <AccountsHint />
               <ul className="sb-accs" aria-label="Accounts named in the old job">
                 {batch.accounts.map((account) => <li key={account.handle}><span className="sb-acch">{handleText(account.handle)}</span><span className="sb-muted">{account.kind}</span><span className="sb-state sb-state-grey">Out of reach</span></li>)}
               </ul>
@@ -373,6 +375,20 @@ export function BroughtInTab({ gallery: g, visible, headSlot, onShowGallery, ren
  * subject, else picked). Repeatable: a rerun adds
  * only days of events confirmed since.
  */
+/**
+ * WP-0363 (decision out-of-reach; VV-0363-POLICY-015): the accounts list reads sourcebook.depth.out_of_reach once when it opens;
+ * with linked_total above 0 the linked sentence replaces the hint, else (and when the read fails) ACCOUNTS_HINT stays word for word.
+ */
+function AccountsHint() {
+  const [linked, setLinked] = useState(0);
+  useEffect(() => {
+    let live = true;
+    readOutOfReach(null, null, "brought_in").then((answer) => { if (live) setLinked(answer.linked_total); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  return linked > 0 ? <p className="sb-acchint" data-testid="sb-acchint-linked">{accountsLinkedHint(linked)}</p> : <p className="sb-acchint">{ACCOUNTS_HINT}</p>;
+}
+
 export function attachDefaultSubject(batch: Pick<AdoptBatch, "book_subject_id">, subjects: readonly { subject_id: string }[]): string {
   if (batch.book_subject_id && subjects.some((entry) => entry.subject_id === batch.book_subject_id)) return batch.book_subject_id;
   return subjects.length === 1 ? subjects[0].subject_id : "";

@@ -14,12 +14,16 @@ import {
   type EventRowAnswer,
   type EventTile,
 } from "./calendarApi";
+import type { RowDepthFields } from "./coloursApi";
+import { DepthMark } from "./DepthMark";
 
 /**
  * WP-0362 calendar row (VV-0362-POLICY-006, TD-047; mock-up states default and show-all): the day over its time in both zones,
  * the name, kind and place, the state words, the counts and the by-date line with Confirm N, up to four 56 px tiles of the
  * gallery's tile loader (hidden items never come), and Confirm (unconfirmed only) and Open. Labels from an old job or the notes
- * are React text, never markup. `colour` is packet 7's (WP-0363) and is ignored here (VV-0362-TD-016).
+ * are React text, never markup. WP-0363 (VV-0363-POLICY-008, TD-030; decision row): a past event with a cell shows its depth
+ * mark at the end of the second line, which is drawn also when the mark is its only content; upcoming rows and rows without a
+ * cell show none. A tile of the backend's kind `picture` (or `image`) is a picture (decision picture-tiles).
  */
 export type RowTiles = { items: ReadonlyMap<string, GalleryItem>; loader: TileLoader; registry: GalleryTilesRegistry };
 
@@ -36,8 +40,6 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
   /** The row the add line just saved shows "Saved". */
   saved?: boolean;
   pastFirst?: boolean;
-  /** Packet 7 (WP-0363) draws the colour; this packet takes the prop and ignores it. */
-  colour?: string | null;
 }) {
   const when = whenLines(row, clock);
   const state = stateWords(row);
@@ -54,6 +56,9 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
   if (row.attachments > 0) counts.push(`Attached: ${groupDigits(row.attachments)}`);
   const l2 = [state.text, ...counts].filter(Boolean);
   const monthAhead = row.upcoming && row.precision === "month";
+  const colours = row as EventRowAnswer & Partial<RowDepthFields>;
+  const mark = !row.upcoming && colours.depth && colours.colour
+    ? <DepthMark depth={colours.depth} colour={colours.colour} reason={colours.colour_reason ?? null} eventId={row.event_id} onOpen={onOpen} /> : null;
   return <div
     className={`sb-crow${selected ? " sb-crow-sel" : ""}${saved ? " sb-crow-new" : ""}${pastFirst ? " sb-crow-pastfirst" : ""}`}
     role="group"
@@ -67,10 +72,11 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
     <div className="sb-cday">{when.day}<small>{when.small}</small></div>
     <div className="sb-cmain">
       <div className="sb-cl1"><span className="sb-cname">{row.name}</span><span className="sb-ckind"> · {kindWord(row.kind)}</span>{place ? <span className="sb-cplace"> · {place}</span> : null}</div>
-      {l2.length || monthAhead || saved ? <div className="sb-cl2">
+      {l2.length || monthAhead || saved || mark ? <div className="sb-cl2">
         {saved ? <span className="sb-say sb-say-ok sb-csaved">Saved</span> : null}
         {l2.map((part, index) => <span key={index} className={index === 0 && state.text ? `sb-csw sb-csw-${state.tone}` : undefined}>{index ? <span className="sb-sep"> · </span> : null}{part}</span>)}
         {monthAhead ? <span>{l2.length ? <span className="sb-sep"> · </span> : null}no day yet</span> : null}
+        {mark}
       </div> : null}
       {row.by_date > 0 ? <div className="sb-cl3" data-testid="sb-cal-row-bydate">
         <span className="sb-bd">{groupDigits(row.by_date)} by date</span>
@@ -106,7 +112,7 @@ function RowTile({ tile, item, loader, registry }: { tile: EventTile; item: Gall
     if (path === null) return;
     const entry = registry.register(ref.current);
     handle.current = entry;
-    if (tile.kind !== "image" && tile.kind !== "video") {
+    if (tile.kind !== "picture" && tile.kind !== "image" && tile.kind !== "video") {
       setView({ state: "no_preview" });
       entry.setState("no_preview");
       return () => { handle.current = null; entry.unregister(); };

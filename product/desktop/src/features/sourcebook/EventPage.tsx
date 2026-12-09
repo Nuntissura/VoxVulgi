@@ -5,6 +5,7 @@ import { SB_IDS, groupDigits, idFor, type GalleryItem } from "./galleryModel";
 import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sourcebookApi";
 import { sortedSubjects, subjectById, subjectLabel, type SubjectCatalogState } from "./subjectCatalog";
 import { EventAttachments } from "./EventAttachments";
+import { EventDepth } from "./EventDepth";
 import { CalendarTile, TILE_PAGE, useItemTiles, type CalendarStatus, type SetStatus } from "./UnplacedShelf";
 import {
   FIXED_OFFSETS,
@@ -313,6 +314,7 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
         {fields ? <EventFieldsForm event={event} fields={fields} editable={event.editable && !vault && listed} vault={vault} when={when} gallery={g} busy={busy} problem={problem}
           onChange={setFields} onSave={() => void save(fields)} /> : null}
       </section>
+      <EventDepth eventId={event.event_id} readKey={key} clock={clock} />
       {event.by_date > 0 ? <section className="sb-evsec" aria-label="By date">
         <h3>By date</h3>
         <div className="sb-bdline" data-testid="sb-event-bydate">

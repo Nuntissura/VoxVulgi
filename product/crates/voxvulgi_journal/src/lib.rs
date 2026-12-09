@@ -27,6 +27,7 @@ pub mod folder;
 mod item_fold;
 mod line;
 mod mirror;
+mod ophash;
 mod source;
 mod status;
 mod subjects;
@@ -42,6 +43,7 @@ pub use file::{Appended, Journal, JournalConfig, CHECKPOINT_EVERY, SEGMENT_MAX_B
 pub use fold::{fold, Fold, FoldKey, FoldValue};
 pub use item_fold::{BookFacts, ItemFacts, ItemFolder, LinkFacts, SourceIdentity};
 pub use line::{decode_line, encode_canonical, encode_line, line_sha256, verify_chain, Line, MAX_LINE_BYTES, ZERO_PREV};
+pub use ophash::canonical_sha256;
 pub use source::{check_source, fold_source, Damage, SourceSummary};
 pub use status::{same_volume, JournalStatus, MirrorStatus, STATUS_FILE};
 pub use subjects::{unknown_kind_lines, MemberFacts, SourceFacts, SourceLinkFacts, SubjectDefinitions, SubjectFacts, SubjectFolder};

@@ -228,6 +228,14 @@ pub fn sources(port: &dyn StorePort, keys: &[String]) -> Result<Vec<SourceRow>, 
     Ok(rows)
 }
 
+/// Sources in one state by key (idx_sb_source_state; WP-0363).
+pub const SOURCES_IN_STATE_SQL: &str = "SELECT source_key, service, profile_link, profile_id, label, via, state, rev, field_save, last_op_id, last_op_hash FROM sb_source WHERE state = $st ORDER BY source_key LIMIT $n;";
+
+/// The sources in `state`, in key order, at most `limit`.
+pub fn sources_in_state(port: &dyn StorePort, state: &str, limit: usize) -> Result<Vec<SourceRow>, SbError> {
+    read_at(port, SOURCES_IN_STATE_SQL, json!({"st": state, "n": limit}), 0)
+}
+
 /// The book rows of `item_ids` in `subject_id`'s book, aligned with `item_ids` (None: no row).
 pub fn book_rows(port: &dyn StorePort, subject_id: &str, item_ids: &[String]) -> Result<Vec<Option<BookRow>>, SbError> {
     let keys: Vec<String> = item_ids.iter().map(|id| book_key(subject_id, id)).collect();

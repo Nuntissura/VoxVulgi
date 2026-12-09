@@ -1867,6 +1867,7 @@ dependencies = [
  "voxvulgi_restore",
  "voxvulgi_sourcebook",
  "voxvulgi_subjects",
+ "voxvulgi_walks",
 ]
 
 [[package]]
@@ -1884,6 +1885,20 @@ dependencies = [
 [[package]]
 name = "voxvulgi_tiles"
 version = "0.1.0"
+
+[[package]]
+name = "voxvulgi_walks"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_annotations",
+ "voxvulgi_calendar",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
 
 [[package]]
 name = "vv"

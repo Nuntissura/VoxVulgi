@@ -37,7 +37,7 @@ export type EventRowAnswer = {
   start_ms: number | null; offset_min: number | null; zone: string | null; venue: string | null; city: string | null; confirm_state: ConfirmState; origin: EventOrigin;
   label_basis: string | null; folded: boolean; vault_status: string | null; status_word: string | null; passed_unproven: boolean; subjects: EventSubject[];
   pictures: number; videos: number; hidden: number; by_date: number; by_date_named: number; placed_by_you: number; tiles: EventTile[]; attachments: number;
-  upcoming: boolean; colour: null; colour_reason: null; rev: number;
+  upcoming: boolean; colour: "green" | "amber" | "grey" | null; colour_reason: string | null; rev: number;
 };
 export type PageCursor = { phase: "coming" | "past"; sort_day: number; event_id: string };
 export type CalendarPageInput = { subject_id: string | null; show_all: boolean; today: number; cursor?: PageCursor | null; around_day?: number; limit?: number };
@@ -46,7 +46,7 @@ export type ImportLine = { import_id: string; label: string; events: number; unc
 export type NotesBrief = { folder_set: boolean; state: string; changed: boolean };
 export type CalendarPageAnswer = { rows: EventRowAnswer[]; next: PageCursor | null; held_back: HeldBack; imports: ImportLine[]; notes: NotesBrief; plan: string; elapsed_ms: number };
 
-export type StripMonth = { month: number; events: number; pictures: number; size: number; upcoming: boolean; colour: null };
+export type StripMonth = { month: number; events: number; pictures: number; size: number; upcoming: boolean; colour: "green" | "amber" | "grey" | null };
 export type StripYear = { year: number; months: StripMonth[] };
 export type StripAnswer = { years: StripYear[]; more_years: boolean };
 

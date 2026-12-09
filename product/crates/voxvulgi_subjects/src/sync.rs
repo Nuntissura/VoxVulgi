@@ -13,11 +13,11 @@
 use crate::archiver::{available, members, upload_dates, Member};
 use crate::names::{fold_titles, names_folded};
 use crate::plan::{plan_book, plan_link_stats, plan_source_def, plan_source_link};
-use crate::profile::{profile_link, source_key, ProfileLink};
+use crate::profile::{profile_link, source_key, ProfileLink, SERVICES};
 use crate::reads::{book_rows, book_rows_every, check_source_room, groups_of, link_row, links_of, members_of, sources, subject_row};
 use crate::retire::Change;
 use crate::rows::{BookBasis, BookDates, BookRow, SourceLinkRow, SourceRow, SubjectRow};
-use crate::schema::{SubjectKind, CHUNK_ITEMS, CHUNK_PAUSE_MS, LINK_COMMAND, MAX_BOOK_ITEMS, READ_CHUNK, SYNC_COMMAND};
+use crate::schema::{SubjectKind, CHUNK_ITEMS, CHUNK_PAUSE_MS, LINK_COMMAND, MAX_BOOK_ITEMS, OUT_OF_REACH, READ_CHUNK, SYNC_COMMAND};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -268,7 +268,7 @@ impl Cache {
 
 fn linked_sources(port: &dyn StorePort, subject_id: &str) -> Result<Vec<SourceRow>, SbError> {
     let keys: Vec<String> = links_of(port, subject_id)?.into_iter().filter(|l| l.linked).map(|l| l.source_key).collect();
-    sources(port, &keys)
+    Ok(sources(port, &keys)?.into_iter().filter(|s| s.state != OUT_OF_REACH).collect()) // never read (WP-0363)
 }
 
 /// Reads what a subject's sources bring (decision members): own sources give every item; for a
@@ -592,6 +592,12 @@ pub fn link_sources(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str,
         return Err(SbError::invalid_input(format!("{} was removed; bring it back with Undo before linking.", subject.name)));
     }
     let keys: Vec<String> = links.iter().map(|(l, _)| source_key(&l.link)).collect();
+    // WP-0363: every entry is checked before the first save; an old job's account is linked as it is.
+    let rows: HashMap<String, SourceRow> = sources(port, &keys)?.into_iter().map(|r| (r.source_key.clone(), r)).collect();
+    let out_of_reach = |key: &String| rows.get(key).is_some_and(|r| r.state == OUT_OF_REACH);
+    if links.iter().zip(&keys).any(|((l, _), k)| !SERVICES.contains(&l.service.as_str()) && !out_of_reach(k)) {
+        return Err(SbError::invalid_input("Only accounts named in a brought-in old job can be linked as out of reach."));
+    }
     let new = keys.iter().filter(|k| link_row(port, subject_id, k).ok().flatten().is_none_or(|r| !r.linked)).collect::<BTreeSet<_>>().len();
     check_source_room(port, subject_id, new)?;
     let mut out = LinkOutcome::default();
@@ -600,7 +606,9 @@ pub fn link_sources(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str,
             let row = sources(port, std::slice::from_ref(key))?.into_iter().next();
             plan_source_def(row.as_ref(), link, label, &save_context(host, now_ms()))
         };
-        host.save(LINK_COMMAND, 1, cancel, &mut define)?;
+        if !out_of_reach(key) {
+            host.save(LINK_COMMAND, 1, cancel, &mut define)?;
+        }
         let mut changed = false;
         let mut plan = || -> Result<PlanOutcome, SbError> {
             let subject = subject_row(port, subject_id)?.ok_or_else(|| SbError::new(ErrorCode::NotFound, "This subject no longer exists; reload the subjects."))?;

@@ -1,0 +1,15 @@
+[package]
+name = "voxvulgi_walks"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_annotations = { path = "../voxvulgi_annotations" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
+voxvulgi_calendar = { path = "../voxvulgi_calendar" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

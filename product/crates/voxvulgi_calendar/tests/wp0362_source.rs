@@ -59,7 +59,7 @@ fn wp0362_calendar_has_no_network_engine_delete_or_age() {
     assert_eq!(deps, ["voxvulgi_kernel", "voxvulgi_annotations", "voxvulgi_subjects", "voxvulgi_adopt", "voxvulgi_handoff", "serde", "serde_json", "sha2", "hex"]);
     assert!(!manifest.contains("[features]") && !manifest.contains("build ="));
     let files = sources("voxvulgi_calendar");
-    assert!(files.len() >= 14, "{} files", files.len());
+    assert!(files.len() >= 13, "{} files", files.len());
     for (path, text) in &files {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let text = code(text);
@@ -91,7 +91,7 @@ fn wp0362_calendar_has_no_network_engine_delete_or_age() {
     // (a check's age in ms, a tile part's age) are not a person's age: listed by file and word.
     let durations: [(&str, &str); 3] = [("voxvulgi_adopt/src/commands.rs", "age"), ("voxvulgi_tiles/src/index.rs", "age"), ("voxvulgi_tiles/src/index.rs", "part_max_age")];
     let mut found = Vec::new();
-    for crate_name in ["voxvulgi_kernel", "voxvulgi_annotations", "voxvulgi_subjects", "voxvulgi_adopt", "voxvulgi_handoff", "voxvulgi_calendar", "voxvulgi_calendar_io", "voxvulgi_journal", "voxvulgi_sourcebook", "voxvulgi_restore", "voxvulgi_tiles", "voxvulgi_sourcebook_host", "vv"] {
+    for crate_name in ["voxvulgi_kernel", "voxvulgi_annotations", "voxvulgi_subjects", "voxvulgi_adopt", "voxvulgi_handoff", "voxvulgi_calendar", "voxvulgi_calendar_io", "voxvulgi_journal", "voxvulgi_sourcebook", "voxvulgi_restore", "voxvulgi_tiles", "voxvulgi_sourcebook_host", "vv", "voxvulgi_walks"] {
         for (path, text) in sources(crate_name) {
             let rel = path.to_string_lossy().replace(char::from(92), "/");
             for word in age_words(&code(&text)) {

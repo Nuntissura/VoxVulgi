@@ -136,16 +136,19 @@ pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, 
     runs::start(host, run_id.clone(), "book_sync", hash, move |host: &Host, ctx: &RunCtx| {
         let started = Instant::now();
         let sync = HostSync(host, &actor, verified, AtomicU64::new(0));
-        let mut report = match &unlink {
+        let result = match &unlink {
             Some((subject_id, keys)) => run_unlink(host.port(), &sync, subject_id, keys, &|p| step(ctx, p), &ctx.cancel),
             None => run_sync(host.port(), &sync, &subject_ids, &|p| step(ctx, p), &ctx.cancel),
-        }.map_err(|e| (e, Value::Null))?;
+        };
+        // WP-0363: the colour run measures these subjects also after a sync that ended in an error.
+        let mut report = result.map_err(|e| { crate::walks::wanted(host, &subject_ids, &[], &[]); (e, Value::Null) })?;
         report.elapsed_ms = started.elapsed().as_millis() as u64;
         host.emit("sourcebook_sync", json!({
             "run_id": run_id, "subjects": report.subjects, "sources": report.sources, "members_read": report.members_read, "changed": report.changed,
             "chunks": report.chunks, "max_hold_ms": sync.3.load(Ordering::SeqCst), "read_ms": report.read_ms, "elapsed_ms": report.elapsed_ms,
         }), "info");
         crate::calendar::follow(host, &subject_ids, &actor, verified, opened);
+        crate::walks::wanted(host, &subject_ids, &[], &[]);
         Ok(Finished { counts: json!({"items": report.members_read, "changed": report.changed}), report: json!(report) })
     })
 }
@@ -153,6 +156,7 @@ pub(crate) fn start_sync(host: &Host, run_id: String, subject_ids: Vec<String>, 
 /// A sync started by a change (link, member, names): its run id, or null while another exclusive
 /// run runs (the next open or Update now brings the book up to date).
 fn follow_up(host: &Host, subject_ids: Vec<String>, actor: &str, verified: bool) -> Value {
+    crate::walks::wanted(host, &subject_ids, &[], &[]);
     start_sync(host, new_uuid(), subject_ids, None, actor, verified, false).map_or(Value::Null, |v| v["run_id"].clone())
 }
 
@@ -302,6 +306,7 @@ pub(crate) fn retire(host: &Host, input: &Value, op: &OperationId, actor: &str, 
         let sync = HostSync(host, &actor, verified, AtomicU64::new(0));
         let result = retire::run_retire(host.port(), &sync, &source.subject_id, into.as_deref(), &|p| step(ctx, p), &ctx.cancel);
         trace(host, "sourcebook.subject.retire", Some(kind), &result);
+        crate::walks::wanted(host, &[], &[source.subject_id.clone()].into_iter().chain(into.clone()).collect::<Vec<_>>(), &[]);
         let (report, changes) = result.map_err(|e| (e, Value::Null))?;
         ctx.keep_changes(changes.into_iter().map(|c| voxvulgi_sourcebook::bulk::Change {
             tag_id: c.tag_id, item_id: c.item_id, field: c.field, before: c.before, after: c.after,
@@ -367,6 +372,9 @@ pub(crate) fn source_link(host: &Host, input: &Value, op: &OperationId, actor: &
         let keys: Vec<String> = links.iter().map(|(l, _)| source_key(&l.link)).collect();
         let (changed, unchanged): (Vec<String>, Vec<String>) = keys.into_iter()
             .partition(|k| reads::link_row(port, &row.subject_id, k).ok().flatten().is_some_and(|l| l.linked));
+        if !changed.is_empty() {
+            crate::walks::wanted(host, &concerned, &[], &[]);
+        }
         let run = if changed.is_empty() { Ok(Value::Null) }
             else { start_sync(host, op.as_str().to_owned(), concerned, Some((row.subject_id.clone(), changed.clone())), actor, verified, false).map(|v| v["run_id"].clone()) };
         run.map(|run| json!({"changed": changed, "unchanged": unchanged, "sync_run_id": run}))

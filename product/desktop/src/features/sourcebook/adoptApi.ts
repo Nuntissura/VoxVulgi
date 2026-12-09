@@ -163,6 +163,13 @@ export function sampleRowText(sample: Pick<AdoptSample, "line" | "list">): strin
 export const sampleLaneText = (lane: AdoptLane | null | undefined) => (lane && lane in { kept: 1, rejects: 1, small: 1 } ? `(${LANE_WORDS[lane].toLowerCase()})` : "");
 export const FOLDER_HINT = "Choose the old job’s task folder (the one holding intake and logs) or the folder above it. Check reads its lists and three folders and writes nothing.";
 export const ACCOUNTS_HINT = "Sources of service X from the old job’s roster: linked to no subject, never read. VoxVulgi makes no request to X in this version.";
+/**
+ * WP-0363 (decision out-of-reach; interface.source_words accounts_linked_hint): in place of ACCOUNTS_HINT once accounts are linked
+ * to a subject; ACCOUNTS_HINT stays the wording while none is linked or when the count cannot be read.
+ */
+export const accountsLinkedHint = (n: number) => (n === 1
+  ? "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 1 is linked to a subject and counts in “N of M known sources”."
+  : `Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. ${groupDigits(n)} are linked to a subject and count in “N of M known sources”.`);
 export const OLD_LIST_NOTE = "Links are text; VoxVulgi never opens them.";
 export const OUT_OF_REACH = "(out of reach in this version)";
 export const nothingNewText = (pictures: number) => `Nothing new: all ${groupDigits(pictures)} pictures of this job are already in VoxVulgi; bringing it in again adds nothing.`;

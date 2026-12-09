@@ -196,6 +196,17 @@ export const SB_IDS = {
   viewerBroughtIn: "sb-viewer-brought-in",
   viewerOldList: "sb-viewer-old-list",
   viewerBroughtInCopy: "sb-viewer-brought-in-copy.",
+  // WP-0363 decision ui-ids (interface.ui_ids): the row's depth mark (a prefix for an event id), Check again on the event page and
+  // the subject page's out-of-reach block and pick list (prefixes for a source key end in "."). Above the WP-0362 block, whose keys
+  // from tabCalendar to the end belong to WP-0362; none starts with sb-subject, sb-subjects, sb-link or sb-book.
+  calRowDepth: "sb-cal-row-depth-",
+  eventDepthCheck: "sb-event-depth-check",
+  oorOpen: "sb-oor-open",
+  oorFilter: "sb-oor-filter",
+  oorPick: "sb-oor-pick.",
+  oorConfirm: "sb-oor-confirm",
+  oorClose: "sb-oor-close",
+  oorUnlink: "sb-oor-unlink.",
   // WP-0362 decision ui-ids with decision s0-gaps (8, 9): the Calendar tab, the event page, No event yet, attach from batch, the
   // viewer's events and the gallery's Event, When and Where filters. Ids ending in "-" or "." are prefixes for an event id, a
   // YYYYMMDD day, a field name, a year-month or a 1-based number; every id is unique on its screen.

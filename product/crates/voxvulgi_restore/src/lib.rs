@@ -17,6 +17,7 @@ pub mod paths;
 pub mod removed;
 pub mod report;
 pub mod run;
+pub mod schedule;
 
 use std::path::{Path, PathBuf};
 

@@ -13,6 +13,7 @@ import { NotesFolderLine } from "./NotesFolderLine";
 import { QuickAddLine } from "./QuickAddLine";
 import { UnplacedShelf, type CalendarStatus, type SetStatus } from "./UnplacedShelf";
 import { YearStrip } from "./YearStrip";
+import { followColourRun, type PageDepth } from "./coloursApi";
 import {
   PAGE_DEFAULT,
   awaitRun,
@@ -204,6 +205,22 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
       .catch((error) => { if (live) setStrip({ key: stripKey, answer: null, error: toSourcebookError(error).message }); });
     return () => { live = false; };
   }, [stripKey, visible, s.eventId]);
+
+  // WP-0363 (decision colour-run; A19 f): a page answer's depth_run_id is the colour run that is running or waiting; it is followed
+  // with the existing run polling and, when it ends, the page and the strip are read once more, so the new colours show.
+  const depthRunId = (page.answer as (CalendarPageAnswer & Partial<PageDepth>) | null)?.depth_run_id ?? null;
+  const endedRuns = useRef(new Set<string>());
+  useEffect(() => {
+    if (!visible || !depthRunId || endedRuns.current.has(depthRunId)) return;
+    let live = true;
+    const poll = followColourRun(depthRunId, pollMs);
+    void poll.finished.then((status) => {
+      if (!live || !status) return;
+      endedRuns.current.add(depthRunId);
+      changed();
+    });
+    return () => { live = false; poll.stop(); };
+  }, [depthRunId, visible]);
 
   const loadMore = useCallback(async () => {
     const current = pageRef.current;

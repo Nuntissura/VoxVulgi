@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use voxvulgi_annotations::depth::{month_colour, Colour};
 use voxvulgi_kernel::store_ext::read_at;
 use voxvulgi_kernel::when::{day_of, weekday};
 use voxvulgi_kernel::{SbError, StorePort};
@@ -184,14 +185,28 @@ pub const SUBJECT_EVENT_KEYS_SQL: &str = "SELECT VALUE event_id FROM sb_event_su
 pub const ACTIVE_EVENT_KEYS_SQL: &str = "SELECT VALUE event_id FROM sb_event WHERE state = 'active';";
 /// The columns a view needs to choose, order and count its events; whole rows are read only for
 /// the events a page answers (MT-02 remediation of A11: whole rows of every event cost 60 ms).
-pub const EVENT_VIEW_COLS: &str = "event_id, sort_day, earliest_day, latest_day, confirm_state, state, origin, folded, import_id, label_basis";
+pub const EVENT_VIEW_COLS: &str = "event_id, sort_day, earliest_day, latest_day, confirm_state, state, origin, folded, import_id, label_basis, rev";
+/// The stored colour cells of a page's events by record key (WP-0363; `details`' fourth statement).
+pub const CELL_SQL: &str = "SELECT event_id, ev_rev, colour, label, reason, n, m, oor, since_day, a, b, as_of_day FROM $ids.map(|$k| type::record('sb_cell', $k)) WHERE event_id != NONE;";
+/// The view's colour cells by record key (WP-0363; the strip's last statement).
+pub const CELL_VIEW_SQL: &str = "SELECT event_id, ev_rev, colour, oor FROM $ids.map(|$k| type::record('sb_cell', $k)) WHERE event_id != NONE;";
 /// Placed (confirmed or by-date) items per event, counted by the store (idx_sb_place_event): the
 /// whole placement rows of a view (6,000 rows, 3 MB) were 265 ms of a 278 ms page.
 pub const PLACED_COUNTS_SQL: &str = "SELECT event_id, count() AS n FROM sb_placement WHERE event_id IN $ids AND state IN ['confirmed', 'by_date'] GROUP BY event_id;";
 
+/// Colour cells by event id (statement `index` of a [`CELL_SQL`] or [`CELL_VIEW_SQL`] request).
+fn cells_at(results: &mut [Value], index: usize) -> Result<HashMap<String, Value>, SbError> {
+    Ok(take::<Vec<Value>>(results, index)?.into_iter().map(|c| (c["event_id"].as_str().unwrap_or_default().to_owned(), c)).collect())
+}
+
+/// The cell of a past event computed for its rev; an upcoming event's or a stale cell is no cell.
+fn fresh<'a>(cell: Option<&'a Value>, e: &EventRow, today: u32) -> Option<&'a Value> {
+    cell.filter(|c| e.latest_day < today && c["ev_rev"].as_u64() == Some(e.rev))
+}
+
 /// One request (VV-0362-TD-020; the strip): the view's keys (a subject's linked events, or every
-/// active event), their events (view columns) and placed counts.
-fn read_view(port: &dyn StorePort, subject_id: Option<&str>) -> Result<(Vec<EventRow>, HashMap<String, usize>), SbError> {
+/// active event), their events (view columns), placed counts and colour cells.
+fn read_view(port: &dyn StorePort, subject_id: Option<&str>) -> Result<(Vec<EventRow>, HashMap<String, usize>, HashMap<String, Value>), SbError> {
     #[derive(Deserialize)]
     struct Count {
         event_id: String,
@@ -199,12 +214,12 @@ fn read_view(port: &dyn StorePort, subject_id: Option<&str>) -> Result<(Vec<Even
         n: usize,
     }
     let keys = if subject_id.is_some() { SUBJECT_EVENT_KEYS_SQL } else { ACTIVE_EVENT_KEYS_SQL };
-    let sql = format!("LET $ids = {keys}\n{};\n{PLACED_COUNTS_SQL}", by_keys_of("$ids", EVENT_VIEW_COLS));
+    let sql = format!("LET $ids = {keys}\n{};\n{PLACED_COUNTS_SQL}\n{CELL_VIEW_SQL}", by_keys_of("$ids", EVENT_VIEW_COLS));
     let mut out = port.read(&sql, subject_id.map_or_else(|| json!({}), |s| json!({"s": normal_id(s)})))?;
     let mut events: Vec<EventRow> = take(&mut out, 1)?;
     events.retain(EventRow::is_active);
     let counts: Vec<Count> = take(&mut out, 2)?;
-    Ok((events, counts.into_iter().map(|c| (c.event_id, c.n)).collect()))
+    Ok((events, counts.into_iter().map(|c| (c.event_id, c.n)).collect(), cells_at(&mut out, 3)?))
 }
 
 /// `SELECT <cols>` of the `sb_event` rows keyed by the list `param` (no trailing `;`).
@@ -212,15 +227,15 @@ fn by_keys_of(param: &str, cols: &str) -> String {
     format!("SELECT {cols} FROM {param}.map(|$k| type::record('sb_event', $k)) WHERE event_id != NONE")
 }
 
-/// The events a page answers in one request: their whole rows, placed items and active attachment
-/// counts.
-type Details = (BTreeMap<String, EventRow>, HashMap<String, Vec<PlacementRow>>, HashMap<String, usize>);
+/// The events a page answers in one request: their whole rows, placed items, active attachment
+/// counts and colour cells.
+type Details = (BTreeMap<String, EventRow>, HashMap<String, Vec<PlacementRow>>, HashMap<String, usize>, HashMap<String, Value>);
 
 fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
     if ids.is_empty() {
         return Ok(Default::default());
     }
-    let sql = format!("{};\n{PLACED_SQL}\n{EVENT_ATTACHMENTS_SQL}", by_keys_of("$ids", EVENT_COLS));
+    let sql = format!("{};\n{PLACED_SQL}\n{EVENT_ATTACHMENTS_SQL}\n{CELL_SQL}", by_keys_of("$ids", EVENT_COLS));
     let mut out = port.read(&sql, json!({"ids": ids}))?;
     let rows: Vec<EventRow> = take(&mut out, 0)?;
     let mut placements: HashMap<String, Vec<PlacementRow>> = HashMap::new();
@@ -231,7 +246,7 @@ fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
     for r in take::<Vec<Value>>(&mut out, 2)? {
         *attach.entry(r["event_id"].as_str().unwrap_or_default().to_owned()).or_default() += 1;
     }
-    Ok((rows.into_iter().map(|r| (r.event_id.clone(), r)).collect(), placements, attach))
+    Ok((rows.into_iter().map(|r| (r.event_id.clone(), r)).collect(), placements, attach, cells_at(&mut out, 3)?))
 }
 
 /// The placed items of events, by event id.
@@ -246,7 +261,12 @@ fn placements_of(port: &dyn StorePort, ids: &[String]) -> Result<HashMap<String,
 }
 
 /// The answer of one event row (VV-0362-TD-014's `EventRowAnswer`).
-fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<String, (Value, &'static str)>, flags: &HashMap<String, (bool, bool)>, names: &HashMap<String, (String, bool)>, attachments: usize, today: u32) -> Value {
+#[allow(clippy::too_many_arguments)]
+fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<String, (Value, &'static str)>, flags: &HashMap<String, (bool, bool)>, names: &HashMap<String, (String, bool)>, attachments: usize, cell: Option<&Value>, today: u32) -> Value {
+    let cell = fresh(cell, e, today);
+    let depth = cell.map(|c| json!({
+        "label": c["label"], "n": c["n"], "m": c["m"], "out_of_reach": c["oor"], "since_day": c["since_day"], "a": c["a"], "b": c["b"], "as_of_day": c["as_of_day"], "action": null, "waiting": null,
+    }));
     let placed: Vec<&PlacementRow> = placements.iter().filter(|p| p.is_placed()).collect();
     let shown: Vec<&&PlacementRow> = placed.iter().filter(|p| !flags.get(&p.item_id).is_some_and(|f| f.0 || f.1) && library.contains_key(&p.item_id)).collect();
     let count_kind = |k: &str| shown.iter().filter(|p| library.get(&p.item_id).is_some_and(|l| l.1 == k)).count();
@@ -271,7 +291,7 @@ fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<Strin
         "pictures": count_kind("picture"), "videos": count_kind("video"), "hidden": placed.len() - shown.len(),
         "by_date": placed.iter().filter(|p| p.state == "by_date").count(), "by_date_named": placed.iter().filter(|p| p.state == "by_date" && p.named).count(),
         "placed_by_you": placed.iter().filter(|p| p.state == "confirmed" && p.how == "operator").count(), "tiles": tiles, "attachments": attachments,
-        "upcoming": e.latest_day >= today, "colour": Value::Null, "colour_reason": Value::Null, "rev": e.rev,
+        "upcoming": e.latest_day >= today, "colour": cell.map(|c| &c["colour"]), "colour_reason": cell.map(|c| &c["reason"]), "depth": depth, "rev": e.rev,
     })
 }
 
@@ -293,7 +313,7 @@ fn parallel<I: Sync, T: Send>(inputs: &[I], f: impl Fn(&I) -> Result<T, SbError>
 /// Row answers of `events` (placements and attachment counts given): the kind columns and flags of
 /// their placed items (in [`PARALLEL_READS`] parts sent at once) and the subject names (with the
 /// first part) (VV-0362-TD-020; D12).
-fn answers(port: &dyn StorePort, events: &[&EventRow], placements: &HashMap<String, Vec<PlacementRow>>, attach: &HashMap<String, usize>, today: u32) -> Result<Vec<Value>, SbError> {
+fn answers(port: &dyn StorePort, events: &[&EventRow], (placements, attach, cells): (&HashMap<String, Vec<PlacementRow>>, &HashMap<String, usize>, &HashMap<String, Value>), today: u32) -> Result<Vec<Value>, SbError> {
     let items: Vec<String> = unique_items(&events.iter().flat_map(|e| placements.get(&e.event_id).into_iter().flatten().filter(|p| p.is_placed()).map(|p| p.item_id.clone())).collect::<Vec<_>>());
     let subjects: Vec<String> = events.iter().flat_map(|e| e.subject_ids()).collect::<BTreeSet<_>>().into_iter().collect();
     let mut parts: Vec<(usize, &[String])> = items.chunks(items.len().div_ceil(PARALLEL_READS).max(crate::rows::READ_CHUNK)).enumerate().collect();
@@ -333,7 +353,7 @@ fn answers(port: &dyn StorePort, events: &[&EventRow], placements: &HashMap<Stri
         names.extend(subject_rows.into_iter().map(|r| (normal_id(&r.subject_id), (r.name.clone(), r.is_active()))));
     }
     let empty = Vec::new();
-    Ok(events.iter().map(|e| row_answer(e, placements.get(&e.event_id).unwrap_or(&empty), &library, &flags, &names, attach.get(&e.event_id).copied().unwrap_or(0), today)).collect())
+    Ok(events.iter().map(|e| row_answer(e, placements.get(&e.event_id).unwrap_or(&empty), &library, &flags, &names, attach.get(&e.event_id).copied().unwrap_or(0), cells.get(&e.event_id), today)).collect())
 }
 
 /// Rows of one page walk statement.
@@ -437,9 +457,9 @@ pub fn calendar_page(port: &dyn StorePort, req: &PageRequest) -> Result<Value, S
         let page = page_rows(port, req, limit, &params);
         (counts.join().unwrap_or_else(|_| Err(voxvulgi_kernel::StoreError::Decode("a read thread stopped".into()))), page)
     });
-    let ((page_ids, (whole, placements, attach), next), mut out) = (page?, counts?);
+    let ((page_ids, (whole, placements, attach, cells), next), mut out) = (page?, counts?);
     let full: Vec<&EventRow> = page_ids.iter().filter_map(|id| whole.get(id)).collect();
-    let rows = answers(port, &full, &placements, &attach, today)?;
+    let rows = answers(port, &full, (&placements, &attach, &cells), today)?;
     let mut held = json!({"unconfirmed_job": 0, "from_notes": 0, "folded_clusters": 0, "no_pictures": 0});
     for c in take::<Vec<Counted>>(&mut out, 5)? {
         let confirmed = c.confirm_state.as_deref() == Some("confirmed");
@@ -523,10 +543,11 @@ fn in_default(e: &EventRow, placed: usize, today: u32) -> bool {
 }
 
 /// Per year holding a shown event (newest first, at most 30) twelve months `{month, events,
-/// pictures, size, upcoming, colour: null}`; size 0 none, 1 for 1-9, 2 for 10-99, 3 for 100+.
+/// pictures, size, upcoming, colour, out_of_reach}`; size 0 none, 1 for 1-9, 2 for 10-99, 3 for
+/// 100+; colour the roll-up of the shown past events' fresh cells (WP-0363), null without one.
 pub fn strip(port: &dyn StorePort, req: &StripRequest) -> Result<Value, SbError> {
-    let (events, counts) = read_view(port, req.subject_id.as_deref())?;
-    let mut months: BTreeMap<u32, BTreeMap<u32, (u64, u64, bool)>> = BTreeMap::new();
+    let (events, counts, cells) = read_view(port, req.subject_id.as_deref())?;
+    let mut months: BTreeMap<u32, BTreeMap<u32, (u64, u64, bool, Vec<Colour>, bool)>> = BTreeMap::new();
     for e in &events {
         let placed = counts.get(&e.event_id).copied().unwrap_or(0);
         if !req.show_all && !in_default(e, placed, req.today) {
@@ -536,13 +557,18 @@ pub fn strip(port: &dyn StorePort, req: &StripRequest) -> Result<Value, SbError>
         slot.0 += 1;
         slot.1 += placed as u64;
         slot.2 |= e.latest_day >= req.today;
+        if let Some(cell) = fresh(cells.get(&e.event_id), e, req.today) {
+            slot.3.extend(cell["colour"].as_str().and_then(Colour::parse));
+            slot.4 |= cell["oor"].as_u64().unwrap_or(0) > 0;
+        }
     }
     let more = months.len() > MAX_STRIP_YEARS;
     let years: Vec<Value> = months.iter().rev().take(MAX_STRIP_YEARS).map(|(year, m)| {
         let list: Vec<Value> = (1..=12).map(|month| {
-            let (events, pictures, upcoming) = m.get(&month).copied().unwrap_or_default();
+            let (events, pictures, upcoming, colours, oor) = m.get(&month).cloned().unwrap_or_default();
             let size = match pictures { 0 => 0, 1..=9 => 1, 10..=99 => 2, _ => 3 };
-            json!({"month": month, "events": events, "pictures": pictures, "size": size, "upcoming": upcoming, "colour": Value::Null})
+            let colour = month_colour(&colours).map(Colour::as_str);
+            json!({"month": month, "events": events, "pictures": pictures, "size": size, "upcoming": upcoming, "colour": colour, "out_of_reach": oor})
         }).collect();
         json!({"year": year, "months": list})
     }).collect();
@@ -558,9 +584,9 @@ pub fn event_get(port: &dyn StorePort, event_id: &str) -> Result<Value, SbError>
 
 /// [`event_get`] against the operator's `today` (YYYYMMDD).
 pub fn event_get_on(port: &dyn StorePort, event_id: &str, today: u32) -> Result<Value, SbError> {
-    let (mut whole, placements, attach) = details(port, &[event_id.to_owned()])?;
+    let (mut whole, placements, attach, cells) = details(port, &[event_id.to_owned()])?;
     let e = whole.remove(event_id).ok_or_else(|| SbError::new(voxvulgi_kernel::ErrorCode::NotFound, "This event is not known; reload the calendar."))?;
-    let mut answer = answers(port, &[&e], &placements, &attach, today)?.remove(0);
+    let mut answer = answers(port, &[&e], (&placements, &attach, &cells), today)?.remove(0);
     let (start, end) = e.when().map_or((Value::Null, Value::Null), |(s, en)| (json!(s), json!(en)));
     let origin = origin_rows(port, &[e.event_id.clone()])?.into_iter().next();
     let raw_rows: Vec<String> = origin.as_ref().and_then(|o| serde_json::from_str::<Vec<Value>>(&o.raw_json).ok()).unwrap_or_default().iter().map(|r| serde_json::to_string(r).unwrap_or_default()).collect();
