@@ -19,7 +19,11 @@ use store_harness::{call, pinned_server, Rig};
 use voxvulgi_sourcebook_host::{Effect, Host, ProfileKind, StoreError, StorePort};
 use voxvulgi_walks::agent::{self, StatusCache};
 
-const TODAY: u32 = 20_261_209;
+/// Today's Seoul day of the host clock: the day the registry's agent reads use (walks agent.rs
+/// serve), so the direct status calls and the routed lookups agree on every run date.
+fn today() -> u32 {
+    voxvulgi_kernel::when::day_of(voxvulgi_kernel::now_ms(), voxvulgi_walks::default_offset())
+}
 const NOW_MS: i64 = 1_796_785_200_000;
 
 fn sid(tag: usize, n: usize) -> String {
@@ -98,6 +102,7 @@ fn walk_and_cell_rows(rig: &Rig) -> Vec<Value> {
 #[test]
 fn wp0366_agent_reads_on_the_pinned_server() {
     let _serial = serial();
+    let today = today();
     let rig = Rig::memory("wp0366_agent_reads");
     let (host, _) = rig.host();
     const T: usize = 1;
@@ -119,7 +124,7 @@ fn wp0366_agent_reads_on_the_pinned_server() {
         }
     }
     rows.push(cell(T, 6, 2, "dug", "green"));
-    for (i, day) in [20_261_209, 20_261_224, 20_270_101].into_iter().enumerate() {
+    for (i, day) in [today, voxvulgi_kernel::when::add_days(today, 15), voxvulgi_kernel::when::add_days(today, 23)].into_iter().enumerate() {
         rows.push(event(T, 10 + i, day, i != 1, "active", &[s(1)], 1));
         rows.push(evsub(T, 10 + i, &s(1), day));
         rows.push(cell(T, 10 + i, 1, "dug", "green"));
@@ -142,7 +147,7 @@ fn wp0366_agent_reads_on_the_pinned_server() {
     let before = walk_and_cell_rows(&rig);
 
     // Status: the real three requests (subject 9 is the sixth active subject here).
-    let a = agent::status(rig.port(), TODAY, NOW_MS, &StatusCache::new()).unwrap();
+    let a = agent::status(rig.port(), today, NOW_MS, &StatusCache::new()).unwrap();
     assert_eq!(a["subjects_active"], 5);
     assert_eq!(a["sources_out_of_reach"], 1);
     assert_eq!(a["events"], json!({"past": 127, "upcoming": 3, "unconfirmed": 2}));
@@ -216,6 +221,7 @@ fn wp0366_agent_reads_on_the_pinned_server() {
 #[test]
 fn wp0366_status_over_limit_and_20000_ids_on_the_pinned_server() {
     let _serial = serial();
+    let today = today();
     let rig = Rig::memory("wp0366_over_limit");
     let _schema = rig.host();
     const T: usize = 2;
@@ -230,19 +236,19 @@ fn wp0366_status_over_limit_and_20000_ids_on_the_pinned_server() {
     }
     put(&rig, &rows);
     let started = Instant::now();
-    let a = agent::status(rig.port(), TODAY, NOW_MS, &StatusCache::new()).unwrap();
+    let a = agent::status(rig.port(), today, NOW_MS, &StatusCache::new()).unwrap();
     println!("wp0366 status with 20,000 ids bound once: {} ms", started.elapsed().as_millis());
     assert_eq!((a["over_limit"].clone(), a["items_in_books"].clone(), a["items_no_event_yet"].clone()), (json!(false), json!(20_000), json!(17_800)));
     // One more distinct item: 20,001.
     put(&rig, &[book(T, &sid(T, 0), 20_000, true, false)]);
-    let b = agent::status(rig.port(), TODAY, NOW_MS, &StatusCache::new()).unwrap();
+    let b = agent::status(rig.port(), today, NOW_MS, &StatusCache::new()).unwrap();
     assert_eq!((b["over_limit"].clone(), b["items_in_books"].clone(), b["items_no_event_yet"].clone()), (json!(true), Value::Null, Value::Null));
     // 40,001 rows over few items in a fresh store.
     let rig = Rig::memory("wp0366_over_rows");
     let _schema = rig.host();
     let rows: Vec<_> = (0..40_001).map(|n| book(T, &sid(T, n), n % 3, true, false)).collect();
     put(&rig, &rows);
-    let c = agent::status(rig.port(), TODAY, NOW_MS, &StatusCache::new()).unwrap();
+    let c = agent::status(rig.port(), today, NOW_MS, &StatusCache::new()).unwrap();
     assert_eq!((c["over_limit"].clone(), c["items_in_books"].clone()), (json!(true), Value::Null));
 }
 
@@ -259,6 +265,7 @@ fn p95(mut v: Vec<u128>) -> u128 {
 #[ignore]
 fn agent_reads_budget_s() {
     let _serial = serial();
+    let today = today();
     let rig = Rig::memory("wp0366_budget_s");
     let _schema = rig.host();
     const T: usize = 3;
@@ -275,7 +282,7 @@ fn agent_reads_budget_s() {
         let day = voxvulgi_kernel::when::add_days(20_200_101, (n * 2) as i32);
         rows.push(event(T, n, day, n % 7 != 0, "active", &[sid(T, n % 50)], 1));
         rows.push(evsub(T, n, &sid(T, n % 50), day));
-        if day < TODAY {
+        if day < today {
             rows.push(cell(T, n, 1, "dug", "green"));
         }
         rows.push(placement(T, n, n * 10, "confirmed"));
@@ -288,10 +295,10 @@ fn agent_reads_budget_s() {
     let port = rig.port();
     let time = |f: &dyn Fn() -> Value| (0..20).map(|_| { let t = Instant::now(); f(); t.elapsed().as_millis() }).collect::<Vec<_>>();
     let cache = StatusCache::new();
-    let day = std::cell::Cell::new(TODAY);
+    let day = std::cell::Cell::new(today);
     let computed = time(&|| { day.set(day.get() + 1); agent::status(port, day.get(), NOW_MS, &cache).unwrap() });
     let cached = time(&|| agent::status(port, day.get(), NOW_MS + 1, &cache).unwrap());
-    let look = |input: Value| time(&|| agent::lookup(port, &input, TODAY).unwrap());
+    let look = |input: Value| time(&|| agent::lookup(port, &input, today).unwrap());
     let sources = look(json!({"kind": "source", "keys": (0..100).map(|n| key_of(T, n)).collect::<Vec<_>>()}));
     let subjects = look(json!({"kind": "subject", "keys": (0..100).map(|n| if n < 50 { sid(T, n) } else { format!("s subject {}", n - 50) }).collect::<Vec<_>>()}));
     let events = look(json!({"kind": "event", "keys": (0..100).map(|n| eid(T, n * 20)).collect::<Vec<_>>()}));

@@ -1776,7 +1776,7 @@
     "Lead (2026-12-12): operator smoke OK (Options > User manual, 'How Sourcebook fetches' after 'Sourcebook: gallery'). MT-01 to MT-09 DONE; packet DONE."
   ],
   "remaining_scope": [
-    "Nothing remains (2026-12-12). Known earlier defect outside this packet: store_agent_reads.rs wp0366_agent_reads_on_the_pinned_server is date-bound and fails since 2026-12-10."
+    "Nothing remains (2026-12-12). The date-bound WP-0366 test store_agent_reads.rs was fixed after 71bd8eb on the operator's word: its tests take today from the host clock as the registry's agent reads do, and seed the upcoming events relative to it (2/2 and the ignored budget test pass)."
   ],
   "observations": [
     "O1 (L2). The operator's own image jobs send the typed-in cookie to every host they request (image_batch.rs:2026 to :2039, called for every page and picture). Outside Sourcebook; its own small packet (PLAN:338).",
