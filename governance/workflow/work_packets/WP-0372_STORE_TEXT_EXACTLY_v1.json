@@ -1,0 +1,269 @@
+{
+  "id": "WP-0372",
+  "version": 1,
+  "title": "Store text exactly: free text that fully parses as a datetime, a record id (word:word) or a uuid is stored by the pinned SurrealDB 4.0.1 as that type when sent as a JSON parameter over /rpc. Find every text field written through the store port that is still exposed (Sourcebook notes, tag, album and subject names, source labels and profile links of the form instagram:<name>, possibly engine fields), choose one fix proven on the pinned server, add a round-trip test per field with the risky shapes, and check existing stored values on a copy of the live store, read-only.",
+  "status": "BACKLOG",
+  "contract_state": "DRAFT_AHEAD (written 2026-12-12 at 9687f5c; review 1 and its recheck applied 2026-12-12; not lead-confirmed; spec rules, a final review and lead-confirm at start)",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0372_STORE_TEXT_EXACTLY_v1_REFINEMENT.md",
+  "research": "../../../product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt03/sql_probe/",
+  "plan_anchors": [
+    "TASK_BOARD.md WP-0372 stub (2026-12-04, from WP-0361 decision D-2026-12-04-wp0361-typed-strings): 'Scope: find every text field written through the port, choose a transport-level fix (e.g. a typed protocol or an explicit string form) proven on the pinned server, a round-trip test per field with the risky shapes, and a read-only check of existing stored values on a live-store copy. Needs the operator's go.'",
+    "WP-0361 contract decision D-2026-12-04-wp0361-typed-strings and D-2026-12-04-wp0361-uuid-correction (dual-form id reads kept).",
+    "TECHNICAL_DESIGN.md VV-0362-TD-010 (the '~' guard and JSON-text forms; 'notes, tags and subject names stay exposed exactly as before (WP-0372)'), VV-0363-TD-019, VV-0365-TD-019."
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-04",
+      "quotes": [],
+      "note": "Stub created by the lead from WP-0361's finding; the stub says the packet needs the operator's go."
+    },
+    {
+      "date": "2026-12-12",
+      "quotes": [
+        "write the wps first so we do not forget and other agents can pick up our work if needed"
+      ],
+      "note": "This contract was written ahead of the packet's start, at 9687f5c, so the work is recorded and any agent can pick it up. It was reviewed independently twice on 2026-12-12 (decisions review-1 and review-2) but is not lead-confirmed; the start checklist below runs first."
+    }
+  ],
+  "depends_on": [
+    "None in code. Ordering: if it lands before packets 12 to 15, their new text fields use its fix instead of the '~' guard (each of those contracts checks this at start)."
+  ],
+  "depends_on_rules": [
+    "VV-0362-TD-010; VV-0363-TD-019; VV-0365-TD-019; VV-0361 decisions typed-strings and uuid-correction; VV-DBRUNTIME-003"
+  ],
+  "amends_rules": [
+    "VV-0362-TD-010's exposure sentence ('notes, tags and subject names stay exposed exactly as before') is retired when the fix lands.",
+    "The stub's 'transport-level fix' wording: the default mechanism (open decision 1, A+C) is per field behind a port wrapper, not at the transport; recorded as an amendment of the stub's scope."
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-12-wp0372-draft-ahead",
+      "date": "2026-12-12",
+      "by": "lead, on the operator's request of 2026-12-12",
+      "decision": [
+        "1. Written ahead at 9687f5c from the approved plan, the spec rules of WP-0356 to WP-0367, the delivered contracts' open decisions and observations, read-only code research at 9687f5c and current field research. Line numbers cited 'at 9687f5c' will move; the start checklist re-verifies each one.",
+        "2. Status stays BACKLOG and contract_state DRAFT_AHEAD until the operator says start. Nothing in this file authorises code, asset, build or live-network work before then.",
+        "3. Spec rules for this packet (VV-0372-POLICY-nnn, VV-0372-TD-nnn) are written at start, additions only, from interface and acceptance here; the refinement's spec-plan topic lists what they must say. Rules of earlier packets that this packet amends are listed in amends_rules.",
+        "4. Open decisions carry defaults. Items marked 'operator, before start' need the operator's word before the contract is lead-confirmed; the others are the lead's and may be settled at start with evidence."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0372-review-1",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent adversarial review of the five drafts (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS after minors)",
+      "decision": [
+        "m16: A01 owned by MT-01 with an S0 spec step; the per-field default recorded as an amendment of the stub; the safety-copy limitation stated; the not-applicable every-packet items named."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0372-review-2",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent recheck of review 1 (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS with minors)",
+      "decision": [
+        "17 version and text wording; 18 open decision 1 rewritten; live_copy_check wording made consistent."
+      ]
+    }
+  ],
+  "interface": {
+    "summary": "Facts at 9687f5c, re-verified at start.",
+    "evidence": {
+      "probe6_rpc": "RETURN $v.map(|$x| [$x, type::of($x), <string>$x]) over /rpc on 4.0.1: datetime for 2004-02-29 (comes back 2004-02-29T00:00:00Z) and RFC 3339 instants; record for person:tobie, a:b; uuid for a canonical uuid; string for 2004, 2004-02, 2004-02-30, 1h, 12, true, Summer, 2024.05.01, 250426. <string> of a coerced date gives the instant, so a cast cannot recover the original text.",
+      "probe7_rpc": "CREATE ... CONTENT {k:$x}: stored record for instagram:odd_youth, instagram:1abc, a:b; datetime for a date; string for 32-hex, instagram:abc.def, youtube:@odd_youth/shorts, tiktok:@summer, image:https://..., youtube:playlist/PLabc.",
+      "wp0363_rpc_typing_probe": "wp_runs/WP-0363/s2/rpc_typing_probe.json: over /rpc params, colon text -> record, date -> datetime, uuid -> uuid; hex64, url and '~'+uuid stay strings; the same values as /sql text literals all stay strings.",
+      "mechanism": "From surrealdb-core 3.2.0 source in the local cargo registry (not 4.0.1; matches the 4.0.1 probes): rpc/format/json.rs decodes the JSON body with legacy_strands true; syn/parser/value.rs reparse_json_legacy_strand tries record id, then datetime, then uuid, else string, at any depth. The CBOR format maps text to String and makes datetime, uuid and record values only from CBOR tags."
+    },
+    "transport": "One path: product/engine/src/surreal_trial.rs :285-347 builds {id, method:'query', params:[sql, params]} as JSON and POSTs /rpc (application/json). StorePort for SurrealTrial (product/engine/src/sourcebook_port.rs:47-70) passes params unchanged. Other /rpc caller: surreal_desktop_runtime.rs:643 (start-up).",
+    "guarded_today": "The '~' sentinel (send '~'+text, store string::slice($v,1)) in about 56 engine files (bind_literal_text_fields, identifier_binding, provider metadata, subscriptions, parity files, the migration transfer script) and in Sourcebook calendar, adopt, fetched, register and restore ladder code. voxvulgi_walks stores no free text.",
+    "exposed_today": [
+      "voxvulgi_annotations/src/notes.rs:162-172 (note text)",
+      "voxvulgi_annotations/src/tags.rs:275, :358 (tag and album name, name_fold)",
+      "voxvulgi_subjects/src/plan.rs:99-115 (names[], name, name_fold, begin_date) and :320-321, :527 (sb_source profile_link, label, via)",
+      "restore re-applies these planners (e.g. voxvulgi_subjects/src/restore.rs:244)",
+      "NOT_VERIFIED: voxvulgi_sourcebook_host/src/{collections.rs, facial.rs, items.rs}; engine files without the sentinel (surreal_desktop_legacy_queue.rs, surreal_desktop_legacy_refresh.rs, surreal_desktop_runtime.rs, surreal_parity_diagnostics.rs, surreal_trial_library.rs, surreal_trial_workers.rs)"
+    ],
+    "reads_binding_text": "voxvulgi_sourcebook/src/find.rs:14, :30 (string::contains with $needle; behaviour when the needle is coerced NOT_VERIFIED); fold lookups (voxvulgi_sourcebook/src/tags.rs:22, voxvulgi_subjects/src/reads.rs:40, voxvulgi_restore/src/ladder_tags.rs:74) coerce the same way as the writes, so they match, but read-back text differs.",
+    "dependents_on_coercion": "Reads that rely on uuid-shaped strings arriving as uuid values: the dual-form id reads (uuid-correction decision, rows_by_ids), engine identifier_binding's uuid_reference. A transport switch would change these and needs every id binding re-proven.",
+    "existing_tests": "store_adopt_probe.rs:77-81 asserts the exposure still exists (plain 2004-02-29, an instant, a:b and a uuid come back typed); store_calendar_probe.rs wp0362_typed_strings_round_trip (shapes from calendar_fixture.rs:149-155); store_walks_probe.rs wp0363_typed_strings_round_trip; subjects begin_date tests; engine surreal_provider_metadata.rs:478. No round-trip test for notes, tag/album names, subject names or sb_source label/profile_link.",
+    "pin": "surreal_desktop_runtime.rs:28 PIN_SHA256 150cf213...6d595 ('pinned SurrealDB 4.0.1'); stage_surrealdb_runtime.ps1; tauri.conf.json bundles runtime/surrealdb/surreal.exe.",
+    "fix_options": {
+      "A_guard_fields": "Extend the '~' guard to every exposed field (and every new field of packets 12-15). Small, proven pattern, no change to id reads. Each field's SQL changes to string::slice($v,1); restore and journal replay pass through the same planners.",
+      "B_cbor": "Switch the store client to the CBOR RPC format: strings stay strings; datetimes, uuids and record ids must then be sent with CBOR tags explicitly. Removes the class at the transport, but every id binding that relies on coercion today must be changed and re-proven; the engine is the store client's owner (a hot file).",
+      "C_port_wrapper": "A typed parameter wrapper in the kernel's StorePort (Text(String) always guarded, Id(..) never) so crates cannot forget the guard; implemented with option A underneath."
+    },
+    "live_copy_check": "Read-only: copy the operator's store folder while the app is closed to a scratch location (a safety copy holds only Sourcebook rows, so it can count the Sourcebook fields but not the engine's), start the pinned server on the copy with an isolated root, and count rows whose exposed fields hold datetime, record or uuid values where text was meant (per table and field). Nothing is written to the live store; repairing found values is a separate operator decision. A safety copy (the journal) holds only Sourcebook rows, so it cannot show engine fields; the engine half needs the store-folder copy."
+  },
+  "acceptance": [
+    "A01. Start checklist C1 to C9 done; the operator's go recorded (the stub requires it).",
+    "A02. Inventory: every write path through the store port (engine and crates) listed with each text field and its state (guarded, exposed, not text); NOT_VERIFIED files of interface.exposed_today resolved; the list is in the proof folder and in the spec.",
+    "A03. Fix chosen (open decision 1) with a probe on the pinned 4.0.1 server showing the risky shapes stored and read back exactly for the chosen mechanism.",
+    "A04. Every exposed field fixed; for each, a pinned-server round-trip test with the risky shapes (the VV-0362-TD-010 A09 list: 2004-02-29, RFC 3339 instant, a:b, mailto:x, tel:123, x:@summer, a uuid, D:\\x, D:\\\\x, 250426, Hangul with combining marks, a long string) returns the exact text and type::of 'string'.",
+    "A05. store_adopt_probe.rs's 'exposure still exists' assertions are replaced by assertions that the fixed paths store strings; the unfixed raw-param behaviour stays documented by one probe test.",
+    "A06. Id reads unchanged in behaviour: the dual-form reads and identifier_binding tests pass; if option B is chosen, every id binding is listed and re-proven.",
+    "A07. Fold lookups and find: tag, album and subject lookups by fold and the gallery's find return the same rows before and after for ordinary text, and the right rows for risky shapes.",
+    "A08. Journal replay and restore write the same exact text (restore drill on a fresh profile with risky-shape notes, tags and names).",
+    "A09. Live-copy check (read-only): counts of typed values in exposed fields on a copy of the operator's store, per table and field; the live store and app-data folder unchanged (listing and hashes before and after); the copy deleted only on the operator's yes or left in a scratch folder named in the summary.",
+    "A10. Read-side normalisers (subjects begin_date, stored_key, calendar normal_id) kept or retired with evidence.",
+    "A11. Core build with the version assigned at start (0.2.1 at 9687f5c); changelog unchanged; hidden-app startup proof (VV-STARTUP-001..004).",
+    "A12. Proof bundle with evidence.json, summary.md by the lead; if typed values were found on the copy, a repair proposal for the operator (not executed)."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0372-MT-01",
+      "title": "Inventory and probes: every text field through the port; the pinned-server probe for the chosen mechanism",
+      "status": "BACKLOG",
+      "owner_scope": "Read-only over product code; probes and records in wp_runs/WP-0372/.",
+      "depends_on": [
+        "Lead-confirm with the operator's go"
+      ],
+      "files_create": [
+        "wp_runs/WP-0372/{inventory.json, probes/}"
+      ],
+      "files_edit": [
+        "governance/spec/TECHNICAL_DESIGN.md (additions only)"
+      ],
+      "steps": [
+        "S0 spec additions (TECHNICAL_DESIGN.md, additions only) after lead-confirm",
+        "S1 inventory (A02)",
+        "S2 probe options A and B on 4.0.1 (A03)"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A01",
+        "A02",
+        "A03"
+      ]
+    },
+    {
+      "id": "WP-0372-MT-02",
+      "title": "Fix and tests in the Sourcebook crates",
+      "status": "BACKLOG",
+      "owner_scope": "voxvulgi_annotations, voxvulgi_subjects, voxvulgi_sourcebook (and the kernel port if option C), their tests.",
+      "depends_on": [
+        "MT-01 and open decision 1"
+      ],
+      "files_create": [
+        "round-trip store tests per field"
+      ],
+      "files_edit": [
+        "notes.rs, tags.rs, plan.rs and the files the inventory names"
+      ],
+      "steps": [
+        "S1 stubs",
+        "S2 fix",
+        "S3 tests (A04, A05, A07, A08)"
+      ],
+      "tests_to_add": [
+        "round-trip tests"
+      ],
+      "verification": [
+        "crate tests; ignored store tests"
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A10"
+      ]
+    },
+    {
+      "id": "WP-0372-MT-03",
+      "title": "Engine fields found exposed by the inventory (if any)",
+      "status": "BACKLOG",
+      "owner_scope": "Only the engine files the inventory names; budgets set at start.",
+      "depends_on": [
+        "MT-01"
+      ],
+      "files_create": [],
+      "files_edit": [
+        "engine files named by the inventory"
+      ],
+      "steps": [
+        "S1 fix with the engine's existing bind_literal_text_fields pattern",
+        "S2 tests"
+      ],
+      "tests_to_add": [
+        "engine round-trip tests"
+      ],
+      "verification": [
+        "engine tests for the touched files"
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A06"
+      ]
+    },
+    {
+      "id": "WP-0372-MT-04",
+      "title": "Live-copy check (read-only), build, startup proof, summary text",
+      "status": "BACKLOG",
+      "owner_scope": "wp_runs/WP-0372/, a scratch copy outside the repository and outside app data; this contract's status fields.",
+      "depends_on": [
+        "MT-02 and MT-03 done; the operator agrees when the app is closed for the copy, or names the safety copy to use"
+      ],
+      "files_create": [
+        "wp_runs/WP-0372/live_copy/ (counts only, no content)"
+      ],
+      "files_edit": [
+        "spec additions; this contract (status fields)"
+      ],
+      "steps": [
+        "S1 copy and count (A09)",
+        "S2 build and startup proof (A11)",
+        "S3 summary text"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A09",
+        "A11",
+        "A12"
+      ]
+    }
+  ],
+  "proofs": "P01 inventory; P02 mechanism probe; P03 per-field round trips; P04 id reads; P05 fold and find; P06 restore drill; P07 live-copy counts (read-only); P08 build and startup.",
+  "parallel_work_rule": "MT-01 first; MT-02 and MT-03 in parallel after it on disjoint files; MT-04 last. Cargo runs never overlap.",
+  "files": [
+    "product/crates/voxvulgi_annotations/src/{notes.rs, tags.rs}; voxvulgi_subjects/src/{plan.rs, rows.rs, restore.rs}; voxvulgi_sourcebook/src/* as the inventory names; voxvulgi_kernel (option C); tests",
+    "engine files only as the inventory names (MT-03)",
+    "governance/spec/TECHNICAL_DESIGN.md (additions only); this contract and its refinement",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0372/"
+  ],
+  "files_never_touched": [
+    "the live store and %APPDATA%\\com.voxvulgi.voxvulgi (read-only listing; the copy is taken only as agreed)",
+    "the store client transport unless option B is chosen and the lead amends this contract",
+    "package.json, tauri.conf.json, BUILD_CHANGELOG.md, authority text files"
+  ],
+  "open_decisions": [
+    "1. (lead with evidence, operator informed) Mechanism. Default: option A with option C's wrapper (guard every text field; ids never guarded), because it keeps today's proven id reads. Option B (CBOR) is chosen instead only if MT-01's inventory shows that re-proving every id binding under CBOR is smaller work than guarding every exposed field.",
+    "2. (operator) Values already stored typed on the live store: report counts only (default); a repair is its own packet after the operator sees the counts.",
+    "3. (lead) Timing relative to packets 12 to 15: default run it before packet 12 if the operator starts it first; otherwise each packet keeps the '~' guard for its new fields."
+  ],
+  "start_checklist": [
+    "C1. The operator says 'start <n>'. Record the quote in operator_request.",
+    "C2. Read this contract, its refinement, the plan rows named in plan_anchors, every rule in amends_rules and depends_on_rules, and the previous packet's delivered contract (verified_scope, observations, open_decisions, remaining_scope).",
+    "C3. Re-verify every fact marked 'at 9687f5c' against HEAD (files, functions, line numbers, line counts, budgets, table fields, manual topic order, test pins, the assigned desktop version). Record each changed fact in a new decision D-<date>-<wp>-start-facts; update interface, files and budgets before anyone writes code.",
+    "C4. Where assets are named: run the create-assets before-use bootstrap and the parity check (GLOBAL-ASSETS-006, -014); record the asset repository revision; stop on conflicts.",
+    "C5. Settle every open decision marked 'operator, before start' with the operator; record the answers as decisions with quotes.",
+    "C6. Research refresh (GLOBAL-RESEARCH): re-check the field sources in the refinement's research topic that may have moved (versions, site policies, rate limits) and record what changed.",
+    "C7. Write the spec sections (additions only) per the refinement's spec-plan topic; numstat 0 removed lines.",
+    "C8. Independent adversarial review of contract, refinement and spec (a fresh agent that is given the files, not the lead's conclusions); apply findings; recheck until PASS; lead-confirm; status READY_FOR_REVIEW then IN_PROGRESS.",
+    "C9. Microtasks run as in earlier packets: stubs first (STUBS_READY.txt), then fill-in; the lead verifies each report independently and records rulings; DONE needs PROOF_STANDARD.md and summary.md in the proof folder.",
+    "C10. Never edit a DONE contract (WP-0356 to WP-0367) to make a pin pass; amend the test that pins it, inside this packet's files.",
+    "S72-1. The operator's go (the stub requires it).",
+    "S72-2. Re-run probe6 and probe7 on the pinned server to confirm the behaviour is unchanged."
+  ],
+  "every_packet": [
+    "Every packet (SOURCEBOOK_PLAN.md delivery, 'Every packet'): isolated headless profile for proofs; each write command with an operation id and an independent row read; ui_audit, snapshot and dump of every new screen; core build build_desktop_target.ps1 -CoreOnly -ExpectedVersion <the version assigned at start; 0.2.1 at 9687f5c> (version kept, BUILD_CHANGELOG.md unchanged); manual topic; summary.md in wp_runs/<WP-ID>/; screens name an operator smoke for the next stop; hidden runs show no notification and raise no window; Sourcebook writes only rows it owns and never changes, pauses or deletes the operator's rows; rollback is a revert with tables inert and only owned rows removed.",
+    "Standing rules carried from WP-0359 to WP-0367: no edits to CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md (no-authority-text) unless the operator decides; nothing written under %APPDATA%\\com.voxvulgi.voxvulgi or the Downloads folder by tests; no branches or worktrees; cargo through the WP-0367 wrapper pattern (foreign-compiler check, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR); never stop a process this work did not start; no card UI (build_rules.md); the agent action contract on every control (VV-0357-POLICY-021); fits the hidden 800x600 window; commits and pushes only on the operator's word."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0372/",
+  "verified_scope": [],
+  "remaining_scope": [
+    "Everything: drafted ahead 2026-12-12; the packet has not started and needs the operator's go."
+  ],
+  "every_packet_note": "This packet has no new screen and no manual topic: the every-packet items on ui_audit, snapshots and the manual do not apply."
+}

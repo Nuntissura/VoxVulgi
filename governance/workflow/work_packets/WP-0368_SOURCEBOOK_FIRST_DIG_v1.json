@@ -1,0 +1,626 @@
+{
+  "id": "WP-0368",
+  "version": 1,
+  "title": "Sourcebook packet 12: first dig on one public site. A shipped site profile and a lister read the site's listing to its end in slices (200 pages or 10 minutes); the Sourcebook clock (beside the existing 60-second image-source scan) starts slices, every 5 minutes while a walk is unfinished and 7 days after; a settle call outside the engine's write lock records walk ends, cursors and next times; walks feed the colours (crawler walks replace nothing they do not measure); manual actions (Dig deeper, Check now, re-walk) skip only the interval and never a pause or a wait; Waiting and Dig deeper appear on events; a summary line of new finds tops the Calendar; live fetching is switched on for site profiles only, after spike 11 and a live canary.",
+  "status": "BACKLOG",
+  "contract_state": "DRAFT_AHEAD (written 2026-12-12 at 9687f5c; review 1 and its recheck applied 2026-12-12; not lead-confirmed; spec rules, a final review and lead-confirm at start)",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0368_SOURCEBOOK_FIRST_DIG_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md delivery row 12: '| 12 | 0368 | First dig: one site, lister, walks, settle call, manual-action fix, summary line | Three untouched slices; a 429 wait refuses every manual action; live canary after question 1 and spike 11 | 7, 11 |'",
+    "SOURCEBOOK_PLAN.md topic method: reachable / out of reach / proposed; covered / starts after / open; the five colour rows; 'A walk ends five ways: true end, reached known, cut off, blocked, empty and unconfirmed; only the first two are clean; blocked is never shown as empty.'; Clock: 'the existing 60-second image-source scan ... every 5 minutes while unfinished, 7 days after ... One settle call, outside the engine's write lock, records walk ends (packet 12). Nothing runs while VoxVulgi is closed, in Safe Mode or with automatic checking off'.",
+    "SOURCEBOOK_PLAN.md topic pacing-and-hand-in: 'Manual actions honour waits ... Packet 12 fixes it: Dig deeper, Check now and re-walk skip only the interval, never a pause or a next-allowed time; the gate refuses too. Dig deeper hides during a wait; Sourcebook rows are read-only in the Image Archive list.'",
+    "SOURCEBOOK_PLAN.md Appendix A: 'From packet 12 a summary line of new finds tops the Calendar.'; Appendix D (sources, always-on fixes, robots rules for listings, refused image servers); Appendix E (slice 200 pages or 10 minutes; pace per host; per host per day; wait after refusal; 500 owned rows; disk stop); Appendix G (engine hooks; crates).",
+    "SOURCEBOOK_PLAN.md readiness checklist: spike 10 'Hidden app, no bridge call, fixture source | Three slices from the existing scan | Smallest new tick | 12'; spike 11 'From home, plain client name: robots file and control page per first source | Two of three allowed, each with 5 pictures | Fallback order; else subscriptions and hand-ins only | 12'; packet proof 'listing depth and pace (12)'.",
+    "SOURCEBOOK_PLAN.md gates: G3 'packets 4, 5, 6, 9, 12 and 15 extend and rerun' the restore drill; delivery 'packets 5, 12, 14 and every rollback prove the operator's subscription rows byte-identical'.",
+    "SOURCEBOOK_PLAN.md decisions F4 (summary line in packet 12), F6 (manual actions honour pauses and waits; fix and proof in packet 12), F7 (one process-wide gate per host), E19 (listers in the rss asset), E21 (hsscrap URL identity, rss end-state words)."
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) plus O2 to O5 (SOURCEBOOK_PLAN.md topic decisions). Plan question 1 (accept the risk that reading public sites can get the home connection blocked; VoxVulgi stops at the first sign) was answered yes by O1."
+    },
+    {
+      "date": "2026-12-12",
+      "quotes": [
+        "write the wps first so we do not forget and other agents can pick up our work if needed"
+      ],
+      "note": "This contract was written ahead of the packet's start, at 9687f5c, so the work is recorded and any agent can pick it up. It was reviewed independently twice on 2026-12-12 (decisions review-1 and review-2) but is not lead-confirmed; the start checklist below runs first."
+    }
+  ],
+  "depends_on": [
+    "WP-0363 (packet 7, colours) DONE: sb_walk/sb_cell, first_match, depth placeholders.",
+    "WP-0367 (packet 11, capture and gates) DONE at 71bd8eb: capture sequence, startup repair, voxvulgi_gates, host_pacing_gate and address_guard assets, sourcebook_fetch_port, fixture host.",
+    "Plan question 1 answered yes (O1, 2026-12-03).",
+    "Spike 11 and the live canary need the operator's go at the time they run (they send real requests from the home connection) and the client-name decision (open decision 1)."
+  ],
+  "depends_on_rules": [
+    "VV-0356-POLICY-023..028, -034; VV-0356-TD-019, -024..028, -033, -038, -043, -046 (PRODUCT_SPEC.md / TECHNICAL_DESIGN.md 'Sourcebook (WP-0356)')",
+    "VV-0363-POLICY-003, -022, -024; VV-0363-TD-016, -019, -042",
+    "VV-0367-POLICY-008, -009, -017, -021, -026, -027, -028; VV-0367-TD-002, -006, -022, -025, -036, -044, -046, -047, -054",
+    "VV-STARTUP-001..004; VV-DBRUNTIME-003, -005; VV-BRIDGE-001..005"
+  ],
+  "amends_rules": [
+    "VV-0367-TD-044 (engine hooks): the link-pair entry lands here (a site listing gives picture link plus page link), not only in packet 14; packet 14 reuses it.",
+    "VV-0367-TD-025 (name lookup off, public addresses refused): switched on for site-profile slices on non-fixture profiles; fixture origins stay isolated-profile only.",
+    "VV-0367-TD-036 and the NOT_PERMITTED sentence of sourcebook.fetch.start ('Sourcebook fetching starts in a later version'): reworded; fetch.start itself stays a proof command on isolated profiles (open decision 6).",
+    "VV-0367-TD-047: sb_image_source gains the fields of interface.sources; the clock scans it.",
+    "VV-0363 frontend word-ban test (WP-0363 contract, the source test that bans 'Dig deeper' and 'Waiting' outside one manual sentence): amended to allow the packet-12 controls.",
+    "VV-0363-POLICY-024 (Colours manual topic says Waiting and Dig deeper 'come with a later version'): that sentence changes.",
+    "Plan decision E19 (listers as rss-provider-<site> crates in the rss asset): open decision 2, operator.",
+    "Plan VV-0356-TD-008 table list ('sb_publication' in packet 12): open decision 7.",
+    "WP-0367 workspace pins (crate count 15, host 4,450 lines with 4,434 used at 9687f5c): open decision 3.",
+    "VV-0367-TD-044 also says surreal_trial_workers.rs is not edited unless the contract is amended first: this contract is that amendment (scan-tick clock call).",
+    "The gates schema comment and rule that sb_image_source is runtime state, not journaled: amended, since A20 journals and restores it.",
+    "VV-0367-POLICY-009 (one client name, today with no contact): amended if open decision 1's default (a contact) is taken.",
+    "Plan Appendix E's slice ('200 pages or 10 minutes') is kept as written; pictures do not count toward 200."
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-12-wp0368-draft-ahead",
+      "date": "2026-12-12",
+      "by": "lead, on the operator's request of 2026-12-12",
+      "decision": [
+        "1. Written ahead at 9687f5c from the approved plan, the spec rules of WP-0356 to WP-0367, the delivered contracts' open decisions and observations, read-only code research at 9687f5c and current field research. Line numbers cited 'at 9687f5c' will move; the start checklist re-verifies each one.",
+        "2. Status stays BACKLOG and contract_state DRAFT_AHEAD until the operator says start. Nothing in this file authorises code, asset, build or live-network work before then.",
+        "3. Spec rules for this packet (VV-0368-POLICY-nnn, VV-0368-TD-nnn) are written at start, additions only, from interface and acceptance here; the refinement's spec-plan topic lists what they must say. Rules of earlier packets that this packet amends are listed in amends_rules.",
+        "4. Open decisions carry defaults. Items marked 'operator, before start' need the operator's word before the contract is lead-confirmed; the others are the lead's and may be settled at start with evidence.",
+        "5. First site: Wikimedia Commons by default (plan Appendix D order), confirmed or replaced by spike 11's result for the first subject (open decision 4).",
+        "6. Manual-action fix covers every manual image-source admission in the engine (operator Image Archive 'Check now' included), because the plan's rule (F6, VV-0356-POLICY-028) is about the shared admission function; the visible change for the operator's own rows is open decision 5 (operator, before start)."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0368-review-1",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent adversarial review of the five drafts (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS after minors)",
+      "decision": [
+        "B1 spike 11 moved to start step S12-0 (MT-00) before any microtask; open decisions 4 and 9 settled from it; MT-08 is the canary only.",
+        "B2 live off by default: per-site live enablement in the consent record, set from the window after the canary (A31, interface.consent).",
+        "B3 consent window-only on installed profiles for every bridge caller (A32, interface.window_only).",
+        "M1 A10 rewritten: interval-only skip for Manual admissions; Check due sources unchanged; new typed refusal sentence for Manual.",
+        "M2 A05 seeding sequence written (seed and resume through the bridge, graceful exit, relaunch without POST).",
+        "M3 slice is 200 pages (listing requests) or 10 minutes, as Appendix E.",
+        "M4 A27 pass rule 'each with 5 pictures' and the spike's pace added.",
+        "M5 thoroughness field and the three levels' walk modes defined; A09 scenarios per level.",
+        "M6 A13 owner and the reused crates named.",
+        "M7 open decisions 13 (E21 licence) and 14 (Referer) added; POLICY-009 amendment listed.",
+        "M8 A18 proves against the builds before 71bd8eb (5e8bbec and the last installed release).",
+        "M9 packet 12's Waiting kinds defined (interface.waiting, A33).",
+        "M18 one consent record per site (interface.consent, A35), reused by packet 14.",
+        "M19 open decision 15 and S12-6 on the crates near 5,000 lines.",
+        "m1 colours seam corrected to cells.rs:232 and reads.rs:44-48; m3 amendments added; m4 engine never names the lister, settle at the next tick; m5 version wording; m6 word-ban test named; m7 disk stop A34; m19 S12-7."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0368-review-2",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent recheck of review 1 (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS with minors)",
+      "decision": [
+        "1 rollback proof names 5e8bbec and the last installed release everywhere (P18, open decision 10, S12-3).",
+        "2 the live-proof flag on isolated profiles is the only exception to per-domain live enablement (A16, A31, interface.live), so the canary can run.",
+        "3 A31 proven on an isolated profile with a consented, not-enabled fixture site.",
+        "4 window-only controls carry no agent ids on installed profiles (interface.window_only, A32, MT-06 S5, P33).",
+        "5 consent keyed by registrable domain; profiles declare their domains.",
+        "10-12 slice wording, P09 count, MT-08 files and MT-07 proof range corrected; 17 version wording and texts."
+      ]
+    }
+  ],
+  "interface": {
+    "summary": "Planned shape; every name below is a proposal to be confirmed at start (C3). Terms: a site profile is VoxVulgi's shipped description of one public site (hosts, lister, robots handling, class pacing). A site source is one (subject, site, query) row in sb_image_source owned by Sourcebook, mirrored as an sb_source row (via 'site') so colours and books see it. A walk reads one site source from newest to its end (mode 'full') or to the first known item (mode 'new'); it runs as slices (one Sourcebook image job each: 200 pages (listing requests; picture requests do not count) or 10 minutes, whichever first). The clock starts due slices; the settle call records each slice's end.",
+    "site_profiles": {
+      "commons": "Wikimedia Commons. Hosts commons.wikimedia.org (listing, Action API) and upload.wikimedia.org (pictures). Listing: generator=categorymembers (gcmtype=file, gcmsort=timestamp, gcmdir=older, gcmlimit<=50) with prop=imageinfo&iiprop=url|size|sha1|mime|timestamp, paged by the continue block until it is absent (a short or empty page with continue present is not an end); alternative query kind 'depicts' via list=search&srsearch=haswbstatement:P180=Q<id>&srnamespace=6 (offset cap UNVERIFIED around 10,000; a walk that hits it ends 'cut off'). Pictures: the original url from imageinfo with utm_* parameters stripped (open decision 8). Known check before download: Commons sha1 of the current revision recorded per fetched row; equal sha1 for the same page link skips the download. maxlag=5 on every API call; a maxlag or ratelimited answer is a refusal (wait). Robots and API policy: open decision 9, settled from spike 11 at start (S12-0).",
+      "fallbacks": "asiachan, Newsen (packet 14's sites), then Xportsnews, StarNews, OSEN; packet 12 ships exactly one profile."
+    },
+    "lister": "Pure function over one listing answer: (profile, query, cursor, answer bytes) -> {items: [{page_link, picture_link, title, size, mime, sha1, listed_at}], next_cursor | end: 'true_end'}; it never performs HTTP. The crate or asset that owns it is open decision 2. Robots rules (RFC 9309) parsed by a pure function in the same owner; the robots file is fetched once per host per day through the gates client as a page request.",
+    "sources": {
+      "sb_image_source_new_fields": "kind ('page' for WP-0367 fetch.start rows | 'site'), site ('commons'), query_kind ('category'|'depicts'), query (guarded text), subject_id, sb_source_key, mode ('full'|'new'), state ('active'|'paused'), cursor (guarded text or null), walk_id, walk_started_at_ms, slices_in_walk, next_run_at_ms, last_end ('true_end'|'reached_known'|'cut_off'|'blocked'|'empty_unconfirmed'|null), last_end_at_ms, last_end_sentence, thoroughness ('quick'|'normal'|'everything'; default 'normal'), weekly_reads (for Everything: every fourth weekly re-read full), consent_key (the site's consent record, below). All free text through the '~' guard (VV-0362-TD-010) unless WP-0372 has landed.",
+      "sb_source_row": "via 'site', state 'listed', profile_link = canonical site+query link (e.g. 'site:commons/category/<name>'), source_key = first 32 hex of SHA-256 of profile_link (the WP-0361 rule), label = site display name plus query. The key mismatch at 9687f5c (sb_source.source_key 32 hex of the profile link vs sb_image_source.source_id 64 hex of the URL) is bridged by storing sb_source_key on the image-source row.",
+      "cap": "The 500 owned-row cap of WP-0367 counts site sources too."
+    },
+    "engine": {
+      "hooks": [
+        "image_batch.rs: link-pair entry (capture one picture by picture link plus page link, without crawling its page); normal-end reasons (true_end from the lister, reached_known when mode 'new' meets a known item, cut_off when a slice limit, a daily cap or the lister's offset cap ends the slice with a cursor kept); a 10-minute slice clock beside max_pages; the lister-driven loop (page request -> lister -> link-pair captures) behind a defaulted ImageAcquisition method so operator jobs are untouched.",
+        "surreal_trial_images.rs: (a) the manual-admission fix: image_refresh_allowed and enqueue_image_subscription stop returning 'allowed' for Manual before the pause and next-allowed tests (at 9687f5c :264-275 and :287-291); Manual skips only the interval (image_subscription_due's elapsed-interval test, :387-392); (b) the Sourcebook site-slice enqueue (an ENQUEUE_SOURCEBOOK_IMAGE variant with the site fields and the job lane of open decision 10).",
+        "surreal_trial_workers.rs: the scan tick (IMAGE_SUBSCRIPTION_SCAN_INTERVAL 60 s, run_worker at 9687f5c :745-797) also calls the Sourcebook clock through the fetch port after schedule_desktop_image_subscriptions, under the same Scheduled admission (automatic checking on, queue not paused, dispatch allowed, recurring not paused); no new thread or timer (spike 10's 'smallest new tick').",
+        "sourcebook_fetch_port.rs: the port gains the clock and settle entries (kernel trait methods, defaulted so the engine compiles without the host).",
+        "The engine never names the lister or the dig crate: it calls only kernel fetch-port methods (the engine depends only on voxvulgi_kernel and its Cargo.toml stays frozen)."
+      ],
+      "files_never_by_default": "jobs.rs and product/engine/src/jobs/, the work store, the store client, image_subscriptions.rs, surreal_parity_installed_sources.rs (its direct Manual call at 9687f5c :569-580 inherits the fix through enqueue_image_subscription; confirm at start), engine Cargo.toml and Cargo.lock.",
+      "budgets": "Set at start from measured diffs, as in WP-0367 (image_batch.rs +260 and surreal_trial_images.rs +230 were the packet-11 budgets)."
+    },
+    "clock": "Every scan tick: read active site sources whose next_run_at_ms <= now and whose host has no wait (host gate state), at most one Sourcebook job at once (WP-0367 job slot), oldest next_run first; enqueue one slice. A source with an unfinished walk gets next_run = slice end + 5 minutes; after a clean end (true_end or reached_known) next_run = end + 7 days. Thoroughness (VV-0356-TD-027): Quick reads new items only: its first walk is mode 'new' from the newest item back to the first known item or 200 pages, then weekly 'new'; Normal reads to the true end once ('full'), then weekly 'new'; Everything is Normal with every fourth weekly read 'full'. A site with no live_enabled_at_ms is never scheduled on a non-fixture profile (B2). Nothing runs while the app is closed, in Safe Mode, with automatic checking off (config/subscription_auto_sync.txt) or with the queue paused.",
+    "settle": "Called once per Sourcebook slice job at its end, off the engine's write lock and outside any engine transaction (VV-0356-TD-026; lock order save lock then write lock, VV-0356-TD-019): reads the job's end reason, counts and cursor; writes sb_image_source (cursor, last_end, next_run_at_ms, slices_in_walk), one sb_walk row with via 'crawler' for the source (slots 'last' and 'clean' as packet 7), recomputes the subject's cells (the existing colour sync) and the summary counters. Idempotent by job id (a second settle of the same job changes nothing). A crash between job end and settle is repaired at the next tick (settle pending jobs first). Trigger (review m4): the next clock tick settles every ended Sourcebook slice job not yet settled (by job id), so the installed path that bypasses run_trial_images (WP-0367 observation O6) is covered; the FetchPort job_end call may settle early, never instead.",
+    "colours": "voxvulgi_walks: crawler walks count as measured reads of their sb_source (covered when the walk read back past the event day with a clean end; starts_after when a true end's oldest item is later than the day; open otherwise); the hard-coded false passed as fetchable_link_left at voxvulgi_walks/src/cells.rs:232 (first_match(.., false); parameter declared at voxvulgi_annotations/src/depth.rs:110) becomes true when a reachable site source is open; the reserved end word reached_known is written; depth's action and waiting placeholders (voxvulgi_walks/src/reads.rs:44-48, 'stay null: packet 12') carry 'dig' and the Waiting sentence with next try time. Proposed sources stay packet 15's.",
+    "commands": [
+      {
+        "name": "sourcebook.site.list",
+        "effect": "Read",
+        "answer": "shipped site profiles with host state (next allowed time, today's counts) and whether live fetching is on"
+      },
+      {
+        "name": "sourcebook.site_source.add",
+        "effect": "Write",
+        "input": "{subject_id, site, query_kind, query}",
+        "answer": "{source_id, sb_source_key, created}",
+        "refusals": "unknown site; query empty or over 300 characters; robots or policy refusal recorded for the site; owned-row cap; a seat can never call it; on installed profiles a new site's consent is window-only (interface.window_only)"
+      },
+      {
+        "name": "sourcebook.site_source.set",
+        "effect": "Write",
+        "input": "{source_id, state: active|paused, thoroughness?}"
+      },
+      {
+        "name": "sourcebook.site_source.dig",
+        "effect": "Write",
+        "input": "{source_id}",
+        "answer": "{job_id} or BUSY {retry_after_ms, sentence}",
+        "note": "Dig deeper and re-walk ({rewalk: true} starts mode 'full' from the newest item). Skips only next_run_at_ms; refused during a pause or a host wait (gate check_manual)."
+      },
+      {
+        "name": "sourcebook.summary",
+        "effect": "Read",
+        "answer": "{sources_read, new_pictures, events, waiting, since_ms}"
+      },
+      {
+        "name": "sourcebook.summary.seen",
+        "effect": "Write",
+        "input": "{at_ms}",
+        "note": "marks the summary line read; one sb_meta row"
+      },
+      {
+        "name": "sourcebook.site.consent",
+        "effect": "Write",
+        "input": "{site_key, grant | revoke | enable_live}",
+        "note": "window-only on installed profiles; enable_live only after the canary record for that site exists"
+      }
+    ],
+    "frontend": [
+      "Subjects tab, per subject: 'Public sites' block listing site sources with state, last end sentence, next run; 'Add a site' asks the operator's yes in plain words naming the site and the risk sentence of plan question 1; Pause / Resume per source.",
+      "Calendar: one summary line between the top controls and the quick-add line (CalendarTab.tsx at 9687f5c :403-418): 'VoxVulgi looked through N sources and found M new pictures for K events.' plus 'J things are waiting for you.' when J > 0; measured since the operator last saw it.",
+      "Event depth (EventDepth.tsx / DepthMark.tsx): 'Waiting' with its sentence and 'next try HH:MM' on top when a source needs the operator or a host waits; 'Dig deeper' only where a source is open and no wait runs (hidden during a wait).",
+      "Image Archive list: Sourcebook rows never appear (VV-0367-POLICY-021); operator rows' Check now shows the wait sentence instead of starting during a pause or next-allowed wait (open decision 5).",
+      "Every control carries data-agent-action-id and effect class; ids in the SB_IDS block owned by this packet."
+    ],
+    "manual": "Topic 'Colours' (VV-0363-POLICY-024, at most 400 words) and topic 'How Sourcebook fetches' updated: walks and their ends, the clock, Waiting, Dig deeper, the summary line, the site's yes; the wp0367 and wp0366 manual tests that pin titles and order stay green (no new topic) unless the lead decides a new topic, then both tests are amended in the same microtask.",
+    "live": "Name lookup and public addresses turn on for a request only when its domain's consent record has live_enabled_at_ms, on any profile; the single exception is an isolated --agent-headless profile launched with the explicit live-proof flag, used only for spike-style proofs and the canary (A28). Fixture origins stay isolated-only and are gated by consent and live enablement like any site (proofs seed both through the isolated bridge). The refused-domain list (provider, X, Weibo image servers) is re-checked against current DNS names before the canary (WP-0367 open decision 4: TikTok CDN names and ggpht.com NOT_INSPECTED).",
+    "restore": "Journal lines and restore cover sb_fetched and sb_image_source (WP-0367 open decision 13; VV-0367-POLICY-008 'from packet 12 on'); the G3 drill is extended and rerun.",
+    "limits": "Appendix E values: page every 2 s, picture every 1 s, one request in flight per host, 2,000 pages and 5,000 pictures per host per day, wait after refusal 1 h doubling to 1 day (the site's own wait wins), slice 200 pages (listing requests) or 10 minutes, 500 owned rows, disk stop below 20 GB (database volume) or 25 GB (data disk). Unverified until the canary; the canary records measured values.",
+    "consent": "One consent record per registrable domain, created here and reused by packet 14's tick (review M18; recheck 5): sb_site_consent {domain (registrable domain, per packet 14's public-suffix rule; Commons is wikimedia.org, covering commons.wikimedia.org and upload.wikimedia.org), granted_at_ms, granted_by 'operator', live_enabled_at_ms (null until the site's canary passes and the operator enables it, B2), revoked_at_ms}. A site profile declares its domains; a profile is consented and live only when every domain it fetches from is. A second query or a second subject on a consented site needs no new yes. Revoking stops every walk, hand-in and test read at that domain at its next request (end cut_off, cursor kept). Journaled.",
+    "window_only": "On installed profiles, consent (sourcebook.site_source.add for a new site, sourcebook.site.consent, live enablement) is window-only: the bridge answers NOT_PERMITTED 'The operator approves a site from the window.' for every bridge caller, full token included (the WP-0362 import precedent: store_calendar.rs:233 wp0362_safe_mode_and_window_only_import). Isolated profiles allow it through the bridge for proofs (review B3). Controls that grant consent or move toward reading (consent grant, enable_live, tick, operator hand-in, Resume reading, proposals.decide, seat_day.reject) carry no data-agent-action-id or effect class on installed profiles, so /agent/ui_action cannot drive them; they carry ids only on isolated --agent-headless profiles (the VV-0365-TD-048 precedent: BroughtInTab.tsx:96, CalendarImport.tsx 'isolated' gate). Proof: ui_audit on an installed-kind hidden profile (--surreal-installed-profile-proof) lists none of them.",
+    "waiting": "Packet 12 defines the first 'waiting for you' kinds (review M9), each with a stable code, one plain sentence and since-time, computed from rows: source_blocked (a site source's last end is blocked by a challenge page, a 403 or a robots refusal that needs the operator's look), site_consent_needed (a site source exists for a site whose live enablement waits for the operator), disk_low (collecting stopped by the disk limit). A host wait after a 429 is not 'waiting for you': it shows 'next try HH:MM' (plan topic method). sourcebook.summary's waiting count reads exactly this set; packet 13 adds kinds.",
+    "mentions": "Plan rule (Appendix B): 'If the crawler cannot hand over page text, only the old-list half ships.' At 9687f5c the crawler hands over no page text; packet 12 does not add it (open decision 11), so 'Mentioned, not listed' ships only from old-job claims, in packet 15 (WP-0371)."
+  },
+  "acceptance": [
+    "A01. Start checklist C1 to C9 done and recorded (decision start-facts; spec sections written additions-only; review PASS; lead-confirm).",
+    "A02. Site profile 'commons' and its lister: fixture listing answers (category and depicts kinds, continue present on a short and on an empty page, final page without continue, filehidden entries, utm parameters on urls) give exactly the expected items and cursor; no HTTP in the lister (a test proves it compiles without the HTTP client).",
+    "A03. Robots: RFC 9309 parse of fixture robots files (allow/disallow precedence, longest match, the client token and '*', missing file = allowed, 5xx = treated as refusal per RFC 9309) with a table test; the robots file is requested at most once per host per day and through the host gate as a page request; the outcome for the shipped profile follows open decision 9.",
+    "A04. Site sources: sourcebook.site_source.add writes one sb_image_source row (kind 'site') and one sb_source row (via 'site', listed) with the WP-0361 key rule; a second add of the same (subject, site, query) answers created false; the 500-row cap counts site rows; a seat cannot call it (not in SEAT_ALLOWED_COMMANDS; refusal proven).",
+    "A05. Spike 10 (P05): on an isolated hidden profile with a fixture site: (1) launch, add the fixture site source, record its consent and live enablement for the fixture origin, resume the queue (a new data folder starts paused), all through the bridge; (2) shut down gracefully; (3) relaunch and make no POST (GET /agent/health, /agent/state and /agent/capabilities reads allowed) and no window input. Three consecutive slices start from the existing 60-second scan and settle; the trace shows three sourcebook_fetch_job rows and three settle rows; the window was never shown.",
+    "A06. Slices end at 200 pages (listing requests; picture requests do not count, plan Appendix E) or 10 minutes, whichever first (fixture with a slow listing proves the time limit; a long listing proves the count); the cursor resumes exactly at the next item; no item is fetched twice across slices (sb_fetched counts).",
+    "A07. Walk ends: each of true_end, reached_known (mode 'new'), cut_off (daily cap; lister offset cap), blocked (429, 403, challenge page), empty_unconfirmed is produced by one fixture scenario and recorded in sb_image_source.last_end and sb_walk; blocked is never recorded or shown as empty.",
+    "A08. Settle: runs outside the engine write lock (a test holds the write lock for 5 s and shows settle does not wait inside it; lock-order assertion on, as spike 5); idempotent by job id; a kill between job end and settle is settled at the next tick.",
+    "A09. Clock: due sources start in next_run order; one Sourcebook job at a time whatever the image track limit (track limit 4 in the proof); 5-minute next run while a walk is unfinished, 7 days after a clean end; one scenario per thoroughness level (Quick: first walk 'new' and weekly 'new'; Normal: 'full' then weekly 'new'; Everything: every fourth weekly read 'full'); nothing starts with automatic checking off, in Safe Mode, with the queue paused, for a paused source, or for a site without live enablement on a non-fixture profile (five scenarios).",
+    "A10. Manual-action fix (plan row proof). Manual admissions (sourcebook.site_source.dig, its rewalk form, and the operator's Image Archive 'Check now' and 'Check selected', which use the Manual admission): with a 429 wait on the host, with the queue paused, or with the row's next-allowed time in the future, each refuses with a sentence naming the wait and the next time (a new refusal answer: today Manual returns Ok(Vec::new()) only for archived, stopped or out-of-scope rows, so the sentence comes from a new typed refusal in enqueue_image_subscription, surfaced by the Tauri command and ImageSubscriptions.tsx); with only the interval not yet elapsed each starts. 'Check due sources' (Due admission) is unchanged: a row whose interval has not elapsed is not due and is skipped silently, as today. Engine tests cover Manual, Due and Scheduled before and after; Due and Scheduled results are identical before and after.",
+    "A11. Dig deeper hides during a wait and shows only where a source is open; Waiting shows its sentence and next try time (ui_audit rows and snapshots on fixtures).",
+    "A12. Colours: a site source's walks change event cells per the five-row rule: covered (green 'Dug: N of M known sources'), starts_after (grey 'Before her archives start'), open (amber 'Partly' with fetchable_link_left true); the existing subscription-only cells are unchanged for subjects without site sources (byte-identical cells_json before and after on the WP-0363 fixtures).",
+    "A13. Fetched pictures enter the subject's book and are placed by date on confirmed events only (packet 6 rule: event day to two days after, exactly one confirmed event; candidates never), else on their own day; the upload timestamp is an upper bound. Owner: MT-03 calls the existing book-sync and by-date placement functions of voxvulgi_subjects and voxvulgi_calendar through their public APIs (names fixed at C3); if either needs a change, the lead adds that file to MT-03's files_edit before work (review M6).",
+    "A14. Summary line: counts equal an independent row read (sb_fetched since the seen mark, distinct events of their placements, sources with a settled slice); hidden when nothing is new and nothing waits; sourcebook.summary.seen moves the mark.",
+    "A15. Link-pair entry: a picture link plus page link is captured through the WP-0367 capture sequence without fetching the page; refused domains and the address guard apply to the picture link; operator image jobs are unchanged (the WP-0367 image_batch tests and k5/k12/k13 pass).",
+    "A16. Live switch: a request to a non-fixture domain may resolve names and reach public addresses only when that domain's consent record has live_enabled_at_ms, except on an isolated profile launched with the live-proof flag (the canary, A28); WP-0367's fetch.start keeps its isolated-profile limit (open decision 6); fixture origins remain refused on the installed profile; a DNS-rebinding scenario with a resolver that answers a private address on the second lookup is refused (VV-0367-POLICY-026 live half).",
+    "A17. Refused-domain list re-checked against current names before the canary (TikTok CDNs, ggpht.com); result recorded.",
+    "A18. Rollback safety (VV-0367-TD-046, WP-0367 open decision 15): a queued or failed Sourcebook slice job is never run as an ordinary image batch by a build without the Sourcebook rules (the builds before 71bd8eb: the WP-0366 build at 5e8bbec, and the last installed release) or by the operator's 'Retry selected failed downloads'. Proof: that build's claim query (read from its source at 5e8bbec) shown not to select the lane of open decision 10, and a run of the 5e8bbec artifact on a profile copy holding a queued slice job leaves it unclaimed (review M8).",
+    "A19. Operator rows byte-identical: image_subscription, subscription and provider rows of the proof profile hashed before and after every proof run (plan delivery rule for packet 12).",
+    "A20. Restore: sb_fetched and sb_image_source journaled and restored; the G3 drill extended and rerun on a fresh profile (every journaled kind restores; counts match).",
+    "A21. Typed strings: every new free-text field (query, cursor, sentences, links) round-trips exactly through the pinned server with the risky shapes of VV-0362-TD-010's A09 list (or WP-0372's fix if it landed first).",
+    "A22. Startup order kept (VV-STARTUP-001..004): no Sourcebook clock or settle before database ready; packaged hidden-app startup proof.",
+    "A23. Shutdown joins the slice worker before the store stops (VV-DBRUNTIME-005); a slice running at exit ends cut_off with its cursor kept.",
+    "A24. Frontend: Public sites block, add with the operator's yes, pause/resume, summary line, Waiting, Dig deeper: ui_audit, snapshot and dump on the isolated profile; no card; fits 800x600; every control has its action id and effect class; the WP-0363 word-ban test amended.",
+    "A25. Manual topics 'Colours' and 'How Sourcebook fetches' updated within their word limits; the manual tests that pin topic order pass.",
+    "A26. Workspace and size rules: crate count, host lines and per-crate limits per open decision 3; ureq stays >=3.2.0,<3.3.0; only voxvulgi_gates names ureq; workspace_rules.rs green.",
+    "A27. Spike 11 (start step S12-0, operator go): from the home connection with the decided client name, for Commons, asiachan and Newsen: robots file and one control page each (no listing walk), at most 10 requests per site, one request in flight, a request every 2 s, stop at the first refusal; result per site (allowed / refused / challenge) and the count of pictures of the first subject reachable without extra requests. Pass (plan readiness table): two of three allowed, each with 5 pictures. Recorded in the proof folder and in the plan's unverified list; open decisions 4 and 9 are settled from it before MT-01 starts.",
+    "A28. Live canary (P27, operator go): one slice of the chosen first site for the first subject on an isolated profile with the live flag; at most 50 requests; measured pace, answer sizes, refusals and stored pictures recorded; the operator's live profile untouched (listing before and after). The measured values update the limits table or are recorded as confirmed.",
+    "A29. Core build with the version assigned at start (0.2.1 at 9687f5c) kept; BUILD_CHANGELOG.md, package.json, tauri.conf.json unchanged (hashes before/after); desktop.exe SHA-256 recorded.",
+    "A30. Proof bundle: evidence.json, expected.json written before the runs, summary.md by the lead, operator smoke added to the stop-2 list (the Public sites block, the summary line, Waiting and Dig deeper on the installed app).",
+    "A31. Live off by default (review B2; recheck 3): on an isolated profile with a fixture site whose domain has consent but live_enabled_at_ms null (seeded through the isolated bridge), three scan ticks make zero requests to it (fixture log and trace); after enable_live they start; on the installed profile enable_live is window-only and accepted only when the canary record for that domain exists (A28) and the operator says go. The live-proof flag is the only exception and is refused on non-isolated profiles.",
+    "A32. Window-only consent (review B3; recheck 4): on an installed-kind profile, sourcebook.site_source.add for a new site and sourcebook.site.consent grant/revoke/enable_live are refused through /agent/command with the full bridge token (NOT_PERMITTED, sentence 'The operator approves a site from the window.') and with a seat key; their controls carry no agent action id there, so ui_audit lists none and /agent/ui_action cannot reach them; they succeed from the window path; refusal rows in the trace.",
+    "A33. Waiting kinds of packet 12 (review M9): source_blocked, site_consent_needed and disk_low each enter and leave the set on fixtures; a host wait after a 429 shows 'next try HH:MM' and is not a Waiting item; sourcebook.summary's waiting count equals an independent read.",
+    "A34. Disk stop (review m7): with the data-disk free space below the collecting limit (fixture-injected free-space reading), no clock-started slice begins, a running slice ends cut_off with its cursor kept, and disk_low is Waiting.",
+    "A35. Consent record (review M18): one record per site; a second subject or query on a consented site needs no new yes; revoke stops walks at that site at the next request; journaled and restored."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0368-MT-00",
+      "title": "Spike 11 from home (start step S12-0, operator go): robots file and one control page per candidate site; settles open decisions 4 and 9",
+      "status": "BACKLOG",
+      "owner_scope": "A proof script outside the product (Python, stdlib HTTP, one request in flight, 2 s pace, stop at first refusal) and its record in wp_runs/WP-0368/live/spike11/; no product code; no request before the operator's go and the client-name decision.",
+      "depends_on": [
+        "Start checklist C1 to C6; open decision 1 settled; the operator's go recorded with a quote"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0368/live/spike11/"
+      ],
+      "files_edit": [],
+      "steps": [
+        "S1 script with the request cap and pace; dry run against the fixture host",
+        "S2 run on the operator's go",
+        "S3 lead settles open decisions 4 and 9 from the record"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A27"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-01",
+      "title": "Lister and robots owner (per open decision 2): Commons lister and RFC 9309 robots parser as pure functions with fixture tests",
+      "status": "BACKLOG",
+      "owner_scope": "The owner chosen by open decision 2 (default: a new std-only asset under assets/ in the asset repository, published through the create-assets helper; or a module of voxvulgi_gates if the operator keeps listers in VoxVulgi). No HTTP.",
+      "depends_on": [
+        "Lead-confirm; open decision 2 settled; MT-00's record (site chosen, robots ruling)"
+      ],
+      "files_create": [
+        "the owner's crate files; fixture answers (category, depicts, continue cases, filehidden)"
+      ],
+      "files_edit": [
+        "assets-index.yaml and generated inventory (asset case)"
+      ],
+      "steps": [
+        "S1 before-use bootstrap and parity (asset case)",
+        "S2 stubs: lister and robots signatures; STUBS_READY.txt",
+        "S3 implement and test (A02, A03 tables)",
+        "S4 publish (asset case), fetch fresh and reread, parity after"
+      ],
+      "tests_to_add": [
+        "lister table tests",
+        "robots table tests"
+      ],
+      "verification": [
+        "the owner's tests pass offline with toolchain 1.91.1"
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A03",
+        "A26"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-02",
+      "title": "Kernel ports and engine hooks: link-pair entry, normal-end reasons, 10-minute slice clock, lister-driven loop, manual-admission fix, scan-tick clock call, site-slice enqueue and job lane",
+      "status": "BACKLOG",
+      "owner_scope": "voxvulgi_kernel (fetch_port.rs trait additions, defaulted) and the engine files named in interface.engine.hooks only; budgets set at start.",
+      "depends_on": [
+        "Lead-confirm; MT-01 stubs (signatures)"
+      ],
+      "files_create": [
+        "product/engine/src/sourcebook_slice_tests.rs (new tests)"
+      ],
+      "files_edit": [
+        "product/crates/voxvulgi_kernel/src/fetch_port.rs",
+        "product/engine/src/image_batch.rs",
+        "product/engine/src/surreal_trial_images.rs",
+        "product/engine/src/surreal_trial_workers.rs",
+        "product/engine/src/sourcebook_fetch_port.rs"
+      ],
+      "steps": [
+        "S1 baseline: WP-0367 image tests and k5/k12/k13 green before any edit",
+        "S2 kernel stubs; STUBS_READY.txt",
+        "S3 manual-admission fix with Manual/Due/Scheduled tests (A10)",
+        "S4 link-pair entry, end reasons, slice clock (200 pages or 10 minutes), lister loop through kernel port methods only (A06, A07, A15)",
+        "S5 scan-tick call and enqueue with lane (A05, A09, A18)",
+        "S6 rerun baseline tests"
+      ],
+      "tests_to_add": [
+        "admission tests",
+        "link-pair tests",
+        "end-reason tests",
+        "slice limit tests"
+      ],
+      "verification": [
+        "engine image_batch and sourcebook_fetch tests; k5, k12, k13"
+      ],
+      "acceptance_refs": [
+        "A06",
+        "A07",
+        "A09",
+        "A10",
+        "A15",
+        "A18",
+        "A23"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-03",
+      "title": "Dig crate (per open decision 3): site sources, consent record, clock, settle, Waiting kinds, summary, commands, restore lines; book and placement calls",
+      "status": "BACKLOG",
+      "owner_scope": "The crate chosen by open decision 3 (default new crate voxvulgi_dig) plus its schema step; restore and journal additions in their crates.",
+      "depends_on": [
+        "MT-01 and MT-02 stubs"
+      ],
+      "files_create": [
+        "product/crates/voxvulgi_dig/ (default)"
+      ],
+      "files_edit": [
+        "voxvulgi_journal (kinds), voxvulgi_restore (fetch rows), voxvulgi_gates/src/schema.rs (sb_image_source fields) as listed at start",
+        "voxvulgi_subjects and voxvulgi_calendar only if A13's calls need a change, added by the lead first"
+      ],
+      "steps": [
+        "S1 stubs; STUBS_READY.txt",
+        "S2 site sources and commands (A04)",
+        "S3 clock and settle (A08, A09)",
+        "S4 summary (A14)",
+        "S5 restore and G3 drill fixture (A20)",
+        "S6 typed-strings round trip (A21)"
+      ],
+      "tests_to_add": [
+        "store tests on the pinned server (ignored by default, run in the bundle)"
+      ],
+      "verification": [
+        "crate tests; ignored store tests"
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A08",
+        "A09",
+        "A13",
+        "A14",
+        "A20",
+        "A21",
+        "A31",
+        "A33",
+        "A34",
+        "A35"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-04",
+      "title": "Colours and walks: crawler walks, reached_known, fetchable_link_left, depth action and waiting",
+      "status": "BACKLOG",
+      "owner_scope": "voxvulgi_walks and voxvulgi_annotations/src/depth.rs only.",
+      "depends_on": [
+        "MT-03 stubs"
+      ],
+      "files_create": [],
+      "files_edit": [
+        "product/crates/voxvulgi_walks/src/{cells.rs (:232), reads.rs (:44-48), measure.rs, rows.rs}",
+        "product/crates/voxvulgi_annotations/src/depth.rs (only if the parameter's meaning changes)"
+      ],
+      "steps": [
+        "S1 baseline cells_json on WP-0363 fixtures",
+        "S2 crawler walk measurement",
+        "S3 depth action/waiting",
+        "S4 byte-identical baseline for subscription-only subjects"
+      ],
+      "tests_to_add": [
+        "five-row colour tests with site walks"
+      ],
+      "verification": [
+        "walks and annotations tests"
+      ],
+      "acceptance_refs": [
+        "A12"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-05",
+      "title": "Host and window wiring: install, registry chain, live address policy, capabilities, Tauri commands",
+      "status": "BACKLOG",
+      "owner_scope": "voxvulgi_sourcebook_host (within its line limit), product/desktop/src-tauri files named at start.",
+      "depends_on": [
+        "MT-02 and MT-03 report done"
+      ],
+      "files_create": [],
+      "files_edit": [
+        "voxvulgi_sourcebook_host/src/{registry.rs, lib.rs, fetch.rs}",
+        "voxvulgi_gates/src/{guard.rs, fetcher.rs}",
+        "src-tauri/src/{surreal_desktop_mode.rs, sourcebook_commands.rs, surreal_desktop_bridge.rs}",
+        "voxvulgi_kernel/tests/workspace_rules.rs (per open decision 3)"
+      ],
+      "steps": [
+        "S1 wiring",
+        "S2 live policy and DNS-rebinding test (A16)",
+        "S3 seat refusal test (A04)",
+        "S4 workspace rules (A26)",
+        "S5 window-only consent refusals with the full token and a seat (A32)"
+      ],
+      "tests_to_add": [
+        "registry name and count pins",
+        "live policy tests"
+      ],
+      "verification": [
+        "host bundled tests; src-tauri tests"
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A16",
+        "A22",
+        "A26",
+        "A32"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-06",
+      "title": "Frontend and manual: Public sites block, add with yes, pause/resume, summary line, Waiting, Dig deeper, manual topics",
+      "status": "BACKLOG",
+      "owner_scope": "product/desktop/src/features/sourcebook/ files named at start, agentManual.json, the WP-0363 word-ban test, new frontend tests.",
+      "depends_on": [
+        "MT-03 command stubs"
+      ],
+      "files_create": [
+        "product/desktop/tests/wp0368*.test.ts"
+      ],
+      "files_edit": [
+        "SubjectsTab and related components",
+        "CalendarTab.tsx",
+        "EventDepth.tsx, DepthMark.tsx",
+        "galleryModel.ts (SB_IDS block)",
+        "agentManual.json",
+        "product/desktop/tests/wp0363Contract.test.ts (the guard test at :203-219 whose NEW_FILES loop bans 'Dig deeper|Waiting'; amend only for files this packet edits)"
+      ],
+      "steps": [
+        "S1 stubs with action ids",
+        "S2 screens",
+        "S3 manual",
+        "S4 tests that read the edited files",
+        "S5 window-only controls get their agent ids only on isolated profiles (recheck 4)"
+      ],
+      "tests_to_add": [
+        "contract tests for ids, wording, word limits"
+      ],
+      "verification": [
+        "frontend tests that read files this packet edits"
+      ],
+      "acceptance_refs": [
+        "A11",
+        "A24",
+        "A25",
+        "A32"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-07",
+      "title": "Spec S0, fixture site (listing, robots, slow and long listings, waits, rebinding resolver), core build, hidden-app proofs P01 to P25 and P28 to P33, rollback proof, summary text",
+      "status": "BACKLOG",
+      "owner_scope": "Spec additions (S0), proof scripts and fixtures in wp_runs/WP-0368/, this contract's status fields. No product code.",
+      "depends_on": [
+        "S0 with lead-confirm; S1 when MT-01 to MT-06 report done"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0368/ (scripts copied from WP-0367 and extended, fixtures/expected.json, p01_... folders)"
+      ],
+      "files_edit": [
+        "governance/spec/PRODUCT_SPEC.md and TECHNICAL_DESIGN.md (additions only)",
+        "this contract (status fields, by a round-trip script)"
+      ],
+      "steps": [
+        "S0 spec",
+        "S1 bundled tests and core build",
+        "S2 expected.json before runs; profiles bootstrapped",
+        "S3 proofs P01-P25 hidden; queue_paused read at launch and close",
+        "S4 evidence and summary text for the lead"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A01",
+        "A05",
+        "A10",
+        "A11",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A22",
+        "A23",
+        "A24",
+        "A29",
+        "A30",
+        "A31",
+        "A32",
+        "A33",
+        "A34"
+      ]
+    },
+    {
+      "id": "WP-0368-MT-08",
+      "title": "Live canary (operator go at that time); live enablement of the chosen site from the window",
+      "status": "BACKLOG",
+      "owner_scope": "Proof scripts and records in wp_runs/WP-0368/live/; no product code; no request before the operator's go; stop at the first refusal.",
+      "depends_on": [
+        "MT-07 S3 done; MT-00's record; the operator's go recorded with a quote"
+      ],
+      "files_create": [
+        "product/desktop/build_target/tool_artifacts/wp_runs/WP-0368/live/canary/"
+      ],
+      "files_edit": [],
+      "steps": [
+        "S1 canary per A28 on an isolated profile with the live flag",
+        "S2 limits recorded",
+        "S3 the operator enables live fetching for that site from the window (A31)"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A17",
+        "A28",
+        "A31"
+      ]
+    }
+  ],
+  "proofs": "P01 launch and capabilities; P02 site profile list; P03 add site source (and seat refused); P04 duplicate add; P05 spike 10 (three slices from the scan, hidden, untouched); P06 slice limits; P07 walk ends (five scenarios); P08 settle outside the write lock and crash-settle; P09 clock rules (five no-run scenarios, three thoroughness levels, track limit 4, one job at a time); P10 manual-action fix (429 wait, pause, interval) for Dig deeper, re-walk and operator Check now; P11 Dig deeper/Waiting UI; P12 colours from site walks and baseline cells unchanged; P13 placement by date; P14 summary line; P15 link-pair entry; P16 live switch and DNS rebinding; P17 refused-domain re-check; P18 rollback lane against the 5e8bbec build and the last installed release; P19 operator rows byte-identical; P20 restore and G3 drill; P21 typed strings; P22 startup order; P23 shutdown mid-slice; P24 frontend audit/snapshot/dump; P25 manual; P26 spike 11 (start step, operator go); P27 live canary (operator go); P28 live off by default; P29 window-only consent; P30 Waiting kinds; P31 disk stop; P32 consent record. P33 window-only controls absent from ui_audit on an installed-kind profile.",
+  "parallel_work_rule": "MT-00 (spike 11) runs at start, before any other microtask. After lead-confirm: MT-01 and MT-02 start in parallel on disjoint files; MT-03 and MT-06 start when MT-01/MT-02 publish stubs; MT-04 when MT-03's stubs exist; MT-05 when MT-02 and MT-03 report done; MT-07 S1 when MT-01 to MT-06 report done; MT-08 only after MT-07's hidden proofs pass and with the operator's go. No microtask edits another's files; engine files are MT-02's alone; workspace_rules.rs is MT-05's alone; agentManual.json is MT-06's alone. Cargo runs never overlap (shared absolute cargo_cache). A needed change to interface stops the microtask until the lead updates this file.",
+  "files": [
+    "Lister/robots owner per open decision 2 (default: a new asset under assets/ in the asset repository)",
+    "product/crates/voxvulgi_kernel/src/fetch_port.rs; tests/workspace_rules.rs",
+    "product/engine/src/{image_batch.rs, surreal_trial_images.rs, surreal_trial_workers.rs, sourcebook_fetch_port.rs, sourcebook_slice_tests.rs (new)}",
+    "product/crates/voxvulgi_dig/ (new, open decision 3) or the crate decided",
+    "product/crates/voxvulgi_gates/src/{schema.rs, guard.rs, fetcher.rs}",
+    "product/crates/voxvulgi_walks/src/*; voxvulgi_annotations/src/depth.rs; voxvulgi_journal and voxvulgi_restore (fetch kinds and rows)",
+    "product/crates/voxvulgi_sourcebook_host/src/{registry.rs, lib.rs, fetch.rs}",
+    "product/desktop/src-tauri/src/{surreal_desktop_mode.rs, sourcebook_commands.rs, surreal_desktop_bridge.rs}",
+    "product/desktop/src/features/sourcebook/* (files named at start); src/lib/agentManual.json; tests",
+    "product/Cargo.lock; product/desktop/src-tauri/Cargo.lock (local crates only, plus the asset revision)",
+    "governance/spec/PRODUCT_SPEC.md and TECHNICAL_DESIGN.md (additions only); this contract and its refinement",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0368/"
+  ],
+  "files_never_touched": [
+    "product/engine/src/jobs.rs and product/engine/src/jobs/; the work store; the store client; image_subscriptions.rs; surreal_parity_installed_sources.rs (unless the start facts prove an edit is needed, then the lead amends this contract first)",
+    "product/engine/Cargo.toml and Cargo.lock; product/library-query/",
+    "package.json, tauri.conf.json, src-tauri/Cargo.toml (no new plugin in this packet)",
+    "governance/release/BUILD_CHANGELOG.md; CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only listings only; never a credential, cookie, token, seat or bridge file)",
+    "D:\\Projects\\Image_sourcing\\ (old jobs); D:\\Obsidian\\",
+    "every operator subscription, provider, image-subscription, job and library row except rows this packet's proofs create on isolated profiles",
+    "Ferric_Forager and every asset not named by open decision 2"
+  ],
+  "open_decisions": [
+    "1. (operator, before start) Client name. WP-0367 ships 'VoxVulgi/<version> (personal archive)' with no contact. Wikimedia's User-Agent policy (foundation.wikimedia.org Policy:Wikimedia_Foundation_User-Agent_Policy, edited 2026-03-27) wants '<client>/<version> (<contact: URL, email or User:name>) <library>/<version>' and calls generic agents refusable; its 2026 rate-limit page gives an unidentified client 10 requests a minute versus 200 for a compliant bot. A page every 2 s is 30 a minute: over the unidentified limit. Default: add a contact the operator chooses (a URL or a Commons user name; never the operator's email unless the operator types it), one string for every site (VV-0367-POLICY-009 'never changed after a refusal'). Alternative: keep the name and drop Commons as first site.",
+    "2. (operator, before start) Where listers live. Plan decision E19 says rss-provider-<site> crates in the rss asset. Facts at 9687f5c: rss's ProviderPort is async (Pin<Box<dyn Future>>) while voxvulgi_gates forbids tokio; rss pins serde_json =1.0.151 and scraper =0.29.0 exactly while VoxVulgi's locks hold 1.0.149 and 0.24.0; adding a site needs a new Provider enum variant (an rss contract change); rss sits at the top of the asset repository, not under assets/. Default: a new std-only asset under assets/ (listers and robots as pure functions, no exact pins, no HTTP), its rationale recorded in the catalog (GLOBAL-ASSETS-004); rss untouched. Alternatives: extend rss as E19 says (then VoxVulgi's locks move to rss's pins); or listers as a module of voxvulgi_gates (no asset).",
+    "3. (lead, at start) Where packet 12's Sourcebook code lives. The host has 16 lines left of 4,450 (VV-0367-TD-054) and the workspace is pinned at 15 crates. Default: a new crate voxvulgi_dig (site sources, clock, settle, summary, commands) with the crate count raised to 16 in workspace_rules.rs; the host adds only install and registry lines within its 16. Raising the host limit again needs the operator.",
+    "4. (lead, from spike 11 at start step S12-0, before MT-01) First site. Default Commons; replaced by the allowed site with the most items for the first subject (Summer of ODD YOUTH) if Commons holds few or none of her (UNVERIFIED; Commons coverage of a small idol may be near zero). If none of three is allowed: the fallback order; else Sourcebook stays on subscriptions and hand-ins (plan spike 11 'If not').",
+    "5. (operator, before start) The manual-admission fix changes the operator's own Image Archive Check now: during a pause or a source's next-allowed wait it answers with the wait sentence instead of starting. Default: yes, for every image source (the plan's rule F6 is about the shared function, and a wait after a refusal protects the home connection). Alternative: Sourcebook rows only, operator rows keep today's behaviour.",
+    "6. (lead) sourcebook.fetch.start (crawl from one page) stays an isolated-profile proof command; live digging goes only through site sources. Revisit in packet 14 (hand-ins).",
+    "7. (lead) sb_publication (plan VV-0356-TD-008: 'one post, gallery or article') is not created: sb_fetched rows with page_link cover the fetched-picture side, and no screen needs a publication record in packet 12. Default: drop it from the plan's table list (spec amendment at start). Alternative: create it if 'Mentioned, not listed' from fetched pages is taken into this packet.",
+    "8. (lead) Picture size from Commons: the original file url (default) versus a standard thumbnail width (1920 or 3840; non-standard widths are rate-limited since 2026-02, mediawiki.org Common_thumbnail_sizes). Originals respect upload.wikimedia.org's robot policy limits (2 at once, 25 Mbps) at one picture a second.",
+    "9. (operator, at start step S12-0 after spike 11 reads the robots file; before MT-01) Robots versus API policy. The plan says robots rules are honoured for listings. Wikimedia's robots file may disallow the /w/ path that holds api.php for '*' (UNVERIFIED; spike 11 reads it), while Wikimedia's Robot policy and API etiquette describe how automated clients should use the Action API. Default: if robots disallows the API path, follow robots and do not use Commons (pick the next site). Alternative: treat the published API policy as the site's rule for automatic visitors for api.php only.",
+    "10. (lead) Rollback lane: Sourcebook slice jobs get a job lane (or status) that the claim query of the builds before 71bd8eb (5e8bbec, and the last installed release) never selects, proven against those builds (A18). If no such lane exists without editing jobs.rs, the lead amends this contract.",
+    "11. (lead) 'Mentioned, not listed' from fetched pages (VV-0356-TD-043; Appendix E 200 names a slice): the crawler hands over no page text at 9687f5c and packet 12 does not add it. By the plan's rule ('If the crawler cannot hand over page text, only the old-list half ships'), the fetched-page half is not in version one; the old-list half ships in packet 15 (WP-0371).",
+    "12. (lead) Image Archive subscriptions never count as read to their end (WP-0363 open decision 12, 'revisit with packet 12's site walks'). Default: unchanged; site walks are the only crawler walks that count.",
+    "13. (lead, at start) Licence of reused asset code (WP-0367 open decision 8 handed plan decision E21 to this packet): hsscrap and rss-contracts declare no licence. Default: reuse neither in VoxVulgi until their owner records a licence; the lister owner defines its own end words mapped to the plan's five ends. Re-check on the asset repository's canonical branch (the 9687f5c facts were read from a clone on branch codex/handpick).",
+    "14. (operator, before the canary) Same-site Referer (WP-0367 open decision 1, VV-0367-POLICY-009): today no Referer is sent, so hotlink-protected picture hosts answer 403, which stops the source and waits 1 h doubling to a day. Default: keep no Referer for Commons (upload.wikimedia.org does not need one: UNVERIFIED until the canary); packet 14's sites revisit it.",
+    "15. (lead, at start) Size of the crates the packet extends: measured src lines at 9687f5c voxvulgi_journal 4,455, voxvulgi_restore 4,120, voxvulgi_subjects 4,368 of 5,000. Default: journal and restore kinds for fetch rows, consent and site sources go into the dig crate's own journal/restore module through the existing traits if the shared crates would pass 5,000; else split the crate first (its own microtask, decided at start)."
+  ],
+  "start_checklist": [
+    "C1. The operator says 'start <n>'. Record the quote in operator_request.",
+    "C2. Read this contract, its refinement, the plan rows named in plan_anchors, every rule in amends_rules and depends_on_rules, and the previous packet's delivered contract (verified_scope, observations, open_decisions, remaining_scope).",
+    "C3. Re-verify every fact marked 'at 9687f5c' against HEAD (files, functions, line numbers, line counts, budgets, table fields, manual topic order, test pins, the assigned desktop version). Record each changed fact in a new decision D-<date>-<wp>-start-facts; update interface, files and budgets before anyone writes code.",
+    "C4. Where assets are named: run the create-assets before-use bootstrap and the parity check (GLOBAL-ASSETS-006, -014); record the asset repository revision; stop on conflicts.",
+    "C5. Settle every open decision marked 'operator, before start' with the operator; record the answers as decisions with quotes.",
+    "C6. Research refresh (GLOBAL-RESEARCH): re-check the field sources in the refinement's research topic that may have moved (versions, site policies, rate limits) and record what changed.",
+    "S12-0. Spike 11 (MT-00) on the operator's go, after open decision 1; then settle open decisions 4 and 9 from its record. No microtask other than MT-00 starts before this.",
+    "C7. Write the spec sections (additions only) per the refinement's spec-plan topic; numstat 0 removed lines.",
+    "C8. Independent adversarial review of contract, refinement and spec (a fresh agent that is given the files, not the lead's conclusions); apply findings; recheck until PASS; lead-confirm; status READY_FOR_REVIEW then IN_PROGRESS.",
+    "C9. Microtasks run as in earlier packets: stubs first (STUBS_READY.txt), then fill-in; the lead verifies each report independently and records rulings; DONE needs PROOF_STANDARD.md and summary.md in the proof folder.",
+    "C10. Never edit a DONE contract (WP-0356 to WP-0367) to make a pin pass; amend the test that pins it, inside this packet's files.",
+    "S12-1. Re-measure the host line count, crate count and per-crate lines; settle open decision 3.",
+    "S12-2. Confirm the manual-admission code path and all callers (surreal_trial_images.rs, surreal_trial_workers.rs, surreal_parity_installed_sources.rs, Tauri image_subscriptions_queue_one/_due, ImageSubscriptions.tsx buttons).",
+    "S12-3. Confirm a 5e8bbec build artifact and the last installed release are available for the rollback proof (A18), or plan how to build 5e8bbec on a copy.",
+    "S12-4. Check WP-0372's state: if it landed, new text fields use its fix; else the '~' guard.",
+    "S12-5. Check whether the live queue is still paused on the operator's profile (spike 1 note); packet 12 proofs never resume it.",
+    "S12-6. Measure voxvulgi_journal, voxvulgi_restore and voxvulgi_subjects src lines; settle open decision 15.",
+    "S12-7. Re-read the asset facts (rss, hsscrap, address-guard, host-pacing-gate) on the asset repository's canonical branch, not the codex/handpick clone."
+  ],
+  "every_packet": [
+    "Every packet (SOURCEBOOK_PLAN.md delivery, 'Every packet'): isolated headless profile for proofs; each write command with an operation id and an independent row read; ui_audit, snapshot and dump of every new screen; core build build_desktop_target.ps1 -CoreOnly -ExpectedVersion <the version assigned at start; 0.2.1 at 9687f5c> (version kept, BUILD_CHANGELOG.md unchanged); manual topic; summary.md in wp_runs/<WP-ID>/; screens name an operator smoke for the next stop; hidden runs show no notification and raise no window; Sourcebook writes only rows it owns and never changes, pauses or deletes the operator's rows; rollback is a revert with tables inert and only owned rows removed.",
+    "Standing rules carried from WP-0359 to WP-0367: no edits to CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md (no-authority-text) unless the operator decides; nothing written under %APPDATA%\\com.voxvulgi.voxvulgi or the Downloads folder by tests; no branches or worktrees; cargo through the WP-0367 wrapper pattern (foreign-compiler check, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR); never stop a process this work did not start; no card UI (build_rules.md); the agent action contract on every control (VV-0357-POLICY-021); fits the hidden 800x600 window; commits and pushes only on the operator's word."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0368/",
+  "verified_scope": [],
+  "remaining_scope": [
+    "Everything: drafted ahead 2026-12-12; the packet has not started."
+  ]
+}

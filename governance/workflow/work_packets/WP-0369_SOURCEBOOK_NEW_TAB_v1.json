@@ -1,0 +1,360 @@
+{
+  "id": "WP-0369",
+  "version": 1,
+  "title": "Sourcebook packet 13: the New tab (three sentences, up to five Waiting lines, new pictures per event, the next seven days, the trust line, 'VoxVulgi was closed from ... to ...; nothing was read', How thorough, the pause button (label per open decision 3; plan word 'Pause all')), a Windows notification only when something waits for the operator (at most one an hour, never raising the window, never in a hidden run), and the pause for Sourcebook reading.",
+  "status": "BACKLOG",
+  "contract_state": "DRAFT_AHEAD (written 2026-12-12 at 9687f5c; review 1 and its recheck applied 2026-12-12; not lead-confirmed; spec rules, a final review and lead-confirm at start)",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0369_SOURCEBOOK_NEW_TAB_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md delivery row 13: '| 13 | 0369 | New tab, notification, Pause all | No navigate by a seat; foreground unchanged | 12 |'; 'Packet 13's notification plugin: core-only build, offline payload reused.'",
+    "SOURCEBOOK_PLAN.md Appendix A: 'One page, four tabs: New (from packet 13), Calendar, Gallery, Subjects.'; 'New tab: three sentences, up to five waiting lines, new pictures per event, next seven days, trust line, \"VoxVulgi was closed from 23:10 to 09:00; nothing was read\", How thorough, Pause all; \"I found one you missed\" (14); \"N questions wait for an agent\" (15).'; 'Notification: only for \"waiting for you\", at most one an hour, never raises the window, never in a hidden run.'; 'No agent event changes tab, scroll, selection or focus; new results appear as a pill'.",
+    "SOURCEBOOK_PLAN.md Appendix B: 'Daily, two minutes: the notification comes only when something waits; otherwise glance at New, hide junk.'; thoroughness Quick / Normal (default) / Everything.",
+    "SOURCEBOOK_PLAN.md Appendix F manual topic 9 'the New tab and agents (13)'.",
+    "SOURCEBOOK_PLAN.md decisions F4 (opens on Calendar; New tab in 13), O1 (the notification is on).",
+    "round_3/ui_frontend.md New-tab wireframe (:111-125) and '46 new' pill (:228); round_3/workflow.md :146 (New tab content), :41 (automatic checking off is said on screen); round_3/data_model.md :97 (a Waiting line when the safety-copy mirror is behind)."
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) plus O2 to O5 (SOURCEBOOK_PLAN.md topic decisions). Plan question 1 (accept the risk that reading public sites can get the home connection blocked; VoxVulgi stops at the first sign) was answered yes by O1."
+    },
+    {
+      "date": "2026-12-12",
+      "quotes": [
+        "write the wps first so we do not forget and other agents can pick up our work if needed"
+      ],
+      "note": "This contract was written ahead of the packet's start, at 9687f5c, so the work is recorded and any agent can pick it up. It was reviewed independently twice on 2026-12-12 (decisions review-1 and review-2) but is not lead-confirmed; the start checklist below runs first."
+    }
+  ],
+  "depends_on": [
+    "WP-0368 (packet 12) DONE: walks, Waiting sentences, site sources, pause per source, thoroughness, summary counters."
+  ],
+  "depends_on_rules": [
+    "VV-0356-POLICY-001, -002, -034, -039; VV-0362-POLICY-002, -053; VV-0366-POLICY-009; VV-0357-POLICY-001, -021; VV-BRIDGE-001..005; the VV-0368 rules written at packet 12's start"
+  ],
+  "amends_rules": [
+    "VV-0362-POLICY-053 ('event notifications and the New tab (packet 13)') is read with VV-0356-POLICY-039: the only notification is 'something waits for you' (open decision 2).",
+    "VV-0366-POLICY-009: the status slot waiting_for_operator is filled (tasks and handed_in stay null until packets 14 and 15).",
+    "WP-0367/WP-0366 manual tests that pin the Sourcebook topic tail and adjacency: amended for the new topic 'The New tab'."
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-12-wp0369-draft-ahead",
+      "date": "2026-12-12",
+      "by": "lead, on the operator's request of 2026-12-12",
+      "decision": [
+        "1. Written ahead at 9687f5c from the approved plan, the spec rules of WP-0356 to WP-0367, the delivered contracts' open decisions and observations, read-only code research at 9687f5c and current field research. Line numbers cited 'at 9687f5c' will move; the start checklist re-verifies each one.",
+        "2. Status stays BACKLOG and contract_state DRAFT_AHEAD until the operator says start. Nothing in this file authorises code, asset, build or live-network work before then.",
+        "3. Spec rules for this packet (VV-0369-POLICY-nnn, VV-0369-TD-nnn) are written at start, additions only, from interface and acceptance here; the refinement's spec-plan topic lists what they must say. Rules of earlier packets that this packet amends are listed in amends_rules.",
+        "4. Open decisions carry defaults. Items marked 'operator, before start' need the operator's word before the contract is lead-confirmed; the others are the lead's and may be settled at start with evidence.",
+        "5. Sourcebook still opens on Calendar (F4, VV-0356-POLICY-002, VV-0362-POLICY-002); New is the first tab in the row but not the opening tab.",
+        "6. The notification is sent from Rust only (no JavaScript plugin, so package.json and the capability file stay unchanged), through tauri-plugin-notification at a version that builds offline with Tauri 2.10.2 and rustc 1.91.1 (open decision 1)."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0369-review-1",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent adversarial review of the five drafts (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS after minors)",
+      "decision": [
+        "M9 Waiting kinds split: packet 12 defines three, this packet adds checking_off_due, queue_paused_due, safety_copy_behind.",
+        "M10 the alive heartbeat is unconditional after database ready, separate from the clock's admission; A05 covers queue paused and checking off.",
+        "m6 '?' help for New and the wp0365 help-id regex; m8 A20 trigger is the Jobs page pause; Proof command for synthetic sessions; B3 Resume reading window-only (A22)."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0369-review-2",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent recheck of review 1 (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS with minors)",
+      "decision": [
+        "4 Resume control without agent ids on installed profiles (A22, interface.window_only, P19).",
+        "13 P19 added; 14 the label stays open decision 3 everywhere; the Proof command named; wp0365 test in files; 17 texts."
+      ]
+    }
+  ],
+  "interface": {
+    "summary": "Planned shape, confirmed at start. 'Waiting' is the set of things that need the operator (packet 12 defines the first kinds); the New tab shows it, the status slot reports it, and the notification fires only when the set gains an item.",
+    "waiting_kinds": "Packet 12 defines source_blocked, site_consent_needed and disk_low (WP-0368 interface.waiting). This packet adds (review M9, m8): checking_off_due (automatic checking off while sources are due), queue_paused_due (the job queue paused while sources are due; the operator can trigger it from the Jobs page 'Pause all'), safety_copy_behind (the journal mirror behind the primary, or the primary failing). Each has a stable code, one plain sentence, a 'what to do' link to the screen, and a since-time; the set is computed from rows, never typed.",
+    "new_tab": [
+      "Three sentences: what VoxVulgi read since the operator last looked (packet 12's summary counters), what waits, what comes next (next run time of the first due source).",
+      "Up to five Waiting lines, newest first, each with its sentence and a button to the place that fixes it; 'and N more' when there are more.",
+      "New pictures per event since the seen mark (event name, date, up to four tiles, count); 'No event yet' group last.",
+      "The next seven days: upcoming confirmed and unconfirmed events (calendar reads), in Seoul and local time like the Calendar.",
+      "Trust line: how many reachable sources were read to a clean end in the last 7 days against all known sources, and how many are out of reach (wording from round_3/ui_frontend.md, confirmed at start).",
+      "Closed line: 'VoxVulgi was closed from <start> to <end>; nothing was read' for each gap over 30 minutes in the last 7 days (latest first, at most 3), from the app-alive record.",
+      "How thorough: Quick / Normal / Everything, the default for new site sources and a 'set for all' action; per-source values from packet 12 shown.",
+      "Pause all / Resume all (Sourcebook reading only).",
+      "A pill 'N new' when results arrive while the tab is open; the tab never changes tab, scroll, selection or focus by itself.",
+      "When automatic checking is off: one sentence saying nothing will be read until it is on (the switch itself is outside Sourcebook; config/subscription_auto_sync.txt has no writer in the app at 9687f5c).",
+      "A '?' help page for the New tab like every tab (plan Appendix A; review m6)."
+    ],
+    "alive_record": "One sb_meta row per app session: started_at_ms (written after database ready), alive_at_ms (updated at most every 5 minutes by an unconditional Sourcebook upkeep heartbeat that runs after database ready whatever the clock's admission: automatic checking off, queue paused and Safe Mode included, review M10; and at graceful exit). A gap is the time between a session's last alive_at_ms and the next started_at_ms. Isolated proof profiles write their own; the operator's profile is never written by proofs. Rows older than 30 days are folded away. For proofs, a Proof-effect command (headless only) writes a synthetic earlier session (review m8).",
+    "notification": {
+      "rule": "Sent when the Waiting set gains an item whose kind was not in the set at the last notification, at most one per rolling hour (last_sent_at_ms persisted in sb_meta so a restart does not reset it), never when the process was launched hidden (state.agent_headless at 9687f5c, surreal_desktop_mode.rs:2243) and never in Safe Mode. Text: the first Waiting sentence plus 'and N more'. No action on click beyond what Windows does (the app does not call set_focus or show).",
+      "plugin": "tauri-plugin-notification from the local cargo cache (2.3.3 found at 9687f5c; rust-version 1.77.2; its desktop.rs calls no focus or show on windows). Newer 2.8.1 needs rustc >= 1.94 and Tauri 2.13 per the plugins workspace; VoxVulgi is on Tauri 2.10.2 and rustc 1.91.1. Open decision 1.",
+      "trace": "Every decision to send or not writes one trace row 'sourcebook_notify' {kind, sent | suppressed_hidden | suppressed_rate | suppressed_safe_mode | failed}; no token or path in it.",
+      "aumid": "Windows shows a desktop app's toast only under the AppUserModelID registered by its Start-menu shortcut (installed by the NSIS installer); isolated hidden profiles cannot show one. So the visible toast is an operator smoke on the installed build; automated proofs assert the suppression rows and the foreground window."
+    },
+    "pause_all": "sourcebook.pause_all {paused: bool} (label per open decision 3; on installed profiles Resume is window-only for every bridge caller, review B3; Pause may come through the bridge): one sb_meta row 'sourcebook_paused' that the clock reads before starting any slice; the per-source states are not rewritten (Resume all restores exactly what was active). It never changes the operator's job queue, the Jobs 'Pause all' (WP-0334), subscription refresh or automatic checking. A running slice ends at its next request with end cut_off and its cursor kept.",
+    "commands": [
+      {
+        "name": "sourcebook.new.page",
+        "effect": "Read",
+        "answer": "the New tab's data in one read (sentences, waiting, events with new pictures, next seven days, trust line, closed gaps, thoroughness, paused)"
+      },
+      {
+        "name": "sourcebook.waiting",
+        "effect": "Read",
+        "answer": "the Waiting set with codes, sentences, since"
+      },
+      {
+        "name": "sourcebook.pause_all",
+        "effect": "Write",
+        "input": "{paused}"
+      },
+      {
+        "name": "sourcebook.thoroughness.set",
+        "effect": "Write",
+        "input": "{default: quick|normal|everything, apply_to_all?: bool}"
+      },
+      {
+        "name": "sourcebook.proof.session",
+        "effect": "Proof",
+        "input": "{started_at_ms, alive_at_ms}",
+        "note": "headless only (Proof effect): writes a synthetic earlier session for A05"
+      }
+    ],
+    "status_slot": "sourcebook.status's waiting_for_operator becomes {count, kinds:[code], since_ms} (null slot of VV-0366-POLICY-009). Seats see counts and codes only.",
+    "manual": "New topic 'The New tab' (plan topic 9; its agent half: agents read status and never navigate or change what the operator sees), inserted after 'For agents: words, quick start' and before 'Safety copy and Facial folder'; the wp0367 exact-tail and wp0366 adjacency tests amended; 'Safety copy' stays last (six contract tests assert it).",
+    "frontend": "SourcebookPage.tsx tab type gains 'new' first in the row; the page keeps opening on Calendar; New tab component; SB_IDS block for packet 13; every control with action id and effect class; no card.",
+    "window_only": "Controls that grant consent or move toward reading (consent grant, enable_live, tick, operator hand-in, Resume reading, proposals.decide, seat_day.reject) carry no data-agent-action-id or effect class on installed profiles, so /agent/ui_action cannot drive them; they carry ids only on isolated --agent-headless profiles (the VV-0365-TD-048 precedent: BroughtInTab.tsx:96, CalendarImport.tsx 'isolated' gate). Proof: ui_audit on an installed-kind hidden profile (--surreal-installed-profile-proof) lists none of them."
+  },
+  "acceptance": [
+    "A01. Start checklist C1 to C9 done and recorded.",
+    "A02. Waiting set: every kind (packet 12's three and this packet's three) has a fixture that puts it in the set and one that takes it out; the set equals an independent row read; codes and sentences are stable and plain.",
+    "A03. New tab: sections render from sourcebook.new.page on fixtures; values equal independent reads (counts, events, next seven days); 'and N more' after five Waiting lines; empty states have one sentence each.",
+    "A04. Sourcebook opens on Calendar; New is first in the tab row; switching tabs keeps state (VV-0362-POLICY-002); no disabled placeholder tab.",
+    "A05. Closed line: on an isolated profile, a synthetic earlier session written by the headless-only Proof command plus a gap over 30 minutes shows exactly one gap with start and end; gaps under 30 minutes are not shown; alive writes are at most one per 5 minutes (trace and row count); with the queue paused and with automatic checking off the heartbeat still writes (no false 'closed' line, review M10).",
+    "A06. Trust line counts equal an independent read of sb_walk/sb_source (clean ends in 7 days; out of reach).",
+    "A07. How thorough: the default applies to new site sources; 'set for all' changes every owned site source and nothing else (operator rows byte-identical); journaled and restorable.",
+    "A08. Pause all: with a due source and the fixture site, no slice starts while paused; a running slice stops at its next request with cut_off and cursor kept; Resume all restores exactly the earlier per-source states; the operator's job queue flag, recurring flag and automatic-checking file are unchanged (hashes).",
+    "A09. Notification rule: on an isolated visible-capable test harness (unit level, injected sender) a new Waiting kind sends once; a second new kind within the hour is suppressed_rate; after an hour it sends; a restart inside the hour still suppresses (persisted); hidden launch writes suppressed_hidden and never calls the sender; Safe Mode writes suppressed_safe_mode.",
+    "A10. Foreground unchanged (plan row proof): a probe records GetForegroundWindow and the foreground process before and after each hidden proof step that changes the Waiting set; they are equal; the VoxVulgi window was never shown (window visibility read through the bridge state and Win32).",
+    "A11. No navigate by a seat (plan row proof): POST /agent/navigate, /agent/ui_action and /agent/snapshot with a seat key (and no bridge token) are refused with token_required; /agent/command with a seat reaches only the seat allow-list; refusal rows in the trace.",
+    "A12. Status slot: waiting_for_operator equals the Waiting set's count and codes; a seat sees no sentence text that names a person or a file.",
+    "A13. No agent event changes tab, scroll, selection or focus: with the New tab open, results arriving through the clock show the pill only (dump before and after: same tab, scrollTop, selection).",
+    "A14. Plugin: the chosen tauri-plugin-notification version builds offline (cargo --offline) with the pinned toolchain; src-tauri Cargo.toml and Cargo.lock change only by that plugin and its new dependencies (list recorded); package.json, tauri.conf.json and the capability file unchanged.",
+    "A15. Core-only build with the version assigned at start (0.2.1 at 9687f5c) with the offline payload reused (build_rules.md offline payload policy); version and BUILD_CHANGELOG.md unchanged; desktop.exe SHA-256 recorded.",
+    "A16. Manual topic 'The New tab' within its limit, in the planned position; the amended manual tests and the six 'Safety copy last' assertions pass.",
+    "A17. Frontend audit: ui_audit, snapshot and dump of the New tab in each state (empty, waiting, paused, checking off) on the isolated hidden profile; fits 800x600; no card; every control has its action id and effect class.",
+    "A18. Startup order: the alive record and the Waiting computation start only after database ready (VV-STARTUP-001); shutdown writes the last alive time after joining Sourcebook workers and before the store stops (VV-DBRUNTIME-005).",
+    "A19. Operator rows byte-identical across all proofs; nothing written to the live profile.",
+    "A20. Operator smoke on the installed build added to the stop-2 list: the New tab, the pause and resume buttons (label per open decision 3), and one real toast triggered by pausing the job queue from the Jobs page while a site source is due (Waiting kind queue_paused_due), checking that the window did not come forward.",
+    "A21. Proof bundle with evidence.json, expected.json before runs, summary.md by the lead.",
+    "A22. Resume (label per open decision 3) is window-only on installed profiles: /agent/command with the full token and with a seat is refused NOT_PERMITTED; its control carries no agent action id there (ui_audit on an installed-kind profile lists none); Pause through the bridge is allowed and recorded with its actor."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0369-MT-01",
+      "title": "Backend: Waiting set, New-tab read, alive record, Pause all, thoroughness, status slot",
+      "status": "BACKLOG",
+      "owner_scope": "The crate that owns packet 12's clock (default voxvulgi_dig) and voxvulgi_walks/src/agent.rs for the status slot; files named at start.",
+      "depends_on": [
+        "Lead-confirm"
+      ],
+      "files_create": [],
+      "files_edit": [
+        "the dig crate",
+        "voxvulgi_walks/src/agent.rs",
+        "registry pins"
+      ],
+      "steps": [
+        "S1 stubs; STUBS_READY.txt",
+        "S2 Waiting set (A02)",
+        "S3 new.page (A03, A06)",
+        "S4 alive record (A05, A18)",
+        "S4b unconditional upkeep heartbeat after database ready",
+        "S5 pause_all and thoroughness (A07, A08)",
+        "S6 status slot (A12)"
+      ],
+      "tests_to_add": [
+        "unit and pinned-server store tests"
+      ],
+      "verification": [
+        "crate tests; ignored store tests"
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A03",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A12",
+        "A18",
+        "A22"
+      ]
+    },
+    {
+      "id": "WP-0369-MT-02",
+      "title": "Notification in the window shell: plugin, rule, suppression, trace rows",
+      "status": "BACKLOG",
+      "owner_scope": "product/desktop/src-tauri (Cargo.toml, Cargo.lock, one new module, the plugin init line, the hidden and Safe Mode checks).",
+      "depends_on": [
+        "Lead-confirm; open decision 1 settled"
+      ],
+      "files_create": [
+        "src-tauri/src/sourcebook_notify.rs"
+      ],
+      "files_edit": [
+        "src-tauri/Cargo.toml",
+        "src-tauri/Cargo.lock",
+        "src-tauri/src/lib.rs or surreal_desktop_mode.rs (init line)"
+      ],
+      "steps": [
+        "S1 offline build check of the plugin",
+        "S2 rule with an injected sender (A09)",
+        "S3 trace rows",
+        "S4 dependency list (A14)"
+      ],
+      "tests_to_add": [
+        "rule tests with a fake sender and clock"
+      ],
+      "verification": [
+        "src-tauri tests offline"
+      ],
+      "acceptance_refs": [
+        "A09",
+        "A14"
+      ]
+    },
+    {
+      "id": "WP-0369-MT-03",
+      "title": "Frontend and manual: New tab, pill, tab row, topic 'The New tab'",
+      "status": "BACKLOG",
+      "owner_scope": "product/desktop/src/features/sourcebook/ (new NewTab component, SourcebookPage.tsx tab type, SB_IDS block), agentManual.json, manual tests.",
+      "depends_on": [
+        "MT-01 command stubs"
+      ],
+      "files_create": [
+        "NewTab.tsx (and small parts)",
+        "tests/wp0369*.test.ts",
+        "the New tab's '?' help text (from the manual topic)"
+      ],
+      "files_edit": [
+        "SourcebookPage.tsx",
+        "galleryModel.ts",
+        "SourcebookHelp.tsx",
+        "agentManual.json",
+        "wp0367Manual.test.ts",
+        "wp0366Manual.test.ts",
+        "product/desktop/tests/wp0365SourcebookContract.test.ts (its help-id regex at :170 must accept the New tab's help id)"
+      ],
+      "steps": [
+        "S1 stubs with ids",
+        "S2 screen",
+        "S3 manual and test amendments"
+      ],
+      "tests_to_add": [
+        "contract tests"
+      ],
+      "verification": [
+        "frontend tests that read edited files"
+      ],
+      "acceptance_refs": [
+        "A03",
+        "A04",
+        "A13",
+        "A16",
+        "A17"
+      ]
+    },
+    {
+      "id": "WP-0369-MT-04",
+      "title": "Spec S0, foreground probe, seat refusal probes, core-only build, hidden proofs P01 to P18, summary text",
+      "status": "BACKLOG",
+      "owner_scope": "Spec additions, wp_runs/WP-0369/, this contract's status fields.",
+      "depends_on": [
+        "S0 with lead-confirm; S1 when MT-01 to MT-03 report done"
+      ],
+      "files_create": [
+        "wp_runs/WP-0369/ (scripts, fixtures/expected.json, foreground probe)"
+      ],
+      "files_edit": [
+        "PRODUCT_SPEC.md, TECHNICAL_DESIGN.md (additions only)",
+        "this contract (status fields)"
+      ],
+      "steps": [
+        "S0 spec",
+        "S1 bundled tests, core-only build with payload reuse",
+        "S2 expected.json",
+        "S3 proofs",
+        "S4 evidence and summary text"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A01",
+        "A10",
+        "A11",
+        "A15",
+        "A17",
+        "A19",
+        "A20",
+        "A21"
+      ]
+    }
+  ],
+  "proofs": "P01 launch, capabilities and status slot; P02 Waiting kinds in and out; P03 New tab sections against reads; P04 tab row and opening tab; P05 closed gaps; P06 trust line; P07 thoroughness; P08 Pause all and Resume all with a running slice; P09 notification rule (unit, fake sender) and hidden suppression rows (app); P10 foreground probe; P11 seat refused on navigate/ui_action/snapshot; P12 pill without tab/scroll/selection change; P13 plugin offline build and dependency list; P14 core-only build with payload reuse; P15 manual; P16 audit/snapshot/dump per state; P17 startup and shutdown order; P18 operator rows byte-identical. P19 Resume window-only and absent from ui_audit on an installed-kind profile.",
+  "parallel_work_rule": "After lead-confirm: MT-01 and MT-02 in parallel (disjoint crates); MT-03 after MT-01's command stubs; MT-04 S1 after MT-01 to MT-03. src-tauri files are MT-02's alone except the registry wiring named at start; agentManual.json and the manual tests are MT-03's alone. Cargo runs never overlap.",
+  "files": [
+    "the dig crate (packet 12) and voxvulgi_walks/src/agent.rs; registry pins in voxvulgi_sourcebook_host",
+    "product/desktop/src-tauri/{Cargo.toml, Cargo.lock, src/sourcebook_notify.rs (new), the init line}",
+    "product/desktop/src/features/sourcebook/{NewTab.tsx (new), SourcebookPage.tsx, galleryModel.ts, SourcebookHelp.tsx}; src/lib/agentManual.json; tests (new, the two amended manual tests, and wp0365SourcebookContract.test.ts's help-id regex)",
+    "governance/spec/PRODUCT_SPEC.md and TECHNICAL_DESIGN.md (additions only); this contract and its refinement",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0369/"
+  ],
+  "files_never_touched": [
+    "the engine (product/engine/) except what the start facts prove necessary, then the lead amends this contract first",
+    "package.json, tauri.conf.json, capabilities/default.json (Rust-side notification only)",
+    "governance/release/BUILD_CHANGELOG.md; CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md",
+    "the Jobs page Pause all (WP-0334), the job queue flags, config/subscription_auto_sync.txt",
+    "%APPDATA%\\com.voxvulgi.voxvulgi (read-only; never credential, cookie, token, seat or bridge files)"
+  ],
+  "open_decisions": [
+    "1. (lead, at start) Plugin version: the newest tauri-plugin-notification that builds offline with Tauri 2.10.2 and rustc 1.91.1 (2.3.3 is in the local cargo cache at 9687f5c; 2.8.1 needs rustc 1.94 and Tauri 2.13). If its dependencies are not all cached, the build needs a network fetch: operator's call (offline payload policy).",
+    "2. (lead) VV-0362-POLICY-053 says 'event notifications'; VV-0356-POLICY-039 allows a notification only when something waits. Default: only 'something waits for you' (Appendix A); an upcoming event alone never notifies.",
+    "3. (operator, before start) The words 'Pause all' also name the Jobs page control (WP-0334) that pauses the whole job queue. Default: the Sourcebook button reads 'Pause reading' / 'Resume reading', and the manual says it pauses only Sourcebook. Alternative: keep the plan word 'Pause all'.",
+    "4. (lead) Click on the toast: default nothing (no set_focus, no show; the operator opens VoxVulgi). Alternative: open Sourcebook on the New tab when the operator clicks (the plugin passes clicks only while the toast is on screen, 2.6.0+).",
+    "5. (lead) Gap threshold for the closed line: 30 minutes by default."
+  ],
+  "start_checklist": [
+    "C1. The operator says 'start <n>'. Record the quote in operator_request.",
+    "C2. Read this contract, its refinement, the plan rows named in plan_anchors, every rule in amends_rules and depends_on_rules, and the previous packet's delivered contract (verified_scope, observations, open_decisions, remaining_scope).",
+    "C3. Re-verify every fact marked 'at 9687f5c' against HEAD (files, functions, line numbers, line counts, budgets, table fields, manual topic order, test pins, the assigned desktop version). Record each changed fact in a new decision D-<date>-<wp>-start-facts; update interface, files and budgets before anyone writes code.",
+    "C4. Where assets are named: run the create-assets before-use bootstrap and the parity check (GLOBAL-ASSETS-006, -014); record the asset repository revision; stop on conflicts.",
+    "C5. Settle every open decision marked 'operator, before start' with the operator; record the answers as decisions with quotes.",
+    "C6. Research refresh (GLOBAL-RESEARCH): re-check the field sources in the refinement's research topic that may have moved (versions, site policies, rate limits) and record what changed.",
+    "C7. Write the spec sections (additions only) per the refinement's spec-plan topic; numstat 0 removed lines.",
+    "C8. Independent adversarial review of contract, refinement and spec (a fresh agent that is given the files, not the lead's conclusions); apply findings; recheck until PASS; lead-confirm; status READY_FOR_REVIEW then IN_PROGRESS.",
+    "C9. Microtasks run as in earlier packets: stubs first (STUBS_READY.txt), then fill-in; the lead verifies each report independently and records rulings; DONE needs PROOF_STANDARD.md and summary.md in the proof folder.",
+    "C10. Never edit a DONE contract (WP-0356 to WP-0367) to make a pin pass; amend the test that pins it, inside this packet's files.",
+    "S13-1. List the Waiting kinds packet 12 delivered and their sentences; fix interface.waiting_kinds.",
+    "S13-2. Check the cargo cache for the plugin and every new dependency (cargo tree --offline on a scratch copy); settle open decision 1.",
+    "S13-3. Confirm that a Rust-side notification needs no capability entry with the chosen plugin version.",
+    "S13-4. Read round_3/ui_frontend.md :111-125 and :228 for the exact New-tab wording and fix it in the spec."
+  ],
+  "every_packet": [
+    "Every packet (SOURCEBOOK_PLAN.md delivery, 'Every packet'): isolated headless profile for proofs; each write command with an operation id and an independent row read; ui_audit, snapshot and dump of every new screen; core build build_desktop_target.ps1 -CoreOnly -ExpectedVersion <the version assigned at start; 0.2.1 at 9687f5c> (version kept, BUILD_CHANGELOG.md unchanged); manual topic; summary.md in wp_runs/<WP-ID>/; screens name an operator smoke for the next stop; hidden runs show no notification and raise no window; Sourcebook writes only rows it owns and never changes, pauses or deletes the operator's rows; rollback is a revert with tables inert and only owned rows removed.",
+    "Standing rules carried from WP-0359 to WP-0367: no edits to CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md (no-authority-text) unless the operator decides; nothing written under %APPDATA%\\com.voxvulgi.voxvulgi or the Downloads folder by tests; no branches or worktrees; cargo through the WP-0367 wrapper pattern (foreign-compiler check, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR); never stop a process this work did not start; no card UI (build_rules.md); the agent action contract on every control (VV-0357-POLICY-021); fits the hidden 800x600 window; commits and pushes only on the operator's word."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0369/",
+  "verified_scope": [],
+  "remaining_scope": [
+    "Everything: drafted ahead 2026-12-12; the packet has not started."
+  ]
+}

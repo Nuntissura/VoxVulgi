@@ -1,0 +1,366 @@
+{
+  "id": "WP-0370",
+  "version": 1,
+  "title": "Sourcebook packet 14: two more public sites (default asiachan and Newsen, after packet 12's spike 11 and the fallback order), and hand-in through 'I found one you missed': the operator pastes a picture link and the page it is on; a never-fetched site needs the operator's tick before any fetch, page check included; then at most 200 handed-in pictures a site a day; the page is read once ('seen' or 'claimed'); image servers of YouTube, Instagram and TikTok are refused with 'add the account as a subscription', those of X and Weibo with 'out of reach in this version'; handed-in pictures land on a 'Handed in' shelf.",
+  "status": "BACKLOG",
+  "contract_state": "DRAFT_AHEAD (written 2026-12-12 at 9687f5c; review 1 and its recheck applied 2026-12-12; not lead-confirmed; spec rules, a final review and lead-confirm at start)",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0370_SOURCEBOOK_SITES_HAND_IN_v1_REFINEMENT.md",
+  "research": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md",
+  "plan_anchors": [
+    "SOURCEBOOK_PLAN.md delivery row 14: '| 14 | 0370 | Two more sites; hand-in via \"I found one you missed\" | No fetch at an unticked site; image servers refused | 13 |'",
+    "SOURCEBOOK_PLAN.md topic pacing-and-hand-in: 'Hand-in. A picture row is a direct link plus its page. A never-fetched site needs the operator's tick before any fetch, page check included; then 200 pictures a site a day. The page is read once (\"seen\" or \"claimed\"). Image servers of YouTube, Instagram and TikTok are refused (\"add the account as a subscription\"), and of X and Weibo (\"out of reach in this version\").'",
+    "SOURCEBOOK_PLAN.md Appendix D: sources Wikimedia Commons, asiachan, Newsen; fallbacks Xportsnews, StarNews, OSEN; 'Newsen is read through its photo lists and its own name search where its robots rules allow; otherwise press pictures arrive by hand-in.'; refused image servers matched by registrable domain.",
+    "SOURCEBOOK_PLAN.md Appendix A: New tab line 'I found one you missed (14)'; screen word 'Handed in'. Appendix E: 'Handed-in pictures | after the operator's tick, 200 per site per day'. Decision E9: agent pictures on a 'Handed in' shelf. Decision F12: tick before any fetch at a new site.",
+    "SOURCEBOOK_PLAN.md readiness: packet proof 'page check (14)'; delivery: 'packets 5, 12, 14 and every rollback prove the operator's subscription rows byte-identical'; G4 smoke for 13 and 14."
+  ],
+  "operator_request": [
+    {
+      "date": "2026-12-03",
+      "quotes": [
+        "All defaults"
+      ],
+      "note": "Plan approved with all defaults (O1) plus O2 to O5 (SOURCEBOOK_PLAN.md topic decisions). Plan question 1 (accept the risk that reading public sites can get the home connection blocked; VoxVulgi stops at the first sign) was answered yes by O1."
+    },
+    {
+      "date": "2026-12-12",
+      "quotes": [
+        "write the wps first so we do not forget and other agents can pick up our work if needed"
+      ],
+      "note": "This contract was written ahead of the packet's start, at 9687f5c, so the work is recorded and any agent can pick it up. It was reviewed independently twice on 2026-12-12 (decisions review-1 and review-2) but is not lead-confirmed; the start checklist below runs first."
+    }
+  ],
+  "depends_on": [
+    "WP-0369 (packet 13) DONE: New tab (where 'I found one you missed' sits), Waiting set.",
+    "WP-0368 (packet 12) DONE: site profiles, listers and robots, link-pair entry, live switch, spike 11 results for asiachan and Newsen."
+  ],
+  "depends_on_rules": [
+    "VV-0356-POLICY-030, -032; VV-0356-TD-037; VV-0367-POLICY-017, -020, -029; VV-0367-TD-044; VV-0365-TD-032, -047; the VV-0368 and VV-0369 rules"
+  ],
+  "amends_rules": [
+    "VV-0365-TD-032 / -047 (sb_link moved to packet 15): sb_link is created here because hand-ins are its first rows; packet 15 adds the agent kinds and the 'link' lookup (open decision 2).",
+    "VV-0366-POLICY-009: status slot handed_in filled.",
+    "Packet 12's open decision 6 (fetch.start stays a proof command): revisited here; default unchanged.",
+    "The VV-0368 live rule (a domain is live only after its canary and enable_live): a window tick also enables live hand-ins for that domain (interface.live_for_hand_ins)."
+  ],
+  "decisions": [
+    {
+      "id": "D-2026-12-12-wp0370-draft-ahead",
+      "date": "2026-12-12",
+      "by": "lead, on the operator's request of 2026-12-12",
+      "decision": [
+        "1. Written ahead at 9687f5c from the approved plan, the spec rules of WP-0356 to WP-0367, the delivered contracts' open decisions and observations, read-only code research at 9687f5c and current field research. Line numbers cited 'at 9687f5c' will move; the start checklist re-verifies each one.",
+        "2. Status stays BACKLOG and contract_state DRAFT_AHEAD until the operator says start. Nothing in this file authorises code, asset, build or live-network work before then.",
+        "3. Spec rules for this packet (VV-0370-POLICY-nnn, VV-0370-TD-nnn) are written at start, additions only, from interface and acceptance here; the refinement's spec-plan topic lists what they must say. Rules of earlier packets that this packet amends are listed in amends_rules.",
+        "4. Open decisions carry defaults. Items marked 'operator, before start' need the operator's word before the contract is lead-confirmed; the others are the lead's and may be settled at start with evidence.",
+        "5. Sites: the two allowed sites with the most items for the first subject among Commons (if packet 12 replaced it as first site), asiachan, Newsen and the fallbacks Xportsnews, StarNews, OSEN, from packet 12's spike 11 record; a site not covered by spike 11 gets its own robots and control-page check (same rules, operator's go) before its profile is built."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0370-review-1",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent adversarial review of the five drafts (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS after minors)",
+      "decision": [
+        "B3 tick and operator hand-in window-only on installed profiles (A20).",
+        "M6 placement and book owner named (MT-02, reused crates).",
+        "M11 registrable-domain source as open decision 6 with osen.co.kr tests (A05).",
+        "M12 refusal-to-error mapping (interface.errors, A21); kernel error.rs in files.",
+        "M17 spike A4's rule recorded; open decision 7.",
+        "M18 tick is a grant in WP-0368's consent record (A22).",
+        "m10 constants named correctly; Commons in the site candidates; New-tab line 'Pictures you found that we missed'. m11 sb_link states include proposed; origin values fixed. Referer as open decision 8."
+      ]
+    },
+    {
+      "id": "D-2026-12-12-wp0370-review-2",
+      "date": "2026-12-12",
+      "by": "lead, applying the independent recheck of review 1 (2026-12-12; WP-0368 to WP-0371 FAIL, WP-0372 PASS with minors)",
+      "decision": [
+        "4 tick and hand-in controls without agent ids on installed profiles (A20).",
+        "5 one consent record keyed by registrable domain (A22).",
+        "6 a tick enables live hand-ins for its domain; new profiles need their own canary (A23; amends the VV-0368 live rule).",
+        "13 proofs P19 to P23; 15 NOT_TICKED replaced by NotPermitted; A21 limited to kernel codes; MT-01 and MT-02 files made disjoint; New-tab line acceptance A24."
+      ]
+    }
+  ],
+  "interface": {
+    "summary": "Planned shape, confirmed at start.",
+    "sites": {
+      "asiachan": "kpop.asiachan.com, a K-pop picture board (booru-style pages titled '<Artist> Image #N'). Third-party sources say it is a sister site of Zerochan; Zerochan documents a JSON form (?json, p, l up to 250, a username in the User-Agent, 60 requests a minute; anonymous clients may be banned). Whether asiachan serves the same JSON, its robots rules and its blocking are UNVERIFIED and were not requested; packet 12's spike 11 or this packet's site check decides. If the site wants a username in the client name, that is open decision 1.",
+      "newsen": "www.newsen.com articles at news_view.php?uid=<YYYYMMDDHHMMSS + 4 digits> (mobile m.newsen.com, same uid); photo series titled '[포토엔HD]'. Listing pages, name search, pagination and robots are UNVERIFIED. Read through its photo lists and its own name search only where robots allow (plan Appendix D); else hand-in only.",
+      "fallbacks": "Xportsnews (article/<id>, '[엑's HD포토]'), StarNews (<section>/YYYY/MM/DD/<14 digits + 5>, '[포토]'), OSEN (article/G<10 digits>, mirror hosts www2/www4 to canonicalise). No public API found for any of the four news sites.",
+      "profile_rules": "Each profile: hosts, listing kind, lister and robots via packet 12's owner, picture hosts it may fetch, query kinds, class pacing (packet 11 defaults unless the site asks for less), canonical URL identity (strip tracking parameters; canonical host)."
+    },
+    "hand_in": {
+      "entry": "'I found one you missed' on the New tab and on an event's row: the operator pastes a picture link (required) and the page it is on (optional), chooses the subject (required) and an event (optional).",
+      "checks_in_order": [
+        "URL parse and canonical identity; http(s) only; length cap.",
+        "Refused domains (VV-0367-POLICY-017; voxvulgi_gates/src/rules.rs SUBSCRIPTION_DOMAINS with SUBSCRIPTION_POINTER, OUT_OF_REACH_DOMAINS with OUT_OF_REACH_POINTER; matched by exact host or subdomain today): YouTube, Instagram, TikTok image servers -> 'add the account as a subscription'; X and Weibo -> 'out of reach in this version'. Nothing is requested.",
+        "The site's consent (WP-0368's consent record, keyed by registrable domain for ticked sites): a domain never consented needs the operator's tick first; without it the answer is NOT_PERMITTED 'Tick <site> first' and nothing is requested (page check included).",
+        "Daily cap: at most 200 handed-in pictures per site per day (counter beside the host gate's page and picture counts).",
+        "Host gate wait (BUSY with retry time) and the address guard.",
+        "Page check: when a page link is given, the page is read once; if the picture link (canonical) is on it the origin is 'seen', else 'claimed'. Without a page link the origin is 'claimed by you'. The page is never re-read for the same hand-in.",
+        "Capture: the link-pair entry of packet 12 through the WP-0367 capture sequence; a known picture is a second find."
+      ],
+      "after": "The picture is a library item in the chosen subject's book (the operator's word), placed on the chosen event or by date (packet 6 rule), and listed on the 'Handed in' shelf for 7 days with its origin ('seen', 'claimed by you'). Book membership and placement reuse the voxvulgi_subjects and voxvulgi_calendar functions packet 12 calls (named at C3; owner MT-02). Agent hand-ins (packet 15) use the same path but stay proposed on the shelf."
+    },
+    "tables": {
+      "sb_link": "One row per handed-in link: link_id (caller-made), picture_link, page_link, canonical_key, host, origin ('seen'|'claimed'|'claimed_by_operator'; shown as 'seen', 'claimed', 'claimed by you'), state ('proposed'|'pending'|'fetched'|'refused'|'second_find'|'out_of_reach'; 'proposed' used by packet 15's agent rows), reason, subject_id, event_id, actor ('operator' now; seats in 15), fetch_id (sb_fetched), created_at_ms, rev. Free text guarded ('~' or WP-0372).",
+      "sb_site_tick": "No separate table (review M18; recheck 5): a tick is a grant in WP-0368's sb_site_consent, keyed by registrable domain like every consent; a site profile's walks and the domain's hand-ins share that one record, so untick stops both at their next request.",
+      "counters": "handed_in per host per day beside sb_host's daily counts."
+    },
+    "commands": [
+      {
+        "name": "sourcebook.hand_in",
+        "effect": "Write",
+        "input": "{picture_link, page_link?, subject_id, event_id?}",
+        "answer": "{link_id, state, origin, fetch_id?, sentence}",
+        "refusals": "BAD_INPUT, refused domain (NotPermitted with its pointer sentence), not ticked (NotPermitted 'Tick <site> first'), TOO_MANY (200 a site a day, reset time), BUSY (host wait), address refused"
+      },
+      {
+        "name": "sourcebook.site.tick",
+        "effect": "Write",
+        "input": "{domain, ticked: bool}",
+        "note": "operator only; a seat can never tick"
+      },
+      {
+        "name": "sourcebook.handed_in.page",
+        "effect": "Read",
+        "answer": "the shelf rows"
+      }
+    ],
+    "manual": "Topic 'Colours' (dig, out of reach, Waiting) extended for the new sites; hand-in rules in 'How Sourcebook fetches' or a new topic decided at start (tests amended in the same microtask).",
+    "status_slot": "handed_in {today, by_site} in sourcebook.status.",
+    "fixtures": "At most four fixture origins (VV-0367-POLICY-020): reuse them by role (site listing, picture host, a provider-like host refused by name, a page with and without the picture).",
+    "registrable_domain": "Registrable-domain matching needs public-suffix knowledge that the gates crate lacks (rules.rs matches exact host or suffix). Open decision 6 chooses the source; tests include osen.co.kr (tick must cover osen.co.kr and www2.osen.co.kr, never co.kr) and a look-alike domain.",
+    "errors": "Refusals map to existing kernel ErrorCode values and vv's eight names (review M12; vv's mapping is product/crates/vv/src/agent.rs result_of at 9687f5c :74-96): not ticked -> NotPermitted (vv NOT_PERMITTED) with the sentence 'Tick <site> first'; refused domain -> NotPermitted with its pointer sentence; daily cap -> a new kernel ErrorCode TooMany (serialised TOO_MANY) with reset_at_ms, added to voxvulgi_kernel/src/error.rs with a pinned mapping test (vv maps only the bridge limiter's lowercase 'too_many' today; packet 15 adds 'TOO_MANY' to result_of, since hand-ins in this packet are window-only and never reach vv); host wait -> Busy with retry_after_ms (vv STORE_BUSY, as today); bad link -> InvalidInput (vv BAD_INPUT).",
+    "new_tab_line": "The New tab gains the wireframe line 'Pictures you found that we missed' (round_3/ui_frontend.md:121) with the count of the operator's hand-ins this week (review m10).",
+    "window_only": "On installed profiles sourcebook.site.tick (consent grant/revoke for a domain) and sourcebook.hand_in by the operator are window-only for every bridge caller (full token included); seats never (review B3). Controls that grant consent or move toward reading (consent grant, enable_live, tick, operator hand-in, Resume reading, proposals.decide, seat_day.reject) carry no data-agent-action-id or effect class on installed profiles, so /agent/ui_action cannot drive them; they carry ids only on isolated --agent-headless profiles (the VV-0365-TD-048 precedent: BroughtInTab.tsx:96, CalendarImport.tsx 'isolated' gate). Proof: ui_audit on an installed-kind hidden profile (--surreal-installed-profile-proof) lists none of them.",
+    "page_check_rule": "Spike A4 (round_3/agent_tooling.md:231): if over 200 real links the picture is found on its page under 70% of the time, origin is always 'claimed' and the page fetch is dropped. Fixtures cannot decide it; open decision 7.",
+    "live_for_hand_ins": "Amends the VV-0368 live rule (recheck 6): ticking a domain from the window grants consent and enables live requests for hand-ins to that domain only (the tick dialog names the risk sentence of plan question 1). Walks on a new site profile still need that profile's own canary (A23) and the operator's enable_live, as in packet 12."
+  },
+  "acceptance": [
+    "A01. Start checklist C1 to C9 done and recorded; sites chosen with evidence (decision 5).",
+    "A02. Two site profiles with lister and robots tables on fixtures (same proof shape as packet 12's A02 and A03); each new site added only with the operator's yes; spike-11-style check recorded for any site not covered by packet 12.",
+    "A03. Walks on the two sites run under the packet 12 clock and settle with the same five ends; colours count them (fixtures).",
+    "A04. No fetch at an unticked site (plan row proof): a hand-in to a never-fetched fixture host makes zero requests (fixture host log) and answers 'Tick <site> first'; after the tick the same hand-in fetches; untick stops further fetches.",
+    "A05. Image servers refused (plan row proof): hand-ins of picture links on each refused domain group (YouTube/Instagram/TikTok image servers; X and Weibo) make zero requests and answer the right pointer sentence; matching tests cover subdomains, look-alike domains and a multi-label public suffix (osen.co.kr: a tick covers osen.co.kr and www2.osen.co.kr and never co.kr).",
+    "A06. Daily cap: the 201st handed-in picture of a site on one day answers TOO_MANY with the reset time; other sites unaffected; operator walks' page and picture caps unchanged.",
+    "A07. Page check: one request per hand-in with a page; 'seen' when the canonical picture link is on the page, 'claimed' when not; never a second read of the same page for the same hand-in (fixture log). Spike A4's 70% rule is decided by open decision 7, not by fixtures.",
+    "A08. Capture through the link-pair entry: stored pictures, second finds, crash rows as in WP-0367; refused and out-of-reach hand-ins create sb_link rows with state and reason and no sb_fetched row.",
+    "A09. Handed in shelf: rows from sourcebook.handed_in.page equal an independent read; the picture is in the chosen subject's book and on the chosen event (or by date); listed for 7 days.",
+    "A10. Operator rows byte-identical across all proofs (plan delivery rule for packet 14).",
+    "A11. Journal and restore cover sb_link and the site ticks; G3 drill rerun.",
+    "A12. Typed strings: links, notes and reasons round-trip exactly with the risky shapes.",
+    "A13. A seat cannot call sourcebook.hand_in, sourcebook.site.tick or add a site (refusals proven); agent hand-ins wait for packet 15.",
+    "A14. Status slot handed_in equals an independent count.",
+    "A15. Frontend: paste flow on the New tab and on event rows, tick dialog naming the site and the risk sentence, shelf; audit, snapshot, dump; no card; 800x600; action ids and effect classes.",
+    "A16. Manual updated; manual tests green (amended if a topic is added).",
+    "A17. Core build with the version assigned at start (0.2.1 at 9687f5c); changelog unchanged; hashes recorded.",
+    "A18. Live (operator go): one real hand-in of a picture the operator chooses on a ticked site, on an isolated profile with the live flag; at most 2 requests; result recorded. Operator smoke on the installed build added to the stop-2 list (paste, tick, shelf, the two sites' Public sites rows).",
+    "A19. Proof bundle with evidence.json, expected.json before runs, summary.md by the lead.",
+    "A20. Window-only (review B3; recheck 4): on an installed-kind profile sourcebook.site.tick and sourcebook.hand_in are refused through /agent/command with the full token (NOT_PERMITTED) and with a seat; their controls carry no agent action id there (ui_audit lists none); they succeed from the window path.",
+    "A21. Error mapping (review M12): every refusal of this packet answers the kernel code of interface.errors (the vv names are proven in packet 15, which adds the TOO_MANY mapping to vv; hand-ins never reach vv in this packet); a pinned mapping test covers the new TooMany code.",
+    "A22. Consent reuse (review M18; recheck 5): ticking a domain writes WP-0368's consent record keyed by registrable domain; untick stops hand-ins and any walk of a profile using that domain at the next request; journaled and restored.",
+    "A23. Per-site canary (recheck 6): for each of the two new sites, one slice on an isolated profile with the live-proof flag, at most 50 requests, on the operator's go; only then may the operator enable walks for that site from the window. Recorded like packet 12's A28.",
+    "A24. New-tab line (recheck 15): 'Pictures you found that we missed' shows the count of the operator's hand-ins this week, equal to an independent read."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0370-MT-01",
+      "title": "Two site profiles: listers and robots in packet 12's owner, fixtures, site checks",
+      "status": "BACKLOG",
+      "owner_scope": "Packet 12's lister owner (asset or crate) only; the site profile table rows in the dig crate are MT-02's.",
+      "depends_on": [
+        "Lead-confirm; sites chosen"
+      ],
+      "files_create": [
+        "lister fixtures per site"
+      ],
+      "files_edit": [
+        "the lister owner"
+      ],
+      "steps": [
+        "S1 stubs",
+        "S2 listers and robots tables",
+        "S3 publish (asset case) and parity"
+      ],
+      "tests_to_add": [
+        "lister tables"
+      ],
+      "verification": [
+        "owner tests offline"
+      ],
+      "acceptance_refs": [
+        "A02",
+        "A03"
+      ]
+    },
+    {
+      "id": "WP-0370-MT-02",
+      "title": "Hand-in backend: sb_link, ticks, daily cap, page check, capture, shelf read, journal and restore",
+      "status": "BACKLOG",
+      "owner_scope": "The dig crate (or the crate decided at start), voxvulgi_gates (tick and cap checks in check order), journal and restore kinds.",
+      "depends_on": [
+        "Lead-confirm"
+      ],
+      "files_create": [],
+      "files_edit": [
+        "the dig crate's site profile table (two rows with their domains)",
+        "dig crate",
+        "voxvulgi_gates/src/{fetcher.rs, rules.rs, schema.rs}",
+        "voxvulgi_journal, voxvulgi_restore",
+        "product/crates/voxvulgi_kernel/src/error.rs (TooMany; mapping test)",
+        "product/Cargo.lock and src-tauri/Cargo.lock if open decision 6 adds a public-suffix crate",
+        "voxvulgi_subjects and voxvulgi_calendar only if A09's calls need a change, added by the lead first"
+      ],
+      "steps": [
+        "S1 stubs; STUBS_READY.txt",
+        "S2 checks in order (A04-A06)",
+        "S3 page check (A07)",
+        "S4 capture and shelf (A08, A09)",
+        "S5 journal/restore (A11)",
+        "S6 typed strings (A12)"
+      ],
+      "tests_to_add": [
+        "unit and pinned-server store tests"
+      ],
+      "verification": [
+        "crate tests; ignored store tests"
+      ],
+      "acceptance_refs": [
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A20",
+        "A21",
+        "A22"
+      ]
+    },
+    {
+      "id": "WP-0370-MT-03",
+      "title": "Frontend and manual: paste flow, tick dialog, Handed in shelf",
+      "status": "BACKLOG",
+      "owner_scope": "Sourcebook frontend files named at start; agentManual.json; tests.",
+      "depends_on": [
+        "MT-02 command stubs"
+      ],
+      "files_create": [
+        "HandedInShelf.tsx (reusing NoEventYetShelf patterns)",
+        "tests/wp0370*.test.ts"
+      ],
+      "files_edit": [
+        "NewTab.tsx",
+        "CalendarTab rows",
+        "galleryModel.ts",
+        "agentManual.json"
+      ],
+      "steps": [
+        "S1 stubs with ids",
+        "S2 screens",
+        "S3 manual",
+        "S4 window-only controls get their agent ids only on isolated profiles (recheck 4)"
+      ],
+      "tests_to_add": [
+        "contract tests"
+      ],
+      "verification": [
+        "frontend tests that read edited files"
+      ],
+      "acceptance_refs": [
+        "A15",
+        "A16",
+        "A24",
+        "A20"
+      ]
+    },
+    {
+      "id": "WP-0370-MT-04",
+      "title": "Spec S0, fixtures (four origins), core build, hidden proofs, live hand-in on the operator's go, summary text",
+      "status": "BACKLOG",
+      "owner_scope": "Spec additions, wp_runs/WP-0370/, this contract's status fields.",
+      "depends_on": [
+        "S0 with lead-confirm; S1 after MT-01 to MT-03"
+      ],
+      "files_create": [
+        "wp_runs/WP-0370/"
+      ],
+      "files_edit": [
+        "PRODUCT_SPEC.md, TECHNICAL_DESIGN.md (additions only)",
+        "this contract (status fields)"
+      ],
+      "steps": [
+        "S0 spec",
+        "S1 bundled tests and build",
+        "S2 expected.json",
+        "S3 proofs",
+        "S4b per-site canaries on the operator's go (A23)",
+        "S4 live hand-in (operator go)",
+        "S5 evidence and summary text"
+      ],
+      "tests_to_add": [],
+      "verification": [],
+      "acceptance_refs": [
+        "A01",
+        "A10",
+        "A17",
+        "A18",
+        "A19",
+        "A23"
+      ]
+    }
+  ],
+  "proofs": "P01 launch and capabilities; P02 site profiles and listers; P03 walks and colours on the new sites; P04 unticked site (zero requests); P05 refused image servers (zero requests); P06 daily cap; P07 page check seen/claimed and single read; P08 capture and second find; P09 shelf and placement; P10 operator rows byte-identical; P11 journal, restore, G3; P12 typed strings; P13 seat refusals; P14 status slot; P15 frontend audit; P16 manual; P17 build; P18 live hand-in (operator go). P19 window-only (bridge refusals and ui_audit on installed-kind); P20 error codes; P21 consent reuse and untick; P22 per-site canaries (operator go); P23 New-tab line.",
+  "parallel_work_rule": "After lead-confirm: MT-01 and MT-02 in parallel on disjoint files; MT-03 after MT-02's command stubs; MT-04 S1 after MT-01 to MT-03. Gates files are MT-02's alone; the lister owner is MT-01's alone; agentManual.json is MT-03's alone.",
+  "files": [
+    "packet 12's lister owner; the dig crate; voxvulgi_gates/src/{fetcher.rs, rules.rs, schema.rs}; voxvulgi_journal; voxvulgi_restore; host registry pins; voxvulgi_kernel/src/error.rs; product/Cargo.lock and src-tauri/Cargo.lock (open decision 6)",
+    "product/desktop/src/features/sourcebook/* named at start; agentManual.json; tests",
+    "governance/spec/PRODUCT_SPEC.md and TECHNICAL_DESIGN.md (additions only); this contract and its refinement",
+    "product/desktop/build_target/tool_artifacts/wp_runs/WP-0370/"
+  ],
+  "files_never_touched": [
+    "the engine beyond packet 12's link-pair entry (reused, not changed) unless the start facts require it, then the lead amends this contract",
+    "package.json, tauri.conf.json, capabilities; BUILD_CHANGELOG.md; authority text files",
+    "%APPDATA%\\com.voxvulgi.voxvulgi; the operator's subscription and image rows"
+  ],
+  "open_decisions": [
+    "1. (operator, before start) If asiachan (or another chosen site) asks for a username in the client name, as Zerochan's API page does: give one (the operator's choice), or skip that site for the next in the fallback order. Default: skip; the client name stays one string for every site (VV-0367-POLICY-009).",
+    "2. (lead) sb_link is created in this packet (hand-ins are its first rows), amending VV-0365-TD-032/-047 which moved it to packet 15.",
+    "3. (lead) The operator's own hand-ins are applied to the chosen subject and event at once (the operator's word) and also listed on the shelf for 7 days; agent hand-ins (packet 15) stay proposed. Alternative: every hand-in waits on the shelf for a yes.",
+    "4. (lead) Tick scope: per registrable domain (one tick covers img.example.com and www.example.com), stored in WP-0368's consent record. Alternative: per host.",
+    "5. (lead) Where the hand-in rules sit in the manual: inside 'How Sourcebook fetches' (default) or a new topic.",
+    "6. (lead, at start) Public-suffix source for registrable domains: a public-suffix crate from the local cargo cache (offline check first; lockfile change listed) or a curated suffix list per site profile plus the refused list. Default: curated list (no new dependency), with osen.co.kr and look-alike tests.",
+    "7. (operator, at start) Spike A4: run it live on 200 real links within the caps on the operator's go, or defer it to stop 2. Default: defer; record both origins until then.",
+    "8. (operator, before start) Same-site Referer for the new sites' picture hosts (WP-0367 open decision 1; WP-0368 open decision 14): hotlink-protected hosts answer 403 without one. Default: no Referer; a 403 stops the source as today."
+  ],
+  "start_checklist": [
+    "C1. The operator says 'start <n>'. Record the quote in operator_request.",
+    "C2. Read this contract, its refinement, the plan rows named in plan_anchors, every rule in amends_rules and depends_on_rules, and the previous packet's delivered contract (verified_scope, observations, open_decisions, remaining_scope).",
+    "C3. Re-verify every fact marked 'at 9687f5c' against HEAD (files, functions, line numbers, line counts, budgets, table fields, manual topic order, test pins, the assigned desktop version). Record each changed fact in a new decision D-<date>-<wp>-start-facts; update interface, files and budgets before anyone writes code.",
+    "C4. Where assets are named: run the create-assets before-use bootstrap and the parity check (GLOBAL-ASSETS-006, -014); record the asset repository revision; stop on conflicts.",
+    "C5. Settle every open decision marked 'operator, before start' with the operator; record the answers as decisions with quotes.",
+    "C6. Research refresh (GLOBAL-RESEARCH): re-check the field sources in the refinement's research topic that may have moved (versions, site policies, rate limits) and record what changed.",
+    "C7. Write the spec sections (additions only) per the refinement's spec-plan topic; numstat 0 removed lines.",
+    "C8. Independent adversarial review of contract, refinement and spec (a fresh agent that is given the files, not the lead's conclusions); apply findings; recheck until PASS; lead-confirm; status READY_FOR_REVIEW then IN_PROGRESS.",
+    "C9. Microtasks run as in earlier packets: stubs first (STUBS_READY.txt), then fill-in; the lead verifies each report independently and records rulings; DONE needs PROOF_STANDARD.md and summary.md in the proof folder.",
+    "C10. Never edit a DONE contract (WP-0356 to WP-0367) to make a pin pass; amend the test that pins it, inside this packet's files.",
+    "S14-1. Read packet 12's spike 11 record and canary measurements; choose the two sites (decision 5).",
+    "S14-2. Confirm the link-pair entry, live switch and lister owner as delivered by packet 12.",
+    "S14-3. Confirm the New tab component and its SB_IDS block from packet 13."
+  ],
+  "every_packet": [
+    "Every packet (SOURCEBOOK_PLAN.md delivery, 'Every packet'): isolated headless profile for proofs; each write command with an operation id and an independent row read; ui_audit, snapshot and dump of every new screen; core build build_desktop_target.ps1 -CoreOnly -ExpectedVersion <the version assigned at start; 0.2.1 at 9687f5c> (version kept, BUILD_CHANGELOG.md unchanged); manual topic; summary.md in wp_runs/<WP-ID>/; screens name an operator smoke for the next stop; hidden runs show no notification and raise no window; Sourcebook writes only rows it owns and never changes, pauses or deletes the operator's rows; rollback is a revert with tables inert and only owned rows removed.",
+    "Standing rules carried from WP-0359 to WP-0367: no edits to CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md (no-authority-text) unless the operator decides; nothing written under %APPDATA%\\com.voxvulgi.voxvulgi or the Downloads folder by tests; no branches or worktrees; cargo through the WP-0367 wrapper pattern (foreign-compiler check, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR); never stop a process this work did not start; no card UI (build_rules.md); the agent action contract on every control (VV-0357-POLICY-021); fits the hidden 800x600 window; commits and pushes only on the operator's word."
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0370/",
+  "verified_scope": [],
+  "remaining_scope": [
+    "Everything: drafted ahead 2026-12-12; the packet has not started."
+  ]
+}
