@@ -13,12 +13,13 @@ use serde_json::{json, Value};
 use tauri::{Manager, State};
 use voxvulgi_engine::{paths::AppPaths, surreal_trial::SurrealTrial};
 use voxvulgi_sourcebook_host::{
-    CancelFlag, CommandRequest, DataDirStatus, ErrorCode, Host, ProfileKind, SbError, Surface, TraceSink,
+    CancelFlag, CommandRequest, DataDirStatus, ErrorCode, FetchSetup, Host, ProfileKind, SbError, Surface, TraceSink,
 };
 
 use super::Startup;
 
 static PROFILE: OnceLock<ProfileKind> = OnceLock::new();
+static FETCH: OnceLock<Value> = OnceLock::new();
 
 pub(super) fn profile_kind(startup: Startup) -> ProfileKind {
     match startup {
@@ -41,6 +42,28 @@ pub(super) fn schema_step(store: &SurrealTrial, paths: &AppPaths, startup: Start
     let profile = profile_kind(startup);
     let _ = PROFILE.set(profile);
     Host::schema_step(Arc::new(store.clone()), paths, profile, trace_sink(paths))
+}
+
+/// WP-0367 (decision startup-order): installs the fetch ports, never failing the start; the answer feeds `/agent/capabilities`.
+pub(super) fn install_fetch(host: &Arc<Host>, fixture_origins: Vec<std::net::SocketAddr>) -> Value {
+    let setup = FetchSetup { app_version: env!("CARGO_PKG_VERSION").into(), fixture_origins, observer: None };
+    let info = host.install_fetch(setup).unwrap_or_else(|error| json!({"live": false, "fixture_origins": [], "limits": null, "error": error}));
+    let _ = FETCH.set(info.clone());
+    info
+}
+
+/// `sourcebook_fetch` of `/agent/capabilities`: the Fetcher's info and whether this profile serves the start command.
+pub(super) fn fetch_capabilities() -> Value {
+    let workers = crate::AGENT_APP_HANDLE.get().is_some_and(|app| app.try_state::<super::DesktopQueue>().is_some());
+    fetch_capabilities_of(FETCH.get(), PROFILE.get().copied().unwrap_or(ProfileKind::Installed), workers)
+}
+
+fn fetch_capabilities_of(info: Option<&Value>, profile: ProfileKind, workers: bool) -> Value {
+    let mut value = info.cloned().unwrap_or_else(|| json!({"live": false, "fixture_origins": [], "limits": null}));
+    value["client_name"] = json!(format!("VoxVulgi/{} (personal archive)", env!("CARGO_PKG_VERSION")));
+    let origins = value["fixture_origins"].as_array().is_some_and(|o| !o.is_empty());
+    value["start_served"] = json!(profile == ProfileKind::Headless && origins && workers && value.get("error").is_none());
+    value
 }
 
 /// Refuses new Sourcebook commands, waits for in-flight saves, checkpoints the safety copy and
@@ -304,5 +327,18 @@ pub(super) fn run(").unwrap()];
         let reads = names(capabilities_for(ProfileKind::Installed, false));
         assert!(reads.contains(&"sourcebook.restore.preview".to_owned()) && !reads.contains(&"sourcebook.restore.run".to_owned()));
         assert!(mutates("sourcebook.facial.make") && !mutates("sourcebook.run.cancel"));
+    }
+
+    #[test]
+    fn wp0367_capabilities_sourcebook_fetch() {
+        let info = json!({"live": false, "client_name": "VoxVulgi/0.2.1 (personal archive)", "fixture_origins": ["http://127.0.0.1:5000/"], "limits": {"redirect_hops": 5}});
+        let served = fetch_capabilities_of(Some(&info), ProfileKind::Headless, true);
+        assert_eq!((&served["fixture_origins"], &served["start_served"], &served["limits"]), (&json!(["http://127.0.0.1:5000/"]), &json!(true), &info["limits"]));
+        for (profile, workers) in [(ProfileKind::Installed, true), (ProfileKind::InstalledProof, true), (ProfileKind::Headless, false)] {
+            assert_eq!(fetch_capabilities_of(Some(&info), profile, workers)["start_served"], false, "{profile:?}");
+        }
+        let none = fetch_capabilities_of(None, ProfileKind::Headless, true);
+        assert_eq!((&none["live"], &none["start_served"], &none["client_name"]), (&json!(false), &json!(false), &json!("VoxVulgi/0.2.1 (personal archive)")));
+        assert!(include_str!("surreal_desktop_bridge.rs").contains("\"sourcebook_fetch\": super::sourcebook_commands::fetch_capabilities(),"));
     }
 }

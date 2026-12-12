@@ -142,7 +142,7 @@ fn restart(rig: &Rig, host: Arc<Host>, after: &str) -> Arc<Host> {
 fn wp0362_registry_serves_three_tables() {
     let names: Vec<&str> = Host::descriptors().iter().map(|d| d.name).collect();
     let calendar: Vec<&str> = voxvulgi_calendar_io::DESCRIPTORS.iter().map(|d| d.name).collect();
-    assert_eq!(names[names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - 26..names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len()], calendar[..], "the calendar's table comes directly before the walks table");
+    assert_eq!(names[names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len() - 26..names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len()], calendar[..], "the calendar's table comes directly before the walks table");
     assert!(names.iter().position(|n| *n == "sourcebook.adopt.days").unwrap() < names.len() - 26, "after voxvulgi_adopt's");
     for name in READS {
         assert!(Host::serves(name) && !Host::mutates(name), "{name}");
@@ -156,7 +156,7 @@ fn wp0362_registry_serves_three_tables() {
     for profile in [ProfileKind::Installed, ProfileKind::InstalledProof, ProfileKind::Headless] {
         let listed = Host::descriptors_for(profile, true);
         let count = |effect: Effect| listed.iter().filter(|d| d.effect == effect).count();
-        assert_eq!((count(Effect::Read), count(Effect::Write)), (35, 35), "{profile:?}");
+        assert_eq!((count(Effect::Read), count(Effect::Write)), (35, 36), "{profile:?}");
         let off = Host::descriptors_for(profile, false);
         assert!(off.iter().all(|d| d.effect == Effect::Read) && off.len() == 35, "{profile:?}");
     }

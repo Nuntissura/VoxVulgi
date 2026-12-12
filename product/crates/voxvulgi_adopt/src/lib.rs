@@ -12,6 +12,8 @@
 
 pub mod claims;
 pub mod commands;
+pub mod fetched;
+pub mod fetched_repair;
 pub mod fs;
 pub mod job;
 pub mod lists;
@@ -31,6 +33,7 @@ pub use commands::{
     approve_start, batches_answer, brought_in_answer, check_start, days_answer, page_answer, prepare_preview, preview_run, start_run, Approved, PreparedPreview,
     StartGate, StartRequest, DESCRIPTORS, RUN_ADOPT, RUN_PREVIEW,
 };
+pub use fetched::FETCH_SCHEMA;
 pub use fs::{allowed_open, FileEntry, JobFs, RealFs};
 pub use job::{resolve_job, JobLayout, Lane};
 pub use lists::{read_list, read_roster, LedgerName, ListRow, ListStats, RosterAccount};

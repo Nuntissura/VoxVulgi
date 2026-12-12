@@ -7,6 +7,7 @@
 
 pub mod command;
 pub mod error;
+pub mod fetch_port;
 pub mod ids;
 pub mod journal_entry;
 pub mod lock_order;
@@ -19,6 +20,7 @@ pub mod when;
 
 pub use command::{CommandDescriptor, Effect};
 pub use error::{ErrorCode, SbError};
+pub use fetch_port as fetch;
 pub use ids::{ItemId, OperationId, SaveId};
 pub use journal_entry::{subject_of, value_kind_for_field, EntryDraft, EntryKind, UnknownKind};
 pub use lock_order::{LockLevel, LockToken, LockViolation};

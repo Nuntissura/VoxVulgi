@@ -1995,6 +1995,11 @@ fn diagnostics_capture_panel_transition_cancel(
     super::cancel_superseded_panel_capture(&paths, incident_id.trim(), span_id.trim())
 }
 
+/// WP-0367: `--surreal-sourcebook-fixture-origins=<origin>[,<origin>...]` (decision fixture-host), checked by the host.
+fn sourcebook_fixture_origins(args: &[String]) -> Result<Vec<std::net::SocketAddr>, String> {
+    args.iter().find_map(|arg| arg.strip_prefix("--surreal-sourcebook-fixture-origins=")).map_or(Ok(Vec::new()), voxvulgi_sourcebook_host::parse_fixture_origins)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Startup {
     NormalCopy,
@@ -2146,7 +2151,7 @@ struct NativeDesktop {
 impl NativeDesktop {
     fn initialize(
         paths: &AppPaths, startup: Startup, run_queue: bool,
-        cli: Option<&Path>, origin: Option<&str>, smb_output: Option<&Path>,
+        cli: Option<&Path>, origin: Option<&str>, smb_output: Option<&Path>, fixture_origins: Vec<std::net::SocketAddr>,
         canceled: impl Fn() -> bool,
     ) -> Result<Self, String> {
         #[cfg(windows)]
@@ -2180,6 +2185,8 @@ impl NativeDesktop {
         // WP-0359: Sourcebook tables and the safety-copy repair, also in Safe Mode, before any
         // queue work; a failing DEFINE fails the start through the `db_schema` error path.
         let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;
+        let fetch_info = sourcebook_commands::install_fetch(&sourcebook, fixture_origins);
+        eprintln!("Sourcebook fetch: {} with {} fixture origins", fetch_info["client_name"], fetch_info["fixture_origins"].as_array().map_or(0, Vec::len));
         // The mark of a whole build is written whether or not queue workers run (Safe Mode), so
         // the next start builds nothing again.
         {
@@ -2320,6 +2327,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
     let cli_safe_mode = args.iter().any(|arg| arg == "--safe-mode");
     let worker_origin = args.iter().find_map(|arg| arg.strip_prefix("--surreal-worker-origin=")).map(str::to_owned);
     let smb_outputs: Vec<_> = args.iter().filter_map(|arg| arg.strip_prefix("--surreal-smb-test-output=")).collect();
+    let fixture_origins = sourcebook_fixture_origins(args)?;
     let smb_output = match smb_outputs.as_slice() {
         [] => None,
         [path] if startup == Startup::NormalCopy && worker_origin.is_some() => Some(std::path::PathBuf::from(path)),
@@ -2367,6 +2375,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                 Some(app.path().resolve("runtime/surrealdb/surreal.exe", tauri::path::BaseDirectory::Resource)?)
             } else { None };
             let worker_origin = worker_origin.clone();
+            let fixture_origins = fixture_origins.clone();
             let smb_output = smb_output.clone();
             let worker = std::thread::Builder::new().name("desktop-surrealdb-startup".into()).spawn(move || {
                 let tracker = Arc::new(Mutex::new(super::StartupTracker::new()));
@@ -2433,7 +2442,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     });
                 }
                 let outcome = NativeDesktop::initialize(
-                    &paths, startup, run_queue, cli.as_deref(), worker_origin.as_deref(), smb_output.as_deref(),
+                    &paths, startup, run_queue, cli.as_deref(), worker_origin.as_deref(), smb_output.as_deref(), fixture_origins,
                     || bootstrap.snapshot().phase == super::desktop_bootstrap::DesktopBootstrapPhase::Cancelled,
                 );
                 watching.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -2873,5 +2882,36 @@ fn wp0359_exit_arm_stops_sourcebook_before_the_store() {
     let sourcebook = exit_arm.find("sourcebook_commands::shutdown(app, Duration::from_secs(2));").unwrap();
     let store = exit_arm.find("runtime.shutdown()").unwrap();
     assert!(queue < sourcebook && sourcebook < store);
+}
+
+/// WP-0367 (A33): the installed startups refuse the fixture flag by their existing rules; a malformed list is refused.
+#[cfg(test)]
+#[test]
+fn wp0367_fixture_flag_refused_on_installed_profiles() {
+    let flag = "--surreal-sourcebook-fixture-origins=http://127.0.0.1:5000/".to_owned();
+    let refused = |args: Vec<String>, startup| run(&args, startup).unwrap_err().to_string();
+    assert_eq!(refused(vec!["voxvulgi.exe".into(), flag.clone()], Startup::Installed), "Installed SurrealDB startup does not accept test-profile options");
+    assert_eq!(refused(vec!["voxvulgi.exe".into(), INSTALLED_PROOF_FLAG.into(), flag.clone()], Startup::InstalledProof),
+        "Installed-profile proof accepts only its explicit isolated launch flag");
+    let parsed = |list: &str| sourcebook_fixture_origins(&["voxvulgi.exe".into(), "--agent-headless".into(), format!("--surreal-sourcebook-fixture-origins={list}")]);
+    for bad in ["", "http://127.0.0.2:5000/", "http://127.0.0.1:0/", "http://127.0.0.1:5000", "http://127.0.0.1:7/,http://127.0.0.1:7/", "http://127.0.0.1:1/,http://127.0.0.1:2/,http://127.0.0.1:3/,http://127.0.0.1:4/,http://127.0.0.1:5/"] {
+        assert_eq!(parsed(bad).unwrap_err(), "Sourcebook fixture origins must be 1 to 4 different http://127.0.0.1:<port>/ origins.", "{bad}");
+    }
+    assert!(parsed("http://127.0.0.1:5000/,http://127.0.0.1:5001/").unwrap().len() == 2 && sourcebook_fixture_origins(&["voxvulgi.exe".into()]).unwrap().is_empty());
+    let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
+    let run = &source[source.find("\npub(super) fn run(").unwrap()..];
+    assert!(run.find("let fixture_origins = sourcebook_fixture_origins(args)?;").unwrap() < run.find("tauri::generate_context!()").unwrap());
+}
+
+/// WP-0367 (A39, decision startup-order): the fetch ports are installed after the schema step, before the queue block.
+#[cfg(test)]
+#[test]
+fn wp0367_install_between_schema_step_and_queue() {
+    let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
+    let initialize = &source[source.find("\n    fn initialize(").unwrap()..source.find("\n    fn publish(").unwrap()];
+    let at = |marker: &str| initialize.find(marker).unwrap_or_else(|| panic!("missing {marker}"));
+    assert!(at("let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;") < at("let fetch_info = sourcebook_commands::install_fetch(&sourcebook, fixture_origins);"));
+    assert!(at("sourcebook_commands::install_fetch(") < at("let queue = if run_queue {"));
+    assert_eq!(initialize.matches("sourcebook_commands::install_fetch(").count(), 1);
 }
 

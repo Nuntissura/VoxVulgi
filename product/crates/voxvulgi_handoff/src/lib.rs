@@ -13,6 +13,7 @@
 //! `<64 hex>.json`, `<64 hex>.json.part`. No person, event, date, place, source or job appears in
 //! any name (operator ruling O3). No engine, no store, no kernel.
 
+pub mod capture;
 mod hash;
 mod list;
 mod place;

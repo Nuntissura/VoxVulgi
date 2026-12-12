@@ -109,6 +109,7 @@ pub mod surreal_parity_library_transfer;
 pub mod surreal_parity_runtime_settings;
 pub mod surreal_parity_installed_sources;
 pub mod sourcebook_port;
+pub mod sourcebook_fetch_port;
 
 #[cfg(all(test, windows))]
 mod surreal_nas_store_tests;

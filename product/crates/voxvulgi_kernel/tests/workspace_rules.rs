@@ -7,7 +7,7 @@
 //! VV-0362-TD-001/003: twelve crates, voxvulgi_calendar and its three edges, the third from
 //! voxvulgi_sourcebook by D-2026-12-05-wp0362-mt03-points; D-2026-12-05-wp0362-mt02-split:
 //! thirteen crates, voxvulgi_calendar_io and its one edge from the host; WP-0363 A01, A03:
-//! fourteen crates, voxvulgi_walks and its one edge from the host):
+//! fourteen crates, voxvulgi_walks and its one edge from the host; WP-0367: fifteen crates, voxvulgi_gates and its one edge from the host):
 //! the exact crate set, dependencies equal to the contract, only the host names the engine, no
 //! build script, no [features], no absolute path, at most 5,000 lines of src per crate, and no
 //! copied canonical-JSON functions anywhere under product/ (outside build output).
@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 const MAX_SRC_LINES: usize = 5_000;
 /// WP-0360 A01: the host stays at or under this many src lines, leaving room for packet 5's wiring.
 /// WP-0361 (VV-0361-TD-004): lowered from 4,700 to 4,400 after the split.
-const MAX_HOST_SRC_LINES: usize = 4_400;
+/// WP-0367 (VV-0367-TD-054, operator decision): raised to 4,450.
+const MAX_HOST_SRC_LINES: usize = 4_450;
 
 fn engine() -> String {
     ["voxvulgi", "_engine"].concat()
@@ -51,6 +52,7 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
     let calendar = r#"voxvulgi_calendar={path="../voxvulgi_calendar"}"#;
     let calendar_io = r#"voxvulgi_calendar_io={path="../voxvulgi_calendar_io"}"#;
     let walks = r#"voxvulgi_walks={path="../voxvulgi_walks"}"#;
+    let gates = r#"voxvulgi_gates={path="../voxvulgi_gates"}"#;
     // WP-0360 decision skeleton-first: the fallback form, because icu_normalizer's default features
     // add utf16_iter and write16 to the lock (MT-01 S1 attempt 1, wp_runs/WP-0360/mt01).
     let icu_normalizer = r#"icu_normalizer={version="2.1.1",default-features=false,features=["compiled_data"]}"#;
@@ -89,6 +91,7 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
                         calendar,
                         calendar_io,
                         walks,
+                        gates,
                         r#"voxvulgi_engine={path="../../engine"}"#,
                         serde,
                         serde_json,
@@ -146,6 +149,24 @@ fn contract() -> BTreeMap<&'static str, BTreeMap<&'static str, Vec<&'static str>
             BTreeMap::from([(
                 "dependencies",
                 vec![kernel, annotations, subjects, calendar, serde, serde_json, r#"sha2="0.10.9""#, r#"hex="0.4.3""#],
+            )]),
+        ),
+        (
+            // WP-0367 (interface.crates.gates_manifest)
+            "voxvulgi_gates",
+            BTreeMap::from([(
+                "dependencies",
+                vec![
+                    kernel,
+                    serde,
+                    serde_json,
+                    r#"sha2="0.10.9""#,
+                    r#"hex="0.4.3""#,
+                    r#"url="2.5.7""#,
+                    r#"ureq=">=3.2.0,<3.3.0""#, // WP-0367 R6: the range of ~3.2.0
+                    r#"address_guard={git="https://github.com/Nuntissura/assets.git",rev="513b686eb6f03003688cc30e61a358c68b3ff967"}"#,
+                    r#"host_pacing_gate={git="https://github.com/Nuntissura/assets.git",rev="513b686eb6f03003688cc30e61a358c68b3ff967"}"#,
+                ],
             )]),
         ),
     ])
@@ -478,6 +499,7 @@ fn wp0364_crate_list() {
             "voxvulgi_annotations",
             "voxvulgi_calendar",
             "voxvulgi_calendar_io",
+            "voxvulgi_gates",
             "voxvulgi_handoff",
             "voxvulgi_journal",
             "voxvulgi_kernel",
@@ -498,16 +520,16 @@ fn wp0364_crate_list() {
     }
     // WP-0360 (decision earlier-tests): crate list 8 to 9 (voxvulgi_sourcebook); WP-0361: 9 to 10
     // (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12 (voxvulgi_calendar),
-    // 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks)
-    assert_eq!(sizes.len(), 14);
+    // 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks); WP-0367: 14 to 15 (voxvulgi_gates)
+    assert_eq!(sizes.len(), 15);
 }
 
 #[test]
 fn wp0360_crate_list_nine() {
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
     // WP-0361: 9 to 10 (voxvulgi_subjects); WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12
-    // (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks)
-    assert_eq!(names.len(), 14);
+    // (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks); WP-0367: 14 to 15 (voxvulgi_gates)
+    assert_eq!(names.len(), 15);
     assert!(names.iter().any(|n| n == "voxvulgi_sourcebook"), "{names:?}");
     // voxvulgi_sourcebook: workspace version and edition, publish = false, no build.rs, no
     // [features], and only kernel, annotations, journal, serde and serde_json (WP-0361: and
@@ -624,7 +646,7 @@ fn wp0359_rules_fail_planted_violations() {
     // the contract
     let host_src = crates.join("voxvulgi_sourcebook_host").join("src");
     fs::write(host_src.join("planted_size.rs"), "//\n".repeat(MAX_HOST_SRC_LINES)).unwrap();
-    assert!(check_host_size(&crates).iter().any(|p| p.contains("4400")), "{:?}", check_host_size(&crates));
+    assert!(check_host_size(&crates).iter().any(|p| p.contains("4450")), "{:?}", check_host_size(&crates));
     let sb = crates.join("voxvulgi_sourcebook");
     let sb_manifest = read(&sb.join("Cargo.toml"));
     fs::write(sb.join("Cargo.toml"), format!("{sb_manifest}voxvulgi_restore = {{ path = \"../voxvulgi_restore\" }}\n")).unwrap();
@@ -729,8 +751,8 @@ fn wp0361_crate_list_ten() {
     // the host depend on it; it depends on none of them and on no engine, journal or restore).
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
     // WP-0365: 10 to 11 (voxvulgi_adopt); WP-0362: 11 to 12 (voxvulgi_calendar), 12 to 13
-    // (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks)
-    assert_eq!(names.len(), 14, "{names:?}");
+    // (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks); WP-0367: 14 to 15 (voxvulgi_gates)
+    assert_eq!(names.len(), 15, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_subjects"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_subjects");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -774,13 +796,13 @@ fn wp0361_crate_list_ten() {
 fn wp0361_host_size_limit_4400() {
     // WP-0361 A02: the host limit is 4,400 (lowered from 4,700 after the split); the size report
     // names every crate, each at most 5,000.
-    assert_eq!(MAX_HOST_SRC_LINES, 4_400);
+    assert_eq!(MAX_HOST_SRC_LINES, 4_450);
     let sizes = crate_sizes(&crates_dir());
     for (name, lines) in &sizes {
         println!("size report: {name} src {lines} lines");
         assert!(*lines <= MAX_SRC_LINES, "{name} src has {lines} lines");
     }
-    assert!(sizes["voxvulgi_sourcebook_host"] <= 4_400, "host src {}", sizes["voxvulgi_sourcebook_host"]);
+    assert!(sizes["voxvulgi_sourcebook_host"] <= 4_450, "host src {}", sizes["voxvulgi_sourcebook_host"]);
     assert_none(check_host_size(&crates_dir()));
 }
 
@@ -791,9 +813,9 @@ fn wp0365_crate_list_eleven() {
     // voxvulgi_restore and the host depend on it; it depends on none of them and on no engine,
     // journal or HTTP client); a planted cycle edge is found.
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    // WP-0362: 11 to 12 (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14
+    // WP-0362: 11 to 12 (voxvulgi_calendar), 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14; WP-0367: 14 to 15 (voxvulgi_gates)
     // (voxvulgi_walks)
-    assert_eq!(names.len(), 14, "{names:?}");
+    assert_eq!(names.len(), 15, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_adopt"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_adopt");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -857,8 +879,8 @@ fn wp0362_crate_list_twelve() {
     // of voxvulgi_sourcebook, voxvulgi_restore, voxvulgi_journal or the host, and on no engine, HTTP
     // client or chrono); planted cycle edges are found.
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    // D-2026-12-05-wp0362-mt02-split: 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks)
-    assert_eq!(names.len(), 14, "{names:?}");
+    // D-2026-12-05-wp0362-mt02-split: 12 to 13 (voxvulgi_calendar_io); WP-0363: 13 to 14 (voxvulgi_walks); WP-0367: 14 to 15 (voxvulgi_gates)
+    assert_eq!(names.len(), 15, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_calendar"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_calendar");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -901,7 +923,7 @@ fn wp0362_crate_list_twelve() {
     // voxvulgi_calendar_io depends on it; WP-0363: voxvulgi_walks too
     assert_eq!(dependents, ["voxvulgi_calendar_io", "voxvulgi_restore", "voxvulgi_sourcebook", "voxvulgi_sourcebook_host", "voxvulgi_walks"]);
     assert_none(check_crate_set_and_dependencies(&crates_dir()));
-    assert_eq!(MAX_HOST_SRC_LINES, 4_400, "VV-0362-TD-002: the host limit stays 4,400");
+    assert_eq!(MAX_HOST_SRC_LINES, 4_450, "VV-0367-TD-054: the host limit is 4,450");
     let sizes = crate_sizes(&crates_dir());
     println!("size report: voxvulgi_calendar src {} lines", sizes.get("voxvulgi_calendar").copied().unwrap_or(0));
     assert!(sizes.get("voxvulgi_calendar").copied().unwrap_or(0) <= MAX_SRC_LINES);
@@ -939,8 +961,8 @@ fn wp0362_crate_list_thirteen() {
     // voxvulgi_calendar never names it; src at most 5,000 lines; planted refused edges
     // voxvulgi_calendar -> voxvulgi_calendar_io and voxvulgi_sourcebook -> voxvulgi_calendar_io are found.
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    // WP-0363: 13 to 14 (voxvulgi_walks)
-    assert_eq!(names.len(), 14, "{names:?}");
+    // WP-0363: 13 to 14 (voxvulgi_walks); WP-0367: 14 to 15 (voxvulgi_gates)
+    assert_eq!(names.len(), 15, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_calendar_io"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_calendar_io");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -1003,13 +1025,13 @@ fn wp0362_crate_list_thirteen() {
 
 #[test]
 fn wp0363_crate_list_fourteen() {
-    // WP-0363 A01, A03 (decisions crates and skeleton-first): exactly fourteen crates,
+    // WP-0363 A01, A03 (decisions crates and skeleton-first): exactly fourteen crates (WP-0367: fifteen),
     // voxvulgi_walks among them with the manifest of interface.crates; only the host depends on it;
     // it names no engine, journal, restore, sourcebook, adopt, calendar_io, HTTP client or chrono;
     // src at most 5,000 lines; planted refused edges voxvulgi_calendar -> voxvulgi_walks and
     // voxvulgi_subjects -> voxvulgi_walks are found.
     let names: Vec<String> = crate_dirs(&crates_dir()).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names.len(), 14, "{names:?}");
+    assert_eq!(names.len(), 15, "{names:?}");
     assert!(names.iter().any(|n| n == "voxvulgi_walks"), "{names:?}");
     let dir = crates_dir().join("voxvulgi_walks");
     let manifest = sections(&read(&dir.join("Cargo.toml")));
@@ -1050,7 +1072,7 @@ fn wp0363_crate_list_fourteen() {
     }
     assert_eq!(dependents, ["voxvulgi_sourcebook_host"]);
     assert_none(check_crate_set_and_dependencies(&crates_dir()));
-    assert_eq!(MAX_HOST_SRC_LINES, 4_400, "the host limit stays 4,400");
+    assert_eq!(MAX_HOST_SRC_LINES, 4_450, "VV-0367-TD-054: the host limit is 4,450");
     let sizes = crate_sizes(&crates_dir());
     println!("size report: voxvulgi_walks src {} lines", sizes.get("voxvulgi_walks").copied().unwrap_or(0));
     assert!(sizes.get("voxvulgi_walks").copied().unwrap_or(0) <= MAX_SRC_LINES);
@@ -1074,4 +1096,243 @@ fn wp0363_crate_list_fourteen() {
     assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(problems.iter().any(|p| p.contains("voxvulgi_calendar [dependencies]")), "{problems:?}");
     assert!(problems.iter().any(|p| p.contains("voxvulgi_subjects [dependencies]")), "{problems:?}");
+}
+
+// ---- WP-0367 (interface.crates.new_workspace_rules; decisions crates, asset-consumption, http-client; OD3) ----
+
+/// The one published asset revision both new assets are consumed at (MT-01 and MT-02 reports, lead rulings R3, R4).
+const WP0367_ASSET_REV: &str = "513b686eb6f03003688cc30e61a358c68b3ff967";
+const WP0367_GATES_MAX_SRC_LINES: usize = 1_700;
+
+/// The three lockfiles, relative to product/.
+const WP0367_LOCKS: [&str; 3] = ["Cargo.lock", "engine/Cargo.lock", "desktop/src-tauri/Cargo.lock"];
+
+/// No crate manifest but voxvulgi_gates names ureq; voxvulgi_gates' line is exactly `ureq=">=3.2.0,<3.3.0"` (R6).
+fn check_only_gates_names_ureq(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, dir) in crate_dirs(root) {
+        let manifest = sections(&read(&dir.join("Cargo.toml")));
+        let lines: Vec<&String> = manifest.iter().filter(|(s, _)| s.contains("dependencies")).flat_map(|(_, l)| l).filter(|l| l.starts_with("ureq")).collect();
+        if name == "voxvulgi_gates" {
+            if lines != [r#"ureq=">=3.2.0,<3.3.0""#] {
+                problems.push(format!("voxvulgi_gates names ureq as {lines:?}, expected exactly ureq=\">=3.2.0,<3.3.0\""));
+            }
+        } else if !lines.is_empty() {
+            problems.push(format!("{name} names ureq ({lines:?}); only voxvulgi_gates may"));
+        }
+    }
+    problems
+}
+
+/// The [[package]] blocks of a lockfile: (name, version, source).
+fn lock_packages(text: &str) -> Vec<(String, String, String)> {
+    let field = |block: &str, key: &str| {
+        block.lines().find_map(|l| l.strip_prefix(&format!("{key} = \""))).map(|v| v.trim_end_matches('"').to_string()).unwrap_or_default()
+    };
+    text.split("[[package]]").skip(1).map(|b| (field(b, "name"), field(b, "version"), field(b, "source"))).collect()
+}
+
+/// Each lockfile holds exactly one [[package]] name = "ureq" with version = "3.2.0".
+fn check_ureq_locks(locks: &[(&str, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (label, text) in locks {
+        let ureq: Vec<_> = lock_packages(text).into_iter().filter(|(n, _, _)| n == "ureq").collect();
+        if ureq.len() != 1 || ureq[0].1 != "3.2.0" {
+            problems.push(format!("{label} holds ureq {ureq:?}; exactly one 3.2.0 is required (re-prove the guard on any ureq change)"));
+        }
+    }
+    problems
+}
+
+/// address_guard and host_pacing_gate name the same rev in voxvulgi_gates' manifest; both lockfiles that hold them
+/// carry that rev in both source lines.
+fn check_asset_revisions(gates_manifest: &str, locks: &[(&str, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let manifest = sections(gates_manifest);
+    let deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    let rev_of = |name: &str| deps.iter().find(|l| l.starts_with(&format!("{name}="))).and_then(|l| l.split("rev=\"").nth(1)).map(|r| r.trim_end_matches("\"}").to_string());
+    let (guard, gate) = (rev_of("address_guard"), rev_of("host_pacing_gate"));
+    if guard.is_none() || guard != gate || guard.as_deref().is_some_and(|r| r.len() != 40 || !r.bytes().all(|b| b.is_ascii_hexdigit())) {
+        problems.push(format!("voxvulgi_gates names address_guard at {guard:?} and host_pacing_gate at {gate:?}; one 40-hex rev is required"));
+    }
+    let rev = guard.unwrap_or_default();
+    let source = format!("git+https://github.com/Nuntissura/assets.git?rev={rev}#{rev}");
+    for (label, text) in locks {
+        let packages = lock_packages(text);
+        for name in ["address_guard", "host_pacing_gate"] {
+            let found: Vec<_> = packages.iter().filter(|(n, _, _)| n == name).collect();
+            if found.len() != 1 || found[0].2 != source {
+                problems.push(format!("{label} holds {name} as {found:?}, expected the source {source}"));
+            }
+        }
+    }
+    problems
+}
+
+/// Fifteen crates; voxvulgi_gates' dependencies are the contract's; only the host depends on it; it names no other
+/// Sourcebook crate but the kernel, no engine and no other HTTP stack; src at most 1,700 lines.
+fn check_gates_crate(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let names: Vec<String> = crate_dirs(root).into_iter().map(|(n, _)| n).collect();
+    if names.len() != 15 || !names.iter().any(|n| n == "voxvulgi_gates") {
+        problems.push(format!("crates {names:?}: fifteen with voxvulgi_gates expected"));
+    }
+    let manifest = sections(&read(&root.join("voxvulgi_gates").join("Cargo.toml")));
+    let mut deps = manifest.get("dependencies").cloned().unwrap_or_default();
+    let mut want: Vec<String> = contract()["voxvulgi_gates"]["dependencies"].iter().map(|s| s.to_string()).collect();
+    deps.sort();
+    want.sort();
+    if deps != want || manifest.keys().filter(|s| s.contains("dependencies")).count() != 1 {
+        problems.push(format!("voxvulgi_gates [dependencies] is {deps:?}, the contract says {want:?} (and no other dependency section)"));
+    }
+    let forbidden = [
+        engine(), "voxvulgi_journal".into(), "voxvulgi_restore".into(), "voxvulgi_sourcebook".into(), "voxvulgi_adopt".into(), "voxvulgi_calendar".into(),
+        "voxvulgi_walks".into(), "voxvulgi_subjects".into(), "voxvulgi_annotations".into(), "voxvulgi_handoff".into(), "reqwest".into(), "hyper".into(),
+        "curl".into(), "tokio".into(),
+    ];
+    for line in &deps {
+        for name in &forbidden {
+            if line.starts_with(name.as_str()) {
+                problems.push(format!("voxvulgi_gates names {name}: {line}"));
+            }
+        }
+    }
+    for (name, dir) in crate_dirs(root) {
+        if name != "voxvulgi_gates" && name != "voxvulgi_sourcebook_host" && read(&dir.join("Cargo.toml")).contains("voxvulgi_gates") {
+            problems.push(format!("{name} depends on voxvulgi_gates; only the host may"));
+        }
+    }
+    let lines = crate_sizes(root).get("voxvulgi_gates").copied().unwrap_or(0);
+    if lines > WP0367_GATES_MAX_SRC_LINES {
+        problems.push(format!("voxvulgi_gates src has {lines} lines (limit {WP0367_GATES_MAX_SRC_LINES})"));
+    }
+    problems
+}
+
+/// No manifest under product/ names fforager (OD3: Ferric_Forager is not touched or used).
+fn check_no_ferric(product: &Path) -> Vec<String> {
+    let skip = ["build_target", "target", "node_modules", ".git", "dist"];
+    let mut problems = Vec::new();
+    let mut stack = vec![product.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+            if path.is_dir() {
+                if !skip.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if name == "Cargo.toml" && read(&path).to_ascii_lowercase().contains("fforager") {
+                problems.push(format!("{} names fforager", path.display()));
+            }
+        }
+    }
+    problems
+}
+
+fn wp0367_product() -> PathBuf {
+    crates_dir().parent().expect("product folder").to_path_buf()
+}
+
+fn wp0367_locks() -> Vec<(&'static str, String)> {
+    WP0367_LOCKS.iter().map(|l| (*l, read(&wp0367_product().join(l)))).collect()
+}
+
+/// A temp copy of every crate manifest (left in place: tests delete nothing) after `plant` changed them.
+fn wp0367_planted_manifests(label: &str, plant: impl Fn(&str, &mut String)) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let crates = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{label}_{}_{nanos}", std::process::id())).join("crates");
+    for (name, dir) in crate_dirs(&crates_dir()) {
+        let to = crates.join(&name);
+        fs::create_dir_all(&to).unwrap();
+        let mut text = read(&dir.join("Cargo.toml"));
+        plant(&name, &mut text);
+        fs::write(to.join("Cargo.toml"), text).unwrap();
+    }
+    crates
+}
+
+#[test]
+fn wp0367_only_gates_names_ureq() {
+    assert_none(check_only_gates_names_ureq(&crates_dir()));
+    // planted: ureq in voxvulgi_walks' manifest copy, and a loosened gates line
+    let crates = wp0367_planted_manifests("wp0367_ureq_planted", |name, text| {
+        if name == "voxvulgi_walks" {
+            text.push_str("ureq = \"3.2.0\"\n");
+        }
+        if name == "voxvulgi_gates" {
+            *text = text.replace("ureq = \">=3.2.0, <3.3.0\"", "ureq = \"3\"");
+        }
+    });
+    let problems = check_only_gates_names_ureq(&crates);
+    assert!(problems.iter().any(|p| p.starts_with("voxvulgi_walks names ureq")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.starts_with("voxvulgi_gates names ureq as")), "{problems:?}");
+    assert_eq!(problems.len(), 2, "{problems:?}");
+}
+
+#[test]
+fn wp0367_ureq_pinned_in_every_lock() {
+    let locks = wp0367_locks();
+    assert!(locks.iter().all(|(_, text)| !text.is_empty()), "a lockfile is missing");
+    assert_none(check_ureq_locks(&locks));
+    // planted: one lockfile moved to another ureq, one holding two
+    let mut planted = locks.clone();
+    planted[1].1 = planted[1].1.replace("name = \"ureq\"\nversion = \"3.2.0\"", "name = \"ureq\"\nversion = \"3.5.2\"");
+    planted[2].1.push_str("\n[[package]]\nname = \"ureq\"\nversion = \"2.12.1\"\n");
+    let problems = check_ureq_locks(&planted);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].starts_with("engine/Cargo.lock") && problems[1].starts_with("desktop/src-tauri/Cargo.lock"), "{problems:?}");
+}
+
+#[test]
+fn wp0367_crate_list_fifteen() {
+    assert_none(check_gates_crate(&crates_dir()));
+    assert_none(check_crate_set_and_dependencies(&crates_dir()));
+    let sizes = crate_sizes(&crates_dir());
+    println!("size report: voxvulgi_gates src {} lines (limit {WP0367_GATES_MAX_SRC_LINES})", sizes.get("voxvulgi_gates").copied().unwrap_or(0));
+    // planted refused edges voxvulgi_adopt -> voxvulgi_gates and voxvulgi_gates -> voxvulgi_adopt
+    let crates = wp0367_planted_manifests("wp0367_gates_planted", |name, text| {
+        if name == "voxvulgi_adopt" {
+            text.push_str("voxvulgi_gates = { path = \"../voxvulgi_gates\" }\n");
+        }
+        if name == "voxvulgi_gates" {
+            text.push_str("voxvulgi_adopt = { path = \"../voxvulgi_adopt\" }\n");
+        }
+    });
+    let problems = check_crate_set_and_dependencies(&crates);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_adopt [dependencies]")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("voxvulgi_gates [dependencies]")), "{problems:?}");
+    let problems = check_gates_crate(&crates);
+    assert!(problems.iter().any(|p| p.starts_with("voxvulgi_adopt depends on voxvulgi_gates")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.starts_with("voxvulgi_gates names voxvulgi_adopt")), "{problems:?}");
+}
+
+#[test]
+fn wp0367_asset_revisions_match() {
+    let gates = read(&crates_dir().join("voxvulgi_gates").join("Cargo.toml"));
+    let locks: Vec<(&str, String)> = wp0367_locks().into_iter().filter(|(l, _)| *l != "engine/Cargo.lock").collect();
+    assert_none(check_asset_revisions(&gates, &locks));
+    assert!(gates.contains(WP0367_ASSET_REV), "the manifest names the published revision");
+    // the engine lockfile does not change: it holds neither asset
+    let engine_lock = read(&wp0367_product().join("engine/Cargo.lock"));
+    assert!(!engine_lock.contains("address_guard") && !engine_lock.contains("host_pacing_gate"));
+    // planted: different revs in the manifest, and a lockfile at another rev
+    let other = "1111111111111111111111111111111111111111";
+    let split = gates.replacen(WP0367_ASSET_REV, other, 1);
+    assert!(check_asset_revisions(&split, &locks).iter().any(|p| p.starts_with("voxvulgi_gates names")));
+    let mut moved = locks.clone();
+    moved[0].1 = moved[0].1.replacen(WP0367_ASSET_REV, other, 2);
+    let problems = check_asset_revisions(&gates, &moved);
+    assert!(problems.iter().any(|p| p.starts_with("Cargo.lock holds")), "{problems:?}");
+}
+
+#[test]
+fn wp0367_no_ferric_dependency() {
+    assert_none(check_no_ferric(&wp0367_product()));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0367_ferric_planted_{}_{nanos}", std::process::id()));
+    fs::create_dir_all(root.join("x")).unwrap();
+    fs::write(root.join("x").join("Cargo.toml"), "[dependencies]\nfforager-net = { git = \"https://example.invalid/ferric.git\" }\n").unwrap();
+    assert_eq!(check_no_ferric(&root).len(), 1);
 }

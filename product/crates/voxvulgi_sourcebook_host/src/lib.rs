@@ -24,6 +24,7 @@ mod binding;
 mod calendar;
 mod collections;
 mod facial;
+mod fetch;
 mod gallery;
 mod items;
 mod journal_service;
@@ -59,8 +60,9 @@ pub use voxvulgi_sourcebook::gallery_plans::{plan_statements, KIND_INDEX};
 pub use journal_service::DataDirStatus;
 pub use register::{register_by_hash, RegisterFile, RegisterOutcome};
 pub use schema::{RepairReport, SchemaReport, REPAIR_BUDGET};
+pub use fetch::{parse_fixture_origins, FetchSetup};
 pub use voxvulgi_kernel::{
-    lock_order, CancelFlag, CommandDescriptor, Effect, ErrorCode, SaveGate, SbError, StoreError, StorePort,
+    fetch::CaptureStep, lock_order, CancelFlag, CommandDescriptor, Effect, ErrorCode, SaveGate, SbError, StoreError, StorePort,
 };
 pub(crate) use voxvulgi_sourcebook::save::SavesState;
 pub(crate) use voxvulgi_annotations::Operations;
@@ -133,6 +135,8 @@ pub struct Host {
     /// WP-0361: set by `start_upkeep` (called only where the queue runs): book-open syncs start
     /// only then, so never in Safe Mode (VV-0361-TD-015).
     pub(crate) queue_runs: AtomicBool,
+    /// WP-0367: the installed Fetcher, the capture check's unfinished flag and per-job capture counts.
+    pub(crate) fetch: fetch::FetchState,
 }
 
 impl Host {
@@ -212,6 +216,9 @@ impl Host {
         self.queue_runs.store(true, Ordering::SeqCst);
         upkeep::start(self);
     }
+
+    /// WP-0367: builds and installs the Sourcebook fetch ports (never fails the start); answers the Fetcher's info.
+    pub fn install_fetch(self: &Arc<Self>, setup: FetchSetup) -> Result<Value, String> { fetch::install(self, setup) }
 
     /// "Start new safety copy…": served only while the safety copy belongs to another library or
     /// is not available; the chosen folder must be absent or empty.

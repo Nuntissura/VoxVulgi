@@ -3,6 +3,11 @@
 version = 4
 
 [[package]]
+name = "address_guard"
+version = "0.1.0"
+source = "git+https://github.com/Nuntissura/assets.git?rev=513b686eb6f03003688cc30e61a358c68b3ff967#513b686eb6f03003688cc30e61a358c68b3ff967"
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1630,6 +1635,11 @@ checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest",
 ]
+
+[[package]]
+name = "host_pacing_gate"
+version = "0.1.0"
+source = "git+https://github.com/Nuntissura/assets.git?rev=513b686eb6f03003688cc30e61a358c68b3ff967#513b686eb6f03003688cc30e61a358c68b3ff967"
 
 [[package]]
 name = "hound"
@@ -4944,6 +4954,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_gates"
+version = "0.1.0"
+dependencies = [
+ "address_guard",
+ "hex",
+ "host_pacing_gate",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "url",
+ "voxvulgi_kernel",
+]
+
+[[package]]
 name = "voxvulgi_handoff"
 version = "0.1.0"
 dependencies = [
@@ -5023,6 +5048,7 @@ dependencies = [
  "voxvulgi_calendar",
  "voxvulgi_calendar_io",
  "voxvulgi_engine",
+ "voxvulgi_gates",
  "voxvulgi_handoff",
  "voxvulgi_journal",
  "voxvulgi_kernel",

@@ -48,6 +48,10 @@ impl AdoptHost for HostAdopt<'_> {
     fn new_ids(&self, n: usize) -> Vec<String> { (0..n).map(|_| new_uuid()).collect() }
     fn identities(&self, ids: &[String]) -> Result<Vec<ItemIdentity>, SbError> { Ok(crate::items::identities(self.0, ids)?.into_values().map(|(identity, _)| identity).collect()) }
     fn pictures_without_scrape_id(&self) -> u64 { voxvulgi_restore::PictureSource::pictures_without_hash(&crate::restore_host::HostPictures(self.0), None, 20_000).map_or(0, |v| v.len() as u64) }
+    /// WP-0367: a Sourcebook fetch job's end checkpoint (decision checkpoint), under the save gate.
+    fn checkpoint(&self) -> Result<(), SbError> { self.0.journal().map_or(Ok(()), |journal| crate::binding::checkpoint_now(self.0, &journal, Duration::from_secs(5)).map(drop).map_err(|e| SbError::new(voxvulgi_kernel::ErrorCode::JournalFailed, e))) }
+    /// WP-0367: saves on, the safety copy bound or adopted, the last start's capture check finished.
+    fn capture_ready(&self) -> Result<(), SbError> { crate::fetch::capture_ready(self.0) }
 }
 
 /// A run's work with voxvulgi_adopt's own run context; progress lands in the run table.

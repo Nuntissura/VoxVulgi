@@ -127,6 +127,10 @@ pub enum EntryKind {
     CalendarImport,
     /// WP-0362: a notes id matched to a subject (`vault.link`, field `vault_link`, key `{vault_id}`).
     VaultLink,
+    /// WP-0367: a fetched picture captured (`fetch.capture`, field `fetch_capture`, key `{fetch_id, scrape_id}`); no subject.
+    FetchCapture,
+    /// WP-0367: a fetched picture already in the library (`fetch.second`, field `fetch_second`, key `{fetch_id, scrape_id}`); no subject.
+    FetchSecond,
     /// `void`
     Void,
     /// `repair`
@@ -208,6 +212,9 @@ impl EntryKind {
     /// WP-0365: the two kinds of an old job brought in, in their order.
     pub const ADOPT_KINDS: [EntryKind; 2] = [EntryKind::CaptureDef, EntryKind::BatchDef];
 
+    /// WP-0367: the two fetch kinds; not value kinds (no subject, never a repair line's kind).
+    pub const FETCH_KINDS: [EntryKind; 2] = [EntryKind::FetchCapture, EntryKind::FetchSecond];
+
     /// WP-0361: the eight subject kinds, in their order.
     pub const SUBJECT_KINDS: [EntryKind; 8] = [
         EntryKind::SubjectNames,
@@ -248,6 +255,8 @@ impl EntryKind {
             EntryKind::EventAttach => "event.attach",
             EntryKind::CalendarImport => "calendar.import",
             EntryKind::VaultLink => "vault.link",
+            EntryKind::FetchCapture => "fetch.capture",
+            EntryKind::FetchSecond => "fetch.second",
             EntryKind::Void => "void",
             EntryKind::Repair => "repair",
             EntryKind::Checkpoint => "checkpoint",
@@ -257,7 +266,7 @@ impl EntryKind {
 
     /// The kind of a wire name; a name this build does not know is `Unknown`.
     pub fn from_wire(name: &str) -> EntryKind {
-        const KNOWN: [EntryKind; 29] = [
+        const KNOWN: [EntryKind; 31] = [
             EntryKind::NoteText,
             EntryKind::ItemHidden,
             EntryKind::ItemHash,
@@ -284,6 +293,8 @@ impl EntryKind {
             EntryKind::EventAttach,
             EntryKind::CalendarImport,
             EntryKind::VaultLink,
+            EntryKind::FetchCapture,
+            EntryKind::FetchSecond,
             EntryKind::Void,
             EntryKind::Repair,
             EntryKind::Checkpoint,
@@ -299,7 +310,8 @@ impl EntryKind {
     /// The row field a value kind writes (`text`, `hidden_everywhere`, `hash`, `removed`,
     /// `tag_name`, `tag_state`, `linked`, `tag_pos`, and from WP-0361 `subject_names`,
     /// `subject_info`, `subject_state`, `member_linked`, `source_def`, `source_linked`,
-    /// `book_basis`, `book_hidden`). Field names are unique across kinds.
+    /// `book_basis`, `book_hidden`). Field names are unique across kinds. WP-0367: the fetch
+    /// kinds' fields `fetch_capture` and `fetch_second`, which `value_kind_for_field` never answers.
     pub fn field(self) -> Option<&'static str> {
         match self {
             EntryKind::NoteText => Some("text"),
@@ -328,6 +340,8 @@ impl EntryKind {
             EntryKind::EventAttach => Some("attachment"),
             EntryKind::CalendarImport => Some("cal_import"),
             EntryKind::VaultLink => Some("vault_link"),
+            EntryKind::FetchCapture => Some("fetch_capture"),
+            EntryKind::FetchSecond => Some("fetch_second"),
             _ => None,
         }
     }
@@ -351,7 +365,8 @@ pub fn value_kind_for_field(field: &str) -> Option<EntryKind> {
 /// `event.state`, `<event_id>.<item_id>` for `event.place` (one subject per placement, as `tag.link`
 /// and `book.member`), the attachment id for `event.attach`, the import id for `calendar.import`
 /// and the notes id for `vault.link`; None for void and checkpoint lines, for repair lines (callers resolve the
-/// kind with [`value_kind_for_field`] first), for unknown kinds and when the key lacks the id.
+/// kind with [`value_kind_for_field`] first), for unknown kinds and when the key lacks the id; (WP-0367)
+/// None for the two fetch kinds, so the fold, the repair plan, verify and restore skip them.
 pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let text = |field: &str| key.get(field).and_then(serde_json::Value::as_str).map(str::to_owned);
     let pair = |a: &str, b: &str| Some(format!("{}.{}", text(a)?, text(b)?));
@@ -374,6 +389,7 @@ pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Val
         EntryKind::EventAttach => text("attachment_id"),
         EntryKind::CalendarImport => text("import_id"),
         EntryKind::VaultLink => text("vault_id"),
+        EntryKind::FetchCapture | EntryKind::FetchSecond => None,
         EntryKind::Void | EntryKind::Repair | EntryKind::Checkpoint | EntryKind::Unknown(_) => None,
     }
 }

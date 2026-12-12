@@ -102,6 +102,14 @@ pub trait AdoptHost: Send + Sync {
     fn pictures_without_scrape_id(&self) -> u64 {
         0
     }
+    /// WP-0367: one journal checkpoint now (a fetch job's end).
+    fn checkpoint(&self) -> Result<(), SbError> {
+        Ok(())
+    }
+    /// WP-0367: saves on, the journal bound or adopted and the last start's capture check finished.
+    fn capture_ready(&self) -> Result<(), SbError> {
+        Ok(())
+    }
 }
 
 /// The drive or volume prefix of `path` (`D:`, `\\server\share`), else empty.

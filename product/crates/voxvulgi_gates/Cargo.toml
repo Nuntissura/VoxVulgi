@@ -1,0 +1,17 @@
+[package]
+name = "voxvulgi_gates"
+description = "Sourcebook fetch gates (WP-0367): address guard and pacing gate wiring, client, fixes, job slot, sb_host, sb_image_source"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"
+url = "2.5.7"
+ureq = ">=3.2.0, <3.3.0"
+address_guard = { git = "https://github.com/Nuntissura/assets.git", rev = "513b686eb6f03003688cc30e61a358c68b3ff967" }
+host_pacing_gate = { git = "https://github.com/Nuntissura/assets.git", rev = "513b686eb6f03003688cc30e61a358c68b3ff967" }

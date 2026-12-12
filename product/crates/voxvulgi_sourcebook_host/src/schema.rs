@@ -36,6 +36,8 @@ pub struct RepairReport {
     pub repaired: u64,
     /// WP-0361: lines of a kind this build does not know, skipped (VV-0361-TD-021).
     pub unknown_kind_lines: u64,
+    /// WP-0367: the capture repair (interface.repair.report); its unfinished state never turns saves off.
+    pub fetch: voxvulgi_adopt::fetched_repair::FetchRepairReport,
     pub elapsed_ms: u64,
     pub finished: bool,
 }
@@ -55,6 +57,9 @@ pub struct SchemaReport {
     pub calendar_index_ms: u64,
     /// WP-0363: time of the walk and cell tables, after the calendar DEFINEs (VV-0363-TD-020).
     pub walks_index_ms: u64,
+    /// WP-0367: time of the fetched-capture table and its indexes, then of the gate tables (GATE_SCHEMA), after the walk DEFINEs.
+    pub fetch_index_ms: u64,
+    pub gate_index_ms: u64,
     pub repair: RepairReport,
     pub saves_enabled: bool,
     pub reason: Option<String>,
@@ -117,6 +122,12 @@ impl Host {
         let index_started = Instant::now();
         store.define(voxvulgi_walks::WALK_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let walks_index_ms = index_started.elapsed().as_millis() as u64;
+        let index_started = Instant::now();
+        store.define(voxvulgi_adopt::FETCH_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        let fetch_index_ms = index_started.elapsed().as_millis() as u64;
+        let index_started = Instant::now();
+        store.define(voxvulgi_gates::GATE_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        let gate_index_ms = index_started.elapsed().as_millis() as u64;
         let _ = VIOLATION_TRACE.set(Arc::clone(&trace));
         lock_order::set_violation_sink(report_violation);
         // WP-0364 store binding: this store's id (sb_meta:store, created once).
@@ -153,6 +164,7 @@ impl Host {
             started_ms: now_ms(),
             book_opens: Mutex::default(),
             queue_runs: AtomicBool::new(false),
+            fetch: Default::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
         let mut repair = RepairReport::default();
@@ -218,7 +230,7 @@ impl Host {
             subject_index_ms,
             adopt_index_ms,
             calendar_index_ms,
-            walks_index_ms,
+            walks_index_ms, fetch_index_ms, gate_index_ms,
             repair,
             saves_enabled: reason.is_none(),
             reason,
@@ -227,7 +239,7 @@ impl Host {
         host.emit("sourcebook_schema", json!({
             "defined": report.defined, "tag_defined": names_of(tag_statements()), "kind_index_ms": report.kind_index_ms, "tag_index_ms": report.tag_index_ms, "elapsed_ms": report.elapsed_ms,
             "subject_index_ms": report.subject_index_ms, "subject_defined": names_of(SUBJECT_SCHEMA.iter().copied()), "adopt_index_ms": report.adopt_index_ms, "calendar_index_ms": report.calendar_index_ms,
-            "walks_index_ms": report.walks_index_ms,
+            "walks_index_ms": report.walks_index_ms, "fetch_index_ms": report.fetch_index_ms, "gate_index_ms": report.gate_index_ms,
             "saves_enabled": report.saves_enabled, "reason": report.reason,
         }), if report.saves_enabled { "info" } else { "warn" });
         Ok((host, report))
@@ -272,6 +284,7 @@ pub(crate) fn run_repair(host: &Host, journal: &Journal, budget: Duration) -> Re
     report.repaired = plan.repairs.len() as u64;
     report.unknown_kind_lines = plan.unknown_kind_lines;
     report.finished = !over(&mut report);
+    report.fetch = crate::fetch::repair(host, journal, &lines, started + budget);
     Ok(report)
 }
 

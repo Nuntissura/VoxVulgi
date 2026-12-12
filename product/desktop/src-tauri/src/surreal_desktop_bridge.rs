@@ -234,6 +234,7 @@ fn bridge_capabilities() -> Value {
         // WP-0359: the Sourcebook registry; writes listed only while actions are enabled, the
         // proof command only on the isolated --agent-headless profile.
         "sourcebook_commands": super::sourcebook_commands::capabilities(actions_enabled),
+        "sourcebook_fetch": super::sourcebook_commands::fetch_capabilities(),
         "manual_note": "The manual is the shared product document. Its dotted commands listed in `manual_commands` and `manual_mutation_commands` are served by POST /agent/command with their fields inside `input` or at the top level; those in `manual_commands_not_served` and any endpoint absent from `endpoints` are not served by this build.",
         "provider_verify": provider_verify.then_some("/agent/provider_verify"),
         "coverage": "partial_native_desktop",
@@ -1413,7 +1414,7 @@ mod surreal_desktop_bridge_tests {
         assert!(listed.iter().all(|entry| entry["name"] != "sourcebook.proof.hold_lock"));
         assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.gallery.page" && entry["effect"] == "read"));
         let writes = listed.iter().filter(|entry| entry["effect"] == "write").count();
-        assert_eq!(writes, if capabilities["actions_enabled"] == true { 35 } else { 0 });
+        assert_eq!(writes, if capabilities["actions_enabled"] == true { 36 } else { 0 });
     }
 
     #[test]

@@ -17,6 +17,7 @@ voxvulgi_adopt = { path = "../voxvulgi_adopt" }
 voxvulgi_calendar = { path = "../voxvulgi_calendar" }
 voxvulgi_calendar_io = { path = "../voxvulgi_calendar_io" }
 voxvulgi_walks = { path = "../voxvulgi_walks" }
+voxvulgi_gates = { path = "../voxvulgi_gates" }
 voxvulgi_engine = { path = "../../engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

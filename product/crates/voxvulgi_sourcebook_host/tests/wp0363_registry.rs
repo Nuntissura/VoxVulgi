@@ -1,5 +1,5 @@
 //! WP-0363 MT-04 registry tests without a store (A32): the four `sourcebook.depth.*` commands with
-//! their effects, the listed counts 35 reads, 70 commands and (35, 35) through
+//! their effects, the listed counts 35 reads, 71 commands and (35, 36) through
 //! `Host::descriptors_for`, and the host's source wiring (the fourth descriptor table, the one
 //! dispatch line, the schema step order). The refusal of a write without an operation id needs a
 //! host and is in store_walks.rs.
@@ -24,17 +24,17 @@ fn wp0363_registry_names_effects_and_counts() {
     }
     // The fourth table comes last, in the interface's order.
     let names: Vec<&str> = all.iter().map(|d| d.name).collect();
-    assert_eq!(names[names.len() - 6..names.len() - 2], NEW.map(|(n, _)| n));
+    assert_eq!(names[names.len() - 7..names.len() - 3], NEW.map(|(n, _)| n));
     assert_eq!(voxvulgi_walks::DESCRIPTORS.len(), 4);
     let count = |list: &[CommandDescriptor], effect: Effect| list.iter().filter(|d| d.effect == effect).count();
     for profile in [ProfileKind::Installed, ProfileKind::InstalledProof, ProfileKind::Headless] {
         let on = Host::descriptors_for(profile, true);
-        assert_eq!((count(&on, Effect::Read), count(&on, Effect::Write)), (35, 35), "{profile:?}");
+        assert_eq!((count(&on, Effect::Read), count(&on, Effect::Write)), (35, 36), "{profile:?}");
         let off = Host::descriptors_for(profile, false);
         assert!(off.iter().all(|d| d.effect == Effect::Read) && off.len() == 35, "{profile:?}");
         assert!(!off.iter().any(|d| d.name == "sourcebook.depth.check"), "{profile:?}: the check follows actions_enabled");
     }
-    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 70);
+    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 71);
 }
 
 #[test]

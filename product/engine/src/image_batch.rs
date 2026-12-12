@@ -11,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 use ureq::ResponseExt;
 use url::{Origin, Url};
+use voxvulgi_kernel::fetch::{FetchFailure, FetchPort, FetchStop, RequestKind, SkipReason, StopReason};
 
 #[cfg(test)]
 #[path = "image_batch_tracking_tests.rs"]
@@ -156,6 +157,11 @@ pub struct ImageBatchSummary {
     pub suppressed_images: usize,
     pub manifest_path: String,
     pub output_dir: String,
+    /// WP-0367: the stop word and sentence of a stopped Sourcebook job; absent for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_sentence: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +180,7 @@ enum CandidateStatus {
     Failed(&'static str),
     Retryable { url: String, reason: &'static str },
     SkippedDeleted,
+    Stopped(FetchStop),
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +203,15 @@ pub enum ImageAdmission {
     Deleted,
 }
 
+/// WP-0367: what the capture port did with the chosen picture of a Sourcebook job.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptureOutcome {
+    Stored { path: std::path::PathBuf },
+    SecondFind,
+    Skipped { reason: SkipReason, sentence: String },
+    Stop(FetchStop),
+}
+
 pub trait ImageAcquisition {
     fn request_origin(&self) -> Option<Origin> { None }
     fn admit_candidate(&mut self, page_url: &str, urls: &[String]) -> Result<ImageAdmission>;
@@ -212,6 +228,16 @@ pub trait ImageAcquisition {
     fn show_retry(&self, _retry: &ImageMemberRetry) -> Result<()> { Ok(()) }
     fn finish_retry(&self, _key: &str) -> Result<()> { Ok(()) }
     fn retry_allowed(&self) -> Result<bool> { Ok(true) }
+    /// WP-0367: Some for a Sourcebook-owned job: job slot, every request through the port (no job agent, no cookie, no delay sleep, no <host>/images folder).
+    fn fetch_port(&self) -> Option<std::sync::Arc<dyn voxvulgi_kernel::fetch::FetchPort>> { None }
+    /// WP-0367: the id the port calls carry.
+    fn job_key(&self) -> String { String::new() }
+    /// WP-0367: after the slot is taken and before any request; Some(stop) ends the job with no request.
+    fn fetch_job_start(&mut self) -> Result<Option<voxvulgi_kernel::fetch::FetchStop>> { Ok(None) }
+    /// WP-0367: Some places, registers and records the chosen picture; None keeps today's name, write and finalize.
+    fn capture_picture(&mut self, _page_url: &str, _picture_url: &str, _urls: &[String], _bytes: &[u8], _digest: &str, _ext: &str) -> Result<Option<CaptureOutcome>> { Ok(None) }
+    /// WP-0367: once on the normal and the error exit of a job whose fetch_port is Some.
+    fn fetch_job_end(&mut self, _stop: Option<&voxvulgi_kernel::fetch::FetchStop>) -> Result<()> { Ok(()) }
 }
 
 struct UntrackedImageAcquisition;
@@ -284,11 +310,153 @@ pub fn run_image_batch_download_tracked<FShouldCancel, FSetProgress, FLog>(
     request: &ImageBatchRequest,
     output_root: &Path,
     manifest_path: &Path,
+    should_cancel: FShouldCancel,
+    set_progress: FSetProgress,
+    log_line: FLog,
+    acquisition: &mut impl ImageAcquisition,
+) -> Result<ImageBatchSummary>
+where
+    FShouldCancel: FnMut() -> Result<bool>,
+    FSetProgress: FnMut(f32) -> Result<()>,
+    FLog: FnMut(&str, &str, serde_json::Value) -> Result<()>,
+{
+    let mut summary = ImageBatchSummary {
+        pages_crawled: 0, images_downloaded: 0, skipped_profile_images: 0, duplicate_images: 0, failed_images: 0,
+        failure_reasons: BTreeMap::new(), page_failure_reasons: BTreeMap::new(), suppressed_images: 0,
+        manifest_path: manifest_path.to_string_lossy().to_string(), output_dir: output_root.to_string_lossy().to_string(),
+        end_reason: None, end_sentence: None,
+    };
+    let Some(port) = acquisition.fetch_port() else {
+        crawl(request, output_root, manifest_path, should_cancel, set_progress, log_line, acquisition, &mut summary, None)?;
+        return Ok(summary);
+    };
+    // WP-0367: a Sourcebook-owned job: the job slot, every request through the port, a stop as end reason.
+    let asked = std::cell::RefCell::new(should_cancel);
+    let ask = || (*asked.borrow_mut())();
+    let cancel = || !matches!(ask(), Ok(false));
+    let host = request.start_urls.first().map(|url| fetch_host(url)).unwrap_or_default();
+    let mut fetch = Fetching { port, key: acquisition.job_key(), cancel: &cancel, host, first_page: true, started: false, stop: None };
+    let crawled = crawl(request, output_root, manifest_path, ask, set_progress, log_line, acquisition, &mut summary, Some(&mut fetch));
+    fetch.finish(crawled, acquisition, summary)
+}
+
+const START_PAGE_UNREADABLE: &str = "The site's start page held nothing VoxVulgi could read; it was not counted as empty.";
+
+/// WP-0367: the port side of a Sourcebook-owned crawl. Dropped after a taken job slot, it calls
+/// `FetchPort::job_end` once with the last stop, on every exit, an unwinding panic included.
+struct Fetching<'a> {
+    port: std::sync::Arc<dyn FetchPort>,
+    key: String,
+    cancel: &'a dyn Fn() -> bool,
+    host: String,
+    first_page: bool,
+    started: bool,
+    stop: Option<FetchStop>,
+}
+
+impl Fetching<'_> {
+    fn stop_with(&self, reason: StopReason, sentence: String) -> FetchStop {
+        FetchStop { reason, host: self.host.clone(), wake_at_ms: None, rule: None, sentence }
+    }
+
+    fn failed(&self, error: &EngineError) -> FetchStop {
+        let sentence = match error { EngineError::InstallFailed(text) => text.clone(), other => other.to_string() };
+        self.stop_with(StopReason::Failed, sentence)
+    }
+
+    /// The job slot, then the acquisition's own check; false when the job stops before any request.
+    fn begin(&mut self, acquisition: &mut impl ImageAcquisition) -> Result<bool> {
+        match self.port.job_start(&self.key, self.cancel) {
+            Err(_) if (self.cancel)() => return Err(EngineError::JobInterruptedByShutdown),
+            Err(FetchFailure::Stop(stop)) => self.stop = Some(stop),
+            Err(FetchFailure::Skip { sentence, .. }) => self.stop = Some(self.stop_with(StopReason::Failed, sentence)),
+            Ok(()) => {
+                self.started = true;
+                self.stop = acquisition.fetch_job_start().unwrap_or_else(|error| Some(self.failed(&error)));
+            }
+        }
+        if let Some(stop) = self.stop.as_mut().filter(|stop| stop.host.is_empty()) {
+            stop.host = self.host.clone();
+        }
+        Ok(self.stop.is_none())
+    }
+
+    /// A page that is no readable HTML page: the start page is the stop blocked, so no Sourcebook
+    /// job ends with no page and a page reason (recheck 2 R2-1); a later page counts its reason.
+    fn page_refused(&mut self, counted: &str, first: bool, reasons: &mut BTreeMap<String, usize>) -> bool {
+        if first {
+            self.stop = Some(self.stop_with(StopReason::Blocked, START_PAGE_UNREADABLE.into()));
+        } else {
+            *reasons.entry(counted.into()).or_insert(0) += 1;
+        }
+        first
+    }
+
+    /// A refusal of the port for a page; true ends the crawl.
+    fn page_failed(&mut self, failure: FetchFailure, first: bool, reasons: &mut BTreeMap<String, usize>) -> bool {
+        match failure {
+            FetchFailure::Stop(stop) => self.stop = Some(stop),
+            FetchFailure::Skip { reason, .. } => return self.page_refused(reason.word(), first, reasons),
+        }
+        true
+    }
+
+    /// The end: a cancel stays a cancel; any other crawl error is the stop failed (recheck N1 (a));
+    /// the acquisition's job end; the stop becomes the summary's end reason.
+    fn finish(mut self, crawled: Result<()>, acquisition: &mut impl ImageAcquisition, mut summary: ImageBatchSummary) -> Result<ImageBatchSummary> {
+        let canceled = match crawled {
+            Err(EngineError::JobInterruptedByShutdown) => true,
+            Err(error) => {
+                self.stop = Some(self.stop.take().unwrap_or_else(|| self.failed(&error)));
+                false
+            }
+            Ok(()) => self.stop.is_some() && (self.cancel)(),
+        };
+        if canceled {
+            self.stop = None;
+            let _ = acquisition.fetch_job_end(None);
+            return Err(EngineError::JobInterruptedByShutdown);
+        }
+        if let Err(error) = acquisition.fetch_job_end(self.stop.as_ref()) {
+            self.stop = Some(self.stop.take().unwrap_or_else(|| self.failed(&error)));
+        }
+        if let Some(stop) = &self.stop {
+            (summary.end_reason, summary.end_sentence) = (Some(stop.reason.word().to_owned()), Some(stop.sentence.clone()));
+        }
+        Ok(summary)
+    }
+}
+
+impl Drop for Fetching<'_> {
+    fn drop(&mut self) {
+        if self.started {
+            self.port.job_end(&self.key, self.stop.as_ref());
+        }
+    }
+}
+
+/// WP-0367: a host as the Sourcebook ports name it: lowercase, no trailing dot, a port that is
+/// not the scheme's default.
+fn fetch_host(raw: &str) -> String {
+    Url::parse(raw).ok().and_then(|url| {
+        let host = url.host_str()?.to_ascii_lowercase();
+        let host = host.strip_suffix('.').unwrap_or(&host).to_owned();
+        Some(url.port().map_or_else(|| host.clone(), |port| format!("{host}:{port}")))
+    }).unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn crawl<FShouldCancel, FSetProgress, FLog>(
+    request: &ImageBatchRequest,
+    output_root: &Path,
+    manifest_path: &Path,
     mut should_cancel: FShouldCancel,
     mut set_progress: FSetProgress,
     mut log_line: FLog,
     acquisition: &mut impl ImageAcquisition,
-) -> Result<ImageBatchSummary>
+    summary: &mut ImageBatchSummary,
+    mut fetch: Option<&mut Fetching<'_>>,
+) -> Result<()>
 where
     FShouldCancel: FnMut() -> Result<bool>,
     FSetProgress: FnMut(f32) -> Result<()>,
@@ -313,6 +481,12 @@ where
         config = config.proxy(None).max_redirects(0);
     }
     let agent: ureq::Agent = config.build().into();
+    if let Some(fetch) = fetch.as_deref_mut() {
+        if !fetch.begin(acquisition)? {
+            manifest.flush()?;
+            return Ok(());
+        }
+    }
 
     let allowed_hosts: HashSet<String> = request
         .start_urls
@@ -332,18 +506,17 @@ where
         return Err(EngineError::InstallFailed("Image retry is outside the owned fixture origin".into()));
     }
     seen_image_urls.extend(pending_retries.iter().map(|retry| retry.key.clone()));
+    // WP-0367: the port answers whole bodies, so a Sourcebook crawl has no member retry.
+    if fetch.is_some() { pending_retries.clear(); }
 
-    let mut pages_crawled = 0_usize;
-    let mut downloaded = 0_usize;
-    let mut skipped_profile = 0_usize;
-    let mut duplicate_images = 0_usize;
-    let mut failed_images = 0_usize;
-    let mut failure_reasons = BTreeMap::new();
-    let mut page_failure_reasons = BTreeMap::new();
-    let mut suppressed_images = 0_usize;
+    // The counts live in the summary, so a Sourcebook job keeps them when its crawl fails.
+    let ImageBatchSummary {
+        pages_crawled, images_downloaded: downloaded, skipped_profile_images: skipped_profile, duplicate_images,
+        failed_images, failure_reasons, page_failure_reasons, suppressed_images, ..
+    } = summary;
 
     while let Some(page_url) = queue.pop_front() {
-        if pages_crawled >= request.max_pages {
+        if *pages_crawled >= request.max_pages {
             break;
         }
 
@@ -368,48 +541,68 @@ where
             }
         }
 
-        let mut response =
-            match call_get_with_cookie(&agent, &page_url, request.auth_cookie.as_deref()) {
-                Ok(resp) => resp,
-                Err(err) => {
-                    *page_failure_reasons.entry("Could not connect to the image source page".into()).or_insert(0) += 1;
-                    log_line(
-                        "warn",
-                        "image_batch_page_fetch_failed",
-                        serde_json::json!({
-                            "url": redact_url_for_log(&page_url),
-                            "error": err.to_string()
-                        }),
-                    )?;
+        let (html_buf, first, widget) = if let Some(fetch) = fetch.as_deref_mut() {
+            // WP-0367: the page through the port.
+            let first = std::mem::replace(&mut fetch.first_page, false);
+            match fetch.port.get(&fetch.key, &page_url, RequestKind::Page, fetch.cancel) {
+                Ok(reply) if (200..300).contains(&reply.status) && is_html_content_type(&reply.content_type.to_ascii_lowercase()) =>
+                    (reply.body, first, reply.widget_marker),
+                Ok(reply) => {
+                    let counted = if (200..300).contains(&reply.status) { "Source URL did not return a supported image page" }
+                        else { image_http_failure(reply.status) };
+                    if fetch.page_refused(counted, first, page_failure_reasons) { break; }
                     continue;
                 }
-            };
+                Err(failure) => {
+                    if fetch.page_failed(failure, first, page_failure_reasons) { break; }
+                    continue;
+                }
+            }
+        } else {
+            let mut response =
+                match call_get_with_cookie(&agent, &page_url, request.auth_cookie.as_deref()) {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        *page_failure_reasons.entry("Could not connect to the image source page".into()).or_insert(0) += 1;
+                        log_line(
+                            "warn",
+                            "image_batch_page_fetch_failed",
+                            serde_json::json!({
+                                "url": redact_url_for_log(&page_url),
+                                "error": err.to_string()
+                            }),
+                        )?;
+                        continue;
+                    }
+                };
 
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            *page_failure_reasons.entry(image_http_failure(status).into()).or_insert(0) += 1;
-            continue;
-        }
+            let status = response.status().as_u16();
+            if !(200..300).contains(&status) {
+                *page_failure_reasons.entry(image_http_failure(status).into()).or_insert(0) += 1;
+                continue;
+            }
 
-        let content_type = header_string(&response, "content-type");
-        if !is_html_content_type(&content_type) {
-            *page_failure_reasons.entry("Source URL did not return a supported image page".into()).or_insert(0) += 1;
-            continue;
-        }
+            let content_type = header_string(&response, "content-type");
+            if !is_html_content_type(&content_type) {
+                *page_failure_reasons.entry("Source URL did not return a supported image page".into()).or_insert(0) += 1;
+                continue;
+            }
 
-        let mut html_buf = Vec::new();
-        if response
-            .body_mut()
-            .as_reader()
-            .read_to_end(&mut html_buf)
-            .is_err()
-        {
-            *page_failure_reasons.entry("Source page transfer did not complete".into()).or_insert(0) += 1;
-            continue;
-        }
+            let mut html_buf = Vec::new();
+            if response
+                .body_mut()
+                .as_reader()
+                .read_to_end(&mut html_buf)
+                .is_err()
+            {
+                *page_failure_reasons.entry("Source page transfer did not complete".into()).or_insert(0) += 1;
+                continue;
+            }
+            (html_buf, false, false)
+        };
 
-        pages_crawled += 1;
-        let pct = 0.10 + 0.80 * ((pages_crawled as f32) / (request.max_pages as f32)).min(1.0);
+        *pages_crawled += 1;
+        let pct = 0.10 + 0.80 * ((*pages_crawled as f32) / (request.max_pages as f32)).min(1.0);
         set_progress(pct)?;
         let html = String::from_utf8_lossy(&html_buf).into_owned();
         let document = Html::parse_document(&html);
@@ -424,6 +617,14 @@ where
         )?;
 
         let candidates = extract_image_candidates(&document, &page_url);
+        if let Some(fetch) = fetch.as_deref_mut() {
+            let (next, content) = discover_links(&document, &page_url, request.follow_content_links);
+            let links = next.len() + content.len();
+            if let Err(failure) = fetch.port.page_seen(&fetch.key, &page_url, candidates.len(), links, first, widget) {
+                if fetch.page_failed(failure, first, page_failure_reasons) { break; }
+                continue;
+            }
+        }
         for mut candidate in candidates {
             if should_cancel()? {
                 break;
@@ -431,7 +632,7 @@ where
             if network_origin.is_some() {
                 candidate.urls.retain(|url| allows_image_request(network_origin.as_ref(), url));
                 if candidate.urls.is_empty() {
-                    failed_images += 1;
+                    *failed_images += 1;
                     *failure_reasons.entry("Image URL is outside the owned fixture origin".into()).or_insert(0) += 1;
                     continue;
                 }
@@ -449,7 +650,9 @@ where
                     .unwrap_or("unknown-host"),
             );
             let image_out_dir = output_root.join(host_folder).join("images");
-            std::fs::create_dir_all(&image_out_dir)?;
+            // WP-0367: a Sourcebook crawl makes no <host>/images folder; the capture port names the file.
+            let image_out_dir = if fetch.is_some() { output_root.to_path_buf() } else { image_out_dir };
+            if fetch.is_none() { std::fs::create_dir_all(&image_out_dir)?; }
 
             let result = download_candidate_image(
                 &agent,
@@ -471,12 +674,12 @@ where
             };
 
             match &status {
-                CandidateStatus::Downloaded => downloaded += 1,
-                CandidateStatus::Duplicate => duplicate_images += 1,
-                CandidateStatus::SkippedProfile => skipped_profile += 1,
+                CandidateStatus::Downloaded => *downloaded += 1,
+                CandidateStatus::Duplicate => *duplicate_images += 1,
+                CandidateStatus::SkippedProfile => *skipped_profile += 1,
                 CandidateStatus::SkippedCustomKeyword => {}
                 CandidateStatus::Failed(reason) => {
-                    failed_images += 1;
+                    *failed_images += 1;
                     *failure_reasons.entry((*reason).to_string()).or_insert(0) += 1;
                 }
                 CandidateStatus::Retryable { url, reason } => {
@@ -492,7 +695,8 @@ where
                     acquisition.save_retry(&retry)?;
                     pending_retries.push_back(retry);
                 }
-                CandidateStatus::SkippedDeleted => suppressed_images += 1,
+                CandidateStatus::SkippedDeleted => *suppressed_images += 1,
+                CandidateStatus::Stopped(stop) => if let Some(fetch) = fetch.as_deref_mut() { fetch.stop = Some(stop.clone()); },
             }
 
             write_manifest_row(
@@ -508,7 +712,9 @@ where
                     candidate_reason(&status),
                 ],
             )?;
+            if fetch.as_ref().is_some_and(|fetch| fetch.stop.is_some()) { break; }
         }
+        if fetch.as_ref().is_some_and(|fetch| fetch.stop.is_some()) { break; }
 
         let (next_links, content_links) =
             discover_links(&document, &page_url, request.follow_content_links);
@@ -527,7 +733,7 @@ where
             queue.push_back(link);
         }
 
-        if request.delay_ms > 0 {
+        if request.delay_ms > 0 && fetch.is_none() {
             thread::sleep(Duration::from_millis(request.delay_ms));
         }
     }
@@ -585,30 +791,18 @@ where
         }
         acquisition.finish_retry(&retry.key)?;
         match status {
-            CandidateStatus::Downloaded => downloaded += 1,
-            CandidateStatus::Duplicate => duplicate_images += 1,
-            CandidateStatus::SkippedDeleted => suppressed_images += 1,
+            CandidateStatus::Downloaded => *downloaded += 1,
+            CandidateStatus::Duplicate => *duplicate_images += 1,
+            CandidateStatus::SkippedDeleted => *suppressed_images += 1,
             CandidateStatus::Failed(reason) => {
-                failed_images += 1;
+                *failed_images += 1;
                 *failure_reasons.entry(reason.to_string()).or_insert(0) += 1;
             }
             _ => {}
         }
     }
     manifest.flush()?;
-
-    Ok(ImageBatchSummary {
-        pages_crawled,
-        images_downloaded: downloaded,
-        skipped_profile_images: skipped_profile,
-        duplicate_images,
-        failed_images,
-        failure_reasons,
-        page_failure_reasons,
-        suppressed_images,
-        manifest_path: manifest_path.to_string_lossy().to_string(),
-        output_dir: output_root.to_string_lossy().to_string(),
-    })
+    Ok(())
 }
 
 fn retry_clock_ms() -> i64 {
@@ -1605,6 +1799,8 @@ fn download_candidate_image(
     let mut retryable = None;
     let mut failure = "Image source could not be verified";
     let network_origin = acquisition.request_origin();
+    // WP-0367: a Sourcebook job's pictures and nested pages go through its port (pacing waits there are short).
+    let (port, key) = (acquisition.fetch_port(), acquisition.job_key());
 
     while let Some(url) = queue.pop_front() {
         if visited.len() >= MAX_INLINE_RESOLVE_PAGES {
@@ -1630,6 +1826,53 @@ fn download_candidate_image(
             ImageAdmission::Acquire => {}
             ImageAdmission::Existing => return Ok((CandidateStatus::Duplicate, None, None, None)),
             ImageAdmission::Deleted => return Ok((CandidateStatus::SkippedDeleted, None, None, None)),
+        }
+        if let Some(port) = &port {
+            // WP-0367: the picture through the port; a nested page is seen, a picture body checked whole.
+            let stopped = |stop| Ok((CandidateStatus::Stopped(stop), None, None, None));
+            let reply = match port.get(&key, &url, RequestKind::Picture, &|| false) {
+                Ok(reply) => reply,
+                Err(FetchFailure::Stop(stop)) => return stopped(stop),
+                Err(FetchFailure::Skip { reason, .. }) => { failure = reason.word(); continue; }
+            };
+            if !(200..300).contains(&reply.status) {
+                failure = image_http_failure(reply.status);
+                continue;
+            }
+            let content_type = reply.content_type.to_ascii_lowercase();
+            if !content_type.contains("image") && !looks_like_image_url(&url) {
+                if !is_html_content_type(&content_type) || reply.body.is_empty() { continue; }
+                let nested = extract_nested_image_urls(&String::from_utf8_lossy(&reply.body), &url);
+                if let Err(FetchFailure::Stop(stop)) = port.page_seen(&key, &url, nested.len(), 0, false, reply.widget_marker) {
+                    return stopped(stop);
+                }
+                for nested_url in nested {
+                    if queue.len() >= MAX_INLINE_RESOLVE_PAGES { break; }
+                    if visited.contains(&nested_url) { continue; }
+                    if keyword_match_dynamic(&nested_url, skip_url_keywords) { saw_custom_skip = true; continue; }
+                    queue.push_back(nested_url);
+                }
+                continue;
+            }
+            let prefix = String::from_utf8_lossy(&reply.body[..reply.body.len().min(256)]).trim_start().to_ascii_lowercase();
+            if reply.body.is_empty() { continue; }
+            if is_html_content_type(&content_type) || prefix.starts_with("<html") || prefix.starts_with("<!doctype html") {
+                failure = "Image link returned a page or an unverified image";
+                continue;
+            }
+            let size = reply.body.len();
+            if (size < 4_096 && keyword_match(&url, THUMB_HINTS)) || (size < 1_500 && looks_like_noise_image_url(&url)) { continue; }
+            match port.check_picture(&reply) {
+                Ok(()) => {}
+                Err(FetchFailure::Stop(stop)) => return stopped(stop),
+                Err(FetchFailure::Skip { reason, .. }) => { failure = reason.word(); continue; }
+            }
+            // No in-run hash shortcut: the same bytes from a second link reach the capture port.
+            let digest = hex::encode(Sha256::digest(&reply.body));
+            if best.as_ref().is_none_or(|current| prefer_downloaded_variant(&url, &content_type, size, &current.url, &current.content_type, current.data.len())) {
+                best = Some(DownloadedVariant { url, content_type, data: reply.body, digest });
+            }
+            continue;
         }
         let mut response = match call_get_with_cookie(agent, &url, auth_cookie) {
             Ok(resp) => resp,
@@ -1763,6 +2006,15 @@ fn download_candidate_image(
 
     if let Some(chosen) = best {
         let ext = guess_extension(&chosen.url, &chosen.content_type);
+        let size = Some(chosen.data.len() as u64);
+        match acquisition.capture_picture(&candidate.page_url, &chosen.url, &candidate.urls, &chosen.data, &chosen.digest, ext)? {
+            Some(CaptureOutcome::Stored { path }) =>
+                return Ok((CandidateStatus::Downloaded, Some(path.to_string_lossy().to_string()), size, Some(chosen.digest))),
+            Some(CaptureOutcome::SecondFind) => return Ok((CandidateStatus::Duplicate, None, size, Some(chosen.digest))),
+            Some(CaptureOutcome::Skipped { reason, .. }) => return Ok((CandidateStatus::Failed(reason.word()), None, None, None)),
+            Some(CaptureOutcome::Stop(stop)) => return Ok((CandidateStatus::Stopped(stop), None, None, None)),
+            None => {}
+        }
         let stem_raw = Url::parse(&chosen.url)
             .ok()
             .and_then(|parsed| {
@@ -2095,6 +2347,7 @@ fn status_as_str(value: &CandidateStatus) -> &'static str {
         CandidateStatus::Failed(_) => "failed_all_variants",
         CandidateStatus::Retryable { .. } => "retry_scheduled",
         CandidateStatus::SkippedDeleted => "skipped_operator_deleted",
+        CandidateStatus::Stopped(_) => "stopped",
     }
 }
 

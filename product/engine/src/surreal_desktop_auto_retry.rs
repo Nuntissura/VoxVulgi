@@ -172,6 +172,7 @@ impl RetryProvider {
 
 /// What the worker stores with a failed download; `None` for work that is not tried again here.
 pub(crate) fn stored_retry(work: &TrialWork, failure: &ProviderFailure, lane: &str) -> Option<Value> {
+    if work.params["sb_owner"].is_string() { return None; } // WP-0367 decision no-retry: no automatic retry of a Sourcebook job
     let provider = RetryProvider::of(&work.kind, &work.track, lane)?;
     Some(json!({
         "provider": provider.name(), "kind": failure.kind.name(), "waits": failure.kind.download_waits_ms(),

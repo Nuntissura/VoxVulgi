@@ -14,6 +14,68 @@ use std::{
 };
 use url::{Origin, Url};
 use uuid::Uuid;
+use crate::image_batch::CaptureOutcome;
+use crate::sourcebook_fetch_port::{self, SourcebookPorts, Unavailable, SOURCEBOOK_OWNER};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use voxvulgi_kernel::fetch::{CaptureInput, CaptureStep, Captured, FetchFailure, FetchPort, FetchStop, SkipReason, StopReason};
+use voxvulgi_kernel::lock_order::{self, LockLevel, LockToken};
+
+#[cfg(test)]
+#[path = "sourcebook_fetch_tests.rs"]
+mod sourcebook_fetch_tests;
+
+/// WP-0367 (decision trigger): makes or reuses a Sourcebook source, refuses a queued or running
+/// last job and the 501st source, and queues the job with its ticket, in one transaction.
+const ENQUEUE_SOURCEBOOK_IMAGE: &str = "
+BEGIN TRANSACTION;
+LET $s = type::record('sb_image_source', $source_id);
+IF $s.source_id = NONE {
+    IF ((SELECT VALUE count() FROM sb_image_source GROUP ALL)[0] ?? 0) >= 500 { THROW 'Sourcebook may own at most 500 image sources.'; };
+    CREATE $s CONTENT { source_id: $source_id, source_url: $source_url, max_pages: $max_pages, state: 'active',
+        created_at_ms: $now, updated_at_ms: $now } RETURN NONE;
+} ELSE {
+    UPDATE $s SET max_pages = $max_pages, updated_at_ms = $now RETURN NONE;
+};
+LET $last = IF ($s.last_job_id ?? NONE) != NONE { SELECT VALUE status FROM ONLY type::record('job', $s.last_job_id) } ELSE { NONE };
+IF $last IN ['queued','running'] { THROW 'A Sourcebook fetch of this source is already queued or running.'; };
+CREATE type::record('job', $id) CONTENT $job RETURN NONE;
+CREATE type::record('trial_worker_ticket', $id) SET job_id = $id, attempt_no = 1, enrolled_at_ms = $now RETURN NONE;
+UPDATE $s SET last_job_id = $id, last_queued_at_ms = $now, updated_at_ms = $now RETURN NONE;
+COMMIT TRANSACTION;
+";
+
+/// WP-0367 (decision trigger): a Sourcebook job runs only while it is its active source's last job.
+const SOURCEBOOK_START: &str = "LET $s = type::record('sb_image_source', $sb_source_id);
+IF ($s.state ?? '') != 'active' OR ($s.last_job_id ?? '') != $job_id { THROW 'sourcebook source no longer authorizes this job'; };
+UPDATE $s SET last_attempt_at_ms = $now, updated_at_ms = $now RETURN NONE;";
+const SOURCEBOOK_REFUSED: &str = "sourcebook source no longer authorizes this job";
+const SOURCEBOOK_BUSY: &str = "A Sourcebook fetch of this source is already queued or running.";
+const SOURCEBOOK_FULL: &str = "Sourcebook may own at most 500 image sources.";
+const REMOVED: &str = "removed by the operator";
+
+/// The variables of ENQUEUE_SOURCEBOOK_IMAGE for `source_url` (the url-crate serialised form), and
+/// the source and job ids.
+fn sourcebook_enqueue(source_url: &str, host_key: &str, max_pages: usize) -> std::result::Result<(Value, String, String), String> {
+    let source_url = Url::parse(source_url).map_err(|_| "The Sourcebook source is not a web address.")?.to_string();
+    let source_id = hex::encode(Sha256::digest(source_url.as_bytes()));
+    let request = ImageBatchRequest {
+        start_urls: vec![source_url.clone()], max_pages, delay_ms: 0, allow_cross_domain: false, follow_content_links: false,
+        skip_url_keywords: Vec::new(), output_subdir: format!("sourcebook_{}", &source_id[..12]), auth_cookie: None,
+    };
+    let mut params = serde_json::to_value(request).map_err(|error| error.to_string())?;
+    params["sb_owner"] = json!(SOURCEBOOK_OWNER);
+    params["sb_source_id"] = json!(source_id);
+    let (id, now) = (Uuid::new_v4().to_string(), now_ms());
+    let job = json!({
+        "vv_id":id, "type":"download_image_batch", "track":"image_archive", "lane":"recurring", "status":"queued",
+        "progress":0.0, "attempt_no":1, "batch_id":Uuid::new_v4().to_string(), "created_at_ms":now,
+        "logs_path":format!("logs/jobs/{id}.jsonl"), "app_busy_attempts":0, "media_retry_count":0,
+        "media_retry_not_before_ms":null, "target_title":format!("Sourcebook: {host_key}"), "params_json":params.to_string(),
+    });
+    let vars = json!({"source_id":source_id, "source_url":source_url, "max_pages":max_pages, "now":now, "id":id, "job":job});
+    Ok((vars, source_id, id))
+}
 
 const RUNNING_IMAGE: &str = "
 LET $job = SELECT * FROM ONLY type::record('job', $job_id);
@@ -303,6 +365,25 @@ impl SurrealTrial {
     }
 }
 
+impl SurrealTrial {
+    /// WP-0367: makes or reuses the Sourcebook source of `source_url` and queues its fetch job
+    /// (decision trigger); answers {source_id, job_id, created}. The refusals answer their sentence:
+    /// the store's THROW text does not reach the caller, so they are read first under the same lock.
+    pub fn sourcebook_fetch_start(&self, source_url: &str, host_key: &str, max_pages: usize) -> std::result::Result<Value, String> {
+        let (vars, source_id, job_id) = sourcebook_enqueue(source_url, host_key, max_pages)?;
+        let _guard = self.lock_trial_work()?;
+        let state = self.query("LET $s = type::record('sb_image_source', $source_id);
+            RETURN { known: $s.source_id != NONE, count: (SELECT VALUE count() FROM sb_image_source GROUP ALL)[0] ?? 0,
+                last: IF ($s.last_job_id ?? NONE) != NONE { (SELECT VALUE status FROM ONLY type::record('job', $s.last_job_id)) } ELSE { NONE } };",
+            json!({"source_id":source_id}))?.pop().unwrap_or_default();
+        let known = state["known"] == true;
+        if matches!(state["last"].as_str(), Some("queued" | "running")) { return Err(SOURCEBOOK_BUSY.into()); }
+        if !known && state["count"].as_u64().unwrap_or(0) >= 500 { return Err(SOURCEBOOK_FULL.into()); }
+        self.query(ENQUEUE_SOURCEBOOK_IMAGE, vars)?;
+        Ok(json!({"source_id":source_id, "job_id":job_id, "created":!known}))
+    }
+}
+
 fn image_subscription_due(source: &ImageSubscriptionRow, now: i64) -> bool {
     source.active && source.stopped_at_ms.is_none() && !matches!(source.last_job_status.as_deref(), Some("queued" | "running"))
         && source.next_allowed_refresh_at_ms.is_none_or(|next| next <= now)
@@ -433,6 +514,15 @@ pub(crate) struct Acquisition<'a> {
     /// Where each image's thumbnail and derived data go. `None` keeps them below
     /// `trial_metadata` in the output folder; the installed desktop sets the profile, as SQLite.
     pub(crate) metadata: Option<AppPaths>,
+    /// WP-0367: the installed ports of a Sourcebook-owned job; `None` without installed ports
+    /// (the job then stops at its start through `Unavailable`) and for every other job.
+    sourcebook: Option<Arc<SourcebookPorts>>,
+    /// WP-0367: present for a Sourcebook-owned job (params sb_owner and sb_source_id).
+    sb_source_id: Option<String>,
+    source_url: Option<String>,
+    last_item_id: Option<String>,
+    /// WP-0367: a refusal of start_source, answered by fetch_job_start as the stop failed.
+    sb_refusal: Option<String>,
 }
 
 impl<'a> Acquisition<'a> {
@@ -443,12 +533,65 @@ impl<'a> Acquisition<'a> {
         let job = rowset(&result, 0)?.first().ok_or_else(|| failed("Trial image job is no longer running"))?;
         let params = job["params_json"].as_str().ok_or_else(|| failed("Image job has no persisted request"))?;
         let params: Value = serde_json::from_str(params)?;
-        Ok(Self {
-            store, job_id, attempt, output: output.to_path_buf(), origin, active: None, metadata: None,
-            batch_id: job["batch_id"].as_str().map(str::to_owned),
-            subscription_id: params["source_subscription_id"].as_str().map(str::to_owned),
+        Ok(Self::with_params(store, job_id, attempt, output, origin, job["batch_id"].as_str(), &params, sourcebook_fetch_port::installed()))
+    }
+
+    /// WP-0367: a job is Sourcebook-owned when its params hold sb_owner = SOURCEBOOK_OWNER and an
+    /// sb_source_id: no subscription, derived data under the capture port's profile folder.
+    fn with_params(store: &'a SurrealTrial, job_id: &'a str, attempt: i64, output: &Path, origin: Option<Origin>,
+        batch_id: Option<&str>, params: &Value, installed: Option<Arc<SourcebookPorts>>) -> Self {
+        let sb_source_id = params["sb_source_id"].as_str().filter(|_| params["sb_owner"].as_str() == Some(SOURCEBOOK_OWNER)).map(str::to_owned);
+        let sourcebook = installed.filter(|_| sb_source_id.is_some());
+        Self {
+            store, job_id, attempt, output: output.to_path_buf(), origin, active: None,
+            metadata: sourcebook.as_ref().map(|ports| AppPaths::new(ports.capture.app_data())),
+            batch_id: batch_id.map(str::to_owned),
+            subscription_id: params["source_subscription_id"].as_str().filter(|_| sb_source_id.is_none()).map(str::to_owned),
             claim_token: Uuid::new_v4().to_string(),
-        })
+            source_url: params["start_urls"][0].as_str().map(str::to_owned),
+            sourcebook, sb_source_id, last_item_id: None, sb_refusal: None,
+        }
+    }
+
+    /// WP-0367 (decision lock-order): a Sourcebook-mode Acquisition enters the engine write level
+    /// before its writer lock, so a capture save while it holds that lock fails the debug check.
+    fn engine_write(&self) -> Option<LockToken> {
+        self.sb_source_id.is_some().then(|| lock_order::enter(LockLevel::EngineWrite))
+    }
+
+    fn in_store(&self, path: &Path) -> bool {
+        self.sourcebook.as_ref().is_some_and(|ports| path.starts_with(ports.capture.store_root()))
+    }
+
+    /// WP-0367: the second find of a Sourcebook job: the claimed identity is linked to the item
+    /// already holding these bytes; no library item, provenance or lineage is created.
+    fn link_item(&mut self, item_id: &str) -> Result<()> {
+        let body = format!("{OWNED_IMAGE}
+            LET $item = type::record('library_item', $item_id);
+            IF ($item.vv_id ?? NONE) = NONE OR ($item.file_status ?? '') IN ['operator_deleted','delete_pending'] {{ THROW '{REMOVED}'; }};
+            UPDATE $identity SET library_item_id=$item_id,active_job_id=NULL,trial_image_claim_token=NONE,
+                repair_state='ready',last_failed_url=NULL,last_error=NULL,updated_at_ms=$now RETURN NONE;");
+        let vars = json!({"source_id":record_key(self.active_source()?),"item_id":item_id});
+        let _order = self.engine_write();
+        let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+        self.mutate(&body, vars)?;
+        (self.active, self.last_item_id) = (None, Some(item_id.to_owned()));
+        Ok(())
+    }
+
+    /// WP-0367 (decision registration): a Sourcebook job's existing library item at the placed path,
+    /// looked up as finalize_guarded does, is a second find unless the operator removed it.
+    fn second_find_at(&mut self, path: &Path) -> Result<bool> {
+        let path = path.canonicalize()?;
+        if !self.in_store(&path) && !path.starts_with(&self.output) { return Ok(false); }
+        let rows = self.store.query("SELECT <string>vv_id AS id, file_status FROM library_item
+            WHERE media_path.?.lowercase() = string::lowercase($path) AND media_path = $path LIMIT 1;",
+            json!({"path":path.to_string_lossy()})).map_err(failed)?;
+        let Some(item) = rowset(&rows, 0)?.first().cloned() else { return Ok(false) };
+        if matches!(item["file_status"].as_str(), Some("operator_deleted" | "delete_pending")) {
+            return Err(failed(format!("image output was {REMOVED}")));
+        }
+        self.link_item(item["id"].as_str().ok_or_else(|| failed("Image library data was invalid"))?).map(|()| true)
     }
 
     fn mutate(&self, body: &str, mut vars: Value) -> Result<()> {
@@ -461,7 +604,14 @@ impl<'a> Acquisition<'a> {
         Ok(())
     }
 
-    pub(crate) fn start_source(&self) -> Result<()> {
+    pub(crate) fn start_source(&mut self) -> Result<()> {
+        if let Some(source_id) = self.sb_source_id.clone() {
+            // WP-0367: a refusal is kept; fetch_job_start answers it as the stop failed (recheck N1 (a)).
+            let _order = self.engine_write();
+            let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
+            self.sb_refusal = self.mutate(SOURCEBOOK_START, json!({"sb_source_id":source_id})).err().map(|_| SOURCEBOOK_REFUSED.into());
+            return Ok(());
+        }
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.mutate("IF $subscription_id != NONE AND $subscription_id != NULL {
             LET $source = type::record('image_subscription',$subscription_id);
@@ -607,6 +757,8 @@ fn item_admission(items: &[Value]) -> Result<Option<ImageAdmission>> {
 
 impl ImageAcquisition for Acquisition<'_> {
     fn request_origin(&self) -> Option<Origin> {
+        // WP-0367 (lead ruling R6): for a Sourcebook job the port, not the worker origin, decides.
+        if self.sb_source_id.is_some() { return None; }
         self.origin.clone()
     }
 
@@ -614,6 +766,7 @@ impl ImageAcquisition for Acquisition<'_> {
         if self.active.is_some() || urls.is_empty() || urls.len() > 128 {
             return Err(failed("Image claim requires one to 128 variants and no unsettled candidate"));
         }
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         let (identities, items) = self.source_rows(urls)?;
         let known = identities.iter().find(|row| row["library_item_id"].as_str().is_some())
@@ -663,6 +816,7 @@ impl ImageAcquisition for Acquisition<'_> {
     }
 
     fn admit_variant(&mut self, url: &str) -> Result<ImageAdmission> {
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.reserve_alias(self.active_source()?, url)
     }
@@ -682,9 +836,10 @@ impl ImageAcquisition for Acquisition<'_> {
 
     fn finalize_guarded(&mut self, _page_url: &str, url: &str, _urls: &[String], path: &Path, _guard: &PhysicalOutputGuard) -> Result<()> {
         self.before_write(url)?;
+        if self.sb_source_id.is_some() && self.second_find_at(path)? { return Ok(()); }
         let source = self.active_source()?;
         let path = path.canonicalize()?;
-        if !path.starts_with(&self.output) {
+        if !path.starts_with(&self.output) && !self.in_store(&path) {
             return Err(failed("Image output escaped the disposable job directory"));
         }
         let paths = self.metadata.clone().unwrap_or_else(|| AppPaths::new(self.output.join("trial_metadata")));
@@ -708,6 +863,7 @@ impl ImageAcquisition for Acquisition<'_> {
                 UPDATE type::record('provider_subscription_item',$member_id) SET state='materialized',
                     library_item_id=$item_id,materialized_at_ms=$now,updated_at_ms=$now RETURN NONE;
             }};");
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.mutate(&body, json!({"item_id":item.id,"source_id":record_key(source),"path":item.media_path,
             "member_id":member_id,"item":media,
@@ -718,11 +874,14 @@ impl ImageAcquisition for Acquisition<'_> {
                 "origin_kind":origin,"work_track":"image_archive","item_created_at_ms":item.created_at_ms,
                 "recorded_at_ms":now_ms()}}))?;
         self.active = None;
+        self.last_item_id = Some(item.id);
         Ok(())
     }
 
     fn cleanup_failed_output(&self, path: &Path) -> Result<bool> {
         let canonical = path.canonicalize()?;
+        // WP-0367: the store keeps every hash-named file.
+        if self.sb_source_id.is_some() && self.in_store(&canonical) { return Ok(false); }
         if !canonical.starts_with(&self.output) { return Ok(false); }
         // The import-path index narrows the lookup; the exact path then decides, as before.
         let result = self.store.query("SELECT id FROM library_item WHERE media_path.?.lowercase() = string::lowercase($path)
@@ -733,6 +892,7 @@ impl ImageAcquisition for Acquisition<'_> {
 
     fn abort(&mut self) -> Result<()> {
         let Some(source) = self.active.as_ref() else { return Ok(()); };
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.store.query("UPDATE type::record('media_source_identity',$id)
             SET active_job_id=NULL,trial_image_claim_token=NONE,
@@ -761,6 +921,7 @@ impl ImageAcquisition for Acquisition<'_> {
     }
 
     fn save_retry(&self, retry: &ImageMemberRetry) -> Result<()> {
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.mutate("
             LET $row = type::record('image_member_retry',$retry_key);
@@ -774,12 +935,14 @@ impl ImageAcquisition for Acquisition<'_> {
     }
 
     fn show_retry(&self, retry: &ImageMemberRetry) -> Result<()> {
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         let message = format!("[media-retry:{}:{}:2] {}", retry.not_before_ms, retry.number, retry.reason);
         self.mutate("UPDATE type::record('job',$job_id) SET error=$message RETURN NONE;", json!({"message":message}))
     }
 
     fn finish_retry(&self, key: &str) -> Result<()> {
+        let _order = self.engine_write();
         let _guard = self.store.writes.lock().map_err(|_| failed("Trial writer lock was poisoned"))?;
         self.mutate("DELETE type::record('image_member_retry',$key) WHERE (attempt_no ?? $attempt)=$attempt RETURN NONE;
             UPDATE type::record('job',$job_id) SET error=NULL WHERE string::starts_with(error ?? '', '[media-retry:') RETURN NONE;",
@@ -789,5 +952,71 @@ impl ImageAcquisition for Acquisition<'_> {
     fn retry_allowed(&self) -> Result<bool> {
         let result = self.store.query("RETURN (meta:trial_worker_paused.value ?? '0') != '1';", json!({})).map_err(failed)?;
         result.first().and_then(Value::as_bool).ok_or_else(|| failed("Trial image retry pause state was invalid"))
+    }
+
+    fn fetch_port(&self) -> Option<Arc<dyn FetchPort>> {
+        self.sb_source_id.as_ref()?;
+        Some(self.sourcebook.as_ref().map_or_else(|| Arc::new(Unavailable) as Arc<dyn FetchPort>, |ports| ports.fetch.clone()))
+    }
+
+    fn job_key(&self) -> String {
+        self.job_id.to_owned()
+    }
+
+    fn fetch_job_start(&mut self) -> Result<Option<FetchStop>> {
+        let Some(ports) = &self.sourcebook else { return Ok(None) };
+        if let Some(sentence) = &self.sb_refusal {
+            return Ok(Some(FetchStop { reason: StopReason::Failed, host: String::new(), wake_at_ms: None, rule: None, sentence: sentence.clone() }));
+        }
+        Ok(ports.capture.ready().err())
+    }
+
+    /// WP-0367 (decisions capture-sequence, registration): S1 to S5 by the capture port, S6 this
+    /// engine's own transaction, then S7 and S8 (settle) or the refusal.
+    fn capture_picture(&mut self, page_url: &str, picture_url: &str, urls: &[String], bytes: &[u8], digest: &str, ext: &str) -> Result<Option<CaptureOutcome>> {
+        if self.sb_source_id.is_none() { return Ok(None); }
+        let Some(ports) = self.sourcebook.clone() else {
+            let Err(FetchFailure::Stop(stop)) = Unavailable.job_start(self.job_id, &|| false) else { return Err(failed("Sourcebook fetching is not available")) };
+            return Ok(Some(CaptureOutcome::Stop(stop)));
+        };
+        let (source_id, source_url) = (self.sb_source_id.clone().unwrap_or_default(), self.source_url.clone().unwrap_or_default());
+        let input = CaptureInput { job_id: self.job_id, source_id: &source_id, source_url: &source_url, page_link: page_url,
+            picture_link: picture_url, bytes, scrape_id: digest, type_hint: ext.trim_start_matches('.') };
+        let capture = &ports.capture;
+        let not_saved = |sentence: String| Some(CaptureOutcome::Stop(FetchStop { reason: StopReason::NotSaved, host: String::new(), wake_at_ms: None, rule: None, sentence }));
+        Ok(match capture.place(&input).map_err(failed)? {
+            Captured::Placed { path, save_id } => {
+                let guard = PhysicalOutputGuard::acquire(&path)?;
+                match self.finalize_guarded(page_url, picture_url, urls, &path, &guard) {
+                    Ok(()) => {
+                        capture.observe(CaptureStep::EngineCommitted);
+                        let item = self.last_item_id.clone().unwrap_or_default();
+                        capture.settle(&input, &save_id, &item).map_or_else(not_saved, |()| Some(CaptureOutcome::Stored { path }))
+                    }
+                    Err(error) => {
+                        capture.observe(CaptureStep::EngineRefused);
+                        let text = match error { EngineError::InstallFailed(text) => text, other => other.to_string() };
+                        let removed = text.contains(REMOVED) || text.contains("operator_deleted");
+                        let (reason, why) = if removed { (SkipReason::RemovedByOperator, REMOVED.to_owned()) } else { (SkipReason::NotRegistered, text) };
+                        let sentence = if removed { "The operator removed this picture from the library; it is not registered again.".to_owned() }
+                            else { format!("not registered: {why}") };
+                        capture.refused(&input, &save_id, &why).map_or_else(not_saved, |()| Some(CaptureOutcome::Skipped { reason, sentence }))
+                    }
+                }
+            }
+            Captured::SecondFind { item_id } => {
+                self.link_item(&item_id)?;
+                Some(CaptureOutcome::SecondFind)
+            }
+            Captured::Skipped { reason, sentence } => Some(CaptureOutcome::Skipped { reason, sentence }),
+            Captured::Stopped(stop) => Some(CaptureOutcome::Stop(stop)),
+        })
+    }
+
+    fn fetch_job_end(&mut self, _stop: Option<&FetchStop>) -> Result<()> {
+        match &self.sourcebook {
+            Some(ports) => ports.capture.job_end(self.job_id).map_err(failed),
+            None => Ok(()),
+        }
     }
 }
