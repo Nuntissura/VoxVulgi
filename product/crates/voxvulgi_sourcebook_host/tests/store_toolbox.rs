@@ -1158,3 +1158,139 @@ fn wp0376_subject_timeline() {
     assert_eq!(resolve(second["next_cursor"].clone())["rows"],json!([]));
     host.shutdown(Duration::from_secs(2));
 }
+
+#[test]
+fn wp0383_timeline_ties_partial_dates_and_undated_pages() {
+    let _serial = serial();
+    let (_rig, host) = rig_host("wp0383_timeline");
+    let brand = subject(&host, "brand", &[("Label", true)]);
+    let person = subject(&host, "person", &[("Member", true)]);
+    quiet(&host);
+    let resolve = |sub: &str, cursor: Value, limit: u32| list(&host, "sourcebook.calendar.resolve",
+        json!({"subject_id":sub,"cursor":cursor,"limit":limit}));
+    assert_eq!(resolve(&brand, Value::Null, 1)["rows"], json!([]));
+    let evidence = "https://example.org/campaign";
+    let mut ids = Vec::new();
+    for (name, kind, value, precision) in [
+        ("Preview", "release", "2024-01", "month"),
+        ("Launch", "press", "2024-02-29", "date"),
+        ("Post", "social_post", "2024-02-29", "date"),
+    ] {
+        let event = calendar_fixture::write(&host, "sourcebook.calendar.event.define", json!({
+            "event_id":null,"name":name,"kind":kind,"subject_ids":[brand,person],
+            "when":{"start":{"value":value,"precision":precision}},
+            "evidence_url":evidence,"published_on":"2024-03-01","timeline_state":"proposed"
+        }));
+        ids.push(event["event_id"].clone());
+        quiet(&host);
+    }
+    calendar_fixture::write(&host,"sourcebook.calendar.attachment.add",json!({"event_id":ids[1],"link":"https://example.org/link"}));
+    let bytes = calendar_fixture::png(256, 1);
+    let upload = new_op();
+    calendar_fixture::write(&host,"sourcebook.calendar.attachment.part",json!({"upload_id":upload,"index":0,"total":1,
+        "data_base64":voxvulgi_calendar::attach::encode_base64(&bytes)}));
+    calendar_fixture::write(&host,"sourcebook.calendar.attachment.add",json!({"event_id":ids[2],
+        "upload_id":upload,"sha256":adopt_fixture::sha(&bytes),"size":bytes.len()}));
+    for query in ["Campaign venue", "Campaign credits"] {
+        list(&host,"sourcebook.branch.save",json!({"subject_id":brand,"market":"KR","locale":"ko-KR","query":query,
+            "alias":"Label","criterion":"press","site_key":"example.org","next_action":"Find the date"}));
+    }
+    quiet(&host);
+    let mut cursor = Value::Null;
+    let mut rows = Vec::new();
+    for index in 0..5 {
+        let page = resolve(&brand, cursor, 1);
+        assert_eq!(page["rows"].as_array().unwrap().len(), 1, "{page}");
+        rows.push(page["rows"][0].clone());
+        cursor = page["next_cursor"].clone();
+        assert_eq!(cursor.is_null(), index == 4);
+    }
+    assert_eq!(resolve(&brand, Value::Null, 10)["rows"], json!(rows));
+    assert_eq!(resolve(&person, Value::Null, 10)["rows"], json!(&rows[..3]));
+    assert_eq!(rows[0]["precision"], "month");
+    assert!(rows[0]["civil_day"].is_null());
+    assert_ne!(rows[1]["event_id"], rows[2]["event_id"]);
+    for row in &rows[1..3] {
+        let canonical = win(&host,"sourcebook.calendar.event.get",json!({"event_id":row["event_id"]}),None);
+        assert_eq!(row["civil_day"], "2024-02-29");
+        assert_eq!(row["published_on"], "2024-03-01");
+        assert_eq!(row["evidence_url"], evidence);
+        assert_eq!(row["source_count"], 1);
+        for field in ["kind","published_on","evidence_url","source_count","precision"] {
+            assert_eq!(row[field], canonical[field], "{field}");
+        }
+        assert_eq!(row["media_count"], if row["event_id"] == ids[2] {1} else {0});
+    }
+    assert_ne!(rows[3]["branch"], rows[4]["branch"]);
+    assert!(rows[3..].iter().all(|row| row["kind"] == "lead" && row["civil_day"].is_null()));
+    host.shutdown(Duration::from_secs(2));
+}
+
+#[test]
+fn wp0384_scoped_grid_counts_all_events_before_paging() {
+    let _serial = serial();
+    let (_rig, host) = rig_host("wp0384_scoped_grid");
+    let group = subject(&host,"group",&[("Group",true)]);
+    let person = subject(&host,"person",&[("Member",true)]);
+    let brand = subject(&host,"brand",&[("Brand",true)]);
+    member(&host,&group,&person,true);
+    quiet(&host);
+    for (name, value, precision, subjects) in [
+        ("Tour","2024-01-31","date",json!([group])),
+        ("Midnight","2024-02-29T00:15:00+09:00","second",json!([person,group,brand])),
+        ("Appearance","2024-02-29","date",json!([person])),
+        ("Campaign","2024-02","month",json!([brand])),
+        ("Unknown","2024-02-29","date",json!([])),
+        ("Planned","2100-01-01","date",json!([brand])),
+    ] {
+        let mut when = json!({"start":{"value":value,"precision":precision}});
+        if name == "Tour" { when["end"] = json!({"value":"2024-02-02","precision":"date"}); }
+        calendar_fixture::write(&host,"sourcebook.calendar.event.define",json!({
+            "event_id":null,"name":name,"kind":"release","subject_ids":subjects,
+            "zone":"Asia/Seoul","when":when
+        }));
+        quiet(&host);
+    }
+    let grid = |input: Value| win(&host,"sourcebook.calendar.grid",input,None);
+    let count = |answer: &Value, day: &str| answer["cells"].as_array().unwrap().iter()
+        .find(|c| c["day"] == day).unwrap()["count"].as_u64().unwrap();
+    let mut request = json!({"view":"month","focus":"2024-02-29","scope":"combined","limit":1});
+    let month = grid(request.clone());
+    assert_eq!(month["period_total"],5,"{month}");
+    assert_eq!(month["partial_count"],1);
+    assert_eq!(month["rows"].as_array().unwrap().len(),1);
+    assert_eq!(count(&month,"2024-02-01"),1);
+    assert_eq!(count(&month,"2024-02-02"),1);
+    assert_eq!(count(&month,"2024-02-03"),0);
+    assert_eq!(count(&month,"2024-02-29"),3);
+    request["scope"] = json!("subject");
+    request["subject_id"] = json!(person);
+    let individual = grid(request.clone());
+    assert_eq!(individual["total"],3);
+    assert_eq!(individual["rows"][0]["group_only"],true);
+    request["selected"] = json!("2024-02-29");
+    let first = grid(request.clone());
+    assert_eq!(first["total"],2);
+    assert_eq!(first["period_total"],3);
+    request["cursor"] = first["next_cursor"].clone();
+    let second = grid(request);
+    assert!(second["next_cursor"].is_null());
+    let rows = [&first["rows"][0], &second["rows"][0]];
+    assert_ne!(rows[0]["event_id"],rows[1]["event_id"]);
+    let midnight = rows.iter().find(|r| r["name"]=="Midnight").unwrap();
+    assert_eq!(midnight["civil_day"],"2024-02-29");
+    assert_eq!(midnight["zone"],"Asia/Seoul");
+    assert_eq!(midnight["group_only"],false);
+    assert_eq!(midnight["media_count"],0);
+    assert_eq!(midnight["subject_ids"].as_array().unwrap().len(),3);
+    let year = grid(json!({"view":"year","focus":"2024-02-01","scope":"combined"}));
+    assert_eq!(year["total"],5);
+    assert_eq!(count(&year,"2024-01-01"),1);
+    assert_eq!(count(&year,"2024-02-01"),5);
+    let unknown = grid(json!({"view":"month","focus":"2024-02-29","scope":"unassigned"}));
+    assert_eq!(unknown["total"],1);
+    assert_eq!(unknown["rows"][0]["name"],"Unknown");
+    let future = grid(json!({"view":"year","focus":"2100-01-01","scope":"subject","subject_id":brand}));
+    assert_eq!(future["rows"][0]["timeline_state"],"planned");
+    host.shutdown(Duration::from_secs(2));
+}

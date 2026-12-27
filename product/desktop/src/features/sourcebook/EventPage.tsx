@@ -142,7 +142,8 @@ export function pageStateText(event: Pick<EventGetAnswer, "confirm_state" | "ori
   return { text: event.origin === "job" ? "Unconfirmed, from your old job" : "Unconfirmed", tone: "sb-state-warn" };
 }
 
-export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, setStatus, setBackStatus, statusLine, renderViewer, clock = calendarClock() }: {
+export function EventPage({ jumpToMedia, eventId, gallery: g, visible, onBack, onChanged, setStatus, setBackStatus, statusLine, renderViewer, clock = calendarClock() }: {
+  jumpToMedia?: boolean;
   eventId: string;
   gallery: GalleryState;
   visible: boolean;
@@ -212,6 +213,16 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
   useEffect(() => { if (visible) void loadTiles(false); }, [key, visible]);
   const shownTiles = useMemo(() => (tiles.key === key ? (byDateOnly ? tiles.rows.filter((row) => row.sb_event?.state === "by_date") : tiles.rows) : []), [tiles, key, byDateOnly]);
   const tileState = useItemTiles(g, shownTiles, shownTiles.length, tiles.loading, tiles.error, visible, `${key}|${byDateOnly}`, () => void loadTiles(true));
+
+  const media = useRef<HTMLElement>(null);
+  const jumped = useRef(false);
+  useEffect(() => {
+    const section = media.current;
+    if (!jumpToMedia || jumped.current || !visible || !section || tiles.loading || tiles.key !== key) return;
+    jumped.current = true;
+    const body = section.parentElement!;
+    body.scrollTop += section.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  }, [jumpToMedia, visible, event, tiles, key]);
 
   const say = (status: CalendarStatus | null) => setStatus(status);
   const fail = (error: unknown) => { const failure = toSourcebookError(error); say({ text: failure.message, tone: "stop", code: failure.code }); };
@@ -332,7 +343,7 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
             onClick={() => { if (byDateOnly) { setByDateOnly(false); return; } setByDateOnly(true); tileState.setViewer({ index: 0, slideshow: false }); }}>Look at the {groupDigits(others)} others</button> : null}
         </div>
       </section> : null}
-      <section className="sb-evsec" aria-label="Pictures and videos">
+      <section ref={media} className="sb-evsec" aria-label="Pictures and videos">
         <h3>Pictures and videos <span className="sb-muted">{[picturesWord(event.pictures), event.videos ? videosWord(event.videos) : ""].filter(Boolean).join(" · ")}{byDateOnly ? " · showing the ones placed by date" : ""}</span></h3>
         {tiles.error ? <p className="sb-notice" role="alert">Could not read the pictures: {tiles.error}</p> : null}
         <div className="sb-shelfgrid" data-testid="sb-event-tiles">

@@ -17,7 +17,7 @@ fn supported(day: &Day) -> bool {
     is_real_day(day.year as u32 * 10000 + u32::from(day.month) * 100 + u32::from(day.day))
 }
 
-fn parse(text: &str) -> Result<Day, SbError> {
+pub(crate) fn parse(text: &str) -> Result<Day, SbError> {
     text.parse().ok().filter(supported).ok_or_else(|| {
         SbError::invalid_input("Use a valid YYYY-MM-DD date from 1900 through 2100.")
     })

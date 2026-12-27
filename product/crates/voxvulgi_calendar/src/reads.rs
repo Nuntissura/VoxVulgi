@@ -231,11 +231,11 @@ fn by_keys_of(param: &str, cols: &str) -> String {
 /// counts and colour cells.
 type Details = (BTreeMap<String, EventRow>, HashMap<String, Vec<PlacementRow>>, HashMap<String, usize>, HashMap<String, Value>, HashMap<String, usize>);
 
-fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
+fn details(port: &dyn StorePort, ids: &[String], attachments_sql: &str) -> Result<Details, SbError> {
     if ids.is_empty() {
         return Ok(Default::default());
     }
-    let sql = format!("{};\n{PLACED_SQL}\n{EVENT_ATTACHMENTS_SQL}\n{}\n{CELL_SQL}", by_keys_of("$ids", EVENT_COLS), crate::sources::SQL);
+    let sql = format!("{};\n{PLACED_SQL}\n{attachments_sql}\n{}\n{CELL_SQL}", by_keys_of("$ids", EVENT_COLS), crate::sources::SQL);
     let mut out = port.read(&sql, json!({"ids": ids}))?;
     let rows: Vec<EventRow> = take(&mut out, 0)?;
     let mut placements: HashMap<String, Vec<PlacementRow>> = HashMap::new();
@@ -250,10 +250,21 @@ fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
     Ok((rows.into_iter().map(|r| (r.event_id.clone(), r)).collect(), placements, attach, cells_at(&mut out, 7)?, counts))
 }
 
-/// The timeline shares the calendar's source calculation and does not need its media tiles.
-pub fn timeline_events(port: &dyn StorePort, ids: &[String]) -> Result<(BTreeMap<String, EventRow>, HashMap<String, usize>), SbError> {
-    let (events, _, _, _, sources) = details(port, ids)?;
-    Ok((events, sources))
+pub struct TimelineEvent {
+    pub event: EventRow,
+    pub source_count: usize,
+    pub media_count: usize,
+}
+
+/// Count active placements and picture attachments, excluding link-only attachments.
+pub fn timeline_events(port: &dyn StorePort, ids: &[String]) -> Result<BTreeMap<String, TimelineEvent>, SbError> {
+    let pictures = "SELECT event_id FROM sb_attachment WHERE event_id IN $ids AND state = 'active' AND kind = 'picture';";
+    let (events, placements, attachments, _, sources) = details(port, ids, pictures)?;
+    Ok(events.into_iter().filter(|(_, event)| event.is_active()).map(|(id, event)| {
+        let media_count = placements.get(&id).map_or(0, Vec::len) + attachments.get(&id).copied().unwrap_or(0);
+        let source_count = sources[&id];
+        (id, TimelineEvent { event, media_count, source_count })
+    }).collect())
 }
 
 /// The placed items of events, by event id.
@@ -540,7 +551,7 @@ fn page_rows(port: &dyn StorePort, req: &PageRequest, limit: usize, params: &Val
     picked.truncate(limit);
     // Whole rows, placed items and attachments only for the page's events, in the page's order.
     let page_ids: Vec<String> = picked.iter().map(|(_, e)| e.event_id.clone()).collect();
-    let details = details(port, &page_ids)?;
+    let details = details(port, &page_ids, EVENT_ATTACHMENTS_SQL)?;
     Ok((page_ids, details, next))
 }
 
@@ -602,7 +613,7 @@ pub fn event_get(port: &dyn StorePort, event_id: &str) -> Result<Value, SbError>
 
 /// [`event_get`] against the operator's `today` (YYYYMMDD).
 pub fn event_get_on(port: &dyn StorePort, event_id: &str, today: u32, now_ms: i64) -> Result<Value, SbError> {
-    let (mut whole, placements, attach, cells, sources) = details(port, &[event_id.to_owned()])?;
+    let (mut whole, placements, attach, cells, sources) = details(port, &[event_id.to_owned()], EVENT_ATTACHMENTS_SQL)?;
     let e = whole.remove(event_id).ok_or_else(|| SbError::new(voxvulgi_kernel::ErrorCode::NotFound, "This event is not known; reload the calendar."))?;
     let mut answer = answers(port, &[&e], (&placements, &attach, &cells), today, now_ms)?.remove(0);
     answer["source_count"] = json!(sources[event_id]);

@@ -2,7 +2,7 @@
   "id": "WP-0382",
   "version": 1,
   "title": "Sourcebook Calendar Kit logic and GUI",
-  "status": "IN_PROGRESS",
+  "status": "DONE",
   "owner": "Codex",
   "created": "2026-12-27",
   "contract_state": "ACTIVE",
@@ -61,7 +61,7 @@
       "covers": [
         "A03"
       ],
-      "status": "IN_PROGRESS"
+      "status": "DONE"
     }
   ],
   "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0382/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."

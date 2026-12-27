@@ -304,3 +304,68 @@ test("WP-0381 resumes the exact task, adds a target once after interruption and 
   assert.equal(bucket.value, "selected");
   assert.notEqual(bucket.options[0].text, bucket.options[1].text);
 });
+
+test("WP-0383 same-day rows preserve event identity, evidence, selection and scroll through Calendar and research", async t => {
+  const prior = fake.handle;
+  const task = { task_id: hex("timeline"), subject_id: summer, title: "Fan events", revision: 1, adopted: false };
+  t.mock.method(tasks, "list", () => ({ tasks: [task], brief_revision: 0 }));
+  t.mock.method(fake, "handle", (command: string, input: Record<string, unknown>, op: string | null) => {
+    if (command !== "sourcebook.calendar.resolve" || !input.cursor) return prior(command, input, op);
+    const shared = { civil_day: "2026-12-06", day_text: "6 Dec 2026", timeline_state: "unconfirmed",
+      source_count: 2, markets: ["KR"], next_action: "Read original", group_only: false };
+    return { rows: [
+      { ...shared, event_id: eventId, name: "Signing", kind: "fansign", media_count: 3, evidence_url: "https://example.com/fixture/press" },
+      { ...shared, event_id: hex("post"), name: "Recap", kind: "social_post", media_count: 0, published_on: "2026-12-07" },
+      { ...shared, event_id: hex("partial"), civil_day: null, day_text: "December 2026", name: "Tour", kind: "concert",
+        timeline_state: "planned", evidence_url: "file:///example" },
+    ], next_cursor: null };
+  });
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  await ui.findByText("Fan events");
+  fireEvent.change(ui.getByLabelText("Task"), { target: { value: task.task_id } });
+  fireEvent.click(await ui.findByText("Next"));
+  await ui.findByText("Published 2026-12-07");
+  assert.equal(ui.getAllByText("2026-12-06").length, 1);
+  assert.ok(ui.getByText("Social post"));
+  assert.ok(ui.getByText("No media"));
+  assert.ok(ui.getByText("December 2026"));
+  const row = (title: string) => within(ui.getByText(title).closest("tbody")!);
+  fireEvent.click(row("Tour").getByText("Evidence and next steps"));
+  assert.equal(ui.queryByText(/Open evidence/), null);
+  fireEvent.click(row("Signing").getByText("Evidence and next steps"));
+  assert.equal(ui.getByText(/Open evidence/).dataset.agentEffectClass, "external_open");
+  const area = () => ui.getByRole("region", { name: "Task research" });
+  let contentTop = 256;
+  let resize: (() => void) | undefined;
+  class Observer {
+    constructor(private callback: () => void) {}
+    observe(node: HTMLElement) { if (node.tagName === "SECTION") resize = this.callback; }
+    disconnect() { if (resize === this.callback) resize = undefined; }
+  }
+  Object.defineProperty(dom.window, "ResizeObserver", { configurable: true, value: Observer });
+  t.after(() => Reflect.deleteProperty(dom.window, "ResizeObserver"));
+  t.mock.method(dom.window.HTMLButtonElement.prototype, "getBoundingClientRect", function(this: HTMLButtonElement) {
+    return { top: contentTop - (this.closest(".sb-research")?.scrollTop ?? 0), height: 26 };
+  });
+  area().scrollTop = 137;
+  fireEvent.click(ui.getByText("View media (3)"));
+  await ui.findByTestId("sb-event-head");
+  contentTop -= 84;
+  fireEvent.click(ui.getByRole("tab", { name: "Tasks" }));
+  await ui.findByText(/Open evidence/);
+  assert.equal(area().scrollTop, 53);
+  contentTop += 84;
+  assert.ok(resize);
+  resize();
+  assert.equal(ui.getByText("View media (3)").getBoundingClientRect().top, 119);
+  assert.equal(area().scrollTop, 137);
+  assert.equal((ui.getByLabelText("Task") as HTMLSelectElement).value, task.task_id);
+  fireEvent.click(row("Signing").getByText("View research"));
+  await ui.findByText(/No leads here/);
+  fireEvent.click(ui.getByText("Back to timeline"));
+  await ui.findByText(/Open evidence/);
+  assert.equal(area().scrollTop, 137);
+  assert.equal(fake.of("sourcebook.calendar.resolve").at(-1)?.input.cursor, "more");
+});

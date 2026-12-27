@@ -1,7 +1,8 @@
 import { JobRequirements, type RequirementTask } from "./JobRequirements";
-import { useEffect, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SourceCount } from "./DepthMark";
-import { kindWord, readCalendarPage, readEvent, requestOpenEvent, todayOf, type PageCursor } from "./calendarApi";
+import { isOneLink, kindWord, readCalendarPage, readEvent, requestOpenEvent, todayOf, type PageCursor } from "./calendarApi";
 import { sourcebookInvoke, toSourcebookError } from "./sourcebookApi";
 
 type Branch = {
@@ -12,8 +13,10 @@ type Branch = {
 };
 type Report = { total: number; open: number; accepted_originals: number; rows: Branch[]; next_cursor: string | null };
 type Choice = { event_id: string; day_text: string; name: string };
-export type ResearchPosition = { event: string; pages: string[]; choice?: Choice };
+type TimelinePosition = { pages: string[]; selected?: string; expanded?: string; scrollTop?: number; anchor?: { action: string; top: number } };
+export type ResearchPosition = { event: string; pages: string[]; choice?: Choice; timeline?: TimelinePosition };
 type TimelineEntry = {
+  media_count?: number | null; civil_day?: string | null; precision?: string | null; time_text?: string | null; zone?: string | null;
   source_count?: number; event_id: string | null; name: string; day_text: string | null; kind: string; career_phase: string | null;
   timeline_state: string; evidence_url: string | null; published_on: string | null;
   group_only: boolean; markets: string[]; next_action: string;
@@ -26,6 +29,8 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
   const current = position ?? local;
   const { event, pages, choice } = current;
   const navigate = onPosition ?? setLocal;
+  const timeline = current.timeline;
+  const back = () => navigate({ event: "timeline", pages: timeline?.pages ?? [], timeline });
   const [events, setEvents] = useState<Choice[]>([]);
   const [next, setNext] = useState<PageCursor | null>(null);
   const [cursor, setCursor] = useState<PageCursor | null>(null);
@@ -52,7 +57,8 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
       <label htmlFor="sb-dig-event">Research for</label>
       <select id="sb-dig-event" value={event} onChange={e => {
         const id = e.currentTarget.value;
-        navigate({ event: id, pages: [], choice: events.find(row => row.event_id === id) });
+        if (id === "timeline") back();
+        else navigate({ event: id, pages: [], choice: events.find(row => row.event_id === id), timeline });
       }}
         data-agent-action-id="sb-dig-event" data-agent-input-kind="select" data-agent-effect-class="read_only">
         <option value="">Subject and group sources</option>
@@ -61,6 +67,8 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
           <option value={choice.event_id}>{choice.day_text} · {choice.name}</option>}
         {events.map(row => <option key={row.event_id} value={row.event_id}>{row.day_text} · {row.name}</option>)}
       </select>
+      {position && event !== "timeline" && <button type="button" data-agent-action-id="sb-task-timeline" data-agent-effect-class="read_only"
+        onClick={back}>Back to timeline</button>}
       {next && <button type="button" data-agent-action-id="sb-dig-more-events" data-agent-effect-class="read_only" onClick={() => setCursor(next)}>More events</button>}
       {position && choice && <button type="button" data-agent-action-id={`sb-task-calendar-${choice.event_id}`} data-agent-effect-class="read_only"
         onClick={() => requestOpenEvent(choice.event_id)}>Open in Calendar</button>}
@@ -69,15 +77,19 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
       {error && <span role="alert">Could not load events. {error}</span>}
     </div>
     <JobRequirements key={subjectId + ":" + refresh} subjectId={subjectId} showEmpty={!!position} task={task}
-      onSources={() => navigate({ event: "", pages: [] })} />
+      onSources={() => navigate({ event: "", pages: [], timeline })} />
     <BranchReport key={subjectId + ":" + event + ":" + refresh} subjectId={subjectId} event={event}
-      pages={pages} setPages={next => navigate({ ...current, pages: next })}
-      onResearch={position ? row => navigate({ event: row.event_id, choice: row, pages: [] }) : undefined} />
+      pages={pages} setPages={next => navigate({ ...current, pages: next, timeline: event === "timeline" ? { pages: next } : timeline })}
+      bookmark={timeline} onNavigate={position ? (bookmark, row) => navigate(row
+        ? { event: row.event_id, choice: row, pages: [], timeline: bookmark }
+        : { ...current, timeline: bookmark }) : undefined} />
   </section>;
 }
 
-function BranchReport({ subjectId, event, pages, setPages, onResearch }: {
-  subjectId: string; event: string; pages: string[]; setPages: (pages: string[]) => void; onResearch?: (row: Choice) => void;
+type TimelineNavigation = { bookmark?: TimelinePosition; onNavigate?: (position: TimelinePosition, research?: Choice) => void };
+
+function BranchReport({ subjectId, event, pages, setPages, bookmark, onNavigate }: TimelineNavigation & {
+  subjectId: string; event: string; pages: string[]; setPages: (pages: string[]) => void;
 }) {
   const [sourceCount, setSourceCount] = useState<number>();
   useEffect(() => {
@@ -117,7 +129,7 @@ function BranchReport({ subjectId, event, pages, setPages, onResearch }: {
         <button type="button" disabled={!next_cursor} data-agent-action-id="sb-dig-next" data-agent-effect-class="read_only" onClick={() => next_cursor && setPages([...pages, next_cursor])}>Next</button>
       </>}
     </div>
-    {!("total" in report) ? <TimelineRows rows={report.rows} onResearch={onResearch} /> :
+    {!("total" in report) ? <TimelineRows rows={report.rows} pages={pages} bookmark={bookmark} onNavigate={onNavigate} /> :
       !report.rows.length ? <p>No leads here. Choose another event or add a source.</p> :
       <table className="sb-tagtable sb-srctable" aria-label="Research leads" style={{ overflowWrap: "anywhere" }}>
         <thead><tr>{["Source or query", "State", "Activity", "Evidence and next action"].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
@@ -136,24 +148,92 @@ function BranchReport({ subjectId, event, pages, setPages, onResearch }: {
   </>;
 }
 
-function TimelineRows({ rows, onResearch }: { rows: TimelineEntry[]; onResearch?: (row: Choice) => void }) {
+function TimelineRows({ rows, pages, bookmark, onNavigate }: TimelineNavigation & { rows: TimelineEntry[]; pages: string[] }) {
+  const table = useRef<HTMLTableElement>(null);
+  const [failure, setFailure] = useState("");
+  const [restore] = useState(bookmark);
+  useLayoutEffect(() => {
+    const area = table.current?.closest<HTMLElement>(".sb-research");
+    const section = table.current?.closest("section");
+    if (restore?.scrollTop == null || !area || !section) return;
+    const { anchor, scrollTop } = restore;
+    const control = Array.from(table.current!.querySelectorAll("button")).find(button => button.dataset.agentActionId === anchor?.action);
+    const align = () => {
+      area.scrollTop = anchor && control?.isConnected
+        ? area.scrollTop + control.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.top
+        : scrollTop;
+    };
+    align();
+    if (!window.ResizeObserver) return;
+    // The brief can arrive after the timeline, changing the space above the selected event.
+    const observer = new window.ResizeObserver(align);
+    observer.observe(section);
+    const stop = () => observer.disconnect();
+    const inputs = ["wheel", "pointerdown", "keydown", "touchstart"];
+    inputs.forEach(name => area.addEventListener(name, stop));
+    return () => {
+      stop();
+      inputs.forEach(name => area.removeEventListener(name, stop));
+    };
+  }, [restore]);
+
+  function open(button: HTMLButtonElement, row: TimelineEntry, action: "research" | "calendar" | "media") {
+    if (!row.event_id) return;
+    const area = table.current?.closest(".sb-research");
+    const rect = button.getBoundingClientRect();
+    const anchor = area && rect.height ? { action: button.dataset.agentActionId!, top: rect.top - area.getBoundingClientRect().top } : undefined;
+    onNavigate?.({ pages, selected: row.event_id, expanded: bookmark?.expanded, scrollTop: area?.scrollTop, anchor }, action === "research"
+      ? { event_id: row.event_id, day_text: row.day_text ?? "Undated", name: row.name } : undefined);
+    if (action !== "research") requestOpenEvent(row.event_id, action === "media");
+  }
+
   if (!rows.length) return <p>No events or undated leads recorded yet.</p>;
-  return <table className="sb-tagtable sb-srctable" aria-label="Timeline and gaps" style={{ overflowWrap: "anywhere" }}>
-    <thead><tr>{["Event or lead", "State", "Evidence", "Markets and next action"].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
-    <tbody>{rows.map((row, i) => <tr key={row.event_id ?? i}>
-      <td><strong>{row.day_text || "Undated"}</strong><div dir="auto">{row.name}</div>
-        {[kindWord(row.kind), row.career_phase].filter(Boolean).join(" · ")}
-        {onResearch && row.event_id && <div>
-          <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-research-${row.event_id}`} data-agent-effect-class="read_only"
-            onClick={() => onResearch({ event_id: row.event_id!, day_text: row.day_text ?? "Undated", name: row.name })}>View research</button>
-          <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-calendar-${row.event_id}`} data-agent-effect-class="read_only"
-            onClick={() => requestOpenEvent(row.event_id!)}>Open in Calendar</button>
-        </div>}</td>
-      <td data-label="State">{row.timeline_state} <SourceCount count={row.source_count} />
-        {row.group_only && <div>Group only · individual attendance unknown</div>}</td>
-      <td data-label="Evidence">{row.published_on && <div>Published {row.published_on}</div>}
-        <span className="sb-mono">{row.evidence_url || "No link recorded"}</span></td>
-      <td data-label="Markets and next action">{row.markets.join(" · ")}<div>{row.next_action}</div></td>
-    </tr>)}</tbody>
+  return <table ref={table} className="sb-tagtable sb-timeline" aria-label="Timeline and gaps">
+    {rows.map((row, i) => {
+      const id = row.event_id;
+      const date = row.civil_day || row.day_text || "Undated";
+      const heading = !row.civil_day || row.civil_day !== rows[i - 1]?.civil_day;
+      const expanded = !onNavigate || !id || bookmark?.expanded === id;
+      const kind = row.kind === "social_post" ? "Social post" : kindWord(row.kind);
+      const evidence = row.evidence_url?.trim();
+      const next = row.next_action === "Check dig-report for reopened branches and missing markets"
+        ? "View research to revisit leads and markets." : row.next_action;
+      return <tbody key={id ?? i} className={id && bookmark?.selected === id ? "sb-timeline-selected" : undefined}>
+        <tr>
+          <td>
+            {heading && <strong className="sb-timeline-date">{date}</strong>}
+            <div dir="auto" className="sb-timeline-title">{row.name}</div>
+            {[kind, row.career_phase, row.time_text || row.zone].filter(Boolean).join(" · ")}
+            {row.published_on && <div>Published {row.published_on}</div>}
+          </td>
+          <td>
+            {row.timeline_state} <SourceCount count={row.source_count} />
+            {row.group_only && <div>Group only · individual attendance unknown</div>}
+            {row.media_count === 0 && <div>No media</div>}
+            {id && onNavigate && !!row.media_count && <div><button type="button" className="sb-linkbtn"
+              data-agent-action-id={`sb-task-media-${id}`} data-agent-effect-class="read_only"
+              onClick={event => open(event.currentTarget, row, "media")}>View media ({row.media_count})</button></div>}
+          </td>
+          {onNavigate && id && <td><div className="sb-timeline-actions">
+            <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-research-${id}`} data-agent-effect-class="read_only"
+              onClick={event => open(event.currentTarget, row, "research")}>View research</button>
+            <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-calendar-${id}`} data-agent-effect-class="read_only"
+              onClick={event => open(event.currentTarget, row, "calendar")}>Open in Calendar</button>
+            <button type="button" className="sb-linkbtn" aria-expanded={expanded} data-agent-action-id={`sb-task-details-${id}`} data-agent-effect-class="read_only"
+              onClick={() => { setFailure(""); onNavigate({ pages, selected: id, expanded: expanded ? undefined : id }); }}>
+              {expanded ? "Hide details" : "Evidence and next steps"}</button>
+          </div></td>}
+        </tr>
+        {expanded && <tr><td colSpan={3}>
+          <div>{row.markets.join(" · ")}</div>
+          <div>{next}</div>
+          {id && evidence && isOneLink(evidence) && !new URL(evidence).username && !new URL(evidence).password
+            ? <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-evidence-${id}`} data-agent-effect-class="external_open"
+              onClick={() => void openUrl(evidence).catch(() => setFailure(id))}>Open evidence · {evidence}</button>
+            : <span className="sb-mono">{evidence || "No link recorded"}</span>}
+          {id && failure === id && <span role="alert">Could not open this link.</span>}
+        </td></tr>}
+      </tbody>;
+    })}
   </table>;
 }

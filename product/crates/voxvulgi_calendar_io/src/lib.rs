@@ -10,6 +10,7 @@
 
 pub mod commands;
 mod grid;
+mod range;
 pub mod import;
 pub mod vault;
 mod timeline;

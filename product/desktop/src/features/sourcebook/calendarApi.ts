@@ -171,8 +171,26 @@ export type CalendarGrid = {
   focus: string;
   cells: { day: string | null; tab_stop: boolean; selected: boolean }[];
 };
-export const readCalendarGrid = (focus: string, selected?: string, key?: string, shift?: boolean) =>
-  read<CalendarGrid>("sourcebook.calendar.grid", { view: "year", focus, selected, key, shift });
+export const readCalendarGrid = (focus: string, selected?: string, key?: string, shift?: boolean, view: RangeView = "year") =>
+  read<CalendarGrid>("sourcebook.calendar.grid", { view, focus, selected, key, shift });
+
+export type RangeView = "month" | "year";
+export type CalendarRange = {
+  focus: string;
+  cells: Array<CalendarGrid["cells"][number] & { count: number }>;
+  total: number; period_total: number; partial_count: number;
+  rows: {
+    event_id: string; name: string; kind: string; day_text: string; zone: string | null; time_text: string | null;
+    timeline_state: string; published_on: string | null; media_count: number; subject_ids: string[]; group_only: boolean;
+  }[];
+  next_cursor: string | null;
+};
+export function readCalendarRange(view: RangeView, focus: string, who: string, selected?: string, cursor?: string) {
+  const scope = who === "combined" || who === "unassigned" ? who : "subject";
+  return read<CalendarRange>("sourcebook.calendar.grid", {
+    view, focus, scope, subject_id: scope === "subject" ? who : undefined, selected, cursor, limit: 25,
+  });
+}
 export const readStrip = (subjectId: string | null, showAll: boolean, today: number) => read<StripAnswer>("sourcebook.calendar.strip", { subject_id: subjectId, show_all: showAll, today });
 export const readEvent = (eventId: string) => read<EventGetAnswer>("sourcebook.calendar.event.get", { event_id: eventId });
 export const parseLine = (input: ParseInput) => read<ParseAnswer>("sourcebook.calendar.parse", input);
@@ -220,10 +238,10 @@ export async function awaitRun<R = unknown>(runId: string, onProgress?: (progres
 }
 
 /** "Open event" (the viewer): a request the Sourcebook page and the Calendar tab follow; `seq` rises with each request. */
-let openRequest: { seq: number; eventId: string | null } = { seq: 0, eventId: null };
+let openRequest: { seq: number; eventId: string | null; media?: boolean } = { seq: 0, eventId: null };
 const openListeners = new Set<() => void>();
-export function requestOpenEvent(eventId: string) {
-  openRequest = { seq: openRequest.seq + 1, eventId };
+export function requestOpenEvent(eventId: string, media = false) {
+  openRequest = { seq: openRequest.seq + 1, eventId, media };
   for (const listener of [...openListeners]) listener();
 }
 export const subscribeOpenEvent = (listener: () => void) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; };

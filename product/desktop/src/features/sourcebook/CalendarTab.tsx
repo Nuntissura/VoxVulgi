@@ -12,6 +12,7 @@ import { attachPasted, pasteContent, pasteInField } from "./EventAttachments";
 import { NotesFolderLine } from "./NotesFolderLine";
 import { QuickAddLine } from "./QuickAddLine";
 import { UnplacedShelf, type CalendarStatus, type SetStatus } from "./UnplacedShelf";
+import { CalendarRangeView, type RangePosition } from "./CalendarRangeView";
 import { YearStrip } from "./YearStrip";
 import { followColourRun, type PageDepth } from "./coloursApi";
 import {
@@ -20,6 +21,8 @@ import {
   calendarClock,
   confirmEvents,
   groupedYear,
+  isoDay,
+  type RangeView,
   monthAnchor,
   monthText,
   openEventRequest,
@@ -49,8 +52,8 @@ import {
  * click) opens its event page; Ctrl+V on a selected row attaches; Ctrl+Z is the status line's Undo. The tab's choices live in this
  * module, so they stay while VoxVulgi runs.
  */
-export type CalendarView = "events" | "unplaced";
-type Session = { who: string | null; showAll: boolean; view: CalendarView; oneLine: boolean; eventId: string | null; stripOffset: number; around: number | null };
+export type CalendarView = "events" | "unplaced" | RangeView;
+type Session = { range?: RangePosition; scope?: "combined" | "unassigned"; media?: boolean; who: string | null; showAll: boolean; view: CalendarView; oneLine: boolean; eventId: string | null; stripOffset: number; around: number | null };
 const INITIAL: Session = { who: null, showAll: true, view: "events", oneLine: false, eventId: null, stripOffset: 0, around: null };
 let session: Session = INITIAL;
 const listeners = new Set<() => void>();
@@ -71,7 +74,7 @@ subscribeOpenEvent(() => {
   if (request.seq === handledOpen || !request.eventId) return;
   handledOpen = request.seq;
   const eventId = request.eventId;
-  setSession((current) => ({ ...current, eventId }));
+  setSession((current) => ({ ...current, eventId, media: request.media }));
 });
 
 const FULL_BATCH = 24;
@@ -184,6 +187,7 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
     return () => { live = false; };
   }, [visible]);
 
+  const range = s.view === "year" || s.view === "month" ? s.view : null;
   const listShown = visible && !s.eventId && !importOpen && s.view === "events";
   useEffect(() => {
     if (!listShown) return;
@@ -200,13 +204,13 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
   }, [key, listShown]);
 
   useEffect(() => {
-    if (!visible || s.eventId) return;
+    if (!visible || s.eventId || range) return;
     let live = true;
     readStrip(s.who, s.showAll, today)
       .then((answer) => { if (live) setStrip({ key: stripKey, answer, error: null }); })
       .catch((error) => { if (live) setStrip({ key: stripKey, answer: null, error: toSourcebookError(error).message }); });
     return () => { live = false; };
-  }, [stripKey, visible, s.eventId]);
+  }, [stripKey, visible, s.eventId, range]);
 
   // WP-0363 (decision colour-run; A19 f): a page answer's depth_run_id is the colour run that is running or waiting; it is followed
   // with the existing run polling and, when it ends, the page and the strip are read once more, so the new colours show.
@@ -388,9 +392,9 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
 
   if (s.eventId) {
     return <div className="sb-cal" data-testid="sb-calendar" data-view="event">
-      <EventPage key={s.eventId} eventId={s.eventId} gallery={g} visible={visible} clock={clock} renderViewer={renderViewer} setStatus={setEventStatus} setBackStatus={setListStatus}
+      <EventPage jumpToMedia={s.media} key={s.eventId} eventId={s.eventId} gallery={g} visible={visible} clock={clock} renderViewer={renderViewer} setStatus={setEventStatus} setBackStatus={setListStatus}
         statusLine={statusLine ? <div className="sb-cstatusline">{statusLine}</div> : null}
-        onChanged={changed} onBack={() => { setSelected(s.eventId); setSession((current) => ({ ...current, eventId: null })); }} />
+        onChanged={changed} onBack={() => { setSelected(s.eventId); setSession((current) => ({ ...current, media: false, eventId: null })); }} />
     </div>;
   }
 
@@ -399,23 +403,44 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
   const subjects = sortedSubjects(g.subjectsState);
   const now = todayLine(clock);
   const held = heldParts(answer);
+  const scope = who ?? s.scope ?? "";
+  const rangePosition = s.range ?? { focus: isoDay(s.around ?? today), pages: [] };
   const forcedOne = s.view === "unplaced" || importOpen;
   const stripAnswer = strip.key === stripKey ? strip.answer : null;
   return <div className="sb-cal" data-testid="sb-calendar" data-view={importOpen ? "import" : s.view}>
     <div className="sb-ctop">
       <label htmlFor="sb-cal-who-select">Who:</label>
-      <select id="sb-cal-who-select" value={who ?? ""} data-agent-action-id={SB_IDS.calWho} data-agent-effect-class="read_only" data-agent-input-kind="select"
-        onChange={(event) => { const value = event.currentTarget.value || null; setSelected(null); setOpenFolds(new Set()); setSession((current) => ({ ...current, who: value, around: null })); }}>
-        <option value="">Everyone</option>
+      <select id="sb-cal-who-select" value={range ? scope : who ?? ""} data-agent-action-id={SB_IDS.calWho} data-agent-effect-class="read_only" data-agent-input-kind="select"
+        onChange={event => {
+          const value = event.currentTarget.value;
+          const scope = value === "combined" || value === "unassigned" ? value : undefined;
+          setSelected(null);
+          setOpenFolds(new Set());
+          setSession(current => ({ ...current, who: scope ? null : value || null, scope, around: null,
+            range: current.range && { ...current.range, pages: [], scroll: 0 } }));
+        }}>
+        {range ? <>
+          <option value="">Choose a scope</option>
+          <option value="combined">Combined</option>
+          <option value="unassigned">Unassigned</option>
+        </> : <option value="">Everyone</option>}
         {subjects.map((entry) => <option key={entry.subject_id} value={entry.subject_id}>{subjectLabel(g.subjectsState, entry)}</option>)}
       </select>
       <span className="sb-ctoday" data-testid="sb-cal-today">Today: <strong>{now.today}</strong><span className="sb-sep"> · </span>Seoul: <strong>{now.seoul}</strong></span>
       <span className="sb-spacer" />
+      <div className="sb-seg" role="group" aria-label="Calendar views">
+        {(["month", "year"] as const).map(view =>
+          <button type="button" key={view} aria-pressed={range === view} disabled={importOpen}
+            data-agent-action-id={`sb-cal-switch-${view}`} data-agent-effect-class="read_only"
+            onClick={() => setSession(current => ({ ...current, view, range: { focus: rangePosition.focus, pages: [] } }))}>
+            {view === "year" ? "Year" : "Month"}
+          </button>)}
+      </div>
       <div className="sb-seg" role="group" aria-label="Events or No event yet">
         <button type="button" aria-pressed={s.view === "events"} data-agent-action-id={SB_IDS.calSwitchEvents} data-agent-effect-class="read_only" onClick={() => setSession((current) => ({ ...current, view: "events" }))}>Events</button>
         <button type="button" aria-pressed={s.view === "unplaced"} data-agent-action-id={SB_IDS.calSwitchUnplaced} data-agent-effect-class="read_only" onClick={() => setSession((current) => ({ ...current, view: "unplaced" }))}>No event yet</button>
       </div>
-      <button type="button" className="sb-toggle" aria-pressed={s.showAll} data-agent-action-id={SB_IDS.calShowAll} data-agent-effect-class="read_only" onClick={() => { setOpenFolds(new Set()); setSession((current) => ({ ...current, showAll: !current.showAll, around: null, view: "events" })); }}>Show all</button>
+      {!range && <button type="button" className="sb-toggle" aria-pressed={s.showAll} data-agent-action-id={SB_IDS.calShowAll} data-agent-effect-class="read_only" onClick={() => { setOpenFolds(new Set()); setSession((current) => ({ ...current, showAll: !current.showAll, around: null, view: "events" })); }}>Show all</button>}
     </div>
     <QuickAddLine subjectId={who} clock={clock} status={statusLine} foldHint={importBusy} onSaved={(saved, _input, summary) => {
       setSavedId(saved.event_id);
@@ -426,7 +451,7 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
       });
       changed();
     }} />
-    {importBusy ? null : <YearStrip key={JSON.stringify([s.who, s.showAll, forcedOne])} answer={stripAnswer} error={strip.key === stripKey ? strip.error : null} oneLine={s.oneLine || forcedOne} offset={s.stripOffset}
+    {importBusy || range ? null : <YearStrip key={JSON.stringify([s.who, s.showAll, forcedOne])} answer={stripAnswer} error={strip.key === stripKey ? strip.error : null} oneLine={s.oneLine || forcedOne} offset={s.stripOffset}
       current={s.around ? `${Math.floor(s.around / 10_000)}-${String(Math.floor(s.around / 100) % 100).padStart(2, "0")}` : null}
       onPick={(year, month) => { setSelected(null); setSession((current) => ({ ...current, view: "events", around: year * 10_000 + month * 100 + 1 })); }}
       onOneLine={() => setSession((current) => ({ ...current, oneLine: true }))}
@@ -434,6 +459,12 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
       onOffset={(offset) => setSession((current) => ({ ...current, stripOffset: offset }))} />}
     {importOpen
       ? <CalendarImportFlow subjects={g.subjectsState} setStatus={setListStatus} visible={visible} pollMs={pollMs} probe={probe} onDone={() => { setSession((current) => ({ ...current, showAll: true })); changed(); }} />
+      : range
+      ? scope ? <CalendarRangeView key={scope + range} view={range} who={scope} catalog={g.subjectsState} today={isoDay(today)}
+        reload={reload} position={rangePosition} change={(next, view, eventId) => setSession(current => ({
+          ...current, view, range: next, eventId: eventId ?? null, media: false,
+        }))} />
+        : <p className="sb-cheld">Choose a subject, Combined or Unassigned above to see dates.</p>
       : s.view === "unplaced"
       ? who ? <UnplacedShelf gallery={g} subjectId={who} visible={visible} renderViewer={renderViewer} setStatus={setUnplacedStatus} refreshKey={reload} />
         : <div className="sb-cshelf" role="region" aria-label="No event yet" data-testid="sb-cal-unplaced"><p className="sb-cheld">Choose who: No event yet lists one subject’s book.</p></div>

@@ -10,7 +10,7 @@ import { toSourcebookError } from "./sourcebookApi";
  * Clicking a month moves the list there. "One line" folds the strip to its one-line year summary.
  */
 export const STRIP_YEARS_OPEN = 3;
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SIZE_WORDS = ["no pictures", "1 to 9 pictures", "10 to 99 pictures", "100 or more pictures"];
 
 export const stripMonthId = (year: number, month: number) => idFor(SB_IDS.calStrip, `${year}-${String(month).padStart(2, "0")}`);
@@ -93,6 +93,11 @@ export function YearStrip({ answer, oneLine, offset, current, onPick, onOneLine,
   </div>;
 }
 
+export function focusGridControl(requested: boolean, button: HTMLButtonElement | null) {
+  const active = document.activeElement;
+  if (requested && button && (active === document.body || button.closest('[role=grid]')?.contains(active))) button.focus();
+}
+
 function YearGrid({ year, answer, current, onPick, onClose }: {
   year: number; answer: StripAnswer; current: string | null;
   onPick: (year: number, month: number) => void; onClose: () => void;
@@ -119,9 +124,7 @@ function YearGrid({ year, answer, current, onPick, onClose }: {
     return () => { request.current++; };
   }, [initial, selected]);
   useLayoutEffect(() => {
-    if (grid && moveFocus.current && (document.activeElement === document.body || focus.current?.closest('[role="grid"]')?.contains(document.activeElement))) {
-      focus.current?.focus();
-    }
+    focusGridControl(moveFocus.current, focus.current);
   }, [grid]);
 
   function page(key: "PageUp" | "PageDown") {
@@ -142,29 +145,45 @@ function YearGrid({ year, answer, current, onPick, onClose }: {
         onClick={() => page("PageDown")}>Next year</button>
       <button type="button" data-agent-action-id="sb-cal-year-close" data-agent-effect-class="read_only" onClick={onClose}>Back to years</button>
     </div>
-    {grid && <div role="grid" aria-label={`Months of ${shown}`}>
-      {grid.cells.map((_, i) => i % 3 === 0 && <div role="row" key={i}>
-        {grid.cells.slice(i, i + 3).map(({ day, tab_stop, selected }, index) => {
-          if (!day) return null;
-          const month = Number(day.slice(5, 7));
-          const value = months?.find(entry => entry.month === month);
-          const label = !months ? `${MONTH_NAMES[month - 1]} ${shown}` : monthLabel(shown, month, value);
-          return <div role="gridcell" key={index} aria-selected={selected}>
-            <button type="button" ref={tab_stop ? focus : undefined} tabIndex={tab_stop ? 0 : -1}
-              aria-label={label} data-agent-action-id={stripMonthId(shown, month)} data-agent-effect-class="read_only"
-              onClick={() => { onPick(shown, month); onClose(); }}
-              onKeyDown={event => {
-                if (event.altKey || event.ctrlKey || event.metaKey || !["Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-                event.preventDefault();
-                moveFocus.current = true;
-                load(day, event.key, event.shiftKey);
-              }}>
-              {MONTH_NAMES[month - 1]}{value?.events ? ` · ${value.events}` : ""}
-            </button>
-          </div>;
-        })}
-      </div>)}
-    </div>}
+    {grid && <CalendarCells grid={grid} label={`Months of ${shown}`} focus={focus} columns={3}
+      onMove={(day, key, shift) => { moveFocus.current = true; load(day, key, shift); }}
+      onPick={day => { onPick(shown, Number(day.slice(5, 7))); onClose(); }}
+      describe={day => {
+        const month = Number(day.slice(5, 7));
+        const value = months?.find(entry => entry.month === month);
+        return {
+          id: stripMonthId(shown, month),
+          label: !months ? `${MONTH_NAMES[month - 1]} ${shown}` : monthLabel(shown, month, value),
+          text: MONTH_NAMES[month - 1] + (value?.events ? ` · ${value.events}` : ""),
+        };
+      }} />}
     {error ? <span role="alert">Could not load months. {error}</span> : !grid && <span role="status">Reading months…</span>}
+  </div>;
+}
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+export function CalendarCells({ grid, label, focus, columns, describe, onPick, onMove }: {
+  grid: CalendarGrid; label: string; focus: React.Ref<HTMLButtonElement>; columns: 3 | 7;
+  describe: (day: string, index: number) => { id: string; label: string; text: string };
+  onPick: (day: string) => void; onMove: (day: string, key: string, shift: boolean) => void;
+}) {
+  return <div role="grid" aria-label={label}>
+    {columns === 7 && <div role="row">{WEEKDAYS.map(day => <span key={day} role="columnheader" aria-label={day}>{day.slice(0, 3)}</span>)}</div>}
+    {grid.cells.map((_, i) => i % columns === 0 && <div role="row" key={i}>
+      {grid.cells.slice(i, i + columns).map(({ day, tab_stop, selected }, index) => {
+        if (!day) return <div key={index} role="gridcell" />;
+        const cell = describe(day, i + index);
+        return <div role="gridcell" key={index} aria-selected={selected}>
+          <button type="button" ref={tab_stop ? focus : undefined} tabIndex={tab_stop ? 0 : -1}
+            aria-label={cell.label} data-agent-action-id={cell.id} data-agent-effect-class="read_only"
+            onClick={() => onPick(day)} onKeyDown={event => {
+              if (event.altKey || event.ctrlKey || event.metaKey || !["Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+              event.preventDefault();
+              onMove(day, event.key, event.shiftKey);
+            }}>{cell.text}</button>
+        </div>;
+      })}
+    </div>)}
   </div>;
 }

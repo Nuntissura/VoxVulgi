@@ -18,7 +18,7 @@ Step 6 in [the operator’s sequence](../../research/sourcing_manager_planning_2
 
 <topic id="research">
 
-YearStrip.tsx jumps to months from a paginated list. [Apple Calendar](https://support.apple.com/en-asia/guide/iphone/iphfd1054569/ios) supports compact and detailed month indicators. [Outlook](https://support.microsoft.com/en-us/outlook/how-do-i-switch-to-month-view) distinguishes month navigation from agenda reading. [WAI date navigation](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/) illustrates day focus movement. Reuse kit navigation with visible labels. Avoid sizing a month from the loaded list.
+YearStrip.tsx jumps to months from a paginated list. [Apple Calendar](https://support.apple.com/en-asia/guide/iphone/iphfd1054569/ios) supports compact and detailed month indicators. [Outlook](https://support.microsoft.com/en-us/outlook/how-do-i-switch-to-month-view) distinguishes month navigation from agenda reading. [WAI date navigation](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/) illustrates day focus movement. Reuse kit navigation with visible labels. Avoid sizing a month from the loaded list. Use the existing Calendar Kit grid for one keyboard stop and civil-day movement following the [ARIA grid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/grid/). Follow FullCalendar’s [range loading](https://fullcalendar.io/docs/events-function) and [overflow list](https://fullcalendar.io/docs/dayMaxEvents) with inclusive local dates. Read active overlapping events once from the canonical store, then page the summaries. Verify a busy day beyond the first page, partial dates, shared IDs and restoration after opening an event.
 
 </topic>
 

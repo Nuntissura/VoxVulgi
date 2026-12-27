@@ -29,7 +29,7 @@ const { setSourcebookSurface } = await import("../src/features/sourcebook/galler
 setCalendarClock(BRUSSELS);
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
-const css = readFileSync(join(desktop, "src", "features", "sourcebook", "sourcebook.css"), "utf8");
+const css = readFileSync(join(desktop, "src", "features", "sourcebook", "sourcebook.css"), "utf8").replace(/\r\n/g, "\n");
 const calendarCss = css.slice(css.indexOf("/* WP-0362 Calendar"));
 /** A CSS rule's declarations, by its exact selector, within the WP-0362 block. */
 function rule(selector: string): string {
@@ -150,7 +150,7 @@ test("the DOM at 800 x 600 in each view: the fixed lines, then one scroller", as
 });
 
 test("the gallery's Event, When and Where popovers are placed inside the frame like Tag ▾ (WP-0360 D2); the viewer keeps its picture at 183 px", () => {
-  const gallery = readFileSync(join(desktop, "src", "features", "sourcebook", "Gallery.tsx"), "utf8");
+  const gallery = readFileSync(join(desktop, "src", "features", "sourcebook", "Gallery.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.equal(gallery.split("const place = useFramePopover(open, anchor);").length - 1, 3);
   assert.match(gallery, /const next = placePopover\(\{ left: rect\.left, top: rect\.top, right: rect\.right, bottom: rect\.bottom \}, \{ width: POP_WIDTH, height: element\.scrollHeight \}, frameBox\(button\)\);/);
   assert.match(css, /\.sb-viewer-stage \{[^}]*min-height: calc\(183px \+ 24px\);/);
@@ -254,7 +254,7 @@ test("D10: the hint line and the year strip are not rendered while the import re
 
 // D13 (A39): the gallery's When ▾ keeps From and To on one line with 26 px fields, so its help line stays inside the 800 x 600 frame.
 test("D13: When ▾ puts From and To on one line inside the popover's width, with 26 px fields", () => {
-  const gallery = readFileSync(join(desktop, "src", "features", "sourcebook", "Gallery.tsx"), "utf8");
+  const gallery = readFileSync(join(desktop, "src", "features", "sourcebook", "Gallery.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.match(gallery, /<div className="sb-poprow sb-poprow-dates">\n\s*<label>From <input[^\n]*\n\s*<label>To <input/);
   assert.match(css, /\.sb-pop \.sb-poprow-dates \{ flex-wrap: nowrap; white-space: nowrap; \}/);
   const field = /\.sb-page \.sb-pop \.sb-poprow-dates input \{ width: (\d+)px; min-height: 26px; height: 26px;/.exec(css);

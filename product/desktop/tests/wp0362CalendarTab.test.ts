@@ -247,3 +247,79 @@ test("D13: the sticky Coming up header sits in the coming section with the upcom
   assert.equal(coming.contains(rowNamed(ui, "Fansign")), false, "a past old-job row under Show all is outside Coming up");
   assert.equal(coming.contains(ui.getByTestId("sb-cal-folded-2025")), false, "the folded lines too");
 });
+
+test("WP-0384 explicit scope, kit keys, complete counts and bounded event pages survive Calendar return", async t => {
+  const prior = fake.handle;
+  const requests: Record<string, unknown>[] = [];
+  const eventId = hex("Yes24 fansign");
+  let release: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(fake, "handle", async (command: string, input: Record<string, unknown>, op: string | null) => {
+    if (command !== "sourcebook.calendar.grid") return prior(command, input, op);
+    requests.push(input);
+    if (input.scope === "unassigned") throw new Error("Unassigned lookup failed");
+    if (input.key === "ArrowRight") await pending;
+    const focus = input.key === "PageUp" ? "2024-02-29" : input.key === "ArrowRight" ? "2024-02-29"
+      : input.key === "ArrowLeft" ? "2024-02-28" : String(input.focus);
+    const year = input.view === "year";
+    const cells = Array.from({ length: year ? 12 : 35 }, (_, i) => {
+      const day = year ? focus.slice(0, 5) + String(i + 1).padStart(2, "0") + "-01"
+        : i < 29 ? focus.slice(0, 8) + String(i + 1).padStart(2, "0") : null;
+      return { day, tab_stop: day && focus.startsWith(day.slice(0, year ? 7 : 10)), selected: day === input.selected, count: i === 28 || year ? 27 : 0 };
+    });
+    if (!input.scope) return { focus, cells };
+    return { focus, cells, total: input.selected ? 27 : 28, period_total: 28, partial_count: 1, rows: [
+      { event_id: eventId, subject_ids: [summer], name: input.cursor ? "Last event" : "Signing", media_count: 0,
+        day_text: "29 Feb 2024", kind: "fansign", timeline_state: "planned", time_text: "19:00 Seoul time" },
+    ], next_cursor: input.cursor ? null : "more" };
+  });
+  const ui = await openCalendar(t);
+  const click = (id: string) => fireEvent.click(byId(ui, "sb-cal-" + id));
+  const scope = (value: string) => fireEvent.change(ui.getByLabelText("Who:"), { target: { value } });
+  click("switch-year");
+  await ui.findByText(/Choose a subject, Combined/);
+  assert.equal(requests.length, 0);
+  scope(summer);
+  await ui.findByText("Signing");
+  assert.equal(requests.at(-1)?.subject_id, summer);
+  assert.equal(dom.window.document.activeElement, dom.window.document.body);
+  fireEvent.change(ui.getByLabelText(/Jump to date/), { target: { value: "2024-03-01" } });
+  click("go");
+  await ui.findByRole("grid", { name: "2024" });
+  click("month-2024-03");
+  await ui.findByRole("grid", { name: "Mar 2024" });
+  const march = byId(ui, "sb-cal-day-2024-03-01");
+  march.focus();
+  fireEvent.keyDown(march, { key: "PageUp" });
+  await ui.findByRole("grid", { name: "Feb 2024" });
+  const leap = byId(ui, "sb-cal-day-2024-02-29");
+  assert.equal(dom.window.document.activeElement === leap, true);
+  assert.equal(leap.getAttribute("aria-label"), "2024-02-29, 27 events");
+  fireEvent.keyDown(leap, { key: "ArrowLeft" });
+  const active = () => dom.window.document.activeElement?.getAttribute("data-agent-action-id");
+  await waitFor(() => assert.equal(active(), "sb-cal-day-2024-02-28"));
+  fireEvent.keyDown(byId(ui, "sb-cal-day-2024-02-28"), { key: "ArrowRight" });
+  ui.getByLabelText(/Jump to date/).focus();
+  release!();
+  await waitFor(() => assert.equal(leap.tabIndex, 0));
+  assert.equal(active(), "sb-cal-date");
+  click("day-2024-02-29");
+  await ui.findByText("Whole month");
+  assert.equal(requests.at(-1)?.selected, "2024-02-29");
+  click("range-next");
+  fireEvent.click(await ui.findByText("Last event"));
+  await ui.findByTestId("sb-event-head");
+  fireEvent.click(byId(ui, "sb-event-back"));
+  await ui.findByText("Last event");
+  assert.equal(requests.at(-1)?.cursor, "more");
+  assert.equal(requests.at(-1)?.selected, "2024-02-29");
+  click("whole");
+  await ui.findByText("Signing");
+  assert.equal(requests.at(-1)?.selected, undefined);
+  scope("combined");
+  await ui.findByText("Signing");
+  assert.equal(requests.at(-1)?.scope, "combined");
+  scope("unassigned");
+  await ui.findByText(/Unassigned lookup failed/);
+  assert.equal(ui.queryByText("Signing"), null);
+});

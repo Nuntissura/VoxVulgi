@@ -29,7 +29,7 @@ const fn d(name: &'static str, effect: Effect, max_input_bytes: usize, summary: 
 /// The calendar commands; the host's registry serves voxvulgi_sourcebook's, then voxvulgi_adopt's, then these.
 pub const DESCRIPTORS: &[CommandDescriptor] = &[
     d("sourcebook.calendar.resolve", Effect::Read, 4096, "Resolve direct, group and undated timeline work: {subject_id, cursor?, limit?}."),
-    d("sourcebook.calendar.grid", Effect::Read, 1024, "Month or year grid: {view, focus, selected?, key?, shift?} with YYYY-MM-DD dates. Returns {focus, cells}."),
+    d("sourcebook.calendar.grid", Effect::Read, 1024, "Month or year grid: {view, focus, selected?, key?, shift?, scope?, subject_id?, cursor?, limit?} with YYYY-MM-DD dates. Subject, combined or unassigned scope adds counts and a page of events."),
     d("sourcebook.calendar.page", Effect::Read, 4 * 1024, "One page of the calendar: {subject_id|null, show_all, today, cursor?, around_day?, limit?}; {rows, next, held_back, imports, notes, plan, elapsed_ms}."),
     d("sourcebook.calendar.strip", Effect::Read, 1024, "The year strip: {subject_id|null, show_all, today}; {years: [{year, months}], more_years}."),
     d("sourcebook.calendar.event.get", Effect::Read, 1024, "One event with its when, old rows and attachments: {event_id, today?}."),
@@ -108,7 +108,13 @@ pub fn dispatch(host: &dyn CalendarHost, command: &str, input: &Value, operation
     let port = host.port();
     match name {
         "resolve" => crate::timeline::resolve(port, input, gate.now_ms),
-        "grid" => crate::grid::render(from_input(input)?),
+        "grid" => {
+            let mut answer = crate::grid::render(from_input(input)?)?;
+            if input.get("scope").is_some() {
+                crate::range::fill(port, input, &mut answer, gate.now_ms)?;
+            }
+            Ok(answer)
+        }
         "page" => {
             let mut answer = voxvulgi_calendar::reads::calendar_page_at(port, &from_input(input)?, gate.now_ms)?;
             answer["notes"] = notes_line(host);

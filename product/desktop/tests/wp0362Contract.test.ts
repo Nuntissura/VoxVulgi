@@ -15,9 +15,9 @@ import { BRUSSELS, createCalendarFake, hex } from "./wp0362FakeCalendar.ts";
 // screen; the manual topic "Calendar" covers every Calendar id and keeps its place and size; the new files keep the guards.
 const desktop = fileURLToPath(new URL("..", import.meta.url));
 const read = (...parts: string[]) => readFileSync(join(desktop, ...parts), "utf8");
-const sourcebook = (name: string) => read("src", "features", "sourcebook", name);
+const sourcebook = (name: string) => read("src", "features", "sourcebook", name).replace(/\r\n/g, "\n");
 const contract = JSON.parse(read("..", "..", "governance", "workflow", "work_packets", "WP-0362_SOURCEBOOK_CALENDAR_v1.json"));
-const NEW_FILES = ["CalendarTab.tsx", "QuickAddLine.tsx", "YearStrip.tsx", "CalendarRow.tsx", "EventPage.tsx", "EventAttachments.tsx", "UnplacedShelf.tsx", "CalendarImport.tsx", "NotesFolderLine.tsx", "ViewerEvents.tsx", "calendarApi.ts"];
+const NEW_FILES = ["CalendarRangeView.tsx", "CalendarTab.tsx", "QuickAddLine.tsx", "YearStrip.tsx", "CalendarRow.tsx", "EventPage.tsx", "EventAttachments.tsx", "UnplacedShelf.tsx", "CalendarImport.tsx", "NotesFolderLine.tsx", "ViewerEvents.tsx", "calendarApi.ts"];
 const EDITED = ["SourcebookPage.tsx", "NoEventYetShelf.tsx", "BroughtInTab.tsx", "Viewer.tsx", "Gallery.tsx", "galleryModel.ts", "sourcebookApi.ts", "SourcebookHelp.tsx"];
 const manual = JSON.parse(read("src", "lib", "agentManual.json"));
 const commandText = (name: string) => {
@@ -59,7 +59,13 @@ test("every answer and input field the calendar UI declares is in interface.comm
     assert.ok(fields.includes(key), key);
     assert.ok(row.includes(`"${key}":`), `WP-0376 calendar row returns ${key}`);
   }
+  const io = (file: string) => read("..", "crates", "voxvulgi_calendar_io", "src", file);
+  const grid = io("grid.rs");
+  assert.match(io("commands.rs"), /"sourcebook.calendar.grid", Effect::Read/);
+  assert.match(api, /read<CalendarRange>\("sourcebook.calendar.grid"/);
+  assert.match(api, /read<CalendarGrid>\("sourcebook.calendar.grid"/);
   const where: Record<string, string> = {
+    CalendarGrid: grid, CalendarRange: [grid, io("range.rs"), io("timeline.rs")].join(" "),
     When: kernel, DayBounds: kernel, WhenPair: c("event.get"),
     EventSubject: c("page"), EventTile: c("page"), EventRowAnswer: [c("page"), ...timeline, "source_count"].join(" "), PageCursor: c("page"), CalendarPageInput: c("page"), HeldBack: c("page"), ImportLine: c("page"), NotesBrief: c("page"), CalendarPageAnswer: c("page"),
     StripMonth: c("strip"), StripYear: c("strip"), StripAnswer: c("strip"),
@@ -76,7 +82,7 @@ test("every answer and input field the calendar UI declares is in interface.comm
     AttachmentReadAnswer: c("attachment.read"), UndoAnswer: c("undo"),
     GalleryEventMark: commandText("sourcebook.gallery.page (extended)"), ItemEvent: commandText("sourcebook.item.get (extended)"),
   };
-  const declared = [...api.matchAll(/export type ([A-Z][A-Za-z]+) =/g)].map((match) => match[1]).filter((name) => !["Precision", "ConfirmState", "EventOrigin", "TokenRole", "UnplacedBasis", "PlacementAction", "CalendarClock", "WhenLines"].includes(name));
+  const declared = [...api.matchAll(/export type ([A-Z][A-Za-z]+) =/g)].map((match) => match[1]).filter((name) => !["Precision", "ConfirmState", "EventOrigin", "TokenRole", "UnplacedBasis", "PlacementAction", "CalendarClock", "WhenLines", "RangeView"].includes(name));
   assert.deepEqual(declared.filter((name) => !(name in where)), [], "every exported answer type is mapped to its command");
   for (const [type, text] of Object.entries(where)) {
     const fields = fieldsOf(api, type);
@@ -198,7 +204,13 @@ test("guards: no card, no innerHTML, no automatic focus or scroll moves, no conf
     const text = sourcebook(name);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${name}: no card UI`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
-    assert.doesNotMatch(outsideTabKeyFocus(name, text), /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
+    let guarded = outsideTabKeyFocus(name, text);
+    if (name === "YearStrip.tsx") {
+      guarded = guarded.replace("if (!expanded && restore) opener.current?.focus();", "")
+        .replace("if (requested && button && (active === document.body || button.closest('[role=grid]')?.contains(active))) button.focus();", "");
+    }
+    if (name === "CalendarRangeView.tsx") assert.match(text, /const moveFocus = useRef\(false\)/);
+    assert.doesNotMatch(guarded, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|[^A-Za-z]confirm\(/, name);
     assert.doesNotMatch(text, /navigator\.clipboard\.read|clipboard-read/, `${name}: no clipboard read`);
     assert.doesNotMatch(text, /\.toLocale(?:String|TimeString|DateString)\s*\(|NumberFormat|Intl\.(?:Number|Relative|List|Plural|Collator)/, name);

@@ -18,6 +18,8 @@ Step 5 in [the operator’s sequence](../../research/sourcing_manager_planning_2
 
 <topic id="research">
 
+Use [React effect cleanup](https://react.dev/reference/react/useEffect) to discard delayed replies across task changes. Follow the [APG disclosure pattern](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) for secondary actions. Use the verified Calendar Kit civil date types, group dates without inventing precision, retain IDs for return and verify same-date page ties.
+
 SubjectDig.tsx separates TimelineRows and BranchReport. timeline.rs returns group_only, markets and next_action. [FullCalendar list](https://fullcalendar.io/docs/list-view) groups events by date. Reuse shared event references and add task context. Avoid copying events or treating an item count as research coverage.
 
 </topic>
