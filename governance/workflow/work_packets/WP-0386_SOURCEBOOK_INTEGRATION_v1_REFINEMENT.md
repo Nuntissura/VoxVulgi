@@ -18,7 +18,7 @@ Step 8 in [the operator’s sequence](../../research/sourcing_manager_planning_2
 
 <topic id="research">
 
-SubjectPage.tsx embeds research between source controls and their table. Gallery and BucketBar already own selection and filing. [React state sharing](https://react.dev/learn/preserving-and-resetting-state) explains state identity across views. Keep links to one existing operation and preserve the selected task. Avoid repeating editors or branching on a person-specific layout.
+SubjectPage.tsx embeds research between source controls and their table. Gallery and BucketBar already own selection and filing. [React state sharing](https://react.dev/learn/preserving-and-resetting-state) explains state identity across views. Keep links to one existing operation and preserve the selected task. Avoid repeating editors or branching on a person-specific layout. [React shared state](https://react.dev/learn/sharing-state-between-components) and [keyboard navigation](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) support retaining stable selection in the parent and keying each editor by subject. Reuse the same source controls and route leads to Tasks. Exercise both viewport sizes and verify independent member links after undo against the store. Sourcebook Kit 0.2.0 composes the published Research requirements API and Page Text. Keep storage, permissions and correction history in the host. Compare locked packages and replay scope and unique-credit tests against the published revision.
 
 </topic>
 

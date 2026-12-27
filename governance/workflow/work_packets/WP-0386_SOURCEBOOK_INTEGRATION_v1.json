@@ -2,7 +2,7 @@
   "id": "WP-0386",
   "version": 1,
   "title": "Sourcebook Subjects, Sources and Gallery integration",
-  "status": "BACKLOG",
+  "status": "DONE",
   "owner": "Codex",
   "created": "2026-12-27",
   "contract_state": "ACTIVE",
@@ -46,7 +46,7 @@
       "covers": [
         "A01"
       ],
-      "status": "BACKLOG"
+      "status": "DONE"
     },
     {
       "id": "WP-0386-MT-02",
@@ -54,7 +54,7 @@
       "covers": [
         "A02"
       ],
-      "status": "BACKLOG"
+      "status": "DONE"
     },
     {
       "id": "WP-0386-MT-03",
@@ -62,7 +62,7 @@
       "covers": [
         "A03"
       ],
-      "status": "BACKLOG"
+      "status": "DONE"
     }
   ],
   "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0386/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
