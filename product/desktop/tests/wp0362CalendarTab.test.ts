@@ -265,10 +265,10 @@ test("WP-0384 explicit scope, kit keys, complete counts and bounded event pages 
     const cells = Array.from({ length: year ? 12 : 35 }, (_, i) => {
       const day = year ? focus.slice(0, 5) + String(i + 1).padStart(2, "0") + "-01"
         : i < 29 ? focus.slice(0, 8) + String(i + 1).padStart(2, "0") : null;
-      return { day, tab_stop: day && focus.startsWith(day.slice(0, year ? 7 : 10)), selected: day === input.selected, count: i === 28 || year ? 27 : 0 };
+      return { day, tab_stop: day && focus.startsWith(day.slice(0, year ? 7 : 10)), selected: day === input.selected, count: i === 28 || year ? 27 : i === 0 ? 1 : 0 };
     });
     if (!input.scope) return { focus, cells };
-    return { focus, cells, total: input.selected ? 27 : 28, period_total: 28, partial_count: 1, rows: [
+    return { focus, cells, total: input.selected ? 27 : 28, period_total: input.scope === "combined" ? 1 : 28, partial_count: 1, rows: [
       { event_id: eventId, subject_ids: [summer], name: input.cursor ? "Last event" : "Signing", media_count: 0,
         day_text: "29 Feb 2024", kind: "fansign", timeline_state: "planned", time_text: "19:00 Seoul time" },
     ], next_cursor: input.cursor ? null : "more" };
@@ -289,6 +289,7 @@ test("WP-0384 explicit scope, kit keys, complete counts and bounded event pages 
   click("month-2024-03");
   await ui.findByRole("grid", { name: "Mar 2024" });
   const march = byId(ui, "sb-cal-day-2024-03-01");
+  assert.equal(march.getAttribute("aria-label"), "2024-03-01, 1 event");
   march.focus();
   fireEvent.keyDown(march, { key: "PageUp" });
   await ui.findByRole("grid", { name: "Feb 2024" });
@@ -319,6 +320,7 @@ test("WP-0384 explicit scope, kit keys, complete counts and bounded event pages 
   scope("combined");
   await ui.findByText("Signing");
   assert.equal(requests.at(-1)?.scope, "combined");
+  assert.ok(ui.getByText("1 event this month · 1 partial date"));
   scope("unassigned");
   await ui.findByText(/Unassigned lookup failed/);
   assert.equal(ui.queryByText("Signing"), null);

@@ -4,6 +4,8 @@ import { toSourcebookError } from "./sourcebookApi";
 import { labelOf, type SubjectCatalogState } from "./subjectCatalog";
 import { CalendarCells, focusGridControl, MONTH_NAMES } from "./YearStrip";
 
+const eventsText = (count: number) => `${count} event${count === 1 ? "" : "s"}`;
+
 export type RangePosition = { focus: string; selected?: string; pages: string[]; scroll?: number };
 
 export function CalendarRangeView({ view, who, catalog, today, position, change, reload }: {
@@ -85,7 +87,7 @@ export function CalendarRangeView({ view, who, catalog, today, position, change,
       <input type="text" aria-label="Jump to date (YYYY-MM-DD)" value={date} data-agent-action-id="sb-cal-date" data-agent-input-kind="text"
         data-agent-effect-class="read_only" onChange={event => setDate(event.currentTarget.value)} />
       <button type="submit" data-agent-action-id="sb-cal-go" data-agent-effect-class="read_only">Go</button>
-      {grid && <span>{grid.period_total} events this {view}{grid.partial_count > 0 && ` · ${grid.partial_count} partial dates`}</span>}
+      {grid && <span>{eventsText(grid.period_total)} this {view}{grid.partial_count > 0 && ` · ${grid.partial_count} partial date${grid.partial_count === 1 ? "" : "s"}`}</span>}
     </form>
     {error && <span role="alert">{error}</span>}
     {!grid && !error && <span role="status">Reading calendar…</span>}
@@ -97,7 +99,7 @@ export function CalendarRangeView({ view, who, catalog, today, position, change,
             const count = grid.cells[i].count;
             const key = day.slice(0, month ? 10 : 7);
             const name = month ? String(Number(day.slice(8))) : MONTH_NAMES[Number(day.slice(5, 7)) - 1];
-            return { id: `sb-cal-${month ? "day" : "month"}-${key}`, label: `${key}, ${count} events`, text: count ? `${name} · ${count}` : name };
+            return { id: `sb-cal-${month ? "day" : "month"}-${key}`, label: `${key}, ${eventsText(count)}`, text: count ? `${name} · ${count}` : name };
           }} />
       </div>
       <div className="sb-range-results">

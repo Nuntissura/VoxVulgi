@@ -1294,3 +1294,83 @@ fn wp0384_scoped_grid_counts_all_events_before_paging() {
     assert_eq!(future["rows"][0]["timeline_state"],"planned");
     host.shutdown(Duration::from_secs(2));
 }
+
+#[test]
+fn wp0385_revisit_preserves_prior_finding_wait_and_claim() {
+    let _serial = serial();
+    let (rig, host) = rig_host("wp0385_revisit");
+    let person = subject(&host,"person",&[("Member",true)]);
+    let event = calendar_fixture::write(&host,"sourcebook.calendar.event.define",json!({
+        "event_id":null,"name":"Showcase","kind":"press","subject_ids":[person],
+        "when":{"start":{"value":"2024-02-29","precision":"date"}}
+    }))["event_id"].clone();
+    quiet(&host);
+    let site = "press.example.org";
+    let job = json!({"subject_id":person,"event_id":event});
+    let saved = list(&host,"sourcebook.branch.save",json!({
+        "subject_id":person,"event_id":event,"site_key":site,"market":"KR","locale":"ko",
+        "query":"쇼케이스","alias":"가수","criterion":"press","page":"https://press.example.org/1",
+        "next_action":"Check new reports","evidence":"Initial gallery"
+    }));
+    let branch = saved["branch"].clone();
+    for i in 1..=3 {
+        rig.write("CREATE type::record('sb_visit',$id) SET visit_id=$id, subject_id=$s, event_id=$e,
+            site_key=$site, branch=$branch, at_ms=$at, actor='seat-1', verified=true, kind='page',
+            outcome='ok', page_key=$id, pictures_seen=0, pictures_new=0 RETURN NONE;",
+            json!({"id":format!("page{i}"),"s":person,"e":event,"branch":branch,"site":site,"at":T0-i}));
+    }
+    let close = json!({"subject_id":person,"event_id":event,"branch":branch,"revision":1,
+        "state":"nothing_new","note":"No new pictures in the first gallery"});
+    let closed = with_now(T0,|| list(&host,"sourcebook.branch.close",close));
+    assert_eq!(closed["revision"],2);
+    assert_eq!(list(&host,"sourcebook.task.next",job.clone())["status"],"NO_TASKS");
+    let request = json!({"subject_id":person,"event_id":event,"branch":branch,"revision":2,
+        "task_id":"named","revisit":true});
+    let claim = |host: &Host, actor: &str| call(host,actor,true,Surface::Bridge,"sourcebook.task.next",request.clone());
+    assert_eq!(claim(&host,"seat-1").unwrap_err().code,ErrorCode::InvalidInput);
+    rig.write("CREATE sb_named_task SET subject_id=string::slice($subject,1), task_id='named', revision=1 RETURN NONE;
+        UPSERT type::record('sb_host',$site) SET host=$host, wait_until_ms=$until RETURN NONE;",
+        json!({"subject":format!("~{person}"),"site":voxvulgi_gates::pace::host_record_key(site),"host":site,"until":T0+5000}));
+    let refused = with_now(T0+10,|| claim(&host,"seat-2").unwrap());
+    assert_eq!(refused["status"],"NO_TASKS");
+    assert_eq!(refused["wait_until_ms"],T0+5000);
+    let claimed = with_now(T0+5001,|| claim(&host,"seat-2").unwrap());
+    assert_eq!(claimed["revision"],3,"{claimed}");
+    assert_eq!(claimed["task"]["history"][1]["state"],"nothing_new");
+    host.shutdown(Duration::from_secs(2));
+    let (again, _) = rig.host();
+    with_now(T0+6000,|| {
+        assert_eq!(claim(&again,"seat-1").unwrap()["status"],"NO_TASKS");
+        assert_eq!(claim(&again,"seat-2").unwrap()["claim_id"],claimed["claim_id"]);
+        let mut answer = json!({"subject_id":person,"event_id":event,"branch":branch,"revision":3,"task_id":"named",
+            "claim_id":claimed["claim_id"],"page":"https://press.example.org/2",
+            "next_action":"Read page 3","evidence":"추가 사진","continuation":"page:3"});
+        let submit = |input| call(&again,"seat-2",true,Surface::Bridge,"sourcebook.task.answer",input);
+        let receipt = submit(answer.clone()).unwrap();
+        assert_eq!(receipt["revision"],4);
+        assert_eq!(submit(answer.clone()).unwrap(),receipt);
+        answer["evidence"] = json!("changed");
+        assert_eq!(submit(answer).unwrap_err().code,ErrorCode::RevConflict);
+        assert_eq!(claim(&again,"seat-2").unwrap_err().code,ErrorCode::RevConflict);
+    });
+    again.shutdown(Duration::from_secs(2));
+    let (last, _) = rig.host();
+    let report = list(&last,"sourcebook.dig.report",job);
+    assert_eq!(report["job_id"],saved["job_id"]);
+    assert_eq!(report["accepted_originals"],0);
+    let row = &report["rows"][0];
+    assert_eq!(row["revision"],4);
+    assert_eq!(row["history"].as_array().unwrap().len(),3);
+    assert_eq!(row["history"][1]["state"],"nothing_new");
+    assert_eq!(row["history"][1]["actor"],"seat-1");
+    assert_eq!(row["history"][1]["updated_at_ms"],T0);
+    assert_eq!(row["history"][1]["page"],"https://press.example.org/1");
+    assert_eq!(row["history"][2]["claim_id"],claimed["claim_id"]);
+    assert_eq!(row["visits"].as_array().unwrap().len(),3);
+    assert_eq!(row["task_id"],"named");
+    assert_eq!(row["evidence"],"추가 사진");
+    assert_eq!(row["answer_evidence"].as_array().unwrap().len(),1);
+    assert_eq!(row["page"],"https://press.example.org/2");
+    assert_eq!(row["continuation"],"page:3");
+    last.shutdown(Duration::from_secs(2));
+}

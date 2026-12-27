@@ -66,12 +66,12 @@ pub const DESCRIPTORS: &[CommandDescriptor] = &[
     CommandDescriptor { name: SEARCH_VIDEOS, effect: Effect::Write, max_input_bytes: 8_192, summary: "Find videos including library matches: {query, limit?, subject_id?}." },
     CommandDescriptor { name: QUEUE_VIDEO, effect: Effect::Write, max_input_bytes: 8_192, summary: "Queue one found video: {subject_id, url}." },
     CommandDescriptor { name: DIG_OPEN, effect: Effect::Read, max_input_bytes: 4_096, summary: "Unfinished branches: {subject_id, event_id?, limit?, cursor?}." },
-    CommandDescriptor { name: DIG_REPORT, effect: Effect::Read, max_input_bytes: 4_096, summary: "Branch evidence and visit counts: {subject_id, event_id?, limit?, cursor?}." },
+    CommandDescriptor { name: DIG_REPORT, effect: Effect::Read, max_input_bytes: 4_096, summary: "Shared branch history, visits, waits and evidence: {subject_id, event_id?, task_id?, limit?, cursor?}." },
     CommandDescriptor { name: BRANCH_SAVE, effect: Effect::Write, max_input_bytes: 16_384, summary: "Save a lead: {subject_id, event_id?, market, locale, query, alias, criterion, site_key, source_key?, account?, page?, continuation?, evidence?, next_action, status?, revision?}." },
     CommandDescriptor { name: BRANCH_CLOSE, effect: Effect::Write, max_input_bytes: 8_192, summary: "Close a branch with evidence: {subject_id, event_id?, branch, state, note?}." },
     CommandDescriptor { name: SITE_FINDING, effect: Effect::Write, max_input_bytes: 8_192, summary: "Append a public site observation with evidence_url, site_key, revision, locale and a rule, pagination or dead end." },
-    CommandDescriptor { name: TASK_NEXT, effect: Effect::Write, max_input_bytes: 4_096, summary: "Verified seat: claim or resume a saved branch for 30 minutes. {subject_id,event_id?,branch?,locale?,site_key?,account?}. NO_TASKS means no matching available branch." },
-    CommandDescriptor { name: TASK_ANSWER, effect: Effect::Write, max_input_bytes: 16_384, summary: "Return a claim. {subject_id,event_id?,branch,claim_id,revision,next_action,continuation?,evidence?,state?,note?}. Omit state for deeper work. Send continuation:null only after following it." },
+    CommandDescriptor { name: TASK_NEXT, effect: Effect::Write, max_input_bytes: 4_096, summary: "Verified seat: claim or resume a branch for 30 minutes. {subject_id,event_id?,task_id?,branch?,locale?,site_key?,account?}. Revisit a finding with revisit:true, branch and revision from dig-report. NO_TASKS means no matching available branch." },
+    CommandDescriptor { name: TASK_ANSWER, effect: Effect::Write, max_input_bytes: 16_384, summary: "Return a claim. {subject_id,event_id?,task_id?,branch,claim_id,revision,next_action,continuation?,page?,evidence?,state?,note?}. Omit state for deeper work. Send continuation:null only after following it." },
 ];
 
 /// True for a command of this crate.

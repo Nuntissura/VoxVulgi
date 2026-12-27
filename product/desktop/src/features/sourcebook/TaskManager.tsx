@@ -111,7 +111,7 @@ export function TaskManager({ onOpenBucket, subjectId, taskId, onSelect, positio
         onClick={() => { setEdit(undefined); setError(""); }}>Cancel</button>
     </form>}
     {error && <p role="alert">{error} Refresh tasks to see the latest saved names.</p>}
-    {(!taskId || selected) && <SubjectDig key={taskId} subjectId={subjectId} task={selected ? { id: taskId, onOpenBucket, saving, setSaving, editing: !!edit, isolated } : undefined}
+    {(!taskId || selected) && <SubjectDig taskLabels={labels} key={taskId} subjectId={subjectId} task={selected ? { id: taskId, onOpenBucket, saving, setSaving, editing: !!edit, isolated } : undefined}
       position={position} onPosition={onPosition} />}
   </>;
 }

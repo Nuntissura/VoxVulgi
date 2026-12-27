@@ -18,7 +18,7 @@ Step 7 in [the operator’s sequence](../../research/sourcing_manager_planning_2
 
 <topic id="research">
 
-dig.rs stores branch claims, closure values and visits. [W3C PROV](https://www.w3.org/TR/prov-dm/) distinguishes activities, agents and entities. Reuse attributed visit and evidence records. Treat a prior no-result observation as history and keep fresh research possible. Reject a score or progress bar that implies finality.
+dig.rs stores branch claims, closure values and visits. [W3C PROV](https://www.w3.org/TR/prov-dm/) distinguishes activities, agents and entities. Reuse attributed visit and evidence records. Treat a prior no-result observation as history and keep fresh research possible. Reject a score or progress bar that implies finality. Keep the existing subject and event job key and append attributed observations before an update. [Scrapy resumable jobs](https://docs.scrapy.org/en/latest/topics/jobs.html) separate resumable work from duplicate requests. Use the existing Sourcebook Research revisit selector and [time-limited claims](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html). Check actor, revision, adverse site conditions and replay at the host. A later observation may change the next action without erasing prior evidence. Verify competing seats and historical outcomes across restart.
 
 </topic>
 

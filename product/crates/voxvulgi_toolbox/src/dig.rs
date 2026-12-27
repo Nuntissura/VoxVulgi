@@ -13,6 +13,7 @@ pub(crate) const BRANCHES: &str = "SELECT * OMIT id FROM sb_branch WHERE job_id 
 pub(crate) const VISITS: &str = "SELECT visit_id, branch, at_ms, operator_hand_in, kind, site_key, page_key, actor, verified, outcome, pictures_seen, pictures_new, pictures_known, run_id FROM sb_visit WHERE subject_id = $subject AND event_id = $event;";
 pub(crate) const ONE: &str = "SELECT * OMIT id FROM type::record('sb_branch', $key);";
 pub(crate) const WAIT: &str = "SELECT wait_until_ms, wait_status, wait_class FROM type::record('sb_host', $key);";
+const WAITS: &str = "SELECT <string>host AS host, wait_until_ms, next_allowed_ms FROM $keys.map(|$k| type::record('sb_host', $k)) WHERE host != NONE;";
 
 fn required<'a>(input: &'a Value, key: &str) -> Result<&'a str, SbError> {
     input[key].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 4096)
@@ -22,6 +23,7 @@ fn required<'a>(input: &'a Value, key: &str) -> Result<&'a str, SbError> {
 struct Job {
     subject: String,
     event: Option<String>,
+    task: Option<String>,
     id: String,
 }
 
@@ -36,8 +38,17 @@ impl Job {
             Some(id.to_owned())
         };
         voxvulgi_pages::page::filed_for(port, Some(&subject), event.as_deref())?;
+        let task = if input["task_id"].is_null() { None } else {
+            let id = required(input,"task_id")?;
+            let sql = "SELECT revision FROM sb_named_task WHERE task_id=string::slice($task,1) AND subject_id=string::slice($subject,1) LIMIT 1;";
+            if read_at::<Vec<Value>>(port,sql,json!({"task":format!("~{id}"),"subject":format!("~{subject}")}),0)?.is_empty() {
+                return Err(SbError::invalid_input("Choose a task belonging to this subject."));
+            }
+            Some(id.to_owned())
+        };
+        // Credits and visits belong to the shared subject and event, even across named tasks.
         let id = site_record_key(&json!([subject, event]).to_string());
-        Ok(Self { subject, event, id })
+        Ok(Self { subject, event, task, id })
     }
 
     fn key(&self, branch: &str) -> String {
@@ -66,7 +77,14 @@ impl Job {
         Ok(rows)
     }
 
-    fn write(&self, port: &dyn StorePort, branch: &str, rev: u64, caller: &Caller, now: i64, data: Value) -> Result<Value, SbError> {
+    fn write(&self, port: &dyn StorePort, branch: &str, rev: u64, caller: &Caller, now: i64, mut data: Value) -> Result<Value, SbError> {
+        data["task_id"] = json!(self.task);
+        if rev > 0 {
+            // Read the stored revision before the report projection can reopen an old finding.
+            let prior = read_at::<Vec<Value>>(port, ONE, json!({"key":self.key(branch)}),0)?.pop().ok_or_else(conflict)?;
+            if prior["rev"] != rev { return Err(conflict()); }
+            data["history"] = history(&prior);
+        }
         let mut fields = json!({"actor":caller.added_by, "job_id":self.id, "subject_id":self.subject, "event_id":self.event, "rev":rev+1,
             "updated_at_ms":now, "verified":caller.verified});
         let mut text = text_leaves(&data);
@@ -77,6 +95,18 @@ impl Job {
         if result.last() != Some(&json!([rev])) { return Err(conflict()); }
         Ok(json!({"job_id":self.id, "branch":branch, "revision":rev+1}))
     }
+}
+
+fn history(row: &Value) -> Value {
+    let mut previous = row["history"].as_array().cloned().unwrap_or_default();
+    let mut snapshot = json!({"revision":row["rev"]});
+    for key in ["actor","verified","updated_at_ms","task_id","status","state","note","closed_by","closed_new",
+        "market","locale","query","alias","criterion","site_key","source_key","account","page","next_action",
+        "continuation","evidence","claim_id","claimed_by","expires_at_ms","answered_at_ms","revisit"] {
+        if !row[key].is_null() { snapshot[key] = row[key].clone(); }
+    }
+    previous.push(snapshot);
+    Value::Array(previous)
 }
 
 fn conflict() -> SbError {
@@ -171,8 +201,10 @@ impl Entry {
         }
         // A later capture invalidates an end state, including one written concurrently with the capture.
         if !row["state"].is_null() && row["closed_new"] != row["pictures_new"] {
+            row["history"] = history(row);
             row["state"] = Value::Null;
             row["status"] = json!("open");
+            row["reopened"] = json!(true);
         }
         if row["status"].is_null() || row["status"] == "unsearched" {
             row["status"] = json!(if self.visits.is_empty() { "unsearched" } else { "open" });
@@ -232,6 +264,26 @@ fn claim(port: &dyn StorePort, job: &Job, entries: BTreeMap<String, Entry>, inpu
     use sourcebook_kit::research::{select, Candidate, Lease, Mode};
     let mut entries = entries;
     entries.retain(|_, entry| filters.iter().all(|k| input[*k].is_null() || input[*k] == entry.row[*k]));
+    let revisit = match input.get("revisit") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        _ => return Err(SbError::invalid_input("Use a boolean for revisit.")),
+    };
+    let mode = if revisit {
+        let branch = required(input,"branch")?;
+        let rev = input["revision"].as_u64().ok_or_else(|| SbError::invalid_input("Send the revision from dig-report."))?;
+        if let Some(entry) = entries.get(branch) {
+            let row = &entry.row;
+            if !claimed(row,now) && row["revision"] != rev { return Err(conflict()); }
+            if claimed(row,now) && row["claimed_by"] == caller.added_by &&
+                (row["revisit"] != true || rev.checked_add(1) != row["revision"].as_u64()) {
+                return Err(conflict());
+            }
+        }
+        Mode::Revisit(branch)
+    } else { Mode::Next };
+    entries.retain(|_,entry| !claimed(&entry.row,now) || entry.row["task_id"].as_str() == job.task.as_deref());
+    let wait = entries.values().filter_map(|e| e.row["wait_until_ms"].as_i64()).min();
     let candidates = entries.iter().map(|(branch, entry)| {
         let row = &entry.row;
         Candidate {
@@ -242,19 +294,26 @@ fn claim(port: &dyn StorePort, job: &Job, entries: BTreeMap<String, Entry>, inpu
                 expires_ms,
             }),
             answered_ms: row["answered_at_ms"].as_i64(),
-            prior_finding: !row["state"].is_null(),
-            wait_until_ms: None,
+            prior_finding: !row["state"].is_null() || (revisit && (row["revisit"] == true || row["reopened"] == true
+                || matches!(row["status"].as_str(),Some("provider_unavailable" | "budget_stop")))),
+            wait_until_ms: row["wait_until_ms"].as_i64(),
         }
     });
-    let selected = select(candidates, &caller.added_by, now, Mode::Next)
+    let selected = select(candidates, &caller.added_by, now, mode)
         .and_then(|index| entries.into_values().nth(index)).map(|entry| entry.row);
-    let Some(mut row) = selected else { return Ok(json!({"status":"NO_TASKS","job_id":job.id})); };
+    let Some(mut row) = selected else {
+        let mut result = json!({"status":"NO_TASKS","job_id":job.id});
+        if let Some(until) = wait { result["wait_until_ms"] = json!(until); }
+        return Ok(result);
+    };
     if !claimed(&row, now) {
         let branch = required(&row,"branch")?;
         let rev = row["revision"].as_u64().unwrap_or(0);
         let id = site_record_key(&json!([job.id,branch,rev,caller.added_by,now]).to_string());
-        let data = json!({"claimed_by":caller.added_by,"claim_id":id,"expires_at_ms":now + 1_800_000,"state":null});
+        let data = json!({"claimed_by":caller.added_by,"claim_id":id,"expires_at_ms":now + 1_800_000,
+            "task_id":job.task,"revisit":revisit,"state":null,"status":"open","closed_by":null,"note":null,"closed_new":null});
         job.write(port,branch,rev,caller,now,data.clone())?;
+        if row["reopened"] != true { row["history"] = history(&row); }
         row.as_object_mut().unwrap().extend(data.as_object().unwrap().clone());
         row["revision"] = json!(rev+1);
         row["rev"] = json!(rev+1);
@@ -273,12 +332,20 @@ fn answer(row: &mut Value, input: &Value, caller: &Caller, now: i64) -> Result<V
     }
     let mut data = json!({"claim_id":null,"claimed_by":null,"expires_at_ms":null,"answered_at_ms":now,
         "state":null,"status":"open","next_action":required(input,"next_action")?});
+    if !input["page"].is_null() {
+        let url = required(input,"page")?;
+        if site_key(url).is_none() || site_key(url).as_deref() != row["site_key"].as_str() {
+            return Err(SbError::invalid_input("The page does not match site_key."));
+        }
+        data["page"] = json!(url);
+    }
     if let Some(cursor) = input.get("continuation") {
         if !cursor.is_null() { required(input,"continuation")?; }
         data["continuation"] = cursor.clone();
         row["continuation"] = cursor.clone();
     }
     if !input["evidence"].is_null() {
+        data["evidence"] = json!(required(input,"evidence")?);
         let mut history = row["answer_evidence"].as_array().cloned().unwrap_or_default();
         history.push(json!({"actor":caller.added_by,"at_ms":now,"evidence":required(input,"evidence")?}));
         data["answer_evidence"] = Value::Array(history);
@@ -286,7 +353,7 @@ fn answer(row: &mut Value, input: &Value, caller: &Caller, now: i64) -> Result<V
     Ok(data)
 }
 
-fn ledger(port: &dyn StorePort, job: &Job) -> Result<BTreeMap<String, Entry>, SbError> {
+fn ledger(port: &dyn StorePort, job: &Job, now: i64) -> Result<BTreeMap<String, Entry>, SbError> {
     let mut entries: BTreeMap<_,_> = job.sources(port)?.into_iter().map(|(key,row)| (key, Entry { row, ..Entry::default() })).collect();
     for row in read_at::<Vec<Value>>(port, BRANCHES, json!({"job":job.id}), 0)? {
         let key = required(&row,"branch")?.to_owned();
@@ -297,6 +364,21 @@ fn ledger(port: &dyn StorePort, job: &Job) -> Result<BTreeMap<String, Entry>, Sb
         entries.entry(key).or_default().visits.push(visit);
     }
     for (branch, entry) in &mut entries { entry.summarize(branch); }
+    let keys: BTreeSet<_> = entries.values().filter_map(|e| e.row["site_key"].as_str()).map(site_record_key).collect();
+    let mut waits = BTreeMap::new();
+    for chunk in keys.into_iter().collect::<Vec<_>>().chunks(200) {
+        for gate in read_at::<Vec<Value>>(port,WAITS,json!({"keys":chunk}),0)? {
+            let until = gate["wait_until_ms"].as_i64().max(gate["next_allowed_ms"].as_i64());
+            if let (Some(site),Some(end)) = (gate["host"].as_str(),until.filter(|end| *end > now)) {
+                waits.insert(site.to_owned(),end);
+            }
+        }
+    }
+    for entry in entries.values_mut() {
+        if let Some(until) = entry.row["site_key"].as_str().and_then(|site| waits.get(site)) {
+            entry.row["wait_until_ms"] = json!(until);
+        }
+    }
     Ok(entries)
 }
 
@@ -306,13 +388,20 @@ pub(crate) fn dispatch(port: &dyn StorePort, command: &str, input: &Value, calle
     }
     let job = Job::new(port, input)?;
     if command == BRANCH_SAVE { return save(port, &job, input, caller, now); }
-    let mut entries = ledger(port, &job)?;
+    let mut entries = ledger(port, &job, now)?;
     if command == TASK_NEXT { return claim(port, &job, entries, input, caller, now); }
     if matches!(command, BRANCH_CLOSE | TASK_ANSWER) {
         let branch = required(input,"branch")?;
         let entry = entries.get_mut(branch).ok_or_else(|| SbError::new(ErrorCode::NotFound, "Unknown branch for this job."))?;
         let mut data = if command == TASK_ANSWER {
-            answer(&mut entry.row, input, caller, now)?
+            let receipt = site_record_key(&json!([caller.added_by,input]).to_string());
+            if entry.row["last_answer"] == receipt && input["revision"].as_u64().and_then(|r| r.checked_add(1)) == entry.row["revision"].as_u64() {
+                return Ok(json!({"job_id":job.id,"branch":branch,"revision":entry.row["revision"],"closed":!input["state"].is_null()}));
+            }
+            if entry.row["task_id"].as_str() != job.task.as_deref() { return Err(conflict()); }
+            let mut answer = answer(&mut entry.row, input, caller, now)?;
+            answer["last_answer"] = json!(receipt);
+            answer
         } else {
             if claimed(&entry.row, now) { return Err(conflict()); }
             json!({})
@@ -354,7 +443,11 @@ pub(crate) fn dispatch(port: &dyn StorePort, command: &str, input: &Value, calle
     let open = entries.values().filter(|e| e.row["state"].is_null()).count();
     if command == DIG_OPEN { entries.retain(|_,entry| entry.row["state"].is_null()); }
     let size = entries.len();
-    let rows: Vec<_> = entries.into_values().skip(offset).take(limit).map(|entry| entry.row).collect();
+    let rows: Vec<_> = entries.into_values().skip(offset).take(limit).map(|mut entry| {
+        if let Some(row) = entry.row.as_object_mut() { row.remove("last_answer"); }
+        if !entry.visits.is_empty() { entry.row["visits"] = Value::Array(entry.visits); }
+        entry.row
+    }).collect();
     let cursor = next_cursor(command, offset.saturating_add(rows.len()), size, &hash);
     Ok(json!({"job_id":job.id,"subject_id":job.subject,"event_id":job.event,"operator_week_new":operator_week_new,"total":total,"accepted_originals":originals.len(),"open":open,"rows":rows,"next_cursor":cursor}))
 }

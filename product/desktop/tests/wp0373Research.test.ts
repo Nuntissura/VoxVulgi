@@ -169,3 +169,56 @@ test("the isolated profile shows search setup without accepting credentials", as
   await ui.findByText(/isolated profile cannot change credentials/);
   for (const control of ui.container.querySelectorAll("button, input")) assert.ok(control.matches(":disabled"));
 });
+
+test("WP-0385 history is read-only and keeps earlier outcomes, source language, visits, waits and next pages", async () => {
+  const commands: string[] = [];
+  const now = Date.now();
+  const prior = {
+    actor: "agent-1", updated_at_ms: now - 60_000, state: "nothing_new", task_id: "first",
+    query: "여름 팬사인회", market: "KR", locale: "ko", site_key: "example.com", page: "https://example.com/1",
+    evidence: "First page contained duplicates", next_action: "Check photographer",
+  };
+  const branch = { branch: "abc", status: "budget_stop", actor: "agent-2", query: "サイン会", market: "JP", locale: "ja",
+    calls: 1, pages: 1, pictures_new: 1, pictures_known: 0, continuation: "https://example.com/2", wait_until_ms: now + 60_000,
+    next_action: "Inspect second page", history: [prior], task_id: "second", revisit: true,
+    visits: [{ kind: "page", actor: "agent-1", at_ms: now, page_key: "first-page", outcome: "ok" }],
+    answer_evidence: [{ actor: "agent-2", at_ms: now, evidence: "Photographer shared another album" }],
+  };
+  Object.assign(dom.window, { __TAURI_INTERNALS__: {
+    async invoke(command: string, args: { command: string }) {
+      if (command === "sourcebook_job_resume") return { revision: 0, requirements: [] };
+      assert.equal(command, "sourcebook_invoke");
+      commands.push(args.command);
+      if (args.command === "sourcebook.calendar.page") return { rows: [], next: null };
+      assert.equal(args.command, "sourcebook.dig.report");
+      return { total: 4, open: 3, accepted_originals: 500, next_cursor: null, rows: [
+        branch, { branch: "def", status: "closed", state: "blocked", calls: 1, pages: 0 },
+        { branch: "ghi", status: "unsearched", calls: 0, pages: 0 },
+        { branch: "jkl", status: "provider_unavailable", calls: 0, pages: 0 },
+      ] };
+    },
+  } });
+  const taskLabels = new Map([["first", "Archive"], ["second", "Press"]]);
+  const ui = render(createElement(SubjectDig, { subjectId: "subject", taskLabels }));
+  await ui.findByText(/Budget limit reached/);
+  assert.ok(ui.getByText("Previous attempt · Blocked"));
+  assert.ok(ui.getByText("Provider unavailable"));
+  assert.ok(ui.getByText("Untried"));
+  assert.ok(ui.getByText(/Wait until/));
+  assert.ok(ui.getByText("https://example.com/2"));
+  assert.equal(ui.queryByText("여름 팬사인회"), null);
+  const control = ui.getAllByRole("button", { name: "History" })[0];
+  assert.equal(control.dataset.agentActionId, "sb-dig-history-abc");
+  assert.equal(control.dataset.agentEffectClass, "read_only");
+  const reads = commands.slice();
+  fireEvent.click(control);
+  const history = ui.getByRole("region", { name: "Research history" });
+  assert.equal(control.getAttribute("aria-expanded"), "true");
+  for (const word of ["agent-1", "Archive", "Revisit · Press", "No new images", "여름 팬사인회", "KR · ko", "サイン会", "JP · ja",
+    "first-page", "First page contained duplicates", "Photographer shared another album", "Inspect second page", "https://example.com/1",
+    "https://example.com/2", new Date(now - 60_000).toLocaleString()]) assert.ok(history.textContent?.includes(word), word);
+  assert.deepEqual(undeclaredControls(ui.container), []);
+  fireEvent.click(control);
+  assert.equal(ui.queryByText("여름 팬사인회"), null);
+  assert.deepEqual(commands, reads);
+});

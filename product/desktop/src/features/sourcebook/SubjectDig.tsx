@@ -1,3 +1,4 @@
+import { ResearchLeads, type ResearchLead } from "./ResearchLeads";
 import { JobRequirements, type RequirementTask } from "./JobRequirements";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -5,13 +6,7 @@ import { SourceCount } from "./DepthMark";
 import { isOneLink, kindWord, readCalendarPage, readEvent, requestOpenEvent, todayOf, type PageCursor } from "./calendarApi";
 import { sourcebookInvoke, toSourcebookError } from "./sourcebookApi";
 
-type Branch = {
-  branch: string; site_key?: string; link?: string; account?: string; query?: string; locale?: string; market?: string;
-  status: string; state?: string; calls: number; pages: number; pictures_new: number; pictures_known: number;
-  claimed_by?: string; expires_at_ms?: number;
-  last_outcome?: string; next_action?: string; note?: string; evidence?: string; page?: string; continuation?: string;
-};
-type Report = { total: number; open: number; accepted_originals: number; rows: Branch[]; next_cursor: string | null };
+type Report = { total: number; open: number; accepted_originals: number; rows: ResearchLead[]; next_cursor: string | null };
 type Choice = { event_id: string; day_text: string; name: string };
 type TimelinePosition = { pages: string[]; selected?: string; expanded?: string; scrollTop?: number; anchor?: { action: string; top: number } };
 export type ResearchPosition = { event: string; pages: string[]; choice?: Choice; timeline?: TimelinePosition };
@@ -22,8 +17,8 @@ type TimelineEntry = {
   group_only: boolean; markets: string[]; next_action: string;
 };
 type Timeline = { rows: TimelineEntry[]; next_cursor: string | null };
-export function SubjectDig({ subjectId, position, onPosition, task }: {
-  subjectId: string; position?: ResearchPosition; onPosition?: (next: ResearchPosition) => void; task?: RequirementTask;
+export function SubjectDig({ taskLabels, subjectId, position, onPosition, task }: {
+  taskLabels?: ReadonlyMap<string, string>; subjectId: string; position?: ResearchPosition; onPosition?: (next: ResearchPosition) => void; task?: RequirementTask;
 }) {
   const [local, setLocal] = useState<ResearchPosition>({ event: "", pages: [] });
   const current = position ?? local;
@@ -78,7 +73,7 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
     </div>
     <JobRequirements key={subjectId + ":" + refresh} subjectId={subjectId} showEmpty={!!position} task={task}
       onSources={() => navigate({ event: "", pages: [], timeline })} />
-    <BranchReport key={subjectId + ":" + event + ":" + refresh} subjectId={subjectId} event={event}
+    <BranchReport taskLabels={taskLabels} key={subjectId + ":" + event + ":" + refresh} subjectId={subjectId} event={event}
       pages={pages} setPages={next => navigate({ ...current, pages: next, timeline: event === "timeline" ? { pages: next } : timeline })}
       bookmark={timeline} onNavigate={position ? (bookmark, row) => navigate(row
         ? { event: row.event_id, choice: row, pages: [], timeline: bookmark }
@@ -88,8 +83,8 @@ export function SubjectDig({ subjectId, position, onPosition, task }: {
 
 type TimelineNavigation = { bookmark?: TimelinePosition; onNavigate?: (position: TimelinePosition, research?: Choice) => void };
 
-function BranchReport({ subjectId, event, pages, setPages, bookmark, onNavigate }: TimelineNavigation & {
-  subjectId: string; event: string; pages: string[]; setPages: (pages: string[]) => void;
+function BranchReport({ taskLabels, subjectId, event, pages, setPages, bookmark, onNavigate }: TimelineNavigation & {
+  taskLabels?: ReadonlyMap<string, string>; subjectId: string; event: string; pages: string[]; setPages: (pages: string[]) => void;
 }) {
   const [sourceCount, setSourceCount] = useState<number>();
   useEffect(() => {
@@ -131,20 +126,7 @@ function BranchReport({ subjectId, event, pages, setPages, bookmark, onNavigate 
     </div>
     {!("total" in report) ? <TimelineRows rows={report.rows} pages={pages} bookmark={bookmark} onNavigate={onNavigate} /> :
       !report.rows.length ? <p>No leads here. Choose another event or add a source.</p> :
-      <table className="sb-tagtable sb-srctable" aria-label="Research leads" style={{ overflowWrap: "anywhere" }}>
-        <thead><tr>{["Source or query", "State", "Activity", "Evidence and next action"].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
-        <tbody>{report.rows.map(row => <tr key={row.branch}>
-          <td><strong>{[row.site_key, row.account, row.market, row.locale].filter(Boolean).join(" · ") || row.branch}</strong>
-            <div dir="auto">{row.query}</div><span className="sb-mono">{row.page || row.link}</span></td>
-          <td data-label="State">{(row.state || row.status).replace(/_/g, " ")}
-            {row.claimed_by && row.expires_at_ms != null && row.expires_at_ms > Date.now() &&
-              <div>Claimed by {row.claimed_by} until {new Date(row.expires_at_ms).toLocaleString()}</div>}
-            {row.last_outcome && <div>Last result · {row.last_outcome.replace(/_/g, " ")}</div>}</td>
-          <td data-label="Activity">{row.calls} calls · {row.pages} pages<br />{row.pictures_new} new · {row.pictures_known} known</td>
-          <td data-label="Evidence and next action">{row.evidence}
-            <div>{row.note}</div>{!row.state && <><div>{row.next_action}</div><span className="sb-mono">{row.continuation}</span></>}</td>
-        </tr>)}</tbody>
-      </table>}
+      <ResearchLeads taskLabels={taskLabels} rows={report.rows} />}
   </>;
 }
 

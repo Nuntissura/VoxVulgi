@@ -28,9 +28,11 @@
 .sb-title { margin: 0; font-size: 1rem; letter-spacing: 0.12em; text-transform: uppercase; color: #1b2027; }
 .sb-tabs { display: flex; flex-wrap: wrap; }
 .sb-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sb-page[data-tab="tasks"] { overflow: clip; }
 .sb-research { overflow-wrap: anywhere; padding: 0 4px; }
 .sb-research:has(.sb-timeline) { overflow-anchor: none; }
 .sb-research table { table-layout: fixed; }
+.sb-research .sb-srctable { position: relative; }
 table.sb-timeline { table-layout: fixed; overflow-wrap: anywhere; }
 .sb-timeline .sb-timeline-title { font-weight: 600; }
 .sb-timeline-date { display: block; margin-top: 5px; font-size: 0.9rem; }
@@ -503,6 +505,10 @@ table.sb-subjtable { margin-top: 0; }
 .sb-subject-note .sb-note-text { background: #ffffff; color: #1b2027; border-color: rgba(72, 78, 88, 0.45); max-height: 30vh; }
 .sb-mono { display: block; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; color: #3d4957; overflow-wrap: anywhere; }
 table.sb-srctable td { vertical-align: top; }
+.sb-lead-history { padding: 4px 8px; overflow-wrap: anywhere; }
+.sb-lead-history ol { margin: 4px 0 8px; padding-left: 1.5rem; }
+.sb-lead-history li { padding: 4px 0; border-top: 1px solid var(--sb-rule); }
+.sb-lead-history .sb-mono { white-space: normal; }
 .sb-row-warn td { background: rgba(246, 231, 193, 0.55); }
 .sb-state { display: inline-block; padding: 0 8px; border-radius: 10px; white-space: normal; }
 .sb-state-ok { background: #dcefdc; color: #1f5a2a; }
