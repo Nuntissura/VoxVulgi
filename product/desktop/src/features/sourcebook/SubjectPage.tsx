@@ -34,7 +34,6 @@ import { LinkOutOfReach } from "./LinkOutOfReach";
 import { GroupLine, ReadLine, SubjectReach, ownDepth, useSourceDepths } from "./SubjectReach";
 import { SOURCE_WORDS, isOutOfReach, linkedOutOfReachText, type OutOfReachSource } from "./coloursApi";
 import { AddSourceForm, OtherSources, useSubjectSources } from "./SubjectSources";
-import { SubjectDig } from "./SubjectDig";
 import { ADD_WORDS, addSource, readdInput, sourceTitle, splitSources, unlinkEntry, type OtherSource } from "./sourcesApi";
 
 /**
@@ -80,14 +79,21 @@ function refsOf(state: GalleryState["subjectsState"], refs: readonly SubjectRef[
 
 const plural = (count: number, one: string, many: string) => `${groupDigits(count)} ${count === 1 ? one : many}`;
 
-export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSource, pollMs = RUN_POLL_MS }: {
+export function SubjectPage(props: {
   subjectId: string;
   gallery: GalleryState;
   onBack: () => void;
-  onOpenBook: (subjectId: string) => void;
-  onOpenSource: (sourceKey: string, label: string) => void;
+  onResearch: (id: string) => void;
   pollMs?: number;
-}) {
+} & ({
+  sourcesOnly?: false;
+  onOpenBook: (subjectId: string) => void;
+  onOpenSources: (id: string) => void;
+} | {
+  sourcesOnly: true;
+  onOpenSource: (sourceKey: string, label: string) => void;
+})) {
+  const { subjectId, gallery, onBack, sourcesOnly, pollMs = RUN_POLL_MS } = props;
   const catalog = gallery.subjectsState;
   const [answer, setAnswer] = useState<SubjectGetAnswer | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -97,7 +103,6 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const [drawer, setDrawer] = useState(false);
   const [reachDrawer, setReachDrawer] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [digOpen, setDigOpen] = useState(false);
   // WP-0373: counts the page's own saves, so the add form drops the line of its last save when an Unlink or an Undo starts.
   const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -125,9 +130,9 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const bookRef = useRef(book);
   bookRef.current = book;
   // WP-0363: read again whenever the subject is read again (after a link and at the end of its book update).
-  const depths = useSourceDepths(subjectId, answer, pollMs);
+  const depths = useSourceDepths(subjectId, sourcesOnly ? answer : null, pollMs);
   // WP-0373: every source of the subject with who added it, read again with the subject (so also after an add).
-  const listed = useSubjectSources(subjectId, answer);
+  const listed = useSubjectSources(subjectId, sourcesOnly ? answer : null);
 
   useEffect(() => {
     setAnswer(null);
@@ -360,7 +365,8 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   </>;
 
   const head = <div className="sb-subject-head">
-    <button type="button" data-agent-action-id={SB_IDS.subjectBack} data-agent-effect-class="read_only" onClick={onBack}>← Subjects</button>
+    {sourcesOnly ? <button type="button" data-agent-action-id="sb-sources-identity" data-agent-effect-class="read_only" onClick={onBack}>View subject</button> :
+      <button type="button" data-agent-action-id={SB_IDS.subjectBack} data-agent-effect-class="read_only" onClick={onBack}>← Subjects</button>}
     {statusLine}
   </div>;
 
@@ -462,68 +468,73 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
       <td data-label="Last checked">{checked.length ? dayTimeText(Math.max(...checked)) : "–"}</td>
       <td data-label="State"><span className={source.found ? "sb-state sb-state-ok" : "sb-state sb-state-warn"} data-testid="sb-source-state">{source.found ? "Linked" : "Not found in your subscriptions"}</span>{source.found ? <ReadLine depth={ownDepth(depths, source.source_key)} /> : null}{sources.by.has(source.source_key) ? <span className="sb-srcby" data-testid="sb-source-by">{sources.by.get(source.source_key)}</span> : null}</td>
       <td className="sb-rowacts">
-        <button type="button" data-agent-action-id={idFor(SB_IDS.subjectSourceView, source.source_key)} data-agent-effect-class="read_only" onClick={() => onOpenSource(source.source_key, source.label)}>Everything from this source</button>
+        <button type="button" data-agent-action-id={idFor(SB_IDS.subjectSourceView, source.source_key)} data-agent-effect-class="read_only" onClick={() => props.sourcesOnly && props.onOpenSource(source.source_key, source.label)}>Everything from this source</button>
         <button type="button" disabled={disabled} data-agent-action-id={idFor(SB_IDS.subjectUnlink, source.source_key)} data-agent-effect-class="reversible_state_change" onClick={() => void link([source], false)}>Unlink</button>
       </td>
     </tr>;
   };
 
+  const researchLink = <button type="button" data-agent-action-id="sb-dig-toggle" data-agent-effect-class="read_only" onClick={() => props.onResearch(subjectId)}>Sources and leads</button>;
   const counts = answer.book;
   return <div className="sb-subjects" data-testid="sb-subject-page" data-subject-id={subjectId}>
     {head}
     <div className="sb-subject-page" data-agent-scroll-region="true" aria-label={`Subject ${label}`} role="region">
-      <div className="sb-nameline">
-        <h2 className="sb-subject-name">{name}</h2>
-        <span className="sb-muted" data-testid="sb-subject-line">· {draft ? `${entry.kind} · editing` : nameLine(entry)}</span>
-        {draft ? null : <button type="button" className="sb-btn-small" disabled={disabled} data-agent-action-id={SB_IDS.subjectEdit} data-agent-effect-class="reversible_state_change" onClick={openEditor}>Edit</button>}
-      </div>
-      {editor}
-      {memberRow}
-      <SubjectNoteEditor key={subjectId} subjectId={subjectId} name={name} initial={answer.note} onLostSave={(message) => setStatus({ text: message, error: true, undo: null })} />
-      <div className="sb-subject-row sb-sourcehead">
-        <h3 className="sb-section">Sources</h3>
-        <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectLinkOpen} data-agent-effect-class="read_only" onClick={() => { setReachDrawer(false); setDrawer(true); }}>Link a subscription…</button>
-        <button type="button" disabled={disabled} aria-expanded={addOpen} data-agent-action-id={SB_IDS.sourceAddOpen} data-agent-effect-class="read_only" onClick={() => setAddOpen((open) => !open)}>{ADD_WORDS.open}</button>
-        <button type="button" aria-expanded={digOpen} data-agent-action-id="sb-dig-toggle" data-agent-effect-class="read_only" onClick={() => setDigOpen(!digOpen)}>Sources and leads</button>
-        <span className="sb-muted">Linking starts no download; the archiver keeps fetching as before.</span>
-      </div>
-      {addOpen ? <AddSourceForm key={`add-${subjectId}`} subjectId={subjectId} disabled={disabled} listedKeys={ownKeys} clearKey={saves} onClose={() => setAddOpen(false)} onAdded={() => { void reload(); void gallery.subjects.refresh(); }} /> : null}
-      {digOpen && <SubjectDig key={subjectId} subjectId={subjectId} />}
-      {linkedSources.length ? <table className="sb-tagtable sb-srctable" data-testid="sb-subject-sources">
-        <thead><tr><th scope="col">Source</th><th scope="col">Service</th><th scope="col" className="sb-num">Subscriptions</th><th scope="col" className="sb-num">In book</th><th scope="col" className="sb-num">Not downloaded yet</th><th scope="col">Last checked</th><th scope="col">State</th><th scope="col"><span className="sb-vh">Actions</span></th></tr></thead>
-        <tbody>{linkedSources.map(sourceRow)}</tbody>
-      </table> : outOfReach.length || sources.other.length ? null : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
-      <OtherSources sources={sources.other} more={listed?.more ?? false} error={listed?.error ?? ""} disabled={disabled} groupName={groupName} onUnlink={(source) => void unlinkAdded(source)} />
-      {kind === "person" ? <GroupLine answer={depths} groupName={groupName} /> : null}
-      <SubjectReach accounts={outOfReach} disabled={disabled} addedBy={sources.by} onUnlink={(source) => void link([source], false)} onOpen={() => { setDrawer(false); setReachDrawer(true); }} />
-      <div className="sb-bookline" data-testid="sb-subject-book-line">
-        <strong>{plural(counts.in_book, "item", "items")}</strong>
-        <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.hidden_in_book)} hidden from this book</span>
-        <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.undated)} without upload date</span>
-        <span className="sb-sep" aria-hidden="true">·</span><span data-testid="sb-book-update" data-update-state={book.update.step}>{book.update.step === "idle" ? updatedText(counts.last_sync_at_ms) : bookUpdateText(book.update)}</span>
-        {book.running ? <button type="button" className="sb-btn-small" disabled={book.update.step === "running" && book.update.cancelling} data-agent-action-id={SB_IDS.bookUpdateCancel} data-agent-effect-class="read_only" onClick={book.cancel}>Cancel</button> : null}
-        <button type="button" className="sb-btn-small" disabled={book.running || disabled} data-agent-action-id={SB_IDS.subjectSync} data-agent-effect-class="reversible_state_change" onClick={() => void updateNow()}>Update now</button>
-      </div>
-      <div className="sb-subject-row">
-        <button type="button" data-agent-action-id={SB_IDS.subjectOpenBook} data-agent-effect-class="read_only" onClick={() => onOpenBook(subjectId)}>Open book</button>
-        <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectDelete} data-agent-effect-class="reversible_state_change" onClick={() => setMode({ kind: "delete" })}>Delete…</button>
-        <button type="button" disabled={disabled || !mergeTargets.length} data-agent-action-id={SB_IDS.subjectMerge} data-agent-effect-class="reversible_state_change" onClick={() => setMode({ kind: "merge", target: mergeTargets.length === 1 ? mergeTargets[0].subject_id : "" })}>Merge into…</button>
-      </div>
-      {mode?.kind === "delete" ? <div className="sb-ask" data-testid="sb-subject-delete-ask">
-        <span className="sb-say sb-say-warn">{DELETE_QUESTION(name)}</span>
-        <button type="button" className="btn-primary" disabled={disabled} data-agent-action-id={SB_IDS.subjectDeleteConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void retireSubject(null)}>Delete</button>
-        <button type="button" data-agent-action-id={idFor(SB_IDS.subjectDeleteCancel, subjectId)} data-agent-effect-class="read_only" onClick={() => setMode(null)}>Cancel</button>
-      </div> : null}
-      {mode?.kind === "merge" ? <div className="sb-ask" data-testid="sb-subject-merge-ask">
-        <span>Merge {name} into</span>
-        <select value={mode.target} aria-label={`Merge ${name} into`} data-agent-action-id={idFor(SB_IDS.subjectMergeTarget, subjectId)} data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setMode({ kind: "merge", target: event.currentTarget.value })}>
-          <option value="">{`Choose a ${KIND_WORDS[kind].toLowerCase()}`}</option>
-          {mergeTargets.map((target) => <option key={target.subject_id} value={target.subject_id}>{subjectLabel(catalog, target)}</option>)}
-        </select>
-        <button type="button" className="btn-primary" disabled={!mode.target || disabled} data-agent-action-id={SB_IDS.subjectMergeConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void retireSubject(mode.target)}>Merge</button>
-        <button type="button" data-agent-action-id={idFor(SB_IDS.subjectMergeCancel, subjectId)} data-agent-effect-class="read_only" onClick={() => setMode(null)}>Cancel</button>
-        <span className="sb-muted sb-wide-line">Its names, sources, members and the items you added to or hid from its book move there; {name} is marked merged. Undo brings both back.</span>
-      </div> : null}
+      {sourcesOnly ? <>
+        <div className="sb-subject-row sb-sourcehead">
+          <h3 className="sb-section">Sources</h3>
+          <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectLinkOpen} data-agent-effect-class="read_only" onClick={() => { setReachDrawer(false); setDrawer(true); }}>Link a subscription…</button>
+          <button type="button" disabled={disabled} aria-expanded={addOpen} data-agent-action-id={SB_IDS.sourceAddOpen} data-agent-effect-class="read_only" onClick={() => setAddOpen((open) => !open)}>{ADD_WORDS.open}</button>
+          {researchLink}
+          <span className="sb-muted">Linking starts no download; the archiver keeps fetching as before.</span>
+        </div>
+        {addOpen ? <AddSourceForm key={`add-${subjectId}`} subjectId={subjectId} disabled={disabled} listedKeys={ownKeys} clearKey={saves} onClose={() => setAddOpen(false)} onAdded={() => { void reload(); void gallery.subjects.refresh(); }} /> : null}
+        {linkedSources.length ? <table className="sb-tagtable sb-srctable" data-testid="sb-subject-sources">
+          <thead><tr><th scope="col">Source</th><th scope="col">Service</th><th scope="col" className="sb-num">Subscriptions</th><th scope="col" className="sb-num">In book</th><th scope="col" className="sb-num">Not downloaded yet</th><th scope="col">Last checked</th><th scope="col">State</th><th scope="col"><span className="sb-vh">Actions</span></th></tr></thead>
+          <tbody>{linkedSources.map(sourceRow)}</tbody>
+        </table> : outOfReach.length || sources.other.length ? null : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
+        <OtherSources sources={sources.other} more={listed?.more ?? false} error={listed?.error ?? ""} disabled={disabled} groupName={groupName} onUnlink={(source) => void unlinkAdded(source)} />
+        {kind === "person" ? <GroupLine answer={depths} groupName={groupName} /> : null}
+        <SubjectReach accounts={outOfReach} disabled={disabled} addedBy={sources.by} onUnlink={(source) => void link([source], false)} onOpen={() => { setDrawer(false); setReachDrawer(true); }} />
+      </> : <>
+        <div className="sb-nameline">
+          <h2 className="sb-subject-name">{name}</h2>
+          <span className="sb-muted" data-testid="sb-subject-line">· {draft ? `${entry.kind} · editing` : nameLine(entry)}</span>
+          {draft ? null : <button type="button" className="sb-btn-small" disabled={disabled} data-agent-action-id={SB_IDS.subjectEdit} data-agent-effect-class="reversible_state_change" onClick={openEditor}>Edit</button>}
+          <button type="button" data-agent-action-id="sb-subject-sources" data-agent-effect-class="read_only" onClick={() => props.onOpenSources(subjectId)}>Manage sources</button>
+          {researchLink}
+        </div>
+        {editor}
+        {memberRow}
+        <SubjectNoteEditor key={subjectId} subjectId={subjectId} name={name} initial={answer.note} onLostSave={(message) => setStatus({ text: message, error: true, undo: null })} />
+        <div className="sb-bookline" data-testid="sb-subject-book-line">
+          <strong>{plural(counts.in_book, "item", "items")}</strong>
+          <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.hidden_in_book)} hidden from this book</span>
+          <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.undated)} without upload date</span>
+          <span className="sb-sep" aria-hidden="true">·</span><span data-testid="sb-book-update" data-update-state={book.update.step}>{book.update.step === "idle" ? updatedText(counts.last_sync_at_ms) : bookUpdateText(book.update)}</span>
+          {book.running ? <button type="button" className="sb-btn-small" disabled={book.update.step === "running" && book.update.cancelling} data-agent-action-id={SB_IDS.bookUpdateCancel} data-agent-effect-class="read_only" onClick={book.cancel}>Cancel</button> : null}
+          <button type="button" className="sb-btn-small" disabled={book.running || disabled} data-agent-action-id={SB_IDS.subjectSync} data-agent-effect-class="reversible_state_change" onClick={() => void updateNow()}>Update now</button>
+        </div>
+        <div className="sb-subject-row">
+          <button type="button" data-agent-action-id={SB_IDS.subjectOpenBook} data-agent-effect-class="read_only" onClick={() => props.onOpenBook(subjectId)}>Open book</button>
+          <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectDelete} data-agent-effect-class="reversible_state_change" onClick={() => setMode({ kind: "delete" })}>Delete…</button>
+          <button type="button" disabled={disabled || !mergeTargets.length} data-agent-action-id={SB_IDS.subjectMerge} data-agent-effect-class="reversible_state_change" onClick={() => setMode({ kind: "merge", target: mergeTargets.length === 1 ? mergeTargets[0].subject_id : "" })}>Merge into…</button>
+        </div>
+        {mode?.kind === "delete" ? <div className="sb-ask" data-testid="sb-subject-delete-ask">
+          <span className="sb-say sb-say-warn">{DELETE_QUESTION(name)}</span>
+          <button type="button" className="btn-primary" disabled={disabled} data-agent-action-id={SB_IDS.subjectDeleteConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void retireSubject(null)}>Delete</button>
+          <button type="button" data-agent-action-id={idFor(SB_IDS.subjectDeleteCancel, subjectId)} data-agent-effect-class="read_only" onClick={() => setMode(null)}>Cancel</button>
+        </div> : null}
+        {mode?.kind === "merge" ? <div className="sb-ask" data-testid="sb-subject-merge-ask">
+          <span>Merge {name} into</span>
+          <select value={mode.target} aria-label={`Merge ${name} into`} data-agent-action-id={idFor(SB_IDS.subjectMergeTarget, subjectId)} data-agent-effect-class="read_only" data-agent-input-kind="select" onChange={(event) => setMode({ kind: "merge", target: event.currentTarget.value })}>
+            <option value="">{`Choose a ${KIND_WORDS[kind].toLowerCase()}`}</option>
+            {mergeTargets.map((target) => <option key={target.subject_id} value={target.subject_id}>{subjectLabel(catalog, target)}</option>)}
+          </select>
+          <button type="button" className="btn-primary" disabled={!mode.target || disabled} data-agent-action-id={SB_IDS.subjectMergeConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void retireSubject(mode.target)}>Merge</button>
+          <button type="button" data-agent-action-id={idFor(SB_IDS.subjectMergeCancel, subjectId)} data-agent-effect-class="read_only" onClick={() => setMode(null)}>Cancel</button>
+          <span className="sb-muted sb-wide-line">Its names, sources, members and the items you added to or hid from its book move there; {name} is marked merged. Undo brings both back.</span>
+        </div> : null}
+      </>}
     </div>
     {drawer ? <LinkSubscriptions subjectId={subjectId} onClose={() => setDrawer(false)} onLink={async (entries) => {
       const failure = await link(entries, true);

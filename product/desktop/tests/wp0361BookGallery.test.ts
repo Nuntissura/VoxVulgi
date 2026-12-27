@@ -178,6 +178,7 @@ test("Everything from this source on the subject page shows that source's items 
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${group}`)));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${group}`)).getByRole("button"));
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subject-source-${shorts}`)));
   fireEvent.click(within(ui.getByTestId(`sb-subject-source-${shorts}`)).getByRole("button", { name: "Everything from this source" }));
   await waitFor(() => assert.equal(ui.getByRole("tab", { name: "Gallery" }).getAttribute("aria-selected"), "true"));

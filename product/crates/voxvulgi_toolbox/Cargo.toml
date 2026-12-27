@@ -6,7 +6,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-sourcebook-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "030c8d57bcdad1c5aa0b02a919fa06f927edc0fe" }
+sourcebook-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "fb3189e208c3f7770ac66c71da6c1d2d0fae9055" }
 voxvulgi_kernel = { path = "../voxvulgi_kernel" }
 voxvulgi_annotations = { path = "../voxvulgi_annotations" }
 voxvulgi_subjects = { path = "../voxvulgi_subjects" }

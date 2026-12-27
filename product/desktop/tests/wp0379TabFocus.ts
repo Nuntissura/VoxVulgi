@@ -8,3 +8,12 @@ export function outsideTabKeyFocus(path: string, text: string) {
     /if \(next === null\) return;\s*event\.preventDefault\(\);\s*buttons\[next\]\.focus\(\);\s*buttons\[next\]\.click\(\);/, "");
   return text.slice(0, start) + handler + text.slice(end);
 }
+
+export function outsideCalendarKeyFocus(name: string, text: string) {
+  let guarded = outsideTabKeyFocus(name, text);
+  if (name === "YearStrip.tsx") {
+    guarded = guarded.replace("if (!expanded && restore) opener.current?.focus();", "")
+      .replace("if (requested && button && (active === document.body || button.closest('[role=grid]')?.contains(active))) button.focus();", "");
+  }
+  return guarded;
+}

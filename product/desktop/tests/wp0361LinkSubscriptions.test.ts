@@ -45,7 +45,8 @@ async function openDrawer(t: { mock: { getter: (object: object, name: string, ge
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${summer}`)));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${summer}`)).getByRole("button"));
   await waitFor(() => assert.equal(ui.getByRole("heading", { level: 2 }).textContent, "Summer"));
-  const open = ui.getByRole("button", { name: "Link a subscription…" });
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
+  const open = await ui.findByRole("button", { name: "Link a subscription…" });
   assert.equal(open.getAttribute("data-agent-action-id"), "sb-subject-link-open");
   assert.equal(open.getAttribute("data-agent-effect-class"), "read_only");
   fireEvent.click(open);

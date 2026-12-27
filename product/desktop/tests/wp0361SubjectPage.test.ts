@@ -199,13 +199,14 @@ test("the note on a subject: loaded from subject.get, saved through note.set wit
 
 test("the Sources table: Linked and Not found in your subscriptions, Everything from this source, Unlink with Undo; the book line; Update now runs book.sync, is off while it runs, and Cancel stops it", async (t) => {
   const ui = await openSubject(t, summer, "Summer");
-  const table = ui.getByTestId("sb-subject-sources");
+  assert.equal(ui.getByTestId("sb-subject-book-line").textContent, "4 items·1 hidden from this book·4 without upload date·Updated 2 min agoUpdate now");
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
+  const table = await ui.findByTestId("sb-subject-sources");
   assert.deepEqual([...table.querySelectorAll("thead th")].map((th) => th.textContent), ["Source", "Service", "Subscriptions", "In book", "Not downloaded yet", "Last checked", "State", "Actions"]);
   const row = (key: string) => [...ui.getByTestId(`sb-subject-source-${key}`).querySelectorAll("td")].map((cell) => cell.textContent);
   assert.deepEqual(row(fancam).slice(0, 7), ["Odd Youth's Summer fancamyoutube:@oddyouthsummer/videos", "YouTube", "1", "3", "2", "30 Nov 2026, 14:05", "Linked"]);
   assert.deepEqual(row(gone).slice(0, 7), ["summer.fan.picsinstagram:summer.fan.pics", "Instagram", "0", "1", "–", "–", "Not found in your subscriptions"]);
   assert.equal(ui.getByTestId(`sb-subject-source-${gone}`).className, "sb-row-warn");
-  assert.equal(ui.getByTestId("sb-subject-book-line").textContent, "4 items·1 hidden from this book·4 without upload date·Updated 2 min agoUpdate now");
   const view = within(ui.getByTestId(`sb-subject-source-${fancam}`)).getByRole("button", { name: "Everything from this source" });
   assert.equal(view.getAttribute("data-agent-action-id"), `sb-subject-source-view.${fancam}`);
   assert.equal(view.getAttribute("data-agent-effect-class"), "read_only");
@@ -221,6 +222,8 @@ test("the Sources table: Linked and Not found in your subscriptions, Everything 
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subject-source-${gone}`)));
   assert.deepEqual(fake.of("sourcebook.source.link").at(-1)!.input.linked, true);
 
+  fireEvent.click(ui.getByRole("button", { name: "View subject" }));
+  await ui.findByRole("button", { name: "Update now" });
   fake.open.runningReads = 1000;
   const sync = ui.getByRole("button", { name: "Update now" });
   assert.equal(sync.getAttribute("data-agent-action-id"), "sb-subject-sync");

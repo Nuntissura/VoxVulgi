@@ -39,28 +39,25 @@ fn snapshot(defs: &[BucketDef], state: &Value, items: &[Value], accepted: Vec<Va
             books.insert((hash.to_owned(), book.to_owned()));
         }
     }
-    let mut counts = HashMap::<&str, (usize, usize)>::new();
-    for row in items {
-        if let (Some(id), Some(hash), Some(item)) = (
-            row["bucket_id"].as_str(),
-            row["scrape_id"].as_str(),
-            row["item_id"].as_str(),
-        ) {
-            let pair = counts.entry(id).or_default();
-            pair.0 += 1;
-            if state["links"][id]["baseline"].get(hash).is_none()
-                && state["links"][id]["subject_id"].as_str().map_or_else(
-                    || hashes.contains(hash),
-                    |sub| books.contains(&(hash.to_owned(), book_key(sub, item))),
-                )
-            {
-                pair.1 += 1;
-            }
-        }
-    }
+    use sourcebook_kit::research::requirements::{counts, Filing};
+    let totals = counts(items.iter().filter_map(|row| {
+        let bucket = row["bucket_id"].as_str()?;
+        let original = row["scrape_id"].as_str()?;
+        let item = row["item_id"].as_str()?;
+        let link = &state["links"][bucket];
+        Some(Filing {
+            bucket,
+            original,
+            accepted: link["subject_id"].as_str().map_or_else(
+                || hashes.contains(original),
+                |sub| books.contains(&(original.to_owned(), book_key(sub, item))),
+            ),
+            in_baseline: link["baseline"].get(original).is_some(),
+        })
+    }));
     let buckets:Vec<_>=defs.iter().filter(|b| !b.builtin).map(|b|{
         let link=&state["links"][&b.id];
-        let (count,credited)=counts.get(b.id.as_str()).copied().unwrap_or_default();
+        let (count,credited)=totals.get(b.id.as_str()).map(|c| (c.physical,c.credited)).unwrap_or_default();
         json!({"id":b.id,"label":b.label,"target":b.target.unwrap_or_default(),"criterion":link["criterion"],
         "subject_id":link["subject_id"],"task_id":link["task_id"],"count":count,"credited":credited})
     }).collect();
@@ -116,7 +113,8 @@ fn plan(s: &Session, state: &Value, items: &[Value], input: &Value) -> Answer<Ve
             def(s, id)?;
         }
         if old["bucket_id"] != to {
-            moves.push(json!({"item_id":item,"revision":old["revision"],"to":to,"from":old["bucket_id"],"hash":old["scrape_id"]}));
+            moves.push(json!({"item_id":item,"revision":old["revision"],"to":to,"from":old["bucket_id"],
+                "hash":old["scrape_id"],"undo":action == "undo"}));
         }
     }
     Ok(moves)
@@ -146,7 +144,7 @@ fn finish(host: &Host, root: &Path, s: &mut Session, state: &mut Value) -> Answe
         let next = filing::move_item(
             host.port(),
             root,
-            &json!({"item_id":row["item_id"],"bucket_id":row["to"],
+            &json!({"item_id":row["item_id"],"bucket_id":row["to"],"undo":row["undo"] == true,
             "revision":row["revision"],"operation_id":format!("{op}.{n}"),"actor":actor,
             "subject_id":subject("to"),"old_subject_id":if subject("to").is_null(){Value::Null}else{subject("from")}}),
         )
@@ -451,4 +449,14 @@ fn wp0381_task_credit_follows_correction_and_excludes_prior_originals() {
     assert_eq!(corrected[1]["credited"], 1);
     items[0]["bucket_id"] = json!("base");
     assert_eq!(buckets(&items), before);
+}
+
+#[test]
+fn wp0386_duplicate_rows_credit_one_original() {
+    let row = json!({"bucket_id":"base","item_id":"i","scrape_id":"abc"});
+    let accepted = json!({"scrape_id":"abc","book_key":book_key("subject","i")});
+    let state = json!({"links":{"base":{"subject_id":"subject"}}});
+    let result = snapshot(&test_buckets(), &state, &[row.clone(), row], vec![accepted]);
+    assert_eq!(result["buckets"][0]["count"], 2);
+    assert_eq!(result["buckets"][0]["credited"], 1);
 }

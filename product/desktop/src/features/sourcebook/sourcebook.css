@@ -28,7 +28,9 @@
 .sb-title { margin: 0; font-size: 1rem; letter-spacing: 0.12em; text-transform: uppercase; color: #1b2027; }
 .sb-tabs { display: flex; flex-wrap: wrap; }
 .sb-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-.sb-page[data-tab="tasks"] { overflow: clip; }
+.sb-page:is([data-tab="tasks"], [data-tab="gallery"]) { overflow: clip; }
+.sb-page[data-tab="gallery"] > .sb-panel:has(.sb-buckets) { overflow-y: auto; }
+.sb-panel:has(.sb-buckets) > .sb-body { min-height: 10rem; }
 .sb-research { overflow-wrap: anywhere; padding: 0 4px; }
 .sb-research:has(.sb-timeline) { overflow-anchor: none; }
 .sb-research table { table-layout: fixed; }

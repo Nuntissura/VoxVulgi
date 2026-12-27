@@ -55,18 +55,23 @@ pub(super) fn target<'a>(
     tasks: &'a [Value],
     write: bool,
 ) -> Result<Option<&'a Value>> {
-    match (input.get("task_id"), input.get("legacy")) {
-        (None, None) if !write || tasks.len() < 2 => Ok(adopted(tasks)),
-        (None, Some(Value::Bool(true))) if adopted(tasks).is_none() => Ok(None),
-        (Some(Value::String(id)), None) => tasks
-            .iter()
-            .find(|t| t["task_id"] == id.as_str())
-            .map(Some)
-            .ok_or_else(|| bad("Select a task for this subject.")),
-        _ => Err(bad(
-            "Choose a task by task_id or use legacy:true for an unadopted subject brief.",
-        )),
-    }
+    use sourcebook_kit::research::requirements::{resolve, Scope, SelectionError};
+    let choose = || bad("Choose a task by task_id or use legacy:true for an unadopted subject brief.");
+    let scope = match (input.get("task_id"), input.get("legacy")) {
+        (None, None) => Scope::Implicit,
+        (None, Some(Value::Bool(true))) => Scope::Unadopted,
+        (Some(Value::String(id)), None) => Scope::Task(id),
+        _ => return Err(choose()),
+    };
+    let rows = tasks.iter().map(|t| {
+        (t["task_id"].as_str().unwrap_or_default(), t["adopted"] == true)
+    });
+    resolve(rows, scope, write)
+        .map(|index| index.map(|i| &tasks[i]))
+        .map_err(|error| match error {
+            SelectionError::ChooseTask => choose(),
+            SelectionError::UnknownTask => bad("Select a task for this subject."),
+        })
 }
 
 fn revision(

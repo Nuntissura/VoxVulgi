@@ -1,3 +1,4 @@
+import { outsideCalendarKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -148,7 +149,7 @@ test("decision ui-ids: every new id is declared directly above the WP-0362 block
   const model = sourcebook("galleryModel.ts");
   const block = model.slice(model.indexOf("  // WP-0363 decision ui-ids"), model.indexOf("  // WP-0362 decision ui-ids"));
   assert.ok(block.length > 0 && model.indexOf("  // WP-0362 decision ui-ids") < model.indexOf('  tabCalendar: "sb-tab-calendar",'), "the WP-0363 block sits directly above the WP-0362 comment");
-  assert.deepEqual([...block.matchAll(/^\s+(\w+): "([^"]+)",/gm)].map((match) => match[1]), KEYS);
+  assert.deepEqual([...block.matchAll(/^\s+(\w+): "([^"]+)",/gm)].map((match) => match[1]), [...KEYS, "tabTasks", "tabSources", "taskHelp", "sourcesHelp"]);
   const all = NEW_FILES.concat(EDITED).map(sourcebook).join("\n");
   for (const { id, effect } of ids) {
     const prefix = PREFIX(id);
@@ -209,7 +210,7 @@ test("guards: no card, no innerHTML, no focus or scroll moves, no confirm dialog
   for (const name of NEW_FILES.concat(EDITED)) {
     const text = sourcebook(name);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
+    assert.doesNotMatch(outsideCalendarKeyFocus(name, text), /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|[^A-Za-z]confirm\(/, name);
     assert.doesNotMatch(text, /navigator\.clipboard\.read|clipboard-read/, name);
     assert.doesNotMatch(text, /\.toLocale(?:String|TimeString|DateString)\s*\(|NumberFormat|Intl\.(?:Number|Relative|List|Plural|Collator)/, name);

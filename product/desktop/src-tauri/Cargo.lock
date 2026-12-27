@@ -864,6 +864,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sourcebook-kit",
  "sysinfo",
  "tauri",
  "tauri-build",
@@ -3914,8 +3915,8 @@ dependencies = [
 
 [[package]]
 name = "sourcebook-kit"
-version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+version = "0.2.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=fb3189e208c3f7770ac66c71da6c1d2d0fae9055#fb3189e208c3f7770ac66c71da6c1d2d0fae9055"
 dependencies = [
  "sourcebook-page-text",
  "sourcebook-research",
@@ -3924,15 +3925,15 @@ dependencies = [
 [[package]]
 name = "sourcebook-page-text"
 version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=fb3189e208c3f7770ac66c71da6c1d2d0fae9055#fb3189e208c3f7770ac66c71da6c1d2d0fae9055"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "sourcebook-research"
-version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+version = "0.2.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=fb3189e208c3f7770ac66c71da6c1d2d0fae9055#fb3189e208c3f7770ac66c71da6c1d2d0fae9055"
 
 [[package]]
 name = "stable_deref_trait"

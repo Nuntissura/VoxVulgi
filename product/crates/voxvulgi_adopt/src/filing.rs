@@ -19,6 +19,8 @@ struct Request {
     actor: String,
     subject_id: Option<String>,
     old_subject_id: Option<String>,
+    #[serde(default)]
+    undo: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,17 +91,21 @@ const FINISH: &str = r"
 LET $ready = $can_move AND $home.pending = $digest AND $move_row.finished = false;
 IF $ready {
     LET $lib = $items[0].id;
+    LET $target_visible = IF $target = NULL { false } ELSE {
+        type::record('sb_book_item', $target_key).in_book = true
+        AND type::record('sb_book_item', $target_key).hidden_in_book != true
+    };
     UPDATE $lib SET media_path = $new_path RETURN NONE;
     UPDATE sb_fetched SET store_path = string::slice($dest, 1), rev = rev + 1 WHERE scrape_id = $hash RETURN NONE;
-    IF $former != NULL AND $former != $target {
+    IF $former != NULL AND $former != $target AND ($undo = false OR ($home.target_was_visible ?? false) = false) {
         UPDATE type::record('sb_book_item', $former_key) SET hidden_in_book = true, rev = rev + 1,
             field_save.book_hidden = $digest, last_op_id = NONE, last_op_hash = NONE RETURN NONE;
     };
-    IF $target != NULL AND type::record('sb_book_item', $target_key).basis.added = true {
+    IF $target != NULL AND $target_visible = false AND type::record('sb_book_item', $target_key).basis.added = true {
         UPDATE type::record('sb_book_item', $target_key) SET hidden_in_book = false, in_book = true,
             rev = rev + 1, field_save.book_hidden = $digest, last_op_id = NONE, last_op_hash = NONE
             WHERE hidden_in_book = true OR in_book != true RETURN NONE;
-    } ELSE IF $target != NULL {
+    } ELSE IF $target != NULL AND $target_visible = false {
         LET $created = $items[0].created_at_ms;
         UPSERT type::record('sb_book_item', $target_key) SET subject_id = $target, item_id = $item,
             basis = {sources: (basis.sources ?? []), group_sources: (basis.group_sources ?? []), added: true},
@@ -108,7 +114,8 @@ IF $ready {
             rev = (rev ?? 0) + 1, field_save = {book_hidden: $digest, book_basis: $digest},
             last_op_id = NONE, last_op_hash = NONE RETURN NONE;
     };
-    UPDATE $home SET revision = $expected + 1, pending = NULL, bucket_id = $bucket, store_path = string::slice($dest, 1) RETURN NONE;
+    UPDATE $home SET revision = $expected + 1, pending = NULL, bucket_id = $bucket,
+        target_was_visible = $target_visible, store_path = string::slice($dest, 1) RETURN NONE;
     UPDATE $move_row SET finished = true RETURN NONE;
 };
 RETURN $ready;
@@ -125,7 +132,7 @@ impl Intent {
         let params = json!({
             "hash": self.hash, "digest": key(&r.operation_id), "payload": format!("~{}", serde_json::to_string(self).map_err(review)?),
             "before": path(&self.old), "after": path(&self.new), "prev": format!("~{}", self.old), "dest": format!("~{}", self.new),
-            "expected": r.revision, "item": r.item_id, "bucket": r.bucket_id, "links": links,
+            "expected": r.revision, "item": r.item_id, "bucket": r.bucket_id, "links": links, "undo": r.undo,
             "former": r.old_subject_id, "target": r.subject_id, "former_key": book(&r.old_subject_id), "target_key": book(&r.subject_id)
         });
         let mut saved = false;

@@ -66,8 +66,7 @@ test("the subject page is one scroller: only .sb-subject-page scrolls, its head 
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${summer}`)));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${summer}`)).getByRole("button"));
-  await waitFor(() => assert.ok(ui.getByTestId("sb-subject-sources")));
-  fireEvent.click(ui.getByRole("button", { name: "Edit" }));
+  fireEvent.click(await ui.findByRole("button", { name: "Edit" }));
   const page = ui.getByTestId("sb-subject-page");
   const scrollers = [...page.querySelectorAll("[data-agent-scroll-region='true']")];
   assert.deepEqual(scrollers.map((element) => element.className), ["sb-subject-page"], "one scroll region on the subject page");
@@ -92,6 +91,9 @@ test("the subject page is one scroller: only .sb-subject-page scrolls, its head 
   assert.match(narrow, /table\.sb-srctable, table\.sb-srctable tbody, table\.sb-srctable tr, table\.sb-srctable td \{ display: block; width: auto; \}/);
   assert.match(narrow, /td\[data-label\]:not\(:first-child\)::before \{ content: attr\(data-label\) ": ";/);
   assert.ok(800 <= 960 && 1280 > 960, "the stacked form applies at 800 x 600 and the table at 1280 x 800");
+  fireEvent.click(ui.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
+  await ui.findByTestId("sb-subject-sources");
   assert.deepEqual([...ui.getByTestId("sb-subject-sources").querySelectorAll("tbody tr:first-child td[data-label]")].map((cell) => cell.getAttribute("data-label")), ["Source", "Service", "Subscriptions", "In book", "Not downloaded yet", "Last checked", "State"]);
 });
 
@@ -121,6 +123,7 @@ test("the link drawer sits at the right edge inside the Sourcebook frame at 800 
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.getByTestId(`sb-subjects-row-${summer}`)));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${summer}`)).getByRole("button"));
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
   fireEvent.click(await ui.findByRole("button", { name: "Link a subscription…" }));
   await waitFor(() => assert.equal(ui.getByTestId("sb-link-list").querySelectorAll(".sb-linkrow").length, 12));
   const drawer = ui.getByTestId("sb-link-drawer");

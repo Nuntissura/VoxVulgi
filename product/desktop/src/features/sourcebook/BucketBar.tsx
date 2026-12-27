@@ -14,12 +14,13 @@ const control = (id: string, kind?: "select" | "text", effect = "read_only") => 
   "data-agent-action-id": "sourcebook.buckets." + id, "data-agent-effect-class": effect, "data-agent-input-kind": kind,
 });
 
-export function BucketBar({ initialBucketId = "", picked, subjects, subjectId, busy, onTag, onChange }: {
-  initialBucketId?: string; picked: ReadonlySet<string>; subjects: SubjectCatalogState; subjectId: string | null;
+export function BucketBar({ initialBucketId = "", onSelect, picked, subjects, subjectId, busy, onTag, onChange }: {
+  initialBucketId?: string; onSelect?: (id: string) => void; picked: ReadonlySet<string>; subjects: SubjectCatalogState; subjectId: string | null;
   busy: boolean; onTag: (ids: string[], label: string) => void; onChange: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [selected, setSelected] = useState(initialBucketId);
+  useEffect(() => { onSelect?.(selected); }, [onSelect, selected]);
   const [edit, setEdit] = useState<Edit>();
   const [label, setLabel] = useState("");
   const [criterion, setCriterion] = useState("");

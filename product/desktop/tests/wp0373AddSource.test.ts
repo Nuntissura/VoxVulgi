@@ -58,6 +58,7 @@ async function openPage(table = true) {
   await waitFor(() => assert.ok(ui.queryByTestId(`sb-subjects-row-${summer}`) !== null));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${summer}`)).getByRole("button"));
   await waitFor(() => assert.ok(ui.queryByTestId("sb-subject-page")?.getAttribute("data-subject-id") === summer));
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
   if (table) await waitFor(() => assert.ok(ui.queryByTestId("sb-subject-sources") !== null));
   await waitFor(() => assert.ok(fake.of("sourcebook.sources.list").length > reads));
   return ui;
@@ -712,7 +713,7 @@ test("source: the ids are in SB_IDS above the WP-0363 block, follow the action i
   assert.match(api, /export const SOURCE_ADD_COMMAND = "sourcebook\.source\.add";/);
   assert.match(api, /sourcebookWrite<SourceAddAnswer>\(SOURCE_ADD_COMMAND, \{ subject_id: subjectId, link, kind, \.\.\.\(note\.trim\(\) \? \{ note \} : \{\}\) \}, "subjects"\)/);
   assert.match(sourcebook("sourcebookApi.ts"), /\| "OPERATION_REUSED" \| "TOO_LARGE" \| "TOO_MANY" \| "UNKNOWN";/, "the error codes name TOO_MANY");
-  assert.match(sourcebook("SubjectPage.tsx"), /const result = await linkSources\(subjectId, \[unlinkEntry\(source\)\], false\);\n\s+book\.track\(result\.sync_run_id\);/);
+  assert.match(sourcebook("SubjectPage.tsx"), /const result = await linkSources\(subjectId, \[unlinkEntry\(source\)\], false\);\r?\n\s+book\.track\(result\.sync_run_id\);/);
   for (const name of ["SubjectSources.tsx", "SubjectPage.tsx", "SubjectReach.tsx"]) {
     const text = sourcebook(name);
     assert.doesNotMatch(text, /sourcebookInvoke\(|sourcebookWrite[<(]|"sourcebook\.[a-z_.]+"|\binvoke\b/, `${name} calls the backend through sourcesApi.ts and sourcebookApi.ts`);

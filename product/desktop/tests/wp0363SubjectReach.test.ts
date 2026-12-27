@@ -53,6 +53,7 @@ async function openSubject(t: TestContext) {
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await waitFor(() => assert.ok(ui.queryByTestId(`sb-subjects-row-${summer}`) !== null));
   fireEvent.click(within(ui.getByTestId(`sb-subjects-row-${summer}`)).getByRole("button"));
+  fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
   await waitFor(() => assert.ok(ui.queryByTestId("sb-subject-sources") !== null));
   return ui;
 }

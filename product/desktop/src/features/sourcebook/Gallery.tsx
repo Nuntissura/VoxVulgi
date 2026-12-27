@@ -392,7 +392,10 @@ export function useGallery(visible: boolean) {
 
 export type GalleryState = ReturnType<typeof useGallery>;
 
-export function Gallery({ gallery, visible, initialBucketId }: { initialBucketId?: string; gallery: GalleryState; visible: boolean }) {
+export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearch }: {
+  initialBucketId: string; onBucket: (id: string) => void; onResearch: (id: string) => void;
+  gallery: GalleryState; visible: boolean;
+}) {
   const { rows, favourites, captions } = gallery;
   const facial = useFacialFolder(gallery.request);
   // WP-0362: Send to Facial… sends the view without the Event, When and Where filters, so it waits until they are off.
@@ -473,6 +476,8 @@ export function Gallery({ gallery, visible, initialBucketId }: { initialBucketId
         />
       </label>
       <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
+      {gallery.subjectId && <button type="button" data-agent-action-id="sb-gallery-research" data-agent-effect-class="read_only"
+        onClick={() => gallery.subjectId && onResearch(gallery.subjectId)}>View research</button>}
       <TagMenu kind="tag" catalog={gallery.catalogState} active={gallery.tagIds} busy={runs.running} onChoose={gallery.toggleTagFilter} onOpen={() => void gallery.catalog.refresh()}
         onViewRun={() => viewRun("tag")} onManage={() => setDrawer("tag")} />
       <TagMenu kind="album" catalog={gallery.catalogState} active={gallery.albumId ? [gallery.albumId] : []} busy={runs.running} onChoose={gallery.chooseAlbum} onOpen={() => void gallery.catalog.refresh()}
@@ -481,7 +486,7 @@ export function Gallery({ gallery, visible, initialBucketId }: { initialBucketId
       <WhenMenu gallery={gallery} />
       <WhereMenu gallery={gallery} />
       <button type="button" aria-pressed={gallery.selecting} data-agent-action-id={SB_IDS.select} data-agent-effect-class="read_only" onClick={gallery.toggleSelecting}>Select</button>
-      <button type="button" className="sb-toggle" aria-pressed={buckets} data-agent-action-id="sourcebook.buckets.toggle" data-agent-effect-class="read_only" onClick={() => setBuckets(!buckets)}>Buckets</button>
+      <button type="button" className="sb-toggle" aria-pressed={buckets} data-agent-action-id="sourcebook.buckets.toggle" data-agent-effect-class="read_only" onClick={() => { if (buckets) onBucket(""); setBuckets(!buckets); }}>Buckets</button>
       <span className="sb-count" role="status" data-testid="sb-gallery-count">{countText}</span>
       <span className="sb-spacer" />
       <label className="sb-size">
@@ -513,7 +518,7 @@ export function Gallery({ gallery, visible, initialBucketId }: { initialBucketId
       <SendToFacialButton facial={facial} />
     </div>
     <FacialFolderBar facial={facial} />
-    {buckets && <BucketBar initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
+    {buckets && <BucketBar onSelect={onBucket} initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
       busy={runs.running || runs.state.step === "confirm"}
       onTag={(ids, bucketLabel) => runs.ask({ action: "link", tagKind: "tag", bucketLabel, target: { kind: "selection", ids } })}
       onChange={() => { gallery.refreshView(); void gallery.subjects.refresh(); }} />}

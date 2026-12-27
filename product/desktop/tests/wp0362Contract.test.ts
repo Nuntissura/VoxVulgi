@@ -1,4 +1,4 @@
-import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
+import { outsideCalendarKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -204,11 +204,7 @@ test("guards: no card, no innerHTML, no automatic focus or scroll moves, no conf
     const text = sourcebook(name);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${name}: no card UI`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
-    let guarded = outsideTabKeyFocus(name, text);
-    if (name === "YearStrip.tsx") {
-      guarded = guarded.replace("if (!expanded && restore) opener.current?.focus();", "")
-        .replace("if (requested && button && (active === document.body || button.closest('[role=grid]')?.contains(active))) button.focus();", "");
-    }
+    const guarded = outsideCalendarKeyFocus(name, text);
     if (name === "CalendarRangeView.tsx") assert.match(text, /const moveFocus = useRef\(false\)/);
     assert.doesNotMatch(guarded, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|[^A-Za-z]confirm\(/, name);

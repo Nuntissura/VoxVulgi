@@ -57,6 +57,8 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
   const [taskId, setTaskId] = useState("");
   const [research, setResearch] = useState<ResearchPosition>({ event: "timeline", pages: [] });
   const [openSubject, setOpenSubject] = useState<string | null>(null);
+  const [sourceSubject, setSourceSubject] = useState("");
+  const [sourcePages, setSourcePages] = useState<string[]>([]);
   const [bucketId, setBucketId] = useState("");
   const gallery = useGallery(visible && tab === "gallery");
   const [helpOpen, setHelpOpen] = useState(false);
@@ -65,7 +67,6 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
   const [headSlot, setHeadSlot] = useState<HTMLSpanElement | null>(null);
   // The snapshot settle answer reads which tab shows: no gallery grid, no tiles to wait for (decision mt05-gaps, 11).
   useEffect(() => {
-    if (tab !== "gallery") setBucketId("");
     setSourcebookSurface({ visible, tab });
     return () => setSourcebookSurface({ visible: false, tab });
   }, [visible, tab]);
@@ -78,7 +79,16 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
     gallery.closeViewer();
     setTab("calendar");
   }, [openRequest.seq]);
-  const showSource = (key: string, label: string) => { gallery.showSource(key, label); setTab("gallery"); };
+  const showSource = (key: string, label: string) => { setBucketId(""); gallery.showSource(key, label); setTab("gallery"); };
+  const showSources = (id: string) => { setSourceSubject(id); setTab("sources"); };
+  const showResearch = (id: string) => {
+    const same = id === taskSubject;
+    if (!same) setTaskId("");
+    setTaskSubject(id);
+    const timeline = !same ? undefined : research.event === "timeline" ? { ...research.timeline, pages: research.pages } : research.timeline;
+    setResearch({ event: "", pages: [], timeline });
+    setTab("tasks");
+  };
   const tabButton = (which: SourcebookTab, label: string, id: string) =>
     <button type="button" role="tab" aria-selected={tab === which} id={id} aria-controls="sb-panel"
       tabIndex={tab === which || (tab === "brought_in" && which === "tasks") ? 0 : -1}
@@ -114,7 +124,7 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
     {helpOpen ? <SourcebookHelp closeActionId={tab === "calendar" ? SB_IDS.calHelpClose : SB_IDS.helpClose} calendar={tab === "calendar"} researchTab={tab === "tasks" || tab === "sources" ? tab : undefined} onClose={() => setHelpOpen(false)} /> : null}
     <div id="sb-panel" className="sb-panel" role={tab === "brought_in" ? "region" : "tabpanel"} aria-label={tab === "brought_in" ? "Import" : tab[0].toUpperCase() + tab.slice(1)}>
     {tab === "tasks"
-      ? <TasksTab gallery={gallery} visible={visible} subjectId={taskSubject} taskId={taskId} position={research} onPosition={setResearch}
+      ? <TasksTab onOpenSources={showSources} gallery={gallery} visible={visible} subjectId={taskSubject} taskId={taskId} position={research} onPosition={setResearch}
         onOpenBucket={id => {
           gallery.clearFilters();
           gallery.clearPicks();
@@ -130,12 +140,14 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
           setTaskId(task);
         }} />
       : tab === "sources"
-      ? <SourcesTab onOpenSource={showSource} />
+      ? <SourcesTab gallery={gallery} visible={visible} subjectId={sourceSubject} onChange={setSourceSubject}
+          pages={sourcePages} setPages={setSourcePages} onOpenSource={showSource} onResearch={showResearch}
+          onOpenIdentity={() => { setOpenSubject(sourceSubject); setTab("subjects"); }} />
       : tab === "calendar"
       ? <CalendarTab gallery={gallery} visible={visible && tab === "calendar"}
         renderViewer={(tiles, scope) => (viewerHost ? createPortal(<Viewer gallery={tiles} scope={scope} />, viewerHost) : null)} />
       : tab === "gallery"
-      ? <Gallery initialBucketId={bucketId} gallery={gallery} visible={visible} />
+      ? <Gallery initialBucketId={bucketId} onBucket={setBucketId} onResearch={showResearch} gallery={gallery} visible={visible} />
       : tab === "brought_in"
       ? <BroughtInTab
         gallery={gallery}
@@ -149,8 +161,9 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
         visible={visible}
         openId={openSubject}
         onOpenSubject={setOpenSubject}
-        onOpenBook={(subjectId) => { gallery.showBook(subjectId); setTab("gallery"); }}
-        onOpenSource={showSource}
+        onOpenBook={(subjectId) => { setBucketId(""); gallery.showBook(subjectId); setTab("gallery"); }}
+        onOpenSources={showSources}
+        onResearch={showResearch}
       />}
     </div>
     {gallery.viewer && visible && tab === "gallery" && viewerHost ? createPortal(<Viewer gallery={gallery} />, viewerHost) : null}

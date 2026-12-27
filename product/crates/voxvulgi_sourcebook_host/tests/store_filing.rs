@@ -102,4 +102,46 @@ fn wp0378_move_recover_correct_and_recapture() {
     assert_eq!(std::fs::read(original).unwrap(), bytes);
     assert!(!target.exists());
     assert!(fetched_rows(&rig).iter().all(|f| f["store_path"] == format!("{}/{hash}.jpg", &hash[..3])));
+
+    // Both members and their group already have this picture. Only the home changes on undo.
+    let group = call(&host, "sourcebook.subject.define", json!({"subject_id":null,"kind":"group",
+        "names":[{"name":"Ensemble","match":true}],"begin_date":null,"expected_rev":0,"confirm_duplicate":true}), Some(&op())).unwrap()["subject_id"].clone();
+    call(&host, "sourcebook.book.set", json!({"subject_id":group,"item_ids":[id],"action":"add"}), Some(&op())).unwrap();
+    let group_before = book(&group);
+    let other_before = book(&other);
+    assert_eq!(other_before["hidden_in_book"], false);
+    assert_eq!(group_before["in_book"], true);
+    let home = "a".repeat(32);
+    let assign = json!({"operation_id":op(),"actor":"operator","item_id":id,"revision":4,
+        "bucket_id":home,"subject_id":corrected});
+    move_item(port, &root, &assign).unwrap();
+    let correction = json!({"operation_id":op(),"actor":"operator","item_id":id,"revision":5,
+        "bucket_id":bucket,"subject_id":other,"old_subject_id":corrected});
+    assert!(move_item(&AfterRename(port), &root, &correction).is_err());
+    recover(port, &root).unwrap();
+    assert_eq!(move_item(port, &root, &correction).unwrap()["revision"], 6);
+    assert_eq!(book(&corrected)["hidden_in_book"], true);
+    assert_eq!(book(&other), other_before);
+    let undo = json!({"operation_id":op(),"actor":"operator","item_id":id,"revision":6,"undo":true,
+        "bucket_id":home,"subject_id":corrected,"old_subject_id":other});
+    assert!(move_item(&AfterRename(port), &root, &undo).is_err());
+    recover(port, &root).unwrap();
+    assert_eq!(move_item(port, &root, &undo).unwrap()["revision"], 7);
+    assert_eq!(owned(port).unwrap()[0]["bucket_id"], home);
+    assert_eq!(book(&corrected)["hidden_in_book"], false);
+    assert_eq!(book(&other), other_before);
+    assert_eq!(book(&group), group_before);
+    assert!(!target.exists());
+    assert_eq!(std::fs::read(root.join(&home).join(format!("{hash}.jpg"))).unwrap(), bytes);
+
+    let change = json!({"operation_id":op(),"actor":"operator","item_id":id,"revision":7,
+        "bucket_id":bucket,"subject_id":first,"old_subject_id":corrected});
+    move_item(port, &root, &change).unwrap();
+    assert_eq!(book(&first)["hidden_in_book"], false);
+    let restore = json!({"operation_id":op(),"actor":"operator","item_id":id,"revision":8,"undo":true,
+        "bucket_id":home,"subject_id":corrected,"old_subject_id":first});
+    move_item(port, &root, &restore).unwrap();
+    assert_eq!(book(&first)["hidden_in_book"], true);
+    assert_eq!(book(&other), other_before);
+    assert_eq!(book(&group), group_before);
 }

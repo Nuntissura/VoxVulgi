@@ -15,14 +15,15 @@ import { tidyTagName } from "./tagCatalog";
  */
 type NewRow = { name: string; kind: SubjectKind; similar: SubjectEntry[] | null; error: string; saving: boolean };
 
-export function SubjectsTab({ gallery, visible, openId, onOpenSubject, onOpenBook, onOpenSource }: {
+export function SubjectsTab({ gallery, visible, openId, onOpenSubject, onOpenBook, onOpenSources, onResearch }: {
   gallery: GalleryState;
   visible: boolean;
   /** The subject whose page shows, or null for the list. */
   openId: string | null;
   onOpenSubject: (subjectId: string | null) => void;
   onOpenBook: (subjectId: string) => void;
-  onOpenSource: (sourceKey: string, label: string) => void;
+  onResearch: (id: string) => void;
+  onOpenSources: (subjectId: string) => void;
 }) {
   const catalog = gallery.subjectsState;
   const [text, setText] = useState("");
@@ -30,7 +31,7 @@ export function SubjectsTab({ gallery, visible, openId, onOpenSubject, onOpenBoo
   useEffect(() => { if (visible) void gallery.subjects.refresh(); }, [visible, gallery.subjects]);
 
   if (openId) {
-    return <SubjectPage key={openId} subjectId={openId} gallery={gallery} onBack={() => { onOpenSubject(null); void gallery.subjects.refresh(); }} onOpenBook={onOpenBook} onOpenSource={onOpenSource} />;
+    return <SubjectPage key={openId} subjectId={openId} gallery={gallery} onBack={() => { onOpenSubject(null); void gallery.subjects.refresh(); }} onOpenBook={onOpenBook} onOpenSources={onOpenSources} onResearch={onResearch} />;
   }
 
   const entries = sortedSubjects(catalog, text);
