@@ -43,6 +43,10 @@ ${StrLoc}
 !define HEADERIMAGE "{{header_image}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
+!searchreplace VVCLI "${MAINBINARYSRCPATH}" "\${MAINBINARYNAME}.exe" "\vv.exe"
+!if "${VVCLI}" == "${MAINBINARYSRCPATH}"
+  !error "Could not resolve vv.exe beside the main binary"
+!endif
 !define BUNDLEID "{{bundle_id}}"
 !define COPYRIGHT "{{copyright}}"
 !define OUTFILE "{{out_file}}"
@@ -864,6 +868,7 @@ Section Install
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
+  File "/oname=vv.exe" "${VVCLI}"
   !insertmacro AppendInstallerLog "main_binary_written path=$INSTDIR\${MAINBINARYNAME}.exe"
 
   ; Copy resources
@@ -1023,6 +1028,7 @@ Section Uninstall
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+  Delete "$INSTDIR\vv.exe"
 
   ; Delete resources
   {{#each resources}}

@@ -70,6 +70,7 @@ import {
 import { tileCacheFreeText, tileCachePausedText, tileCacheUsedText, type TileCacheStatus } from "../shared/tiles/tileCacheStatus";
 import { SAME_VOLUME_TEXT, dataDirSavesText, type SourcebookDataDirStatus } from "../features/sourcebook/sourcebookApi";
 import { SafetyCopyPanel } from "../features/sourcebook/SafetyCopyPanel";
+import { FETCH_WORDS, FetchPausePanel } from "../features/sourcebook/FetchPausePanel";
 import { AgentSeatsPanel } from "../features/agentSeats/AgentSeatsPanel";
 import { groupDigits } from "../features/sourcebook/galleryModel";
 import {
@@ -5205,6 +5206,11 @@ export function OptionsPage() {
             </div>
             {sourcebookDataMessage ? <p role="status">{sourcebookDataMessage}</p> : null}
             <SafetyCopyPanel onDataDirChanged={setSourcebookData} />
+          </section>
+          <section className="options-setting-section" aria-labelledby="options-diagnostics-sourcebook-fetch-heading">
+            <h2 id="options-diagnostics-sourcebook-fetch-heading">Sourcebook fetching</h2>
+            <p>{FETCH_WORDS.explain}</p>
+            <FetchPausePanel />
           </section>
           <section className="options-setting-section" aria-labelledby="options-diagnostics-batch-heading">
             <h2 id="options-diagnostics-batch-heading">Batch on import</h2>

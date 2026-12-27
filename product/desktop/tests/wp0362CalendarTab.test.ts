@@ -38,6 +38,7 @@ async function openCalendar(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
   return ui;
 }
@@ -46,10 +47,10 @@ const rows = (ui: Ui) => ui.getAllByTestId("sb-cal-row");
 const byId = (ui: Ui, id: string) => ui.container.querySelector<HTMLElement>(`[data-agent-action-id="${id}"]`)!;
 const rowNamed = (ui: Ui, name: string) => rows(ui).find((row) => row.getAttribute("aria-label") === name)!;
 
-test("the tabs are Calendar, Gallery, Subjects, Brought in and the page opens on Calendar; the help button is the Calendar's", async (t) => {
+test("selecting Calendar keeps the primary tab order; the help button is the Calendar's", async (t) => {
   const ui = await openCalendar(t);
   assert.deepEqual(ui.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class"), tab.getAttribute("aria-selected")]), [
-    ["Calendar", "sb-tab-calendar", "read_only", "true"], ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Brought in", "sb-tab-brought-in", "read_only", "false"],
+    ["Tasks", "sb-tab-tasks", "read_only", "false"], ["Calendar", "sb-tab-calendar", "read_only", "true"], ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Sources", "sb-tab-sources", "read_only", "false"],
   ]);
   assert.equal(ui.getByTestId("sb-page-gallery").getAttribute("data-tab"), "calendar");
   const help = ui.getByRole("button", { name: "Help for this tab" });
@@ -63,7 +64,7 @@ test("the tabs are Calendar, Gallery, Subjects, Brought in and the page opens on
   fireEvent.click(byId(ui, "sb-cal-show-all"));
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
-  await waitFor(() => assert.equal(byId(ui, "sb-cal-show-all").getAttribute("aria-pressed"), "true"));
+  await waitFor(() => assert.equal(byId(ui, "sb-cal-show-all").getAttribute("aria-pressed"), "false"));
 });
 
 test("the top line: Who with Everyone, today in Brussels and Seoul, Events | No event yet, Show all", async (t) => {
@@ -82,8 +83,10 @@ test("the top line: Who with Everyone, today in Brussels and Seoul, Events | No 
   assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.today, 20261205, "today is the window's own day");
 });
 
-test("default view: Coming up soonest first (by first day), then the past newest first; both zones, state words, counts, by-date line and buttons", async (t) => {
+test("filtered view: Coming up soonest first (by first day), then the past newest first; both zones, state words, counts, by-date line and buttons", async (t) => {
   const ui = await openCalendar(t);
+  fireEvent.click(byId(ui, "sb-cal-show-all"));
+  await waitFor(() => assert.ok(ui.getByTestId("sb-cal-held")));
   // The answer's order (sort_day = the first day; a month event starts on its first day): the window keeps it.
   // Two events share Sun 6 Dec: their event ids break the tie (ascending in the coming block).
   const tie = ["Airport departure", "Yes24 fansign"].sort((a, b) => (hex(a) < hex(b) ? -1 : 1));
@@ -116,7 +119,7 @@ test("default view: Coming up soonest first (by first day), then the past newest
 
 test("Show all: the old job's line, the notes line, the unconfirmed rows and one folded line per year that opens", async (t) => {
   const ui = await openCalendar(t);
-  fireEvent.click(byId(ui, "sb-cal-show-all"));
+  assert.equal(byId(ui, "sb-cal-show-all").getAttribute("aria-pressed"), "true");
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-import-line")));
   const line = ui.getByTestId("sb-cal-import-line");
   assert.match(line.textContent ?? "", /^Old jobtask_cwb_isrc_0007_01K9Z8Y7X6W5V4T3S2R1Q0P9N8456 events · 418 unconfirmedConfirm the 144 from the authority listRemove these events from the calendarBring in events from an old job…$/);
@@ -134,6 +137,7 @@ test("Show all: the old job's line, the notes line, the unconfirmed rows and one
 
 test("Confirm on a row saves, says Saved with Undo, and Undo (the button or Ctrl+Z) takes it back", async (t) => {
   const ui = await openCalendar(t);
+  const before = rows(ui).length;
   fireEvent.click(within(rowNamed(ui, "Airport departure")).getByRole("button", { name: "Confirm" }));
   await waitFor(() => assert.equal(ui.getByTestId("sb-cal-status").textContent, "Saved: Airport departure is confirmed.Undo"));
   assert.deepEqual(fake.of("sourcebook.calendar.event.confirm").at(-1)?.input, { event_ids: [hex("Airport departure")], confirmed: true });
@@ -149,7 +153,7 @@ test("Confirm on a row saves, says Saved with Undo, and Undo (the button or Ctrl
   assert.deepEqual(fake.of("sourcebook.calendar.placement.set").at(-1)?.input, { event_id: hex("MMA red carpet"), action: "confirm_named" });
   fireEvent.click(within(ui.getByTestId("sb-cal-status")).getByRole("button", { name: "Undo" }));
   await waitFor(() => assert.equal(fake.of("sourcebook.calendar.undo").length, 1));
-  await waitFor(() => assert.equal(rows(ui).length, 6), "the list stays on screen while it reads again");
+  await waitFor(() => assert.equal(rows(ui).length, before), "the list stays on screen while it reads again");
 });
 
 test("a click selects a row, Up and Down move the selection, Enter and Open open the event page, ← Calendar and Esc go back", async (t) => {
@@ -178,6 +182,8 @@ test("pages of 50: the next page loads as the list scrolls to its end, from the 
   for (let index = 0; index < 60; index += 1) fake.addEvent({ event_id: hex(`bulk${index}`), name: `Event ${index}`, earliest_day: 20250101 + (index % 28), subjects: [summer] });
   for (let index = 0; index < 60; index += 1) fake.place(hex(`bulk${index}`), [fake.items[100].id], "confirmed", "operator");
   const ui = await openCalendar(t);
+  fireEvent.click(byId(ui, "sb-cal-show-all"));
+  await waitFor(() => assert.ok(ui.getByTestId("sb-cal-held")));
   await waitFor(() => assert.equal(rows(ui).length, 50));
   const list = ui.getByTestId("sb-cal-list");
   Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1_000 });
@@ -235,7 +241,6 @@ test("D13: the sticky Coming up header sits in the coming section with the upcom
   assert.deepEqual(inside, ["ODD YOUTH showcase", ...tie, "Year-end music festival"]);
   for (const name of ["MMA red carpet", "Fan sign, Yeouido"]) assert.equal(section.contains(rowNamed(ui, name)), false, `${name} is not under Coming up`);
   assert.equal(list.querySelectorAll(".sb-bhead").length, 1);
-  fireEvent.click(byId(ui, "sb-cal-show-all"));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-import-line")));
   await waitFor(() => assert.ok(rows(ui).some((row) => row.getAttribute("aria-label") === "Fansign")));
   const coming = ui.getByTestId("sb-cal-coming");

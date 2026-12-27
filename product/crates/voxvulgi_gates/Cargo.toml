@@ -14,4 +14,4 @@ hex = "0.4.3"
 url = "2.5.7"
 ureq = ">=3.2.0, <3.3.0"
 address_guard = { git = "https://github.com/Nuntissura/assets.git", rev = "513b686eb6f03003688cc30e61a358c68b3ff967" }
-host_pacing_gate = { git = "https://github.com/Nuntissura/assets.git", rev = "513b686eb6f03003688cc30e61a358c68b3ff967" }
+host_pacing_gate = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "89b8d41a679ffa615db057b9fcdad4273fd1339d" }

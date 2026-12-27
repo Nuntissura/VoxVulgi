@@ -22,6 +22,7 @@ pub mod rows;
 pub mod saves;
 pub mod schema;
 pub mod shelf;
+mod sources;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -135,9 +136,9 @@ pub const DEFAULT_ZONE: &str = "Asia/Seoul";
 pub const PLACE_BY_TITLE_DATE: bool = false;
 
 /// The kind words of an event (decision event-model; `award_show` by lead decision s0-gaps).
-pub const KINDS: [&str; 17] = [
+pub const KINDS: [&str; 18] = [
     "fansign", "music_show", "concert", "festival", "fan_meeting", "airport", "broadcast", "live", "release", "social_post", "press", "birthday", "school",
-    "sports", "pictures", "award_show", "other",
+    "sports", "pictures", "award_show", "brand_event", "other",
 ];
 
 /// True for 64 lowercase hex characters (event, import, attachment and scrape ids).

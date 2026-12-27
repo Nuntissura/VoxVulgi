@@ -103,7 +103,9 @@ impl StorePort for MemStore {
         if self.fail.load(Ordering::SeqCst) {
             return Err(StoreError::Unavailable("planted".into()));
         }
-        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), p["row"].clone());
+        let mut row = p["row"].clone();
+        row.as_object_mut().unwrap().extend(voxvulgi_kernel::text::unguarded(&p["text"]));
+        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), row);
         Ok(vec![])
     }
     fn define(&self, _: &[&str]) -> Result<(), StoreError> {

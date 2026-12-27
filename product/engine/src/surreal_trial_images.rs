@@ -15,6 +15,9 @@ use std::{
 use url::{Origin, Url};
 use uuid::Uuid;
 use crate::image_batch::CaptureOutcome;
+mod pictures;
+pub(crate) use pictures::run_pictures;
+use crate::surreal_store_text::{guard, guard_leaves, guard_value, guarded_and_raw, with_text, LIBRARY_ITEM_TEXT, PROVENANCE_TEXT};
 use crate::sourcebook_fetch_port::{self, SourcebookPorts, Unavailable, SOURCEBOOK_OWNER};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -39,6 +42,7 @@ IF $s.source_id = NONE {
 };
 LET $last = IF ($s.last_job_id ?? NONE) != NONE { SELECT VALUE status FROM ONLY type::record('job', $s.last_job_id) } ELSE { NONE };
 IF $last IN ['queued','running'] { THROW 'A Sourcebook fetch of this source is already queued or running.'; };
+IF type::is_object($picture_run) { CREATE type::record('sb_picture_run', $picture_run.run_id) CONTENT $picture_run RETURN NONE; };
 CREATE type::record('job', $id) CONTENT $job RETURN NONE;
 CREATE type::record('trial_worker_ticket', $id) SET job_id = $id, attempt_no = 1, enrolled_at_ms = $now RETURN NONE;
 UPDATE $s SET last_job_id = $id, last_queued_at_ms = $now, updated_at_ms = $now RETURN NONE;
@@ -73,7 +77,7 @@ fn sourcebook_enqueue(source_url: &str, host_key: &str, max_pages: usize) -> std
         "logs_path":format!("logs/jobs/{id}.jsonl"), "app_busy_attempts":0, "media_retry_count":0,
         "media_retry_not_before_ms":null, "target_title":format!("Sourcebook: {host_key}"), "params_json":params.to_string(),
     });
-    let vars = json!({"source_id":source_id, "source_url":source_url, "max_pages":max_pages, "now":now, "id":id, "job":job});
+    let vars = json!({"source_id":source_id, "source_url":source_url, "max_pages":max_pages, "now":now, "id":id, "job":job, "picture_run":null});
     Ok((vars, source_id, id))
 }
 
@@ -370,7 +374,14 @@ impl SurrealTrial {
     /// (decision trigger); answers {source_id, job_id, created}. The refusals answer their sentence:
     /// the store's THROW text does not reach the caller, so they are read first under the same lock.
     pub fn sourcebook_fetch_start(&self, source_url: &str, host_key: &str, max_pages: usize) -> std::result::Result<Value, String> {
-        let (vars, source_id, job_id) = sourcebook_enqueue(source_url, host_key, max_pages)?;
+        self.enqueue_sourcebook(source_url, host_key, max_pages, None)
+    }
+
+    fn enqueue_sourcebook(&self, source_url: &str, host_key: &str, max_pages: usize, run: Option<&Value>) -> std::result::Result<Value, String> {
+        let (mut vars, source_id, job_id) = sourcebook_enqueue(source_url, host_key, max_pages)?;
+        if let Some(run) = run {
+            pictures::attach(&mut vars, run, &source_id, &job_id)?;
+        }
         let _guard = self.lock_trial_work()?;
         let state = self.query("LET $s = type::record('sb_image_source', $source_id);
             RETURN { known: $s.source_id != NONE, count: (SELECT VALUE count() FROM sb_image_source GROUP ALL)[0] ?? 0,
@@ -480,6 +491,10 @@ fn now_ms() -> i64 {
         .try_into().unwrap_or(i64::MAX)
 }
 
+/// Free text the `mutate` bodies bind (WP-0372): an Instagram media id such as `post:abc` and any
+/// address or reason would otherwise be stored as a record, datetime or uuid.
+const MUTATE_TEXT: [&str; 6] = ["media_id", "source_url", "page_url", "url", "verified_url", "reason"];
+
 fn record_key(source: &CanonicalMediaSource) -> String {
     format!("{}__{}", source.service, source.media_id)
 }
@@ -521,6 +536,7 @@ pub(crate) struct Acquisition<'a> {
     sb_source_id: Option<String>,
     source_url: Option<String>,
     last_item_id: Option<String>,
+    subject_id: Option<String>, event_id: Option<String>,
     /// WP-0367: a refusal of start_source, answered by fetch_job_start as the stop failed.
     sb_refusal: Option<String>,
 }
@@ -549,7 +565,7 @@ impl<'a> Acquisition<'a> {
             subscription_id: params["source_subscription_id"].as_str().filter(|_| sb_source_id.is_none()).map(str::to_owned),
             claim_token: Uuid::new_v4().to_string(),
             source_url: params["start_urls"][0].as_str().map(str::to_owned),
-            sourcebook, sb_source_id, last_item_id: None, sb_refusal: None,
+            sourcebook, sb_source_id, last_item_id: None, sb_refusal: None, subject_id: None, event_id: None,
         }
     }
 
@@ -594,12 +610,22 @@ impl<'a> Acquisition<'a> {
         self.link_item(item["id"].as_str().ok_or_else(|| failed("Image library data was invalid"))?).map(|()| true)
     }
 
+    /// WP-0372 (VV-0372-TD-004, TD-011): the free text a body binds (`MUTATE_TEXT`, and the
+    /// `$item` and `$provenance` text leaves) travels guarded and is unguarded before the body runs.
     fn mutate(&self, body: &str, mut vars: Value) -> Result<()> {
         vars["job_id"] = json!(self.job_id);
         vars["attempt"] = json!(self.attempt);
         vars["claim_token"] = json!(self.claim_token);
         vars["now"] = json!(now_ms());
-        let sql = format!("BEGIN TRANSACTION; {RUNNING_IMAGE} {body} COMMIT TRANSACTION;");
+        for key in MUTATE_TEXT {
+            if vars.get(key).is_some() { vars[key] = guard_value(&vars[key]); }
+        }
+        if let Some(item) = vars.get_mut("item") { guard_leaves(item, LIBRARY_ITEM_TEXT); }
+        if let Some(provenance) = vars.get_mut("provenance") { guard_leaves(provenance, PROVENANCE_TEXT); }
+        let unguard: String = MUTATE_TEXT.iter().map(|key| format!("LET ${key} = $vv_text(${key});\n")).collect();
+        let sql = with_text(&format!("BEGIN TRANSACTION; {unguard}
+            LET $item = $vv_strip($item, $vv_item_text); LET $provenance = $vv_strip($provenance, $vv_provenance_text);
+            {RUNNING_IMAGE} {body} COMMIT TRANSACTION;"));
         self.store.query(&sql, vars).map_err(failed)?;
         Ok(())
     }
@@ -624,15 +650,19 @@ impl<'a> Acquisition<'a> {
     fn source_rows(&self, urls: &[String]) -> Result<(Vec<Value>, Vec<Value>)> {
         let keys = urls.iter().map(|url| canonical(url).map(|source| record_key(&source)))
             .collect::<Result<Vec<_>>>()?;
+        // WP-0372 (VV-0372-TD-005): the guarded and the raw addresses, so rows stored typed before
+        // the guard are still found.
+        let (guarded, _) = guarded_and_raw(urls.iter().map(String::as_str));
         let rows = self.store.query("
-            LET $aliases = SELECT VALUE string::concat(service,'__',media_id) FROM media_source_alias WHERE source_url IN $urls;
+            LET $url_keys = array::concat($urls_g.map(|$x| string::slice($x, 1)), $urls);
+            LET $aliases = SELECT VALUE string::concat(service,'__',media_id) FROM media_source_alias WHERE source_url IN $url_keys;
             SELECT * FROM array::distinct(array::concat($keys,$aliases)).map(|$key| type::record('media_source_identity',$key));
-            SELECT vv_id, file_status FROM library_item WHERE source_uri IN $urls;
-        ", json!({"urls":urls,"keys":keys})).map_err(failed)?;
-        let mut identities = rowset(&rows, 1)?.to_vec();
+            SELECT vv_id, file_status FROM library_item WHERE source_uri IN $url_keys;
+        ", json!({"urls":urls,"urls_g":guarded,"keys":keys})).map_err(failed)?;
+        let mut identities = rowset(&rows, 2)?.to_vec();
         self.release_ended_owners(&mut identities)?;
         let ids = identities.iter().filter_map(|row| row["library_item_id"].as_str()).collect::<Vec<_>>();
-        let mut items = rowset(&rows, 2)?.to_vec();
+        let mut items = rowset(&rows, 3)?.to_vec();
         if !ids.is_empty() {
             let linked = self.store.query("SELECT vv_id, file_status FROM $ids.map(|$id| type::record('library_item',$id));",
                 json!({"ids":ids})).map_err(failed)?;
@@ -694,8 +724,9 @@ impl<'a> Acquisition<'a> {
         }
         let different_source = |row: &Value| row["service"].as_str() != Some(source.service.as_str())
             || row["media_id"].as_str() != Some(source.media_id.as_str());
-        let aliases = self.store.query("SELECT service, media_id FROM media_source_alias WHERE source_url=$url;",
-            json!({"url":url})).map_err(failed)?;
+        let aliases = self.store.query("SELECT service, media_id FROM media_source_alias
+            WHERE source_url IN array::concat([string::slice($url_g, 1)], [$url]);",
+            json!({"url":url,"url_g":guard(url)})).map_err(failed)?;
         if rowset(&aliases, 0)?.iter().any(different_source)
             || identities.iter().any(|row| different_source(row) && (row["library_item_id"].is_string()
                 || row["active_job_id"].is_string())) {
@@ -774,6 +805,7 @@ impl ImageAcquisition for Acquisition<'_> {
         let source = canonical(known.and_then(|row| row["canonical_url"].as_str()).unwrap_or(&urls[0]))?;
         if let Some(admission) = item_admission(&items)? {
             if let Some(item_id) = items.iter().find_map(|row| row.get("vv_id").filter(|id| id.is_string())) {
+                self.last_item_id = item_id.as_str().map(str::to_owned);
                 self.record_member(&source, page_url, item_id,
                     if admission == ImageAdmission::Deleted { "operator_deleted" } else { "materialized" })?;
             }
@@ -980,7 +1012,8 @@ impl ImageAcquisition for Acquisition<'_> {
             return Ok(Some(CaptureOutcome::Stop(stop)));
         };
         let (source_id, source_url) = (self.sb_source_id.clone().unwrap_or_default(), self.source_url.clone().unwrap_or_default());
-        let input = CaptureInput { job_id: self.job_id, source_id: &source_id, source_url: &source_url, page_link: page_url,
+        let (subject, event) = (self.subject_id.clone(), self.event_id.clone());
+        let input = CaptureInput { subject_id: subject.as_deref(), event_id: event.as_deref(), job_id: self.job_id, source_id: &source_id, source_url: &source_url, page_link: page_url,
             picture_link: picture_url, bytes, scrape_id: digest, type_hint: ext.trim_start_matches('.') };
         let capture = &ports.capture;
         let not_saved = |sentence: String| Some(CaptureOutcome::Stop(FetchStop { reason: StopReason::NotSaved, host: String::new(), wake_at_ms: None, rule: None, sentence }));

@@ -47,7 +47,7 @@ fn step_of(name: &str) -> Option<CaptureStep> {
 
 /// The child: a host on the parent's store and profile, the ports with the aborting observer, the workers, the
 /// start of the fixture page. Without a crash point it runs the job to its end and writes the job id it waited for.
-fn child() -> ! {
+fn child(test: &str) -> ! {
     let root = PathBuf::from(std::env::var(ROOT).unwrap());
     let profile = root.join("profile");
     let page = std::env::var(PAGE).unwrap();
@@ -74,7 +74,20 @@ fn child() -> ! {
     store.prepare_desktop_worker_queue().expect("queue recovery");
     let workers = SurrealTrialWorkers::start(&store, &profile.canonicalize().unwrap(), Some(&origin), false).expect("child workers");
     // A recovered attempt of the crashed job may already be queued: then its source answers BUSY and that job is the rerun.
-    let job_id = match call(&host, "sourcebook.fetch.start", json!({"source_url": page, "max_pages": 2}), Some(&op())) {
+    let job_id = if test == PICTURE_TEST {
+        let port: &dyn StorePort = store.as_ref();
+        if step.is_some() {
+            use voxvulgi_sourcebook_host::{CancelFlag, CommandRequest, Surface};
+            let subject = call(&host, "sourcebook.subject.define", json!({"subject_id":null,"kind":"person","names":[{"name":"Crash fixture","match":true}],
+                "begin_date":null,"expected_rev":0,"confirm_duplicate":true}), Some(&op())).unwrap();
+            host.dispatch(CommandRequest {
+                command: "sourcebook.pictures.get".into(), actor: "picture-seat".into(), actor_verified: true, surface: Surface::Bridge,
+                operation_id: Some(op()), cancel: CancelFlag::new(), input: json!({"subject_id":subject["subject_id"],
+                    "items":[{"picture_link":format!("{origin}media/photo_crash.jpg"), "page_link":page}]}),
+            }).unwrap();
+        }
+        port.read("SELECT VALUE job_id FROM sb_picture_run;", json!({})).unwrap()[0][0].as_str().unwrap().to_owned()
+    } else { match call(&host, "sourcebook.fetch.start", json!({"source_url": page, "max_pages": 2}), Some(&op())) {
         Ok(answer) => answer["job_id"].as_str().unwrap().to_owned(),
         Err(error) => {
             assert_eq!(error.code, voxvulgi_sourcebook_host::ErrorCode::Busy, "{error:?}");
@@ -82,7 +95,7 @@ fn child() -> ! {
             let rows = port.read("SELECT VALUE last_job_id FROM sb_image_source WHERE source_url = $u;", json!({"u": page})).unwrap();
             rows[0][0].as_str().unwrap().to_owned()
         }
-    };
+    }};
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
         let port: &dyn StorePort = store.as_ref();
@@ -172,6 +185,7 @@ impl Crashed {
 /// real startup routine. `before_repair` may change the state first (the lost-name case).
 fn crash(test: &str, step: &str, seed: u8, first_link_same_bytes: bool, before_repair: impl FnOnce(&Rig, &str)) -> Crashed {
     let rig = Rig::memory(test);
+    if test == PICTURE_TEST { queue_open(&rig); }
     let fixture = Fixture::start();
     let bytes = jpeg(seed, 5_000 + seed as usize);
     let scrape = sha(&bytes);
@@ -207,10 +221,32 @@ fn crash(test: &str, step: &str, seed: u8, first_link_same_bytes: bool, before_r
 
 fn parent_or_child(test: &str, run: impl FnOnce()) {
     if std::env::var_os(STEP).is_some() {
-        child();
+        child(test);
     }
     run();
-    let _ = test;
+}
+
+const PICTURE_TEST: &str = "wp0373_pictures_crash_after_engine_commit";
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server and child processes"]
+fn wp0373_pictures_crash_after_engine_commit() {
+    parent_or_child(PICTURE_TEST, || {
+        let c = crash(PICTURE_TEST, "EngineCommitted", 78, false, |rig, _| {
+            assert_eq!(count(rig, "library_item"), 1);
+            assert_eq!(count(rig, "sb_book_item"), 0);
+        });
+        let job = c.rerun(PICTURE_TEST);
+        assert_eq!(Some(&job), c.crash_job.as_ref());
+        assert_registered_by_crawler(&c, &job);
+        assert_eq!(c.fixture.requests("/media/photo_crash.jpg"), 1);
+        assert_eq!(count(&c.rig, "sb_picture_run"), 1);
+        assert_eq!(c.rig.sql("SELECT VALUE pictures FROM sb_meta WHERE kind = 'toolbox_day' AND actor = 'picture-seat';", json!({}))[0], json!([1]));
+        assert_eq!(c.rig.sql("SELECT VALUE added_by FROM sb_book_item WHERE in_book = true;", json!({}))[0], json!(["picture-seat"]));
+        let state = c.rig.sql("SELECT VALUE items_json FROM sb_picture_run;", json!({}));
+        let items: Value = serde_json::from_str(state[0][0].as_str().unwrap()).unwrap();
+        assert_eq!(items[0]["status"], "known", "{items}");
+    });
 }
 
 /// The crawler registered the item at the store path (finalize_guarded), not a local import.

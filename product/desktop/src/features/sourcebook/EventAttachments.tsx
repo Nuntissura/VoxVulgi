@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SB_IDS, groupDigits, idFor } from "./galleryModel";
-import { toSourcebookError } from "./sourcebookApi";
+import { RUN_POLL_MS, sourcebookInvoke, sourcebookWrite, toSourcebookError } from "./sourcebookApi";
 import type { SetStatus } from "./UnplacedShelf";
 import {
   MAX_ATTACHMENTS,
@@ -20,6 +20,7 @@ import {
   toBase64,
   type AttachmentAddAnswer,
   type EventAttachment,
+  type EventSubject,
 } from "./calendarApi";
 
 /**
@@ -232,5 +233,120 @@ export function EventAttachments({ eventId, attachments, active, setStatus, onCh
       <button type="button" data-agent-action-id={SB_IDS.eventAttachCancel} data-agent-effect-class="read_only" onClick={() => { setFormOpen(false); setLink(""); setRefused(null); }}>Cancel</button>
     </div> : null}
     <div className="sb-pastezone" role="note" aria-label="Paste target"><strong>Ctrl+V</strong><span>on this page attaches a link or a picture; text is not read.</span></div>
+  </section>;
+}
+
+type PictureRun = { state: string; items: { status: string; reason?: string }[] };
+
+export function EventHandIn({ eventId, subjects, active, onFiled }: {
+  eventId: string; subjects: EventSubject[]; active: boolean; onFiled: () => void;
+}) {
+  const available = subjects.filter(s => s.listed !== false);
+  const [selected, setSelected] = useState("");
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState("");
+  const [picture, setPicture] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [run, setRun] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [count, setCount] = useState<number | null>();
+  const [refresh, setRefresh] = useState(0);
+  const filed = useRef(onFiled);
+  filed.current = onFiled;
+  const subject = available.length === 1 ? available[0].subject_id : available.find(s => s.subject_id === selected)?.subject_id;
+
+  useEffect(() => {
+    setCount(undefined);
+    if (!active || !subject) return;
+    let live = true;
+    sourcebookInvoke<{ operator_week_new: number }>("sourcebook.dig.report", { subject_id: subject, event_id: eventId, limit: 1 })
+      .then(reply => { if (live) setCount(reply.operator_week_new ?? null); })
+      .catch(() => { if (live) setCount(null); });
+    return () => { live = false; };
+  }, [active, eventId, subject, refresh]);
+
+  useEffect(() => {
+    if (!active || !run || !busy) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const { state, items } = await sourcebookInvoke<PictureRun>("sourcebook.run.status", { run_id: run });
+        if (!live) return;
+        if (state === "queued" || state === "running") {
+          setNotice(state === "queued" ? "Queued…" : "Fetching picture…");
+          timer = setTimeout(check, RUN_POLL_MS);
+          return;
+        }
+        setBusy(false);
+        setRun("");
+        setNotice("");
+        const item = items[0];
+        if (item?.status !== "new" && item?.status !== "known") {
+          setError(item?.reason || "Picture could not be filed.");
+          return;
+        }
+        setNotice(item.status === "new" ? "New picture filed." : "Already known. No new credit.");
+        setPicture("");
+        setRefresh(n => n + 1);
+        filed.current();
+      } catch (reason) {
+        if (live) { setBusy(false); setNotice(""); setError(toSourcebookError(reason).message); }
+      }
+    }
+    void check();
+    return () => { live = false; clearTimeout(timer); };
+  }, [active, run, busy]);
+
+  async function submit() {
+    setError("");
+    setNotice("");
+    if (run) { setBusy(true); return; }
+    if (!subject || !isOneLink(page) || !isOneLink(picture) || page.trim() === picture.trim()) {
+      setError("Choose a subject and enter separate public page and original picture URLs.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await sourcebookWrite<{ run_id: string }>("sourcebook.pictures.get", {
+        subject_id: subject, event_id: eventId, items: [{ page_link: page.trim(), picture_link: picture.trim() }],
+      }, "calendar");
+      setRun(result.run_id);
+    } catch (reason) {
+      setBusy(false);
+      setError(toSourcebookError(reason).message);
+    }
+  }
+
+  if (!available.length) return null;
+  const locked = busy || !!run;
+  return <section className="sb-evsec" aria-label="Handed in">
+    <h3>Handed in
+      <button type="button" className="sb-btn-small" aria-expanded={open} data-agent-action-id="sb-hand-open" data-agent-effect-class="read_only"
+        onClick={() => setOpen(!open)}>I found one you missed…</button>
+    </h3>
+    <div className="sb-bdline">
+      {available.length > 1 && <select aria-label="Hand-in subject" value={subject ?? ""} disabled={locked}
+        data-agent-action-id="sb-hand-subject" data-agent-effect-class="read_only" data-agent-input-kind="select"
+        onChange={e => { setSelected(e.currentTarget.value); setError(""); setNotice(""); }}>
+        <option value="">Choose subject…</option>
+        {available.map(s => <option key={s.subject_id} value={s.subject_id}>{s.name}</option>)}
+      </select>}
+      {subject && (count === null ? <span>Weekly count unavailable</span> :
+        <span data-testid="sb-hand-count">Pictures you found that we missed · {count == null ? "…" : groupDigits(count)} since Monday (UTC)</span>)}
+    </div>
+    {open && <div>
+      <div className="sb-attform"><label htmlFor="sb-hand-page">Source page</label>
+        <input id="sb-hand-page" type="text" value={page} disabled={locked} data-agent-action-id="sb-hand-page" data-agent-effect-class="read_only" data-agent-input-kind="text" onChange={e => setPage(e.currentTarget.value)} />
+      </div>
+      <div className="sb-attform"><label htmlFor="sb-hand-picture">Original picture URL</label>
+        <input id="sb-hand-picture" type="text" value={picture} disabled={locked} data-agent-action-id="sb-hand-picture" data-agent-effect-class="read_only" data-agent-input-kind="text" onChange={e => setPicture(e.currentTarget.value)} />
+        <button type="button" disabled={busy || !subject} data-agent-action-id="sb-hand-submit" data-agent-effect-class="external_probe"
+          onClick={() => void submit()}>{run ? "Check status" : "Fetch picture"}</button>
+      </div>
+    </div>}
+    {error && <p data-testid="sb-hand-error" role="alert">{error}</p>}
+    {notice && <p data-testid="sb-hand-status" role="status">{notice}</p>}
   </section>;
 }

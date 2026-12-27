@@ -92,7 +92,7 @@ function rowHeight(row: { parts: string[]; mark: { label: string; glyph: "dug" |
   const textLine = cl2Rem * ROOT * cmainLine;
   const line2 = flexHeight([...row.parts.map((part) => ({ width: textWidth(part, cl2Rem), height: textLine, text: true })), markItem], width, gap, textLine);
   const line1 = calRem * ROOT * cmainLine;
-  const line3 = row.byDate ? Math.max(textLine, num(rule(".sb-page .sb-cl3 button"), "min-height")) : 0;
+  const line3 = row.byDate ? Math.max(textLine, num(rule(".sb-page .sb-cl2 button, .sb-page .sb-cl3 button"), "min-height")) : 0;
   const crow = rule(".sb-crow");
   const content = line1 + line2.height + line3;
   // Every column is shorter: the 56 px tiles, the day column's two or three lines, the buttons.
@@ -213,6 +213,7 @@ async function open(t: TestContext, width: number, height: number) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => width);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.container.querySelector("[data-testid='sb-cal-row-depth']") !== null));
   return ui;
 }

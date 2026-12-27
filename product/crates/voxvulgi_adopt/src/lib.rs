@@ -14,6 +14,7 @@ pub mod claims;
 pub mod commands;
 pub mod fetched;
 pub mod fetched_repair;
+pub mod filing;
 pub mod fs;
 pub mod job;
 pub mod lists;

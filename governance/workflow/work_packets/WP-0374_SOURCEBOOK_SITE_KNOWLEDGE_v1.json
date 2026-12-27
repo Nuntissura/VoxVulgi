@@ -1,0 +1,42 @@
+{
+  "id": "WP-0374",
+  "version": 1,
+  "title": "Sourcebook shared site knowledge",
+  "status": "DONE",
+  "owner": "Codex",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0374_SOURCEBOOK_SITE_KNOWLEDGE_v1_REFINEMENT.md",
+  "depends_on": [
+    "WP-0373"
+  ],
+  "scope": "Public sources only. Existing pace and yield, separate historical hints. No autonomous network calls from findings.",
+  "acceptance": [
+    "Read historical hints separately. Save bounded findings on known sites. Preserve other observations, counters and waits.",
+    "Allow agents to append findings with actor and date. Show canonical account or URL, aliases, locale, tags, resolution, pagination and dead ends. Reject conflicts and foreign evidence.",
+    "Reuse across two subjects without attaching a source, identity or decision. Check restart, independent reads, hidden desktop, visual debugger and unchanged version."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0374-MT-01",
+      "title": "Site observations",
+      "files": "subjects profile and toolbox",
+      "proof": "Read historical hints separately. Save bounded findings on known sites. Preserve other observations, counters and waits.",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0374-MT-02",
+      "title": "Seat and CLI",
+      "files": "vv and desktop bridge, manual",
+      "proof": "Allow agents to append findings with actor and date. Show canonical account or URL, aliases, locale, tags, resolution, pagination and dead ends. Reject conflicts and foreign evidence.",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0374-MT-03",
+      "title": "Cross-subject proof",
+      "files": "host tests and package",
+      "proof": "Reuse across two subjects without attaching a source, identity or decision. Check restart, independent reads, hidden desktop, visual debugger and unchanged version.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Record results in wp_runs/WP-0374/summary.md and synchronize board, packet and MTs."
+}

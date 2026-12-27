@@ -54,7 +54,8 @@ pub enum CommitOutcome {
     Stale { current: Vec<(String, u64)> },
 }
 
-/// The conditional commit of the contract's commit_shape, for one table.
+/// The conditional commit of the contract's commit_shape, for one table; free text (`$r.text`)
+/// is stored through `string::slice` (WP-0372, `voxvulgi_kernel::text`).
 macro_rules! commit_sql {
     ($table:literal) => {
         concat!(
@@ -62,7 +63,9 @@ macro_rules! commit_sql {
             $table,
             "', $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('",
             $table,
-            "', $r.key) MERGE $r.fields RETURN NONE; }; }; RETURN $current;"
+            "', $r.key) MERGE ",
+            voxvulgi_kernel::text_merge!(),
+            " RETURN NONE; }; }; RETURN $current;"
         )
     };
 }
@@ -165,11 +168,25 @@ pub fn check_chunk_bytes(entries: &[EntryDraft]) -> Result<(), SbError> {
 }
 
 /// `(params {rows}, expected)` of a conditional commit (public from WP-0361 for `voxvulgi_subjects`).
+/// WP-0372: each row's free text moves from `fields` to the guarded `text`
+/// (`voxvulgi_kernel::text::split_text`); the fold the tag commit checks (`fold_check`, taken out
+/// of `fields`, else `name_fold`) rides as `fold` (guarded) and `fold_raw` (unguarded) for its
+/// dual compare (VV-0372-TD-005).
 pub fn rows_param(rows: Vec<(String, u64, Value)>) -> (Value, Vec<(String, u64)>) {
     let expected = rows.iter().map(|(key, rev, _)| (key.clone(), *rev)).collect();
     let rows: Vec<Value> = rows
         .into_iter()
-        .map(|(key, expected_rev, fields)| json!({"key": key, "expected_rev": expected_rev, "fields": fields}))
+        .map(|(key, expected_rev, mut fields)| {
+            let check = fields.as_object_mut().and_then(|f| f.remove("fold_check")).or_else(|| fields.get("name_fold").cloned());
+            let mut text = Value::Null;
+            voxvulgi_kernel::text::split_text(&mut fields, &mut text);
+            let mut row = json!({"key": key, "expected_rev": expected_rev, "fields": fields, "text": text});
+            if let Some(fold) = check.filter(Value::is_string) {
+                row["fold"] = voxvulgi_kernel::text::text_leaves(&fold);
+                row["fold_raw"] = fold;
+            }
+            row
+        })
         .collect();
     (json!({ "rows": rows }), expected)
 }
@@ -187,6 +204,15 @@ pub(crate) mod test_support {
             actor_verified: true,
             at_ms: 1_764_000_000_000,
         }
+    }
+
+    /// A row's stored view: its fields with its guarded text as the commit stores it (WP-0372).
+    pub fn stored(row: &Value) -> Value {
+        let mut fields = row["fields"].clone();
+        if let Some(map) = fields.as_object_mut() {
+            map.extend(voxvulgi_kernel::text::unguarded(&row["text"]));
+        }
+        fields
     }
 
     pub fn identity(id: &str) -> ItemIdentity {

@@ -46,8 +46,8 @@ async function showAll(t: TestContext, probe?: ReturnType<typeof bridgeProbe>["p
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.method(console, "log", () => undefined);
   const ui = probe ? render(createElement(Harness, { probe })) : render(createElement(SourcebookPage, { visible: true }));
+  if (!probe) fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-list")));
-  fireEvent.click(ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-cal-show-all"]')!);
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-import-line")));
   return ui;
 }

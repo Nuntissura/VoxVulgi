@@ -136,7 +136,7 @@ fn run(acquisition: &mut Acquisition<'_>, params: &Value, folder: &Path) -> Imag
 }
 
 fn picture_input<'a>(bytes: &'a [u8]) -> CaptureInput<'a> {
-    CaptureInput {
+    CaptureInput { subject_id: None, event_id: None,
         job_id: "job-1", source_id: "source", source_url: "http://127.0.0.1:9/", page_link: "http://127.0.0.1:9/",
         picture_link: "http://127.0.0.1:9/one.jpg", bytes, scrape_id: "0", type_hint: "jpg",
     }

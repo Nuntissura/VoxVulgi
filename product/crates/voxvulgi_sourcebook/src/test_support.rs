@@ -199,7 +199,7 @@ impl StorePort for FakeStore {
                 }).collect()
             }
             s if s == find::NOTE_FIND_SQL => {
-                let needle = text(&params["needle"]);
+                let needle: String = text(&params["needle"]).chars().skip(1).collect();
                 vec![json!(t.sb_note.values().filter(|n| n["target_kind"] == "item" && text(&n["text"]) != "" && text(&n["text"]).to_lowercase().contains(&needle))
                     .map(|n| n["target_id"].clone()).collect::<Vec<_>>())]
             }
@@ -217,8 +217,8 @@ impl StorePort for FakeStore {
         let rows = params["rows"].as_array().cloned().unwrap_or_default();
         let held: Vec<bool> = rows.iter().map(|r| {
             let f = &r["fields"];
-            sql == TAG_COMMIT_SQL && f["sb_state"] == "active" && !f["name_fold"].is_null()
-                && t.tag.iter().any(|(key, row)| key != r["key"].as_str().unwrap() && row["kind"] == f["kind"] && row["name_fold"] == f["name_fold"] && row["sb_state"] == "active")
+            sql == TAG_COMMIT_SQL && f["sb_state"] == "active" && !r["fold_raw"].is_null()
+                && t.tag.iter().any(|(key, row)| key != r["key"].as_str().unwrap() && row["kind"] == f["kind"] && row["name_fold"] == r["fold_raw"] && row["sb_state"] == "active")
         }).collect();
         let table = if sql == TAG_COMMIT_SQL { &mut t.tag } else if sql == LINK_COMMIT_SQL { &mut t.links } else { panic!("unknown commit {sql}") };
         let current: Vec<u64> = rows.iter().zip(&held).map(|(r, held)| if *held { FOLD_HELD_REV } else {
@@ -229,6 +229,7 @@ impl StorePort for FakeStore {
             for row in &rows {
                 let slot = table.entry(row["key"].as_str().unwrap().to_owned()).or_insert_with(|| json!({}));
                 merge(slot, &row["fields"]);
+                merge(slot, &Value::Object(voxvulgi_kernel::text::unguarded(&row["text"])));
             }
         }
         Ok(vec![Value::Null, Value::Null, json!(current)])

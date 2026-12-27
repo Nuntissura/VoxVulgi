@@ -196,6 +196,18 @@ export const SB_IDS = {
   viewerBroughtIn: "sb-viewer-brought-in",
   viewerOldList: "sb-viewer-old-list",
   viewerBroughtInCopy: "sb-viewer-brought-in-copy.",
+  // WP-0373 pause of all Sourcebook fetching, MT-03 (Options > Diagnostics > Sourcebook fetching).
+  fetchPause: "sb-fetch-pause",
+  // WP-0373 MT-01: "Add a source…" on the subject page (the button, the three fields, Add and Cancel) and Unlink on a row of the
+  // other-sources list (a prefix for a source key). The area is sb-source, so none starts with a WP-0361 prefix (sb-subject,
+  // sb-subjects, sb-link, sb-book); the block sits above the WP-0363 and WP-0362 blocks.
+  sourceAddOpen: "sb-source-add-open",
+  sourceAddKind: "sb-source-add-kind",
+  sourceAddLink: "sb-source-add-link",
+  sourceAddNote: "sb-source-add-note",
+  sourceAddSave: "sb-source-add-save",
+  sourceAddCancel: "sb-source-add-cancel",
+  sourceUnlink: "sb-source-unlink.",
   // WP-0363 decision ui-ids (interface.ui_ids): the row's depth mark (a prefix for an event id), Check again on the event page and
   // the subject page's out-of-reach block and pick list (prefixes for a source key end in "."). Above the WP-0362 block, whose keys
   // from tabCalendar to the end belong to WP-0362; none starts with sb-subject, sb-subjects, sb-link or sb-book.
@@ -207,6 +219,10 @@ export const SB_IDS = {
   oorConfirm: "sb-oor-confirm",
   oorClose: "sb-oor-close",
   oorUnlink: "sb-oor-unlink.",
+  tabTasks: "sb-tab-tasks",
+  tabSources: "sb-tab-sources",
+  taskHelp: "sb-task-help",
+  sourcesHelp: "sb-sources-help",
   // WP-0362 decision ui-ids with decision s0-gaps (8, 9): the Calendar tab, the event page, No event yet, attach from batch, the
   // viewer's events and the gallery's Event, When and Where filters. Ids ending in "-" or "." are prefixes for an event id, a
   // YYYYMMDD day, a field name, a year-month or a 1-based number; every id is unique on its screen.

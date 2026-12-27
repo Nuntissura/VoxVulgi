@@ -1,0 +1,13 @@
+[package]
+name = "voxvulgi_budget"
+description = "Sourcebook toolbox base (WP-0373): who calls a tool, the callers' day budgets and running-read limits, and the toolbox clock; no engine, no network"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

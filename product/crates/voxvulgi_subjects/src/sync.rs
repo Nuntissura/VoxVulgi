@@ -267,7 +267,8 @@ impl Cache {
 }
 
 fn linked_sources(port: &dyn StorePort, subject_id: &str) -> Result<Vec<SourceRow>, SbError> {
-    let keys: Vec<String> = links_of(port, subject_id)?.into_iter().filter(|l| l.linked).map(|l| l.source_key).collect();
+    // WP-0373 (VV-0373-TD-003): a listing of `sourcebook.source.add` brings nothing into a book
+    let keys: Vec<String> = links_of(port, subject_id)?.into_iter().filter(|l| l.counts()).map(|l| l.source_key).collect();
     Ok(sources(port, &keys)?.into_iter().filter(|s| s.state != OUT_OF_REACH).collect()) // never read (WP-0363)
 }
 
@@ -594,11 +595,12 @@ pub fn link_sources(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str,
     let keys: Vec<String> = links.iter().map(|(l, _)| source_key(&l.link)).collect();
     // WP-0363: every entry is checked before the first save; an old job's account is linked as it is.
     let rows: HashMap<String, SourceRow> = sources(port, &keys)?.into_iter().map(|r| (r.source_key.clone(), r)).collect();
-    let out_of_reach = |key: &String| rows.get(key).is_some_and(|r| r.state == OUT_OF_REACH);
+    // WP-0373: an X account only an agent or the operator listed is no old job's account
+    let out_of_reach = |key: &String| rows.get(key).is_some_and(|r| r.state == OUT_OF_REACH && !r.listed_only());
     if links.iter().zip(&keys).any(|((l, _), k)| !SERVICES.contains(&l.service.as_str()) && !out_of_reach(k)) {
         return Err(SbError::invalid_input("Only accounts named in a brought-in old job can be linked as out of reach."));
     }
-    let new = keys.iter().filter(|k| link_row(port, subject_id, k).ok().flatten().is_none_or(|r| !r.linked)).collect::<BTreeSet<_>>().len();
+    let new = keys.iter().filter(|k| link_row(port, subject_id, k).ok().flatten().is_none_or(|r| !r.counts())).collect::<BTreeSet<_>>().len();
     check_source_room(port, subject_id, new)?;
     let mut out = LinkOutcome::default();
     for ((link, label), key) in links.iter().zip(&keys) {
@@ -658,7 +660,7 @@ pub fn run_unlink(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str, s
             continue;
         }
         // a source still linked to the person herself stays hers
-        let own_keys: BTreeSet<String> = if group_side { links_of(port, &target)?.into_iter().filter(|l| l.linked).map(|l| l.source_key).collect() } else { BTreeSet::new() };
+        let own_keys: BTreeSet<String> = if group_side { links_of(port, &target)?.into_iter().filter(|l| l.counts()).map(|l| l.source_key).collect() } else { BTreeSet::new() };
         let wants: Vec<Want> = book_rows_every(port, &target)?
             .into_iter()
             .filter(|r| if group_side { r.basis.group_sources.iter().any(|k| keys.contains(k) && !own_keys.contains(k)) } else { r.basis.sources.iter().any(|k| keys.contains(k)) })

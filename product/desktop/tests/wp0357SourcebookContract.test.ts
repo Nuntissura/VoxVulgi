@@ -1,3 +1,4 @@
+import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +27,7 @@ test("Sourcebook and shared files stay off the Media Library page, base64 tiles 
     assert.doesNotMatch(text, /@tauri-apps\/api\/event/, `${path} must not subscribe to backend events`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, path);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${path} must not use card UI`);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(/, `${path} must not move focus or scroll on its own`);
+    assert.doesNotMatch(outsideTabKeyFocus(path, text), /\.focus\(|scrollIntoView|\.scrollTo\(/, `${path} must not move focus or scroll on its own`);
   }
 });
 

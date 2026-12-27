@@ -1,5 +1,14 @@
 {
   "id": "WP-0368",
+  "alignment": {
+    "id": "WP-0368-ALIGN-01",
+    "date": "2026-12-26",
+    "state": "planning_amendment",
+    "plan": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#summer-first",
+    "precedence": "Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.",
+    "scope": "Scheduled walks follow the Summer trial and S4. Reuse WP-0373 live controls, WP-0374 site knowledge and WP-0376 events. Preserve the authorized Spike 11 control-page check and site selection.",
+    "verify": "Resume a paginated walk after a wait. Compare visit evidence and hashes against a manual pass. No second switch or duplicate capture."
+  },
   "version": 1,
   "title": "Sourcebook packet 12: first dig on one public site. A shipped site profile and a lister read the site's listing to its end in slices (200 pages or 10 minutes); the Sourcebook clock (beside the existing 60-second image-source scan) starts slices, every 5 minutes while a walk is unfinished and 7 days after; a settle call outside the engine's write lock records walk ends, cursors and next times; walks feed the colours (crawler walks replace nothing they do not measure); manual actions (Dig deeper, Check now, re-walk) skip only the interval and never a pause or a wait; Waiting and Dig deeper appear on events; a summary line of new finds tops the Calendar; live fetching is switched on for site profiles only, after spike 11 and a live canary.",
   "status": "BACKLOG",
@@ -229,7 +238,8 @@
     "A32. Window-only consent (review B3; recheck 4): on an installed-kind profile, sourcebook.site_source.add for a new site and sourcebook.site.consent grant/revoke/enable_live are refused through /agent/command with the full bridge token (NOT_PERMITTED, sentence 'The operator approves a site from the window.') and with a seat key; their controls carry no agent action id there, so ui_audit lists none and /agent/ui_action cannot reach them; they succeed from the window path; refusal rows in the trace.",
     "A33. Waiting kinds of packet 12 (review M9): source_blocked, site_consent_needed and disk_low each enter and leave the set on fixtures; a host wait after a 429 shows 'next try HH:MM' and is not a Waiting item; sourcebook.summary's waiting count equals an independent read.",
     "A34. Disk stop (review m7): with the data-disk free space below the collecting limit (fixture-injected free-space reading), no clock-started slice begins, a running slice ends cut_off with its cursor kept, and disk_low is Waiting.",
-    "A35. Consent record (review M18): one record per site; a second subject or query on a consented site needs no new yes; revoke stops walks at that site at the next request; journaled and restored."
+    "A35. Consent record (review M18): one record per site; a second subject or query on a consented site needs no new yes; revoke stops walks at that site at the next request; journaled and restored.",
+    "WP-0368-ALIGN-01. Resume a paginated walk after a wait. Compare visit evidence and hashes against a manual pass. No second switch or duplicate capture."
   ],
   "microtasks": [
     {

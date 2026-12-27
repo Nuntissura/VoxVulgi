@@ -127,6 +127,15 @@ impl Host {
         let fetch_index_ms = index_started.elapsed().as_millis() as u64;
         let index_started = Instant::now();
         store.define(voxvulgi_gates::GATE_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        for tables in [voxvulgi_pictures::SCHEMA, voxvulgi_pictures::filing::SCHEMA, voxvulgi_pictures::review::SCHEMA] { store.define(tables).map_err(|e| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(e).message))?; }
+        store.define(&[
+            "DEFINE TABLE IF NOT EXISTS sb_requirement TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+            "DEFINE TABLE IF NOT EXISTS sb_frame TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+            "DEFINE TABLE IF NOT EXISTS sb_named_task TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+            "DEFINE INDEX IF NOT EXISTS idx_sb_named_task_revision ON sb_named_task FIELDS task_id, revision UNIQUE;",
+            "DEFINE INDEX IF NOT EXISTS idx_sb_named_task_binding ON sb_named_task FIELDS binding_key UNIQUE;",
+        ]).map_err(|e| format!("Sourcebook task or frame schema failed: {}", voxvulgi_kernel::SbError::from(e).message))?;
+        store.define(voxvulgi_toolbox::TOOLBOX_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let gate_index_ms = index_started.elapsed().as_millis() as u64;
         let _ = VIOLATION_TRACE.set(Arc::clone(&trace));
         lock_order::set_violation_sink(report_violation);
@@ -164,6 +173,7 @@ impl Host {
             started_ms: now_ms(),
             book_opens: Mutex::default(),
             queue_runs: AtomicBool::new(false),
+            video_workers: OnceLock::new(),
             fetch: Default::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));

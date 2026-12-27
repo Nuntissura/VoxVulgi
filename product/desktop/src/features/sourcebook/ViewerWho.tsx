@@ -3,6 +3,7 @@ import type { GalleryState } from "./Gallery";
 import { SB_IDS, formatDay, idFor, type GalleryItem, type ViewerFact } from "./galleryModel";
 import { readSourcebookItem, setBook, toSourcebookError, type BookAction, type BookRow, type ItemSource, type SubjectEntry } from "./sourcebookApi";
 import { labelOf, serviceWord, sortedSubjects, subjectById, subjectByTyped, subjectLabel, type SubjectCatalogState } from "./subjectCatalog";
+import { sourceByText } from "./sourcesApi";
 import { foldTagName } from "./tagCatalog";
 
 /**
@@ -27,11 +28,11 @@ export function whoIds(catalog: SubjectCatalogState, books: readonly BookRow[]):
 }
 
 /** Why an item is in a book, kind-neutral (VV-0361-POLICY-045 a). */
-export function bookReason(row: Pick<BookRow, "basis" | "hidden_in_book">): string {
+export function bookReason(row: Pick<BookRow, "basis" | "hidden_in_book" | "added_by" | "added_verified">): string {
   const reasons = [
     row.basis?.sources?.length ? "from its own source" : "",
     row.basis?.group_sources?.length ? "from a group source, named in the title" : "",
-    row.basis?.added ? "added by you" : "",
+    row.basis?.added ? sourceByText({ via: null, added_by: row.added_by ?? null, added_verified: row.added_verified }) || "added by you" : "",
     row.hidden_in_book ? "hidden from this book" : "",
   ].filter(Boolean);
   return reasons.join("; ");

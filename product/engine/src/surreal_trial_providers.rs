@@ -2,6 +2,7 @@ use crate::library::{canonical_media_source, classify_direct_download_execution}
 use crate::paths::AppPaths;
 use crate::surreal_copy_destination::copied_destination_binding;
 use crate::surreal_trial::SurrealTrial;
+use crate::surreal_store_text::{guard, guard_leaves, with_text, JOB_TEXT};
 use crate::provider_retry_rules::{classify_failure, ProviderFailure};
 use crate::surreal_trial_work_store::{bounded_reason, now_ms, result_rows, ProviderOutcome, TrialWork};
 use serde_json::{json, Value};
@@ -155,7 +156,8 @@ IF $source_id != NULL {
         job_id=$id, due_at_ms=NULL, hold_reason=NULL,
         failures=failures ?? 0 RETURN NONE;
 };
-CREATE type::record('job', $id) CONTENT $job RETURN NONE;
+-- WP-0372: the job's `target_title` arrives guarded; the legacy refresh plan is sent as it is (VV-0372-TD-009).
+CREATE type::record('job', $id) CONTENT $vv_strip($job, $vv_job_text) RETURN NONE;
 CREATE type::record('trial_worker_ticket', $id)
     SET job_id=$id, attempt_no=1, enrolled_at_ms=$now,
         dispatch_queue=IF $youtube_plan != NULL { 'copied_refresh' } ELSE { 'standard' },
@@ -238,11 +240,13 @@ impl SurrealTrial {
     pub(crate) fn enroll_provider_refresh(&self, provider: Provider, raw: &str, auth_required: bool) -> Result<Value, String> {
         let url = provider.subscription_url(raw)?;
         let _guard = self.lock_trial_work()?;
+        // WP-0372 (VV-0372-TD-005): guarded and raw forms, so rows stored typed are still found.
         let rows = self.query(&format!(
-            "SELECT * FROM {} WHERE source_url IN $urls LIMIT 2;
-             SELECT * FROM trial_provider_subscription WHERE provider=$provider AND source_url=$url LIMIT 1;",
+            "SELECT * FROM {} WHERE source_url IN array::concat($urls_g.map(|$x| string::slice($x, 1)), $urls) LIMIT 2;
+             SELECT * FROM trial_provider_subscription WHERE provider=$provider
+                AND source_url IN array::concat([string::slice($url_g, 1)], [$url]) LIMIT 1;",
             provider.table()
-        ), json!({"urls":[url,raw],"provider":provider.name(),"url":url}))?;
+        ), json!({"urls":[&url,raw],"urls_g":[guard(&url),guard(raw)],"provider":provider.name(),"url":url,"url_g":guard(&url)}))?;
         let sources = result_rows(&rows, 0)?;
         if sources.len() > 1 {
             return Err("Multiple copied subscriptions match this source".into());
@@ -427,8 +431,10 @@ impl SurrealTrial {
         let youtube_plan = youtube_source.map(|source| self.desktop_scheduled_youtube_plan(
             &job, source, admission == RefreshAdmission::DesktopManual))
             .transpose()?;
-        self.query(ENQUEUE_PARENT, json!({
-            "id":id, "job":job, "now":now, "provider":provider.name(), "source_table":provider.table(),
+        let mut stored_job = job.clone();
+        guard_leaves(&mut stored_job, JOB_TEXT);
+        self.query(&with_text(ENQUEUE_PARENT), json!({
+            "id":id, "job":stored_job, "now":now, "provider":provider.name(), "source_table":provider.table(),
             "source_id":source_id, "new_source":new_source, "url":url, "auth_required":params["auth_required"],
             "enrollment_id":source_id.map(|id| format!("{}__{id}",provider.name())),
             "desktop_manual":admission != RefreshAdmission::Trial,
@@ -735,7 +741,7 @@ impl SurrealTrial {
                 "params_json":params,
             });
             children.push(json!({
-                "id":id,"job":job,"target":format!("~{target}"),"url":canonical,
+                "id":id,"job":job,"target":format!("~{target}"),"url":format!("~{canonical}"),"url_raw":canonical,
                 "title":title.as_ref().map(|title| format!("~{title}")),"date":date,
                 "media_id":format!("~{}",source.media_id),
                 "held":subscription.is_some() && date.is_none_or(|date| date <= 0),
@@ -756,7 +762,7 @@ impl SurrealTrial {
         let mut binding = json!({
             "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
             "source_id":subscription,"source_table":provider.table(),
-            "source_url":source_url,
+            "source_url":source_url.map(guard),
             "source_title":source_title.map(|title| format!("~{title}")),
             "source_kind":legacy.map_or("subscription", |plan| if plan.source_order == 1 { "playlist" } else { "channel" }),
             "enrollment_id":subscription.map(|id| format!("{}__{id}",provider.name())),
@@ -770,7 +776,7 @@ impl SurrealTrial {
             resolved_dates: children.iter().filter(|child| child["date"].as_i64().is_some_and(|date| date > 0)).count(),
             held_items: children.iter().filter(|child| child["held"] == true).map(|child| crate::jobs::HeldIndexItem {
                 media_id: child["media_id"].as_str().map(|id| id.trim_start_matches('~').to_owned()).unwrap_or_default(),
-                url: child["url"].as_str().unwrap_or_default().to_owned(),
+                url: child["url_raw"].as_str().unwrap_or_default().to_owned(),
                 title: child["title"].as_str().map(|title| title.strip_prefix('~').unwrap_or(title).to_owned()),
                 reason: "Publication timestamp is unavailable; held for a future metadata check".into(),
             }).collect(),
@@ -991,6 +997,7 @@ impl SurrealTrial {
         let due = now.saturating_add(failure.kind.refresh_wait_ms(failures));
         self.query(r#"
             BEGIN TRANSACTION;
+            LET $error = string::slice($error, 1);
             LET $job = type::record('job', $id);
             LET $ticket = type::record('trial_worker_ticket', $id);
             LET $enrollment = type::record('trial_provider_subscription', $key);
@@ -1019,7 +1026,7 @@ impl SurrealTrial {
         "#, json!({
             "confirmed_404":youtube_refresh_confirmed_404(provider, error),
             "id":work.id,"attempt":work.attempt,"nonce":work.claim_nonce,
-            "key":key,"table":provider.table(),"source":id,"now":now,"error":bounded_reason(error),
+            "key":key,"table":provider.table(),"source":id,"now":now,"error":guard(&bounded_reason(error)),
             "class":failure.class,"kind":failure.kind.name(),"attention":failure.attention,
             "refused":failure.refused,"failures":failures,"due":due,"policy_outcome":policy_outcome,
         }))?;

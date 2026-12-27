@@ -12,6 +12,14 @@ test("manual command schemas cover authenticated requests and mutation receipts"
   }
   assert.ok(manual.endpoints.some((e: any) => e.path === "/agent/command"));
 });
+test("Sourcebook explains discovery, evidence and safe recovery for shared site findings", () => {
+  const { body } = manual.topics.find((topic: { title: string }) => topic.title === "Sourcebook shared site findings");
+  for (const required of [
+    "sites --include-hints", "sites --site <key>", "historical_hint", "untrusted", "site-finding --input",
+    "site_key", "revision", "evidence_url", "locale", "original_rule", "pagination", "dead_end",
+    "account", "aliases", "tags", "author and date", "After a conflict", "sourcebook.site.finding",
+  ]) assert.ok(body.includes(required), required);
+});
 test("download URL inputs and manual search use bounded declared semantic actions", () => {
   assert.deepEqual(classifySafeAgentActions("textarea", "textbox", false, false, "downloads.urlbatchtext", "reversible_state_change", "text"), ["scroll_into_view", "set_value"]);
   assert.deepEqual(classifySafeAgentActions("input", "searchbox", false, false, "manual.search", "read_only", "text"), ["scroll_into_view", "set_value"]);

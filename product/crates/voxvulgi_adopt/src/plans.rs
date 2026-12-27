@@ -13,7 +13,13 @@ use crate::rows::{batch_key, read_batches, read_captures, BatchRow, CaptureRow};
 
 /// The conditional commit over rows of any table: every row's rev must still equal its expected
 /// rev, else nothing is applied; batch rows store their free text through `string::slice($v, 1)`.
-pub const ADOPT_COMMIT_SQL: &str = "LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record($r.table, $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record($r.table, $r.key) MERGE $r.fields RETURN NONE; IF $r.table == 'sb_adopt_batch' { UPDATE type::record($r.table, $r.key) SET label = string::slice($r.text.label, 1), root_display = string::slice($r.text.root_display, 1), store_root = string::slice($r.text.store_root, 1) RETURN NONE; }; }; }; RETURN $current;";
+/// WP-0372: every row's `text` (the actor, and the source rows' label and links merged in from
+/// `voxvulgi_subjects`) is merged over its fields through `voxvulgi_kernel::text_merge!`.
+pub const ADOPT_COMMIT_SQL: &str = concat!(
+    "LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record($r.table, $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record($r.table, $r.key) MERGE ",
+    voxvulgi_kernel::text_merge!(),
+    " RETURN NONE; IF $r.table == 'sb_adopt_batch' AND type::is_object($r.text) { UPDATE type::record($r.table, $r.key) SET label = string::slice($r.text.label, 1), root_display = string::slice($r.text.root_display, 1), store_root = string::slice($r.text.store_root, 1) RETURN NONE; }; }; }; RETURN $current;"
+);
 
 /// One row of [`ADOPT_COMMIT_SQL`].
 pub(crate) struct AdoptRow {
@@ -33,7 +39,15 @@ pub(crate) fn adopt_plan(entries: Vec<EntryDraft>, rows: Vec<AdoptRow>, nothing:
     let expected = rows.iter().map(|r| (r.key.clone(), r.expected_rev)).collect();
     let rows: Vec<Value> = rows
         .into_iter()
-        .map(|r| json!({"table": r.table, "key": r.key, "expected_rev": r.expected_rev, "fields": r.fields, "text": r.text}))
+        .map(|mut r| {
+            let had_text = r.text.is_some();
+            let mut text = r.text.unwrap_or(Value::Null);
+            voxvulgi_kernel::text::split_text(&mut r.fields, &mut text);
+            if !had_text && text.as_object().is_some_and(|t| t.is_empty()) {
+                text = Value::Null;
+            }
+            json!({"table": r.table, "key": r.key, "expected_rev": r.expected_rev, "fields": r.fields, "text": text})
+        })
         .collect();
     Ok(PlanOutcome::Planned(WritePlan { entries, commit_sql: ADOPT_COMMIT_SQL, params: json!({ "rows": rows }), expected }))
 }
@@ -160,7 +174,6 @@ pub fn merge_plans(outcomes: Vec<PlanOutcome>, nothing: Value) -> Result<PlanOut
             let mut row = row;
             if let Some(table) = table {
                 row["table"] = json!(table);
-                row["text"] = Value::Null;
             }
             rows.push(row);
         }
@@ -172,4 +185,30 @@ pub fn merge_plans(outcomes: Vec<PlanOutcome>, nothing: Value) -> Result<PlanOut
     }
     check_chunk_bytes(&entries)?;
     Ok(PlanOutcome::Planned(WritePlan { entries, commit_sql: ADOPT_COMMIT_SQL, params: json!({ "rows": rows }), expected }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetched::{state_plan, FetchedRow};
+
+    #[test]
+    fn wp0372_rows_carry_free_text_guarded() {
+        let row = |fields: Value, text: Option<Value>| AdoptRow { table: "sb_capture", key: "k".into(), expected_rev: 0, fields, text };
+        let PlanOutcome::Planned(plan) = adopt_plan(Vec::new(), vec![row(json!({"actor": "codex:agent1", "rev": 1}), None), row(json!({"planned": 2}), None)], json!({})).unwrap() else { panic!("planned") };
+        assert_eq!((plan.params["rows"][0]["fields"].clone(), plan.params["rows"][0]["text"].clone()), (json!({"rev": 1}), json!({"actor": "~codex:agent1"})));
+        assert_eq!(plan.params["rows"][1]["text"], Value::Null, "a row without text keeps text null, as before WP-0372");
+        let source = voxvulgi_annotations::PlanOutcome::Planned(WritePlan {
+            entries: Vec::new(), commit_sql: voxvulgi_subjects::plan::SOURCE_COMMIT_SQL, expected: vec![("s".into(), 0)],
+            params: json!({"rows": [{"key": "s", "expected_rev": 0, "fields": {"rev": 1}, "text": {"label": "~a:b"}}]}),
+        });
+        let PlanOutcome::Planned(merged) = merge_plans(vec![source], json!({})).unwrap() else { panic!("planned") };
+        assert_eq!((merged.params["rows"][0]["table"].clone(), merged.params["rows"][0]["text"].clone()), (json!("sb_source"), json!({"label": "~a:b"})));
+        assert!(ADOPT_COMMIT_SQL.contains(voxvulgi_kernel::text::TEXT_MERGE));
+        let fetched = FetchedRow { fetch_id: "f".into(), store_path: "D:\\x".into(), picture_link: "a:b".into(), ..FetchedRow::default() };
+        let PlanOutcome::Planned(plan) = state_plan(&fetched, "dropped", "2004-02-29", 1).unwrap() else { panic!("planned") };
+        let (fields, text) = (&plan.params["rows"][0]["fields"], &plan.params["rows"][0]["text"]);
+        assert!(fields.get("store_path").is_none() && fields.get("picture_link").is_none());
+        assert_eq!((text["store_path"].clone(), text["picture_link"].clone(), text["reason"].clone()), (json!("~D:\\x"), json!("~a:b"), json!("~2004-02-29")));
+    }
 }

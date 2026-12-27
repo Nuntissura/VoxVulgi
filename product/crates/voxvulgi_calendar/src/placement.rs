@@ -15,7 +15,7 @@ use voxvulgi_kernel::{CancelFlag, ErrorCode, SbError, StorePort};
 use voxvulgi_subjects::SubjectName;
 
 use crate::saves::ChunkWriter;
-use crate::plans::{keep_changes, new_placement, plan_placements, Change, PlacementWant};
+use crate::plans::{keep_changes, new_placement, plan_live_placements, Change, PlacementWant};
 use crate::rows::{events_of_subject, list_json, normal_id, placement_key, placements_of_items, EventRow, PlacementRow};
 use crate::{CalendarHost, RunCtx, CHUNK_ROWS, DEFAULT_ZONE, OPEN_SYNC_EVERY_MS, PLACE_CHUNK_FIRST, PLACE_CHUNK_MIN, PLACE_TARGET_HOLD_MS, PLACE_WINDOW_DAYS};
 
@@ -104,7 +104,7 @@ pub fn write_placements(writer: &mut ChunkWriter, host: &dyn CalendarHost, rows:
         let identities: HashMap<String, ItemIdentity> = host.identities(&ids)?.into_iter().map(|i| (normal_id(&i.item_id), i)).collect();
         let wants: Vec<PlacementWant> = chunk.iter().filter_map(|r| Some(PlacementWant { row: r.clone(), identity: identities.get(&r.item_id)?.clone() })).collect();
         let before: HashMap<String, PlacementRow> = crate::rows::placement_rows(host.port(), &wants.iter().map(|w| w.row.key()).collect::<Vec<_>>())?.into_iter().map(|r| (r.key(), r)).collect();
-        let saved = writer.save(wants.len(), &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_placements(port, &wants, ctx)?]))?;
+        let saved = writer.save(wants.len(), &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_live_placements(port, &wants, ctx)?]))?;
         if saved.applied {
             size = next_chunk(chunk.len(), saved.hold_ms);
             written += saved.rows_of("sb_placement");

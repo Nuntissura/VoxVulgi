@@ -29,6 +29,12 @@ mod sign_in_window;
 mod sourcebook_tiles;
 #[path = "sourcebook_commands.rs"]
 mod sourcebook_commands;
+#[path = "sourcebook_buckets.rs"]
+mod sourcebook_buckets;
+#[path = "sourcebook_frames.rs"]
+mod sourcebook_frames;
+#[path = "sourcebook_jobs.rs"]
+mod sourcebook_jobs;
 #[path = "agent_seats.rs"] pub(super) mod agent_seats;
 // SurrealDB-native replacements for shared commands (see the note in the first file).
 include!("surreal_desktop_commands.rs");
@@ -55,7 +61,7 @@ pub(super) const INSTALLED_PROOF_FLAG: &str = "--surreal-installed-profile-proof
 struct DesktopStartupWorker(Mutex<Option<JoinHandle<()>>>);
 
 struct DesktopQueue {
-    workers: SurrealTrialWorkers,
+    workers: Arc<SurrealTrialWorkers>,
     _ownership: std::fs::File,
 }
 
@@ -2185,6 +2191,9 @@ impl NativeDesktop {
         // WP-0359: Sourcebook tables and the safety-copy repair, also in Safe Mode, before any
         // queue work; a failing DEFINE fails the start through the `db_schema` error path.
         let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;
+        if let Err(message) = sourcebook_buckets::recover(&sourcebook) {
+            eprintln!("Sourcebook filing pending. {message}");
+        }
         let fetch_info = sourcebook_commands::install_fetch(&sourcebook, fixture_origins);
         eprintln!("Sourcebook fetch: {} with {} fixture origins", fetch_info["client_name"], fetch_info["fixture_origins"].as_array().map_or(0, Vec::len));
         // The mark of a whole build is written whether or not queue workers run (Safe Mode), so
@@ -2221,6 +2230,8 @@ impl NativeDesktop {
             let workers = SurrealTrialWorkers::start_desktop(
                 &store, paths, origin, smb_output, startup == Startup::Installed,
             )?;
+            let workers = Arc::new(workers);
+            sourcebook.bind_video_workers(&workers);
             Some(DesktopQueue { workers, _ownership: ownership })
         } else { None };
         Ok(Self { store: Arc::new(store), migration, queue, sourcebook, #[cfg(windows)] runtime })
@@ -2324,6 +2335,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
     }) {
         return Err("Installed SurrealDB startup does not accept test-profile options".into());
     }
+    let public_job = sourcebook_commands::public_job_seat(args, startup)?;
     let cli_safe_mode = args.iter().any(|arg| arg == "--safe-mode");
     let worker_origin = args.iter().find_map(|arg| arg.strip_prefix("--surreal-worker-origin=")).map(str::to_owned);
     let smb_outputs: Vec<_> = args.iter().filter_map(|arg| arg.strip_prefix("--surreal-smb-test-output=")).collect();
@@ -2377,6 +2389,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             let worker_origin = worker_origin.clone();
             let fixture_origins = fixture_origins.clone();
             let smb_output = smb_output.clone();
+            let public_job = public_job.clone();
             let worker = std::thread::Builder::new().name("desktop-surrealdb-startup".into()).spawn(move || {
                 let tracker = Arc::new(Mutex::new(super::StartupTracker::new()));
                 // A hidden app never publishes its bridge when these checks fail, so record why in
@@ -2458,6 +2471,11 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
                     }
                 };
                 super::set_startup_phase(&tracker, &paths, "db_schema", "ready", None);
+                if let Some(seat) = public_job.as_deref() {
+                    if bootstrap.snapshot().phase == super::desktop_bootstrap::DesktopBootstrapPhase::InitializingDatabase {
+                        sourcebook_commands::prepare_public_job(&native.sourcebook, &paths, seat, native.queue.is_some());
+                    }
+                }
                 let app = handle.clone();
                 let continuation = Arc::clone(&bootstrap);
                 if let Err(error) = handle.run_on_main_thread(move || {
@@ -2673,6 +2691,12 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             sign_in_window::sign_in_window_close,
             sourcebook_tiles::sourcebook_tile_cache_status, sourcebook_tiles::sourcebook_tile_cache_dir_set,
             sourcebook_tiles::sourcebook_tile_cache_dir_use_default,
+            sourcebook_buckets::sourcebook_buckets,
+            sourcebook_jobs::sourcebook_job_resume,
+            sourcebook_jobs::sourcebook_job_amend,
+            sourcebook_jobs::tasks::sourcebook_task_list,
+            sourcebook_jobs::tasks::sourcebook_task_save,
+            sourcebook_commands::sourcebook_search_keys_status, sourcebook_commands::sourcebook_search_keys_set,
             sourcebook_commands::sourcebook_invoke, sourcebook_commands::sourcebook_data_dir_status,
             sourcebook_commands::sourcebook_data_dir_set, sourcebook_commands::sourcebook_data_dir_use_default,
             sourcebook_commands::sourcebook_data_dir_start_new,

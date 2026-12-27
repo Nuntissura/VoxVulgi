@@ -449,7 +449,8 @@ pub fn run_preview(fs: &dyn JobFs, port: &dyn StorePort, input: &PreviewInput, c
         lanes.dedup();
         let state = known.get(hash);
         let file_type = files[0].file_type.clone();
-        let in_store = input.data_root.join(&hash[..3]).join(format!("{hash}.{file_type}")).is_file();
+        let in_store = voxvulgi_handoff::filing::resolve(&input.data_root, &hash, &file_type)
+            .map_err(|e| SbError::invalid_input(format!("Cannot inspect the Sourcebook picture home ({e}).")))?.is_file();
         let picture = PlannedPicture {
             lanes, names: files.iter().map(|f| (f.lane, f.name.clone())).collect(), size: files[0].size, hash: hash.clone(), file_type,
             rows: picked.iter().map(|r| (r.ledger, r.line)).collect(), claims_json, claims_dropped, claim_day, claim_day_basis,

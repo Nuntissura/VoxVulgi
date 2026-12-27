@@ -33,6 +33,7 @@ async function openItem(t: TestContext, index: number) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-list")));
   fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   fireEvent.click(await ui.findByRole("button", { name: new RegExp(`^Open (picture|video) ${index + 1}: `) }));
@@ -92,6 +93,7 @@ test("an item on no event shows no block; Viewer.tsx mounts the block once, afte
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const plain = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(plain.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(plain.getByTestId("sb-cal-list")));
   fireEvent.click(plain.getByRole("tab", { name: "Gallery" }));
   fireEvent.click(await plain.findByRole("button", { name: /^Open (picture|video) 26: / }));

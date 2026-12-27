@@ -157,9 +157,19 @@ fn removed(facts: &ItemFacts) -> bool {
     facts.values.get(&EntryKind::ItemRemoved).and_then(|v| v.after.as_bool()).unwrap_or(false)
 }
 
-/// `<first 3 hex>/<hash>.<type>` and `<hash>.<type>` files of a pictures folder, by hash.
+/// Flat, sharded and filed pictures. Skip ambiguous homes regardless of directory iteration order.
 fn picture_index(dir: &Path) -> HashMap<String, PathBuf> {
+    use voxvulgi_handoff::filing::plain;
     let mut out = HashMap::new();
+    if !matches!(plain(dir, true), Ok(true)) {
+        return out;
+    }
+    let mut duplicates = std::collections::HashSet::new();
+    let mut record = |hash: String, path: PathBuf| {
+        if matches!(plain(&path, false), Ok(true)) && out.insert(hash.clone(), path).is_some() {
+            duplicates.insert(hash);
+        }
+    };
     let stem = |name: &str| name.split_once('.').filter(|(_, ext)| !ext.is_empty()).map(|(stem, _)| stem.to_owned());
     let Ok(entries) = std::fs::read_dir(dir) else { return out };
     for entry in entries.flatten() {
@@ -167,19 +177,21 @@ fn picture_index(dir: &Path) -> HashMap<String, PathBuf> {
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_file() {
             if let Some(hash) = stem(&name).filter(|s| is_sha256(s)) {
-                out.entry(hash).or_insert_with(|| entry.path());
+                record(hash, entry.path());
             }
-        } else if kind.is_dir() && name.len() == 3 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        } else if kind.is_dir() && matches!(name.len(), 3 | 32) && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && matches!(plain(&entry.path(), true), Ok(true)) {
             for inner in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
                 let inner_name = inner.file_name().to_string_lossy().into_owned();
                 if inner.file_type().is_ok_and(|t| t.is_file()) {
-                    if let Some(hash) = stem(&inner_name).filter(|s| is_sha256(s) && s.starts_with(&name)) {
-                        out.entry(hash).or_insert_with(|| inner.path());
+                    if let Some(hash) = stem(&inner_name).filter(|s| is_sha256(s) && (name.len() == 32 || s.starts_with(&name))) {
+                        record(hash, inner.path());
                     }
                 }
             }
         }
     }
+    out.retain(|hash, _| !duplicates.contains(hash));
     out
 }
 
@@ -1088,6 +1100,20 @@ mod tests {
         let report = run_restore(&env, &partial, false, &|_| {}, &CancelFlag::new()).unwrap();
         assert_eq!((report.last_seq_used, counts(&report, "note.text").1), (5, 5));
         assert!(fake.tables().sb_note.contains_key("item.lib-4") && !fake.tables().sb_note.contains_key("item.lib-5"));
+    }
+
+    #[test]
+    fn wp0378_restore_bucket_and_ambiguous_homes() {
+        let dir = test_dir("restore_bucket");
+        let bucket = dir.join("a".repeat(32));
+        let hash = sha('b');
+        let name = format!("{hash}.jpg");
+        let filed = bucket.join(&name);
+        std::fs::create_dir(&bucket).unwrap();
+        std::fs::write(&filed, b"picture").unwrap();
+        assert_eq!(picture_index(&dir).get(&hash), Some(&filed));
+        std::fs::write(dir.join(&name), b"another").unwrap();
+        assert!(!picture_index(&dir).contains_key(&hash));
     }
 
     #[test]

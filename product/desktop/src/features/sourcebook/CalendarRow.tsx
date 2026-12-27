@@ -14,16 +14,13 @@ import {
   type EventRowAnswer,
   type EventTile,
 } from "./calendarApi";
-import type { RowDepthFields } from "./coloursApi";
-import { DepthMark } from "./DepthMark";
+import { SourceCount } from "./DepthMark";
 
 /**
  * WP-0362 calendar row (VV-0362-POLICY-006, TD-047; mock-up states default and show-all): the day over its time in both zones,
  * the name, kind and place, the state words, the counts and the by-date line with Confirm N, up to four 56 px tiles of the
  * gallery's tile loader (hidden items never come), and Confirm (unconfirmed only) and Open. Labels from an old job or the notes
- * are React text, never markup. WP-0363 (VV-0363-POLICY-008, TD-030; decision row): a past event with a cell shows its depth
- * mark at the end of the second line, which is drawn also when the mark is its only content; upcoming rows and rows without a
- * cell show none. A tile of the backend's kind `picture` (or `image`) is a picture (decision picture-tiles).
+ * are React text, never markup.
  */
 export type RowTiles = { items: ReadonlyMap<string, GalleryItem>; loader: TileLoader; registry: GalleryTilesRegistry };
 
@@ -54,11 +51,9 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
   // A notes event still unconfirmed says so, unless its passed-date sentence already fills the line (mock-up states default, notes).
   if (row.origin === "vault" && row.confirm_state === "unconfirmed" && !row.passed_unproven && state.tone === "notes") counts.unshift("Unconfirmed");
   if (row.attachments > 0) counts.push(`Attached: ${groupDigits(row.attachments)}`);
-  const l2 = [state.text, ...counts].filter(Boolean);
+  const l2 = [state.text, row.career_phase, ...counts].filter(Boolean);
   const monthAhead = row.upcoming && row.precision === "month";
-  const colours = row as EventRowAnswer & Partial<RowDepthFields>;
-  const mark = !row.upcoming && colours.depth && colours.colour
-    ? <DepthMark depth={colours.depth} colour={colours.colour} reason={colours.colour_reason ?? null} eventId={row.event_id} onOpen={onOpen} /> : null;
+  const mark = row.source_count != null && <SourceCount count={row.source_count} eventId={row.event_id} onOpen={onOpen} />;
   return <div
     className={`sb-crow${selected ? " sb-crow-sel" : ""}${saved ? " sb-crow-new" : ""}${pastFirst ? " sb-crow-pastfirst" : ""}`}
     role="group"
@@ -82,7 +77,7 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
         <span className="sb-bd">{groupDigits(row.by_date)} by date</span>
         {row.by_date_named > 0 ? <>
           <span className="sb-sep"> · </span><span>{groupDigits(row.by_date_named)} name this event</span>
-          <button type="button" className="sb-btn-small" disabled={busy} data-agent-action-id={idFor(SB_IDS.calRowConfirmNamed, row.event_id)} data-agent-effect-class="reversible_state_change"
+          <button type="button" className="sb-btn-small" disabled={busy || row.can_confirm === false} data-agent-action-id={idFor(SB_IDS.calRowConfirmNamed, row.event_id)} data-agent-effect-class="reversible_state_change"
             onClick={(event) => { event.stopPropagation(); onConfirmNamed(); }}>Confirm {groupDigits(row.by_date_named)}</button>
         </> : null}
       </div> : null}
@@ -92,7 +87,7 @@ export function CalendarRow({ row, selected, onSelect, onOpen, onConfirm, onConf
         : <span className="sb-cnotiles">no pictures yet</span>}
     </div>
     <div className="sb-cbtns">
-      {row.confirm_state === "unconfirmed" ? <button type="button" className="sb-btn-small" disabled={busy} data-agent-action-id={idFor(SB_IDS.calRowConfirm, row.event_id)} data-agent-effect-class="reversible_state_change"
+      {row.confirm_state === "unconfirmed" ? <button type="button" className="sb-btn-small" disabled={busy || row.can_confirm === false} data-agent-action-id={idFor(SB_IDS.calRowConfirm, row.event_id)} data-agent-effect-class="reversible_state_change"
         onClick={(event) => { event.stopPropagation(); onConfirm(); }}>Confirm</button> : null}
       <button type="button" className="sb-btn-small" data-agent-action-id={idFor(SB_IDS.calRow, row.event_id)} data-agent-effect-class="read_only"
         onClick={(event) => { event.stopPropagation(); onOpen(); }}>Open</button>

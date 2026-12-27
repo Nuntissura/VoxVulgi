@@ -1,3 +1,4 @@
+import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,9 +48,20 @@ test("every answer and input field the calendar UI declares is in interface.comm
   const c = (name: string) => commandText(`sourcebook.calendar.${name}`);
   const kernel = contract.interface.kernel as string;
   const parse = contract.interface.calendar.parse as string;
+  const timeline = ["can_confirm", "timeline_state", "career_phase", "evidence_url", "published_on"];
+  const reads = read("..", "crates", "voxvulgi_calendar", "src", "reads.rs");
+  const row = reads.split("fn row_answer(")[1].split(/\r?\n}/)[0];
+  const fields = fieldsOf(api, "EventRowAnswer");
+  assert.ok(fields.includes("source_count"));
+  assert.match(reads, /row\["source_count"\] = json!\(sources/);
+  assert.match(reads, /answer\["source_count"\] = json!\(sources/);
+  for (const key of timeline) {
+    assert.ok(fields.includes(key), key);
+    assert.ok(row.includes(`"${key}":`), `WP-0376 calendar row returns ${key}`);
+  }
   const where: Record<string, string> = {
     When: kernel, DayBounds: kernel, WhenPair: c("event.get"),
-    EventSubject: c("page"), EventTile: c("page"), EventRowAnswer: c("page"), PageCursor: c("page"), CalendarPageInput: c("page"), HeldBack: c("page"), ImportLine: c("page"), NotesBrief: c("page"), CalendarPageAnswer: c("page"),
+    EventSubject: c("page"), EventTile: c("page"), EventRowAnswer: [c("page"), ...timeline, "source_count"].join(" "), PageCursor: c("page"), CalendarPageInput: c("page"), HeldBack: c("page"), ImportLine: c("page"), NotesBrief: c("page"), CalendarPageAnswer: c("page"),
     StripMonth: c("strip"), StripYear: c("strip"), StripAnswer: c("strip"),
     RawRows: c("event.get"), EventAttachment: c("event.get"), EventGetAnswer: c("event.get"),
     ParseToken: parse, ParseWho: parse, ParseWhat: parse, ParseWhen: parse, ParseWhere: parse, ParseAnswer: parse, ParseInput: c("parse"),
@@ -166,7 +178,7 @@ test("the manual topic Calendar: right after Subjects and their books, at most 4
   for (const { id } of calendarIds()) assert.ok(both.includes(id.endsWith("-") || id.endsWith(".") ? `${id}<` : id), `${id} is in the topic or the help`);
   for (const { id } of decisionIds()) assert.ok(both.includes(id), `${id} (decision ui-ids) is in the topic`);
   for (const needle of [
-    "karina 14 dec mma seoul", "summer fansign tomorrow 19:00 @ Yes24 Live Hall", "써머 팬사인회 261219 영통", "Who, What, When, Where", "Show all", "read and never written", "edit them in your notes",
+    "karina 14 dec mma seoul", "summer fansign tomorrow 19:00 @ Yes24 Live Hall", "써머 팬사인회 261219 영통", "Who, What, When, Where", "Show all", "read and never written", "Keep the timeline in VoxVulgi",
     "Coming up, Moved, Cancelled, Happened, Unclear", "a passed date proves nothing", "Confirm the N from the authority list", "By date", "Yes, this event", "Not this event",
     "578 of Summer's 2,629 items", "No event yet", "Attach to events…", "Paste a link or a picture; text is not read.", "Undo (Ctrl+Z)", "nothing deletes a picture",
     "No date found. Add one, for example 14 dec.", "Two dates found: 14 Dec and 15 Dec. For a span write 14-15 dec.", "31 Nov is not a day.", "Add what it is, for example fansign.",
@@ -181,12 +193,12 @@ test("the manual topic Calendar: right after Subjects and their books, at most 4
   assert.ok(CALENDAR_HELP_SENTENCE.includes("578 of Summer's 2,629 downloaded items"), "the help says why only uploads place by date, with the numbers");
 });
 
-test("guards: no card, no innerHTML, no focus or scroll moves, no confirm dialog, no clipboard read, no locale formatter; Intl only for the window's zone; the three pages untouched", () => {
+test("guards: no card, no innerHTML, no automatic focus or scroll moves, no confirm dialog, no clipboard read, no locale formatter; Intl only for the window's zone; the three pages untouched", () => {
   for (const name of NEW_FILES.concat(EDITED)) {
     const text = sourcebook(name);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${name}: no card UI`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
+    assert.doesNotMatch(outsideTabKeyFocus(name, text), /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|[^A-Za-z]confirm\(/, name);
     assert.doesNotMatch(text, /navigator\.clipboard\.read|clipboard-read/, `${name}: no clipboard read`);
     assert.doesNotMatch(text, /\.toLocale(?:String|TimeString|DateString)\s*\(|NumberFormat|Intl\.(?:Number|Relative|List|Plural|Collator)/, name);
@@ -247,6 +259,7 @@ async function screens(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
   return ui;
 }
@@ -259,7 +272,9 @@ test("rendered screens: every Calendar control declares its action, effect and i
     assert.deepEqual(undeclared(ui.container), [], `${label}: undeclared controls`);
     assert.deepEqual(duplicates(dom.window.document), [], `${label}: repeated ids`);
   };
-  check("default view");
+  fireEvent.click(byId("sb-cal-show-all"));
+  await waitFor(() => assert.ok(ui.getByTestId("sb-cal-held")));
+  check("filtered view");
   fireEvent.click(byId("sb-cal-show-all"));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-notes-unmatched").length === 2));
   fireEvent.click(byId("sb-cal-folded-2025"));

@@ -22,7 +22,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// Every active event (idx_sb_event_day).
-pub const ACTIVE_EVENTS_SQL: &str = "SELECT event_id, origin, import_id, name, names_json, kind, when_json, precision, earliest_day, latest_day, sort_day, start_ms, offset_min, zone, venue, city, confirm_state, label_basis, folded, vault_status, state, merged_into, subjects_json, def_source, rev, field_save, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms FROM sb_event WHERE state = 'active';";
+pub const ACTIVE_EVENTS_SQL: &str = "SELECT event_id, origin, import_id, name, names_json, kind, when_json, precision, earliest_day, latest_day, sort_day, start_ms, offset_min, zone, venue, city, confirm_state, label_basis, folded, vault_status, career_phase, evidence_url, published_on, timeline_state, state, merged_into, subjects_json, def_source, rev, field_save, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms FROM sb_event WHERE state = 'active';";
 /// The placed items of events, the columns a row counts (idx_sb_place_event; D12: whole rows of a
 /// page's 2,100 placements were 75 ms of a 256 ms page on an S-shaped store).
 pub const PLACED_SQL: &str = "SELECT event_id, item_id, state, how, named FROM sb_placement WHERE event_id IN $ids AND state IN ['confirmed', 'by_date'];";
@@ -229,13 +229,13 @@ fn by_keys_of(param: &str, cols: &str) -> String {
 
 /// The events a page answers in one request: their whole rows, placed items, active attachment
 /// counts and colour cells.
-type Details = (BTreeMap<String, EventRow>, HashMap<String, Vec<PlacementRow>>, HashMap<String, usize>, HashMap<String, Value>);
+type Details = (BTreeMap<String, EventRow>, HashMap<String, Vec<PlacementRow>>, HashMap<String, usize>, HashMap<String, Value>, HashMap<String, usize>);
 
 fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
     if ids.is_empty() {
         return Ok(Default::default());
     }
-    let sql = format!("{};\n{PLACED_SQL}\n{EVENT_ATTACHMENTS_SQL}\n{CELL_SQL}", by_keys_of("$ids", EVENT_COLS));
+    let sql = format!("{};\n{PLACED_SQL}\n{EVENT_ATTACHMENTS_SQL}\n{}\n{CELL_SQL}", by_keys_of("$ids", EVENT_COLS), crate::sources::SQL);
     let mut out = port.read(&sql, json!({"ids": ids}))?;
     let rows: Vec<EventRow> = take(&mut out, 0)?;
     let mut placements: HashMap<String, Vec<PlacementRow>> = HashMap::new();
@@ -246,7 +246,14 @@ fn details(port: &dyn StorePort, ids: &[String]) -> Result<Details, SbError> {
     for r in take::<Vec<Value>>(&mut out, 2)? {
         *attach.entry(r["event_id"].as_str().unwrap_or_default().to_owned()).or_default() += 1;
     }
-    Ok((rows.into_iter().map(|r| (r.event_id.clone(), r)).collect(), placements, attach, cells_at(&mut out, 3)?))
+    let counts = crate::sources::counts(&rows, &placements, take(&mut out, 3)?, take(&mut out, 4)?, take(&mut out, 6)?);
+    Ok((rows.into_iter().map(|r| (r.event_id.clone(), r)).collect(), placements, attach, cells_at(&mut out, 7)?, counts))
+}
+
+/// The timeline shares the calendar's source calculation and does not need its media tiles.
+pub fn timeline_events(port: &dyn StorePort, ids: &[String]) -> Result<(BTreeMap<String, EventRow>, HashMap<String, usize>), SbError> {
+    let (events, _, _, _, sources) = details(port, ids)?;
+    Ok((events, sources))
 }
 
 /// The placed items of events, by event id.
@@ -262,7 +269,7 @@ fn placements_of(port: &dyn StorePort, ids: &[String]) -> Result<HashMap<String,
 
 /// The answer of one event row (VV-0362-TD-014's `EventRowAnswer`).
 #[allow(clippy::too_many_arguments)]
-fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<String, (Value, &'static str)>, flags: &HashMap<String, (bool, bool)>, names: &HashMap<String, (String, bool)>, attachments: usize, cell: Option<&Value>, today: u32) -> Value {
+fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<String, (Value, &'static str)>, flags: &HashMap<String, (bool, bool)>, names: &HashMap<String, (String, bool)>, attachments: usize, cell: Option<&Value>, today: u32, now_ms: i64) -> Value {
     let cell = fresh(cell, e, today);
     let depth = cell.map(|c| json!({
         "label": c["label"], "n": c["n"], "m": c["m"], "out_of_reach": c["oor"], "since_day": c["since_day"], "a": c["a"], "b": c["b"], "as_of_day": c["as_of_day"], "action": null, "waiting": null,
@@ -287,6 +294,8 @@ fn row_answer(e: &EventRow, placements: &[PlacementRow], library: &HashMap<Strin
         "event_id": e.event_id, "name": e.name, "other_names": e.names(), "kind": e.kind, "day_text": day_text(e), "earliest_day": e.earliest_day,
         "latest_day": e.latest_day, "precision": e.precision, "start_ms": e.start_ms, "offset_min": e.offset_min, "zone": e.zone, "venue": e.venue, "city": e.city,
         "confirm_state": e.confirm_state, "origin": e.origin, "label_basis": e.label_basis, "folded": e.folded, "vault_status": e.vault_status,
+        "career_phase": e.career_phase, "evidence_url": e.evidence_url, "published_on": e.published_on,
+        "timeline_state": e.effective_timeline_state(), "can_confirm": e.can_confirm(now_ms),
         "status_word": word, "passed_unproven": word == Some("Coming up") && e.latest_day < today, "subjects": subjects,
         "pictures": count_kind("picture"), "videos": count_kind("video"), "hidden": placed.len() - shown.len(),
         "by_date": placed.iter().filter(|p| p.state == "by_date").count(), "by_date_named": placed.iter().filter(|p| p.state == "by_date" && p.named).count(),
@@ -313,7 +322,7 @@ fn parallel<I: Sync, T: Send>(inputs: &[I], f: impl Fn(&I) -> Result<T, SbError>
 /// Row answers of `events` (placements and attachment counts given): the kind columns and flags of
 /// their placed items (in [`PARALLEL_READS`] parts sent at once) and the subject names (with the
 /// first part) (VV-0362-TD-020; D12).
-fn answers(port: &dyn StorePort, events: &[&EventRow], (placements, attach, cells): (&HashMap<String, Vec<PlacementRow>>, &HashMap<String, usize>, &HashMap<String, Value>), today: u32) -> Result<Vec<Value>, SbError> {
+fn answers(port: &dyn StorePort, events: &[&EventRow], (placements, attach, cells): (&HashMap<String, Vec<PlacementRow>>, &HashMap<String, usize>, &HashMap<String, Value>), today: u32, now_ms: i64) -> Result<Vec<Value>, SbError> {
     let items: Vec<String> = unique_items(&events.iter().flat_map(|e| placements.get(&e.event_id).into_iter().flatten().filter(|p| p.is_placed()).map(|p| p.item_id.clone())).collect::<Vec<_>>());
     let subjects: Vec<String> = events.iter().flat_map(|e| e.subject_ids()).collect::<BTreeSet<_>>().into_iter().collect();
     let mut parts: Vec<(usize, &[String])> = items.chunks(items.len().div_ceil(PARALLEL_READS).max(crate::rows::READ_CHUNK)).enumerate().collect();
@@ -353,7 +362,7 @@ fn answers(port: &dyn StorePort, events: &[&EventRow], (placements, attach, cell
         names.extend(subject_rows.into_iter().map(|r| (normal_id(&r.subject_id), (r.name.clone(), r.is_active()))));
     }
     let empty = Vec::new();
-    Ok(events.iter().map(|e| row_answer(e, placements.get(&e.event_id).unwrap_or(&empty), &library, &flags, &names, attach.get(&e.event_id).copied().unwrap_or(0), cells.get(&e.event_id), today)).collect())
+    Ok(events.iter().map(|e| row_answer(e, placements.get(&e.event_id).unwrap_or(&empty), &library, &flags, &names, attach.get(&e.event_id).copied().unwrap_or(0), cells.get(&e.event_id), today, now_ms)).collect())
 }
 
 /// Rows of one page walk statement.
@@ -449,6 +458,11 @@ struct Counted {
 /// the cursor; held-back and import counts by [`counts_sql`], read on its own thread meanwhile and
 /// joined before the row answers' item reads (at most 2 reads in flight).
 pub fn calendar_page(port: &dyn StorePort, req: &PageRequest) -> Result<Value, SbError> {
+    calendar_page_at(port, req, voxvulgi_kernel::now_ms())
+}
+
+/// The view's day controls sorting. Only the host clock controls confirmation.
+pub fn calendar_page_at(port: &dyn StorePort, req: &PageRequest, now_ms: i64) -> Result<Value, SbError> {
     let started = std::time::Instant::now();
     let (limit, today, subject) = (req.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX), req.today, req.subject_id.as_deref());
     let params = json!({"s": subject.map(normal_id), "today": today});
@@ -457,9 +471,12 @@ pub fn calendar_page(port: &dyn StorePort, req: &PageRequest) -> Result<Value, S
         let page = page_rows(port, req, limit, &params);
         (counts.join().unwrap_or_else(|_| Err(voxvulgi_kernel::StoreError::Decode("a read thread stopped".into()))), page)
     });
-    let ((page_ids, (whole, placements, attach, cells), next), mut out) = (page?, counts?);
+    let ((page_ids, (whole, placements, attach, cells, sources), next), mut out) = (page?, counts?);
     let full: Vec<&EventRow> = page_ids.iter().filter_map(|id| whole.get(id)).collect();
-    let rows = answers(port, &full, (&placements, &attach, &cells), today)?;
+    let mut rows = answers(port, &full, (&placements, &attach, &cells), today, now_ms)?;
+    for (row, event) in rows.iter_mut().zip(full) {
+        row["source_count"] = json!(sources[&event.event_id]);
+    }
     let mut held = json!({"unconfirmed_job": 0, "from_notes": 0, "folded_clusters": 0, "no_pictures": 0});
     for c in take::<Vec<Counted>>(&mut out, 5)? {
         let confirmed = c.confirm_state.as_deref() == Some("confirmed");
@@ -579,14 +596,16 @@ pub fn strip(port: &dyn StorePort, req: &StripRequest) -> Result<Value, SbError>
 /// `passed_unproven` against today in [`crate::DEFAULT_ZONE`] (the command passes the window's
 /// `today` when the request carries one, through [`event_get_on`]).
 pub fn event_get(port: &dyn StorePort, event_id: &str) -> Result<Value, SbError> {
-    event_get_on(port, event_id, day_of(voxvulgi_kernel::now_ms(), crate::placement::default_offset()))
+    let now = voxvulgi_kernel::now_ms();
+    event_get_on(port, event_id, day_of(now, crate::placement::default_offset()), now)
 }
 
 /// [`event_get`] against the operator's `today` (YYYYMMDD).
-pub fn event_get_on(port: &dyn StorePort, event_id: &str, today: u32) -> Result<Value, SbError> {
-    let (mut whole, placements, attach, cells) = details(port, &[event_id.to_owned()])?;
+pub fn event_get_on(port: &dyn StorePort, event_id: &str, today: u32, now_ms: i64) -> Result<Value, SbError> {
+    let (mut whole, placements, attach, cells, sources) = details(port, &[event_id.to_owned()])?;
     let e = whole.remove(event_id).ok_or_else(|| SbError::new(voxvulgi_kernel::ErrorCode::NotFound, "This event is not known; reload the calendar."))?;
-    let mut answer = answers(port, &[&e], (&placements, &attach, &cells), today)?.remove(0);
+    let mut answer = answers(port, &[&e], (&placements, &attach, &cells), today, now_ms)?.remove(0);
+    answer["source_count"] = json!(sources[event_id]);
     let (start, end) = e.when().map_or((Value::Null, Value::Null), |(s, en)| (json!(s), json!(en)));
     let origin = origin_rows(port, &[e.event_id.clone()])?.into_iter().next();
     let raw_rows: Vec<String> = origin.as_ref().and_then(|o| serde_json::from_str::<Vec<Value>>(&o.raw_json).ok()).unwrap_or_default().iter().map(|r| serde_json::to_string(r).unwrap_or_default()).collect();
@@ -694,6 +713,7 @@ fn basis_text(p: &PlacementRow, e: &EventRow) -> String {
             format!("uploaded {}, {when}", long_day(p.basis_day).split_once(' ').map_or(String::new(), |(_, d)| d.to_owned()))
         }
         "old_list" => format!("date from the old list: {}", long_day(p.basis_day).split_once(' ').map_or(String::new(), |(_, d)| d.to_owned())),
+        "agent" => "placed by an agent".into(),
         "merged" => "moved from a merged event".into(),
         _ => "placed by you".into(),
     }

@@ -136,7 +136,8 @@ pub fn source_depths(port: &dyn StorePort, subject_id: &str) -> Result<Value, Sb
     let mut results = port.read(&sql, json!({"s": subject_id, "p": subject_id}))?;
     let own: Vec<SourceLinkRow> = at(&mut results, 0)?;
     let groups: Vec<MemberRow> = at(&mut results, 1)?;
-    let mut via: BTreeMap<String, Option<String>> = own.into_iter().filter(|l| l.linked).map(|l| (l.source_key, None)).collect();
+    // WP-0373: listings of `sourcebook.source.add` are not known sources (`sourcebook.sources.list` shows them)
+    let mut via: BTreeMap<String, Option<String>> = own.into_iter().filter(|l| l.counts()).map(|l| (l.source_key, None)).collect();
     let group_ids: Vec<String> = groups.into_iter().filter(|m| m.linked).map(|m| normal_id(&m.group_id)).collect::<BTreeSet<_>>().into_iter().collect();
     if !group_ids.is_empty() {
         let mut sql = READ_SUBJECTS_SQL.to_owned();
@@ -151,7 +152,7 @@ pub fn source_depths(port: &dyn StorePort, subject_id: &str) -> Result<Value, Sb
         for (i, g) in group_ids.iter().enumerate() {
             let links: Vec<SourceLinkRow> = at(&mut results, i + 1)?;
             if active.contains(g) {
-                for l in links.into_iter().filter(|l| l.linked) {
+                for l in links.into_iter().filter(|l| l.counts()) {
                     via.entry(l.source_key).or_insert_with(|| Some(g.clone()));
                 }
             }
@@ -193,7 +194,8 @@ pub fn source_depths(port: &dyn StorePort, subject_id: &str) -> Result<Value, Sb
 /// subject and `linked_to` subjects; two store requests.
 pub fn out_of_reach(port: &dyn StorePort, subject_id: Option<&str>, query: Option<&str>) -> Result<Value, SbError> {
     let started = Instant::now();
-    let rows = voxvulgi_subjects::reads::sources_in_state(port, OUT_OF_REACH, MAX_OUT_OF_REACH_LIST)?;
+    let mut rows = voxvulgi_subjects::reads::sources_in_state(port, OUT_OF_REACH, MAX_OUT_OF_REACH_LIST)?;
+    rows.retain(|s| !s.listed_only()); // WP-0373: old-job accounts only
     let links: Vec<(String, String)> = voxvulgi_kernel::store_ext::read_at::<Vec<Vec<Value>>>(port, voxvulgi_subjects::reads::LINKED_LINKS_SQL, json!({}), 0)?
         .into_iter()
         .filter_map(|pair| Some((normal_id(pair.first()?.as_str()?), voxvulgi_subjects::rows::stored_key(pair.get(1)?.as_str()?))))

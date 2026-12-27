@@ -186,6 +186,7 @@ pub fn publish(rig: &Rig, sub: &Sub, now: i64, items: &[Item], receipt: Receipt)
         UPSERT type::record('trial_provider_subscription', $enrollment) SET source_id = $sid, provider = $service, source_url = $url, job_id = $id RETURN NONE;",
         json!({"id": job, "type": refresh_type(service), "track": format!("{service}_recurring"), "nonce": nonce, "start": start, "params": params,
             "enrollment": format!("{service}__{}", sub.id), "sid": sub.id, "service": service, "url": sub.url}));
+    // WP-0372: child and source addresses guarded as finish_provider_index sends them (url plus url_raw).
     let mut children = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for item in items {
@@ -196,7 +197,7 @@ pub fn publish(rig: &Rig, sub: &Sub, now: i64, items: &[Item], receipt: Receipt)
         let (id, target) = (uuid::Uuid::new_v4().to_string(), format!("download_direct_url:{service}:{media_id}"));
         let title = format!("title {media_id}");
         children.push(json!({
-            "id": id, "url": canonical, "title": format!("~{title}"), "date": item.date, "media_id": format!("~{media_id}"),
+            "id": id, "url": format!("~{canonical}"), "url_raw": canonical, "title": format!("~{title}"), "date": item.date, "media_id": format!("~{media_id}"),
             "target": format!("~{target}"), "held": item.date.is_none_or(|d| d <= 0), "copied_recurring": null, "copied_destination_sha256": null,
             "job": {"vv_id": id, "type": "download_direct_url", "track": format!("{service}_recurring"), "lane": "recurring", "status": "queued",
                 "progress": 0.0, "attempt_no": 1, "created_at_ms": now, "batch_id": job, "trial_source_ordinal": children.len() + 1,
@@ -208,7 +209,7 @@ pub fn publish(rig: &Rig, sub: &Sub, now: i64, items: &[Item], receipt: Receipt)
     let cursor = json!({"schema_version": 1, "last_enumerated": children.len(), "refreshed_at_ms": now}).to_string();
     let binding = json!({
         "id": job, "attempt": 1, "nonce": nonce, "now": now, "source_id": sub.id, "source_table": format!("{service}_subscription"),
-        "source_url": sub.url, "source_title": format!("~{}", sub.title), "source_kind": "subscription",
+        "source_url": format!("~{}", sub.url), "source_title": format!("~{}", sub.title), "source_kind": "subscription",
         "enrollment_id": format!("{service}__{}", sub.id), "provider": service, "cursor": cursor, "legacy_refresh": null,
         "policy_outcome": null, "indexed_count": children.len(), "held_count": held, "children": children, "publish_complete": true,
     });

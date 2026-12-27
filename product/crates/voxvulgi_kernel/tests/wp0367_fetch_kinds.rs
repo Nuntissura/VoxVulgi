@@ -235,7 +235,7 @@ fn wp0367_fetch_ports_are_object_safe() {
     let (f, c) = (Arc::clone(&fetch), Arc::clone(&capture));
     std::thread::spawn(move || {
         f.job_start("j1", &|| false).unwrap();
-        let input = CaptureInput {
+        let input = CaptureInput { subject_id: None, event_id: None,
             job_id: "j1",
             source_id: "s1",
             source_url: "http://127.0.0.1:9/",
@@ -269,7 +269,7 @@ fn wp0367_fetch_ports_are_object_safe() {
     assert_eq!(fetch.page_seen("j1", "http://127.0.0.1:9/", 1, 0, true, true), Ok(()));
     assert_eq!(capture.ready(), Ok(()));
     assert_eq!((capture.app_data(), capture.store_root()), (PathBuf::from("profile"), PathBuf::from("store")));
-    let empty = CaptureInput { job_id: "j1", source_id: "s1", source_url: "", page_link: "", picture_link: "", bytes: b"", scrape_id: "", type_hint: "" };
+    let empty = CaptureInput { subject_id: None, event_id: None, job_id: "j1", source_id: "s1", source_url: "", page_link: "", picture_link: "", bytes: b"", scrape_id: "", type_hint: "" };
     assert_eq!(capture.place(&empty).unwrap(), Captured::Skipped { reason: SkipReason::TooLarge, sentence: "empty".into() });
     assert_eq!(capture.refused(&empty, "save1", "not registered"), Err("not registered".into()));
     assert_ne!(Captured::SecondFind { item_id: "a".into() }, Captured::Stopped(stop(StopReason::NotSaved)));
@@ -285,6 +285,7 @@ fn wp0367_fetch_ports_are_object_safe() {
         (StopReason::StoreConflict, "store conflict"),
         (StopReason::NotSaved, "not saved"),
         (StopReason::Failed, "failed"),
+        (StopReason::Paused, "paused"),
     ];
     for (reason, word) in stops {
         assert_eq!(reason.word(), word);

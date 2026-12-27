@@ -53,9 +53,9 @@ async function openTab(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
-  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   await ui.findByRole("button", { name: /^Open picture 1:/ });
-  fireEvent.click(ui.getByRole("tab", { name: "Brought in" }));
+  fireEvent.click(ui.getByRole("button", { name: "Import" }));
   return ui;
 }
 /** The children's classes; the settle signal's own class on the shelf (sb-tiles-settled) is left out. */

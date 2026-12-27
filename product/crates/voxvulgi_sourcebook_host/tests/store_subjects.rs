@@ -15,9 +15,9 @@ fn wp0361_proof_counts() {
     let _serial = serial();
     // Without actions only reads are listed (30 with WP-0362); an installed profile with actions lists 64.
     let reads = Host::descriptors_for(ProfileKind::Headless, false);
-    assert_eq!(reads.len(), 35);
-    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 71);
-    assert_eq!(Host::descriptors_for(ProfileKind::Headless, true).len(), 72, "plus the proof command");
+    assert_eq!(reads.len(), 41);
+    assert_eq!(Host::descriptors_for(ProfileKind::Installed, true).len(), 89);
+    assert_eq!(Host::descriptors_for(ProfileKind::Headless, true).len(), 90, "plus the proof command");
 }
 
 fn define(host: &Host, input: Value) -> Result<Value, voxvulgi_sourcebook_host::SbError> {

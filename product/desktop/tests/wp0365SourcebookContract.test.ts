@@ -1,3 +1,4 @@
+import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,12 +31,12 @@ const decision = (id: string) => JSON.stringify(contract.decisions.find((entry: 
 const decode = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&rsquo;/g, "’").replace(/&hellip;/g, "…").replace(/&middot;/g, "·").replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&times;/g, "×").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const mockTexts = (pattern: RegExp) => [...mockup.matchAll(pattern)].map((match) => decode(match[1]));
 
-test("new and edited Sourcebook files: no card class, no innerHTML, no focus or scroll moves, no confirm dialogs, no backend events or Media Library page, no locale formatters", () => {
+test("new and edited Sourcebook files: no card class, no innerHTML, no automatic focus or scroll moves, no confirm dialogs, no backend events or Media Library page, no locale formatters", () => {
   for (const { name, text } of files) {
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card|className=\{`[^`]*card/, `${name} must not use card UI`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
     assert.doesNotMatch(text, /library_collection_snapshot|library_query_rows|libraryCollection/, name);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
+    assert.doesNotMatch(outsideTabKeyFocus(name, text), /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|confirm\(/, name);
     assert.doesNotMatch(text, /@tauri-apps\/api\/event|LibraryPage/, name);
     assert.doesNotMatch(text, /\.toLocale(?:String|TimeString|DateString)\s*\(|Intl\.[A-Z]/, `${name} groups digits with groupDigits`);
@@ -166,8 +167,10 @@ test("every interface.frontend id with TD-048's is in SB_IDS, follows the action
   assert.match(sourcebook("BroughtInTab.tsx"), /const startAgent = isolated \? \{ "data-agent-action-id": SB_IDS\.adoptStart, "data-agent-effect-class": "reversible_state_change" \} : \{\};/);
   assert.match(sourcebook("BroughtInTab.tsx"), /data-testid="sb-adopt-start" \{\.\.\.startAgent\}/);
   const page = sourcebook("SourcebookPage.tsx");
-  assert.match(page, /role="tab" aria-selected=\{tab === which\} data-agent-action-id=\{id\} data-agent-effect-class="read_only"/);
-  assert.match(page, /tab === "brought_in" \? SB_IDS\.helpBroughtIn : SB_IDS\.help\} data-agent-effect-class="read_only"/);
+  assert.match(page, /role="tab" aria-selected=\{tab === which\} id=\{id\} aria-controls="sb-panel"\s+tabIndex=\{[^}]+\}\s+data-agent-action-id=\{id\} data-agent-effect-class="read_only"/);
+  assert.match(page, /tab === "brought_in" \? SB_IDS\.helpBroughtIn : SB_IDS\.help;/);
+  assert.match(page, /data-agent-action-id=\{helpId\} data-agent-effect-class="read_only"/);
+  assert.match(page, /data-agent-action-id=\{SB_IDS\.tabBroughtIn\}\s+data-agent-effect-class="read_only" onClick=\{\(\) => setTab\("brought_in"\)\}>Import<\/button>/);
   const block = sourcebook("ViewerBroughtIn.tsx");
   assert.match(block, /const id = idFor\(SB_IDS\.viewerBroughtInCopy, `\$\{field\.key\}\.\$\{copyNumber\}`\);/);
   assert.match(block, /data-agent-action-id=\{id\} data-agent-effect-class="read_only"/);
@@ -240,15 +243,15 @@ test("the manual has one plain-text topic 'Bringing in an old job' right after '
   assert.doesNotMatch(body, /\n/, "one paragraph like the other Sourcebook topics");
   assert.doesNotMatch(body.replace(/sourcebook\.adopt\.[a-z]+|sb-adopt-[a-z_.<>-]+/g, ""), /\badopt(ed|ion|s)?\b/i, "the prose says brought in, never adopted (command names and ids aside)");
   const help = sourcebook("SourcebookHelp.tsx");
-  assert.match(help, /BROUGHT_IN_HELP_SENTENCE = "Brought in: the Brought in tab [^"]*Options > User manual > Bringing in an old job tells more\."/);
+  assert.match(help, /BROUGHT_IN_HELP_SENTENCE = "Import opens Brought in[^"]*Options > User manual > Bringing in an old job tells more\."/);
   assert.match(help, /<p className="sb-help-body">\{BROUGHT_IN_HELP_SENTENCE\}<\/p>/);
   assert.match(read("src", "lib", "agentManual.json"), /\r\n/, "the manual keeps its CRLF line ends");
 });
 
-test("SourcebookPage: Brought in comes after Gallery and Subjects; the page keeps opening on Gallery; it mounts the viewer for the shelf; the settle lines are unchanged", () => {
+test("SourcebookPage: Brought in comes after Gallery and Subjects; the page opens on Tasks; it mounts the viewer for the shelf; the settle lines are unchanged", () => {
   const page = sourcebook("SourcebookPage.tsx");
-  assert.match(page, /useState<SourcebookTab>\("calendar"\)/); // WP-0362: the page opens on Calendar
-  const order = ['tabButton("gallery", "Gallery", SB_IDS.tab)', 'tabButton("subjects", "Subjects", SB_IDS.tabSubjects)', 'tabButton("brought_in", "Brought in", SB_IDS.tabBroughtIn)'].map((needle) => page.indexOf(needle));
+  assert.match(page, /useState<SourcebookTab>\("tasks"\)/);
+  const order = ['tabButton("gallery", "Gallery", SB_IDS.tab)', 'tabButton("subjects", "Subjects", SB_IDS.tabSubjects)', 'tabButton("sources", "Sources", SB_IDS.tabSources)', 'data-agent-action-id={SB_IDS.tabBroughtIn}'].map((needle) => page.indexOf(needle));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `tab order ${order}`);
   assert.match(page, /renderViewer=\{\(shelf, scope\) => \(viewerHost \? createPortal\(<Viewer gallery=\{shelf\} scope=\{scope\} \/>, viewerHost\) : null\)\}/);
   assert.match(page, /setSourcebookSurface\(\{ visible, tab \}\);\n\s+return \(\) => setSourcebookSurface\(\{ visible: false, tab \}\);/);

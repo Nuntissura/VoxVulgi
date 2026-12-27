@@ -56,17 +56,18 @@ pub const BAD_LIMIT: &str = "limit is 1 to 100.";
 pub const BAD_CURSOR: &str = "This cursor does not belong to this lookup; send it back unchanged with the same request.";
 pub const BUSY: &str = "Two agent reads are running; try again in a moment.";
 
-/// Status R1: active subject ids, out-of-reach source keys (idx_sb_source_state), active events
-/// (idx_sb_event_day) and every cell.
-pub const STATUS_COUNTS_SQL: &str = "SELECT VALUE subject_id FROM sb_subject WHERE sb_state = 'active';\nSELECT VALUE source_key FROM sb_source WHERE state = 'out_of_reach';\nSELECT event_id, rev, latest_day, confirm_state FROM sb_event WHERE state = 'active';\nSELECT event_id, ev_rev, label FROM sb_cell;";
+/// Status R1: active subject ids, out-of-reach source keys (idx_sb_source_state; WP-0373: not the
+/// accounts an agent or the operator only listed), active events (idx_sb_event_day) and every cell.
+pub const STATUS_COUNTS_SQL: &str = "SELECT VALUE subject_id FROM sb_subject WHERE sb_state = 'active';\nSELECT VALUE source_key FROM sb_source WHERE state = 'out_of_reach' AND via != 'agent' AND via != 'operator';\nSELECT event_id, rev, latest_day, confirm_state FROM sb_event WHERE state = 'active';\nSELECT event_id, ev_rev, label FROM sb_cell;";
 /// Status R2: the in-book rows not hidden in their book, at most [`STATUS_ROW_LIMIT`].
 pub const STATUS_BOOK_SQL: &str = "SELECT VALUE item_id FROM sb_book_item WHERE in_book = true AND hidden_in_book = false LIMIT 40001;";
 /// Status R3 (`$ids` once): placements of the items (idx_sb_place_item) and their flags.
 pub const STATUS_SHELF_SQL: &str = "SELECT item_id, state FROM sb_placement WHERE item_id IN $ids;\nSELECT item_id, hidden_everywhere, removed FROM $ids.map(|$i| type::record('sb_item', $i)) WHERE item_id != NONE;";
 /// Source R2: links of the sources (idx_sb_source_link_source) and their two walks.
 pub const SOURCE_LINKS_SQL: &str = "SELECT subject_id, source_key, linked FROM sb_source_link WHERE source_key IN $keys;\nSELECT * FROM $wk.map(|$k| type::record('sb_walk', $k)) WHERE walk_key != NONE;";
-/// Subject R2: the linked links of the subjects (idx_sb_source_link_subject).
-pub const SUBJECT_LINKS_SQL: &str = "SELECT VALUE subject_id FROM sb_source_link WHERE subject_id IN $ids AND linked = true;";
+/// Subject R2: the linked links of the subjects that count (idx_sb_source_link_subject; WP-0373:
+/// not the listings of `sourcebook.source.add`).
+pub const SUBJECT_LINKS_SQL: &str = "SELECT VALUE subject_id FROM sb_source_link WHERE subject_id IN $ids AND linked = true AND listing != true;";
 /// Event R2: the cells of the events.
 pub const EVENT_CELLS_SQL: &str = "SELECT event_id, ev_rev, colour, label, reason, n, m FROM $keys.map(|$k| type::record('sb_cell', $k)) WHERE event_id != NONE;";
 /// Event range R1 (idx_sb_evsub_day): a subject's linked active events by day, `$n` from `$o`.
@@ -378,7 +379,7 @@ fn source_of(key: &Value) -> Option<(String, Option<String>)> {
 
 /// The read line of a source: out of reach, read to the end (a qualifying clean walk), not read to
 /// the end (a last walk only) or not measured (the subject page's rule).
-fn read_of(source: &SourceRow, last: Option<&WalkRow>, clean: Option<&WalkRow>) -> Value {
+pub fn read_of(source: &SourceRow, last: Option<&WalkRow>, clean: Option<&WalkRow>) -> Value {
     if source.state == OUT_OF_REACH {
         return json!({"state": "out_of_reach", "reason": null, "as_of_ms": null});
     }

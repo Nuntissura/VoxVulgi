@@ -11,7 +11,9 @@ use voxvulgi_kernel::{SbError, StorePort};
 use crate::gallery_plans::ID_BATCH;
 use crate::port::read_at;
 
-pub const NOTE_FIND_SQL: &str = "SELECT VALUE target_id FROM sb_note WHERE target_kind = 'item' AND text != '' AND string::contains(string::lowercase(text), $needle) LIMIT 20000;";
+/// WP-0372 (VV-0372-TD-010): the needle is sent guarded; a note stored typed before WP-0372 is read
+/// through `<string>`, so it never refuses the statement and is found by its rendered text.
+pub const NOTE_FIND_SQL: &str = "SELECT VALUE target_id FROM sb_note WHERE target_kind = 'item' AND text != '' AND string::contains(string::lowercase(<string>(text ?? '')), string::slice($needle, 1)) LIMIT 20000;";
 /// Creation times of existing library items (note hits are ordered newest first).
 pub const CREATED_SQL: &str = concat!("SELECT VALUE [vv_id, created_at_ms] FROM ", crate::lib_records!("$ids", "$i"), " WHERE vv_id != NONE;");
 
@@ -27,7 +29,7 @@ pub fn note_hits(port: &dyn StorePort, needle_text: &str, cap: usize) -> Result<
     if needle.is_empty() || cap == 0 {
         return Ok(Vec::new());
     }
-    let ids: Vec<String> = read_at(port, NOTE_FIND_SQL, json!({"needle": needle}), 0)?;
+    let ids: Vec<String> = read_at(port, NOTE_FIND_SQL, json!({"needle": voxvulgi_kernel::text::text(&needle)}), 0)?;
     let mut dated: Vec<(i64, String)> = Vec::with_capacity(ids.len());
     for batch in ids.chunks(ID_BATCH) {
         let rows: Vec<(String, Option<i64>)> = read_at(port, CREATED_SQL, json!({"ids": batch}), 0)?;

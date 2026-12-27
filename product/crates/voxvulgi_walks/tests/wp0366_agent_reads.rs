@@ -72,8 +72,8 @@ impl Fake {
         let all = |t: &str| Value::Array(self.rows(t).to_vec());
         if is("SELECT VALUE subject_id FROM sb_subject WHERE sb_state = 'active';") {
             self.values(self.rows("sb_subject").iter().filter(|r| r["sb_state"] == "active").cloned().collect(), "subject_id")
-        } else if is("SELECT VALUE source_key FROM sb_source WHERE state = 'out_of_reach';") {
-            self.values(self.rows("sb_source").iter().filter(|r| r["state"] == "out_of_reach").cloned().collect(), "source_key")
+        } else if is("SELECT VALUE source_key FROM sb_source WHERE state = 'out_of_reach' AND via != 'agent' AND via != 'operator';") {
+            self.values(self.rows("sb_source").iter().filter(|r| r["state"] == "out_of_reach" && r["via"] != "agent" && r["via"] != "operator").cloned().collect(), "source_key")
         } else if is("SELECT event_id, rev, latest_day, confirm_state FROM sb_event WHERE state = 'active';") {
             Value::Array(self.rows("sb_event").iter().filter(|r| r["state"] == "active").cloned().collect())
         } else if is("SELECT event_id, ev_rev, label FROM sb_cell;") {

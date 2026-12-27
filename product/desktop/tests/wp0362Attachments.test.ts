@@ -33,6 +33,7 @@ async function openMma(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
   const row = ui.getAllByTestId("sb-cal-row").find((entry) => entry.getAttribute("aria-label") === "MMA red carpet")!;
   fireEvent.click(within(row).getByRole("button", { name: "Open" }));
@@ -143,6 +144,7 @@ test("Ctrl+V on a selected row of the list attaches to that row's event", async 
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
   const row = ui.getAllByTestId("sb-cal-row").find((entry) => entry.getAttribute("aria-label") === "Yes24 fansign")!;
   paste(dom.window.document.body, { text: "https://example.org/none" });

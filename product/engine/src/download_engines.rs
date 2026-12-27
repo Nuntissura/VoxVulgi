@@ -456,7 +456,7 @@ fn load_manifest(
     Ok((manifest, canonical_executable))
 }
 
-fn verify_packaged(paths: &AppPaths) -> Result<ResolvedDownloadEngine> {
+pub(crate) fn verify_packaged(paths: &AppPaths) -> Result<ResolvedDownloadEngine> {
     let program = packaged_executable(paths);
     let pin = &pinned_dependency_manifest::manifest().yt_dlp_windows;
     let (version, hash, bytes) = verified_identity(&program)?;

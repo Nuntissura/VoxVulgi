@@ -1,9 +1,27 @@
 ---
 file_id: wp-0369-sourcebook-new-tab-refinement
 file_kind: refinement
-updated_at: 2026-12-12
-status: draft_ahead
+updated_at: 2026-12-27
+status: cancelled
 ---
+
+<topic id="summer-first">
+
+<a id="summer-first"></a>
+
+## 2026-12-27 decision
+
+Operator abandoned WP-0369 on 2026-12-27. The proposed New tab, research notifications and Pause all are cancelled. Existing fetch controls and WP-0377 are unchanged. Earlier draft retained for history only.
+
+## 2026-12-26 amendment
+
+Show open locale and event gaps, blocked sources and the next action in New using the existing pause and Waiting records. Keep WP-0377 independent.
+
+Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.
+
+**Failure check**  Pause with open branches, resume and reconcile the same pending rows. A blocked site cannot report completion.
+
+</topic>
 
 <topic id="scope" wp="WP-0369" status="draft_ahead" summary="What the packet does and why">
 

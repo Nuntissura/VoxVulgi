@@ -1,0 +1,332 @@
+{
+ "id": "WP-0373",
+ "alignment": {
+  "id": "WP-0373-ALIGN-01",
+  "date": "2026-12-26",
+  "state": "planning_amendment",
+  "plan": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#summer-first",
+  "precedence": "Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.",
+  "scope": "The operator requests the autonomous public Summer job once. MT-09 includes provisioning, timeline creation, adjacent source reuse, capture, review and restart. Keep MT-06, MT-07 and full MT-08 for packet closure.",
+  "verify": "Read back one reviewed original, its links and open gaps after restart. Replay the same input with zero new files or accepted counts."
+ },
+ "version": 1,
+ "title": "Sourcebook sourcing 1: agent toolbox. Agents call VoxVulgi through vv with their seat; VoxVulgi does every request itself, paced per site, and records it. Tools: list sources and sites and add a source; read one page for its picture links; get pictures through the packet 11 capture sequence into a subject's book; search pictures (official services by the operator's key) and videos (packaged yt-dlp); a dig ledger with branch end states that VoxVulgi checks against its own counts. Takes over live fetch switch-on from WP-0368, the hand-in path from WP-0370 and suggest from WP-0371.",
+ "status": "DONE",
+ "contract_state": "LEAD_CONFIRMED 2026-12-14 (operator answers recorded; spec rules VV-0373-POLICY-001..022, VV-0373-TD-001..015 written)",
+ "taskboard": "../TASK_BOARD.md",
+ "refinement": "WP-0373_SOURCEBOOK_AGENT_TOOLBOX_v1_REFINEMENT.md",
+ "research": "../../research/sourcebook_toolbox_20261214/ (01_repo_reuse_map.md, 02_field_research.md)",
+ "plan_anchors": [
+  "SOURCEBOOK_PLAN.md topic reorder-2026-12-14: decision D-2026-12-14-sourcing-first, row S1.",
+  "context/00_team_brief.md R1, R3, R5, R12, R13, R22.",
+  "context/07_older_jobs_tool_census.md proposed primitives 3 to 12, 22, 23."
+ ],
+ "operator_request": [
+  {
+   "date": "2026-12-14",
+   "quotes": [
+    "agents never dug deep enough in search tools and websites to uncover more sources and images. i wanted to create some kind of tooling for it inside vox vulgi.",
+    "then we track all sources down. and dont stop at the first hit. we dig exhaustively. if vv records all sources it could help other agents doing other scraping to visit those sites too.",
+    "i also saw agents building the same tools over and over again",
+    "Yes, reorder"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "quotes": [
+    "Yes, all defaults"
+   ],
+   "note": "Answer to open decisions 1 to 7."
+  },
+  {
+   "date": "2026-12-14",
+   "quotes": [
+    "Discard the robot rules, this is bloat L, agents do this already if they come across it."
+   ],
+   "note": "Answer to open decision 11; also replaces packet 12's OD9 answer (obey robots) of 2026-12-13."
+  },
+  {
+   "date": "2026-12-14",
+   "quotes": [
+    "Site refusal should be retried at slower pace and intervals perhaps?",
+    "Should be set per site by the agent  and escalate automatically with a notification somewhere (I want to build the center console as notification board that expands to a pop up window, this is a new asset/ component shared by all modules in the future",
+    "Also no single large crate"
+   ]
+  }
+ ],
+ "depends_on": [
+  "WP-0366 (seats, vv) DONE",
+  "WP-0367 (capture, host gate, guard) DONE",
+  "WP-0372 (exact text) DONE"
+ ],
+ "depends_on_rules": [
+  "VV-0367-POLICY-009, -017 and its fetch rules; VV-0366-POLICY-007, -011; VV-0361-POLICY-003; VV-0372-TD-001..012; VV-BRIDGE-001..005; VV-STARTUP-001..004; VV-DBRUNTIME-003"
+ ],
+ "amends_rules": [
+  "SOURCEBOOK_PLAN.md topic agents 'No call fetches or sets a pace': agents may ask VoxVulgi to fetch; pace stays VoxVulgi's.",
+  "SOURCEBOOK_PLAN.md Appendix D 'Not in version one: search engines': search by official services moves in.",
+  "SEAT_ALLOWED_COMMANDS (agent_bridge_guard.rs): gains the seat commands of this packet; CLAUDE.md VV-BRIDGE-004 wording 'none until WP-0366' is already stale and stays untouched without the operator's decision.",
+  "Workspace rules: crate set, dependency contract and the 'only the host names the engine' rule, as MT-01 decides.",
+  "WP-0368: live switch-on and site consent move here; WP-0370: hand-in backend moves here; WP-0371: suggest (sources, picture links) moves here. Those contracts are re-cut at their start.",
+  "SOURCEBOOK_PLAN.md topic agents 'No call ... sets a pace': agents set the pace per site inside bounds (VV-0373-POLICY-023)."
+ ],
+ "decisions": [
+  {
+   "id": "D-2026-12-14-sourcing-first",
+   "date": "2026-12-14",
+   "by": "operator",
+   "decision": [
+    "Reorder the remaining work so the sourcing tools come first ('Yes, reorder')."
+   ]
+  },
+  {
+   "id": "D-2026-12-14-wp0373-draft",
+   "date": "2026-12-14",
+   "by": "lead",
+   "decision": [
+    "Design in the refinement topic design; branch end states use the operator's template words; no scraped search result pages; one page per page.read call."
+   ]
+  },
+  {
+   "id": "D-2026-12-14-wp0373-answers",
+   "date": "2026-12-14",
+   "by": "operator ('Yes, all defaults')",
+   "decision": [
+    "1. No contact in the client name.",
+    "2. Agents may read any public site at the slow pace; no tick per site.",
+    "3. Sources agents add are listed at once, marked added by agent.",
+    "4. Naver and Brave search by the operator's keys, off until a key is entered; no scraped result pages.",
+    "5. Agents may queue found videos in the existing downloader, 20 a day per seat.",
+    "6. Pictures agents fetch go into the book marked added by agent.",
+    "7. vv ships in the installer."
+   ]
+  },
+  {
+   "id": "D-2026-12-14-wp0373-mt01-done",
+   "date": "2026-12-14",
+   "by": "lead",
+   "decision": [
+    "MT-01 done: A01 to A05 pass (wp_runs/WP-0373/summary.md). Two independent code reviews, every must-fix applied; hidden-app proof on three builds, last desktop.exe SHA-256 33DD57A2…D566D.",
+    "Counting is per subject link (listing mark), not per source; listings have their own cap of 1,000; no Sourcebook crate deletes rows (the day-row prune was removed; the no-delete scan now covers every crate).",
+    "Open decision 8 for MT-01: no second engine-facing crate was needed; the host change is two lines.",
+    "Order change: MT-03 (read a page) is built and proven on fixture sites before MT-02, because it needs only the existing fetch port. MT-02 (live switch-on) follows MT-03. No tool reaches a real site until MT-02 lands.",
+    "Not proven at the app boundary: a seat write refused with live actions off (needs a visible start; unit-tested only). Follow-ups listed in summary.md."
+   ]
+  },
+  {
+   "id": "D-2026-12-14-wp0373-no-robots",
+   "date": "2026-12-14",
+   "by": "operator",
+   "decision": [
+    "No robots handling in VoxVulgi: not in voxvulgi_gates, not as a shared asset. A07 retired; VV-0373-POLICY-007 and VV-0373-TD-009 retired.",
+    "Consequence recorded by the lead: VoxVulgi will read pages a site's robots file disallows; protection against blocks rests on pacing, the stop at the first refusal, the refused domains and the pause switch.",
+    "Unchanged: operator answer 4 (picture search through Naver and Brave keys; no scraped search result pages)."
+   ]
+  },
+  {
+   "id": "D-2026-12-14-wp0373-pace-notices-crates",
+   "date": "2026-12-14",
+   "by": "operator; numbers are lead defaults",
+   "decision": [
+    "Pace is set per site by the agent, within bounds; refusals escalate automatically (retry after the wait, slower from then on); each escalation writes a notice. VV-0373-POLICY-023 to -025, VV-0373-TD-016, -017.",
+    "This replaces the plan rule 'No call fetches or sets a pace' for pace as well as for fetching.",
+    "The notification board in the center console is its own packet and a new shared asset: WP-0377. The center console is the header's module status screen (product/desktop/src/App.tsx, section module-status-screen with the portal target #voxvulgi-module-status; one user today: components/archiver/SubscriptionStatusScreen.tsx).",
+    "No single large crate: VV-0373-POLICY-026, VV-0373-TD-018. voxvulgi_toolbox is split by capability before MT-02 if MT-03 leaves it near 2,000 lines.",
+    "The pacing asset host-pacing-gate is extended and published under the operator's asset rules before VoxVulgi uses the new pacing."
+   ]
+  }
+ ],
+ "interface": {
+  "seat_intro": "A seat is one agent's own key. It can look things up, add sources, set site pacing, track searches and review its captures. With live access enabled, it can read public pages and save pictures to books.",
+  "summary": "Refinement topic design: commands, tables, branch rule, fetching rules, budgets."
+ },
+ "acceptance": [
+  "A01. New crate(s) inside the workspace rules: size tests, crate set and dependency contract updated by rule; host stays under its limit.",
+  "A02. sourcebook.sources.list returns every source of a subject (and all sources without a subject id) with service, link, state, added by, read state and counts; cursor paging; a seat can call it.",
+  "A03. sourcebook.source.add by a seat and by the operator: site, page, account and video links; same link twice gives one row; refused domains answered with their pointer; the row shows who added it; free text stored exactly.",
+  "A04. sourcebook.sites.list shows every site touched with state, wait, last visit and counters.",
+  "A05. Seats: allow-list extended and pinned by test; a seat write carries the verified seat as actor; per-seat day budgets persist over a restart and answer TOO_MANY with the reset time.",
+  "A06. Live fetch on an installed profile: public address policy with the guard refusing private, loopback, link-local and metadata addresses; fixture profiles unchanged; live stays off until the operator's switch per the decided consent rule.",
+  "A07. (retired 2026-12-14, D-2026-12-14-wp0373-no-robots: no robots handling.)",
+  "A08. sourcebook.page.read: one request through the host gate; returns pictures (with full-size link where a rule gives one), links and next link; second call inside max_age answers from cache with no request; cache_only never requests; a waiting host answers BUSY with the time.",
+  "A09. Page content is returned only in named data fields; VoxVulgi follows no link by itself; body and list caps hold on an oversized fixture page.",
+  "A10. sourcebook.pictures.get: each new picture goes through the capture sequence once, lands in the subject's book with page, source and 'added by'; a known picture is a second find with no second file; a crash mid-run recovers through the packet 11 repair; a rerun adds nothing.",
+  "A11. With an event id the picture is placed on that event; one operator command takes a seat's day out of the books without deleting files.",
+  "A12. Search: a provider without a key is absent from capabilities; with a fixture provider, results are cached per query and page; keys never appear in rows, traces, receipts or answers; search.videos returns flat results and marks videos the library holds.",
+  "A13. Every tool call writes one sb_visit row with seat, subject, event, branch, counts and outcome; a cache answer writes none.",
+  "A14. sourcebook.branch.close accepts nothing_new and duplicate_saturated only when VoxVulgi's own visits support it, blocked only with a gate refusal on record, and says what is missing otherwise; a later new picture reopens the branch.",
+  "A15. sourcebook.dig.open lists, per event, every source and site of the subject without an end state; dig.report gives the counts.",
+  "A16. sourcebook.fetch.pause stops every toolbox fetch at once; the switch is in Options; the state shows in capabilities.",
+  "A17. Operator subscription rows byte-identical; startup order proof (VV-STARTUP-001 to 004); restore drill extended to the new tables.",
+  "A18. vv: a subcommand per tool and 'vv sourcebook help' with which-tool-when; a scripted agent session on fixtures runs know, read, get, search, close and open end to end with a seat.",
+  "A19. Screens: sources with who added them and a type-in box, and the digging list, on the subject page; no new cards; every control declared for the bridge; ui_audit, snapshot and dump.",
+  "A20. Manual topics for the operator and for agents; core build with -ExpectedVersion 0.2.1, changelog unchanged; summary.md.",
+  "A21. Start the authorized autonomous Summer job with a live canary: one page read and one picture from one real site through the tools, with the rows read back.",
+  "A22. sourcebook.video.queue by a seat queues a found video in the existing downloader for a subject, at most 20 a day per seat; the downloader's own rules apply; the job is read back.",
+  "A23. vv ships in the installer and runs from the installed folder.",
+  "A24. sourcebook.site.pace by a seat sets a site's page gap, picture gap and first wait inside the bounds; out of bounds is refused; the site row shows the values and who set them; the next request at that site uses them (proven with the fake clock and on fixtures).",
+  "A25. Escalation: a refusal parks the site, the next allowed request after the wait runs at double the gap; a further refusal doubles again up to the cap; 100 clean requests step back one level, never below the set pace; 429/503 start at 10 minutes, 403 and challenge pages at one hour; Retry-After wins; an agent cannot set a faster pace than the escalated one while it holds.",
+  "A26. Each escalation and each return to normal writes one notice with site, sentence, new pace and until-time; agents can read notices; no window and no Windows notification is raised.",
+  "A27. No toolbox crate over its pinned size; each holds one capability; the size test names every toolbox crate.",
+  "A28. Use Summer / 써머 / Lee Eunseo / 이은서 and ODD YOUTH / 오드유스 with local event terms. Open a saved job against one supported public appearance. Read existing sources and library matches first. Seat calls use vv. No standalone fetch scripts.",
+  "A29. Agents choose and research public sites, including the canary. Start from the shared catalog of dates and sources. For each appearance pursue every known in-scope URL, account and platform, recording new leads and resumable gaps across runs. One successful source, account or provider never completes a date. Open separate branches for Korean domestic sites including Naver, press, blogs and fan communities, Japanese, Chinese Simplified, Chinese Traditional, English, Thai, Spanish, Portuguese and Russian fandoms. Expand from leads. Preserve site exclusions. Record native query, source market, account or site, page, continuation, evidence and next action per event. English-only and translated queries alone fail.",
+  "A30. Follow related reports, photographers, galleries, pagination and reposts to originals within gates. On budget stop save continuation. Expose unsearched and provider unavailable separately from A14 gate refusal. No first-page saturation. Test equal queries in different markets, a page-two-only original and a blocked branch. Report gaps in English or Dutch.",
+  "A31. Keep direct additions visible as candidates. For job 0007 credit only distinct source-native stills with short edge >=1080 and supported Summer identity. Exclude masks, sunglasses, severe blur, obstruction, edits, proxies and derivatives from credit. Keep meaningful pose and expression differences. Separate lower originals, uncertain identity, rejects and frames. Retain all other job-specific criteria.",
+  "A32. After MT-02, MT-04, MT-05, applicable hidden proof and successful A21, continue under the same explicit autonomous Summer job instruction. Read back real Korean and overseas attempts, at least one newly captured accepted original, SHA-256, page and direct URL, source, subject, event, seat, review and remaining branches. Restart and replay unchanged inputs with zero new originals. Empty, blocked-only, fixtures and canary alone fail. Open branches remain open.",
+  "A33. On explicit public-job startup initialize missing access only. Prove seat-only lookup, subject and event creation, conflict refusal and restart reuse without privileged seed data. Keep off, pause and revocation authoritative. Inspect adjacent project sources and retain every open lead with evidence."
+ ],
+ "microtasks": [
+  {
+   "id": "WP-0373-MT-01",
+   "title": "Know: crate, tables, sources.list, sites.list, source.add, seat writes and day counters, vv subcommands, type-in box",
+   "status": "DONE",
+   "covers": [
+    "A01",
+    "A02",
+    "A03",
+    "A04",
+    "A05"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-02",
+   "title": "Live fetch: per-site pace set by agents, automatic escalation with notices (host-pacing-gate asset extended), sb_site states, public address policy on installed profiles, budgets; toolbox split into small crates",
+   "status": "DONE",
+   "covers": [
+    "A06",
+    "A24",
+    "A25",
+    "A26",
+    "A27"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-03",
+   "title": "Read a page: page.read on the engine's extractors, cache, visit rows; the pause switch (fetch.pause, fetch.state, Options control); toolbox split into voxvulgi_budget, voxvulgi_pages, voxvulgi_toolbox",
+   "status": "DONE",
+   "covers": [
+    "A08",
+    "A09",
+    "A13",
+    "A16"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-04",
+   "title": "Get pictures: link-pair capture run with subject and event, run.status for seats, added by, take a seat's day out",
+   "status": "DONE",
+   "covers": [
+    "A10",
+    "A11"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-05",
+   "title": "Dig ledger: sb_branch, dig.open, dig.report, branch.close",
+   "status": "DONE",
+   "covers": [
+    "A14",
+    "A15"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-06",
+   "title": "Search: provider trait, Naver and Brave by key, key entry in Options, search.videos through yt-dlp, caches",
+   "status": "DONE",
+   "covers": [
+    "A12",
+    "A22"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-07",
+   "title": "Screen and manual: sources and digging on the subject page, manual topics, vv help",
+   "status": "DONE",
+   "covers": [
+    "A18",
+    "A19",
+    "A20"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-08",
+   "title": "Proof: fixtures, scripted agent session, hidden-app proofs, core build, live canary on the operator's go, summary",
+   "status": "DONE",
+   "covers": [
+    "A17",
+    "A18",
+    "A20",
+    "A21",
+    "A23"
+   ]
+  },
+  {
+   "id": "WP-0373-MT-09",
+   "title": "First public Summer job through review and replay",
+   "status": "DONE",
+   "covers": [
+    "A28",
+    "A29",
+    "A30",
+    "A31",
+    "A32",
+    "A33"
+   ]
+  }
+ ],
+ "proofs": "P01 crate rules; P02 know (rows read back); P03 seats and budgets; P04 guard and pacing on fixtures; P05 page read and cache; P06 capture, second find, crash rows; P07 ledger; P08 search on a fixture provider; P09 screens; P10 build and startup; P11 live canary. MT-09 evidence belongs in the WP-0373 summary with outstanding coverage and a separate verdict.",
+ "parallel_work_rule": "WP-0373 complete. Retain the single cargo gate for follow-up packets.",
+ "files": [
+  "product/crates/voxvulgi_toolbox/ (new) and the engine-facing crate MT-01 decides",
+  "product/crates/voxvulgi_gates/ (pacing, live policy)",
+  "product/crates/voxvulgi_adopt/src/fetched.rs (subject, event on capture)",
+  "product/crates/voxvulgi_subjects/ (source services)",
+  "product/crates/vv/",
+  "product/crates/voxvulgi_kernel/tests/workspace_rules.rs",
+  "product/engine/src/image_batch.rs, surreal_trial_images.rs (callable extractors, link-pair run): smallest change",
+  "product/desktop/src-tauri/src/agent_bridge_guard.rs, sourcebook_commands.rs, surreal_desktop_mode.rs",
+  "product/desktop/src/features/sourcebook/",
+  "governance/spec/PRODUCT_SPEC.md, TECHNICAL_DESIGN.md; the manual"
+ ],
+ "files_never_touched": [
+  "%APPDATA%\\com.voxvulgi.voxvulgi (read-only)",
+  "credential files, agent_bridge.json, real seat files",
+  "D:\\Projects\\Image_sourcing and D:\\Obsidian (read-only)",
+  "CLAUDE.md, AGENTS.md, build_rules.md, PROJECT_CODEX.md",
+  "package.json version, tauri.conf.json version, BUILD_CHANGELOG.md",
+  "operator subscription rows"
+ ],
+ "open_decisions": [
+  "1. (operator) Contact in the client name. Default: none. ANSWERED 2026-12-14: default.",
+  "2. (operator) New sites: agents may read any public site at the slow pace, or each new site waits for the operator's tick. Default: any public site. ANSWERED 2026-12-14: default.",
+  "3. (operator) Sources agents add: listed at once marked 'added by agent', or wait for a yes. Default: at once. ANSWERED 2026-12-14: default.",
+  "4. (operator) Search: Naver and Brave by the operator's own keys; no scraped result pages. Default: build both, off until a key is entered. ANSWERED 2026-12-14: default.",
+  "5. (operator) Videos agents find: an agent may queue them through the existing downloader (20 a day per seat), or only list them. Default: may queue. ANSWERED 2026-12-14: default.",
+  "6. (operator) Pictures agents fetch: into the book marked 'added by agent', or onto a waiting shelf. Default: into the book. ANSWERED 2026-12-14: default.",
+  "7. (operator) Ship vv.exe in the installer. Default: yes. ANSWERED 2026-12-14: default.",
+  "8. (lead, MT-01) Where the engine-facing glue lives: second engine-facing crate (default) or a raised host limit.",
+  "9. (lead, MT-03) Full-size rules: reuse the engine's hard-coded guesses now; the data rule table is WP-0374.",
+  "10. ANSWERED 2026-12-26. Operator authorized updating the closed app and live tests. Agents select the site. The later autonomous Summer instruction covers A21 then A32 within this job.",
+  "11. (operator, before MT-02) Robots rules as a new shared asset in the asset repository (needs a push there) or inside voxvulgi_gates. Asked 2026-12-14. ANSWERED 2026-12-14: neither; no robots handling."
+ ],
+ "start_checklist": [
+  "C1. Operator answers to open decisions 1 to 7 recorded with quotes.",
+  "C2. Re-check every code fact of 01_repo_reuse_map.md against the code of that day.",
+  "C3. Spec rules VV-0373-POLICY and VV-0373-TD written.",
+  "C4. Lead-confirm; contract_state LEAD_CONFIRMED.",
+  "C5. Compile gates: no foreign compiler, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR."
+ ],
+ "every_packet": [
+  "SOURCEBOOK_PLAN.md delivery 'Every packet' applies."
+ ],
+ "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0373/",
+ "verified_scope": [
+  "MT-02/04/05/06/07/08 passed 2026-12-27. See wp_runs/WP-0373/summary.md and mt08/search_3d50a6d28400/result.json. A07 retired. A21, A32 and A33 retain the installed Summer proof.",
+  "MT-09 first public job passed 2026-12-26. A21 canary then A32 and A33 on installed 0.2.1. Twelve captures, eight accepted in Sourcebook, zero incremental 0007 credit. Normal restart retained 53 branches and replay returned twelve known. See WP-0373 summary and mt09/live/finalreport_1798313651782.json.",
+  "MT-02/04/05/08/09 integrated fixture pilot_1ad5271e2b89 passed, including page two, restart, duplicate and canonical readback. Installed 0.2.1 startup verified.",
+  "A01 to A05 pass (MT-01): wp_runs/WP-0373/summary.md, mt01_proof/evidence.json.",
+  "A08, A09 pass; A13 and A16 pass for page reads, the only toolbox fetch so far (MT-03, fixtures only): wp_runs/WP-0373/summary.md, mt03_proof/result.md, mt03_proof/evidence.json. A13 and A16 are checked again when MT-04 adds picture fetches.",
+  "MT-02 part A 2026-12-26. Duplicate reservation regression passed. The six-crate batch failed only the pages library. Its corrected target passed 22/22. See WP-0373 summary. No live evidence."
+ ],
+ "remaining_scope": []
+}

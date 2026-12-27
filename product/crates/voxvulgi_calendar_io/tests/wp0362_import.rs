@@ -109,6 +109,8 @@ fn wp0362_map_registry_row_table() {
     let span = map_registry_row(&v, 1).unwrap();
     assert_eq!((span.bounds.latest, span.start.precision.as_str(), span.kind.as_str()), (20250307, "range", "festival"));
     v["event_type"] = json!("brand_event");
+    assert_eq!(map_registry_row(&v, 1).unwrap().kind, "brand_event");
+    v["event_type"] = json!("unknown");
     assert_eq!(map_registry_row(&v, 1).unwrap().kind, "other");
     assert_eq!(map_registry_row(&json!({"date_start": "2025-01-01"}), 1).unwrap_err(), SkipReason::NoId);
     assert_eq!(map_registry_row(&json!({"event_id": "e"}), 1).unwrap_err(), SkipReason::NoDate);
@@ -204,7 +206,7 @@ fn wp0362_import_refusals_write_nothing() {
         assert!(import_preview(&RecordingJobFs::new(), host.port(), &input, &CancelFlag::new(), &mut |_| {}).is_err());
     }
     // over the bridge on an installed profile, and in Safe Mode
-    host.set_gate(|g| g.installed = true);
+    host.set_gate(|g| { g.installed = true; g.from_window = false; });
     let input = json!({"preview_run_id": "x", "report_hash": "y", "subject_id": summer});
     let refused = dispatch(&host, "sourcebook.calendar.import.start", &input, Some(&op(1)), &CancelFlag::new()).unwrap_err();
     assert_eq!(refused.message, "The operator starts an import from the window.");

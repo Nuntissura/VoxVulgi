@@ -221,7 +221,9 @@ impl Facts {
     /// WP-0361: the header's `subjects` (`[{subject_id, kind, names, begin_date, state, note}]`),
     /// `members` (`[{group_id, person_id, linked}]`), `sources` (`[{source_key, service,
     /// profile_link, profile_id, label}]`) and `source_links` (`[{subject_id, source_key, linked}]`),
-    /// each sorted by its key; a list the copy holds nothing for is left out.
+    /// each sorted by its key; a list the copy holds nothing for is left out. WP-0373: a source and
+    /// a link added by `sourcebook.source.add` also carry their added facts (`via`, `added_by`,
+    /// `added_at_ms`, `added_verified`, and for a link `note` and `listing`).
     pub fn subject_lists(&self) -> Vec<(&'static str, Value)> {
         let s = &self.subjects;
         let after = |v: &Option<FoldValue>| v.as_ref().map(|v| v.after.clone());
@@ -247,10 +249,28 @@ impl Facts {
             .values()
             .map(|f| {
                 let def = after(&f.def).unwrap_or(Value::Null);
-                json!({"source_key": f.source_key, "service": f.service, "profile_link": f.profile_link, "profile_id": def.get("profile_id").cloned().unwrap_or(Value::Null), "label": def.get("label").cloned().unwrap_or(Value::Null)})
+                let mut source = json!({"source_key": f.source_key, "service": f.service, "profile_link": f.profile_link, "profile_id": def.get("profile_id").cloned().unwrap_or(Value::Null), "label": def.get("label").cloned().unwrap_or(Value::Null)});
+                if def.get("added_by").is_some_and(|by| !by.is_null()) {
+                    for field in ["via", "added_by", "added_at_ms", "added_verified"] {
+                        source[field] = def.get(field).cloned().unwrap_or(Value::Null);
+                    }
+                }
+                source
             })
             .collect();
-        let links: Vec<Value> = s.source_links.values().map(|l| json!({"subject_id": l.subject_id, "source_key": l.source_key, "linked": after(&l.linked)})).collect();
+        let links: Vec<Value> = s
+            .source_links
+            .values()
+            .map(|l| match after(&l.linked) {
+                // the flag with the added facts: the flag stays `linked`, the facts ride beside it
+                Some(Value::Object(mut facts)) => {
+                    facts.insert("subject_id".into(), json!(l.subject_id));
+                    facts.insert("source_key".into(), json!(l.source_key));
+                    Value::Object(facts)
+                }
+                linked => json!({"subject_id": l.subject_id, "source_key": l.source_key, "linked": linked}),
+            })
+            .collect();
         [("subjects", subjects), ("members", members), ("sources", sources), ("source_links", links)]
             .into_iter()
             .filter(|(_, list)| !list.is_empty())

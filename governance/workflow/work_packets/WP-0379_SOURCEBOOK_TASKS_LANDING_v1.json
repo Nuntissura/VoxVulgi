@@ -1,0 +1,78 @@
+{
+  "id": "WP-0379",
+  "version": 1,
+  "title": "Sourcebook Tasks landing and navigation",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0379_SOURCEBOOK_TASKS_LANDING_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 1,
+  "parallel_asset_work": {
+    "through": "WP-0386",
+    "scope": "Sourcebook Kit for other Rust projects. Extract reusable submodules as assets through their verified Portal owners. Calendar Kit covers logic and GUI in WP-0382. Independent host navigation can proceed without publication.",
+    "proof": "For each changed asset verify the authorized create-assets session, owner fit, standalone use, affected consumers, independent review, approved release, exact host adoption and rollback. Preserve actual records and other modules' files and database entries.",
+    "integration": {
+      "revision": "030c8d57bcdad1c5aa0b02a919fa06f927edc0fe",
+      "version": "0.1.0",
+      "proof": "Portal readback and isolated consumption plus rollback. Check workspace and desktop lock scope, multilingual page tests, dig selection and packaged navigation.",
+      "scope": "Sourcebook page decode and eligible query selection only. Retain host filters, atomic claim writes, byte limits, permissions and all storage. No new UI or migration.",
+      "kit": "Sourcebook Kit r3, sourcebook-page-text r2, sourcebook-research r2"
+    }
+  },
+  "depends_on": [
+    "WP-0371",
+    "WP-0376"
+  ],
+  "spec": [
+    "VV-SB-POLICY-022",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-013",
+    "VV-SB-POLICY-012..014",
+    "VV-SB-POLICY-017..020",
+    "VV-SB-TD-009..011"
+  ],
+  "scope": "Open Tasks first and put the existing single-subject list within reach. Keep the shared Calendar separate. Use the existing host UI and subject reads until named tasks arrive. No schema migration or new shared implementation. Host navigation can proceed alongside independent Portal work.",
+  "files": [
+    "product/desktop/src/features/sourcebook/",
+    "product/crates/voxvulgi_calendar_io/src/timeline.rs",
+    "product/crates/voxvulgi_toolbox/src/dig.rs"
+  ],
+  "acceptance": [
+    "A01. Open Tasks by default. Show Calendar, Gallery, Subjects and Sources in order, keep Import secondary and preserve direct routes, viewer links, stable agent actions, keyboard access and tab help.",
+    "A02. Select a legacy subject and read its requirements and chronological list. Reach event research and the same Calendar event, plus sources and undated leads. Preserve group-only uncertainty, missing-media dates and paging. No fabricated jobs, writes on selection or duplicate research panel.",
+    "A03. Prove the navigation round trip. Exercise no subject, two subjects, quick switching, a second page, one event with no pictures, Import and direct Calendar entry. Check manual and model instructions, compact and wide layouts without new cards."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0379-MT-01",
+      "title": "Open Tasks by default",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0379-MT-02",
+      "title": "Select a legacy subject and read its requirements and chronological list",
+      "covers": [
+        "A02"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0379-MT-03",
+      "title": "Prove the navigation round trip",
+      "covers": [
+        "A03"
+      ],
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0379/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

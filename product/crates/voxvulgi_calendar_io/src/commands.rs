@@ -1,4 +1,4 @@
-//! The calendar command table and dispatch (VV-0362-TD-046; interface `commands`): 11 reads and 15
+//! The calendar command table and dispatch (VV-0362-TD-046; interface `commands`): 13 reads and 15
 //! writes named `sourcebook.calendar.<name>`. Writes carry an `operation_id`; Safe Mode refuses
 //! every write except `notes.set` ("Calendar changes need normal mode."); on the installed profile
 //! only the window starts an import. Bulk paths save in chunks through `voxvulgi_calendar`'s
@@ -12,7 +12,7 @@ use voxvulgi_annotations::ItemIdentity;
 use voxvulgi_kernel::when::{bounds, day_of, fixed_offset, When};
 use voxvulgi_kernel::{CancelFlag, CommandDescriptor, Effect, EntryKind, ErrorCode, SbError};
 
-use voxvulgi_calendar::plans::{changes_of, forget_changes, keep_changes, new_placement, plan_attachment, plan_event_confirm, plan_event_parts, plan_event_state, plan_import_record, plan_placements, plan_vault_links, Change, EventPart, PlacementWant};
+use voxvulgi_calendar::plans::{changes_of, forget_changes, keep_changes, new_placement, plan_attachment, plan_event_confirm, plan_event_parts, plan_event_state, plan_import_record, plan_live_placements, plan_vault_links, Change, EventPart, PlacementWant};
 use voxvulgi_calendar::rows::{attachment_id_of, attachment_rows, attachments_of_event, event_id_of, event_map, events_of_import, list_json, normal_id, placement_key, placement_rows, placements_of_event, EventRow, PlacementRow, VaultLinkRow};
 use crate::vault::{folder_refusal, last_read, notes_changed, notes_folder, read_vault, RealVaultFs};
 use voxvulgi_calendar::{CalendarHost, RunCtx, CHUNK_ROWS, KINDS, MAX_ATTACHMENTS, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_OTHER_NAMES, MAX_OTHER_NAME_CHARS, MAX_PLACE_CHARS, MAX_PLACE_IDS, PREVIEW_APPROVABLE_MS};
@@ -26,8 +26,10 @@ const fn d(name: &'static str, effect: Effect, max_input_bytes: usize, summary: 
     CommandDescriptor { name, effect, max_input_bytes, summary }
 }
 
-/// The 26 commands; the host's registry serves voxvulgi_sourcebook's, then voxvulgi_adopt's, then these.
+/// The calendar commands; the host's registry serves voxvulgi_sourcebook's, then voxvulgi_adopt's, then these.
 pub const DESCRIPTORS: &[CommandDescriptor] = &[
+    d("sourcebook.calendar.resolve", Effect::Read, 4096, "Resolve direct, group and undated timeline work: {subject_id, cursor?, limit?}."),
+    d("sourcebook.calendar.grid", Effect::Read, 1024, "Month or year grid: {view, focus, selected?, key?, shift?} with YYYY-MM-DD dates. Returns {focus, cells}."),
     d("sourcebook.calendar.page", Effect::Read, 4 * 1024, "One page of the calendar: {subject_id|null, show_all, today, cursor?, around_day?, limit?}; {rows, next, held_back, imports, notes, plan, elapsed_ms}."),
     d("sourcebook.calendar.strip", Effect::Read, 1024, "The year strip: {subject_id|null, show_all, today}; {years: [{year, months}], more_years}."),
     d("sourcebook.calendar.event.get", Effect::Read, 1024, "One event with its when, old rows and attachments: {event_id, today?}."),
@@ -41,7 +43,7 @@ pub const DESCRIPTORS: &[CommandDescriptor] = &[
     d("sourcebook.calendar.attachment.read", Effect::Read, 1024, "Bytes of an attached picture: {attachment_id, offset, length <= 65536}; {data_base64, size, type, eof}."),
     d("sourcebook.calendar.import.start", Effect::Write, 8 * 1024, "Bring in the events of an approved check: {preview_run_id, report_hash, subject_id}; operation_id = run id; the window starts it on the installed app; {run_id, import_id}."),
     d("sourcebook.calendar.import.retire", Effect::Write, 1024, "Remove an import's unconfirmed, unedited events from the calendar, or bring them back: {import_id, active}; {run_id}."),
-    d("sourcebook.calendar.event.define", Effect::Write, 16 * 1024, "Add or edit an event: {event_id|null, name, other_names, kind, when, local_offset_min?, zone, venue, city, subject_ids, expected_rev?}; {event_id, rev, created, sync_run_ids}."),
+    d("sourcebook.calendar.event.define", Effect::Write, 16 * 1024, "Add or edit an event: {event_id|null, name, other_names, kind, when, local_offset_min?, zone, venue, city, subject_ids, expected_rev?, career_phase?, evidence_url?, published_on?, timeline_state?}; {event_id, rev, created, sync_run_ids}."),
     d("sourcebook.calendar.event.confirm", Effect::Write, 48 * 1024, "Confirm or unconfirm events: {event_ids (1..500) | import_id + label_basis 'authority', confirmed}; {changed, unchanged, run_id, sync_run_ids}."),
     d("sourcebook.calendar.event.retire", Effect::Write, 1024, "Delete an event or merge it into another: {event_id, into_event_id|null}; {run_id}."),
     d("sourcebook.calendar.placement.set", Effect::Write, 96 * 1024, "Place, confirm, reject or remove placements: {event_id, action, item_ids? | batch_day? | book_day?, confirm_event?}; {changed, unchanged, event_confirmed, run_id}."),
@@ -105,13 +107,15 @@ pub fn dispatch(host: &dyn CalendarHost, command: &str, input: &Value, operation
     }
     let port = host.port();
     match name {
+        "resolve" => crate::timeline::resolve(port, input, gate.now_ms),
+        "grid" => crate::grid::render(from_input(input)?),
         "page" => {
-            let mut answer = voxvulgi_calendar::reads::calendar_page(port, &from_input(input)?)?;
+            let mut answer = voxvulgi_calendar::reads::calendar_page_at(port, &from_input(input)?, gate.now_ms)?;
             answer["notes"] = notes_line(host);
             Ok(answer)
         }
         "strip" => voxvulgi_calendar::reads::strip(port, &from_input(input)?),
-        "event.get" => voxvulgi_calendar::reads::event_get_on(port, &hex_of(input, "event_id")?, today_of(input, host)),
+        "event.get" => voxvulgi_calendar::reads::event_get_on(port, &hex_of(input, "event_id")?, today_of(input, host), gate.now_ms),
         "parse" => parse(host, input),
         "unplaced.days" => {
             let subject = subject_of(input)?.ok_or_else(|| invalid("Choose a subject (subject_id)."))?;
@@ -133,7 +137,7 @@ pub fn dispatch(host: &dyn CalendarHost, command: &str, input: &Value, operation
         "attachment.read" => attachment_read(host, input),
         "import.start" => import_start(host, input, operation_id),
         "import.retire" => import_retire(host, input, operation_id),
-        "event.define" => define(host, input, &require_op(operation_id)?),
+        "event.define" => define(host, input, &require_op(operation_id)?, gate.actor_verified && !gate.from_window),
         "event.confirm" => confirm(host, input, &require_op(operation_id)?),
         "event.retire" => retire(host, input, operation_id),
         "placement.set" => placement_set(host, input, &require_op(operation_id)?, cancel),
@@ -259,7 +263,7 @@ fn write_events(writer: &mut ChunkWriter, host: &dyn CalendarHost, wanted: &[Eve
                 EventPart::State => plan_event_state(port, chunk, ctx)?,
                 EventPart::Def => plan_event_parts(port, chunk, &[EventPart::Def], "operator", ctx)?,
             };
-            Ok(vec![events, plan_placements(port, &wants, ctx)?])
+            Ok(vec![events, plan_live_placements(port, &wants, ctx)?])
         })?;
         for w in chunk {
             match before.get(&w.event_id) {
@@ -299,12 +303,70 @@ fn place_text(input: &Value, field: &str) -> Result<Option<String>, SbError> {
 /// in the fixed table, equal to `local_zone` when the window sends it); zone null keeps the offset
 /// null (the default zone is assumed).
 fn timing(start: &When, zone: Option<&str>, input: &Value, day: u32) -> (Option<i64>, Option<i32>) {
-    let local = input.get("local_offset_min").and_then(Value::as_i64).map(|o| o as i32);
+    let local = input.get("local_offset_min").and_then(Value::as_i64).filter(|o| (-840..=840).contains(o)).map(|o| o as i32);
     let own = zone.is_some_and(|z| str_of(input, "local_zone").is_none_or(|l| l == z));
     voxvulgi_calendar::plans::event_timing(start, zone.and_then(fixed_offset).or(local.filter(|_| own)), day)
 }
 
-fn define(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, SbError> {
+fn timeline_fields(row: &mut EventRow, input: &Value, new: bool, seat: bool, now_ms: i64) -> Result<(), SbError> {
+    for key in ["career_phase", "evidence_url", "published_on", "timeline_state"] {
+        if !input[key].is_null() && str_of(input, key).is_none() {
+            return Err(invalid(format!("Send {key} as non-empty text.")));
+        }
+    }
+    if let Some(phase) = str_of(input, "career_phase") {
+        if phase.chars().count() > 80 || phase.chars().any(char::is_control) {
+            return Err(invalid("Use up to 80 characters on one line for career_phase."));
+        }
+        row.career_phase = Some(phase.to_owned());
+    }
+    if let Some(url) = str_of(input, "evidence_url") {
+        if voxvulgi_subjects::site_key(url).is_none() {
+            return Err(invalid("Use a public HTTP or HTTPS evidence URL without credentials."));
+        }
+        row.evidence_url = Some(check_link(url)?);
+    }
+    if let Some(date) = str_of(input, "published_on") {
+        let day = date.replace('-', "").parse::<u32>().ok();
+        if date.len() != 10 || date.get(4..5) != Some("-") || date.get(7..8) != Some("-")
+            || date.bytes().filter(u8::is_ascii_digit).count() != 8 || !day.is_some_and(voxvulgi_kernel::when::is_real_day) {
+            return Err(invalid("Use a real publication date in YYYY-MM-DD format."));
+        }
+        row.published_on = Some(date.to_owned());
+    }
+    let future = row.is_future(now_ms);
+    let state = str_of(input, "timeline_state");
+    if !new {
+        if state.is_some() && state != row.effective_timeline_state() {
+            return Err(invalid("Use the event confirmation action to change its status."));
+        }
+        if future && row.is_confirmed() {
+            return Err(invalid("Unconfirm this event before moving it into the future."));
+        }
+        return Ok(());
+    }
+    let metadata = row.career_phase.is_some() || row.evidence_url.is_some() || row.published_on.is_some();
+    let state = state.or_else(|| if future { Some("planned") } else { metadata.then_some("proposed") });
+    match state {
+        Some("verified") if future => return Err(invalid("A future event cannot be verified.")),
+        Some("verified") if seat && row.evidence_url.is_none() => return Err(invalid("Include evidence_url for a verified event.")),
+        Some("planned" | "proposed") => row.confirm_state = "unconfirmed".into(),
+        Some("verified") | None => {}
+        _ => return Err(invalid("Use planned, proposed or verified for timeline_state.")),
+    }
+    row.timeline_state = state.map(str::to_owned);
+    Ok(())
+}
+
+fn define(host: &dyn CalendarHost, input: &Value, op: &str, seat: bool) -> Result<Value, SbError> {
+    if seat {
+        if !input["event_id"].is_null() || input.get("expected_rev").is_some_and(|v| v.as_u64() != Some(0)) {
+            return Err(SbError::new(ErrorCode::NotPermitted, "A seat can only create a new event."));
+        }
+        if !input["subject_ids"].as_array().is_some_and(|ids| !ids.is_empty() && ids.iter().all(|id| id.as_str().is_some_and(|s| !s.trim().is_empty()))) {
+            return Err(invalid("Include at least one subject in a seat's event."));
+        }
+    }
     let port = host.port();
     let name = str_of(input, "name").ok_or_else(|| invalid("Add what it is, for example fansign."))?.to_owned();
     if name.chars().count() > MAX_NAME_CHARS {
@@ -349,8 +411,16 @@ fn define(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, SbE
             return Err(SbError::new(ErrorCode::RevConflict, "This event changed since you opened it; reload it."));
         }
     }
-    let mut row = existing.clone().unwrap_or_else(|| EventRow {
-        event_id: event_id_of(&format!("quick\n{op}")), origin: "quick".into(), confirm_state: "confirmed".into(), label_basis: Some("operator".into()), ..voxvulgi_calendar::plans::empty_event()
+    let definer = if seat { "agent" } else { "operator" };
+    let mut row = existing.clone().unwrap_or_else(|| {
+        let event_id = if seat {
+            // Different seats and new operation IDs converge on one occurrence.
+            let key = json!(["agent", subjects, voxvulgi_annotations::fold_tag_name(&name), kind, start.value, end.as_ref().map(|e| &e.value)]);
+            event_id_of(&voxvulgi_adopt::canonical_json(&key))
+        } else {
+            event_id_of(&format!("quick\n{op}"))
+        };
+        EventRow { event_id, origin: "quick".into(), confirm_state: "confirmed".into(), label_basis: Some(definer.into()), ..voxvulgi_calendar::plans::empty_event() }
     });
     let vault = row.origin == "vault";
     let before = row.clone();
@@ -365,6 +435,7 @@ fn define(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, SbE
     row.venue = place_text(input, "venue")?;
     row.city = place_text(input, "city")?;
     row.subjects_json = list_json(&subjects);
+    timeline_fields(&mut row, input, existing.is_none(), seat, host.gate().now_ms)?;
     if vault {
         let fields = |e: &EventRow| { let mut v = e.def_after(); v["subject_ids"] = Value::Null; v["zone"] = Value::Null; v["offset_min"] = Value::Null; v };
         if fields(&row) != fields(&before) {
@@ -376,12 +447,15 @@ fn define(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, SbE
         return Err(invalid("This event was deleted or merged; it cannot be edited."));
     }
     let mut writer = ChunkWriter::one_shot(host, "sourcebook.calendar.event.define", op, &op_hash(input));
-    writer.save(1, &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_event_parts(port, std::slice::from_ref(&row), &[EventPart::Def], "operator", ctx)?]))?;
+    let saved = writer.save(1, &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| {
+        Ok(vec![plan_event_parts(port, std::slice::from_ref(&row), &[EventPart::Def], definer, ctx)?])
+    })?;
     let now = event_map(port, std::slice::from_ref(&row.event_id))?.remove(&row.event_id);
     let mut touched: Vec<String> = row.subject_ids();
     touched.extend(existing.iter().flat_map(|e| e.subject_ids()));
-    let syncs = if now.as_ref().is_some_and(|e| e.is_confirmed()) { sync_subjects(host, touched) } else { Vec::new() };
-    Ok(json!({"event_id": row.event_id, "rev": now.map_or(0, |e| e.rev), "created": existing.is_none(), "sync_run_ids": syncs}))
+    let changed = !seat || saved.lines_of(EntryKind::EventDef) != 0;
+    let syncs = if changed && now.as_ref().is_some_and(|e| e.is_confirmed()) { sync_subjects(host, touched) } else { Vec::new() };
+    Ok(json!({"event_id": row.event_id, "rev": now.map_or(0, |e| e.rev), "created": existing.is_none() && changed, "sync_run_ids": syncs}))
 }
 
 fn confirm(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, SbError> {
@@ -394,7 +468,9 @@ fn confirm(host: &dyn CalendarHost, input: &Value, op: &str) -> Result<Value, Sb
         let import_id = import_id.to_owned();
         let state = state.to_owned();
         let answer = run(host, RUN_BULK, Some(op), input, move |host, ctx| {
+            let now = host.gate().now_ms;
             let events: Vec<EventRow> = events_of_import(host.port(), &import_id)?.into_iter()
+                .filter(|e| !confirmed || e.can_confirm(now))
                 .filter(|e| e.is_active() && e.label_basis.as_deref() == Some("authority") && e.confirm_state != state).map(|e| EventRow { confirm_state: state.clone(), ..e }).collect();
             let mut writer = ChunkWriter::new(host, "sourcebook.calendar.event.confirm", RUN_BULK, &ctx.run_id);
             let mut changes = Vec::new();
@@ -575,7 +651,7 @@ fn placement_set(host: &dyn CalendarHost, input: &Value, op: &str, cancel: &Canc
             ("confirm" | "confirm_named", Some(p)) if p.state == "by_date" => Some(PlacementRow { state: "confirmed".into(), ..p.clone() }),
             ("reject", Some(p)) if p.state != "rejected" => Some(PlacementRow { state: "rejected".into(), ..p.clone() }),
             ("reject", None) => Some(new_placement(&event_id, item, "rejected", "operator", event.earliest_day)),
-            ("remove", Some(p)) if matches!(p.how.as_str(), "operator" | "merged") && p.state != "withdrawn" => Some(PlacementRow { state: "withdrawn".into(), ..p.clone() }),
+            ("remove", Some(p)) if matches!(p.how.as_str(), "operator" | "merged" | "agent") && p.state != "withdrawn" => Some(PlacementRow { state: "withdrawn".into(), ..p.clone() }),
             ("confirm" | "confirm_named" | "reject" | "remove", _) => None,
             _ => return Err(invalid("Send action place, confirm, confirm_named, reject or remove.")),
         };
@@ -584,7 +660,11 @@ fn placement_set(host: &dyn CalendarHost, input: &Value, op: &str, cancel: &Canc
             None => unchanged += 1,
         }
     }
-    let needs_confirm = !event.is_confirmed() && rows.iter().any(|r| r.state == "confirmed");
+    let confirming = rows.iter().any(|r| r.state == "confirmed");
+    if confirming && !event.can_confirm(host.gate().now_ms) {
+        return Err(invalid("Only events that have happened can receive confirmed pictures."));
+    }
+    let needs_confirm = !event.is_confirmed() && confirming;
     if needs_confirm && !confirm_event {
         return Err(invalid("This event is unconfirmed; confirm it first, or use Confirm and place."));
     }
@@ -821,7 +901,7 @@ fn undo(host: &dyn CalendarHost, run_id: &str) -> Result<Value, SbError> {
         }
     }
     for chunk in placements.chunks(CHUNK_ROWS) {
-        written += writer.save(chunk.len(), &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_placements(port, chunk, ctx)?]))?.rows_of("sb_placement");
+        written += writer.save(chunk.len(), &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_live_placements(port, chunk, ctx)?]))?.rows_of("sb_placement");
     }
     if !attachments.is_empty() || !imports.is_empty() {
         let saved = writer.save(attachments.len() + imports.len(), &mut |port: &dyn voxvulgi_kernel::StorePort, ctx: &voxvulgi_annotations::SaveContext| Ok(vec![plan_attachment(port, &attachments, ctx)?, plan_import_record(port, &imports, ctx)?]))?;

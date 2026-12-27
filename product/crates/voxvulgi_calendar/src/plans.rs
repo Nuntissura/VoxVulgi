@@ -18,7 +18,8 @@ use crate::rows::{
 
 /// The conditional commit over rows of the calendar tables: every row's rev must still equal its
 /// expected rev, else nothing is applied; free text is stored through `string::slice($v, 1)`.
-pub const CALENDAR_COMMIT_SQL: &str = "LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record($r.table, $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record($r.table, $r.key) MERGE $r.fields RETURN NONE; IF $r.table == 'sb_event' AND $r.text.name != NONE { UPDATE type::record($r.table, $r.key) SET name = string::slice($r.text.name, 1), zone = IF $r.text.zone != NONE { string::slice($r.text.zone, 1) } ELSE { NULL }, venue = IF $r.text.venue != NONE { string::slice($r.text.venue, 1) } ELSE { NULL }, city = IF $r.text.city != NONE { string::slice($r.text.city, 1) } ELSE { NULL } RETURN NONE; }; IF $r.table == 'sb_event_origin' AND $r.text.source_label != NONE { UPDATE type::record($r.table, $r.key) SET source_label = string::slice($r.text.source_label, 1), origin_key = string::slice($r.text.origin_key, 1) RETURN NONE; }; IF $r.table == 'sb_attachment' AND $r.text.link != NONE { UPDATE type::record($r.table, $r.key) SET link = string::slice($r.text.link, 1) RETURN NONE; }; IF $r.table == 'sb_cal_import' AND $r.text.label != NONE { UPDATE type::record($r.table, $r.key) SET label = string::slice($r.text.label, 1), task_id = string::slice($r.text.task_id, 1) RETURN NONE; }; IF $r.table == 'sb_vault_link' AND $r.text.vault_id != NONE { UPDATE type::record($r.table, $r.key) SET vault_id = string::slice($r.text.vault_id, 1) RETURN NONE; }; }; }; RETURN $current;";
+/// WP-0372: `text` (the actor too) is merged over the fields through `voxvulgi_kernel::text_merge!`.
+pub const CALENDAR_COMMIT_SQL: &str = concat!("LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record($r.table, $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record($r.table, $r.key) MERGE ", voxvulgi_kernel::text_merge!(), " RETURN NONE; IF $r.table == 'sb_event' AND $r.text.name != NONE { UPDATE type::record($r.table, $r.key) SET name = string::slice($r.text.name, 1), zone = IF $r.text.zone != NONE { string::slice($r.text.zone, 1) } ELSE { NULL }, venue = IF $r.text.venue != NONE { string::slice($r.text.venue, 1) } ELSE { NULL }, city = IF $r.text.city != NONE { string::slice($r.text.city, 1) } ELSE { NULL } RETURN NONE; }; IF $r.table == 'sb_event_origin' AND $r.text.source_label != NONE { UPDATE type::record($r.table, $r.key) SET source_label = string::slice($r.text.source_label, 1), origin_key = string::slice($r.text.origin_key, 1) RETURN NONE; }; IF $r.table == 'sb_attachment' AND $r.text.link != NONE { UPDATE type::record($r.table, $r.key) SET link = string::slice($r.text.link, 1) RETURN NONE; }; IF $r.table == 'sb_cal_import' AND $r.text.label != NONE { UPDATE type::record($r.table, $r.key) SET label = string::slice($r.text.label, 1), task_id = string::slice($r.text.task_id, 1) RETURN NONE; }; IF $r.table == 'sb_vault_link' AND $r.text.vault_id != NONE { UPDATE type::record($r.table, $r.key) SET vault_id = string::slice($r.text.vault_id, 1) RETURN NONE; }; }; }; RETURN $current;");
 
 /// The `~` guard of free text.
 pub fn guard(text: &str) -> String {
@@ -59,7 +60,10 @@ pub fn calendar_plan(entries: Vec<EntryDraft>, rows: Vec<CalRow>, nothing: Value
     let expected = combined.iter().map(|r| (r.key.clone(), r.expected_rev)).collect();
     let rows: Vec<Value> = combined
         .into_iter()
-        .map(|r| json!({"table": r.table, "key": r.key, "expected_rev": r.expected_rev, "fields": r.fields, "text": if r.text.is_object() { r.text } else { json!({}) }}))
+        .map(|mut r| {
+            voxvulgi_kernel::text::split_text(&mut r.fields, &mut r.text);
+            json!({"table": r.table, "key": r.key, "expected_rev": r.expected_rev, "fields": r.fields, "text": r.text})
+        })
         .collect();
     Ok(PlanOutcome::Planned(WritePlan { entries, commit_sql: CALENDAR_COMMIT_SQL, params: json!({ "rows": rows }), expected }))
 }
@@ -135,10 +139,13 @@ fn def_fields(row: &EventRow) -> (Value, Value) {
     let fields = json!({
         "event_id": row.event_id, "origin": row.origin, "import_id": row.import_id, "names_json": row.names_json, "kind": row.kind, "when_json": row.when_json,
         "precision": row.precision, "earliest_day": row.earliest_day, "latest_day": row.latest_day, "sort_day": row.sort_day, "start_ms": row.start_ms,
-        "offset_min": row.offset_min, "label_basis": row.label_basis, "folded": row.folded, "vault_status": row.vault_status, "subjects_json": row.subjects_json,
+        "offset_min": row.offset_min, "label_basis": row.label_basis, "folded": row.folded, "vault_status": row.vault_status, "timeline_state": row.timeline_state, "subjects_json": row.subjects_json,
     });
     let mut text = Map::new();
     text.insert("name".into(), json!(guard(&row.name)));
+    for (key, value) in [("career_phase", &row.career_phase), ("evidence_url", &row.evidence_url), ("published_on", &row.published_on)] {
+        text.insert(key.into(), voxvulgi_kernel::text::opt_text(value.as_deref()));
+    }
     for (k, v) in [("zone", &row.zone), ("venue", &row.venue), ("city", &row.city)] {
         if let Some(v) = v {
             text.insert(k.into(), json!(guard(v)));
@@ -172,7 +179,7 @@ pub fn event_timing(start: &voxvulgi_kernel::when::When, offset: Option<i32>, da
 
 /// Plan the wanted event rows: a new event gets every part (def, confirm and state lines, rev 1); an
 /// existing one only the `parts` whose after value differs (one line each, rev + 1); the subject
-/// rows follow def and state changes. `def_source` names who wrote the fields (`import`, `vault`,
+/// rows follow def and state changes. `def_source` names who wrote the fields (`agent`, `import`, `vault`,
 /// `restore` or `operator`); it is written with changed fields only and travels in the `event.def`
 /// line; an import rerun or notes refresh keeps the fields of an event whose `def_source` is
 /// `operator`.
@@ -187,6 +194,13 @@ pub fn plan_event_parts(port: &dyn StorePort, wanted: &[EventRow], parts: &[Even
         let want = &EventRow { def_source: Some(def_source.to_owned()), ..want.clone() };
         let have = current.get(&want.event_id);
         if let Some(have) = have {
+            // Check under the save gate, including retries. Restore replays all three parts.
+            if def_source == "agent" && parts == [EventPart::Def] {
+                if !have.is_active() || have.def_after() != want.def_after() {
+                    return Err(SbError::new(ErrorCode::RevConflict, "This event already exists or was retired. Look it up before continuing."));
+                }
+                continue;
+            }
             if let Some(stop) = replayed(have.last_op_id.as_deref(), have.last_op_hash.as_deref(), ctx)? {
                 return Ok(stop);
             }
@@ -222,6 +236,9 @@ pub fn plan_event_parts(port: &dyn StorePort, wanted: &[EventRow], parts: &[Even
                     changed = EventRow { confirm_state: have.confirm_state.clone(), state: have.state.clone(), merged_into: have.merged_into.clone(), ..want.clone() };
                 }
                 if parts.contains(&EventPart::Confirm) && have.confirm_after() != want.confirm_after() {
+                    if parts == [EventPart::Confirm] && want.is_confirmed() && !have.can_confirm(ctx.at_ms) {
+                        return Err(SbError::invalid_input("Only an active event that has already happened can be confirmed."));
+                    }
                     fields["confirm_state"] = json!(want.confirm_state);
                     entries.push(draft(EntryKind::EventConfirm, want.key(), rev, want.confirm_after(), ctx));
                     written.push("event_confirmed");
@@ -333,7 +350,7 @@ pub fn empty_event() -> EventRow {
     EventRow {
         event_id: String::new(), origin: String::new(), import_id: None, name: String::new(), names_json: "[]".into(), kind: "other".into(), when_json: String::new(),
         precision: String::new(), earliest_day: 0, latest_day: 0, sort_day: 0, start_ms: None, offset_min: None, zone: None, venue: None, city: None,
-        confirm_state: "unconfirmed".into(), label_basis: None, folded: false, vault_status: None, state: "active".into(), merged_into: None,
+        confirm_state: "unconfirmed".into(), label_basis: None, folded: false, vault_status: None, career_phase: None, published_on: None, evidence_url: None, timeline_state: None, state: "active".into(), merged_into: None,
         subjects_json: "[]".into(), def_source: None, rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None, actor: None, created_at_ms: 0, updated_at_ms: 0,
     }
 }
@@ -354,6 +371,19 @@ pub fn new_placement(event_id: &str, item_id: &str, state: &str, how: &str, basi
     }
 }
 
+/// Live calendar writes recheck eligibility under the save gate. Restore may replay
+/// historical placements before their event rows are available in the store.
+pub fn plan_live_placements(port: &dyn StorePort, wanted: &[PlacementWant], ctx: &SaveContext) -> Result<PlanOutcome, SbError> {
+    let ids: Vec<String> = wanted.iter().filter(|w| w.row.state == "confirmed").map(|w| w.row.event_id.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+    if !ids.is_empty() {
+        let events = event_map(port, &ids)?;
+        if events.len() != ids.len() || events.values().any(|e| !e.can_confirm_placement(ctx.at_ms)) {
+            return Err(SbError::invalid_input("Choose a confirmed event that has already happened."));
+        }
+    }
+    plan_placements(port, wanted, ctx)
+}
+
 /// Plan the wanted placements that differ (one `event.place` line each, key the item identity plus
 /// `event_id`). A `by_date` row whose event is not confirmed and active in this read is left out
 /// (VV-0362-TD-031: no placement on an unconfirmed or retired event).
@@ -361,7 +391,7 @@ pub fn plan_placements(port: &dyn StorePort, wanted: &[PlacementWant], ctx: &Sav
     let keys: Vec<String> = wanted.iter().map(|w| w.row.key()).collect();
     let current: HashMap<String, PlacementRow> = placement_rows(port, &keys)?.into_iter().map(|r| (r.key(), r)).collect();
     let events: Vec<String> = wanted.iter().filter(|w| w.row.state == "by_date").map(|w| w.row.event_id.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-    let placeable: BTreeSet<String> = event_map(port, &events)?.into_values().filter(|e| e.is_active() && e.is_confirmed()).map(|e| e.event_id).collect();
+    let placeable: BTreeSet<String> = event_map(port, &events)?.into_values().filter(|e| e.can_confirm_placement(ctx.at_ms)).map(|e| e.event_id).collect();
     let (mut entries, mut rows, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
     for (want, key) in wanted.iter().zip(keys) {
         if !seen.insert(key.clone()) || (want.row.state == "by_date" && !placeable.contains(&want.row.event_id)) {

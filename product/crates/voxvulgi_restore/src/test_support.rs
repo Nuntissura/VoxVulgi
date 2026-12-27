@@ -151,7 +151,7 @@ impl StorePort for FakePort {
                 let keys = list(&params["keys"]);
                 vec![json!(keys.iter().filter_map(|k| t.links.get(k)).filter(|r| r.get("sb_tag_id").is_some_and(|v| !v.is_null())).cloned().collect::<Vec<_>>())]
             }
-            s if s.contains("FROM tag WHERE kind = $k0 AND name_fold = $f0") => {
+            s if s.contains("FROM tag WHERE kind = $k0 AND (name_fold = string::slice($g0, 1) OR name_fold = $f0)") => {
                 (0..s.lines().count()).map(|i| {
                     let (kind, fold) = (&params[format!("k{i}")], &params[format!("f{i}")]);
                     json!(t.tag.values().filter(|r| r["kind"] == *kind && r["name_fold"] == *fold && r["sb_state"] == "active").take(1).map(tag_view).collect::<Vec<_>>())
@@ -174,8 +174,8 @@ impl StorePort for FakePort {
         // the held-fold rev, so nothing is applied.
         let held: Vec<bool> = rows.iter().map(|r| {
             let f = &r["fields"];
-            sql == TAG_COMMIT_SQL && f["sb_state"] == "active" && !f["name_fold"].is_null()
-                && t.tag.iter().any(|(key, row)| key != r["key"].as_str().unwrap() && row["kind"] == f["kind"] && row["name_fold"] == f["name_fold"] && row["sb_state"] == "active")
+            sql == TAG_COMMIT_SQL && f["sb_state"] == "active" && !r["fold_raw"].is_null()
+                && t.tag.iter().any(|(key, row)| key != r["key"].as_str().unwrap() && row["kind"] == f["kind"] && row["name_fold"] == r["fold_raw"] && row["sb_state"] == "active")
         }).collect();
         let table = if sql == ITEM_COMMIT_SQL { &mut t.sb_item } else if sql == NOTE_COMMIT_SQL { &mut t.sb_note }
             else if sql == TAG_COMMIT_SQL { &mut t.tag } else if sql == LINK_COMMIT_SQL { &mut t.links } else { panic!("unknown commit {sql}") };
@@ -187,6 +187,7 @@ impl StorePort for FakePort {
             for row in &rows {
                 let slot = table.entry(row["key"].as_str().unwrap().to_owned()).or_insert_with(|| json!({}));
                 merge(slot, &row["fields"]);
+                merge(slot, &Value::Object(voxvulgi_kernel::text::unguarded(&row["text"])));
             }
         }
         Ok(vec![Value::Null, Value::Null, json!(current)])

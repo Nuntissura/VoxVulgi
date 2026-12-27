@@ -19,7 +19,9 @@ pub const LINK_FIELDS: &str = "item_id, sb_tag_id, linked, pos, item_created_at_
 
 pub const LIST_TAGS_SQL: &str = "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash FROM tag WHERE sb_state != NONE AND sb_state != NULL;";
 pub const TAG_ROWS_SQL: &str = "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash FROM $ids.map(|$i| type::record('tag', $i)) WHERE sb_state != NONE AND sb_state != NULL;";
-pub const ACTIVE_BY_FOLD_SQL: &str = "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash FROM tag WHERE kind = $kind AND name_fold = $fold AND sb_state = 'active' LIMIT 1;";
+/// WP-0372 (VV-0372-TD-005): `$fold_g` guarded finds a fold stored as text, `$fold` as computed
+/// finds one stored typed before WP-0372; a text row is preferred.
+pub const ACTIVE_BY_FOLD_SQL: &str = "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash, type::is_string(name_fold) AS exact_fold FROM tag WHERE kind = $kind AND (name_fold = string::slice($fold_g, 1) OR name_fold = $fold) AND sb_state = 'active' ORDER BY exact_fold DESC LIMIT 1;";
 pub const LINK_ROWS_SQL: &str = "SELECT item_id, sb_tag_id, linked, pos, item_created_at_ms, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('library_item_tag', $k)) WHERE sb_tag_id != NONE AND sb_tag_id != NULL;";
 pub const ITEM_LINKS_SQL: &str = "SELECT item_id, sb_tag_id, linked, pos, item_created_at_ms, rev, field_save, last_op_id, last_op_hash FROM library_item_tag WHERE item_id = $i AND linked = true;";
 pub const ALBUM_LAST_POS_SQL: &str = "SELECT VALUE pos FROM library_item_tag WHERE tag_id = $t ORDER BY pos DESC LIMIT 1;";
@@ -119,10 +121,11 @@ pub fn tag_row(port: &dyn StorePort, tag_id: &str) -> Result<TagRow, SbError> {
         .ok_or_else(|| SbError::new(ErrorCode::NotFound, "This tag or album does not exist; reload the tag list."))
 }
 
-/// The active tag of a kind holding a folded name (`idx_sb_tag_name`).
+/// The active tag of a kind holding a folded name (`idx_sb_tag_name`). A fold stored typed before
+/// WP-0372 reads back in its rendered form; the row answers with the fold it was found by.
 pub fn active_by_fold(port: &dyn StorePort, kind: TagKind, fold: &str) -> Result<Option<TagRow>, SbError> {
-    let rows: Vec<TagRow> = read_at(port, ACTIVE_BY_FOLD_SQL, json!({"kind": kind, "fold": fold}), 0)?;
-    Ok(rows.into_iter().next())
+    let rows: Vec<TagRow> = read_at(port, ACTIVE_BY_FOLD_SQL, json!({"kind": kind, "fold": fold, "fold_g": voxvulgi_kernel::text::text(fold)}), 0)?;
+    Ok(rows.into_iter().next().map(|row| TagRow { name_fold: fold.to_owned(), ..row }))
 }
 
 /// The link rows of one tag for the given items, in the given order (None: no row yet).

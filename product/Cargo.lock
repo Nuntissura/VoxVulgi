@@ -129,6 +129,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar-gui"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "calendar-logic",
+]
+
+[[package]]
+name = "calendar-kit"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "calendar-gui",
+ "calendar-logic",
+]
+
+[[package]]
+name = "calendar-logic"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "cc"
 version = "1.2.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -369,6 +394,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2972feb8dffe7bc8c5463b1dacda1b0dfbed3710e50f977d965429692d74cd8"
 
 [[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -570,8 +604,8 @@ dependencies = [
 
 [[package]]
 name = "host_pacing_gate"
-version = "0.1.0"
-source = "git+https://github.com/Nuntissura/assets.git?rev=513b686eb6f03003688cc30e61a358c68b3ff967#513b686eb6f03003688cc30e61a358c68b3ff967"
+version = "0.2.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=89b8d41a679ffa615db057b9fcdad4273fd1339d#89b8d41a679ffa615db057b9fcdad4273fd1339d"
 
 [[package]]
 name = "hound"
@@ -737,6 +771,12 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
 name = "indexmap"
@@ -1431,6 +1471,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
+name = "sourcebook-kit"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+dependencies = [
+ "sourcebook-page-text",
+ "sourcebook-research",
+]
+
+[[package]]
+name = "sourcebook-page-text"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
+name = "sourcebook-research"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1733,6 +1795,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_budget"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_kernel",
+]
+
+[[package]]
 name = "voxvulgi_calendar"
 version = "0.1.0"
 dependencies = [
@@ -1751,6 +1824,7 @@ dependencies = [
 name = "voxvulgi_calendar_io"
 version = "0.1.0"
 dependencies = [
+ "calendar-kit",
  "hex",
  "serde",
  "serde_json",
@@ -1843,6 +1917,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_pages"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "serde",
+ "serde_json",
+ "sourcebook-kit",
+ "voxvulgi_budget",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
+
+[[package]]
+name = "voxvulgi_pictures"
+version = "0.1.0"
+dependencies = [
+ "imagesize",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "voxvulgi_annotations",
+ "voxvulgi_budget",
+ "voxvulgi_calendar",
+ "voxvulgi_kernel",
+ "voxvulgi_pages",
+ "voxvulgi_subjects",
+ "voxvulgi_toolbox",
+]
+
+[[package]]
 name = "voxvulgi_restore"
 version = "0.1.0"
 dependencies = [
@@ -1890,9 +1994,11 @@ dependencies = [
  "voxvulgi_handoff",
  "voxvulgi_journal",
  "voxvulgi_kernel",
+ "voxvulgi_pictures",
  "voxvulgi_restore",
  "voxvulgi_sourcebook",
  "voxvulgi_subjects",
+ "voxvulgi_toolbox",
  "voxvulgi_walks",
 ]
 
@@ -1911,6 +2017,23 @@ dependencies = [
 [[package]]
 name = "voxvulgi_tiles"
 version = "0.1.0"
+
+[[package]]
+name = "voxvulgi_toolbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sourcebook-kit",
+ "voxvulgi_annotations",
+ "voxvulgi_budget",
+ "voxvulgi_kernel",
+ "voxvulgi_pages",
+ "voxvulgi_subjects",
+ "voxvulgi_walks",
+]
 
 [[package]]
 name = "voxvulgi_walks"

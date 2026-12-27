@@ -210,7 +210,7 @@ mod tests {
         assert!(normalise_note_text(&crlf).is_ok());
 
         let plan = planned(plan_note_set(&identity("i1"), "one\r\ntwo", 0, None, &ctx(OP)).unwrap());
-        assert_eq!(plan.params["rows"][0]["fields"]["text"], "one\ntwo");
+        assert_eq!(plan.params["rows"][0]["text"]["text"], "~one\ntwo", "free text guarded (WP-0372)");
         assert_eq!(plan.params["rows"][0]["key"], "item.i1");
         assert_eq!(plan.params["rows"][0]["expected_rev"], 0);
         assert_eq!(plan.params["rows"][0]["fields"]["rev"], 1);
@@ -222,7 +222,7 @@ mod tests {
         // clearing a note keeps its row with text ""
         let other = "11111111-2222-4333-8444-555555555555";
         let clear = planned(plan_note_set(&identity("i1"), "", 4, Some(&row("old", 4, Some(other))), &ctx(OP)).unwrap());
-        assert_eq!(clear.params["rows"][0]["fields"]["text"], "");
+        assert_eq!(clear.params["rows"][0]["text"]["text"], "~");
         assert_eq!(clear.params["rows"][0]["fields"]["rev"], 5);
         assert!(clear.params["rows"][0]["fields"].get("created_at_ms").is_none());
         assert_eq!(clear.entries[0].after, json!(""));
@@ -270,7 +270,8 @@ mod tests {
     #[test]
     fn wp0361_item_notes_unchanged() {
         // The item note plan through NoteTarget equals the WP-0359 plan byte for byte: row fields,
-        // key, journal draft and outcome (the expected bytes are the WP-0359 shapes).
+        // key, journal draft and outcome (the expected bytes are the WP-0359 shapes; WP-0372 moved
+        // the actor and the text into the guarded `text`).
         let other = "11111111-2222-4333-8444-555555555555";
         let by_identity = planned(plan_note_set(&identity("i1"), "one", 0, None, &ctx(OP)).unwrap());
         let by_target = planned(plan_note_set(NoteTarget::Item(identity("i1")), "one", 0, None, &ctx(OP)).unwrap());
@@ -279,8 +280,9 @@ mod tests {
                 serde_json::to_string(&plan.params).unwrap(),
                 format!(
                     concat!(
-                        r#"{{"rows":[{{"expected_rev":0,"fields":{{"actor":"operator","created_at_ms":1764000000000,"field_save":{{"text":"{save}"}},"#,
-                        r#""last_op_hash":"{hash}","last_op_id":"{op}","rev":1,"target_id":"i1","target_kind":"item","text":"one","updated_at_ms":1764000000000}},"key":"item.i1"}}]}}"#
+                        r#"{{"rows":[{{"expected_rev":0,"fields":{{"created_at_ms":1764000000000,"field_save":{{"text":"{save}"}},"#,
+                        r#""last_op_hash":"{hash}","last_op_id":"{op}","rev":1,"target_id":"i1","target_kind":"item","updated_at_ms":1764000000000}},"key":"item.i1","#,
+                        r#""text":{{"actor":"~operator","text":"~one"}}}}]}}"#
                     ),
                     save = ctx(OP).save_id,
                     hash = "a".repeat(64),
@@ -310,7 +312,7 @@ mod tests {
         assert_eq!(row["key"], json!(format!("subject.{subject}")));
         assert_eq!(row["fields"]["target_kind"], "subject");
         assert_eq!(row["fields"]["target_id"], subject);
-        assert_eq!(row["fields"]["text"], "she debuted\nin 2023");
+        assert_eq!(row["text"]["text"], "~she debuted\nin 2023");
         assert_eq!(row["fields"]["field_save"]["text"], ctx(OP).save_id);
         let entry = &plan.entries[0];
         assert_eq!(entry.kind, EntryKind::NoteText);

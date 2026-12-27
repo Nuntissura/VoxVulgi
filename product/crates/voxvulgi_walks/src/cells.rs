@@ -52,6 +52,8 @@ pub fn window_of(event: &voxvulgi_calendar::EventRow, default_offset_min: i32) -
     })
 }
 
+/// WP-0373 (VV-0373-TD-003): the links are those that count (`LINKED_LINKS_SQL` leaves the
+/// listings of `sourcebook.source.add` out), so a listing is never measured and changes no cell.
 /// The subjects, members, links and linked sources of the store, read once (D-A17): the subject,
 /// linked-member and linked-link scans in one request, then the linked sources by key (400 a
 /// request), so a pass pays a fixed number of requests whatever the number of subjects.

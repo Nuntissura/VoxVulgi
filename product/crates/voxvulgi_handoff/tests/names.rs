@@ -115,8 +115,16 @@ fn wp0364_no_rename_in_crate() {
     let mut checked = 0;
     for entry in fs::read_dir(&src).unwrap().flatten() {
         let text = fs::read_to_string(entry.path()).unwrap();
-        for needle in [["fs::", "rename"].concat(), ["rename", "("].concat(), ["MoveFile", "Ex"].concat()] {
+        for needle in [["fs::", "rename"].concat(), ["rename", "("].concat()] {
             assert!(!text.contains(&needle), "{} uses {needle}", entry.path().display());
+        }
+        if entry.file_name() == "filing.rs" {
+            // VV-SB-TD-003 permits a same-volume, no-replace move only for filing.
+            assert_eq!(text.matches("MoveFileEx").count(), 2);
+            assert!(text.contains("fn MoveFileExW(") && text.contains("MoveFileExW(a.as_ptr(), b.as_ptr(), 0)"));
+            assert!(!text.contains("remove_file") && !text.contains("fs::copy"));
+        } else {
+            assert!(!text.contains("MoveFileEx"), "{} moves files", entry.path().display());
         }
         checked += 1;
     }

@@ -197,6 +197,63 @@ fn probe_with_input_options(
     })
 }
 
+/// Decode one full-resolution image from the library file. Uppercase V excludes cover art.
+pub fn sourcebook_still(paths: &AppPaths, input: &Path, offset_ms: u64) -> Result<Vec<u8>> {
+    let failed = |code, reason: &str| EngineError::ExternalToolFailed {
+        tool: "ffmpeg".into(), code, stderr: reason.into(),
+    };
+    if !input.is_absolute() || !input.is_file() || offset_ms > i64::MAX as u64 / 1000 {
+        return Err(failed(None, "Check the local video and requested offset."));
+    }
+
+    // Limit the decoder before allocation. One RGB24 frame at 16 Mi pixels fits in 64 MiB.
+    let mut command = cmd::command(paths.ffmpeg_cmd());
+    command
+        .args(["-nostdin", "-v", "error", "-n", "-filter_threads", "1"])
+        .args(ISOLATED_IMPORT_INPUT_OPTIONS)
+        .args(["-threads", "2", "-hwaccel", "none", "-max_pixels", "16777216"])
+        .args(["-ss", &format!("{offset_ms}ms"), "-i"])
+        .arg(input)
+        .args(["-map", "0:V:0", "-an", "-sn", "-dn", "-map_metadata", "-1"])
+        .args(["-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24"])
+        .args(["-c:v", "png", "-f", "image2pipe", "pipe:1"]);
+    let output = cmd::run_owned_output(
+        &mut command, Duration::from_secs(6), crate::jobs::external_command_cancel_requested,
+    ).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => EngineError::ExternalToolMissing { tool: "ffmpeg".into() },
+        std::io::ErrorKind::TimedOut => failed(None, "Video frame decoding timed out."),
+        _ => EngineError::Io(error),
+    })?;
+    let png = output.stdout;
+    if !output.status.success() || png.len() > 64 * 1024 * 1024
+        || !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        || !png.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+    {
+        return Err(failed(output.status.code(), "No complete video frame at this offset."));
+    }
+    Ok(png)
+}
+
+#[test]
+#[ignore = "requires FFmpeg on PATH"]
+fn wp0375_still_preserves_size_offset_and_original() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(temp.path().to_owned());
+    let input = temp.path().join("input.mkv");
+    let mut fixture = cmd::command(paths.ffmpeg_cmd());
+    fixture.args(["-nostdin", "-v", "error", "-n", "-f", "lavfi", "-i",
+        "testsrc2=size=1280x720:rate=5:duration=1", "-c:v", "ffv1", "-threads", "1"]).arg(&input);
+    let made = cmd::run_owned_output(&mut fixture, Duration::from_secs(10), || false).unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let original = std::fs::read(&input).unwrap();
+    let frame = sourcebook_still(&paths, &input, 200).unwrap();
+    assert_eq!(&frame[16..24], &[0, 0, 5, 0, 0, 0, 2, 208]);
+    assert_eq!(frame, sourcebook_still(&paths, &input, 200).unwrap());
+    assert_ne!(frame, sourcebook_still(&paths, &input, 0).unwrap());
+    assert!(sourcebook_still(&paths, &input, 1000).is_err());
+    assert_eq!(original, std::fs::read(&input).unwrap());
+}
+
 pub fn generate_thumbnail(
     paths: &AppPaths,
     input: &Path,

@@ -92,6 +92,7 @@ pub mod surreal_desktop_subscription_stop;
 mod surreal_trial_library;
 mod surreal_trial_images;
 mod surreal_trial_work_store;
+mod surreal_store_text;
 mod surreal_trial_providers;
 pub mod surreal_trial_workers;
 pub mod surreal_parity_jobs_read;
@@ -109,6 +110,7 @@ pub mod surreal_parity_library_transfer;
 pub mod surreal_parity_runtime_settings;
 pub mod surreal_parity_installed_sources;
 pub mod sourcebook_port;
+pub mod sourcebook_videos;
 pub mod sourcebook_fetch_port;
 
 #[cfg(all(test, windows))]

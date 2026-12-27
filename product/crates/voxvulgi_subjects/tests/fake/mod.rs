@@ -46,7 +46,7 @@ pub fn subject_fixture(id: &str, kind: SubjectKind, names: &[&str], rev: u64) ->
 pub fn source_row(service: &str, link: &str, rev: u64) -> SourceRow {
     SourceRow {
         source_key: voxvulgi_subjects::profile::source_key(link), service: service.into(), profile_link: link.into(), profile_id: None, label: link.into(),
-        via: "subscription".into(), state: "listed".into(), rev, field_save: Default::default(), last_op_id: Some(OTHER.into()), last_op_hash: None,
+        via: "subscription".into(), state: "listed".into(), added_by: None, added_at_ms: None, added_verified: None, rev, field_save: Default::default(), last_op_id: Some(OTHER.into()), last_op_hash: None,
     }
 }
 
@@ -169,7 +169,8 @@ impl StorePort for FakeStore {
             s if s == rows::READ_SUBJECT_NOTES_SQL => vec![json!(keys.iter().filter_map(|k| t.sb_note.get(k)).filter(|r| r["target_kind"] == "subject").cloned().collect::<Vec<_>>())],
             s if s == reads::all_subjects_sql() => vec![json!(t.sb_subject.values().cloned().collect::<Vec<_>>())],
             s if s == reads::LINKED_MEMBERS_SQL => vec![json!(t.sb_member.values().filter(|r| r["linked"] == true).map(|r| json!([r["group_id"], r["person_id"]])).collect::<Vec<_>>())],
-            s if s == reads::LINKED_LINKS_SQL => vec![json!(t.sb_source_link.values().filter(|r| r["linked"] == true).map(|r| json!([r["subject_id"], r["source_key"]])).collect::<Vec<_>>())],
+            s if s == reads::LINKED_LINKS_SQL => vec![json!(t.sb_source_link.values().filter(|r| r["linked"] == true && r["listing"] != true).map(|r| json!([r["subject_id"], r["source_key"]])).collect::<Vec<_>>())],
+            s if s == reads::LISTING_LINKS_SQL => vec![json!(t.sb_source_link.values().filter(|r| r["linked"] == true && r["listing"] == true).map(|r| json!([r["subject_id"], r["source_key"]])).collect::<Vec<_>>())],
             s if s == reads::members_of_sql() => vec![json!(by(&t.sb_member, "group_id", &params["g"]))],
             s if s == reads::groups_of_sql() => vec![json!(by(&t.sb_member, "person_id", &params["p"]))],
             s if s == reads::links_of_sql() => vec![json!(by(&t.sb_source_link, "subject_id", &params["s"]))],
@@ -259,6 +260,7 @@ impl StorePort for FakeStore {
             for row in &rows {
                 let slot = store.entry(row["key"].as_str().unwrap().to_owned()).or_insert_with(|| json!({}));
                 merge(slot, &row["fields"]);
+                merge(slot, &Value::Object(voxvulgi_kernel::text::unguarded(&row["text"])));
             }
         }
         Ok(vec![Value::Null, Value::Null, json!(current)])

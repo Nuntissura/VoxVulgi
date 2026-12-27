@@ -9,7 +9,9 @@
 //! is VoxVulgi's own notes-folder setting (`commands::save_notes_folder`).
 
 pub mod commands;
+mod grid;
 pub mod import;
 pub mod vault;
+mod timeline;
 
 pub use commands::{check_link, dispatch, notes_status, save_notes_folder, ChunkWriter, Saved, DESCRIPTORS, SAFE_MODE_SENTENCE};

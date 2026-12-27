@@ -547,7 +547,7 @@ impl SurrealTrial {
             let (Some(id), Some(kind), Some(track)) = (row["id"].as_str(), row["type"].as_str(), row["track"].as_str()) else { continue };
             let mut entry = bound(id);
             if let Some(reason) = self.migrated_refusal(paths, row)? {
-                entry["kind"] = json!(format!("ended:{reason}"));
+                entry["kind"] = json!(format!("~ended:{reason}"));
                 entry["provider"] = Value::Null;
                 entry["next"] = Value::Null;
                 entries.push(entry);
@@ -556,7 +556,7 @@ impl SurrealTrial {
             let Some(provider) = RetryProvider::of(kind, track, row["lane"].as_str().unwrap_or("single")) else { continue };
             let failure = classify_failure(provider.site(), row["error"].as_str().unwrap_or_default());
             entry["provider"] = json!(provider.name());
-            entry["kind"] = json!(failure.kind.name());
+            entry["kind"] = json!(format!("~{}", failure.kind.name()));
             entry["next"] = json!(now.saturating_add(HOUR_MS).saturating_add(spread_ms(id, BACKLOG_SPREAD_MS - HOUR_MS)));
             entries.push(entry);
         }
@@ -565,7 +565,9 @@ impl SurrealTrial {
             "BEGIN TRANSACTION;
              FOR $entry IN $entries {
                 LET $key = IF $entry.uuid { $entry.bound } ELSE { string::slice($entry.bound, 1) };
-                UPDATE type::record('job', $key) SET auto_retry_provider = $entry.provider, auto_retry_class = $entry.kind,
+                -- WP-0372 (VV-0372-TD-012): the class arrives guarded (`ended:<reason>` is record-shaped).
+                UPDATE type::record('job', $key) SET auto_retry_provider = $entry.provider,
+                    auto_retry_class = string::slice($entry.kind, 1),
                     auto_retry_not_before_ms = $entry.next, auto_retry_count = 0
                     WHERE status = 'failed' AND auto_retry_class = NONE RETURN NONE;
              };

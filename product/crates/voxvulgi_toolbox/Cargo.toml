@@ -1,0 +1,19 @@
+[package]
+name = "voxvulgi_toolbox"
+description = "Sourcebook agent toolbox (WP-0373): the one command table and dispatch of the toolbox, and list sources and sites and add a source; no engine, no network"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+sourcebook-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "030c8d57bcdad1c5aa0b02a919fa06f927edc0fe" }
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_annotations = { path = "../voxvulgi_annotations" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
+voxvulgi_walks = { path = "../voxvulgi_walks" }
+voxvulgi_budget = { path = "../voxvulgi_budget" }
+voxvulgi_pages = { path = "../voxvulgi_pages" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+hex = "0.4.3"

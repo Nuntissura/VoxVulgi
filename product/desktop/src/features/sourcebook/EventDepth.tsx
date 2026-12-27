@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SB_IDS } from "./galleryModel";
 import { toSourcebookError } from "./sourcebookApi";
 import { calendarClock, localClockText, localDayText, todayOf, type CalendarClock } from "./calendarApi";
-import { DepthMark } from "./DepthMark";
+import { SourceCount } from "./DepthMark";
 import {
   SOURCE_WORDS,
   asOfText,
@@ -18,17 +18,7 @@ import {
 } from "./coloursApi";
 import { RUN_POLL_MS } from "./sourcebookApi";
 
-/**
- * WP-0363 event page section "How far VoxVulgi dug" (VV-0363-POLICY-011; TD-030; decision event-page; mock-up states event,
- * event-dug, event-reasons-*, event-upcoming, event-unmeasured): one read of sourcebook.depth.event at mount and after every save
- * of the event (`readKey` changes), the mark with its label, the reason's full sentence, "as of" the day and time VoxVulgi last
- * looked, Check again (starts sourcebook.depth.check for this event) and the table of known sources. Whenever the read answers a
- * run_id, and after Check again, the section follows that run with the existing run polling and reads once more when it ends.
- * A failed read draws nothing.
- */
-const STATE_CLASS: Record<string, string> = { covered: "sb-evdst-covered", starts_after: "sb-evdst-after", open: "sb-evdst-open" };
-
-export function EventDepth({ eventId, readKey, clock = calendarClock(), pollMs = RUN_POLL_MS }: { eventId: string; readKey: string; clock?: CalendarClock; pollMs?: number }) {
+export function EventDepth({ sourceCount, eventId, readKey, clock = calendarClock(), pollMs = RUN_POLL_MS }: { sourceCount?: number; eventId: string; readKey: string; clock?: CalendarClock; pollMs?: number }) {
   const [loaded, setLoaded] = useState<{ key: string; answer: EventDepthAnswer | null }>({ key: "", answer: null });
   const [again, setAgain] = useState(0);
   const [runId, setRunId] = useState<string | null>(null);
@@ -73,24 +63,25 @@ export function EventDepth({ eventId, readKey, clock = calendarClock(), pollMs =
   }
 
   const answer = loaded.answer;
-  if (!answer || answer.event_id !== eventId) return null;
-  const title = <h3>{SOURCE_WORDS.section_title}</h3>;
-  const section = (body: ReactNode) => <section className="sb-evsec sb-evdepth" aria-label={SOURCE_WORDS.section_title} data-testid="sb-event-depth">{title}{body}</section>;
-  if (answer.upcoming) return section(<p>{SOURCE_WORDS.upcoming}</p>);
+  const section = (body?: ReactNode) => <section className="sb-evsec sb-evdepth" aria-label="Sources" data-testid="sb-event-depth">
+    <h3>{sourceCount == null ? "Sources" : <SourceCount count={sourceCount} />}</h3>
+    <p>For links and leads, open Subjects → Sources and leads and select this event.</p>
+    {body}
+  </section>;
+  if (!answer || answer.event_id !== eventId || answer.upcoming) return sourceCount == null ? null : section();
   const check = <button type="button" disabled={runId !== null} aria-busy={runId !== null} data-agent-action-id={SB_IDS.eventDepthCheck} data-agent-effect-class="reversible_state_change"
     onClick={() => void checkAgain()}>{SOURCE_WORDS.check_again}</button>;
   const notice = say ? <span className="sb-say sb-say-warn" role="status" data-testid="sb-event-depth-say">{say}</span> : null;
   if (!answer.depth || !answer.colour) {
-    return section(<div className="sb-evdline"><span>{SOURCE_WORDS.not_measured_yet}</span>{check}{notice}</div>);
+    return section(<div className="sb-evdline"><span>Subscriptions have not been checked.</span>{check}{notice}</div>);
   }
   const asOf = answer.as_of_ms ? asOfText(`${localDayText(answer.as_of_ms, clock)}, ${localClockText(answer.as_of_ms, clock)}`) : "";
   return section(<>
     <div className="sb-evdline">
-      <DepthMark depth={answer.depth} colour={answer.colour} reason={answer.colour_reason} />
+      <strong>Subscription checks</strong>
       {asOf ? <span className="sb-evdasof">{asOf}</span> : null}
       {check}{notice}
     </div>
-    <p data-testid="sb-event-depth-sentence">{sentenceText(answer.colour_reason, answer.depth.a, answer.depth.b, answer.depth)}</p>
     {answer.sources.length ? <table className="sb-evdtable" data-testid="sb-event-depth-sources">
       <colgroup><col className="sb-evdc1" /><col className="sb-evdc2" /><col className="sb-evdc3" /></colgroup>
       <thead><tr><th scope="col">Source</th><th scope="col">State</th><th scope="col">Why</th></tr></thead>
@@ -104,7 +95,7 @@ function SourceLine({ source }: { source: SourceCellAnswer }) {
   const out = source.group === "out_of_reach";
   return <tr className={out ? "sb-evd-oor" : undefined} data-source-key={source.source_key}>
     <td>{source.label || source.profile_link}<span className="sb-evdsvc">{depthServiceWord(source.service)}</span></td>
-    <td><span className={out ? "sb-evdst-oor" : STATE_CLASS[source.state ?? ""] ?? "sb-evdst-open"}>{sourceStateText(source)}</span></td>
+    <td><span>{sourceStateText(source)}</span></td>
     <td>{sentenceText(out ? "out_of_reach" : source.reason, source.a, source.b)}</td>
   </tr>;
 }

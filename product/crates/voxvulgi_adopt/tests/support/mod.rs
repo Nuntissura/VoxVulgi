@@ -218,6 +218,7 @@ impl StorePort for FakePort {
                 let table = tables.entry(r["table"].as_str().unwrap().into()).or_default();
                 let row = table.entry(r["key"].as_str().unwrap().into()).or_insert_with(|| json!({}));
                 merge(row, &r["fields"]);
+                merge(row, &Value::Object(voxvulgi_kernel::text::unguarded(&r["text"])));
                 if r["table"] == "sb_adopt_batch" && r["text"].is_object() {
                     for field in ["label", "root_display", "store_root"] {
                         let text = r["text"][field].as_str().unwrap();

@@ -3,14 +3,8 @@
 
 use url::Url;
 
-/// interface.gates.refused_domains with their pointers.
-pub const SUBSCRIPTION_POINTER: &str = "add the account as a subscription";
-pub const OUT_OF_REACH_POINTER: &str = "out of reach in this version";
-pub const SUBSCRIPTION_DOMAINS: [&str; 15] = [
-    "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "instagram.com", "cdninstagram.com", "fbcdn.net",
-    "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "ibyteimg.com", "byteimg.com",
-];
-pub const OUT_OF_REACH_DOMAINS: [&str; 6] = ["x.com", "twitter.com", "twimg.com", "weibo.com", "weibo.cn", "sinaimg.cn"];
+/// interface.gates.refused_domains with their pointers (the lists live in `voxvulgi_kernel::domains`, WP-0373).
+pub use voxvulgi_kernel::domains::{provider_sentence, refused_domain, OUT_OF_REACH_DOMAINS, OUT_OF_REACH_POINTER, SUBSCRIPTION_DOMAINS, SUBSCRIPTION_POINTER};
 
 /// An http or https URL with a host and no user info, parsed by the url crate.
 pub fn parse(raw: &str) -> Option<Url> {
@@ -33,23 +27,6 @@ pub fn host_key(url: &Url) -> Option<String> {
         Some(port) => format!("{host}:{port}"),
         None => host,
     })
-}
-
-/// The pointer when `host` (already lowercased, trailing dot removed) is a provider host or one of its image servers.
-pub fn refused_domain(host: &str) -> Option<&'static str> {
-    let hit = |list: &[&str]| list.iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')));
-    if hit(&SUBSCRIPTION_DOMAINS) {
-        Some(SUBSCRIPTION_POINTER)
-    } else if hit(&OUT_OF_REACH_DOMAINS) {
-        Some(OUT_OF_REACH_POINTER)
-    } else {
-        None
-    }
-}
-
-/// The skip sentence of a provider host.
-pub fn provider_sentence(host: &str, pointer: &str) -> String {
-    format!("Sourcebook does not fetch {host}: {pointer}.")
 }
 
 /// A redirect answer's statuses (with a Location).

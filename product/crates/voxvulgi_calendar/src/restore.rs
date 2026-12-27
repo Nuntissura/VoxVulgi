@@ -24,7 +24,7 @@ use crate::rows::{attachment_rows, event_rows, import_rows, list_json, placement
 pub const RESTORE_CHUNK: usize = 200;
 
 /// Who defines an event's fields (`def_source`).
-const DEFINERS: [&str; 4] = ["operator", "import", "vault", "restore"];
+const DEFINERS: [&str; 5] = ["operator", "agent", "import", "vault", "restore"];
 
 /// The last value of one journaled field (journal `FoldValue`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -249,8 +249,12 @@ pub fn plan_restore_calendar(port: &dyn StorePort, folded: &FoldedCalendar, maps
         (row.start_ms, row.offset_min, row.zone) = (ms, off, text(&def, "zone"));
         (row.venue, row.city) = (text(&def["where"], "venue"), text(&def["where"], "city"));
         row.vault_status = text(&def, "vault_status");
+        row.career_phase = text(&def, "career_phase");
+        row.published_on = text(&def, "published_on");
+        row.evidence_url = text(&def, "evidence_url");
+        row.timeline_state = text(&def, "timeline_state");
         row.subjects_json = list_json(&subjects);
-        row.confirm_state = if confirm["confirmed"].as_bool().unwrap_or(row.origin == "quick") { "confirmed".into() } else { "unconfirmed".into() };
+        row.confirm_state = if confirm["confirmed"].as_bool().unwrap_or(row.origin == "quick" && row.timeline_state.is_none()) { "confirmed".into() } else { "unconfirmed".into() };
         row.state = text(&state, "state").unwrap_or_else(|| "active".into());
         row.merged_into = text(&state, "merged_into");
         (row.import_id, row.label_basis, row.folded) = (text(&origin, "import_id"), text(&origin, "label_basis"), origin["folded"].as_bool().unwrap_or(false));

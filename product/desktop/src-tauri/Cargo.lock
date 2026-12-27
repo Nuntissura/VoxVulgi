@@ -396,6 +396,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar-gui"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "calendar-logic",
+]
+
+[[package]]
+name = "calendar-kit"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "calendar-gui",
+ "calendar-logic",
+]
+
+[[package]]
+name = "calendar-logic"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=31cbc9333fa4d1e67afa732ab11f9f1e4c782b74#31cbc9333fa4d1e67afa732ab11f9f1e4c782b74"
+dependencies = [
+ "chrono",
+]
+
+[[package]]
 name = "camino"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -489,8 +514,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fac4744fb15ae8337dc853fee7fb3f4e48c0fbaa23d0afe49c447b4fab126118"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -700,6 +727,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "cui-image-manifest"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=e7e5837e632f17f7b6d4e1765bd940a423cd2e39#e7e5837e632f17f7b6d4e1765bd940a423cd2e39"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cui-safe-fs"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=e7e5837e632f17f7b6d4e1765bd940a423cd2e39#e7e5837e632f17f7b6d4e1765bd940a423cd2e39"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cui-sort-core"
+version = "0.2.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=e7e5837e632f17f7b6d4e1765bd940a423cd2e39#e7e5837e632f17f7b6d4e1765bd940a423cd2e39"
+dependencies = [
+ "chrono",
+ "cui-image-manifest",
+ "cui-safe-fs",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "darling"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -794,6 +854,9 @@ name = "desktop"
 version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
+ "cui-image-manifest",
+ "cui-safe-fs",
+ "cui-sort-core",
  "hex",
  "png",
  "raw-window-handle",
@@ -964,6 +1027,15 @@ name = "embed_plist"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
+]
 
 [[package]]
 name = "endi"
@@ -1638,8 +1710,8 @@ dependencies = [
 
 [[package]]
 name = "host_pacing_gate"
-version = "0.1.0"
-source = "git+https://github.com/Nuntissura/assets.git?rev=513b686eb6f03003688cc30e61a358c68b3ff967#513b686eb6f03003688cc30e61a358c68b3ff967"
+version = "0.2.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=89b8d41a679ffa615db057b9fcdad4273fd1339d#89b8d41a679ffa615db057b9fcdad4273fd1339d"
 
 [[package]]
 name = "hound"
@@ -1906,6 +1978,12 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
 name = "indexmap"
@@ -3835,6 +3913,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sourcebook-kit"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+dependencies = [
+ "sourcebook-page-text",
+ "sourcebook-research",
+]
+
+[[package]]
+name = "sourcebook-page-text"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
+name = "sourcebook-research"
+version = "0.1.0"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=030c8d57bcdad1c5aa0b02a919fa06f927edc0fe#030c8d57bcdad1c5aa0b02a919fa06f927edc0fe"
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4896,6 +4996,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_budget"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "voxvulgi_kernel",
+]
+
+[[package]]
 name = "voxvulgi_calendar"
 version = "0.1.0"
 dependencies = [
@@ -4914,6 +5025,7 @@ dependencies = [
 name = "voxvulgi_calendar_io"
 version = "0.1.0"
 dependencies = [
+ "calendar-kit",
  "hex",
  "serde",
  "serde_json",
@@ -5006,6 +5118,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxvulgi_pages"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sourcebook-kit",
+ "voxvulgi_budget",
+ "voxvulgi_kernel",
+ "voxvulgi_subjects",
+]
+
+[[package]]
+name = "voxvulgi_pictures"
+version = "0.1.0"
+dependencies = [
+ "imagesize",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "voxvulgi_annotations",
+ "voxvulgi_budget",
+ "voxvulgi_calendar",
+ "voxvulgi_kernel",
+ "voxvulgi_pages",
+ "voxvulgi_subjects",
+ "voxvulgi_toolbox",
+]
+
+[[package]]
 name = "voxvulgi_restore"
 version = "0.1.0"
 dependencies = [
@@ -5052,9 +5193,11 @@ dependencies = [
  "voxvulgi_handoff",
  "voxvulgi_journal",
  "voxvulgi_kernel",
+ "voxvulgi_pictures",
  "voxvulgi_restore",
  "voxvulgi_sourcebook",
  "voxvulgi_subjects",
+ "voxvulgi_toolbox",
  "voxvulgi_walks",
 ]
 
@@ -5073,6 +5216,23 @@ dependencies = [
 [[package]]
 name = "voxvulgi_tiles"
 version = "0.1.0"
+
+[[package]]
+name = "voxvulgi_toolbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sourcebook-kit",
+ "voxvulgi_annotations",
+ "voxvulgi_budget",
+ "voxvulgi_kernel",
+ "voxvulgi_pages",
+ "voxvulgi_subjects",
+ "voxvulgi_walks",
+]
 
 [[package]]
 name = "voxvulgi_walks"

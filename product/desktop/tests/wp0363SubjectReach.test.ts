@@ -72,9 +72,9 @@ test("read lines under Linked, the group line, and the out-of-reach accounts in 
   assert.deepEqual([...root.querySelectorAll("[data-testid='sb-source-read']")].map((line) => line.className), ["sb-srcread", "sb-srcread", "sb-srcread sb-srcread-open", "sb-srcread sb-srcread-none"]);
   const rows = [...ui.getByTestId("sb-subject-sources").querySelectorAll("tbody tr")].map((row) => row.getAttribute("data-testid"));
   assert.deepEqual(rows, ["fancam", "eun", "insta", "tiktok", "gone"].map((name) => `sb-subject-source-${keys[name]}`), "no out-of-reach account in the table");
-  assert.equal(ui.getByTestId("sb-group-line").textContent, "Also counted for her events: 2 sources of ODD YOUTH.");
+  assert.equal(ui.getByTestId("sb-group-line").textContent, "Linked through the group: 2 sources of ODD YOUTH.");
   const block = ui.getByTestId("sb-oor-block");
-  assert.deepEqual([...block.querySelectorAll("p")].map((p) => p.textContent), ["Out of reach: 2 (known, but VoxVulgi cannot read them in this version)", "They count in “N of M known sources” and never make anything green."]);
+  assert.deepEqual([...block.querySelectorAll("p")].map((p) => p.textContent), ["Out of reach: 2 (known, but VoxVulgi cannot read them in this version)", "You can keep these accounts linked for reference."]);
   assert.deepEqual([...block.querySelectorAll("li")].map((li) => li.textContent), ["@fansite_aXUnlink", "@fansite_bXUnlink"]);
   assert.deepEqual([...block.querySelectorAll("button")].map((button) => [button.textContent, button.getAttribute("data-agent-action-id"), button.getAttribute("data-agent-effect-class")]), [
     ["Unlink", `sb-oor-unlink.${keys["@fansite_a"]}`, "reversible_state_change"], ["Unlink", `sb-oor-unlink.${keys["@fansite_b"]}`, "reversible_state_change"],

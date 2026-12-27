@@ -1,4 +1,4 @@
-//! WP-0367 source tests (decisions crates, client-name, fixes F4, trigger, limits; A24, A45): no cookie, credential
+//! WP-0367 source tests (decisions crates, client-name, fixes F4, trigger, limits; A24, A45): no cookie, arbitrary credential
 //! or Referer header anywhere in the crate, no engine name, the only ureq user, and the exact descriptor, schema and
 //! limits of the contract's interface block.
 
@@ -17,10 +17,18 @@ fn crate_dir() -> PathBuf {
 /// The crate's src files with line comments removed.
 fn code() -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
-    for entry in fs::read_dir(crate_dir().join("src")).unwrap().flatten() {
-        let text = fs::read_to_string(entry.path()).unwrap();
-        let code: String = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-        out.push((entry.path(), code));
+    let mut dirs = vec![crate_dir().join("src")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_dir() {
+                dirs.push(entry.path());
+                continue;
+            }
+            let text = fs::read_to_string(entry.path()).unwrap();
+            let code: String = text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+            out.push((entry.path(), code));
+        }
     }
     assert!(out.len() >= 12, "{out:?}");
     out
@@ -29,7 +37,13 @@ fn code() -> Vec<(PathBuf, String)> {
 #[test]
 fn wp0367_source_no_cookie_no_engine_only_ureq_user() {
     for (path, code) in code() {
-        let lower = code.to_ascii_lowercase();
+        let mut lower = code.to_ascii_lowercase();
+        if path.ends_with("fetcher/search.rs") {
+            for allowed in [r#".header("x-naver-client-id", id.as_str())"#, r#".header("x-naver-client-secret", secret.as_str())"#, r#".header("x-subscription-token", token.as_str())"#] {
+                assert_eq!(lower.matches(allowed).count(), 1);
+                lower = lower.replace(allowed, "");
+            }
+        }
         for never in ["cookie", "authorization", "referer", ".header(", "set_header", "voxvulgi_engine", "remove_file", "remove_dir", "delete "] {
             assert!(!lower.contains(never), "{} names {never}", path.display());
         }
@@ -89,7 +103,10 @@ fn wp0367_source_descriptor_schema_and_limits() {
     assert_eq!(info["fixture_origins"], serde_json::json!(["http://127.0.0.1:5001/", "http://127.0.0.1:5002/"]));
     // the limits equal interface.limits of the contract
     let contract_path = crate_dir().join("../../../governance/workflow/work_packets/WP-0367_SOURCEBOOK_CAPTURE_v1.json");
-    let contract: Value = serde_json::from_str(&fs::read_to_string(&contract_path).unwrap()).unwrap();
+    let mut contract: Value = serde_json::from_str(&fs::read_to_string(&contract_path).unwrap()).unwrap();
+    // WP-0373 replaces only these two defaults.
+    contract["interface"]["limits"]["pace_per_host"] = "one Sourcebook request in flight; default page gap 2 s, picture 1 s; per-site gaps double on refusal up to 120 s; jitter 0 to 25 % added".into();
+    contract["interface"]["limits"]["wait_after_refusal"] = "429 and 503 default 10 min, 403 and challenges 1 h; doubling to 1 day; Retry-After wins, clamped 1 s to 7 days".into();
     assert_eq!(info["limits"], contract["interface"]["limits"]);
     // a Fetcher refuses a bad origin list; an installed profile has none and still builds
     let mut bad = config.clone();

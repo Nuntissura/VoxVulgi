@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 use ureq::ResponseExt;
 use url::{Origin, Url};
-use voxvulgi_kernel::fetch::{FetchFailure, FetchPort, FetchStop, RequestKind, SkipReason, StopReason};
+use voxvulgi_kernel::fetch::{FetchFailure, FetchPort, FetchStop, PageContent, PageLink, PagePicture, RequestKind, SkipReason, StopReason};
 
 #[cfg(test)]
 #[path = "image_batch_tracking_tests.rs"]
@@ -1426,12 +1426,28 @@ fn is_likely_profile_image(tag: &ElementRef<'_>, url: &str) -> bool {
 }
 
 fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandidate> {
+    image_candidates(document, page_url).into_iter().map(|(candidate, _)| candidate).collect()
+}
+
+/// WP-0373: what the page itself gives for one candidate: its own link (the best of the tag's own
+/// links), the tag's alt text and size attributes, and whether the tag is a link to something
+/// (an anchor or a frame) and not an `img`.
+struct CandidateTag {
+    given: String,
+    alt: String,
+    width: Option<i64>,
+    height: Option<i64>,
+    link_only: bool,
+}
+
+/// The candidates of `extract_image_candidates`, each with what its tag gives.
+fn image_candidates(document: &Html, page_url: &str) -> Vec<(ImageCandidate, CandidateTag)> {
     let base_url = match Url::parse(page_url) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
     };
 
-    let mut out: Vec<ImageCandidate> = Vec::new();
+    let mut out: Vec<(ImageCandidate, CandidateTag)> = Vec::new();
     let selector_img = Selector::parse("img").expect("img selector");
     let selector_anchor = Selector::parse("a[href]").expect("anchor selector");
     let selector_iframe = Selector::parse("iframe[src], frame[src]").expect("iframe selector");
@@ -1454,6 +1470,7 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
             }
         }
 
+        let own = best_given(&urls);
         if let Some(parent) = img.parent().and_then(ElementRef::wrap) {
             if parent.value().name() == "a" {
                 for attr in ANCHOR_IMAGE_ATTRS {
@@ -1468,6 +1485,7 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
                 }
             }
         }
+        let given = own.or_else(|| best_given(&urls)).unwrap_or_default();
 
         let has_explicit_strong_full = urls.iter().any(|url| is_explicit_full_candidate(url));
 
@@ -1494,11 +1512,18 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
         let profile = is_likely_profile_image(&img, &deduped_urls[0]);
         let noise = is_likely_noise_image(&img, &deduped_urls[0]);
         let skip_profile = profile || (noise && !has_strong_full);
-        out.push(ImageCandidate {
+        let tag = CandidateTag {
+            given,
+            alt: img.value().attr("alt").unwrap_or("").to_string(),
+            width: parse_dimension_attr(&img, "width"),
+            height: parse_dimension_attr(&img, "height"),
+            link_only: false,
+        };
+        out.push((ImageCandidate {
             page_url: page_url.to_string(),
             urls: deduped_urls,
             skip_profile,
-        });
+        }, tag));
     }
 
     for a in document.select(&selector_anchor) {
@@ -1518,6 +1543,7 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
             continue;
         }
         let has_explicit_strong_full = urls.iter().any(|url| is_explicit_full_candidate(url));
+        let given = best_given(&urls).unwrap_or_default();
 
         let mut deduped_urls: Vec<String> = Vec::new();
         let mut seen_url = HashSet::new();
@@ -1548,11 +1574,11 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
             || keyword_match(&attrs, PROFILE_MARKERS)
             || keyword_match(&attrs, NOISE_IMAGE_MARKERS);
 
-        out.push(ImageCandidate {
+        out.push((ImageCandidate {
             page_url: page_url.to_string(),
             urls: deduped_urls,
             skip_profile,
-        });
+        }, CandidateTag { given, alt: String::new(), width: None, height: None, link_only: true }));
     }
 
     for frame in document.select(&selector_iframe) {
@@ -1572,7 +1598,7 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
             continue;
         }
 
-        out.push(ImageCandidate {
+        out.push((ImageCandidate {
             page_url: page_url.to_string(),
             urls: {
                 let mut variants = guess_fullsize_variants(&normalized);
@@ -1580,13 +1606,13 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
                 variants
             },
             skip_profile: false,
-        });
+        }, CandidateTag { given: normalized, alt: String::new(), width: None, height: None, link_only: true }));
     }
 
     let mut deduped = Vec::new();
     let mut seen_first_url = HashSet::new();
     for candidate in out {
-        let Some(first) = candidate.urls.first() else {
+        let Some(first) = candidate.0.urls.first() else {
             continue;
         };
         if !seen_first_url.insert(first.clone()) {
@@ -1595,6 +1621,12 @@ fn extract_image_candidates(document: &Html, page_url: &str) -> Vec<ImageCandida
         deduped.push(candidate);
     }
     deduped
+}
+
+/// The best of the links a tag itself gives (the first of the highest `candidate_url_score`).
+fn best_given(urls: &[String]) -> Option<String> {
+    let best = urls.iter().map(|url| candidate_url_score(url)).max()?;
+    urls.iter().find(|url| candidate_url_score(url) == best).cloned()
 }
 
 fn is_next_link(tag: &ElementRef<'_>, href: &str) -> bool {
@@ -2216,6 +2248,24 @@ fn extract_nested_image_urls(html: &str, page_url: &str) -> Vec<String> {
     let Ok(base_url) = Url::parse(page_url) else {
         return urls;
     };
+    for normalized in meta_image_links(&document, &base_url).into_iter().chain(text_image_links(html, &base_url)) {
+        for variant in guess_fullsize_variants(&normalized) {
+            if seen.insert(variant.clone()) {
+                urls.push(variant);
+                if urls.len() >= MAX_INLINE_RESOLVE_PAGES {
+                    return urls;
+                }
+            }
+        }
+    }
+
+    urls
+}
+
+/// The links of `meta[content]` and `link[href]` tags whose property, name or rel names an image
+/// or a photo (og:image, twitter:image, image_src), in document order.
+fn meta_image_links(document: &Html, base_url: &Url) -> Vec<String> {
+    let mut out = Vec::new();
     let selector_meta = Selector::parse("meta[content], link[href]").expect("meta/link selector");
     for tag in document.select(&selector_meta) {
         let marker = tag
@@ -2233,39 +2283,126 @@ fn extract_nested_image_urls(html: &str, page_url: &str) -> Vec<String> {
             .attr("content")
             .or_else(|| tag.value().attr("href"))
             .unwrap_or("");
-        let Some(normalized) = normalize_url_with_base(raw, &base_url) else {
-            continue;
-        };
-        for variant in guess_fullsize_variants(&normalized) {
-            if seen.insert(variant.clone()) {
-                urls.push(variant);
-                if urls.len() >= MAX_INLINE_RESOLVE_PAGES {
-                    return urls;
-                }
-            }
+        if let Some(normalized) = normalize_url_with_base(raw, base_url) {
+            out.push(normalized);
         }
     }
+    out
+}
 
+/// The absolute image links written anywhere in the text of an HTML answer, in text order.
+fn text_image_links(html: &str, base_url: &Url) -> Vec<String> {
     let unescaped = html.replace("\\/", "/");
     let absolute_image_re = Regex::new(
         r#"(?i)https?://[^"'<>\s]+?\.(?:jpg|jpeg|png|gif|webp|bmp|tif|tiff|svg|avif|heic)(?:\?[^"'<>\s]*)?"#,
     )
     .expect("absolute image regex");
-    for m in absolute_image_re.find_iter(&unescaped) {
-        let Some(normalized) = normalize_url_with_base(m.as_str(), &base_url) else {
-            continue;
-        };
-        for variant in guess_fullsize_variants(&normalized) {
-            if seen.insert(variant.clone()) {
-                urls.push(variant);
-                if urls.len() >= MAX_INLINE_RESOLVE_PAGES {
-                    return urls;
-                }
-            }
+    absolute_image_re.find_iter(&unescaped).filter_map(|m| normalize_url_with_base(m.as_str(), base_url)).collect()
+}
+
+/// WP-0373 (VV-0373-TD-010): what one HTML page holds, for `sourcebook.page.read`, read by the
+/// crawl's own extractors; nothing is requested. Pictures: the candidates of
+/// `extract_image_candidates` the crawl would fetch (no profile or noise picture; an anchor or a
+/// frame without an `img` only when its link is an image file, because the crawl learns what such
+/// a link holds only by asking for it), then the meta and in-text image links of
+/// `extract_nested_image_urls` that no `img` tag names. `picture_link` is the page's own link;
+/// `full_size_link` is the link the crawl would try first when that is another link (the anchor
+/// around the picture or a guess of `guess_fullsize_variants`), else a guess that scores as high
+/// as the page's own link. Links: every `a[href]` once, with its
+/// text. The next link: the first `link` or `a` with rel next, else the first anchor by
+/// `is_next_link`. `page_url` is the link the answer came from (after a redirect on the site);
+/// the page's first `<base href>` is honoured here, and only here.
+pub fn page_pictures(html: &str, page_url: &str) -> PageContent {
+    let Ok(mut page) = Url::parse(page_url) else {
+        return PageContent::default();
+    };
+    page.set_fragment(None);
+    let document = Html::parse_document(html);
+    // relative links are read against the page's first <base href> when it is an http or https link
+    // (only here: the crawl's own extraction reads them against the page link, as before)
+    let selector_base = Selector::parse("base[href]").expect("base selector");
+    let base_url = document
+        .select(&selector_base)
+        .next()
+        .and_then(|tag| tag.value().attr("href"))
+        .and_then(|raw| page.join(raw.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|mut url| {
+            url.set_fragment(None);
+            url
+        })
+        .unwrap_or_else(|| page.clone());
+    let one_line = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let selector_title = Selector::parse("title").expect("title selector");
+    let title = document.select(&selector_title).next().map(|t| one_line(element_text(&t))).unwrap_or_default();
+    let size = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok());
+    // the link the crawl would try first, when it is not the page's own; else a guess that scores as high
+    let full_size = |given: &str, urls: &[String]| match urls.first() {
+        Some(first) if first != given => Some(first.clone()),
+        _ => {
+            let floor = candidate_url_score(given);
+            guess_fullsize_variants(given).into_iter().find(|url| url != given && candidate_url_score(url) >= floor)
         }
+    };
+
+    let mut pictures: Vec<PagePicture> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for (candidate, tag) in image_candidates(&document, base_url.as_str()) {
+        if candidate.skip_profile || (tag.link_only && !looks_like_image_url(&tag.given)) {
+            continue;
+        }
+        let given = if tag.given.is_empty() { candidate.urls.first().cloned().unwrap_or_default() } else { tag.given };
+        if given.is_empty() || !seen.insert(given.clone()) {
+            continue;
+        }
+        let full_size_link = full_size(&given, &candidate.urls);
+        seen.extend(full_size_link.clone());
+        pictures.push(PagePicture { picture_link: given, full_size_link, width: size(tag.width), height: size(tag.height), alt: tag.alt.trim().to_string() });
     }
 
-    urls
+    // every link an img tag names was judged above; the meta and in-text links add the rest
+    let selector_img = Selector::parse("img").expect("img selector");
+    let mut img_links: HashSet<String> = HashSet::new();
+    for img in document.select(&selector_img) {
+        let srcset = img.value().attr("srcset").unwrap_or("").split(',').filter_map(|part| part.split_whitespace().next());
+        for raw in IMAGE_ATTRS.iter().filter_map(|attr| img.value().attr(attr)).chain(srcset) {
+            img_links.extend(normalize_url_with_base(raw, &base_url));
+        }
+    }
+    for given in meta_image_links(&document, &base_url).into_iter().chain(text_image_links(html, &base_url)) {
+        if img_links.contains(&given) || looks_like_noise_image_url(&given) || keyword_match(&given, PROFILE_MARKERS) || !seen.insert(given.clone()) {
+            continue;
+        }
+        let mut variants = guess_fullsize_variants(&given);
+        variants.sort_by_key(|url| Reverse(candidate_url_score(url)));
+        let full_size_link = full_size(&given, &variants);
+        seen.extend(full_size_link.clone());
+        pictures.push(PagePicture { picture_link: given, full_size_link, width: None, height: None, alt: String::new() });
+    }
+
+    let selector_link = Selector::parse("link[href]").expect("link selector");
+    let selector_anchor = Selector::parse("a[href]").expect("a selector");
+    let rel_next = |tag: &ElementRef<'_>| tag.value().attr("rel").unwrap_or("").to_ascii_lowercase().contains("next");
+    let href = |tag: &ElementRef<'_>| tag.value().attr("href").and_then(|raw| normalize_url_with_base(raw, &base_url)).filter(|url| url != page.as_str());
+    let mut links: Vec<PageLink> = Vec::new();
+    let mut seen_links: HashSet<String> = HashSet::new();
+    let mut next_link = document.select(&selector_link).filter(rel_next).find_map(|tag| href(&tag));
+    let mut by_rule: Option<String> = None;
+    for a in document.select(&selector_anchor) {
+        let Some(url) = href(&a) else {
+            continue;
+        };
+        if next_link.is_none() && rel_next(&a) {
+            next_link = Some(url.clone());
+        }
+        if by_rule.is_none() && is_next_link(&a, &url) {
+            by_rule = Some(url.clone());
+        }
+        if seen_links.insert(url.clone()) {
+            links.push(PageLink { url, text: one_line(element_text(&a)) });
+        }
+    }
+    PageContent { title, pictures, links, next_link: next_link.or(by_rule) }
 }
 
 fn is_html_content_type(content_type: &str) -> bool {
@@ -2402,6 +2539,130 @@ fn redact_url_for_log(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-0373: `page_pictures` on small pages. The crawl's own candidate list of the same page
+    /// is unchanged by it (the first link of each candidate, in order).
+    fn page(body: &str) -> PageContent {
+        let html = format!("<html><head><title>  Gallery \n of  2004-02-29 </title>{body}");
+        page_pictures(&html, "https://fan.example.com/g/index.html#top")
+    }
+
+    fn picture(page: &PageContent, link: &str) -> PagePicture {
+        page.pictures.iter().find(|p| p.picture_link == link).cloned().unwrap_or_else(|| panic!("{link} not in {:?}", page.pictures))
+    }
+
+    #[test]
+    fn wp0373_page_pictures_img_src_srcset_and_lazy_attributes() {
+        let found = page(concat!(
+            "</head><body>",
+            "<img src=\"/photos/a.jpg\" alt=\" a:b \" width=\"1200\" height=\"800px\">",
+            "<img src=\"/photos/b-640.jpg\" srcset=\"/photos/b-640.jpg 640w, /photos/b-1920.jpg 1920w\" alt=\"2004-02-29\">",
+            "<img src=\"/static/placeholder.gif\" data-src=\"/photos/c.jpg\">",
+            "<img src=\"/static/spacer.gif\" data-lazy-src=\"https://cdn.example.net/d.png?id=7\" alt=\"0f8fad5b-d9cb-469f-a165-70867728950e\">",
+            "<img src=\"/photos/a.jpg\" alt=\"again\">",
+            "<img src=\"/avatars/user1.jpg\" alt=\"profile\">",
+            "<img src=\"/icons/star.png\" width=\"16\" height=\"16\">",
+            "</body></html>"
+        ));
+        assert_eq!(found.title, "Gallery of 2004-02-29");
+        let links: Vec<&str> = found.pictures.iter().map(|p| p.picture_link.as_str()).collect();
+        assert_eq!(links, [
+            "https://fan.example.com/photos/a.jpg", "https://fan.example.com/photos/b-1920.jpg", "https://fan.example.com/photos/c.jpg",
+            "https://cdn.example.net/d.png?id=7",
+        ]);
+        let a = picture(&found, "https://fan.example.com/photos/a.jpg");
+        assert_eq!((a.alt.as_str(), a.width, a.height, a.full_size_link), ("a:b", Some(1200), Some(800), None));
+        let b = picture(&found, "https://fan.example.com/photos/b-1920.jpg");
+        assert_eq!((b.alt.as_str(), b.width, b.height, b.full_size_link), ("2004-02-29", None, None, None), "the largest srcset entry is the picture link");
+        assert_eq!(picture(&found, "https://cdn.example.net/d.png?id=7").alt, "0f8fad5b-d9cb-469f-a165-70867728950e");
+        assert!(found.links.is_empty() && found.next_link.is_none());
+    }
+
+    #[test]
+    fn wp0373_page_pictures_anchor_wrapped_thumbnail_and_full_size_guess() {
+        let found = page(concat!(
+            "</head><body>",
+            "<a href=\"/full/1.jpg\"><img src=\"/thumbs/1_small.jpg\" alt=\"one\" width=\"150\" height=\"100\"></a>",
+            "<a href=\"/post/2\"><img src=\"/thumbs/2_small.jpg\" width=\"150\" height=\"100\"></a>",
+            "<img src=\"/uploads/3-300x200.jpg\" alt=\"three\">",
+            "<img src=\"/media/4.jpg?w=300&amp;id=9\">",
+            "<a href=\"/files/5.png\">download</a>",
+            "<a href=\"/gallery/2\">more</a><a href=\"/attachment/77\">attachment</a><iframe src=\"/embed/9\"></iframe>",
+            "</body></html>"
+        ));
+        let one = picture(&found, "https://fan.example.com/thumbs/1_small.jpg");
+        assert_eq!((one.full_size_link.as_deref(), one.alt.as_str(), one.width, one.height), (Some("https://fan.example.com/full/1.jpg"), "one", Some(150), Some(100)));
+        // a small thumbnail whose anchor is a page and which has no better link is no picture; its page is a link
+        assert!(found.pictures.iter().all(|p| !p.picture_link.contains("/thumbs/2_small")));
+        assert!(found.links.iter().any(|l| l.url == "https://fan.example.com/post/2"));
+        let three = picture(&found, "https://fan.example.com/uploads/3-300x200.jpg");
+        assert_eq!(three.full_size_link.as_deref(), Some("https://fan.example.com/uploads/3.jpg"), "the size suffix is removed");
+        let four = picture(&found, "https://fan.example.com/media/4.jpg?w=300&id=9");
+        assert_eq!(four.full_size_link.as_deref(), Some("https://fan.example.com/media/4.jpg?id=9"), "the size parameter is removed");
+        let five = picture(&found, "https://fan.example.com/files/5.png");
+        assert_eq!((five.full_size_link, five.alt.as_str()), (None, ""));
+        // a link to a gallery or attachment page, and a frame, are links, not pictures (the crawl would ask what they hold)
+        assert_eq!(found.pictures.len(), 4, "{:?}", found.pictures);
+        assert!(found.links.iter().any(|l| l.url == "https://fan.example.com/gallery/2") && found.links.iter().any(|l| l.url == "https://fan.example.com/attachment/77"));
+        // the crawl's own list of the same page is what it was: the first link of each candidate
+        let document = Html::parse_document(&format!("<html><body>{}</body></html>", "<a href=\"/full/1.jpg\"><img src=\"/thumbs/1_small.jpg\"></a><img src=\"/uploads/3-300x200.jpg\">"));
+        let firsts: Vec<String> = extract_image_candidates(&document, "https://fan.example.com/g/").into_iter().map(|c| c.urls[0].clone()).collect();
+        assert_eq!(firsts, ["https://fan.example.com/full/1.jpg", "https://fan.example.com/uploads/3.jpg"]);
+    }
+
+    #[test]
+    fn wp0373_page_pictures_meta_and_text_links() {
+        let found = page(concat!(
+            "<meta property=\"og:image\" content=\"https://cdn.example.net/og/cover.jpg\">",
+            "<meta name=\"twitter:image\" content=\"/social/card-600x315.png\">",
+            "<link rel=\"image_src\" href=\"https://cdn.example.net/og/cover.jpg\">",
+            "<link rel=\"icon\" href=\"/favicon.png\">",
+            "</head><body>",
+            "<img src=\"https://cdn.example.net/thumbs/1_small.jpg\" width=\"100\" height=\"100\">",
+            "<script>var data = {\"full\": \"https:\\/\\/cdn.example.net\\/orig\\/9.jpg\", \"logo\": \"https://cdn.example.net/site-logo.png\", \"thumb\": \"https://cdn.example.net/thumbs/1_small.jpg\"};</script>",
+            "</body></html>"
+        ));
+        let links: Vec<&str> = found.pictures.iter().map(|p| p.picture_link.as_str()).collect();
+        assert_eq!(links, ["https://cdn.example.net/og/cover.jpg", "https://fan.example.com/social/card-600x315.png", "https://cdn.example.net/orig/9.jpg"]);
+        assert_eq!(picture(&found, "https://fan.example.com/social/card-600x315.png").full_size_link.as_deref(), Some("https://fan.example.com/social/card.png"));
+        // the nested extractor of the crawl answers as before for the same text
+        let nested = extract_nested_image_urls("<html><head><meta property=\"og:image\" content=\"https://cdn.example.net/og/cover.jpg\"></head><body>\"https:\\/\\/cdn.example.net\\/orig\\/9.jpg\"</body></html>", "https://fan.example.com/g/");
+        assert_eq!(nested, ["https://cdn.example.net/og/cover.jpg", "https://cdn.example.net/orig/9.jpg"]);
+    }
+
+    #[test]
+    fn wp0373_page_pictures_links_and_next_link() {
+        let found = page(concat!(
+            "</head><body>",
+            "<a href=\"/g/index.html\">this page</a><a href=\"#top\">top</a><a href=\"mailto:x@example.com\">mail</a>",
+            "<a href=\"/post/1\">  First \n post </a><a href=\"/post/1#comments\">comments</a><a href=\"https://other.example.org/x?y=1\">a:b</a>",
+            "<a href=\"/g/index.html?page=1\">1</a><a href=\"/g/index.html?page=3\" rel=\"next\">3</a>",
+            "</body></html>"
+        ));
+        let links: Vec<(&str, &str)> = found.links.iter().map(|l| (l.url.as_str(), l.text.as_str())).collect();
+        assert_eq!(links, [
+            ("https://fan.example.com/post/1", "First post"), ("https://other.example.org/x?y=1", "a:b"),
+            ("https://fan.example.com/g/index.html?page=1", "1"), ("https://fan.example.com/g/index.html?page=3", "3"),
+        ]);
+        assert_eq!(found.next_link.as_deref(), Some("https://fan.example.com/g/index.html?page=3"), "rel next wins over the first page link");
+        let by_rule = page("</head><body><a href=\"/a\">home</a><a href=\"/g/older\">Older posts</a><a href=\"/g/index.html?page=2\">2</a></body></html>");
+        assert_eq!(by_rule.next_link.as_deref(), Some("https://fan.example.com/g/older"), "the first anchor by the crawl's next rule");
+        let head = page("<link rel=\"next\" href=\"/g/p2\"></head><body><a href=\"/g/older\">Older</a></body></html>");
+        assert_eq!(head.next_link.as_deref(), Some("https://fan.example.com/g/p2"));
+        // <base href>: relative links are read against it; a base that is no http or https link is ignored;
+        // the crawl's own extraction of the same page still reads them against the page link
+        let based = "<html><head><base href=\"https://cdn.example.net/files/#x\"><title>t</title></head><body><img src=\"a.jpg\"><a href=\"post/1\">p</a><a href=\"/g/index.html\">root</a></body></html>";
+        let found = page_pictures(based, "https://fan.example.com/g/index.html");
+        assert_eq!(found.pictures[0].picture_link, "https://cdn.example.net/files/a.jpg");
+        let links: Vec<&str> = found.links.iter().map(|l| l.url.as_str()).collect();
+        assert_eq!(links, ["https://cdn.example.net/files/post/1", "https://cdn.example.net/g/index.html"]);
+        let crawl: Vec<String> = extract_image_candidates(&Html::parse_document(based), "https://fan.example.com/g/index.html").into_iter().map(|c| c.urls[0].clone()).collect();
+        assert_eq!(crawl, ["https://fan.example.com/g/a.jpg"]);
+        let script_base = page_pictures("<html><head><base href=\"javascript:alert(1)\"></head><body><img src=\"a.jpg\"><a href=\"javascript:alert(2)\">x</a><a href=\"data:text/html,hi\">y</a></body></html>", "https://fan.example.com/g/");
+        assert_eq!((script_base.pictures[0].picture_link.as_str(), script_base.links.len()), ("https://fan.example.com/g/a.jpg", 0));
+        assert_eq!(page_pictures("<p>", "not a link"), PageContent::default());
+        assert_eq!(page_pictures("", "https://fan.example.com/"), PageContent::default());
+    }
 
     #[test]
     fn normalize_http_url_allows_http_https_only() {

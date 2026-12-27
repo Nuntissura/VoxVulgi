@@ -38,6 +38,7 @@ async function openGallery(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-list")));
   fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   await ui.findByRole("button", { name: /^Open picture 1:/ });

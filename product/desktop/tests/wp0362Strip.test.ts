@@ -39,6 +39,7 @@ async function openCalendar(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-strip").querySelector(".sb-mcell")));
   return ui;
 }
@@ -80,12 +81,33 @@ test("More years pages three back, Newer years three forward; One line folds it 
 test("a month moves the list there (around_day) under its heading, with Back to coming up; the strip outlines it", async (t) => {
   const ui = await openCalendar(t);
   fireEvent.click(byId(ui, "sb-cal-strip-2025-11")!);
-  await waitFor(() => assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.around_day, 20251101));
+  await waitFor(() => assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.around_day, 20251130));
   await waitFor(() => assert.equal(ui.getByTestId("sb-cal-list").querySelector(".sb-bhead")?.firstChild?.textContent, "Nov 2025"));
   assert.ok(byId(ui, "sb-cal-strip-2025-11")!.classList.contains("sb-mcell-cur"));
   await waitFor(() => assert.equal(ui.getAllByTestId("sb-cal-row")[0].getAttribute("aria-label"), "MMA red carpet"));
   fireEvent.click(within(ui.getByTestId("sb-cal-list")).getByRole("button", { name: "Back to coming up" }));
   await waitFor(() => assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.around_day, undefined));
+  fireEvent.click(byId(ui, "sb-cal-strip-2024-02")!);
+  await waitFor(() => assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.around_day, 20240229));
+});
+
+test("April opens on an unplaced event, current month keeps ongoing events, future starts on day one", async (t) => {
+  fake.addEvent({ name: "April event", earliest_day: 20260412, subjects: [summer] });
+  fake.addEvent({ name: "January stage", earliest_day: 20270101, subjects: [summer] });
+  const ui = await openCalendar(t);
+  const first = () => ui.queryAllByTestId("sb-cal-row")[0]?.getAttribute("aria-label");
+  const page = () => fake.of("sourcebook.calendar.page").at(-1)?.input;
+  assert.equal(page()?.show_all, true);
+  assert.equal(byId(ui, "sb-cal-strip-2026-04")?.getAttribute("aria-label"), "Apr 2026, no pictures");
+  fireEvent.click(byId(ui, "sb-cal-strip-2026-04")!);
+  await waitFor(() => assert.equal(first(), "April event"));
+  assert.equal(page()?.around_day, 20260430);
+  fireEvent.click(byId(ui, "sb-cal-strip-2026-12")!);
+  await waitFor(() => assert.equal(first(), "ODD YOUTH showcase"));
+  assert.equal(page()?.around_day, undefined);
+  fireEvent.click(byId(ui, "sb-cal-strip-2027-01")!);
+  await waitFor(() => assert.equal(first(), "January stage"));
+  assert.equal(page()?.around_day, 20270101);
 });
 
 test("words: the month labels and the one-line summary", () => {
@@ -94,4 +116,48 @@ test("words: the month labels and the one-line summary", () => {
   assert.equal(monthLabel(2026, 2, undefined), "Feb 2026, no event");
   assert.equal(yearsSummary({ years: [{ year: 2026, months: [] }], more_years: false }), "Years: 2026");
   assert.equal(yearsSummary(null), "Years: …");
+});
+
+test("WP-0382 uses Calendar Kit focus, selection and year paging, and returns to the event list", async t => {
+  const prior = fake.handle;
+  const requests: Record<string, unknown>[] = [];
+  t.mock.method(fake, "handle", (command: string, input: Record<string, unknown>, op: string | null) => {
+    if (command !== "sourcebook.calendar.grid") return prior(command, input, op);
+    requests.push(input);
+    const focus = input.key === "PageDown" ? "2100-04-01" : input.key === "ArrowDown" ? "2026-04-01" : input.key === "PageUp" ? "2025-04-01" : String(input.focus);
+    const cells = Array.from({ length: 12 }, (_, i) => {
+      const day = focus.slice(0, 5) + String(i + 1).padStart(2, "0") + "-01";
+      return { day, tab_stop: day === focus, selected: day === input.selected };
+    });
+    return { focus, cells };
+  });
+  const ui = await openCalendar(t);
+  const click = (id: string) => fireEvent.click(byId(ui, id)!);
+  click("sb-cal-year-2026");
+  const grid = await ui.findByRole("grid", { name: "Months of 2026" });
+  assert.equal(requests[0].view, "year");
+  assert.equal(requests[0].focus, "2026-01-01");
+  assert.equal(within(grid).getAllByRole("row").length, 4);
+  assert.equal(within(grid).getAllByRole("button").filter(b => b.tabIndex === 0).length, 1);
+  const jan = byId(ui, "sb-cal-strip-2026-01")!;
+  assert.equal(dom.window.document.activeElement, jan);
+  fireEvent.keyDown(jan, { key: "ArrowDown" });
+  await waitFor(() => assert.equal(dom.window.document.activeElement?.getAttribute("data-agent-action-id"), "sb-cal-strip-2026-04"));
+  assert.equal(requests.at(-1)?.key, "ArrowDown");
+  click("sb-cal-year-prev");
+  await ui.findByRole("grid", { name: "Months of 2025" });
+  assert.equal(requests.at(-1)?.focus, "2026-04-01");
+  click("sb-cal-strip-2025-11");
+  await waitFor(() => assert.equal(fake.of("sourcebook.calendar.page").at(-1)?.input.around_day, 20251130));
+  assert.equal(dom.window.document.activeElement, byId(ui, "sb-cal-year-2026"));
+  click("sb-cal-year-2025");
+  await ui.findByRole("grid", { name: "Months of 2025" });
+  const nov = byId(ui, "sb-cal-strip-2025-11")!;
+  assert.equal(nov.parentElement?.getAttribute("aria-selected"), "true");
+  click("sb-cal-year-next");
+  await ui.findByRole("grid", { name: "Months of 2100" });
+  assert.equal((byId(ui, "sb-cal-year-next") as HTMLButtonElement).disabled, true);
+  assert.equal(byId(ui, "sb-cal-strip-2100-04")?.getAttribute("aria-label"), "Apr 2100");
+  fireEvent.keyDown(byId(ui, "sb-cal-strip-2100-04")!, { key: "Escape" });
+  assert.equal(dom.window.document.activeElement, byId(ui, "sb-cal-year-2025"));
 });

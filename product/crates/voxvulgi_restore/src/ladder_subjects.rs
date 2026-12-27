@@ -15,7 +15,7 @@ use voxvulgi_subjects::restore::{
     plan_restore_subjects, RestoreSourceFields, RestoreSubjectFields, SubjectMapping,
 };
 use voxvulgi_subjects::rows::{book_key, book_rows_by_key, link_key_of, link_rows, member_key, member_rows, source_rows, subject_rows_by_key};
-use voxvulgi_subjects::{BookBasis, SourceRow};
+use voxvulgi_subjects::{BookBasis, LinkAdded, SourceRow};
 
 use crate::ladder::read_identities;
 use crate::report::{RestoreReport, SUBJECT_NOTES};
@@ -80,8 +80,8 @@ pub(crate) enum SubjectChunk {
     Sources(Vec<RestoreSourceFields>),
     /// (mapped group, mapped person, linked)
     Members(Vec<(String, String, bool)>),
-    /// (mapped subject, the source, linked)
-    Links(Vec<(String, SourceRow, bool)>),
+    /// (mapped subject, the source, linked, the added facts of `sourcebook.source.add`)
+    Links(Vec<(String, SourceRow, bool, Option<LinkAdded>)>),
     /// (this profile's item, mapped subject, the wanted row)
     Books(Vec<(String, String, BookWant)>),
     /// (mapped subject, text)
@@ -137,7 +137,8 @@ pub(crate) fn chunks(defs: &SubjectDefinitions, mapping: &SubjectMapping, books:
     out.extend(chunked(members.into_values().collect(), PER_CHUNK, SubjectChunk::Members));
     let mut links = BTreeMap::new();
     for l in defs.source_links.values() {
-        let Some(linked) = latest_bool(&l.linked) else { continue };
+        // WP-0373: the flag, or the flag with the added facts of `sourcebook.source.add`
+        let Some((linked, added)) = l.linked.as_ref().and_then(|v| voxvulgi_subjects::rows::link_state(&v.after)) else { continue };
         let source = defs.sources.get(&l.source_key);
         let service = l.service.clone().or_else(|| source.and_then(|s| s.service.clone()));
         let profile_link = l.profile_link.clone().or_else(|| source.and_then(|s| s.profile_link.clone()));
@@ -145,9 +146,9 @@ pub(crate) fn chunks(defs: &SubjectDefinitions, mapping: &SubjectMapping, books:
             (Some(subject), Some(service), Some(profile_link)) => {
                 let row = SourceRow {
                     source_key: l.source_key.clone(), service, profile_link, profile_id: None, label: String::new(), via: "subscription".into(),
-                    state: "listed".into(), rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None,
+                    state: "listed".into(), added_by: None, added_at_ms: None, added_verified: None, rev: 0, field_save: BTreeMap::new(), last_op_id: None, last_op_hash: None,
                 };
-                links.entry(link_key_of(subject, &l.source_key)).or_insert((subject.to_owned(), row, linked));
+                links.entry(link_key_of(subject, &l.source_key)).or_insert((subject.to_owned(), row, linked, added));
             }
             _ => report.kind(EntryKind::SourceLink.as_str()).not_matched += 1,
         }
@@ -237,9 +238,9 @@ impl SubjectChunk {
                 (p, t, Vec::new())
             }
             SubjectChunk::Links(v) => {
-                let keys: Vec<String> = v.iter().map(|(s, src, _)| link_key_of(s, &src.source_key)).collect();
+                let keys: Vec<String> = v.iter().map(|(s, src, ..)| link_key_of(s, &src.source_key)).collect();
                 let mut rows: BTreeMap<String, _> = link_rows(port, &keys)?.into_iter().map(|r| (link_key_of(&r.subject_id, &r.source_key), r)).collect();
-                let items: Vec<_> = v.iter().map(|(s, src, l)| (rows.remove(&link_key_of(s, &src.source_key)), s.clone(), src.clone(), *l)).collect();
+                let items: Vec<_> = v.iter().map(|(s, src, l, a)| (rows.remove(&link_key_of(s, &src.source_key)), s.clone(), src.clone(), *l, a.clone())).collect();
                 let (p, t) = plan_restore_links(&items, ctx)?;
                 (p, t, Vec::new())
             }

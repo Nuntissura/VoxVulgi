@@ -30,7 +30,7 @@ const NEXT: [(&str, &str); 8] = [
     ("TOO_MANY", "Wait retry_after_ms milliseconds, then send the same command again."),
     ("STORE_BUSY", "Wait a few seconds, then send the same command again."),
     ("NO_TASKS", "Run vv sourcebook status --for operator (packet 15)."),
-    ("APP_NOT_READY", "Ask the operator to open VoxVulgi; agents cannot start it."),
+    ("APP_NOT_READY", "For a commissioned public job start desktop.exe --sourcebook-public-job agent-1 with the assigned seat. Otherwise ask the operator to open VoxVulgi."),
 ];
 
 fn next(error: &str) -> &'static str {

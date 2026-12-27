@@ -67,6 +67,7 @@ export function createDepthFake(count = 120) {
     sourcesRunIds: [] as string[],
     /** Reads that fail (as in Safe Mode or an unreadable store). */
     failing: new Set<string>(),
+    sourceCounts: new Map<string, number>(),
     checkFailure: null as { code: string; message: string } | null,
     runs: new Map<string, { reads: number; runningReads: number; onEnd: (() => void) | null }>(),
     runningReads: 1,
@@ -75,7 +76,7 @@ export function createDepthFake(count = 120) {
 
   const cellFields = (eventId: string, upcoming: boolean) => {
     const cell = upcoming ? undefined : depth.cells.get(eventId);
-    return cell ? { colour: cell.colour, colour_reason: cell.colour_reason, depth: cell.depth } : { colour: null, colour_reason: null, depth: null };
+    return { source_count: depth.sourceCounts.get(eventId) ?? 0, ...(cell ? { colour: cell.colour, colour_reason: cell.colour_reason, depth: cell.depth } : { colour: null, colour_reason: null, depth: null }) };
   };
   const linkedKeys = (subjectId: string) => [...base.links.entries()].filter(([key, on]) => on && key.startsWith(`${subjectId}.`)).map(([key]) => key.split(".")[1]);
   /** A colour run the window follows: running for `runningReads` reads, then done (onEnd once). */
@@ -185,7 +186,7 @@ export function createDepthFake(count = 120) {
     account(handle: string) { return base.source("x", `x:${handle}`, handle, [], 0); },
     reset() {
       base.reset();
-      depth.cells.clear(); depth.strip.clear(); depth.eventSources.clear(); depth.moreSources.clear(); depth.walks.clear(); depth.groupSources.clear(); depth.failing.clear(); depth.runs.clear();
+      depth.sourceCounts.clear(); depth.cells.clear(); depth.strip.clear(); depth.eventSources.clear(); depth.moreSources.clear(); depth.walks.clear(); depth.groupSources.clear(); depth.failing.clear(); depth.runs.clear();
       depth.pageRunIds.length = 0; depth.eventRunIds.length = 0; depth.sourcesRunIds.length = 0;
       depth.checkFailure = null; depth.runningReads = 1; depth.nextRun = 0; depth.asOfMs = Date.UTC(2026, 11, 7, 13, 5);
     },

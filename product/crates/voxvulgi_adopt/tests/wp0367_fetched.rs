@@ -97,7 +97,9 @@ impl StorePort for Port {
                 let library = self.table("library_item");
                 let rows: Vec<&Value> = items.values().filter(|r| r["hash"] == params["hash"]).collect();
                 let present: Vec<&Value> = rows.iter().filter_map(|r| library.get(r["item_id"].as_str()?)).collect();
-                Ok(vec![list(rows), Value::Null, list(present)])
+                let homes = self.table("sb_home");
+                let found = homes.get(params["hash"].as_str().unwrap()).into_iter().collect();
+                Ok(vec![list(rows), list(found), Value::Null, list(present)])
             }
             PATH_SQL => {
                 let paths: Vec<String> = texts(&params, "bound").iter().map(|p| p.trim_start_matches('~').to_owned()).collect();
@@ -128,6 +130,9 @@ impl StorePort for Port {
                 let row = tables.entry(table_of(r)).or_default().entry(r["key"].as_str().unwrap().into()).or_insert_with(|| json!({}));
                 for (k, v) in r["fields"].as_object().unwrap() {
                     row[k] = v.clone();
+                }
+                for (k, v) in voxvulgi_kernel::text::unguarded(&r["text"]) {
+                    row[k] = v;
                 }
                 if fetch {
                     for field in ["picture_link", "page_link", "source_id", "source_url", "job_id", "reason"] {
@@ -336,7 +341,7 @@ impl Pic {
         Pic { scrape: sha(&bytes), bytes, link: link.to_owned() }
     }
     fn input(&self) -> CaptureInput<'_> {
-        CaptureInput { job_id: JOB, source_id: SOURCE_ID, source_url: SOURCE_URL, page_link: PAGE, picture_link: &self.link, bytes: &self.bytes, scrape_id: &self.scrape, type_hint: "jpg" }
+        CaptureInput { subject_id: None, event_id: None, job_id: JOB, source_id: SOURCE_ID, source_url: SOURCE_URL, page_link: PAGE, picture_link: &self.link, bytes: &self.bytes, scrape_id: &self.scrape, type_hint: "jpg" }
     }
     fn fid(&self) -> String {
         fetch_id(&self.link, &self.scrape)
@@ -423,6 +428,30 @@ fn wp0367_second_link_same_bytes_two_rows_one_file() {
     assert_eq!(host.store_files().len(), 1, "one file");
     assert!(host.parts().is_empty());
     assert_eq!(host.port.table("library_item").len(), 1, "one library item");
+}
+
+#[test]
+fn wp0378_second_find_and_repair_follow_the_filed_home() {
+    let host = Host::new("filed");
+    let (a, b) = (Pic::new(jpeg(52), &link(1)), Pic::new(jpeg(52), &link(2)));
+    let item = capture_all(&host, &a);
+    let old = host.row(&a.fid()).store_path;
+    let new = format!("{}/{}.jpg", "a".repeat(32), a.scrape);
+    voxvulgi_handoff::filing::relocate(&host.root, &a.scrape, "jpg", &old, &new).unwrap();
+    host.port.put("sb_home", &a.scrape, json!({"store_path": new, "pending": null}));
+    assert_eq!(fetched::place(&host, &b.input(), &|_| {}).unwrap(), Captured::SecondFind { item_id: item });
+    assert_eq!(host.row(&b.fid()).store_path, new);
+    assert_eq!(store_media_path(&host.root, &a.scrape, "jpg").unwrap(), fs::canonicalize(host.root.join(&new)).unwrap().to_string_lossy());
+    capture::write_part(&host.root, &a.scrape, &a.bytes, &|| {}).unwrap();
+    let (report, _) = host.repair();
+    assert_eq!((report.parts_removed, report.replaced_lost_names), (1, 0));
+    assert!(!host.root.join(&old).exists());
+    assert_eq!(fs::read(host.root.join(&new)).unwrap(), a.bytes);
+    host.port.put("sb_home", &a.scrape, json!({"store_path": new, "pending": "move-in-progress"}));
+    let c = Pic::new(jpeg(52), &link(3));
+    assert!(matches!(fetched::place(&host, &c.input(), &|_| {}).unwrap(), Captured::Stopped(_)));
+    assert!(!host.rows().contains_key(&c.fid()));
+    assert!(!host.root.join(old).exists());
 }
 
 #[test]
@@ -642,7 +671,7 @@ fn wp0367_store_media_path_is_canonical() {
     assert_eq!(store_media_path(&roundabout, &pic.scrape, "jpg").unwrap(), file.to_string_lossy());
     assert_eq!(before, file.to_string_lossy());
     assert_eq!(fetch_id("http://a/b.jpg", &pic.scrape), sha(format!("http://a/b.jpg\n{}", pic.scrape).as_bytes()));
-    assert_eq!(FETCH_SCHEMA.len(), 4);
+    assert_eq!(FETCH_SCHEMA.len(), 6);
     for statement in FETCH_SCHEMA {
         assert!(voxvulgi_kernel::schema::is_additive(statement) && statement.contains("IF NOT EXISTS"), "{statement}");
     }

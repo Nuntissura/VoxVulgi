@@ -31,8 +31,8 @@ async function openEvent(t: TestContext, name: string) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
-  fireEvent.click(ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-cal-show-all"]')!);
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").some((row) => row.getAttribute("aria-label") === name)));
   const row = ui.getAllByTestId("sb-cal-row").find((entry) => entry.getAttribute("aria-label") === name)!;
   fireEvent.click(within(row).getByRole("button", { name: "Open" }));
@@ -127,11 +127,24 @@ test("Merge into… lists the subject's other active events newest first with a 
   await waitFor(() => assert.equal(status(ui).textContent, "Saved: MMA red carpet is merged into Fan sign, Yeouido.Undo"));
 });
 
-test("a notes event: edit it in your notes; the fields read only, its state words, and its subjects still change through event.define", async (t) => {
+test("a planned event keeps its evidence separate from the date and cannot be confirmed early", async t => {
+  const event = [...fake.events.values()].find(e => e.name === "Yes24 fansign")!;
+  Object.assign(event, { can_confirm: false, timeline_state: "planned", confirm_state: "unconfirmed", kind: "brand_event",
+    career_phase: "Predebut", published_on: "2026-12-01", evidence_url: "https://example.org/notice/announcement" });
+  const ui = await openEvent(t, event.name);
+  assert.ok(within(ui.getByTestId("sb-event-head")).getByText("Planned"));
+  assert.equal(ui.container.querySelector<HTMLButtonElement>('[data-agent-action-id="sb-event-confirm"]')?.disabled, true);
+  assert.ok(ui.getByText("Predebut"));
+  assert.ok(ui.getByText("2026-12-01"));
+  assert.ok(ui.getByText("https://example.org/notice/announcement"));
+  assert.ok(ui.getByRole("option", { name: "brand event" }));
+});
+
+test("a notes event: changes stay in VoxVulgi; the fields read only, its state words, and its subjects still change through event.define", async (t) => {
   const ui = await openEvent(t, "Airport departure");
   assert.equal(ui.getByTestId("sb-event-head").querySelector(".sb-state")?.textContent, "From your notes");
   assert.ok(byId(ui, "sb-event-confirm"));
-  assert.equal(ui.container.querySelector(".sb-vaultnote")?.textContent, "From your notes: edit it in your notes. Here you can change its subjects, confirm it and place pictures.");
+  assert.equal(ui.container.querySelector(".sb-vaultnote")?.textContent, "Imported from your notes. The original fields are read-only. Subject and picture changes stay in VoxVulgi.");
   assert.equal(field(ui, "name"), null, "no field to edit");
   assert.match(ui.getByTestId("sb-event-fields").textContent ?? "", /^NameAirport departureKindairportWhenTomorrow · in Seoul, today 23:00 your timeWhereIncheon AirportStatusComing upSubjectsSummer×/);
   fireEvent.click(byId(ui, "sb-event-edit-subjects-remove-1")!);

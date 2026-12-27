@@ -28,6 +28,19 @@ SELECT vv_id, source_uri, file_status FROM library_item WITH INDEX idx_vv_librar
 
 const SAVE_QUEUE: &str = "
 BEGIN TRANSACTION;
+IF $book_video != NULL {
+    LET $actor_name = string::slice($book_video.actor, 1);
+    IF $book_video.day_key != NULL {
+        LET $day_row = type::record('sb_meta', $book_video.day_key);
+        LET $queued = $day_row.videos_queued ?? 0;
+        IF $queued >= $book_video.limit_count { THROW 'toolbox video budget exhausted'; };
+        UPSERT $day_row SET kind='toolbox_day', actor=$actor_name, verified=$book_video.verified,
+            day=$book_video.day, videos_queued=$queued + 1, rev=(rev ?? 0) + 1, updated_at_ms=$now RETURN NONE;
+    };
+    CREATE type::record('sb_meta', $book_video.record_key) SET kind='toolbox_video',
+        actor=$actor_name, verified=$book_video.verified, subject_id=$book_video.subject_id,
+        url=$book_video.url, job_id=$book_video.job_id, at_ms=$now RETURN NONE;
+};
 LET $guarded_claims = $claims.filter(|$claim| $claim.guard_retry = true);
 LET $guarded_urls = $guarded_claims.map(|$claim| string::slice($claim.canonical_url, 1));
 LET $guarded_services = array::distinct($guarded_claims.map(|$claim| $claim.service));
@@ -52,7 +65,7 @@ FOR $bound IN ($bound_tickets ?? []) {
 };
 FOR $change IN $reopens {
     LET $history_id = type::record('job_attempt', $change.history_id);
-    CREATE $history_id CONTENT $change.history RETURN NONE;
+    CREATE $history_id CONTENT $vv_strip($change.history, $vv_attempt_text) RETURN NONE;
     LET $changed = UPDATE type::record('job', $change.job_id) MERGE $change.patch
         WHERE status = $change.status AND attempt_no = $change.attempt_no
             AND params_json = $change.expected_params RETURN AFTER;
@@ -299,7 +312,8 @@ pub(crate) fn reopen(
         "history": {
             "job_id": job_id, "attempt_no": attempt_no, "legacy_job_id": null,
             "batch_id": job["batch_id"], "track": job["track"], "status": job["status"],
-            "error": job["error"], "created_at_ms": job["created_at_ms"],
+            // WP-0372: the earlier error is re-sent guarded; the statements strip it (`$vv_attempt_text`).
+            "error": crate::surreal_store_text::guard_value(&job["error"]), "created_at_ms": job["created_at_ms"],
             "started_at_ms": job["started_at_ms"], "finished_at_ms": job["finished_at_ms"],
             "logs_path": job["logs_path"]
         },
@@ -739,7 +753,7 @@ impl SurrealTrial {
         repairs: &ApprovedRepairs,
     ) -> Result<Value, String> {
         self.enqueue_urls_with_settings(
-            urls, WorkerAdmission::DesktopVideo, false, true, Some((settings, repairs)),
+            urls, WorkerAdmission::DesktopVideo, false, true, Some((settings, repairs)), None,
         )
     }
 
@@ -800,7 +814,15 @@ impl SurrealTrial {
         auth_required: bool,
         desktop: bool,
     ) -> Result<Value, String> {
-        self.enqueue_urls_with_settings(urls, admission, auth_required, desktop, None)
+        self.enqueue_urls_with_settings(urls, admission, auth_required, desktop, None, None)
+    }
+
+    pub(crate) fn enqueue_book_video(
+        &self, installed: Option<(&SurrealInstalledSingleSettings, &ApprovedRepairs)>,
+        video: &crate::sourcebook_videos::VideoRequest,
+    ) -> Result<Value, String> {
+        self.enqueue_urls_with_settings(vec![video.url.clone()], WorkerAdmission::DesktopVideo,
+            false, true, installed, Some(video))
     }
 
     fn enqueue_urls_with_settings(
@@ -810,6 +832,7 @@ impl SurrealTrial {
         auth_required: bool,
         desktop: bool,
         installed: Option<(&SurrealInstalledSingleSettings, &ApprovedRepairs)>,
+        book_video: Option<&crate::sourcebook_videos::VideoRequest>,
     ) -> Result<Value, String> {
         if urls.is_empty() || urls.len() > MAX_URLS {
             return Err(format!("Provide 1-{MAX_URLS} URLs"));
@@ -1015,7 +1038,8 @@ impl SurrealTrial {
         } else {
             Vec::new()
         };
-        self.save_queue_with_destinations(new_jobs, reopens, claims, tickets, bound_tickets, now)?;
+        let attribution = book_video.zip(published_ids.first()).map(|(video, id)| video.attribution(id));
+        self.save_queue_with_destinations(new_jobs, reopens, claims, tickets, bound_tickets, now, attribution)?;
         let jobs = self.jobs_by_ids(&published_ids)?;
         if jobs.len() != published_ids.len() {
             return Err("SurrealDB batch readback count does not match committed job IDs".into());
@@ -1033,7 +1057,7 @@ impl SurrealTrial {
         tickets: Vec<String>,
         now: i64,
     ) -> Result<(), String> {
-        self.save_queue_with_destinations(new_jobs, reopens, claims, tickets, Vec::new(), now)
+        self.save_queue_with_destinations(new_jobs, reopens, claims, tickets, Vec::new(), now, None)
     }
 
     /// `bound_tickets` (`{job_id, digest}`) are new installed-profile jobs whose ticket binds the
@@ -1046,15 +1070,16 @@ impl SurrealTrial {
         tickets: Vec<String>,
         bound_tickets: Vec<Value>,
         now: i64,
+        book_video: Option<Value>,
     ) -> Result<(), String> {
         if new_jobs.is_empty() && reopens.is_empty() && claims.is_empty() {
             return Ok(());
         }
         self.query(
-            SAVE_QUEUE,
+            &crate::surreal_store_text::with_text(SAVE_QUEUE),
             json!({
                 "new_jobs":new_jobs, "reopens":reopens, "claims":claims, "tickets":tickets,
-                "bound_tickets":bound_tickets, "now":now,
+                "bound_tickets":bound_tickets, "now":now, "book_video":book_video,
                 "history_limit":crate::jobs::JOB_ATTEMPT_HISTORY_LIMIT
             }),
         )?;

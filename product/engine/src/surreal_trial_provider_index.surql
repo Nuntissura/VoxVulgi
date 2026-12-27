@@ -20,9 +20,11 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
         LET $media_id = string::slice($entry.media_id, 1);
         LET $target_key = string::slice($entry.target, 1);
         LET $title = IF $entry.title != NULL { string::slice($entry.title, 1) } ELSE { NULL };
+        -- WP-0372: the address arrives guarded; `url_raw` also finds a row stored typed before.
+        LET $url = string::slice($entry.url, 1);
         LET $identity = type::record('media_source_identity', string::concat($provider,'__',$media_id));
         LET $legacy = SELECT vv_id, file_status FROM library_item WITH INDEX idx_vv_library_uri
-            WHERE source_uri=$entry.url LIMIT 1;
+            WHERE source_uri IN array::concat([$url], [$entry.url_raw]) LIMIT 1;
         LET $known = SELECT vv_id, status, created_at_ms FROM job WITH INDEX idx_vv_job_target WHERE target_key=$target_key
             ORDER BY created_at_ms DESC LIMIT 1;
         LET $active = IF $known[0].status IN ['queued','running'] { $known[0].vv_id } ELSE { NONE };
@@ -61,7 +63,7 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
                     copied_destination_sha256=$entry.copied_destination_sha256 RETURN NONE;
         };
         IF $eligible OR $source_id != NULL {
-            UPSERT $identity SET service=$provider, media_id=$media_id, canonical_url=$entry.url,
+            UPSERT $identity SET service=$provider, media_id=$media_id, canonical_url=$url,
                 active_job_id=IF $eligible { $entry.id } ELSE { $existing_job },
                 library_item_id=$existing_item, repair_state=IF $eligible { 'downloading' } ELSE { repair_state ?? 'ready' },
                 created_at_ms=created_at_ms ?? $now, updated_at_ms=$now RETURN NONE;
@@ -70,7 +72,7 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
             LET $membership = type::record('media_source_membership',
                 string::concat($provider,'__',$media_id,'__',$source_id));
             UPSERT $membership SET service=$provider, media_id=$media_id, source_subscription_id=$source_id,
-                source_kind=$source_kind ?? 'subscription', source_url_snapshot=$source_url,
+                source_kind=$source_kind ?? 'subscription', source_url_snapshot=IF $source_url != NULL { string::slice($source_url, 1) } ELSE { NULL },
                 source_title_snapshot=IF $source_title != NULL { string::slice($source_title, 1) } ELSE { NULL },
                 evidence_kind='provider_refresh', created_at_ms=created_at_ms ?? $now, updated_at_ms=$now RETURN NONE;
             LET $state = IF $excluded { 'excluded' }
@@ -81,7 +83,7 @@ IF $parent.attempt_no = $attempt AND $ticket.attempt_no = $attempt
                 ELSE IF $entry.held { 'held' }
                 ELSE IF $known[0].status = 'failed' { 'failed' } ELSE { 'discovered' };
             UPSERT $member SET service=$provider, subscription_id=$source_id, media_id=$media_id,
-                source_url=$entry.url, title=$title ?? title, published_at_ms=$entry.date ?? published_at_ms,
+                source_url=$url, title=$title ?? title, published_at_ms=$entry.date ?? published_at_ms,
                 state=$state, job_id=IF $eligible { $entry.id } ELSE { $existing_job ?? job_id },
                 library_item_id=$existing_item ?? library_item_id, discovered_at_ms=discovered_at_ms ?? $now,
                 queued_at_ms=IF $eligible { $now } ELSE { queued_at_ms },

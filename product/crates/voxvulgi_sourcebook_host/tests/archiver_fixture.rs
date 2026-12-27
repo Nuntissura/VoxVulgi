@@ -169,7 +169,7 @@ pub fn cmd(host: &Host, command: &str, input: Value, op: Option<&str>) -> Result
     loop {
         let answer = host.dispatch(CommandRequest {
             command: command.into(), input: input.clone(), operation_id: op.map(str::to_owned), actor: "operator".into(),
-            actor_verified: true, surface: Surface::Bridge, cancel: CancelFlag::new(),
+            actor_verified: true, surface: if matches!(command, "sourcebook.run.status" | "sourcebook.subject.define" | "sourcebook.calendar.event.define") { Surface::Window } else { Surface::Bridge }, cancel: CancelFlag::new(),
         });
         match answer {
             Err(error) if error.code == voxvulgi_sourcebook_host::ErrorCode::Busy && Instant::now() < deadline => {

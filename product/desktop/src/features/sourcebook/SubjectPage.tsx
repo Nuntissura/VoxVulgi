@@ -14,6 +14,7 @@ import {
   pollRun,
   readSubject,
   runErrorText,
+  SourcebookError,
   setMember,
   startBookSync,
   startBulkUndo,
@@ -32,6 +33,9 @@ import { tidyTagName } from "./tagCatalog";
 import { LinkOutOfReach } from "./LinkOutOfReach";
 import { GroupLine, ReadLine, SubjectReach, ownDepth, useSourceDepths } from "./SubjectReach";
 import { SOURCE_WORDS, isOutOfReach, linkedOutOfReachText, type OutOfReachSource } from "./coloursApi";
+import { AddSourceForm, OtherSources, useSubjectSources } from "./SubjectSources";
+import { SubjectDig } from "./SubjectDig";
+import { ADD_WORDS, addSource, readdInput, sourceTitle, splitSources, unlinkEntry, type OtherSource } from "./sourcesApi";
 
 /**
  * WP-0361 subject page (VV-0361-POLICY-020, 028, 045; mock-up states person, names, person-sources, group, link,
@@ -43,6 +47,9 @@ import { SOURCE_WORDS, isOutOfReach, linkedOutOfReachText, type OutOfReachSource
  * person's group line, and linked out-of-reach accounts out of the table in their own block with Unlink and "Link accounts from
  * an old job…" (a drawer in the place of Link a subscription…); linking them answers "Linked N accounts as out of reach." with
  * the status line's Undo, which keeps its Undo when the books are still being updated.
+ * WP-0373 MT-01 (VV-0373-POLICY-002 to 005): "Add a source…" next to Link a subscription… opens a form row under the Sources
+ * head; who added a source shows on its row; sites, pages, videos and what a group brings are listed under the table, the
+ * subject's own with Unlink and the status line's Undo.
  */
 type Draft = { names: Array<{ name: string; match: boolean }>; kind: SubjectKind; begin: string; error: string; saving: boolean };
 type Status = { text: string; error: boolean; code?: string; undo: (() => Promise<void>) | null };
@@ -89,6 +96,10 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const [mode, setMode] = useState<{ kind: "delete" } | { kind: "merge"; target: string } | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [reachDrawer, setReachDrawer] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [digOpen, setDigOpen] = useState(false);
+  // WP-0373: counts the page's own saves, so the add form drops the line of its last save when an Unlink or an Undo starts.
+  const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
   const [retire, setRetire] = useState<Retire | null>(null);
   const retirePoll = useRef<RunPoll<unknown> | null>(null);
@@ -115,12 +126,15 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   bookRef.current = book;
   // WP-0363: read again whenever the subject is read again (after a link and at the end of its book update).
   const depths = useSourceDepths(subjectId, answer, pollMs);
+  // WP-0373: every source of the subject with who added it, read again with the subject (so also after an add).
+  const listed = useSubjectSources(subjectId, answer);
 
   useEffect(() => {
     setAnswer(null);
     setDraft(null);
     setMode(null);
     setStatus(null);
+    setAddOpen(false);
     void reload(true);
   }, [subjectId, reload]);
 
@@ -131,6 +145,7 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   /** One save with Undo: the work returns the status sentence and the Undo step; the page and list read again. */
   const save = async (work: () => Promise<Omit<Status, "error"> | null>) => {
     setBusy(true);
+    setSaves((count) => count + 1);
     try {
       const done = await work();
       if (done) setStatus({ ...done, error: false });
@@ -244,6 +259,7 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const reachUndo = (moved: OutOfReachSource[]) => {
     const undo = async () => {
       setBusy(true);
+      setSaves((count) => count + 1);
       try {
         const back = await linkSources(subjectId, moved.map((source) => ({ service: source.service, profile_link: source.profile_link })), false);
         book.track(back.sync_run_id);
@@ -260,6 +276,27 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
     };
     return undo;
   };
+
+  /*
+   * WP-0373 Unlink of a source of the other-sources list, saved like any unlink (sourcebook.source.link with the stored link).
+   * Undo of a listing adds it again through sourcebook.source.add with no note: the backend puts the same row back with who
+   * added it, when and its note (sourcebook.source.link would make it count instead). A source that is no listing is linked
+   * again as before. A listing whose link cannot be given back has no Undo.
+   */
+  async function unlinkAdded(source: OtherSource) {
+    await save(async () => {
+      const result = await linkSources(subjectId, [unlinkEntry(source)], false);
+      book.track(result.sync_run_id);
+      const again = source.listing === false ? null : readdInput(source);
+      const back = again
+        ? async () => {
+          const added = await addSource(subjectId, again.link, again.kind);
+          if (added.source_key !== source.source_key) throw new SourcebookError("UNKNOWN", ADD_WORDS.undo_other);
+        }
+        : source.listing === false ? () => linkSources(subjectId, [unlinkEntry(source)], true).then((linked) => book.track(linked.sync_run_id)) : null;
+      return { text: `Unlinked ${sourceTitle(source)}.`, undo: back && result.changed.includes(source.source_key) ? undoWith(back) : null };
+    });
+  }
 
   async function updateNow() {
     try {
@@ -341,7 +378,12 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
   const kind = answer.subject.kind;
   const groups = refsOf(catalog, answer.groups);
   const members = refsOf(catalog, answer.members);
-  const allLinked = answer.sources.filter((source) => source.linked !== false);
+  // WP-0373: one row per source key. A site, page or video and every source only sourcebook.sources.list names go to the list
+  // under the table; the others keep their row here, with who added them.
+  const sources = splitSources(answer.sources.filter((source) => source.linked !== false), listed?.rows ?? []);
+  const allLinked = sources.kept;
+  const ownKeys = new Set([...sources.kept, ...sources.other.filter((source) => !source.through_group)].map((source) => source.source_key));
+  const groupName = (id: string) => groups.find((group) => group.id === id)?.name ?? subjectById(catalog, id)?.name ?? "";
   // WP-0363: linked out-of-reach accounts leave the table for their block (also when the depth read failed: by service).
   const outOfReach = allLinked.filter((source) => isOutOfReach(source, ownDepth(depths, source.source_key)?.group));
   const linkedSources = allLinked.filter((source) => !outOfReach.includes(source));
@@ -418,7 +460,7 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
       <td data-label="In book" className="sb-num">{groupDigits(source.items)}</td>
       <td data-label="Not downloaded yet" className="sb-num">{source.found ? groupDigits(source.not_downloaded) : "–"}</td>
       <td data-label="Last checked">{checked.length ? dayTimeText(Math.max(...checked)) : "–"}</td>
-      <td data-label="State"><span className={source.found ? "sb-state sb-state-ok" : "sb-state sb-state-warn"} data-testid="sb-source-state">{source.found ? "Linked" : "Not found in your subscriptions"}</span>{source.found ? <ReadLine depth={ownDepth(depths, source.source_key)} /> : null}</td>
+      <td data-label="State"><span className={source.found ? "sb-state sb-state-ok" : "sb-state sb-state-warn"} data-testid="sb-source-state">{source.found ? "Linked" : "Not found in your subscriptions"}</span>{source.found ? <ReadLine depth={ownDepth(depths, source.source_key)} /> : null}{sources.by.has(source.source_key) ? <span className="sb-srcby" data-testid="sb-source-by">{sources.by.get(source.source_key)}</span> : null}</td>
       <td className="sb-rowacts">
         <button type="button" data-agent-action-id={idFor(SB_IDS.subjectSourceView, source.source_key)} data-agent-effect-class="read_only" onClick={() => onOpenSource(source.source_key, source.label)}>Everything from this source</button>
         <button type="button" disabled={disabled} data-agent-action-id={idFor(SB_IDS.subjectUnlink, source.source_key)} data-agent-effect-class="reversible_state_change" onClick={() => void link([source], false)}>Unlink</button>
@@ -441,14 +483,19 @@ export function SubjectPage({ subjectId, gallery, onBack, onOpenBook, onOpenSour
       <div className="sb-subject-row sb-sourcehead">
         <h3 className="sb-section">Sources</h3>
         <button type="button" disabled={disabled} data-agent-action-id={SB_IDS.subjectLinkOpen} data-agent-effect-class="read_only" onClick={() => { setReachDrawer(false); setDrawer(true); }}>Link a subscription…</button>
+        <button type="button" disabled={disabled} aria-expanded={addOpen} data-agent-action-id={SB_IDS.sourceAddOpen} data-agent-effect-class="read_only" onClick={() => setAddOpen((open) => !open)}>{ADD_WORDS.open}</button>
+        <button type="button" aria-expanded={digOpen} data-agent-action-id="sb-dig-toggle" data-agent-effect-class="read_only" onClick={() => setDigOpen(!digOpen)}>Sources and leads</button>
         <span className="sb-muted">Linking starts no download; the archiver keeps fetching as before.</span>
       </div>
+      {addOpen ? <AddSourceForm key={`add-${subjectId}`} subjectId={subjectId} disabled={disabled} listedKeys={ownKeys} clearKey={saves} onClose={() => setAddOpen(false)} onAdded={() => { void reload(); void gallery.subjects.refresh(); }} /> : null}
+      {digOpen && <SubjectDig key={subjectId} subjectId={subjectId} />}
       {linkedSources.length ? <table className="sb-tagtable sb-srctable" data-testid="sb-subject-sources">
         <thead><tr><th scope="col">Source</th><th scope="col">Service</th><th scope="col" className="sb-num">Subscriptions</th><th scope="col" className="sb-num">In book</th><th scope="col" className="sb-num">Not downloaded yet</th><th scope="col">Last checked</th><th scope="col">State</th><th scope="col"><span className="sb-vh">Actions</span></th></tr></thead>
         <tbody>{linkedSources.map(sourceRow)}</tbody>
-      </table> : outOfReach.length ? null : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
-      {kind === "person" ? <GroupLine answer={depths} groupName={(id) => groups.find((group) => group.id === id)?.name ?? subjectById(catalog, id)?.name ?? ""} /> : null}
-      <SubjectReach accounts={outOfReach} disabled={disabled} onUnlink={(source) => void link([source], false)} onOpen={() => { setDrawer(false); setReachDrawer(true); }} />
+      </table> : outOfReach.length || sources.other.length ? null : <p className="sb-muted">No sources yet. Link a subscription… lists your YouTube, Instagram, TikTok and Image Archive subscriptions.</p>}
+      <OtherSources sources={sources.other} more={listed?.more ?? false} error={listed?.error ?? ""} disabled={disabled} groupName={groupName} onUnlink={(source) => void unlinkAdded(source)} />
+      {kind === "person" ? <GroupLine answer={depths} groupName={groupName} /> : null}
+      <SubjectReach accounts={outOfReach} disabled={disabled} addedBy={sources.by} onUnlink={(source) => void link([source], false)} onOpen={() => { setDrawer(false); setReachDrawer(true); }} />
       <div className="sb-bookline" data-testid="sb-subject-book-line">
         <strong>{plural(counts.in_book, "item", "items")}</strong>
         <span className="sb-sep" aria-hidden="true">·</span><span>{groupDigits(counts.hidden_in_book)} hidden from this book</span>

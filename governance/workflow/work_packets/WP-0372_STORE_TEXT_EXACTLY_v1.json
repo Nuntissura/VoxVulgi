@@ -2,8 +2,8 @@
   "id": "WP-0372",
   "version": 1,
   "title": "Store text exactly: free text that fully parses as a datetime, a record id (word:word) or a uuid is stored by the pinned SurrealDB 4.0.1 as that type when sent as a JSON parameter over /rpc. Find every text field written through the store port that is still exposed (Sourcebook notes, tag, album and subject names, source labels and profile links of the form instagram:<name>, possibly engine fields), choose one fix proven on the pinned server, add a round-trip test per field with the risky shapes, and check existing stored values on a copy of the live store, read-only.",
-  "status": "BACKLOG",
-  "contract_state": "DRAFT_AHEAD (written 2026-12-12 at 9687f5c; review 1 and its recheck applied 2026-12-12; not lead-confirmed; spec rules, a final review and lead-confirm at start)",
+  "status": "DONE",
+  "contract_state": "LEAD_CONFIRMED 2026-12-13",
   "taskboard": "../TASK_BOARD.md",
   "refinement": "WP-0372_STORE_TEXT_EXACTLY_v1_REFINEMENT.md",
   "research": "../../../product/desktop/build_target/tool_artifacts/wp_runs/WP-0361/mt03/sql_probe/",
@@ -24,6 +24,13 @@
         "write the wps first so we do not forget and other agents can pick up our work if needed"
       ],
       "note": "This contract was written ahead of the packet's start, at 9687f5c, so the work is recorded and any agent can pick it up. It was reviewed independently twice on 2026-12-12 (decisions review-1 and review-2) but is not lead-confirmed; the start checklist below runs first."
+    },
+    {
+      "date": "2026-12-13",
+      "quotes": [
+        "Yes, all defaults"
+      ],
+      "note": "Answer to the lead's one-message list: WP-0372 before packet 12 (default) and open decision 2 counts only (default), together with packet 12's defaults. This is the stub's required go (S72-1, C1)."
     }
   ],
   "depends_on": [
@@ -63,6 +70,95 @@
       "decision": [
         "17 version and text wording; 18 open decision 1 rewritten; live_copy_check wording made consistent."
       ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-start",
+      "date": "2026-12-13",
+      "by": "operator, recorded by the lead",
+      "decision": [
+        "1. Go given: WP-0372 runs before packet 12 (open decision 3 default).",
+        "2. Open decision 2: report counts only on the live-store copy; any repair is its own packet after the operator sees the counts.",
+        "3. Open decision 1 stays the lead's with evidence (default A+C) and is settled after MT-01's inventory and probe."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-start-facts",
+      "date": "2026-12-13",
+      "by": "lead (C3, MT-01 S1/S2)",
+      "decision": [
+        "1. git diff 9687f5c..e71d574 -- product is empty: every product line number in interface holds at HEAD e71d574.",
+        "2. Changed facts: the engine has 58 non-test files with the '~' sentinel (not about 56); surreal_desktop_legacy_refresh.rs uses it yet sends free text unguarded at :453 and :535.",
+        "3. NOT_VERIFIED resolved: sourcebook_host collections.rs and items.rs drive the annotations planners (inherit tag and note exposure), facial.rs writes files only; legacy_queue, desktop_runtime, parity_diagnostics and trial_library bind no text; trial_workers :668 binds a raw id against <string>vv_id (possible existing mismatch, NOT_VERIFIED, out of scope unless a test shows it).",
+        "4. Exposed beyond the draft: actor on 13 Sourcebook tables (bridge actor_id, free text 1-80 chars); sb_fetched.store_path; sb_host.host and wait_reason (voxvulgi_gates); adopt merge_plans sb_source rows; engine: 13 files (inventory.json engine_exposed_highlights), led by surreal_trial_work_store.rs:1516 (library_item title, source_uri, paths, codecs on every download; lead re-read the code: prepare_media_item's row is bound as CONTENT $item unguarded).",
+        "5. S72-2: probe6 and probe7 re-run identical to WP-0361 (probes/summary.md).",
+        "6. C6: no strict or no-coercion option in 4.0.1 (json.rs decode hard-codes legacy_strands true at tag v4.0.1); upstream issue surrealdb#7324, PR #7347 open (truncation only)."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-mechanism",
+      "date": "2026-12-13",
+      "by": "lead with evidence; operator informed",
+      "decision": [
+        "Open decision 1 settled: A+C. Probe: option A stores all 21 shapes exactly at every depth; option B works but a uuid sent as CBOR text silently matches nothing, so every one of about 280 engine id call sites and 13 crate commit shapes would change. Kernel text helper plus a source-scan test (inventory port_wrapper_plan); StorePort trait and transport unchanged.",
+        "MT-03 scope set to the engine files named in inventory.json (13 files). Budget: guard only the named binds and their compares; no restructuring; each touched engine file gets round-trip tests for its fields.",
+        "Old values stored typed before this packet: reads tolerate the record form where <string> renders it back; dates cannot be recovered and are counted (A09). No repair in this packet."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-review-1",
+      "date": "2026-12-13",
+      "by": "lead, applying the independent review (wp_runs/WP-0372/review/review1.md, FAIL: 1 blocker, 6 major, 6 minor)",
+      "decision": [
+        "B1: legacy YouTube refresh plan and source_snapshot stay unguarded (coercion-dependent echo compare, lead re-read surreal_desktop_legacy_refresh.rs:98-146); admission regression test added to MT-03 (VV-0372-TD-009).",
+        "M1: every guarded read also sends the raw value and matches field = string::slice($g,1) OR field = $raw, so old typed rows (dates included) are found and no duplicate is created (VV-0372-TD-005 rewritten; replaces the mechanism decision's 'dates cannot be recovered' for lookups).",
+        "M2: string functions over stored text check type::is_string or cast <string> (gallery Find, library search incl. regex path) with legacy-row tests (VV-0372-TD-010; A07).",
+        "M3: field list widened to the full inventory; digits:digits meta values and tools.rs lineage identities probed first (VV-0372-TD-004).",
+        "M4: nested/whole-object binds: named text leaves guarded in Rust and stripped in SQL by one engine helper per shape; id leaves never guarded (VV-0372-TD-011).",
+        "M5: MT-02 owns voxvulgi_kernel, annotations, subjects, sourcebook, sourcebook_host, adopt, calendar, gates, restore and their tests; MT-03 owns product/engine only; disjoint.",
+        "M6: mechanism decision read together with this one.",
+        "m1: finished packets' guards not moved (VV-0372-TD-012). m2: plan-shape test pins annotations/tags.rs:1017, :1126, :1286, :1323 and restore.rs:354 may be amended in this packet. m3: A05 reworded. m4: A08 drill adds the startup-repair date case. m5: status fields and board row updated. m6: auto_retry_class mixed values harmless (VV-0372-TD-012).",
+        "Hot files: MT-03's engine files are shared; WP-0368 to WP-0371 start only after MT-03 is done."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-review-2",
+      "date": "2026-12-13",
+      "by": "lead, applying the recheck (review/review2.md, FAIL: N1, N2 major; N3-N6 minor)",
+      "decision": [
+        "N1: the legacy refresh snapshot title is guarded with a raw copy and a dual compare; every other snapshot field and the ids stay raw; pre-upgrade tickets compare without the title fields; the date-shaped title rejection is an existing defect this packet fixes (VV-0372-TD-009, A13). youtube_subscription last_error and last_error_message named.",
+        "N2: the regex fast path is unchanged after a pinned-server probe that a regex compare on a typed value returns false without refusing; slow path, Find and $contains use <string>(field ?? ''); A07 records the fast path's time (VV-0372-TD-010).",
+        "N3: dual-compare conditions stated; Find removed from TD-005; indexed reads use IN array::concat. N4: TD-012 corrected. N5: null leaves never sliced; observation path compares use the sliced media_path (TD-011). N6: status aligned.",
+        "MT-03 S1 follows VV-0372-TD-011 (bind_literal_text_fields for top-level text only)."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-review-3",
+      "date": "2026-12-13",
+      "by": "lead, applying recheck 3 (review/review3.md, FAIL: N7 major; m7-m11)",
+      "decision": [
+        "N7: the review-2 N1 title change is withdrawn. The legacy refresh plan, snapshot and matches function stay exactly as today (stored pre-upgrade tickets keep matching in claims, the sweep and FINISH_FAILURE); the date-shaped-title rejection is recorded as an existing defect, not fixed in this packet (narrowest fix; operator informed). A13 pins unchanged behaviour. m7 moot.",
+        "m8 array reads form; m9 fold-held refusal on a raw-arm hit accepted and stated; m10 regex fallback stated (VV-0372-TD-005, TD-010).",
+        "m11 and the trial_workers :668 observation: <string>vv_id = $id with a raw uuid may never match (NOT_VERIFIED); out of scope, reported to the operator."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-lead-confirm",
+      "date": "2026-12-13",
+      "by": "lead",
+      "decision": [
+        "Recheck 4 PASS (review/review4.md); minors m12-m14 applied (A04 exception, YouTube subscription row left with TD-009, regex fallback cost in A07).",
+        "C1-C8 done: operator go, reads, start facts, no asset named (C4 not applicable), operator decisions, research refresh, spec VV-0372-TD-001..012 (additions only), review PASS. Lead-confirmed; status IN_PROGRESS; MT-02 and MT-03 start in parallel on disjoint files; cargo runs never overlap (wrapper waits for foreign cargo)."
+      ]
+    },
+    {
+      "id": "D-2026-12-13-wp0372-done",
+      "date": "2026-12-13",
+      "by": "lead",
+      "decision": [
+        "MT-02 (crates) and MT-03 (engine) done; code review PASS (review/review5_code.md); finding 1 fixed (statement_label skips LET $vv_ helpers), findings 2-4 recorded as follow-ups.",
+        "Lead fix of an existing WP-0365 defect in ADOPT_COMMIT_SQL: the batch text SET runs only when type::is_object($r.text), so a counts-only batch row is no longer refused; red/green test wp0372_adopt_batch_counts_only_commit_applies.",
+        "Core build 0.2.1 103CF1F1... (version and changelog unchanged); hidden-app startup proof PASS (3 starts, database first); live-copy counts clean; A01-A13 pass. Summary by the lead: wp_runs/WP-0372/summary.md."
+      ]
     }
   ],
   "interface": {
@@ -83,7 +179,7 @@
       "NOT_VERIFIED: voxvulgi_sourcebook_host/src/{collections.rs, facial.rs, items.rs}; engine files without the sentinel (surreal_desktop_legacy_queue.rs, surreal_desktop_legacy_refresh.rs, surreal_desktop_runtime.rs, surreal_parity_diagnostics.rs, surreal_trial_library.rs, surreal_trial_workers.rs)"
     ],
     "reads_binding_text": "voxvulgi_sourcebook/src/find.rs:14, :30 (string::contains with $needle; behaviour when the needle is coerced NOT_VERIFIED); fold lookups (voxvulgi_sourcebook/src/tags.rs:22, voxvulgi_subjects/src/reads.rs:40, voxvulgi_restore/src/ladder_tags.rs:74) coerce the same way as the writes, so they match, but read-back text differs.",
-    "dependents_on_coercion": "Reads that rely on uuid-shaped strings arriving as uuid values: the dual-form id reads (uuid-correction decision, rows_by_ids), engine identifier_binding's uuid_reference. A transport switch would change these and needs every id binding re-proven.",
+    "dependents_on_coercion": "Reads that rely on uuid-shaped strings arriving as uuid values: the dual-form id reads (uuid-correction decision, rows_by_ids), engine identifier_binding's uuid_reference. A transport switch would change these and needs every id binding re-proven. Also the legacy YouTube refresh plan and source_snapshot echo compare (VV-0372-TD-009).",
     "existing_tests": "store_adopt_probe.rs:77-81 asserts the exposure still exists (plain 2004-02-29, an instant, a:b and a uuid come back typed); store_calendar_probe.rs wp0362_typed_strings_round_trip (shapes from calendar_fixture.rs:149-155); store_walks_probe.rs wp0363_typed_strings_round_trip; subjects begin_date tests; engine surreal_provider_metadata.rs:478. No round-trip test for notes, tag/album names, subject names or sb_source label/profile_link.",
     "pin": "surreal_desktop_runtime.rs:28 PIN_SHA256 150cf213...6d595 ('pinned SurrealDB 4.0.1'); stage_surrealdb_runtime.ps1; tauri.conf.json bundles runtime/surrealdb/surreal.exe.",
     "fix_options": {
@@ -91,27 +187,30 @@
       "B_cbor": "Switch the store client to the CBOR RPC format: strings stay strings; datetimes, uuids and record ids must then be sent with CBOR tags explicitly. Removes the class at the transport, but every id binding that relies on coercion today must be changed and re-proven; the engine is the store client's owner (a hot file).",
       "C_port_wrapper": "A typed parameter wrapper in the kernel's StorePort (Text(String) always guarded, Id(..) never) so crates cannot forget the guard; implemented with option A underneath."
     },
-    "live_copy_check": "Read-only: copy the operator's store folder while the app is closed to a scratch location (a safety copy holds only Sourcebook rows, so it can count the Sourcebook fields but not the engine's), start the pinned server on the copy with an isolated root, and count rows whose exposed fields hold datetime, record or uuid values where text was meant (per table and field). Nothing is written to the live store; repairing found values is a separate operator decision. A safety copy (the journal) holds only Sourcebook rows, so it cannot show engine fields; the engine half needs the store-folder copy."
+    "live_copy_check": "Read-only: copy the operator's store folder while the app is closed to a scratch location (a safety copy holds only Sourcebook rows, so it can count the Sourcebook fields but not the engine's), start the pinned server on the copy with an isolated root, and count rows whose exposed fields hold datetime, record or uuid values where text was meant (per table and field). Nothing is written to the live store; repairing found values is a separate operator decision. A safety copy (the journal) holds only Sourcebook rows, so it cannot show engine fields; the engine half needs the store-folder copy.",
+    "inventory": "wp_runs/WP-0372/inventory/inventory.json (C3 recheck, writes, reads, id bindings, port plan, normalisers)",
+    "probes": "wp_runs/WP-0372/probes/summary.md"
   },
   "acceptance": [
     "A01. Start checklist C1 to C9 done; the operator's go recorded (the stub requires it).",
     "A02. Inventory: every write path through the store port (engine and crates) listed with each text field and its state (guarded, exposed, not text); NOT_VERIFIED files of interface.exposed_today resolved; the list is in the proof folder and in the spec.",
     "A03. Fix chosen (open decision 1) with a probe on the pinned 4.0.1 server showing the risky shapes stored and read back exactly for the chosen mechanism.",
-    "A04. Every exposed field fixed; for each, a pinned-server round-trip test with the risky shapes (the VV-0362-TD-010 A09 list: 2004-02-29, RFC 3339 instant, a:b, mailto:x, tel:123, x:@summer, a uuid, D:\\x, D:\\\\x, 250426, Hangul with combining marks, a long string) returns the exact text and type::of 'string'.",
-    "A05. store_adopt_probe.rs's 'exposure still exists' assertions are replaced by assertions that the fixed paths store strings; the unfixed raw-param behaviour stays documented by one probe test.",
+    "A04. Every exposed field fixed, except the compare-dependent fields of VV-0372-TD-009; for each, a pinned-server round-trip test with the risky shapes (the VV-0362-TD-010 A09 list: 2004-02-29, RFC 3339 instant, a:b, mailto:x, tel:123, x:@summer, a uuid, D:\\x, D:\\\\x, 250426, Hangul with combining marks, a long string) returns the exact text and type::of 'string'.",
+    "A05. store_adopt_probe.rs stays the single raw-parameter probe test (it tests a probe query, not a planner); every fixed planner has its own round-trip test asserting strings.",
     "A06. Id reads unchanged in behaviour: the dual-form reads and identifier_binding tests pass; if option B is chosen, every id binding is listed and re-proven.",
-    "A07. Fold lookups and find: tag, album and subject lookups by fold and the gallery's find return the same rows before and after for ordinary text, and the right rows for risky shapes.",
-    "A08. Journal replay and restore write the same exact text (restore drill on a fresh profile with risky-shape notes, tags and names).",
+    "A07. Fold lookups, find and library search: tag, album and subject lookups by fold, gallery Find and library search return the same rows before and after for ordinary text, the right rows for risky shapes, and still find rows stored typed before this packet (legacy-row fixtures) without refusing the statement or creating duplicates. The library search regex fast path's time is recorded before and after.",
+    "A08. Journal replay and restore write the same exact text (restore drill on a fresh profile with risky-shape notes, tags and names, plus the startup-repair date case of repair.rs:153-165).",
     "A09. Live-copy check (read-only): counts of typed values in exposed fields on a copy of the operator's store, per table and field; the live store and app-data folder unchanged (listing and hashes before and after); the copy deleted only on the operator's yes or left in a scratch folder named in the summary.",
     "A10. Read-side normalisers (subjects begin_date, stored_key, calendar normal_id) kept or retired with evidence.",
     "A11. Core build with the version assigned at start (0.2.1 at 9687f5c); changelog unchanged; hidden-app startup proof (VV-STARTUP-001..004).",
-    "A12. Proof bundle with evidence.json, summary.md by the lead; if typed values were found on the copy, a repair proposal for the operator (not executed)."
+    "A12. Proof bundle with evidence.json, summary.md by the lead; if typed values were found on the copy, a repair proposal for the operator (not executed).",
+    "A13. Legacy YouTube refresh unchanged (VV-0372-TD-009): admission, a stored ticket's claim, the requeue sweep and FINISH_FAILURE give the same results before and after this packet for an ordinary, a colon-shaped and a date-shaped title and a uuid library id. The YouTube subscription row it snapshots is not guarded by this packet, so the fixtures cover rows written before and after it the same way."
   ],
   "microtasks": [
     {
       "id": "WP-0372-MT-01",
       "title": "Inventory and probes: every text field through the port; the pinned-server probe for the chosen mechanism",
-      "status": "BACKLOG",
+      "status": "DONE",
       "owner_scope": "Read-only over product code; probes and records in wp_runs/WP-0372/.",
       "depends_on": [
         "Lead-confirm with the operator's go"
@@ -138,8 +237,8 @@
     {
       "id": "WP-0372-MT-02",
       "title": "Fix and tests in the Sourcebook crates",
-      "status": "BACKLOG",
-      "owner_scope": "voxvulgi_annotations, voxvulgi_subjects, voxvulgi_sourcebook (and the kernel port if option C), their tests.",
+      "status": "DONE",
+      "owner_scope": "product/crates: voxvulgi_kernel (text helper), voxvulgi_annotations, voxvulgi_subjects, voxvulgi_sourcebook, voxvulgi_sourcebook_host, voxvulgi_adopt, voxvulgi_calendar (actor only), voxvulgi_gates, voxvulgi_restore, and their tests.",
       "depends_on": [
         "MT-01 and open decision 1"
       ],
@@ -172,8 +271,8 @@
     {
       "id": "WP-0372-MT-03",
       "title": "Engine fields found exposed by the inventory (if any)",
-      "status": "BACKLOG",
-      "owner_scope": "Only the engine files the inventory names; budgets set at start.",
+      "status": "DONE",
+      "owner_scope": "product/engine only: the files of VV-0372-TD-004 and TD-010 (library search), with the TD-011 helper; legacy refresh stays unguarded (TD-009).",
       "depends_on": [
         "MT-01"
       ],
@@ -182,7 +281,7 @@
         "engine files named by the inventory"
       ],
       "steps": [
-        "S1 fix with the engine's existing bind_literal_text_fields pattern",
+        "S1 fix per VV-0372-TD-004, TD-009, TD-010, TD-011 (bind_literal_text_fields for top-level text; the TD-011 helper for nested shapes)",
         "S2 tests"
       ],
       "tests_to_add": [
@@ -193,13 +292,15 @@
       ],
       "acceptance_refs": [
         "A04",
-        "A06"
+        "A06",
+        "A07",
+        "A13"
       ]
     },
     {
       "id": "WP-0372-MT-04",
       "title": "Live-copy check (read-only), build, startup proof, summary text",
-      "status": "BACKLOG",
+      "status": "DONE",
       "owner_scope": "wp_runs/WP-0372/, a scratch copy outside the repository and outside app data; this contract's status fields.",
       "depends_on": [
         "MT-02 and MT-03 done; the operator agrees when the app is closed for the copy, or names the safety copy to use"
@@ -227,7 +328,7 @@
   "proofs": "P01 inventory; P02 mechanism probe; P03 per-field round trips; P04 id reads; P05 fold and find; P06 restore drill; P07 live-copy counts (read-only); P08 build and startup.",
   "parallel_work_rule": "MT-01 first; MT-02 and MT-03 in parallel after it on disjoint files; MT-04 last. Cargo runs never overlap.",
   "files": [
-    "product/crates/voxvulgi_annotations/src/{notes.rs, tags.rs}; voxvulgi_subjects/src/{plan.rs, rows.rs, restore.rs}; voxvulgi_sourcebook/src/* as the inventory names; voxvulgi_kernel (option C); tests",
+    "product/crates/{voxvulgi_kernel, voxvulgi_annotations, voxvulgi_subjects, voxvulgi_sourcebook, voxvulgi_sourcebook_host, voxvulgi_adopt, voxvulgi_calendar, voxvulgi_gates, voxvulgi_restore}/ (src and tests) as VV-0372-TD-004 names",
     "engine files only as the inventory names (MT-03)",
     "governance/spec/TECHNICAL_DESIGN.md (additions only); this contract and its refinement",
     "product/desktop/build_target/tool_artifacts/wp_runs/WP-0372/"
@@ -261,9 +362,11 @@
     "Standing rules carried from WP-0359 to WP-0367: no edits to CLAUDE.md, AGENTS.md, build_rules.md or PROJECT_CODEX.md (no-authority-text) unless the operator decides; nothing written under %APPDATA%\\com.voxvulgi.voxvulgi or the Downloads folder by tests; no branches or worktrees; cargo through the WP-0367 wrapper pattern (foreign-compiler check, 24 GB free commit, -j 4, offline, absolute CARGO_TARGET_DIR); never stop a process this work did not start; no card UI (build_rules.md); the agent action contract on every control (VV-0357-POLICY-021); fits the hidden 800x600 window; commits and pushes only on the operator's word."
   ],
   "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0372/",
-  "verified_scope": [],
+  "verified_scope": [
+    "A01-A13 pass (wp_runs/WP-0372/summary.md, evidence.json)."
+  ],
   "remaining_scope": [
-    "Everything: drafted ahead 2026-12-12; the packet has not started and needs the operator's go."
+    "Follow-ups outside this packet: summary.md 'Follow-ups'. Operator decision on the scratch folders (live copy, temp, proof profile). Commit when the operator asks."
   ],
   "every_packet_note": "This packet has no new screen and no manual topic: the every-packet items on ui_audit, snapshots and the manual do not apply."
 }

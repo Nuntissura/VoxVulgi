@@ -56,9 +56,9 @@ test("linked accounts: the linked sentence in place of the hint, singular at 1; 
   linkAll(3);
   const ui = await openAccounts();
   await waitFor(() => assert.equal(hint(ui)?.getAttribute("data-testid"), "sb-acchint-linked"));
-  assert.equal(hint(ui)?.textContent, "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 3 are linked to a subject and count in “N of M known sources”.");
+  assert.equal(hint(ui)?.textContent, "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 3 are linked to a subject.");
   assert.deepEqual(fake.of("sourcebook.depth.out_of_reach").at(-1)!.input, { subject_id: null, query: null });
-  assert.equal(accountsLinkedHint(1), "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 1 is linked to a subject and counts in “N of M known sources”.");
+  assert.equal(accountsLinkedHint(1), "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 1 is linked to a subject.");
   assert.doesNotMatch(ui.getByTestId("sb-adopt-accounts-list").textContent ?? "", /linked to no subject/);
 });
 

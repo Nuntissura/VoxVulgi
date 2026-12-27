@@ -55,6 +55,7 @@ async function render800(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-list")));
   return ui;
 }
@@ -136,7 +137,7 @@ async function openShelf(t: TestContext) {
   };
   fake.addEvent({ event_id: hex("Music Core"), name: "Music Core daily fan meeting", earliest_day: 20260404, confirm_state: "unconfirmed", subjects: [summer] });
   const ui = await render800(t);
-  fireEvent.click(ui.getByRole("tab", { name: "Brought in" }));
+  fireEvent.click(ui.getByRole("button", { name: "Import" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-shelf").querySelector(".sb-tile")));
   return ui;
 }

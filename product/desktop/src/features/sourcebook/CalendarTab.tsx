@@ -20,6 +20,7 @@ import {
   calendarClock,
   confirmEvents,
   groupedYear,
+  monthAnchor,
   monthText,
   openEventRequest,
   readCalendarPage,
@@ -50,7 +51,7 @@ import {
  */
 export type CalendarView = "events" | "unplaced";
 type Session = { who: string | null; showAll: boolean; view: CalendarView; oneLine: boolean; eventId: string | null; stripOffset: number; around: number | null };
-const INITIAL: Session = { who: null, showAll: false, view: "events", oneLine: false, eventId: null, stripOffset: 0, around: null };
+const INITIAL: Session = { who: null, showAll: true, view: "events", oneLine: false, eventId: null, stripOffset: 0, around: null };
 let session: Session = INITIAL;
 const listeners = new Set<() => void>();
 function setSession(update: (current: Session) => Session) {
@@ -191,7 +192,8 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
     // A reload of the same view reads as many rows as are on screen (at most 100), so the list stays where it is.
     const limit = same ? Math.min(100, Math.max(PAGE_DEFAULT, pageRef.current.rows.length)) : PAGE_DEFAULT;
     setPage((current) => (current.viewKey === viewKey ? { ...current, key, loading: true, error: null } : { key, viewKey, rows: [], next: null, loading: true, error: null, answer: null }));
-    readCalendarPage({ subject_id: s.who, show_all: s.showAll, today, limit, ...(s.around ? { around_day: s.around } : {}) })
+    const anchor = s.around && monthAnchor(s.around, today);
+    readCalendarPage({ subject_id: s.who, show_all: s.showAll, today, limit, ...(anchor ? { around_day: anchor } : {}) })
       .then((answer) => { if (live) setPage({ key, viewKey, rows: answer.rows, next: answer.next, loading: false, error: null, answer }); })
       .catch((error) => { if (live) setPage((current) => ({ ...current, key, viewKey, rows: current.viewKey === viewKey ? current.rows : [], loading: false, error: toSourcebookError(error).message })); });
     return () => { live = false; };
@@ -424,7 +426,7 @@ export function CalendarTab({ gallery: g, visible, renderViewer, clock = calenda
       });
       changed();
     }} />
-    {importBusy ? null : <YearStrip answer={stripAnswer} error={strip.key === stripKey ? strip.error : null} oneLine={s.oneLine || forcedOne} offset={s.stripOffset}
+    {importBusy ? null : <YearStrip key={JSON.stringify([s.who, s.showAll, forcedOne])} answer={stripAnswer} error={strip.key === stripKey ? strip.error : null} oneLine={s.oneLine || forcedOne} offset={s.stripOffset}
       current={s.around ? `${Math.floor(s.around / 10_000)}-${String(Math.floor(s.around / 100) % 100).padStart(2, "0")}` : null}
       onPick={(year, month) => { setSelected(null); setSession((current) => ({ ...current, view: "events", around: year * 10_000 + month * 100 + 1 })); }}
       onOneLine={() => setSession((current) => ({ ...current, oneLine: true }))}

@@ -103,7 +103,9 @@ impl StorePort for MemStore {
         if self.fail.load(Ordering::SeqCst) {
             return Err(StoreError::Unavailable("planted".into()));
         }
-        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), p["row"].clone());
+        let mut row = p["row"].clone();
+        row.as_object_mut().unwrap().extend(voxvulgi_kernel::text::unguarded(&p["text"]));
+        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), row);
         Ok(vec![])
     }
     fn define(&self, _: &[&str]) -> Result<(), StoreError> {
@@ -316,9 +318,15 @@ fn wp0367_challenge_markers_and_control_page() {
     for page in ["/1", "/2", "/3"] {
         assert!(f.get("j", &fx.url(page), RequestKind::Page, &no).is_ok());
     }
+    // WP-0373 MT-02: a challenge answer with a 2xx status is a refusal to the gate (as a 403: an hour), so each
+    // marker is asked with a gate of its own; the next request to the host is refused by the gate and does not leave
     for path in ["/strong", "/verify", "/moment", "/attention", "/widget-title"] {
-        let s = stop_of(f.get("j", &fx.url(path), RequestKind::Page, &no).unwrap_err());
-        assert_eq!((s.reason, s.wake_at_ms), (StopReason::Blocked, None), "{path}");
+        let (fresh, _, _) = fetcher(&[fx.addr]);
+        let s = stop_of(fresh.get("j", &fx.url(path), RequestKind::Page, &no).unwrap_err());
+        assert_eq!((s.reason, s.wake_at_ms), (StopReason::Blocked, Some(NOON + 3_600_000)), "{path}");
+        let asked = fx.requests().len();
+        let next = stop_of(fresh.get("j", &fx.url("/1"), RequestKind::Page, &no).unwrap_err());
+        assert_eq!((next.reason, next.wake_at_ms, fx.requests().len()), (StopReason::RateLimited, Some(NOON + 3_600_000), asked), "{path}");
     }
     // a title-only marker outside <title> is not blocked; a strong marker past the first 64 KiB is not read
     let denied = f.get("j", &fx.url("/denied-body"), RequestKind::Page, &no).unwrap();

@@ -1,0 +1,67 @@
+{
+  "id": "WP-0385",
+  "version": 1,
+  "title": "Sourcebook Research history and revisits",
+  "status": "BACKLOG",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0385_SOURCEBOOK_RESEARCH_HISTORY_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 7,
+  "depends_on": [
+    "WP-0384"
+  ],
+  "spec": [
+    "VV-SB-POLICY-020",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-011",
+    "VV-SB-TD-016",
+    "VV-SB-POLICY-009..010",
+    "VV-SB-POLICY-025",
+    "VV-SB-TD-015"
+  ],
+  "scope": "Show previous work and continue earlier investigations by source, appearance and task. Preserve every prior observation and expose next steps without any source or date exhaustion endpoint. No autonomous sourcing.",
+  "files": [
+    "product/desktop/src/features/sourcebook/SubjectDig.tsx",
+    "product/crates/voxvulgi_toolbox/src/dig.rs",
+    "product/crates/voxvulgi_calendar_io/src/timeline.rs",
+    "product/crates/vv/src/agent.rs"
+  ],
+  "acceptance": [
+    "A01. Expose actor, time, source, native query, market, page and evidence. Keep historical branch outcomes readable, distinguish blocked, unavailable, untried and budget stops, and show continuations.",
+    "A02. Support a new investigation after previous outcomes and after meeting a quota. Follow new reports, galleries, photographers, reposts and deeper pages within gates. No exhausted status or declaration that a date is complete.",
+    "A03. Verify prior outcome and new evidence survive restart. Test a new lead on an earlier date, second-page discovery, concurrent claims, active refusal and replay. Verify previous credits, histories and links stay intact."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0385-MT-01",
+      "title": "Expose actor, time, source, native query, market, page and evidence",
+      "covers": [
+        "A01"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0385-MT-02",
+      "title": "Support a new investigation after previous outcomes and after meeting a quota",
+      "covers": [
+        "A02"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0385-MT-03",
+      "title": "Verify prior outcome and new evidence survive restart",
+      "covers": [
+        "A03"
+      ],
+      "status": "BACKLOG"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0385/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

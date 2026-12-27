@@ -68,10 +68,12 @@ pub(crate) fn name_of(facts: &TagFacts) -> Option<String> {
     facts.name.as_ref().and_then(|v| v.after.as_str()).and_then(|n| normalise_tag_name(n).ok())
 }
 
-/// One read looking up active tags by (kind, fold): statement `i` answers `$k<i>`, `$f<i>`.
+/// One read looking up active tags by (kind, fold): statement `i` answers `$k<i>`, `$f<i>` (the
+/// fold as computed, finding one stored typed before WP-0372) and `$g<i>` (guarded, finding one
+/// stored as text, preferred; VV-0372-TD-005).
 pub fn by_fold_sql(n: usize) -> String {
     (0..n).map(|i| format!(
-        "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash FROM tag WHERE kind = $k{i} AND name_fold = $f{i} AND sb_state = 'active' LIMIT 1;\n"
+        "SELECT vv_id AS tag_id, name, name_fold, kind, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash, type::is_string(name_fold) AS exact_fold FROM tag WHERE kind = $k{i} AND (name_fold = string::slice($g{i}, 1) OR name_fold = $f{i}) AND sb_state = 'active' ORDER BY exact_fold DESC LIMIT 1;\n"
     )).collect()
 }
 
@@ -110,13 +112,14 @@ pub fn map_tags(port: &dyn StorePort, defs: &BTreeMap<String, TagFacts>) -> Resu
         for (i, (_, kind, fold)) in batch.iter().enumerate() {
             params.insert(format!("k{i}"), json!(kind.as_str()));
             params.insert(format!("f{i}"), json!(fold));
+            params.insert(format!("g{i}"), voxvulgi_kernel::text::text(fold));
         }
         let results = port.read(&by_fold_sql(batch.len()), Value::Object(params))?;
-        for (i, (id, kind, _)) in batch.iter().enumerate() {
+        for (i, (id, kind, fold)) in batch.iter().enumerate() {
             let value = results.get(i).cloned().ok_or_else(|| decode("a statement result is missing"))?;
             let rows: Vec<TagRow> = serde_json::from_value(value).map_err(|e| decode(&e.to_string()))?;
             let mapped = match rows.into_iter().next() {
-                Some(row) => MappedTag { target: row.tag_id.clone(), rung: TagRung::Name, kind: *kind, row: Some(row) },
+                Some(row) => MappedTag { target: row.tag_id.clone(), rung: TagRung::Name, kind: *kind, row: Some(TagRow { name_fold: fold.clone(), ..row }) },
                 None => MappedTag { target: (*id).clone(), rung: TagRung::Created, kind: *kind, row: None },
             };
             mapping.tags.insert((*id).clone(), mapped);

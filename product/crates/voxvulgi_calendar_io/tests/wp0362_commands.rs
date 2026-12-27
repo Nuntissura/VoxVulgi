@@ -1,4 +1,4 @@
-//! WP-0362 (VV-0362-TD-046, A35, A36): the command table (11 reads, 15 writes, input limits under
+//! WP-0362 (VV-0362-TD-046, A35, A36): the command table (13 reads, 15 writes, input limits under
 //! the bridge's 128 KiB) and the link rule of pasted links; Safe Mode refuses every calendar write
 //! but `notes.set`. Moved from the in-src test of `commands.rs` (decision mt02-split).
 
@@ -9,8 +9,8 @@ use voxvulgi_kernel::Effect;
 fn wp0362_descriptor_counts_and_links() {
     let reads: Vec<&str> = DESCRIPTORS.iter().filter(|d| d.effect == Effect::Read).map(|d| d.name).collect();
     let writes: Vec<&str> = DESCRIPTORS.iter().filter(|d| d.effect == Effect::Write).map(|d| d.name).collect();
-    assert_eq!((reads.len(), writes.len()), (11, 15));
-    for name in ["page", "strip", "event.get", "parse", "unplaced.days", "unplaced.page", "nearest", "import.preview", "attach_batch.preview", "notes.status", "attachment.read"] {
+    assert_eq!((reads.len(), writes.len()), (13, 15));
+    for name in ["resolve", "grid", "page", "strip", "event.get", "parse", "unplaced.days", "unplaced.page", "nearest", "import.preview", "attach_batch.preview", "notes.status", "attachment.read"] {
         assert!(reads.contains(&format!("sourcebook.calendar.{name}").as_str()), "{name}");
     }
     for name in ["import.start", "import.retire", "event.define", "event.confirm", "event.retire", "placement.set", "sync", "attach_batch.start", "notes.set", "notes.refresh", "notes.match", "attachment.part", "attachment.add", "attachment.set", "undo"] {

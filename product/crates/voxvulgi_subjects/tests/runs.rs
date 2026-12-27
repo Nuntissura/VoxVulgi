@@ -542,7 +542,7 @@ mod restore {
         let (outcome, tally) = plan_restore_members(&[(Some(member), s(8), s(1), true), (None, s(8), s(5), true), (None, s(8), s(7), false)], &ctx(OP)).unwrap();
         assert_eq!((n(&tally.written, "subject.member"), n(&tally.kept, "subject.member"), n(&tally.already, "subject.member")), (1, 1, 1));
         assert_eq!(planned(outcome).params["rows"][0]["key"], json!(format!("{}.{}", s(8), s(5))));
-        let (outcome, tally) = plan_restore_links(&[(None, s(5), src.clone(), true), (None, s(7), src.clone(), false)], &ctx(OP)).unwrap();
+        let (outcome, tally) = plan_restore_links(&[(None, s(5), src.clone(), true, None), (None, s(7), src.clone(), false, None)], &ctx(OP)).unwrap();
         assert_eq!((n(&tally.written, "source.link"), n(&tally.already, "source.link")), (1, 1));
         let link_plan = planned(outcome);
         assert_eq!(link_plan.entries[0].key["subject_id"], json!(s(5)));

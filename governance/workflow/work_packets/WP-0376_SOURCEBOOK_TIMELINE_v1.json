@@ -1,0 +1,53 @@
+{
+  "id": "WP-0376",
+  "version": 1,
+  "title": "Sourcebook timeline resolving",
+  "owner": "Codex",
+  "status": "DONE",
+  "created": "2026-12-27",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0376_SOURCEBOOK_TIMELINE_v1_REFINEMENT.md",
+  "depends_on": [
+    "WP-0373"
+  ],
+  "operator_request": "VoxVulgi is the authoritative timeline agents use now. Facial is only for rough sorting. The VoxVulgi sorter lets the operator correct agent work. No Handshake transfer or external timeline writes.",
+  "scope": "Resolve a subject timeline from predebut through today. Include public group and individual posts, career phase, brand events, evidence, unknown dates, proposals and separate plans. Reuse 0373 calendar and branch records.",
+  "acceptance": [
+    "Create an evidenced past event or post. Verify career phase, brand event, publication date, group and solo links, idempotency, confirmation and restore. Reject confirmed placement for future and unconfirmed events.",
+    "Return unresolved timeline work and source gaps by subject, event and region. Save undated leads without inventing dates. Test proposals, plans, independent group status, pagination and restart.",
+    "Verify hidden desktop via bridge, CLI and snapshots, canonical reads, no external writes, no foreground or new cards, core-only build unchanged version and changelog.",
+    "Historical empty rows visible by default. April 12 remains after April jump. Count sources by known account then distinct URL without a progress indicator. Confirm hidden package and independent store read."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0376-MT-01",
+      "title": "Calendar facts and placement guards",
+      "files": "voxvulgi_calendar, voxvulgi_calendar_io, voxvulgi_pictures",
+      "proof": "Create an evidenced past event or post. Verify career phase, brand event, publication date, group and solo links, idempotency, confirmation and restore. Reject confirmed placement for future and unconfirmed events.",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0376-MT-02",
+      "title": "Resolve timeline",
+      "files": "voxvulgi_calendar_io, voxvulgi_toolbox, vv, bridge",
+      "proof": "Return unresolved timeline work and source gaps by subject, event and region. Save undated leads without inventing dates. Test proposals, plans, independent group status, pagination and restart.",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0376-MT-03",
+      "title": "Operator inspection and proof",
+      "files": "desktop calendar, subject research and manual",
+      "proof": "Verify hidden desktop via bridge, CLI and snapshots, canonical reads, no external writes, no foreground or new cards, core-only build unchanged version and changelog.",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0376-MT-04",
+      "title": "Calendar navigation and source counts",
+      "files": "calendar, calendar_io, CalendarTab, YearStrip, CalendarRow, SubjectDig, manual",
+      "proof": "Historical empty rows visible by default. April 12 remains after April jump. Count sources by known account then distinct URL without a progress indicator. Confirm hidden package and independent store read.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Record scenarios, artifacts and gaps in wp_runs/WP-0376/summary.md and synchronize board, packet and MTs.",
+  "verification": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0376/mt08/search_2c2737737236/result.json"
+}

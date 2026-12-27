@@ -1,0 +1,58 @@
+{
+  "id": "WP-0375",
+  "version": 1,
+  "title": "Sourcebook stills from library videos",
+  "status": "DONE",
+  "contract_state": "ACTIVE",
+  "owner": "Codex",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0375_SOURCEBOOK_VIDEO_STILLS_v1_REFINEMENT.md",
+  "depends_on": [
+    "WP-0367",
+    "WP-0373"
+  ],
+  "spec": [
+    "VV-SB-POLICY-004",
+    "VV-SB-POLICY-007",
+    "VV-SB-TD-005"
+  ],
+  "files": [
+    "product/engine/src",
+    "product/desktop/src-tauri/src",
+    "product/crates/vv",
+    "product/crates/voxvulgi_sourcebook_host",
+    "product/desktop/src/lib/agentManual.json"
+  ],
+  "acceptance": [
+    "A01. Query downloaded videos by title, source or ID without revealing paths to seats. CPU only. Job 0007 default 4 fps, explicit 5 fps or sparse two-second sampling.",
+    "A02. Reuse existing library videos and Gallery registration. Link by library ID, subject and offset, preserve separate frame counts, exact replay and duplicate hashes. No changes to originals, subscriptions or video files. Agent command and manual.",
+    "A03. Hidden packaged app, visual audit, paired dump and independent cold readback. MKV and legacy MP4 unchanged. Record negative and replay tests."
+  ],
+  "proof": "Use PROOF_STANDARD.md and WP-0375/summary.md. Synchronize board and microtasks after verification.",
+  "microtasks": [
+    {
+      "id": "WP-0375-MT-01",
+      "title": "Read local library and decode short CPU windows",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0375-MT-02",
+      "title": "Register and deduplicate attributed frames through the agent interface",
+      "covers": [
+        "A02"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0375-MT-03",
+      "title": "Verify packaged capture, replay, video preservation and Gallery",
+      "covers": [
+        "A03"
+      ],
+      "status": "DONE"
+    }
+  ]
+}

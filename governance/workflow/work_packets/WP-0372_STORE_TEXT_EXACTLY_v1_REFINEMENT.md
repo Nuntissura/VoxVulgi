@@ -1,11 +1,11 @@
 ---
 file_id: wp-0372-store-text-exactly-refinement
 file_kind: refinement
-updated_at: 2026-12-12
-status: draft_ahead
+updated_at: 2026-12-13
+status: done
 ---
 
-<topic id="scope" wp="WP-0372" status="draft_ahead" summary="What the packet does and why">
+<topic id="scope" wp="WP-0372" status="done" summary="What the packet does and why">
 
 # Scope
 
@@ -25,7 +25,7 @@ For a reader with no context:
 
 - Probes on the pinned 4.0.1 server: `wp_runs/WP-0361/mt03/sql_probe/` (probe1 text literals; probe3 uuid params arrive as uuid; probe6 which shapes coerce; probe7 what is stored) and `wp_runs/WP-0363/s2/rpc_typing_probe.json` (/rpc params coerce; the same values as /sql literals stay strings).
 - Mechanism (surrealdb-core 3.2.0 source in the local cargo registry, matching the 4.0.1 probes): the JSON RPC decoder re-parses strings with `legacy_strands` (record id, then datetime, then uuid); the CBOR format keeps text as text and types values only through CBOR tags.
-- Vendor documentation on a strict or no-coercion option for 4.x was not checked (NOT_VERIFIED); the start checklist's research refresh (C6) checks it.
+- Strict or no-coercion option: none in 4.0.1; the JSON decoder hard-codes `legacy_strands: true` at tag v4.0.1 (C6, 2026-12-13; `wp_runs/WP-0372/probes/summary.md`).
 - Existing pattern: the `~` guard (VV-0362-TD-010; engine `bind_literal_text_fields`).
 
 Options and default: guard every text field behind a typed port wrapper (A + C) keeps today's id reads, which rely on uuid-shaped strings arriving as uuids; CBOR (B) removes the class at the transport but changes every id binding.

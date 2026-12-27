@@ -123,7 +123,7 @@ export const REASONS: readonly ReasonEntry[] = [
   { code: "read_past", short: "", sentence: "Read to its end on {a:day}; nothing it lists from these days is still to download." },
   { code: "read_past_then_failed", short: "", sentence: "Read to its end on {a:day}; a later check failed on {b:day}." },
   { code: "starts_later", short: "", sentence: "Its first upload is {a:day}, after this event." },
-  { code: "out_of_reach", short: "", sentence: "Out of reach: VoxVulgi cannot read this in this version. It never makes anything green." },
+  { code: "out_of_reach", short: "", sentence: "Out of reach: VoxVulgi cannot read this in this version." },
 ];
 const REASON_BY_CODE = new Map(REASONS.map((entry) => [entry.code, entry]));
 /** Tails added after a sentence (interface.reason_notes): `many` with the count, `one` at 1. */
@@ -154,7 +154,7 @@ export const SOURCE_WORDS = {
   not_read_to_end: "Not read to its end. {sentence of the reason}",
   oor_line: "Out of reach: {n} (known, but VoxVulgi cannot read them in this version)",
   oor_line_one: "Out of reach: 1 (known, but VoxVulgi cannot read it in this version)",
-  oor_hint: "They count in “N of M known sources” and never make anything green.",
+  oor_hint: "You can keep these accounts linked for reference.",
   oor_open: "Link accounts from an old job…",
   oor_title: "Accounts from your old jobs",
   oor_filter: "Filter accounts",
@@ -167,10 +167,10 @@ export const SOURCE_WORDS = {
   oor_undo_busy: "The books are still being updated; press Undo again in a moment.",
   oor_unlink: "Unlink",
   oor_refused: "Only accounts named in a brought-in old job can be linked as out of reach.",
-  accounts_linked_hint: "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. {n} are linked to a subject and count in “N of M known sources”.",
-  accounts_linked_hint_one: "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 1 is linked to a subject and counts in “N of M known sources”.",
-  group_line: "Also counted for her events: {n} sources of {group names}.",
-  group_line_one: "Also counted for her events: 1 source of {group names}.",
+  accounts_linked_hint: "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. {n} are linked to a subject.",
+  accounts_linked_hint_one: "Sources of service X from the old job’s roster: never read; VoxVulgi makes no request to X in this version. 1 is linked to a subject.",
+  group_line: "Linked through the group: {n} sources of {group names}.",
+  group_line_one: "Linked through the group: 1 source of {group names}.",
 } as const;
 /** The year strip's month name tails (interface.source_words.strip_words). */
 export const STRIP_WORDS: Record<DepthColour, string> = { green: ", Dug", amber: ", Partly", grey: ", Not started, before her archives start or no source VoxVulgi can read yet" };

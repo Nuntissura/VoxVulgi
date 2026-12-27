@@ -1,9 +1,27 @@
 ---
 file_id: wp-0370-sourcebook-sites-hand-in-refinement
 file_kind: refinement
-updated_at: 2026-12-12
+updated_at: 2026-12-27
 status: draft_ahead
 ---
+
+<topic id="summer-first">
+
+<a id="summer-first"></a>
+
+## 2026-12-27 decision
+
+WP-0369 is cancelled. Retain the event hand-in path and verify weekly counts on the Handed in shelf. No New tab dependency.
+
+## 2026-12-26 amendment
+
+Use WP-0373 link capture for hand-in and WP-0374 for original URL rules. Choose the two additional sites using observed Korean and overseas coverage gaps within the existing candidate and approval rules.
+
+Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.
+
+**Failure check**  Hand in a known URL and a new original. Verify duplicate reuse, provenance and the existing per-site limits.
+
+</topic>
 
 <topic id="scope" wp="WP-0370" status="draft_ahead" summary="What the packet does and why">
 

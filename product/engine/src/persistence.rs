@@ -10,7 +10,7 @@ pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
     atomic_write_bytes(path, text.as_bytes())
 }
 
-pub(crate) fn atomic_write_private_text(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn atomic_write_private_text(path: &Path, text: &str) -> std::io::Result<()> {
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);

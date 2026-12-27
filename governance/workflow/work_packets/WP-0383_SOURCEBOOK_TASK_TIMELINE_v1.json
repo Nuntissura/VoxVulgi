@@ -1,0 +1,67 @@
+{
+  "id": "WP-0383",
+  "version": 1,
+  "title": "Sourcebook Individual task timeline",
+  "status": "BACKLOG",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0383_SOURCEBOOK_TASK_TIMELINE_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 5,
+  "depends_on": [
+    "WP-0382"
+  ],
+  "spec": [
+    "VV-SB-POLICY-020",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-011",
+    "VV-SB-TD-016",
+    "VV-SB-POLICY-013..015",
+    "VV-SB-POLICY-023",
+    "VV-SB-TD-014"
+  ],
+  "scope": "Integrate the single-task chronological list with named tasks and the Calendar Kit. Keep Tasks as the operator’s research view. Preserve access to sources and unresolved leads.",
+  "files": [
+    "product/desktop/src/features/sourcebook/SubjectDig.tsx",
+    "product/desktop/src/features/sourcebook/CalendarRow.tsx",
+    "product/desktop/src/features/sourcebook/EventPage.tsx",
+    "product/crates/voxvulgi_calendar_io/src/timeline.rs"
+  ],
+  "acceptance": [
+    "A01. Group the selected task chronologically. Separate dates from publication times, posts from appearances and uncertain group participation from verified individual involvement. Include unplaced leads, partial dates and events without media.",
+    "A02. Open evidence, media, research actions and the shared Calendar event from a date. Return to the same selection and scroll position. Expose continuation across pages without losing undated leads.",
+    "A03. Verify the same subject across two tasks, one shared event, a brand campaign, a group-only event, ties across pages, no events and delayed responses. Reconcile evidence links and source counts with the underlying records."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0383-MT-01",
+      "title": "Group the selected task chronologically",
+      "covers": [
+        "A01"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0383-MT-02",
+      "title": "Open evidence, media, research actions and the shared Calendar event from a date",
+      "covers": [
+        "A02"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0383-MT-03",
+      "title": "Verify the same subject across two tasks, one shared event, a brand campaign, a group-only event, ties across pages, no events and delayed responses",
+      "covers": [
+        "A03"
+      ],
+      "status": "BACKLOG"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0383/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

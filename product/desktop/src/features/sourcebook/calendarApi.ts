@@ -33,6 +33,9 @@ export type EventSubject = { subject_id: string; name: string; listed: boolean }
 export type EventTile = { item_id: string; kind: string; duration_ms: number | null };
 /** sourcebook.calendar.page rows (EventRowAnswer). colour and colour_reason stay null until packet 7 (WP-0363). */
 export type EventRowAnswer = {
+  source_count?: number;
+  can_confirm?: boolean; timeline_state?: "planned" | "proposed" | "verified" | null;
+  career_phase?: string | null; evidence_url?: string | null; published_on?: string | null;
   event_id: string; name: string; other_names: string[]; kind: string; day_text: string; earliest_day: number; latest_day: number; precision: Precision;
   start_ms: number | null; offset_min: number | null; zone: string | null; venue: string | null; city: string | null; confirm_state: ConfirmState; origin: EventOrigin;
   label_basis: string | null; folded: boolean; vault_status: string | null; status_word: string | null; passed_unproven: boolean; subjects: EventSubject[];
@@ -153,7 +156,7 @@ export const DEFAULT_ZONE = "Asia/Seoul";
 export const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export const KINDS = [
   "fansign", "music_show", "concert", "festival", "fan_meeting", "airport", "broadcast", "award_show", "live", "release", "social_post", "press", "birthday", "school",
-  "sports", "pictures", "other",
+  "sports", "pictures", "brand_event", "other",
 ] as const;
 
 const VIEW = "calendar";
@@ -164,6 +167,12 @@ const start = <T = RunStarted>(command: string, input: unknown, view = VIEW) =>
 const write = <T>(command: string, input: unknown, view = VIEW) => sourcebookWrite<T>(command, input, view);
 
 export const readCalendarPage = (input: CalendarPageInput) => read<CalendarPageAnswer>("sourcebook.calendar.page", input);
+export type CalendarGrid = {
+  focus: string;
+  cells: { day: string | null; tab_stop: boolean; selected: boolean }[];
+};
+export const readCalendarGrid = (focus: string, selected?: string, key?: string, shift?: boolean) =>
+  read<CalendarGrid>("sourcebook.calendar.grid", { view: "year", focus, selected, key, shift });
 export const readStrip = (subjectId: string | null, showAll: boolean, today: number) => read<StripAnswer>("sourcebook.calendar.strip", { subject_id: subjectId, show_all: showAll, today });
 export const readEvent = (eventId: string) => read<EventGetAnswer>("sourcebook.calendar.event.get", { event_id: eventId });
 export const parseLine = (input: ParseInput) => read<ParseAnswer>("sourcebook.calendar.parse", input);
@@ -293,6 +302,14 @@ export function dayText(day: number, options: { weekday?: boolean; year?: boolea
 /** The year of a YYYYMMDD day. */
 export const groupedYear = (day: number) => Math.floor(day / 10_000);
 export const monthText = (day: number) => `${MONTHS[parts(day).month - 1]} ${parts(day).year}`;
+
+/** Past pages walk backwards. Leave this month unanchored to include events already under way. */
+export function monthAnchor(first: number, today: number): number | undefined {
+  if (first > today) return first;
+  const { year, month } = parts(first);
+  const last = dayOf(Date.UTC(year, month, 0), 0);
+  return last < today ? last : undefined;
+}
 /** "2025-11-30" for a field. */
 export const isoDay = (day: number) => (isRealDay(day) ? `${parts(day).year}-${pad(parts(day).month)}-${pad(parts(day).date)}` : "");
 /** "2025-11-30", "2025.11.30" or "2025/11/30" as YYYYMMDD; null when it is not a day. */
@@ -405,15 +422,17 @@ export function placeText(venue: string | null | undefined, city: string | null 
   if (!b || a.toLowerCase() === b.toLowerCase()) return a;
   return `${a}, ${b}`;
 }
+export const timelineLabels = { planned: "Planned", proposed: "Proposed", verified: "Verified" };
 export const PASSED_UNPROVEN = "Coming up (date passed, not confirmed as happened)";
 export const GONE_FROM_NOTES = "No longer in your notes";
 /** The state words of a row (VV-0362-POLICY-006, 026): unconfirmed from the old job, from the notes, or plain Unconfirmed. */
-export function stateWords(row: Pick<EventRowAnswer, "origin" | "confirm_state" | "status_word" | "vault_status" | "passed_unproven">): { text: string; tone: "amber" | "notes" | "grey" | "" } {
+export function stateWords(row: Pick<EventRowAnswer, "origin" | "confirm_state" | "status_word" | "vault_status" | "passed_unproven" | "timeline_state">): { text: string; tone: "amber" | "notes" | "grey" | "" } {
   if (row.origin === "vault") {
     const word = row.passed_unproven ? PASSED_UNPROVEN : row.status_word;
     if (!word || word.startsWith("No longer")) return { text: word || GONE_FROM_NOTES, tone: "grey" };
     return { text: `From your notes: ${word}`, tone: "notes" };
   }
+  if (row.timeline_state) return { text: timelineLabels[row.timeline_state], tone: row.timeline_state === "verified" ? "" : "amber" };
   if (row.confirm_state === "confirmed") return { text: "", tone: "" };
   return { text: row.origin === "job" ? "Unconfirmed, from your old job" : "Unconfirmed", tone: "amber" };
 }

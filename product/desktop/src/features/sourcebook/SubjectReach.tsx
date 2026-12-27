@@ -68,7 +68,7 @@ export function ReadLine({ depth }: { depth: SourceDepth | undefined }) {
   return <span className={`sb-srcread${tone}`} data-testid="sb-source-read">{readLineText(depth.walk)}</span>;
 }
 
-/** "Also counted for her events: N sources of ODD YOUTH." (a person; the sources her groups bring). */
+/** "Linked through the group: N sources of ODD YOUTH." (a person; the sources her groups bring). */
 export function GroupLine({ answer, groupName }: { answer: SourceDepthsAnswer | null; groupName: (subjectId: string) => string }) {
   const viaGroup = (answer?.sources ?? []).filter((source) => source.via === "group");
   const keys = new Set(viaGroup.map((source) => source.source_key));
@@ -77,10 +77,11 @@ export function GroupLine({ answer, groupName }: { answer: SourceDepthsAnswer | 
   return <div className="sb-groupline" data-testid="sb-group-line">{groupLineText(keys.size, groups.join(", "))}</div>;
 }
 
-/** The out-of-reach block under the Sources table: plain lines, nothing scrolls. */
-export function SubjectReach({ accounts, disabled, onUnlink, onOpen }: {
+/** The out-of-reach block under the Sources table: plain lines, nothing scrolls. WP-0373: `addedBy` says who added an account, by source key. */
+export function SubjectReach({ accounts, disabled, addedBy, onUnlink, onOpen }: {
   accounts: readonly SubjectSource[];
   disabled: boolean;
+  addedBy?: ReadonlyMap<string, string>;
   onUnlink: (source: SubjectSource) => void;
   onOpen: () => void;
 }) {
@@ -91,6 +92,7 @@ export function SubjectReach({ accounts, disabled, onUnlink, onOpen }: {
       <ul className="sb-oor-accs" aria-label="Out-of-reach accounts">
         {accounts.map((source) => <li key={source.source_key} data-source-key={source.source_key}>
           <span>{handleOf(source)}</span><span className="sb-muted">{depthServiceWord(source.service)}</span>
+          {addedBy?.has(source.source_key) ? <span className="sb-srcby" data-testid="sb-source-by">{addedBy.get(source.source_key)}</span> : null}
           <button type="button" disabled={disabled} data-agent-action-id={idFor(SB_IDS.oorUnlink, source.source_key)} data-agent-effect-class="reversible_state_change"
             onClick={() => onUnlink(source)}>{SOURCE_WORDS.oor_unlink}</button>
         </li>)}

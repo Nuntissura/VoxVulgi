@@ -45,17 +45,20 @@ pub const FETCH_SCHEMA: &[&str] = &[
     "DEFINE INDEX IF NOT EXISTS idx_sb_fetched_state ON sb_fetched FIELDS state;",
     "DEFINE INDEX IF NOT EXISTS idx_sb_fetched_scrape ON sb_fetched FIELDS scrape_id;",
     "DEFINE INDEX IF NOT EXISTS idx_sb_fetched_job ON sb_fetched FIELDS job_id;",
+    "DEFINE TABLE IF NOT EXISTS sb_home TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+    "DEFINE TABLE IF NOT EXISTS sb_home_move TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
 ];
 
 /// The conditional commit of whole `sb_fetched` rows: the links, ids and reason are sent with a `~`
 /// prefix and stored through `string::slice($v, 1)`, so no text is stored typed (VV-0365-TD-019).
-pub const FETCH_COMMIT_SQL: &str = "LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record('sb_fetched', $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('sb_fetched', $r.key) MERGE $r.fields RETURN NONE; UPDATE type::record('sb_fetched', $r.key) SET picture_link = string::slice($r.text.picture_link, 1), page_link = string::slice($r.text.page_link, 1), source_id = string::slice($r.text.source_id, 1), source_url = string::slice($r.text.source_url, 1), job_id = string::slice($r.text.job_id, 1), reason = IF $r.text.reason != NONE { string::slice($r.text.reason, 1) } ELSE { NULL } RETURN NONE; }; }; RETURN $current;";
+/// WP-0372: `store_path` too, through `voxvulgi_kernel::text_merge!`.
+pub const FETCH_COMMIT_SQL: &str = concat!("LET $current = $rows.map(|$r| (SELECT VALUE rev FROM ONLY type::record('sb_fetched', $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('sb_fetched', $r.key) MERGE ", voxvulgi_kernel::text_merge!(), " RETURN NONE; UPDATE type::record('sb_fetched', $r.key) SET picture_link = string::slice($r.text.picture_link, 1), page_link = string::slice($r.text.page_link, 1), source_id = string::slice($r.text.source_id, 1), source_url = string::slice($r.text.source_url, 1), job_id = string::slice($r.text.job_id, 1), reason = IF $r.text.reason != NONE { string::slice($r.text.reason, 1) } ELSE { NULL } RETURN NONE; }; }; RETURN $current;");
 /// Rows by fetch id; by scrape id (idx_sb_fetched_scrape); pending rows (idx_sb_fetched_state).
 pub const ROWS_SQL: &str = "SELECT * FROM $ids.map(|$i| type::record('sb_fetched', $i)) WHERE fetch_id != NONE;";
 pub const SCRAPE_ROWS_SQL: &str = "SELECT * FROM sb_fetched WHERE scrape_id IN $ids;";
 pub const PENDING_SQL: &str = "SELECT * FROM sb_fetched WHERE state = 'pending' LIMIT $limit;";
 /// The known check (idx_sb_item_hash): the sb_item rows of the hash, then their library items.
-pub const KNOWN_SQL: &str = "SELECT item_id, removed FROM sb_item WHERE hash = $hash;\nLET $known = SELECT VALUE item_id FROM sb_item WHERE hash = $hash;\nSELECT vv_id, file_status FROM $known.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
+pub const KNOWN_SQL: &str = "SELECT item_id, removed FROM sb_item WHERE hash = $hash;\nSELECT store_path, pending FROM type::record('sb_home', $hash);\nLET $known = SELECT VALUE item_id FROM sb_item WHERE hash = $hash;\nSELECT vv_id, file_status FROM $known.map(|$i| type::record('library_item', $i)) WHERE vv_id != NONE;";
 /// Library items by lowercase media path (idx_vv_library_import_path), paths sent `~`-prefixed.
 pub const PATH_SQL: &str = "LET $paths = $bound.map(|$path| string::slice($path, 1));\nSELECT vv_id, media_path, file_status FROM library_item WHERE media_path.?.lowercase() IN $paths;";
 
@@ -80,7 +83,7 @@ pub struct FetchedRow {
     #[serde(rename = "type")]
     pub file_type: String,
     pub size: u64,
-    /// `<3 hex>/<scrape id>.<type>`, relative to the data root.
+    /// `<shard or bucket>/<scrape id>.<type>`, relative to the data root.
     pub store_path: String,
     #[serde(deserialize_with = "text_or_empty")]
     pub picture_link: String,
@@ -140,11 +143,21 @@ pub fn fetch_id(picture_link: &str, scrape_id: &str) -> String {
     hex::encode(Sha256::digest(format!("{picture_link}\n{scrape_id}").as_bytes()))
 }
 
-/// `std::fs::canonicalize(data_root)` joined with `<3 hex>/<scrape id>.<type>`, rendered with
+/// `std::fs::canonicalize(data_root)` joined with the current relative home, rendered with
 /// `to_string_lossy`: the media_path finalize_guarded stores for that file (it canonicalises the
 /// existing file); also when the final name is missing.
 pub fn store_media_path(data_root: &Path, scrape_id: &str, file_type: &str) -> io::Result<String> {
-    Ok(capture::store_path(&std::fs::canonicalize(data_root)?, scrape_id, file_type).to_string_lossy().into_owned())
+    let path = voxvulgi_handoff::filing::resolve(data_root, scrape_id, file_type)?;
+    Ok(std::fs::canonicalize(data_root)?.join(path.strip_prefix(data_root).map_err(io::Error::other)?).to_string_lossy().into_owned())
+}
+
+pub(crate) fn relative_home(root: &Path, hash: &str, ext: &str) -> io::Result<String> {
+    let path = voxvulgi_handoff::filing::resolve(root, hash, ext)?;
+    relative_name(root, &path)
+}
+
+fn relative_name(root: &Path, path: &Path) -> io::Result<String> {
+    Ok(path.strip_prefix(root).map_err(io::Error::other)?.to_string_lossy().replace('\\', "/"))
 }
 
 pub(crate) fn stop(reason: StopReason, sentence: impl Into<String>) -> FetchStop {
@@ -210,8 +223,13 @@ fn removed_status(row: &LibraryRow) -> bool {
 
 /// The S3 known check: `Some((item id, removed by the operator))` when an sb_item row holds the hash
 /// and its library item exists (or the item is marked removed); None for an unknown picture.
-fn known(port: &dyn StorePort, scrape_id: &str) -> Result<Option<(String, bool)>, SbError> {
+fn known(port: &dyn StorePort, scrape_id: &str, home: &str) -> Result<Option<(String, bool)>, SbError> {
     let mut results = port.read(KNOWN_SQL, json!({"hash": scrape_id}))?;
+    if let Some(record) = results.get(1).and_then(|v| v.get(0)) {
+        if !record["pending"].is_null() || record["store_path"].as_str() != Some(home) {
+            return Err(SbError::invalid_input("The picture is being filed or its recorded home is missing. Check filing before recapturing."));
+        }
+    }
     let decode = |e: serde_json::Error| voxvulgi_kernel::store_ext::decode(&e.to_string());
     let hashed: Vec<HashRow> = serde_json::from_value(results.first_mut().map(Value::take).unwrap_or_else(|| json!([]))).map_err(decode)?;
     let library: Vec<LibraryRow> = serde_json::from_value(results.pop().filter(|v| v.is_array()).unwrap_or_else(|| json!([]))).map_err(decode)?;
@@ -257,6 +275,7 @@ pub(crate) fn fetch_plan(rows: &[(FetchedRow, u64)], entries: Vec<voxvulgi_kerne
         if let Some(reason) = &row.reason {
             text["reason"] = json!(guard(reason));
         }
+        voxvulgi_kernel::text::split_text(&mut fields, &mut text);
         json!({"key": row.fetch_id, "expected_rev": expected, "fields": fields, "text": text})
     }).collect();
     let expected = rows.iter().map(|(row, expected)| (row.fetch_id.clone(), *expected)).collect();
@@ -282,13 +301,13 @@ pub(crate) fn save_prepared(host: &dyn AdoptHost, ctx: &SaveContext, items: usiz
 }
 
 /// The row a capture writes: `state` and `how`, the store path, the facts of the input.
-fn row_of(input: &CaptureInput<'_>, file_type: &str, state: &str, item_id: Option<String>) -> FetchedRow {
+fn row_of(input: &CaptureInput<'_>, file_type: &str, state: &str, item_id: Option<String>, store_path: String) -> FetchedRow {
     let second = state == "second_find";
     FetchedRow {
         fetch_id: fetch_id(input.picture_link, input.scrape_id), scrape_id: input.scrape_id.to_owned(), state: state.into(),
         how: if second { "second_find" } else { "stored" }.into(), file_type: file_type.into(), size: input.bytes.len() as u64,
-        store_path: format!("{}/{}.{file_type}", &input.scrape_id[..3], input.scrape_id), picture_link: input.picture_link.into(),
-        page_link: input.page_link.into(), source_id: input.source_id.into(), source_url: input.source_url.into(), job_id: input.job_id.into(), item_id,
+        store_path, picture_link: input.picture_link.into(),
+        page_link: input.page_link.into(), source_id: input.source_id.into(), source_url: input.source_url.into(), job_id: input.job_id.into(), item_id, event_id: input.event_id.map(str::to_owned),
         ..FetchedRow::default()
     }
 }
@@ -342,21 +361,32 @@ pub fn place_with(files: &dyn Files, host: &dyn AdoptHost, input: &CaptureInput<
         Err(e) => return Ok(read_failed(e)),
     };
     // S3
-    match known(port, input.scrape_id) {
+    // Keep a move from finishing between reading the home and saving this link.
+    let (guard, path) = match voxvulgi_handoff::filing::locked_path(&root, input.scrape_id, file_type) {
+        Ok(pair) => pair,
+        Err(e) => return Ok(Captured::Stopped(stop(StopReason::StoreConflict, format!("Cannot resolve the picture home ({e}).")))),
+    };
+    let home = relative_name(&root, &path).map_err(|e| e.to_string())?;
+    match known(port, input.scrape_id, &home) {
         Err(e) => return Ok(read_failed(e)),
         Ok(Some((_, true))) => {
+            drop(guard);
             let _ = capture::remove_part_with(files, &root, input.scrape_id);
             observe(CaptureStep::PartRemoved);
             return Ok(skipped(SkipReason::RemovedByOperator, "The operator removed this picture from the library; it is not stored again."));
         }
         Ok(Some((item_id, false))) => {
+            if path.is_file() && !matches!(voxvulgi_handoff::sha256_file(&path, &|| false), Ok((ref hash, _)) if hash == input.scrape_id) {
+                return Ok(Captured::Stopped(stop(StopReason::StoreConflict, "The stored picture no longer matches its name.")));
+            }
             let keep = existing.as_ref().filter(|r| matches!(r.state.as_str(), "registered" | "second_find"));
             if keep.is_none() {
-                let row = row_of(input, file_type, "second_find", Some(item_id.clone()));
+                let row = row_of(input, file_type, "second_find", Some(item_id.clone()), home);
                 if let Err(e) = save_with_line(host, existing.as_ref(), row, EntryKind::FetchSecond) {
                     return Ok(not_saved(&e));
                 }
             }
+            drop(guard);
             observe(CaptureStep::SecondFindSaved);
             let _ = capture::remove_part_with(files, &root, input.scrape_id);
             observe(CaptureStep::PartRemoved);
@@ -365,16 +395,18 @@ pub fn place_with(files: &dyn Files, host: &dyn AdoptHost, input: &CaptureInput<
         Ok(None) => {}
     }
     // S4
-    let save_id = match save_with_line(host, existing.as_ref(), row_of(input, file_type, "pending", None), EntryKind::FetchCapture) {
+    let save_id = match save_with_line(host, existing.as_ref(), row_of(input, file_type, "pending", None, home), EntryKind::FetchCapture) {
         Ok(save_id) => save_id,
         Err(e) => return Ok(not_saved(&e)),
     };
+    drop(guard);
     observe(CaptureStep::LineSaved);
     // S5
     let sentence = match capture::place_part_with(files, &root, input.scrape_id, file_type) {
         Place::Linked | Place::AlreadyEqual => {
             observe(CaptureStep::Placed);
-            return Ok(Captured::Placed { path: capture::store_path(&root, input.scrape_id, file_type), save_id });
+            let path = voxvulgi_handoff::filing::resolve(&root, input.scrape_id, file_type).map_err(|e| e.to_string())?;
+            return Ok(Captured::Placed { path, save_id });
         }
         Place::Conflict => return Ok(Captured::Stopped(stop(StopReason::StoreConflict, "A stored picture's bytes differ from its name; the store may be damaged. Nothing was overwritten."))),
         Place::NotLinkable(code) if LINK_UNSUPPORTED_CODES.contains(&code) => {
@@ -415,7 +447,8 @@ pub fn settle(host: &dyn AdoptHost, input: &CaptureInput<'_>, save_id: &str, ite
     let _ = capture::remove_part(&root, input.scrape_id);
     observe(CaptureStep::PartRemoved);
     let file_type = capture::picture_type(input.bytes).unwrap_or(input.type_hint);
-    Ok(Captured::Placed { path: capture::store_path(&root, input.scrape_id, file_type), save_id: save_id.to_owned() })
+    let path = voxvulgi_handoff::filing::resolve(&root, input.scrape_id, file_type).map_err(|e| e.to_string())?;
+    Ok(Captured::Placed { path, save_id: save_id.to_owned() })
 }
 
 /// A row's state set (with its reason) under [`FETCH_COMMIT_SQL`] without a line.
@@ -431,8 +464,9 @@ pub fn refused(host: &dyn AdoptHost, input: &CaptureInput<'_>, save_id: &str, re
     let fid = fetch_id(input.picture_link, input.scrape_id);
     let file_type = capture::picture_type(input.bytes).unwrap_or(input.type_hint);
     let ctx = context(host, "refused");
+    let home = relative_home(&host.data_root(), input.scrape_id, file_type).map_err(|e| e.to_string())?;
     let saved = rows_by_id(host.port(), &[fid]).and_then(|mut rows| {
-        let row = rows.pop().unwrap_or_else(|| FetchedRow { save_id: save_id.to_owned(), ..row_of(input, file_type, "pending", None) });
+        let row = rows.pop().unwrap_or_else(|| FetchedRow { save_id: save_id.to_owned(), ..row_of(input, file_type, "pending", None, home) });
         let state = if removed_by_operator { "dropped" } else { "stored" };
         save_prepared(host, &ctx, 1, state_plan(&row, state, reason, ctx.at_ms)?)
     });

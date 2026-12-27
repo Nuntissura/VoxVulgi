@@ -925,6 +925,9 @@ try {
 
   Push-Location $desktopDir
   try {
+    Step "Building the Sourcebook agent CLI for the core installer"
+    & cargo build --release --locked --offline --manifest-path (Join-Path $repoRoot 'product/Cargo.toml') -p vv -j 4
+    if ($LASTEXITCODE -ne 0) { throw "vv build failed with exit code $LASTEXITCODE" }
     $npmArgs = @("run", "tauri", "--", "build")
     if ($TauriArgs) {
       $npmArgs += $TauriArgs
@@ -961,7 +964,7 @@ try {
   Remove-OwnedDirectoryContents -Root $currentDir
   $publishedReleaseDir = Join-Path $currentDir 'release'
   New-Item -ItemType Directory -Force -Path $publishedReleaseDir | Out-Null
-  foreach ($leaf in @('desktop.exe', 'desktop.pdb', 'desktop.d', 'bundle', 'watcher', 'voice_backends_seed', 'nsis')) {
+  foreach ($leaf in @('desktop.exe', 'vv.exe', 'desktop.pdb', 'desktop.d', 'bundle', 'watcher', 'voice_backends_seed', 'nsis')) {
     $source = Join-Path $cachedReleaseDir $leaf
     if (Test-Path -LiteralPath $source) {
       Copy-Item -LiteralPath $source -Destination $publishedReleaseDir -Recurse -Force

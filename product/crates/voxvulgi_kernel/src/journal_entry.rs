@@ -94,10 +94,13 @@ pub enum EntryKind {
     /// WP-0361: a person in a group (`subject.member`, field `member_linked`, key `{group_id, person_id}`).
     SubjectMember,
     /// WP-0361: a source `{profile_id, label, via, state}` (`source.def`, field `source_def`, key
-    /// `{source_key, service, profile_link}`).
+    /// `{source_key, service, profile_link}`); WP-0373: plus `{added_by, added_at_ms,
+    /// added_verified}` for a source added by `sourcebook.source.add`.
     SourceDef,
     /// WP-0361: a source linked to a subject (`source.link`, field `source_linked`, key `{subject_id,
-    /// source_key, service, profile_link}`).
+    /// source_key, service, profile_link}`): the linked flag; WP-0373: for a link made by
+    /// `sourcebook.source.add` the after is `{linked, added_by, added_at_ms, added_verified, via,
+    /// note, listing}`.
     SourceLink,
     /// WP-0361: why an item is in a book `{sources, group_sources, added}` (`book.member`, field
     /// `book_basis`, key the item identity plus `subject_id`).

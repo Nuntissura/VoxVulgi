@@ -1,0 +1,68 @@
+{
+  "id": "WP-0382",
+  "version": 1,
+  "title": "Sourcebook Calendar Kit logic and GUI",
+  "status": "IN_PROGRESS",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0382_SOURCEBOOK_CALENDAR_KIT_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 4,
+  "depends_on": [
+    "WP-0381"
+  ],
+  "spec": [
+    "VV-SB-POLICY-020",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-011",
+    "VV-SB-TD-016",
+    "VV-SB-POLICY-022",
+    "VV-SB-TD-013..014",
+    "VV-0362-POLICY-005..009"
+  ],
+  "scope": "Supply reusable Calendar Kit logic and GUI through the verified Portal owners. Sourcebook Kit extraction runs in parallel from step one. Keep reusable modules independently consumable from other Rust projects. The ordered dependency governs desktop integration, not early asset discovery and isolated work.",
+  "files": [
+    "product/crates/voxvulgi_calendar/",
+    "product/crates/voxvulgi_calendar_io/src/timeline.rs",
+    "product/desktop/src/features/sourcebook/calendarApi.ts",
+    "product/desktop/src/features/sourcebook/CalendarTab.tsx",
+    "product/desktop/src/features/sourcebook/YearStrip.tsx"
+  ],
+  "acceptance": [
+    "A01. Verify authorized Portal ownership and exact revisions with create-assets. Inspect candidates and active work before editing. Record reuse or missing capabilities in the owning session. Keep unrelated pins stable.",
+    "A02. Prove standalone Rust calendar logic and reusable GUI. Exercise date precision, leap years, time zones, event identity, multiple events, list and range selection, keyboard navigation and a compact layout. Keep host policy and storage outside.",
+    "A03. Validate owner and affected consumers at the exact candidate. Require independent review, guarded publication, reread, explicit VV adoption and rollback checks. Verify existing desktop event navigation and calendar round trips after integration."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0382-MT-01",
+      "title": "Verify authorized Portal ownership and exact revisions with create-assets",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0382-MT-02",
+      "title": "Prove standalone Rust calendar logic and reusable GUI",
+      "covers": [
+        "A02"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0382-MT-03",
+      "title": "Validate owner and affected consumers at the exact candidate",
+      "covers": [
+        "A03"
+      ],
+      "status": "IN_PROGRESS"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0382/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

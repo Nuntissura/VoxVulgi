@@ -104,7 +104,9 @@ impl StorePort for MemStore {
         if self.fail.load(Ordering::SeqCst) {
             return Err(StoreError::Unavailable("planted".into()));
         }
-        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), p["row"].clone());
+        let mut row = p["row"].clone();
+        row.as_object_mut().unwrap().extend(voxvulgi_kernel::text::unguarded(&p["text"]));
+        self.rows.lock().unwrap().insert(p["key"].as_str().unwrap().to_string(), row);
         Ok(vec![])
     }
     fn define(&self, _: &[&str]) -> Result<(), StoreError> {
@@ -223,7 +225,7 @@ fn wp0367_daily_caps_utc() {
     assert_eq!((row["pages"].as_u64(), row["pictures"].as_u64(), row["day"].as_i64()), (Some(2_000), Some(5_000), Some(20_000)));
     let mut fields: Vec<&String> = row.as_object().unwrap().keys().collect();
     fields.sort();
-    assert_eq!(fields, ["day", "host", "next_allowed_ms", "pages", "pictures", "updated_at_ms", "wait_level", "wait_reason", "wait_status", "wait_until_ms"]);
+    assert_eq!(fields, ["clean_requests", "day", "first_wait_ms", "gap_ms", "host", "level_changed_ms", "next_allowed_ms", "pace_seq", "pages", "pictures", "set_at_ms", "set_by", "slow_level", "updated_at_ms", "wait_class", "wait_level", "wait_reason", "wait_status", "wait_until_ms"]);
     // the next UTC day starts new counts
     clock.advance(Duration::from_secs(12 * 3_600));
     f.get("j", &fx.url("/page"), RequestKind::Page, &no).unwrap();
@@ -248,10 +250,11 @@ fn wp0367_manual_refused_during_wait() {
     clock.advance(Duration::from_secs(61));
     let ok = f.check_start(&fx.url("/start#frag")).unwrap();
     assert_eq!((ok.url, ok.host_key), (fx.url("/start"), fx.addr.to_string()));
-    // the first success after the wait resets the level
+    // WP-0373: a success clears the wait but the pace stays slower until 100 clean requests.
     f.get("j", &fx.url("/start"), RequestKind::Page, &no).unwrap();
     let row = store.rows.lock().unwrap()[&host_record_key(&fx.addr.to_string())].clone();
-    assert_eq!((row["wait_level"].as_u64(), row["wait_until_ms"].is_null()), (Some(0), true));
+    assert_eq!((row["wait_level"].as_u64(), row["wait_until_ms"].is_null()), (Some(1), true));
+    assert_eq!((&row["slow_level"], &row["clean_requests"]), (&json!(1), &json!(1)));
     // the start command's own refusals, in order
     for (bad, code) in [
         ("ftp://127.0.0.1/x", ErrorCode::InvalidInput), ("http://user:pw@127.0.0.1/", ErrorCode::InvalidInput),
@@ -280,4 +283,29 @@ fn wp0367_retry_after_saturates() {
     // 0 and a past date: the 1 s minimum
     assert_eq!(stop_of(f.get("j", &fy.url("/zero"), RequestKind::Page, &no).unwrap_err()).wake_at_ms, Some(NOON + 1_000));
     assert_eq!(stop_of(f.get("j", &fz.url("/past"), RequestKind::Page, &no).unwrap_err()).wake_at_ms, Some(NOON + 1_000));
+}
+
+#[test]
+fn wp0373_video_gate_honours_consent_pause_and_youtube_refusals() {
+    use voxvulgi_kernel::fetch::{LIVE_KEY, PAUSE_KEY};
+    let store = Arc::new(MemStore::default());
+    let live = Fetcher::new_live(FetchConfig {
+        app_version: "0.2.1".into(), fixture_origins: Vec::new(),
+        data_root: PathBuf::from("data_root"), db_root: PathBuf::from("db_root"),
+        free_bytes: Arc::new(|_| Some(u64::MAX)),
+    }, store.clone(), Arc::new(|_, _| {})).unwrap();
+    let no_launch = || panic!("a blocked search launched yt-dlp");
+    assert_eq!(live.video_search(&no, no_launch).0, 0);
+    store.rows.lock().unwrap().insert(LIVE_KEY.into(), json!({"enabled":true}));
+    store.rows.lock().unwrap().insert(PAUSE_KEY.into(), json!({"paused":true}));
+    assert_eq!(live.video_search(&no, no_launch).0, 0);
+    store.rows.lock().unwrap().insert(PAUSE_KEY.into(), json!({"paused":false}));
+    let (sent, result) = live.video_search(&no, || (1, Some(429), Ok(Vec::new())));
+    assert_eq!(sent, 1);
+    let error = result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Busy);
+    assert!(error.retry_after_ms.unwrap() > 500_000);
+    assert_eq!(live.video_search(&no, no_launch).0, 0);
+    let rows = store.rows.lock().unwrap();
+    assert_eq!(rows[&host_record_key("www.youtube.com")]["wait_status"], 429);
 }

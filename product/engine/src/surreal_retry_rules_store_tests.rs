@@ -25,6 +25,8 @@ mod migrated;
 mod delete;
 #[path = "surreal_retry_review_store_tests.rs"]
 mod review;
+#[path = "surreal_store_text_store_tests.rs"]
+mod store_text;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;

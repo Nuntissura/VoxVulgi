@@ -1264,7 +1264,7 @@ mod surreal_desktop_bridge_tests {
         assert!(description("/agent/command").as_str().unwrap().contains("or seat_key"));
         assert_eq!(description("/agent/freeze_event"), "Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall.");
         assert_eq!(description("/agent/freeze_dump"), "{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung.");
-        assert_eq!(capabilities["seat_commands"], json!(["sourcebook.status", "sourcebook.lookup"]));
+        assert_eq!(capabilities["seat_commands"], json!(["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]));
         assert_eq!(capabilities["bridge_limits"], json!({
             "max_connections": 16, "max_body_bytes": 16384, "command_max_body_bytes": 131072,
             "max_header_bytes": 16384, "max_header_lines": 100, "request_deadline_ms": 10000,
@@ -1389,21 +1389,23 @@ mod surreal_desktop_bridge_tests {
         assert_eq!(response.0, "503 Service Unavailable");
         assert_eq!(parsed(&response)["code"], "NOT_READY");
         assert!(!response.1.contains(token));
-        // The seat allow-list holds exactly the two Sourcebook reads (WP-0366).
-        assert_eq!(guard::SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
+        // The seat allow-list holds exactly the two Sourcebook reads (WP-0366) and the toolbox commands (WP-0373).
+        assert_eq!(guard::SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
     }
 
     #[test]
     fn wp0359_writes_follow_actions_enabled() {
         let refusal = ("403 Forbidden",
             r#"{"error":"live actions explicitly disabled; inspection remains available"}"#.to_string());
-        for command in ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.proof.hold_lock"] {
+        // WP-0373: a seat's write passes the same gate after its credentials (source.add follows actions_enabled).
+        // MT-03: a page read sends a request, so it is a write; the operator's pause is one too.
+        for command in ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.proof.hold_lock", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.site.finding", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.file", "sourcebook.task.save", "sourcebook.fetch.pause", "sourcebook.fetch.live"] {
             assert!(bridge_command_mutates(command), "{command}");
             assert_eq!(command_mutation_gate(command, false), Err(refusal.clone()), "{command}");
             assert_eq!(command_mutation_gate(command, true), Ok(()), "{command}");
         }
         for command in ["sourcebook.gallery.page", "sourcebook.gallery.count", "sourcebook.item.get",
-            "sourcebook.operation.cancel", "sourcebook.journal.status", "sourcebook.journal.verify"] {
+            "sourcebook.operation.cancel", "sourcebook.journal.status", "sourcebook.journal.verify", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.frames.list", "sourcebook.job.resume", "sourcebook.task.list", "sourcebook.fetch.state"] {
             assert!(!bridge_command_mutates(command), "{command}");
             assert_eq!(command_mutation_gate(command, false), Ok(()), "{command}");
         }
@@ -1414,7 +1416,13 @@ mod surreal_desktop_bridge_tests {
         assert!(listed.iter().all(|entry| entry["name"] != "sourcebook.proof.hold_lock"));
         assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.gallery.page" && entry["effect"] == "read"));
         let writes = listed.iter().filter(|entry| entry["effect"] == "write").count();
-        assert_eq!(writes, if capabilities["actions_enabled"] == true { 36 } else { 0 });
+        assert_eq!(writes, if capabilities["actions_enabled"] == true { 55 } else { 0 });
+        assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.task.list" && entry["effect"] == "read"));
+        assert_eq!(listed.iter().any(|entry| entry["name"] == "sourcebook.task.save" && entry["effect"] == "write"), capabilities["actions_enabled"] == true);
+        // MT-03: the read of the fetch switch's state is listed for the full key and is no seat command.
+        assert!(listed.iter().any(|entry| entry["name"] == "sourcebook.fetch.state" && entry["effect"] == "read"));
+        assert!(!guard::SEAT_ALLOWED_COMMANDS.contains(&"sourcebook.fetch.state"));
+        assert!(!listed.iter().any(|entry| matches!(entry["name"].as_str(), Some("sourcebook.fetch.live" | "sourcebook.seat_day.reject"))));
     }
 
     #[test]

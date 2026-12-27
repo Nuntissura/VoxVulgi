@@ -1,15 +1,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+// WP-0372 (VV-0372-TD-010): stored text is read through `<string>(… ?? '')` before a string function.
 pub(crate) const DISPLAY_TITLE: &str = r#"
-LET $fold_title_spaces = |$value| string::lowercase(string::replace(string::trim($value), /\s+/, ' '));
+LET $fold_title_spaces = |$value| string::lowercase(string::replace(string::trim(<string>($value ?? '')), /\s+/, ' '));
 LET $display_title_for = |$item_id, $stored_title| {
     LET $context = $resolve_context($item_id);
     LET $service = $context.service;
     IF $service = NONE OR $service = NULL { RETURN $stored_title; };
-    LET $override = string::trim($context.override_title ?? '');
+    LET $override = string::trim(<string>($context.override_title ?? ''));
     IF $override != '' { RETURN $override; };
-    LET $remote = string::trim($context.remote_title ?? '');
+    LET $remote = string::trim(<string>($context.remote_title ?? ''));
     LET $normalized_service = string::trim($service);
     LET $prefix = IF string::matches($normalized_service, '^(?i-u:youtube)$') { 'youtube video ' }
         ELSE IF string::matches($normalized_service, '^(?i-u:instagram)$') { 'instagram media ' }
@@ -18,7 +19,7 @@ LET $display_title_for = |$item_id, $stored_title| {
     LET $placeholder = IF $prefix = NONE { false }
         ELSE { $fold_title_spaces($remote) = string::concat($prefix, $fold_title_spaces($context.media_id)) };
     IF $remote != '' AND !string::contains($remote, '�') AND !$placeholder { RETURN $remote; };
-    LET $imported = string::trim($stored_title ?? '');
+    LET $imported = string::trim(<string>($stored_title ?? ''));
     IF $imported != '' { RETURN $imported; };
     LET $name = IF $service = '' { 'Provider' }
         ELSE { string::concat(string::uppercase(string::slice($service, 0, 1)), string::slice($service, 1)) };
@@ -28,10 +29,10 @@ LET $display_title_for = |$item_id, $stored_title| {
 
 pub(crate) const FIELD_MATCHERS: &str = r#"
 LET $needle = string::slice($literal_search, 1);
-LET $contains = |$value| string::contains(string::lowercase($value ?? ''), $needle);
+LET $contains = |$value| string::contains(string::lowercase(<string>($value ?? '')), $needle);
 LET $item_reason = |$item_id, $title, $path, $url, $video_codec, $audio_codec| {
     IF $contains($title) { RETURN 1; };
-    IF string::trim($title ?? '') = '' AND $contains($display_title_for($item_id, $title)) { RETURN 1; };
+    IF string::trim(<string>($title ?? '')) = '' AND $contains($display_title_for($item_id, $title)) { RETURN 1; };
     RETURN IF $contains($url) { 8 } ELSE IF $contains($path) { 9 }
         ELSE IF $contains($video_codec) OR $contains($audio_codec) { 10 } ELSE { NONE };
 };
@@ -79,38 +80,42 @@ LET $search_hits = array::distinct(array::complement(array::flatten([
 ]), [NONE, NULL]));
 "#;
 
-// Keep full-table predicates inline. Row reasons are computed separately for hydrated items.
+// Keep full-table predicates inline. WP-0372 (VV-0372-TD-010): every string function over a stored
+// field reads `<string>(field ?? '')`, so a value stored as a datetime, record or uuid before the
+// guard never refuses the statement and is found by its rendered text. The regex fast path above
+// is unchanged: a regex compare against such a value is false and refuses nothing (MT-03 probe).
+// Row reasons are computed separately for hydrated items.
 // Used for needles `literal_pattern` cannot express exactly.
 pub(super) const SEARCH_HITS: &str = r#"
 LET $item_hits = SELECT VALUE vv_id FROM library_item
-    WHERE string::contains(string::lowercase(title ?? ''), $needle)
-        OR string::contains(string::lowercase(media_path ?? ''), $needle)
-        OR string::contains(string::lowercase(source_uri ?? ''), $needle)
-        OR string::contains(string::lowercase(video_codec ?? ''), $needle)
-        OR string::contains(string::lowercase(audio_codec ?? ''), $needle)
-        OR (string::trim(title ?? '') = ''
-            AND string::contains(string::lowercase($display_title_for(vv_id, title) ?? ''), $needle));
+    WHERE string::contains(string::lowercase(<string>(title ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(media_path ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(source_uri ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(video_codec ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(audio_codec ?? '')), $needle)
+        OR (string::trim(<string>(title ?? '')) = ''
+            AND string::contains(string::lowercase(<string>($display_title_for(vv_id, title) ?? '')), $needle));
 LET $identity_hits = SELECT VALUE library_item_id FROM media_source_identity
     WHERE library_item_id != NONE AND library_item_id != NULL
-        AND (string::contains(string::lowercase(media_id ?? ''), $needle)
-            OR string::contains(string::lowercase(canonical_url ?? ''), $needle));
+        AND (string::contains(string::lowercase(<string>(media_id ?? '')), $needle)
+            OR string::contains(string::lowercase(<string>(canonical_url ?? '')), $needle));
 LET $override_hits = SELECT VALUE type::record('media_source_identity', string::concat(service, '__', media_id)).library_item_id
-    FROM media_title_override WHERE string::contains(string::lowercase(title ?? ''), $needle);
+    FROM media_title_override WHERE string::contains(string::lowercase(<string>(title ?? '')), $needle);
 LET $metadata_hits = SELECT VALUE type::record('media_source_identity', string::concat(service, '__', media_id)).library_item_id
     FROM media_provider_metadata
-    WHERE string::contains(string::lowercase(raw_title ?? ''), $needle)
-        OR string::contains(string::lowercase(uploader_id ?? ''), $needle)
-        OR string::contains(string::lowercase(uploader_name ?? ''), $needle)
-        OR string::contains(string::lowercase(canonical_url ?? ''), $needle)
-        OR string::contains(string::lowercase(source_url ?? ''), $needle);
+    WHERE string::contains(string::lowercase(<string>(raw_title ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(uploader_id ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(uploader_name ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(canonical_url ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(source_url ?? '')), $needle);
 LET $membership_hits = SELECT VALUE type::record('media_source_identity', string::concat(service, '__', media_id)).library_item_id
     FROM media_source_membership
-    WHERE string::contains(string::lowercase(source_title_snapshot ?? ''), $needle)
-        OR string::contains(string::lowercase(source_url_snapshot ?? ''), $needle);
-LET $tags = SELECT VALUE vv_id FROM tag WHERE string::contains(string::lowercase(name ?? ''), $needle);
+    WHERE string::contains(string::lowercase(<string>(source_title_snapshot ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(source_url_snapshot ?? '')), $needle);
+LET $tags = SELECT VALUE vv_id FROM tag WHERE string::contains(string::lowercase(<string>(name ?? '')), $needle);
 LET $smart_tags = SELECT VALUE vv_id FROM smart_tag
-    WHERE string::contains(string::lowercase(kind ?? ''), $needle)
-        OR string::contains(string::lowercase(value ?? ''), $needle);
+    WHERE string::contains(string::lowercase(<string>(kind ?? '')), $needle)
+        OR string::contains(string::lowercase(<string>(value ?? '')), $needle);
 LET $tag_hits = SELECT VALUE item_id FROM library_item_tag WHERE tag_id IN $tags;
 LET $smart_tag_hits = SELECT VALUE item_id FROM library_item_smart_tag WHERE smart_tag_id IN $smart_tags;
 LET $search_hits = array::distinct(array::flatten([
@@ -253,3 +258,7 @@ mod tests {
         assert_eq!(literal_pattern("도리").as_deref(), Some(r"\x{b3c4}\x{b9ac}"));
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "search_store_tests.rs"]
+mod store_tests;

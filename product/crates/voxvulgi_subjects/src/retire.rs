@@ -10,15 +10,16 @@
 //! Change encoding (the shape of `voxvulgi_sourcebook::bulk::Change`): `subject_state` (tag_id =
 //! the retired subject, item_id empty, "active" -> "deleted" | "merged:<target>"),
 //! `subject_names` (tag_id = the target, `[{name, match}]`), `source_linked` (tag_id = the subject,
-//! item_id = the source key, bool), `member_linked` (tag_id = the group, item_id = the person,
+//! item_id = the source key, bool; WP-0373: the link's value with its added facts for a link
+//! `sourcebook.source.add` made), `member_linked` (tag_id = the group, item_id = the person,
 //! bool), `book_basis` (tag_id = the subject, item_id = the item, `{sources, group_sources,
 //! added}`), `book_hidden` (same ids, bool).
 
 use crate::names::{names_input, names_value, normalise_names};
-use crate::plan::{plan_book, plan_member, plan_source_link, plan_subject_define, plan_subject_state};
+use crate::plan::{plan_book, plan_member, plan_source_link_as, plan_subject_define, plan_subject_state};
 use crate::reads::{book_rows, book_rows_every, groups_of, link_row, links_of, member_row, members_of, sources, subject_row};
-use crate::rows::{BookBasis, BookRow, SubjectRow};
-use crate::schema::{SubjectKind, CHUNK_ITEMS, CHUNK_PAUSE_MS, MAX_CHANGES, MAX_MEMBERS, MAX_NAMES, MAX_SOURCES, RETIRE_COMMAND};
+use crate::rows::{link_state, BookBasis, BookRow, LinkAdded, SourceLinkRow, SubjectRow};
+use crate::schema::{SubjectKind, CHUNK_ITEMS, CHUNK_PAUSE_MS, MAX_CHANGES, MAX_LISTINGS, MAX_MEMBERS, MAX_NAMES, MAX_SOURCES, RETIRE_COMMAND};
 use crate::sync::{concerned_subjects, run_sync_with_changes, save_context, Progress, SyncHost, SyncReport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -114,15 +115,21 @@ impl Run<'_> {
         Ok(saved.applied)
     }
 
-    fn link(&mut self, subject_id: &str, source_key: &str, linked: bool) -> Result<bool, SbError> {
+    /// Sets a link to `linked` with the added facts `added` (None: the row keeps its own), so a
+    /// moved link keeps who added it, its note and its listing mark (WP-0373).
+    fn link(&mut self, subject_id: &str, source_key: &str, linked: bool, added: Option<&LinkAdded>) -> Result<bool, SbError> {
         let port = self.port;
+        let mut before = json!(false);
         let applied = self.save(1, &mut |ctx| {
             let subject = subject_row(port, subject_id)?.ok_or_else(not_found)?;
             let source = sources(port, &[source_key.to_owned()])?.into_iter().next().ok_or_else(|| SbError::new(ErrorCode::NotFound, "A source of this subject is missing; reload."))?;
-            plan_source_link(&subject, &source, link_row(port, subject_id, source_key)?.as_ref(), linked, ctx)
+            let row = link_row(port, subject_id, source_key)?;
+            before = row.as_ref().map_or(json!(false), SourceLinkRow::link_value);
+            plan_source_link_as(&subject, &source, row.as_ref(), linked, added, ctx)
         })?;
         if applied {
-            self.record(Change { tag_id: subject_id.into(), item_id: source_key.into(), field: "source_linked".into(), before: json!(!linked), after: json!(linked) });
+            let after = link_row(port, subject_id, source_key)?.map_or(json!(linked), |r| r.link_value());
+            self.record(Change { tag_id: subject_id.into(), item_id: source_key.into(), field: "source_linked".into(), before, after });
         }
         Ok(applied)
     }
@@ -153,6 +160,17 @@ impl Run<'_> {
         }
         Ok(applied)
     }
+}
+
+/// WP-0373: the added facts a merged link gets on the target. The link counts when the moved
+/// link counts or the target's own linked link does; else it stays a listing. The target's own
+/// facts stay when it is linked already, else the moved link's come along.
+fn moved_facts(moved: &SourceLinkRow, target: Option<&SourceLinkRow>) -> Option<LinkAdded> {
+    let target_linked = target.is_some_and(|t| t.linked);
+    let counts = moved.counts() || target.is_some_and(SourceLinkRow::counts);
+    let (own, theirs) = (target.and_then(SourceLinkRow::added), moved.added());
+    let facts = if target_linked { own.or(theirs) } else { theirs.or(own) };
+    facts.map(|a| LinkAdded { listing: !counts, ..a })
 }
 
 /// `sourcebook.subject.retire` (run kind `subject_retire`): delete (`into` None) or merge into a
@@ -189,11 +207,17 @@ pub fn run_retire(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str, i
         return Err(SbError::new(ErrorCode::TooLarge, format!("{} would have {} names; a subject has at most {MAX_NAMES}. Remove names before merging.", target.name, merged.len())));
     }
     let merged_value = names_value(&normalise_names(&merged)?);
-    let target_links: BTreeSet<String> = links_of(port, into)?.into_iter().filter(|l| l.linked).map(|l| l.source_key).collect();
-    let moving_links: Vec<String> = links_of(port, subject_id)?.into_iter().filter(|l| l.linked).map(|l| l.source_key).collect();
-    let new_links = moving_links.iter().filter(|k| !target_links.contains(*k)).count();
-    if target_links.len() + new_links > MAX_SOURCES {
+    // WP-0373: the 64-source limit holds for the links that count; listings have their own limit
+    let target_rows: BTreeMap<String, SourceLinkRow> = links_of(port, into)?.into_iter().map(|l| (l.source_key.clone(), l)).collect();
+    let moving_rows_links: Vec<SourceLinkRow> = links_of(port, subject_id)?.into_iter().filter(|l| l.linked).collect();
+    let moving_links: Vec<String> = moving_rows_links.iter().map(|l| l.source_key.clone()).collect();
+    let counting: BTreeSet<&String> = target_rows.values().chain(&moving_rows_links).filter(|l| l.counts()).map(|l| &l.source_key).collect();
+    let listed: BTreeSet<&String> = target_rows.values().chain(&moving_rows_links).filter(|l| l.linked && l.is_listing() && !counting.contains(&l.source_key)).map(|l| &l.source_key).collect();
+    if counting.len() > MAX_SOURCES {
         return Err(SbError::new(ErrorCode::TooLarge, format!("{} would have more than {MAX_SOURCES} sources; unlink some before merging.", target.name)));
+    }
+    if listed.len() > MAX_LISTINGS {
+        return Err(SbError::new(ErrorCode::TooLarge, format!("{} would have more than {MAX_LISTINGS} added sources; unlink some before merging.", target.name)));
     }
     // (group, person) pairs to move: a group's members, or a person's groups
     let moving_members: Vec<(String, String)> = match subject.kind {
@@ -243,8 +267,8 @@ pub fn run_retire(port: &dyn StorePort, host: &dyn SyncHost, subject_id: &str, i
             break;
         }
         progress(Progress { phase: "links", done: i as u64, total: moving_links.len() as u64 });
-        run.link(into, key, true)?;
-        run.link(subject_id, key, false)?;
+        run.link(into, key, true, moved_facts(&moving_rows_links[i], target_rows.get(key)).as_ref())?;
+        run.link(subject_id, key, false, None)?;
         report.links_moved += 1;
     }
     // member links
@@ -403,11 +427,13 @@ pub fn plan_undo(port: &dyn StorePort, group: &[Change], identities: &[ItemIdent
             let subject = subject_row(port, &first.tag_id)?.ok_or_else(not_found)?;
             let Some(source) = sources(port, std::slice::from_ref(&first.item_id))?.into_iter().next() else { return since(&mut tally, 1) };
             let row = link_row(port, &first.tag_id, &first.item_id)?;
-            if json!(row.as_ref().is_some_and(|r| r.linked)) != first.after {
+            if row.as_ref().map_or(json!(false), SourceLinkRow::link_value) != first.after {
                 return since(&mut tally, 1);
             }
             tally.changed = 1;
-            Ok((plan_source_link(&subject, &source, row.as_ref(), first.before.as_bool().unwrap_or(false), ctx)?, tally))
+            // WP-0373: the link goes back to what it was, a listing as a listing
+            let (linked, added) = link_state(&first.before).unwrap_or((false, None));
+            Ok((plan_source_link_as(&subject, &source, row.as_ref(), linked, added.as_ref(), ctx)?, tally))
         }
         "member_linked" => {
             let group_row = subject_row(port, &first.tag_id)?.ok_or_else(not_found)?;

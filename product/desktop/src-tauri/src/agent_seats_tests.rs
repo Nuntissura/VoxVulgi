@@ -82,6 +82,43 @@ fn keys(value: &Value) -> Vec<String> {
 }
 
 #[test]
+fn wp0373_public_job_keeps_keys_and_refuses_disabled_or_orphaned_seats() {
+    let k = kit();
+    let env = k.env(false);
+    let lock = fresh();
+    assert_eq!(code(provision_in(&lock, &k.env(true), "agent-1")), "safe_mode");
+    assert_eq!(code(provision_in(&lock, &env, "../bad")), "bad_name");
+    assert!(k.list().is_none());
+    provision_in(&lock, &env, "agent-1").unwrap();
+    let key = k.key("agent-1");
+    let restarted = fresh();
+    provision_in(&restarted, &env, "agent-1").unwrap();
+    assert!(verifies(&restarted, &key));
+    assert_eq!(k.writes.load(Ordering::SeqCst), 2);
+    change_in(&restarted, &env, SeatOp::SetEnabled("agent-1", false)).unwrap();
+    assert_eq!(code(provision_in(&fresh(), &env, "agent-1")), "disabled");
+    k.fail_next(2);
+    assert_eq!(code(provision_in(&restarted, &env, "agent-2")), "seat_not_made");
+    assert_eq!(code(provision_in(&fresh(), &env, "agent-2")), "orphan");
+    assert_eq!(k.writes.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn wp0373_public_job_respects_enabled_limit_and_missing_files() {
+    let k = kit();
+    let env = k.env(false);
+    let lock = fresh();
+    for seat in ["agent-1", "agent-2", "agent-3"] {
+        provision_in(&lock, &env, seat).unwrap();
+    }
+    assert_eq!(code(provision_in(&lock, &env, "agent-4")), "too_many_enabled");
+    assert!(!k.seat_path("agent-4").exists());
+    let other = kit();
+    assert_eq!(code(provision_in(&lock, &other.env(false), "agent-1")), "missing");
+    assert!(other.list().is_none());
+}
+
+#[test]
 fn wp0366_seat_record_formats() {
     let k = kit();
     let env = k.env(false);

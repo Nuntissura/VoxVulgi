@@ -1,3 +1,4 @@
+import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,12 +31,12 @@ const commandOutput = (name: string) => {
 };
 const decision = (id: string) => JSON.stringify(contract.decisions.find((entry: { id: string }) => entry.id === id).decision);
 
-test("new and edited Sourcebook files: no card class, no innerHTML, no focus or scroll moves, no confirm dialogs, no backend events or Media Library page; no locale formatters", () => {
+test("new and edited Sourcebook files: no card class, no innerHTML, no automatic focus or scroll moves, no confirm dialogs, no backend events or Media Library page; no locale formatters", () => {
   for (const { name, text } of files) {
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card|className=\{`[^`]*card/, `${name} must not use card UI`);
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, name);
     assert.doesNotMatch(text, /library_collection_snapshot|library_query_rows|libraryCollection/, name);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
+    assert.doesNotMatch(outsideTabKeyFocus(name, text), /\.focus\(|scrollIntoView|\.scrollTo\(|autoFocus/, name);
     assert.doesNotMatch(text, /window\.confirm|confirm\(/, name);
     assert.doesNotMatch(text, /@tauri-apps\/api\/event|LibraryPage/, name);
     assert.doesNotMatch(text, /\.toLocale(?:String|TimeString|DateString)\s*\(|Intl\.[A-Z]/, `${name} formats numbers and dates without a locale formatter`);
@@ -141,7 +142,7 @@ test("every answer field the UI reads is an answer field of interface.commands (
   const word = (text: string, field: string) => new RegExp(`(^|[^a-z_])(r#)?${field}([^a-z_]|$)`).test(text);
   // Fields MT-04 implemented beyond interface.commands, relayed by the lead on 2026-12-04 ("check your UI against them"):
   // define and a book's first gallery.page answer the update they started. Listed here so the lead can add them to the interface.
-  const RELAYED: Record<string, string[]> = { SubjectDefineAnswer: ["sync_run_id"], GalleryPageAnswer: ["sync_run_id"] };
+  const RELAYED: Record<string, string[]> = { BookRow: ["added_by", "added_verified"], SubjectDefineAnswer: ["sync_run_id"], GalleryPageAnswer: ["sync_run_id"] };
   for (const [type, text] of Object.entries(where)) {
     const fields = fieldsOf(api, type);
     assert.ok(fields.length > 0, type);
@@ -195,6 +196,7 @@ test("the fixed sentences of VV-0361-POLICY-045 word for word", () => {
   assert.equal(bookReason(basis(["k"], [], false)), "from its own source");
   assert.equal(bookReason(basis([], ["k"], false)), "from a group source, named in the title");
   assert.equal(bookReason(basis([], [], true)), "added by you");
+  assert.equal(bookReason({ ...basis([], [], true), added_by: "agent-1", added_verified: true }), "added by agent agent-1");
   const day = (ms: number) => { const date = new Date(ms); return `${date.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()]} ${date.getFullYear()}`; };
   const created = new Date(2026, 11, 4, 9).getTime();
   const upload = new Date(2025, 10, 30, 9).getTime();
@@ -244,9 +246,9 @@ test("the manual has one plain-text 'Subjects and their books' topic right after
   assert.equal(JSON.stringify(manual).includes("Subjects and their books"), true);
 });
 
-test("the Subjects tab comes after Gallery and the page keeps opening on Gallery; Subject ▾ sits before Tag ▾ in the toolbar; the filter line keeps the WP-0360 layout", () => {
+test("the Subjects tab comes after Gallery and the page opens on Tasks; Subject ▾ sits before Tag ▾ in the toolbar; the filter line keeps the WP-0360 layout", () => {
   const page = sourcebook("SourcebookPage.tsx");
-  assert.match(page, /useState<SourcebookTab>\("calendar"\)/); // WP-0362: the page opens on Calendar
+  assert.match(page, /useState<SourcebookTab>\("tasks"\)/);
   assert.ok(page.indexOf('tabButton("gallery", "Gallery", SB_IDS.tab)') < page.indexOf('tabButton("subjects", "Subjects", SB_IDS.tabSubjects)'));
   const gallery = sourcebook("Gallery.tsx");
   const strip = gallery.slice(gallery.indexOf('<div className="sb-strip">'), gallery.indexOf("</div>\n    <FacialFolderBar"));

@@ -116,7 +116,7 @@ impl<'a> ChunkWriter<'a> {
             let mut plan = || -> Result<PlanOutcome, SbError> {
                 let ctx = SaveContext {
                     save_id: host.new_ids(1).remove(0), op_id: op_id.clone(), op_hash: op_hash.clone(), actor: gate.actor.clone(), actor_verified: gate.actor_verified,
-                    at_ms: voxvulgi_kernel::now_ms(),
+                    at_ms: gate.now_ms,
                 };
                 let merged = merge_plans(parts(&port, &ctx)?, json!({}))?;
                 saved = Saved::default();

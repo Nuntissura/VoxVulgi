@@ -198,7 +198,7 @@ pub(crate) fn get(host: &Host, input: &Value) -> Result<Value, SbError> {
     let entries = reads::list_subjects(port, true, true)?;
     // Only active groups and members are listed; a retired one's link row stays (D1, Undo brings it back).
     let pick = |ids: &[String]| entries.iter().filter(|e| e.state == "active" && ids.contains(&e.subject_id)).collect::<Vec<_>>();
-    let links = reads::links_of(port, &id)?;
+    let links: Vec<_> = reads::links_of(port, &id)?.into_iter().filter(|l| !l.is_listing()).collect(); // WP-0373: sourcebook.sources.list serves the listings
     let keys: Vec<String> = links.iter().map(|l| l.source_key.clone()).collect();
     let (sources, subs) = (reads::sources(port, &keys)?, subscriptions(host)?);
     let rows: Vec<Value> = links.iter().map(|link| {
@@ -423,14 +423,11 @@ pub(crate) fn book_set(host: &Host, input: &Value, op: &OperationId, actor: &str
 pub(crate) fn item_books(host: &Host, item_id: &str) -> Result<(Value, Value), SbError> {
     let port = host.port();
     let books = reads::item_books(port, item_id)?;
-    let mut keys: Vec<String> = books.iter().flat_map(|b| b.basis.sources.iter().chain(&b.basis.group_sources).cloned()).collect();
+    let mut keys: Vec<String> = books.iter().flat_map(|b| b.book.basis.sources.iter().chain(&b.book.basis.group_sources).cloned()).collect();
     keys.sort();
     keys.dedup();
     let sources: Vec<Value> = reads::sources(port, &keys)?.into_iter()
         .map(|s| json!({"source_key": s.source_key, "label": s.label, "service": s.service})).collect();
-    let books: Vec<Value> = books.into_iter().map(|b| json!({
-        "subject_id": b.subject_id, "in_book": b.in_book, "basis": b.basis, "hidden_in_book": b.hidden_in_book,
-        "when_ms": b.book_when_ms, "when_basis": b.when_basis, "upload_at_ms": b.upload_at_ms, "rev": b.rev,
-    })).collect();
+    let books: Vec<Value> = books.iter().map(|b| b.answer()).collect();
     Ok((json!(books), json!(sources)))
 }

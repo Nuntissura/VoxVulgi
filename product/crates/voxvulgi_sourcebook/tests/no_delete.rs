@@ -77,3 +77,66 @@ fn wp0361_no_delete_or_remove_in_sourcebook_crates() {
     assert!(bad.is_empty(), "DELETE or REMOVE statements: {bad:#?}");
     assert_eq!(offending("const UNLINK: &str = \"DELETE sb_source_link WHERE subject_id = $s;\";").len(), 1);
 }
+
+/// The one source file that may name such statements: the kernel's schema check, whose own tests
+/// list the statements it refuses.
+const REFUSED_STATEMENT_FIXTURES: &str = "voxvulgi_kernel/src/schema.rs";
+
+/// Every crate folder under `crates` with a `src` (name, src).
+fn crate_sources(crates: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(crates).unwrap().flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().join("src")))
+        .filter(|(_, src)| src.is_dir())
+        .collect();
+    out.sort();
+    out
+}
+
+/// DELETE or REMOVE statements in the sources of every crate under `crates`, but for the one
+/// fixtures file.
+fn workspace_hits(crates: &Path) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (name, src) in crate_sources(crates) {
+        let mut files = Vec::new();
+        sources(&src, &mut files);
+        for file in &files {
+            let inside = format!("{name}/{}", file.strip_prefix(&src).map_or_else(|_| file.display().to_string(), |p| format!("src/{}", p.display()).replace('\\', "/")));
+            if inside == REFUSED_STATEMENT_FIXTURES {
+                continue;
+            }
+            let text = std::fs::read_to_string(file).unwrap();
+            bad.extend(offending(&text).into_iter().map(|hit| format!("{inside}: {hit}")));
+        }
+    }
+    bad
+}
+
+/// WP-0373 (decision standing-rule, A07): the scan covers the `src` of every crate of the
+/// workspace, so a new crate (the toolbox was the first to be missed) is covered without being
+/// named here. A day counter of an earlier day stays; nothing deletes it.
+#[test]
+fn wp0373_no_delete_or_remove_in_any_workspace_crate() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let names: Vec<String> = crate_sources(&crates).into_iter().map(|(n, _)| n).collect();
+    for name in ["voxvulgi_toolbox", "voxvulgi_pages", "voxvulgi_budget", "voxvulgi_sourcebook_host", "voxvulgi_walks", "voxvulgi_gates", "voxvulgi_adopt", "voxvulgi_calendar", "voxvulgi_journal", "voxvulgi_kernel", "vv"] {
+        assert!(names.iter().any(|n| n == name), "{name} is scanned: {names:?}");
+    }
+    assert!(names.len() >= 18, "{names:?}");
+    let bad = workspace_hits(&crates);
+    assert!(bad.is_empty(), "DELETE or REMOVE statements: {bad:#?}");
+    // the fixtures file exists and is the reason for its exception
+    let fixtures = std::fs::read_to_string(crates.join(REFUSED_STATEMENT_FIXTURES)).unwrap();
+    assert!(!offending(&fixtures).is_empty(), "{REFUSED_STATEMENT_FIXTURES} no longer needs its exception");
+    // the scan finds a statement planted in a crate nobody named (a copy in the cargo target folder, left in place)
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let planted = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wp0373_no_delete_{}_{nanos}", std::process::id()));
+    std::fs::create_dir_all(planted.join("some_new_crate").join("src")).unwrap();
+    std::fs::create_dir_all(planted.join("voxvulgi_kernel").join("src")).unwrap();
+    let statement = "pub const PRUNE: &str = \"IF $x { DELETE sb_meta WHERE kind = 'toolbox_day' AND day < $d RETURN NONE; };\";\n";
+    std::fs::write(planted.join("some_new_crate").join("src").join("budget.rs"), statement).unwrap();
+    std::fs::write(planted.join("voxvulgi_kernel").join("src").join("schema.rs"), statement).unwrap();
+    std::fs::write(planted.join("voxvulgi_kernel").join("src").join("other.rs"), statement).unwrap();
+    let found = workspace_hits(&planted);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(found[0].starts_with("some_new_crate/src/budget.rs: DELETE sb_meta") && found[1].starts_with("voxvulgi_kernel/src/other.rs: DELETE sb_meta"), "{found:#?}");
+}

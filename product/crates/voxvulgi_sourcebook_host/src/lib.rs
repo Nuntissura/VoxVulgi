@@ -25,6 +25,7 @@ mod calendar;
 mod collections;
 mod facial;
 mod fetch;
+mod search;
 mod gallery;
 mod items;
 mod journal_service;
@@ -39,6 +40,7 @@ mod schema;
 mod subjects;
 mod upkeep;
 mod walks;
+mod videos;
 #[cfg(test)]
 mod store_tests;
 
@@ -58,6 +60,9 @@ use voxvulgi_journal::Journal;
 
 pub use voxvulgi_sourcebook::gallery_plans::{plan_statements, KIND_INDEX};
 pub use journal_service::DataDirStatus;
+pub use voxvulgi_adopt::filing;
+pub use voxvulgi_kernel::store_ext::read_last as read_store_rows;
+pub use voxvulgi_subjects::book_key;
 pub use register::{register_by_hash, RegisterFile, RegisterOutcome};
 pub use schema::{RepairReport, SchemaReport, REPAIR_BUDGET};
 pub use fetch::{parse_fixture_origins, FetchSetup};
@@ -135,12 +140,28 @@ pub struct Host {
     /// WP-0361: set by `start_upkeep` (called only where the queue runs): book-open syncs start
     /// only then, so never in Safe Mode (VV-0361-TD-015).
     pub(crate) queue_runs: AtomicBool,
+    pub(crate) video_workers: OnceLock<Weak<voxvulgi_engine::surreal_trial_workers::SurrealTrialWorkers>>,
     /// WP-0367: the installed Fetcher, the capture check's unfinished flag and per-job capture counts.
     pub(crate) fetch: fetch::FetchState,
 }
 
 impl Host {
-    pub(crate) fn port(&self) -> &dyn StorePort {
+    pub fn sorter_paths(&self) -> (std::path::PathBuf, std::path::PathBuf, bool) {
+        (journal_service::data_root(&self.paths), self.paths.base_dir.join("sourcebook").join("sorter"), self.profile.isolated())
+    }
+    pub fn frame_paths(&self) -> &AppPaths { &self.paths }
+    pub fn register_frame(&self, file: &RegisterFile) -> Result<RegisterOutcome, SbError> {
+        register::register_one(self, &self.store, &self.paths, file, true)
+    }
+    pub fn check_bucket_subject(&self, id: &str) -> Result<(), SbError> {
+        let rows: Vec<String> = voxvulgi_kernel::store_ext::read_last(self.port(), "SELECT VALUE subject_id FROM type::record('sb_subject', $key) WHERE sb_state = 'active';", serde_json::json!({"key":id}))?;
+        if rows.is_empty() { return Err(SbError::invalid_input("Choose an existing subject.")); }
+        Ok(())
+    }
+    pub fn accepted_originals(&self) -> Result<Vec<serde_json::Value>, SbError> {
+        voxvulgi_kernel::store_ext::read_last(self.port(), "SELECT scrape_id, book_key, job_id FROM sb_picture_review WHERE decision = 'accepted';", serde_json::json!({}))
+    }
+    pub fn port(&self) -> &dyn StorePort {
         self.store.as_ref()
     }
 
@@ -159,18 +180,14 @@ impl Host {
         ALL.get_or_init(|| registry::all().copied().collect())
     }
 
-    pub fn serves(command: &str) -> bool {
-        registry::descriptor(command).is_some()
-    }
+    pub fn serves(command: &str) -> bool { registry::descriptor(command).is_some() }
 
     /// Write and proof commands follow `actions_enabled`.
     pub fn mutates(command: &str) -> bool {
         registry::descriptor(command).is_some_and(|d| d.effect.mutates())
     }
 
-    pub fn profile(&self) -> ProfileKind {
-        self.profile
-    }
+    pub fn profile(&self) -> ProfileKind { self.profile }
 
     /// Descriptors this profile serves: proof commands only on the isolated `--agent-headless`
     /// copy; write and proof commands only while `actions_enabled`.
@@ -183,35 +200,23 @@ impl Host {
         registry::listed(profile, actions_enabled)
     }
 
-    pub fn dispatch(&self, request: CommandRequest) -> Result<Value, SbError> {
-        registry::dispatch(self, request)
-    }
+    pub fn dispatch(&self, request: CommandRequest) -> Result<Value, SbError> { registry::dispatch(self, request) }
 
     /// Cancels a save still waiting for the save gate.
-    pub fn cancel(&self, operation_id: &str) -> bool {
-        self.operations.cancel(operation_id.trim()).0
-    }
+    pub fn cancel(&self, operation_id: &str) -> bool { self.operations.cancel(operation_id.trim()).0 }
 
-    pub fn data_dir_status(&self) -> DataDirStatus {
-        journal_service::data_dir_status(self)
-    }
+    pub fn data_dir_status(&self) -> DataDirStatus { journal_service::data_dir_status(self) }
 
     pub fn data_dir_set(&self, path: &str, create_if_missing: bool) -> Result<DataDirStatus, SbError> {
         journal_service::data_dir_set(self, Some(path), create_if_missing)
     }
 
-    pub fn data_dir_use_default(&self, create_if_missing: bool) -> Result<DataDirStatus, SbError> {
-        journal_service::data_dir_set(self, None, create_if_missing)
-    }
+    pub fn data_dir_use_default(&self, create_if_missing: bool) -> Result<DataDirStatus, SbError> { journal_service::data_dir_set(self, None, create_if_missing) }
 
     /// Starts the mirror catch-up thread (reads the primary's files only; no database user).
-    pub fn start_background(self: &Arc<Self>) {
-        journal_service::start_mirror(self);
-    }
+    pub fn start_background(self: &Arc<Self>) { journal_service::start_mirror(self); }
 
-    /// Starts the daily upkeep thread (removal check, then picture hashing; first run 10 minutes
-    /// after start, then every 24 hours). Called from publish only where the queue runs, so never
-    /// in Safe Mode.
+    /// With workers only: removal check then picture hashing after 10 minutes, then every 24 hours.
     pub fn start_upkeep(self: &Arc<Self>) {
         self.queue_runs.store(true, Ordering::SeqCst);
         upkeep::start(self);
@@ -219,9 +224,18 @@ impl Host {
 
     /// WP-0367: builds and installs the Sourcebook fetch ports (never fails the start); answers the Fetcher's info.
     pub fn install_fetch(self: &Arc<Self>, setup: FetchSetup) -> Result<Value, String> { fetch::install(self, setup) }
+    /// WP-0373: whether the operator paused Sourcebook fetching (None: the store did not answer).
+    pub fn fetch_paused(&self) -> Option<bool> { self.fetch.paused.get(self.port()) }
+    pub fn fetch_live_enabled(&self) -> Option<bool> {
+        (self.profile == ProfileKind::Installed).then(|| voxvulgi_kernel::fetch::live_enabled(self.port()).ok()).flatten()
+    }
+    pub fn prepare_public_job(&self, provision: impl FnOnce() -> Result<(), SbError>) -> Result<(), SbError> {
+        if self.profile != ProfileKind::Installed || !self.fetch_saves_ready() { return Err(SbError::new(ErrorCode::NotPermitted, "Public jobs require the installed profile with saves enabled.")); }
+        voxvulgi_toolbox::prepare_public_job(self.port(), provision)
+    }
+    pub fn fetch_saves_ready(&self) -> bool { self.saves.get().0 }
 
-    /// "Start new safety copy…": served only while the safety copy belongs to another library or
-    /// is not available; the chosen folder must be absent or empty.
+    /// New copy in an empty/absent folder, only if the existing copy is unavailable or belongs to another library.
     pub fn data_dir_start_new(&self, path: &str, create_if_missing: bool) -> Result<DataDirStatus, SbError> {
         binding::start_new(self, path, create_if_missing)
     }

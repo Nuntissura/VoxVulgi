@@ -127,6 +127,16 @@ pub struct SourceRow {
     pub via: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub state: String,
+    /// WP-0373: who added the source with `sourcebook.source.add` and when (none for a source
+    /// from a subscription or an old job).
+    #[serde(default)]
+    pub added_by: Option<String>,
+    #[serde(default)]
+    pub added_at_ms: Option<i64>,
+    /// True when `added_by` is a verified seat or the operator's window, false for a name a
+    /// bridge-token caller declared itself.
+    #[serde(default)]
+    pub added_verified: Option<bool>,
     #[serde(default)]
     pub rev: u64,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -138,9 +148,59 @@ pub struct SourceRow {
 }
 
 impl SourceRow {
-    /// `source.def`'s after: `{profile_id, label, via, state}`.
+    /// `source.def`'s after: `{profile_id, label, via, state}`, plus `{added_by, added_at_ms,
+    /// added_verified}` for an added source (WP-0373).
     pub fn def_value(&self) -> Value {
-        json!({"profile_id": self.profile_id, "label": self.label, "via": self.via, "state": self.state})
+        let mut def = json!({"profile_id": self.profile_id, "label": self.label, "via": self.via, "state": self.state});
+        if let Some(by) = &self.added_by {
+            def["added_by"] = json!(by);
+            def["added_at_ms"] = json!(self.added_at_ms);
+            def["added_verified"] = json!(self.added_verified.unwrap_or(false));
+        }
+        def
+    }
+
+    /// WP-0373: true for a source only an agent or the operator listed (no subscription and no old
+    /// job stands behind it). Whether a source counts for a subject is decided per link
+    /// ([`SourceLinkRow::counts`]).
+    pub fn listed_only(&self) -> bool {
+        matches!(self.via.as_str(), "agent" | "operator")
+    }
+}
+
+/// WP-0373: the added facts of a link made by `sourcebook.source.add`: who added the source to
+/// the subject (`added_verified`: a verified seat or the operator's window), how (`via`: `agent`
+/// or `operator`), when, the note, and whether the link is a listing (it changes no book, colour
+/// or count) or was linked by the operator since.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAdded {
+    pub added_by: String,
+    pub added_at_ms: i64,
+    #[serde(default)]
+    pub added_verified: bool,
+    #[serde(default)]
+    pub via: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub listing: bool,
+}
+
+/// `source.link`'s after: the linked flag, or for a link with added facts
+/// `{linked, added_by, added_at_ms, added_verified, via, note, listing}` (WP-0373).
+pub fn link_value(linked: bool, added: Option<&LinkAdded>) -> Value {
+    match added {
+        None => json!(linked),
+        Some(a) => json!({"linked": linked, "added_by": a.added_by, "added_at_ms": a.added_at_ms, "added_verified": a.added_verified, "via": a.via, "note": a.note, "listing": a.listing}),
+    }
+}
+
+/// A `source.link` after read back: `(linked, added facts)`; None for a value of another shape.
+pub fn link_state(value: &Value) -> Option<(bool, Option<LinkAdded>)> {
+    match value {
+        Value::Bool(linked) => Some((*linked, None)),
+        Value::Object(_) => Some((value["linked"].as_bool()?, Some(serde_json::from_value(value.clone()).ok()?))),
+        _ => None,
     }
 }
 
@@ -156,6 +216,21 @@ pub struct SourceLinkRow {
     /// `{subscriptions, members, in_library, not_downloaded, dated}` of the last sync that changed it.
     #[serde(default)]
     pub sync: Value,
+    /// WP-0373: set when the link was made by `sourcebook.source.add` ([`LinkAdded`]).
+    #[serde(default)]
+    pub added_by: Option<String>,
+    #[serde(default)]
+    pub added_at_ms: Option<i64>,
+    #[serde(default)]
+    pub added_verified: Option<bool>,
+    #[serde(default)]
+    pub added_via: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    /// True for a listing: linked by `sourcebook.source.add` only, so it brings nothing into a
+    /// book and counts for no colour, depth or number until the operator links it.
+    #[serde(default)]
+    pub listing: Option<bool>,
     #[serde(default)]
     pub rev: u64,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -164,6 +239,32 @@ pub struct SourceLinkRow {
     pub last_op_id: Option<String>,
     #[serde(default)]
     pub last_op_hash: Option<String>,
+}
+
+impl SourceLinkRow {
+    /// The added facts of a link made by `sourcebook.source.add` (WP-0373).
+    pub fn added(&self) -> Option<LinkAdded> {
+        self.added_by.as_ref().map(|by| LinkAdded {
+            added_by: by.clone(), added_at_ms: self.added_at_ms.unwrap_or(0), added_verified: self.added_verified.unwrap_or(false),
+            via: self.added_via.clone().unwrap_or_default(), note: self.note.clone(), listing: self.is_listing(),
+        })
+    }
+
+    /// A listing of `sourcebook.source.add` (linked or not).
+    pub fn is_listing(&self) -> bool {
+        self.listing == Some(true)
+    }
+
+    /// Linked and not a listing: the link brings the source into the subject's book, colours,
+    /// depth and counts (VV-0373-TD-003).
+    pub fn counts(&self) -> bool {
+        self.linked && !self.is_listing()
+    }
+
+    /// `source.link`'s after for this row ([`link_value`]).
+    pub fn link_value(&self) -> Value {
+        link_value(self.linked, self.added().as_ref())
+    }
 }
 
 /// Why an item is in a book: sources of the subject, group sources whose item names the person,
@@ -275,15 +376,15 @@ pub fn book_key(subject_id: &str, item_id: &str) -> String {
 
 pub const SUBJECT_COLS: &str = "subject_id, kind, names, name, name_fold, begin_date, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash";
 pub const MEMBER_COLS: &str = "group_id, person_id, linked, rev, field_save, last_op_id, last_op_hash";
-pub const SOURCE_COLS: &str = "source_key, service, profile_link, profile_id, label, via, state, rev, field_save, last_op_id, last_op_hash";
-pub const LINK_COLS: &str = "subject_id, source_key, linked, synced_at_ms, sync, rev, field_save, last_op_id, last_op_hash";
+pub const SOURCE_COLS: &str = "source_key, service, profile_link, profile_id, label, via, state, added_by, added_at_ms, added_verified, rev, field_save, last_op_id, last_op_hash";
+pub const LINK_COLS: &str = "subject_id, source_key, linked, synced_at_ms, sync, added_by, added_at_ms, added_verified, added_via, note, listing, rev, field_save, last_op_id, last_op_hash";
 pub const BOOK_COLS: &str = "subject_id, item_id, basis, in_book, hidden_in_book, book_when_ms, when_basis, upload_at_ms, item_created_at_ms, rev, field_save, last_op_id, last_op_hash";
 
 /// Rows by record key, params `{keys}`; missing records are absent.
 pub const READ_SUBJECTS_SQL: &str = "SELECT subject_id, kind, names, name, name_fold, begin_date, sb_state, merged_into, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_subject', $k)) WHERE subject_id != NONE;";
 pub const READ_MEMBERS_SQL: &str = "SELECT group_id, person_id, linked, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_member', $k)) WHERE group_id != NONE;";
-pub const READ_SOURCES_SQL: &str = "SELECT source_key, service, profile_link, profile_id, label, via, state, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_source', $k)) WHERE source_key != NONE;";
-pub const READ_LINKS_SQL: &str = "SELECT subject_id, source_key, linked, synced_at_ms, sync, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_source_link', $k)) WHERE subject_id != NONE;";
+pub const READ_SOURCES_SQL: &str = "SELECT source_key, service, profile_link, profile_id, label, via, state, added_by, added_at_ms, added_verified, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_source', $k)) WHERE source_key != NONE;";
+pub const READ_LINKS_SQL: &str = "SELECT subject_id, source_key, linked, synced_at_ms, sync, added_by, added_at_ms, added_verified, added_via, note, listing, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_source_link', $k)) WHERE subject_id != NONE;";
 pub const READ_BOOK_SQL: &str = "SELECT subject_id, item_id, basis, in_book, hidden_in_book, book_when_ms, when_basis, upload_at_ms, item_created_at_ms, rev, field_save, last_op_id, last_op_hash FROM $keys.map(|$k| type::record('sb_book_item', $k)) WHERE subject_id != NONE;";
 /// Subject note rows by record key (`subject.<subject_id>`).
 pub const READ_SUBJECT_NOTES_SQL: &str = "SELECT target_id, text, rev, field_save, last_op_id, last_op_hash, updated_at_ms FROM $keys.map(|$k| type::record('sb_note', $k)) WHERE target_kind = 'subject';";
@@ -389,7 +490,7 @@ pub fn read_repair_rows(port: &dyn StorePort, keys: &[(EntryKind, String)]) -> R
         put(EntryKind::SourceDef, &row.source_key, row.field_save.get("source_def"), row.def_value(), row.rev);
     }
     for row in link_rows(port, &list(links))? {
-        put(EntryKind::SourceLink, &link_key_of(&row.subject_id, &row.source_key), row.field_save.get("source_linked"), json!(row.linked), row.rev);
+        put(EntryKind::SourceLink, &link_key_of(&row.subject_id, &row.source_key), row.field_save.get("source_linked"), row.link_value(), row.rev);
     }
     for row in book_rows_by_key(port, &list(books))? {
         let key = book_key(&row.subject_id, &row.item_id);
@@ -431,5 +532,24 @@ mod tests {
         assert_eq!(link.source_key, key);
         let source: SourceRow = serde_json::from_value(json!({"source_key": hyphenated, "service": "youtube", "profile_link": "youtube:@x"})).unwrap();
         assert_eq!(source.source_key, key);
+        // WP-0373: a row written before the added fields reads with none, counts, and keeps its shapes
+        assert_eq!((source.added_by.clone(), source.added_at_ms, source.added_verified, link.added(), source.listed_only()), (None, None, None, None, false));
+        assert_eq!(source.def_value(), json!({"profile_id": null, "label": "", "via": "", "state": ""}));
+        assert!(link.counts() && !link.is_listing());
+        assert_eq!(link.link_value(), json!(true));
+        let added: SourceRow = serde_json::from_value(json!({"source_key": key, "service": "site", "profile_link": "site:https://a.example", "via": "agent", "state": "listed", "added_by": "seat-1", "added_at_ms": 5, "added_verified": true})).unwrap();
+        assert_eq!(added.def_value(), json!({"profile_id": null, "label": "", "via": "agent", "state": "listed", "added_by": "seat-1", "added_at_ms": 5, "added_verified": true}));
+        assert!(added.listed_only());
+        // a listing: linked, with its added facts, and it does not count; the same facts with the mark cleared count
+        let facts = LinkAdded { added_by: "seat-1".into(), added_at_ms: 5, added_verified: true, via: "agent".into(), note: Some("2004-02-29".into()), listing: true };
+        let mut link: SourceLinkRow = serde_json::from_value(json!({"subject_id": "s", "source_key": key, "linked": true, "added_by": "seat-1", "added_at_ms": 5, "added_verified": true, "added_via": "agent", "note": "2004-02-29", "listing": true})).unwrap();
+        assert_eq!((link.added(), link.counts(), link.is_listing()), (Some(facts.clone()), false, true));
+        let value = json!({"linked": true, "added_by": "seat-1", "added_at_ms": 5, "added_verified": true, "via": "agent", "note": "2004-02-29", "listing": true});
+        assert_eq!((link.link_value(), link_state(&value)), (value, Some((true, Some(facts.clone())))));
+        link.listing = Some(false);
+        assert!(link.counts() && link.link_value()["listing"] == false && link.added().unwrap().added_by == "seat-1");
+        link.linked = false;
+        assert_eq!((link.counts(), link.link_value()["linked"].clone()), (false, json!(false)));
+        assert_eq!((link_state(&json!(false)), link_state(&json!(true)), link_state(&json!("yes")), link_state(&json!({"added_by": "x"}))), (Some((false, None)), Some((true, None)), None, None));
     }
 }

@@ -4,6 +4,7 @@ import { SubjectPage } from "./SubjectPage";
 import { SB_IDS, groupDigits, idFor } from "./galleryModel";
 import { SUBJECT_KINDS, defineSubject, isSimilarAnswer, toSourcebookError, type SubjectEntry, type SubjectKind } from "./sourcebookApi";
 import { KIND_WORDS, duplicateQuestion, refIds, sortedSubjects, sourceCount, subjectById, subjectLabel, subjectsText } from "./subjectCatalog";
+import { listedCount, sourcesCellText, type WithListed } from "./sourcesApi";
 import { tidyTagName } from "./tagCatalog";
 
 /**
@@ -109,7 +110,7 @@ export function SubjectsTab({ gallery, visible, openId, onOpenSubject, onOpenBoo
             <td><button type="button" className="sb-rowbtn" data-agent-action-id={idFor(SB_IDS.subjectsRow, entry.subject_id)} data-agent-effect-class="read_only" onClick={() => open(entry)}>{subjectLabel(catalog, entry)}</button></td>
             <td>{KIND_WORDS[entry.kind] ?? entry.kind}</td>
             <td>{related(entry)}</td>
-            <td className="sb-num">{groupDigits(sourceCount(entry))}</td>
+            <td className="sb-num">{sourcesCellText(sourceCount(entry), listedCount(entry as WithListed))}</td>
             <td className="sb-num">{entry.items == null ? "–" : groupDigits(entry.items)}</td>
           </tr>)}
           {!entries.length && !row ? <tr><td colSpan={5} className="sb-muted">{!catalog.loaded ? "Loading…" : text.trim() ? "Nothing matches." : "No subjects yet. New subject… makes the first one: a person, a group, a brand or anything else."}</td></tr> : null}

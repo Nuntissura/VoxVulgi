@@ -28,12 +28,14 @@ function typeFields(name: string): string[] {
 }
 const sorted = (values: string[]) => [...new Set(values)].sort();
 
-test("A27: every string of interface.options and interface.window_commands.errors is in agentSeatsApi.ts word for word", async () => {
+test("A27: every string of interface.options (including the WP-0373 seat intro) and interface.window_commands.errors is in agentSeatsApi.ts word for word", async () => {
   const { SEAT_WORDS, SEAT_ERRORS } = await import("../src/features/agentSeats/agentSeatsApi.ts");
-  assert.deepEqual({ ...SEAT_WORDS }, contract.interface.options);
+  const toolbox = JSON.parse(read("..", "..", "governance", "workflow", "work_packets", "WP-0373_SOURCEBOOK_AGENT_TOOLBOX_v1.json"));
+  const options = { ...contract.interface.options, intro: toolbox.interface.seat_intro };
+  assert.deepEqual({ ...SEAT_WORDS }, options);
   const errors = Object.fromEntries(windowCommands.errors.map((entry: { code: string; message: string }) => [entry.code, entry.message]));
   assert.deepEqual({ ...SEAT_ERRORS }, errors);
-  for (const [key, value] of Object.entries(contract.interface.options as Record<string, string>)) assert.ok(api.includes(`${key}: ${JSON.stringify(value)},`), key);
+  for (const [key, value] of Object.entries(options as Record<string, string>)) assert.ok(api.includes(`${key}: ${JSON.stringify(value)},`), key);
   for (const [code, message] of Object.entries(errors)) assert.ok(api.includes(`${code}: ${JSON.stringify(message)},`), code);
   assert.match(api, /export const AGENT_SEATS_POLL_MS = 5_000;/);
   assert.match(contract.interface.options_note, /every 5000 ms while mounted/);

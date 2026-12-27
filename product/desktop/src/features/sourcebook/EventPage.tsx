@@ -4,7 +4,7 @@ import type { GalleryPageAnswer } from "./galleryCollection";
 import { SB_IDS, groupDigits, idFor, type GalleryItem } from "./galleryModel";
 import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sourcebookApi";
 import { sortedSubjects, subjectById, subjectLabel, type SubjectCatalogState } from "./subjectCatalog";
-import { EventAttachments } from "./EventAttachments";
+import { EventAttachments, EventHandIn } from "./EventAttachments";
 import { EventDepth } from "./EventDepth";
 import { CalendarTile, TILE_PAGE, useItemTiles, type CalendarStatus, type SetStatus } from "./UnplacedShelf";
 import {
@@ -26,6 +26,7 @@ import {
   setPlacement,
   startEventRetire,
   stateWords,
+  timelineLabels,
   todayOf,
   undoRun,
   videosWord,
@@ -134,8 +135,9 @@ export function defineOfFields(event: EventGetAnswer, fields: EventFields, clock
 }
 
 /** The header's state words: "Confirmed", "Unconfirmed, from your old job", "From your notes", "Unconfirmed". */
-export function pageStateText(event: Pick<EventGetAnswer, "confirm_state" | "origin">): { text: string; tone: string } {
+export function pageStateText(event: Pick<EventGetAnswer, "confirm_state" | "origin" | "timeline_state">): { text: string; tone: string } {
   if (event.origin === "vault") return { text: event.confirm_state === "confirmed" ? "From your notes · Confirmed" : "From your notes", tone: "sb-state-grey" };
+  if (event.timeline_state) return { text: timelineLabels[event.timeline_state], tone: event.timeline_state === "verified" ? "sb-state-ok" : "sb-state-warn" };
   if (event.confirm_state === "confirmed") return { text: "Confirmed", tone: "sb-state-ok" };
   return { text: event.origin === "job" ? "Unconfirmed, from your old job" : "Unconfirmed", tone: "sb-state-warn" };
 }
@@ -296,7 +298,7 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
       {listed ? <>
         {event.confirm_state === "confirmed"
           ? <button type="button" disabled={busy} data-agent-action-id={SB_IDS.eventUnconfirm} data-agent-effect-class="reversible_state_change" onClick={() => void setConfirmed(false)}>Mark unconfirmed</button>
-          : <button type="button" className="btn-primary" disabled={busy} data-agent-action-id={SB_IDS.eventConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void setConfirmed(true)}>Confirm</button>}
+          : <button type="button" className="btn-primary" disabled={busy || event.can_confirm === false} data-agent-action-id={SB_IDS.eventConfirm} data-agent-effect-class="reversible_state_change" onClick={() => void setConfirmed(true)}>Confirm</button>}
         <button type="button" disabled={busy} aria-expanded={asking === "delete"} data-agent-action-id={SB_IDS.eventDelete} data-agent-effect-class="reversible_state_change" onClick={() => setAsking(asking === "delete" ? null : "delete")}>Delete</button>
         <button type="button" disabled={busy} aria-expanded={asking === "merge"} data-agent-action-id={SB_IDS.eventMerge} data-agent-effect-class="reversible_state_change" onClick={() => setAsking(asking === "merge" ? null : "merge")}>Merge into…</button>
       </> : null}
@@ -310,17 +312,22 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
     {statusLine}
     <div className="sb-evbody" ref={tileState.gridRef} role="region" aria-label="Event" data-agent-scroll-region="true" data-testid="sb-event-body">
       <section className="sb-evsec" aria-label="Fields">
-        {vault ? <p className="sb-vaultnote">From your notes: edit it in your notes. Here you can change its subjects, confirm it and place pictures.</p> : null}
+        {vault ? <p className="sb-vaultnote">Imported from your notes. The original fields are read-only. Subject and picture changes stay in VoxVulgi.</p> : null}
+        {event.career_phase || event.published_on || event.evidence_url ? <div className="sb-fgrid">
+          {event.career_phase && <><span className="sb-fk">Career phase</span><span className="sb-ro sb-span3">{event.career_phase}</span></>}
+          {event.published_on && <><span className="sb-fk">Published</span><span className="sb-ro sb-span3">{event.published_on}</span></>}
+          {event.evidence_url && <><span className="sb-fk">Evidence</span><span className="sb-ro sb-span3" style={{ overflowWrap: "anywhere" }}>{event.evidence_url}</span></>}
+        </div> : null}
         {fields ? <EventFieldsForm event={event} fields={fields} editable={event.editable && !vault && listed} vault={vault} when={when} gallery={g} busy={busy} problem={problem}
           onChange={setFields} onSave={() => void save(fields)} /> : null}
       </section>
-      <EventDepth eventId={event.event_id} readKey={key} clock={clock} />
+      <EventDepth sourceCount={event.source_count} eventId={event.event_id} readKey={key} clock={clock} />
       {event.by_date > 0 ? <section className="sb-evsec" aria-label="By date">
         <h3>By date</h3>
         <div className="sb-bdline" data-testid="sb-event-bydate">
           <span className="sb-bd">{groupDigits(event.by_date)} placed by date</span>
           {event.by_date_named > 0 ? <><span className="sb-sep">·</span><span>{groupDigits(event.by_date_named)} name this event</span>
-            <button type="button" className="sb-btn-small" disabled={busy} data-agent-action-id={SB_IDS.eventConfirmNamed} data-agent-effect-class="reversible_state_change" onClick={() => void confirmNamed()}>Confirm {groupDigits(event.by_date_named)}</button></> : null}
+            <button type="button" className="sb-btn-small" disabled={busy || event.can_confirm === false} data-agent-action-id={SB_IDS.eventConfirmNamed} data-agent-effect-class="reversible_state_change" onClick={() => void confirmNamed()}>Confirm {groupDigits(event.by_date_named)}</button></> : null}
           {others > 0 ? <button type="button" className="sb-btn-small" aria-pressed={byDateOnly} data-agent-action-id={SB_IDS.eventLookOthers} data-agent-effect-class="read_only"
             onClick={() => { if (byDateOnly) { setByDateOnly(false); return; } setByDateOnly(true); tileState.setViewer({ index: 0, slideshow: false }); }}>Look at the {groupDigits(others)} others</button> : null}
         </div>
@@ -333,6 +340,9 @@ export function EventPage({ eventId, gallery: g, visible, onBack, onChanged, set
         </div>
         {!tiles.loading && !tiles.error && shownTiles.length === 0 ? <p className="sb-muted">{tiles.key === key && listed ? "No pictures on this event yet." : "(no longer listed)"}</p> : null}
       </section>
+      {listed && event.confirm_state === "confirmed" && event.can_confirm !== false &&
+        <EventHandIn key={event.event_id} eventId={event.event_id} subjects={event.subjects} active={visible}
+          onFiled={() => { void loadTiles(false); onChanged(); }} />}
       <EventAttachments eventId={event.event_id} attachments={event.attachments ?? []} active={visible && listed} setStatus={setStatus} onChanged={() => setTick((value) => value + 1)} />
       {event.raw && event.raw.rows.length ? <OldRows event={event} /> : null}
     </div>

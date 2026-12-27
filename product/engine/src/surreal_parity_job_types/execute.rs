@@ -38,7 +38,7 @@ LET $ticket = type::record('trial_worker_ticket', $id);
 IF $job.status = 'running' AND $job.type = $kind AND $job.attempt_no = $attempt
     AND $job.trial_claim_nonce = $claim_nonce AND $ticket.attempt_no = $attempt {
     UPDATE $job SET status='succeeded', progress=1.0, error=NULL, finished_at_ms=$now,
-        trial_claim_nonce=NULL, dub_artifact=IF $artifact = NULL { dub_artifact } ELSE { $artifact }
+        trial_claim_nonce=NULL, dub_artifact=IF $artifact = NULL { dub_artifact } ELSE { $vv_artifact($artifact) }
         RETURN NONE;
 };
 COMMIT TRANSACTION;
@@ -132,10 +132,12 @@ impl SurrealTrial {
         let mut vars = attempt_binding(work);
         vars["kind"] = json!(work.kind);
         vars["now"] = json!(now_ms());
+        // WP-0372 (VV-0372-TD-011): the artifact's text travels guarded; `$vv_artifact` strips it.
         vars["artifact"] = json!(publication.artifact);
+        crate::surreal_store_text::guard_artifact(&mut vars["artifact"]);
         let rows = {
             let _writer = self.lock_trial_work()?;
-            self.query(PUBLISH, vars)?
+            self.query(&crate::surreal_store_text::with_text(PUBLISH), vars)?
         };
         if rows.last().and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
             let _ = jobs::log_line(paths, &work.id, "info", "job_succeeded", json!({}));

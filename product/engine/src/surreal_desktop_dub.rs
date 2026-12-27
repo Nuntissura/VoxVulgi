@@ -51,8 +51,12 @@ CREATE type::record('trial_worker_ticket', $id)
 COMMIT TRANSACTION;
 "#;
 
+// WP-0372 (VV-0372-TD-011): `$artifact` arrives with its text guarded and is unguarded first;
+// `$artifact_raw` is the same artifact sent as it is, so a publication stored typed before still
+// compares equal (VV-0372-TD-005). Run with `with_text`.
 const PUBLISH: &str = r#"
 BEGIN TRANSACTION;
+LET $artifact = $vv_artifact($artifact);
 LET $job_key = type::record('job', $id);
 LET $job = SELECT * FROM ONLY $job_key;
 LET $ticket = SELECT * FROM ONLY type::record('trial_worker_ticket', $id);
@@ -80,7 +84,8 @@ IF $job.status = 'running' AND $job.type = $job_type AND $job.attempt_no = $atte
         'A selected subtitle version changed before dubbing output publication'
     } ELSE IF $existing != NONE AND $existing != NULL AND (
         $existing.phase != 'committed' OR $existing.item_id != $job.item_id
-        OR $existing.variant_key != $artifact.variant_key OR $existing.artifact_path != $artifact.path
+        OR $existing.variant_key NOT IN [$artifact.variant_key, $artifact_raw.variant_key]
+        OR $existing.artifact_path NOT IN [$artifact.path, $artifact_raw.path]
         OR $existing.input_fingerprint_sha256 != $preview.input_sha256
         OR $existing.artifact_sha256 != $artifact.sha256 OR $existing.artifact_bytes != $artifact.bytes
     ) {
@@ -124,7 +129,7 @@ const LATEST_ARTIFACT: &str = r#"
 LET $item_id = IF $uuid_reference { $bound } ELSE { string::slice($bound, 1) };
 LET $variant = string::slice($variant, 1);
 SELECT VALUE dub_artifact FROM job WHERE item_id=$item_id AND status='succeeded'
-    AND dub_artifact.kind=$kind AND dub_artifact.variant_key=$variant
+    AND dub_artifact.kind=$kind AND dub_artifact.variant_key IN [$variant, $variant_raw]
     AND ($batch = NULL OR batch_id=$batch)
     AND ($track = NULL OR dub_artifact.source_track_id=$track)
     AND ($backend = NULL OR dub_artifact.backend=$backend)
@@ -430,6 +435,7 @@ impl SurrealTrial {
         let mut bindings = identifier_binding(item_id);
         bindings["kind"] = json!(kind);
         bindings["variant"] = json!(format!("~{variant}"));
+        bindings["variant_raw"] = json!(variant);
         bindings["batch"] = json!(batch);
         bindings["track"] = json!(track);
         bindings["backend"] = json!(backend);
@@ -730,7 +736,9 @@ impl SurrealTrial {
         let mut bindings = attempt_binding(work);
         bindings["job_type"] = json!(&work.kind);
         bindings["now"] = json!(now_ms());
+        bindings["artifact_raw"] = json!(&result.artifact);
         bindings["artifact"] = json!(&result.artifact);
+        crate::surreal_store_text::guard_artifact(&mut bindings["artifact"]);
         bindings["media_path"] = json!(format!("~{}", result.media_path));
         bindings["inputs"] = json!(result.params.inputs());
         let mut tracks = Vec::new();
@@ -746,7 +754,7 @@ impl SurrealTrial {
                 "input_json":format!("~{}", preview.input_json), "staging_path":format!("~{}", preview.staging_path.to_string_lossy()) })
         } else { Value::Null };
         let _writer = self.lock_trial_work()?;
-        self.query(PUBLISH, bindings)?;
+        self.query(&crate::surreal_store_text::with_text(PUBLISH), bindings)?;
         Ok(())
     }
 }

@@ -312,6 +312,22 @@ impl SurrealTrialWorkers {
         Ok((settings, repairs))
     }
 
+    /// Same queue writer and saved settings as an ordinary single video, plus atomic seat accounting.
+    pub fn enqueue_sourcebook_video(
+        &self, paths: &AppPaths, video: &crate::sourcebook_videos::VideoRequest,
+    ) -> Result<String, String> {
+        if !crate::sourcebook_videos::valid_url(&video.url) {
+            return Err("Choose a video from a YouTube search.".into());
+        }
+        let installed = self.saved_destinations.then(|| self.installed_settings(paths, Default::default())).transpose()?;
+        let receipt = self.store.enqueue_book_video(installed.as_ref().map(|(s, r)| (s, r)), video)?;
+        let mut jobs = self.read_desktop_batch(&receipt)?;
+        self.wake();
+        jobs.pop().map(|row| row.id).ok_or_else(|| {
+            format!("The downloader did not queue this video ({}).", receipt["results"][0]["status"].as_str().unwrap_or("unavailable"))
+        })
+    }
+
     fn enqueue_video_batch(
         &self, urls: Vec<String>, installed: Option<InstalledVideoSettings<'_>>,
     ) -> Result<Vec<crate::jobs::JobRow>, String> {
@@ -1225,6 +1241,9 @@ fn execute_attempt(
                 .map(Completed::Video)
         }
         "download_image_batch" => {
+            if let Some(run) = work.params["sb_picture_run"].as_str() {
+                return crate::surreal_trial_images::run_pictures(store, &work.id, work.attempt, output, run, canceled).map(Completed::Images);
+            }
             let request: ImageBatchRequest = serde_json::from_value(work.params.clone())?;
             if !valid_image_sources(&request.start_urls, origin) || request.auth_cookie.is_some() {
                 return Err(EngineError::InstallFailed("Image source is outside the authorized request scope".into()));

@@ -46,7 +46,9 @@ pub struct SourceFacts {
     pub def: Option<FoldValue>,
 }
 
-/// One source linked to one subject (key `<subject_id>.<source_key>`).
+/// One source linked to one subject (key `<subject_id>.<source_key>`): `linked` is the flag, or
+/// (WP-0373) `{linked, added_by, added_at_ms, added_verified, via, note, listing}` for a link
+/// `sourcebook.source.add` made.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SourceLinkFacts {
     pub subject_id: String,

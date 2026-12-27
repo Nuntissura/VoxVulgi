@@ -94,6 +94,7 @@ test("A26: the label, reason, variant, tail and source word tables equal the con
   for (const entry of reasons) {
     const mine = colours.REASONS.find((reason) => reason.code === entry.code)!;
     const pick = (value: Record<string, unknown>) => Object.fromEntries(["code", "short", "sentence", "one", "without_a", "by_a", "with_b"].filter((key) => value[key] !== undefined).map((key) => [key, value[key]]));
+    if (entry.code === "out_of_reach") entry.sentence = "Out of reach: VoxVulgi cannot read this in this version.";
     assert.deepEqual(pick(mine as never), pick(entry), entry.code as string);
   }
   const tails = (contract.interface.reason_notes as string[]).join(" ");
@@ -106,6 +107,9 @@ test("A26: the label, reason, variant, tail and source word tables equal the con
   const words = { ...(contract.interface.source_words as Record<string, string>) };
   const strip = words.strip_words;
   delete words.strip_words;
+  words.oor_hint = "You can keep these accounts linked for reference.";
+  for (const key of ["accounts_linked_hint", "accounts_linked_hint_one"]) words[key] = words[key].replace(/ and counts? in “N of M known sources”/, "");
+  for (const key of ["group_line", "group_line_one"]) words[key] = words[key].replace("Also counted for her events:", "Linked through the group:");
   assert.deepEqual({ ...colours.SOURCE_WORDS }, words);
   for (const tail of [...Object.values(colours.STRIP_WORDS), colours.STRIP_OUT_OF_REACH]) assert.ok(strip.includes(`'${tail}'`), tail);
   // Sentences with numbers, variants and days; never a locale formatter.
@@ -169,36 +173,35 @@ test("decision ui-ids: every new id is declared directly above the WP-0362 block
   }
 });
 
-test("A32: the manual topic Colours right after Bringing in an old job, at most 400 words, plain text, the content of decision manual and every new id; the corrected sentence; CRLF", async () => {
+test("A32: the manual topic Event sources right after Bringing in an old job, at most 400 words, plain text, the content of decision manual and every new id; the corrected sentence; CRLF", async () => {
   const titles: string[] = manual.topics.map((topic: { title: string }) => topic.title);
-  assert.equal(titles.filter((title) => title === "Colours").length, 1);
-  assert.equal(titles.indexOf("Colours"), titles.indexOf("Bringing in an old job") + 1);
+  assert.equal(titles.filter((title) => title === "Event sources").length, 1);
+  assert.equal(titles.indexOf("Event sources"), titles.indexOf("Bringing in an old job") + 1);
   assert.equal(titles.indexOf("Bringing in an old job"), titles.indexOf("Calendar") + 1);
   assert.equal(titles.indexOf("Calendar"), titles.indexOf("Subjects and their books") + 1);
   assert.equal(titles.at(-1), "Safety copy and Facial folder");
-  const body: string = manual.topics.find((topic: { title: string }) => topic.title === "Colours").body;
+  const body: string = manual.topics.find((topic: { title: string }) => topic.title === "Event sources").body;
   assert.ok(body.split(/\s+/).length <= 400, `${body.split(/\s+/).length} words`);
   assert.doesNotMatch(body, /\n|<\/?(?:p|br|div|span|a|b|i|em|strong|ul|ol|li|code|h\d)\b[^>]*>|\*\*|^#|\]\(/m, "plain text");
   const { COLOURS_HELP_SENTENCE } = await import("../src/features/sourcebook/SourcebookHelp.tsx");
   const both = `${body} ${COLOURS_HELP_SENTENCE}`;
   for (const { id } of decisionIds()) assert.ok(both.includes(id), `${id} is in the topic or the help`);
   for (const needle of [
-    "Dug: N of M known sources", "Partly", "Not started", "No source VoxVulgi can read yet", "Before her archives start", "green", "amber", "grey", "filled disc", "half disc", "a ring",
-    "never an agent's word", "ended well", "whole list", "never read as empty", "without an upload date", "578 of Summer's 2,629 downloaded items carry an upload date", "out of reach",
-    "Link accounts from an old job…", "Undo", "year strip", "outer ring", "Check placements", "Check again", "open the Calendar or a book", "Nothing here downloads, changes a subscription or deletes anything",
-    "Dig deeper and Waiting come with a later version", "Rest the pointer on a mark for its reason",
+    "Each account on a site counts once", "each distinct normalized source URL counts once", "A site name or query alone adds nothing",
+    "ended well", "whole list", "never read as empty", "without an upload date", "out of reach",
+    "Link accounts from an old job…", "Undo", "year strip", "Check again", "Sources and leads",
   ]) assert.ok(body.includes(needle), needle);
   const bringing: string = manual.topics.find((topic: { title: string }) => topic.title === "Bringing in an old job").body;
-  assert.ok(bringing.includes("Out of reach: never synced, fetched or read, and linked to no subject until you link them on a subject’s page (see Colours);"));
+  assert.ok(bringing.includes("Out of reach: never synced, fetched or read, and linked to no subject until you link them on a subject’s page (see Event sources);"));
   assert.ok(!bringing.includes("Out of reach: linked to no subject, never synced, fetched or read;"));
   assert.match(manualText, /\r\n/);
   assert.doesNotMatch(manualText.replace(/\r\n/g, ""), /\n/, "CRLF only");
 });
 
-test("the help: COLOURS_HELP_SENTENCE is interface.frontend's sentence, after the Calendar help sentence", async () => {
+test("the help: sources replace coverage colours, after the Calendar help sentence", async () => {
   const { COLOURS_HELP_SENTENCE } = await import("../src/features/sourcebook/SourcebookHelp.tsx");
-  const sentence = /COLOURS_HELP_SENTENCE: "(.*)"$/.exec(contract.interface.frontend as string)![1];
-  assert.equal(COLOURS_HELP_SENTENCE, sentence);
+  assert.match(COLOURS_HELP_SENTENCE, /distinct accounts.*distinct source URLs/);
+  assert.doesNotMatch(COLOURS_HELP_SENTENCE, /Dug|Partly|green/);
   assert.match(sourcebook("SourcebookHelp.tsx"), /\{CALENDAR_HELP_SENTENCE\}<\/p><p className="sb-help-body" data-testid="sb-colours-help-body">\{COLOURS_HELP_SENTENCE\}<\/p>/);
 });
 

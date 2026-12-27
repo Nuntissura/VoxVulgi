@@ -1,12 +1,76 @@
 ---
 file_id: sourcebook-plan-20261203
 file_kind: plan
-updated_at: 2026-12-03
-status: approved_by_operator_2026-12-03
+updated_at: 2026-12-27
+status: realigned_2026-12-27
+original_status: approved_by_operator_2026-12-03
 operator_answers: all defaults, plus decisions O2 to O5
-authority: none until WP-0356 is written
+authority: reference_only
 supersedes: round_3/SYNTHESIS.md
 ---
+
+<topic id="tasks-first">
+
+<a id="tasks-first"></a>
+
+# Sourcebook | Tasks and Calendar
+
+Decision D-2026-12-27-sourcebook-preservation. The operator permits dropping Summer records only if necessary for refactoring. No such removal is planned or performed. Preserve actual records during this work. Always preserve other modules’ files and database entries, including records or bytes referenced by both modules.
+
+Decision D-2026-12-27-sourcebook-tasks-first. The operator approved separate views for one task’s chronological list and the shared Calendar, a better task manager linked to Calendar and reusable assets for other Rust projects. Sources and dates stay open to future investigation. This sequence replaces earlier delivery order, navigation defaults and exhaustion wording. Earlier evidence and outstanding scope remain, including the Summer sourcing criteria, controls and archive protections. WP-0369 remains cancelled. WP-0368 remains under review. WP-0377 stays independent.
+
+1. WP-0379 opens Tasks first. Calendar, Gallery, Subjects and Sources remain peers. Import opens the existing bring-in tools. Reuse subject briefs and their timeline immediately.
+2. WP-0380 adds named tasks and stable identity, including explicit adoption of existing work.
+3. WP-0381 connects requirements, buckets and agent handoff to the selected task.
+4. WP-0382 delivers reusable Calendar Kit logic and GUI.
+5. WP-0383 gives each task its own chronological list linked to shared events.
+6. WP-0384 presents shared month and year views independently of any one task.
+7. WP-0385 preserves research history and allows deeper investigation and revisits. Never mark a date or source exhausted.
+8. WP-0386 simplifies Subjects, Sources and Gallery around those shared records.
+
+In parallel, use create-assets and verify Portal ownership first. Reuse or extend the owning assets for Sourcebook Kit and Calendar Kit, splitting reusable modules at proven boundaries. Keep credentials, storage, policy and orchestration with their designated owner. Coordinate overlapping sessions, verify each affected consumer and obtain independent review, publication, exact adoption and rollback proof for each changed asset. No ninth milestone or publication dependency for host navigation. No new autonomous sourcing, notifications, scoring or progress bars.
+
+</topic>
+
+<topic id="summer-first">
+
+<a id="summer-first"></a>
+
+# Sourcebook | Summer first
+
+Current direction, 26 December 2026. This section governs reading the earlier plan wherever sequence, folder scope or ownership changed. The packet contracts and VV-SB rules carry the requirements. Earlier milestones, deferred ideas and proof obligations remain.
+
+Decision 2026-12-27. VoxVulgi is the authoritative timeline agents use now. Facial is only for rough sorting. The VoxVulgi sorter lets the operator correct agent work. No Handshake transfer or external timeline writes. Complete WP-0373, WP-0376, WP-0374, WP-0378 and WP-0375 in that order. Review before scheduled walks.
+
+Decision 2026-12-27. WP-0369 is cancelled, including the New tab, research notifications and Pause all. This supersedes older references throughout the plan. Keep existing controls and the independent WP-0377 unchanged. WP-0370 and WP-0371 remain priorities. WP-0371-R01 through R03 cover resumable research, deeper work on previous dates and additive bucket targets. Autonomous site walks remain under review.
+
+## 2026-12-27 execution order
+
+WP-0376 calendar correction first. WP-0371 successor agents and job amendments next. WP-0370 agent-led site extraction follows, then deep multilingual Summer research. WP-0368 remains under review and WP-0369 stays cancelled. No scheduled crawler prerequisite. Replace the research indicator with named source counts. Count a known account once across its posts and count a distinct source URL when no account is known. Preserve every link for later work. Read older sequencing and New tab requirements as historical.
+
+## What counts as a working job
+
+[VV-SB-POLICY-009] Agents choose and research public sites, including the canary. Start from the shared catalog of dates and sources. For each appearance pursue every known in-scope URL, account and platform, recording new leads and resumable gaps across runs. One successful source, account or provider never completes a date.
+
+1. Open ODD YOUTH, then Summer. Use one evidenced public appearance as the first search window. Show the event date separately from publication dates. Load existing sources and library matches before searching. A group photo can have several subjects. A correction can remove the wrong member while keeping the group, event and other confirmed members.
+2. The operator requests the autonomous public Summer job once. MT-09 includes provisioning, timeline creation, adjacent source reuse, capture, review and restart. Keep MT-06, MT-07 and full MT-08 for packet closure. Run the initial one-page check first. Use the existing vv commands, calendar and ledger. Do not require manual setup or a second prompt for the same authorized job.
+   Agents build the public timeline from predebut through today, including group and personal public posts. Start each date with known subjects, group and adjacent project sources, then expand through native queries, photographers, reposts and galleries. Keep independent credit per job and per criterion. Revisit open dates and record the next lead even after meeting a quota. The operator inspects sources, work and images, corrects assignments and can pause or stop.
+3. For each appearance search local aliases and event terms across the language and site list below. Follow the article, galleries, pagination, photographer or fan account and highest available original. Save each lead, including unproductive branches and the next page. A different agent should be able to pick up exactly there.
+4. Save the original, review Summer's identity and quality, then reopen the job. Show accepted unique originals, candidates, duplicates, rejects, lower resolution material and frames separately. Repeating the same inputs must add zero originals. A blocked or empty attempt stays visible. One accepted photo proves the path only. It cannot close the appearance, career coverage or the older 19,000 target.
+
+## Search depth is part of the job
+
+Use Summer / 써머 / Lee Eunseo / 이은서 and ODD YOUTH / 오드유스 from job 0007, spelling variants, local scripts, date formats and local names for the appearance. Check actual Korean press, Naver, blogs and public fan communities. Cover Japanese, simplified and traditional Chinese, English, Thai, Spanish, Portuguese and Russian fandoms and expand from leads. A translated English results page does not cover a domestic source. Keep original queries and URLs with English or Dutch summaries. Carry forward existing domain exclusions and public-only limits. Private connectors remain future work.
+
+For each event, locale and site or account show unsearched, in progress with continuation, evidence-backed closure or blocked with reason. Keep missing providers distinct from site refusal. Split work by these records. The calendar exposes gaps from pre-debut through today, including periods with no identified appearance. Planned concerts and shows remain distinct from confirmed appearances. Never infer exhaustive coverage from a quota or first results.
+
+## What follows
+
+- WP-0378 brings physical sorting to captured images as soon as the capture path is stable. Use one reusable bucket control for group, member, criterion and job. Open folder reveals its opaque ID on disk. Moving changes one physical home. Additional associations stay in VoxVulgi. An optional extra 500 fansign photos is an example of a separate target beyond the baseline, never a default.
+- WP-0374 shares source knowledge across books. WP-0375 uses existing local videos in place for scarce stills. WP-0376 expands calendar research. Preserve the S4 review stop. WP-0368, WP-0370 and WP-0371 cover scheduled walks, more sites and task assignment.
+- Reuse Facial's rough quality sorting and explicit review by hash through the existing handoff. Its paused automatic ID work is independent. Reuse subject, event, source and collection links for future brands, travel guides and Gaussian splatting without requiring a group or a face.
+
+</topic>
 
 <topic id="first-screen">
 
@@ -46,7 +110,7 @@ Nothing is downloaded yet, so nothing can get blocked. **Stop: you try it.**
 
 *Part two, two packets.*
 
-6. A safety copy of people, events, tags, notes and which picture belongs where; a tested restore; a folder for Facial to clear out junk. Every file and folder name is only a scrape id: no names, event dates or places.
+6. A safety copy of people, events, tags, notes and which picture belongs where; a tested restore; a folder for Facial to clear out junk. Sourcebook download paths use only opaque IDs: no names, event dates or places.
 7. Your last job's 5,300 kept pictures, once you approve a preview report; most land under "No event yet", grouped by date for one-click placing. From here on pictures are named only by their scrape id; you browse them by person and event inside VoxVulgi.
 
 *Part three, six packets; the first two change little on screen.*
@@ -108,7 +172,7 @@ CALENDAR (opens first)          New  [Calendar]  Gallery  Subjects    ?
 3. You said calendar first; we put the gallery first because calendar rows show its pictures. OK? **Default: yes.** If no: the calendar comes right after her book, before the gallery, with no pictures on its rows until the gallery lands.
 4. Which name: Sourcebook, Chronicle or Sourcing Desk? **Default: Sourcebook**: one book per person or brand, read naturally as "it's in her book" for an idol, a performer, a fashion house or a studio. The word on every screen; costly to change later.
 5. Start now, next to the VoxVulgi fixes still in progress (sign-in and database work), or after them? **Default: now.** Changes the start date.
-6. The meaningless file names: is it so nobody opening your folders can tell who is in them? **Answered 2026-12-03: names carry only a scrape id; no names, event dates or places in any file or folder name.**
+6. The meaningless file names: is it so nobody opening your folders can tell who is in them? **Answered 2026-12-03: names carry only a scrape id; no names, event dates or places in any Sourcebook-managed image path.**
 7. After the first version, bring in the kept pictures of your three older scrape jobs, and later their kept video stills (hidden unless you ask)? **Default: yes, newest first.** If no: they stay in the old folders.
 8. Later, should VoxVulgi read X fan accounts through an X account of yours? That account can be locked for good. **Default: ask me again after the first version.** Until then fan accounts stay "out of reach".
 
@@ -202,8 +266,8 @@ Exactly one repair routine runs at startup, in the database-ready phase before j
 
 ## Names and what VoxVulgi keeps
 
-- **Names (operator, 2026-12-03).** Every file VoxVulgi names is `<scrape id>.<type>` inside an opaque `<3 hex>` folder. The scrape id is VoxVulgi's opaque id for that picture, taken from its contents so the same picture never gets two. No person, event, date, place, source or job appears in any file or folder name, including the Facial folder (named by a scrape id) and any export. There is no "readable copy".
-- **What VoxVulgi keeps and shows (operator, 2026-12-03).** For every picture and video VoxVulgi holds: who (subjects), the event, when (date, its precision, confirmed or "by date"), where (the event's venue and city, or a place the source gives), the source and the page it came from, the original title, size, scrape id, notes and tags. All of it lives in VoxVulgi's records, never in file names, and the gallery shows it: a caption line under each tile (who, when, where; on or off) and the full block in the viewer. The gallery filters by person, event, date range, place, tag and album. Packet 1 shows what the library already knows (title, source, download date); who and the event fill in from packets 5 and 6.
+- **Names (operator, 2026-12-03).** Each unfiled Sourcebook image download is `<scrape id>.<type>` inside an opaque `<3 hex>` folder. The scrape id is VoxVulgi's opaque id for that picture, taken from its contents so the same picture never gets two. No person, event, date, place, source or job appears in any Sourcebook-managed image path, including the Facial folder (named by a scrape id) and any export. There is no "readable copy".
+- **What VoxVulgi keeps and shows (operator, 2026-12-03).** For every picture and video VoxVulgi holds: who (subjects), the event, when (date, its precision, confirmed or "by date"), where (the event's venue and city, or a place the source gives), the source and the page it came from, the original title, size, scrape id, notes and tags. All of it lives in VoxVulgi's records, never in Sourcebook-managed image paths, and the gallery shows it: a caption line under each tile (who, when, where; on or off) and the full block in the viewer. The gallery filters by person, event, date range, place, tag and album. Packet 1 shows what the library already knows (title, source, download date); who and the event fill in from packets 5 and 6.
 - **Collection (operator, 2026-12-03).** Books, the gallery, the calendar, the safety copy and exports keep every picture from pre-debut to now. No age filter anywhere.
 - **Facial (operator, 2026-12-03).** The Facial folder is a pre-filter that clears out junk; the operator then selects pictures by hand. VoxVulgi builds no training sets.
 
@@ -262,8 +326,8 @@ Proof: old holes refused; documented flows pass with the token; the installer's 
 | 10 | 0366 | Seats with `status`, `lookup`; read client | Seat refused outside its list | 2, 6 |
 | 11 | 0367 | Capture, repair, fixes, guard, host gate, on fixtures | Each crash row recovers; one proof per fix; track limit 4, two rows on one host: interval held; spike 9 | 9, G2 |
 | 12 | 0368 | First dig: one site, lister, walks, settle call, manual-action fix, summary line | Three untouched slices; a 429 wait refuses every manual action; live canary after question 1 and spike 11 | 7, 11 |
-| 13 | 0369 | New tab, notification, Pause all | No navigate by a seat; foreground unchanged | 12 |
-| 14 | 0370 | Two more sites; hand-in via "I found one you missed" | No fetch at an unticked site; image servers refused | 13 |
+| 13 | 0369 | Cancelled | Historical only | — |
+| 14 | 0370 | Two more sites; hand-in via "I found one you missed" | No fetch at an unticked site; image servers refused | 12 |
 | 15 | 0371 | Agent tasks, `task.next`, `task.answer`, `suggest`, test reads | Proposals change no colour | 10, 14 |
 | | | **G4, stop 2: first version** | | |
 
@@ -400,7 +464,7 @@ Valid in both orders: packet 9 always follows 5.
 - **Journal** lines are field-level, keyed by hash and path, by service and media id, else by caller-made id, with `rev` and `after`. They cover subjects, events, sources and subscription links (by profile link), which item belongs to whom and to which event, tags, albums, notes, favourites, hidden, removed, opinions and decisions. Not covered: library rows, subscription settings, jobs. A picture deleted on the old page is caught by a bounded daily check and at shutdown, journaled as removed.
 - **Restore** is operator-started and repeatable: fold the journal, check each file and hash, register through the adoption path, map ids by hash or canonical id, write facts; unmatched lines are counted.
 - **Dates** use the vault's time shape plus two bounds; age at a date is computed when filtering.
-- **Names.** Files are `<scrape id>.<type>` in opaque `<3 hex>` folders; no person, event, date, place, source or job in any name.
+- **Names.** Unfiled Sourcebook image downloads are `<scrape id>.<type>` in opaque `<3 hex>` folders; no person, event, date, place, source or job in any name.
 - **Shown metadata.** Who, event, when (date, precision, confirmed or by date), where (event venue and city), source and page, original title, size, scrape id, notes and tags: all from VoxVulgi's records, none from file names, shown under every item in the gallery. No age filter anywhere.
 
 </topic>
@@ -543,7 +607,7 @@ Over a limit: `TOO_MANY`, naming the limit and its reset time. One button reject
 
 - O1. All eight questions answered with their defaults.
 - O2. "I want all images from predebut to current time." Books, gallery, calendar, safety copy and exports keep everything; no age filter. Loser: F15.
-- O3. "No names, event dates or locations in name, just a scrape id." Every file and folder name is a scrape id; "Make a readable copy" is removed. Loser: readable copy with folders by person and event. Replaces question 6.
+- O3. "No names, event dates or locations in name, just a scrape id." Sourcebook download paths use opaque IDs; "Make a readable copy" is removed. Loser: readable copy with folders by person and event. Replaces question 6.
 - O4. "There is no facial training hand off. i manually select images, facial just pre filters the rubbish." The Facial folder is a junk pre-filter; VoxVulgi builds no training sets; the training-folder age exception is removed. Loser: F15 and the narrowed exception of the first O2 text.
 - O5. "Name, date, location and other meta data should be held by vv, and shown in the gallery, together with its notes and tags." VoxVulgi holds who, event, when, where, source, page, title, size and scrape id per item and shows them in the gallery (tile caption, viewer block, filters by person, event, date range, place). Loser: origin line only.
 
@@ -708,5 +772,45 @@ Packet proofs, not spikes: scroll and video play (1), worker Origin (2), journal
 - Bridge packet, commands, agent session: `round_3/agent_tooling.md`.
 - Packets, hooks, crates: `round_3/architecture_delivery.md`.
 - Critiques: `round_3/critique_*.md`. Earlier rounds: `round_1/`, `round_2/`.
+
+</topic>
+
+<topic id="reorder-2026-12-14" status="active" updated_at="2026-12-14" summary="Operator decision: sourcing tools come before the rest of version one">
+
+# Reorder of 2026-12-14: sourcing first
+
+**Decision D-2026-12-14-sourcing-first (operator, "Yes, reorder").** The remaining work is reordered so the sourcing tools come first. Packets 12 to 15 (WP-0368 to WP-0371) are kept, not dropped; they follow the new packets and lose the parts the new packets already deliver.
+
+**What the operator said (2026-12-14).** "i used to task agents to scrape the internet for kpop idols" (`D:\Projects\Image_sourcing`). "agents never dug deep enough in search tools and websites to uncover more sources and images. i wanted to create some kind of tooling for it inside vox vulgi." "i also started to add screen grabbing from youtube for Summer of Odd Youth because she did not have a lot if images online". "create a idol timeline from before trainee day, to trainee, to debut etc. record all known public appearances, tv shows, brand ambasador events etc. if it does not have a known timeline we should resolve this somehow." "then we track all sources down. and dont stop at the first hit. we dig exhaustively. if vv records all sources it could help other agents doing other scraping to visit those sites too." Later: "fashios brands ... paris fashios week, runway looks. pinterest boards". "i also saw agents building the same tools over and over again".
+
+**What was found (code read 2026-12-14).** Packets 0 to 11 built the books: gallery, notes, tags, albums, subjects, calendar, colours, safety copy, old-job import, agent keys, a paced fetch client proven on fixtures. Missing for the operator's purpose: an agent cannot list a subject's sources (lookup needs a known key; a subject row carries only a count); a seat may call two read commands and no write; no record exists for a site as a whole; no source can be typed in; no still is saved from a video; no search; events have a kind but no career phase and no brand-event kind.
+
+**New order.**
+
+| # | WP | Packet | Was |
+|---|---|---|---|
+| S1 | 0373 | Agent toolbox in VoxVulgi: list sources and sites, add a source, read a page and get its picture links, download a picture with duplicate check, search pictures and videos. Every call paced by the host gate and recorded | new; takes over R12, parts of packets 14 and 15 |
+| S2 | 0374 | Site knowledge as shared data: per site its full-size rule, pace, dead ends, yield; seeded from `context/07_older_jobs_tool_census.md`; agents add findings | new; R3, primitive 22 |
+| S3 | 0375 | Stills from library videos, CPU only | Milestone 3 B, moved into version one |
+| S4 | 0376 | Timeline resolving: career phase, brand-event kind, agents suggest events, a "resolve the timeline" task | parts of packet 15 |
+| S5 | 0368 | Dig per event with a measured end (packet 12), on S1 and S2 | packet 12 |
+| S6 | 0369 | Cancelled | packet 13 |
+| S7 | 0370 | More sites; "I found one you missed" | packet 14 |
+| S8 | 0371 | Agent tasks: what S1 and S4 did not already deliver | packet 15 |
+
+**Stops.** After each of S1 to S4 the operator can try the result; none waits for the others.
+
+**Plan decisions this changes.**
+
+- "No call fetches or sets a pace" (topic agents) and the never-list line "no fetch scripts or bulk downloads": agents still write no fetch scripts, but they may now ask VoxVulgi to fetch. Every such request goes through the one host gate, so pacing, the stop at the first refusal and the address guard stay.
+- "Not in version one: search engines, boards, video stills" (Appendix D): search and stills move into version one (S1, S3). Boards, X and Weibo stay out until the operator says otherwise.
+- "Agents never write `sb_item`": unchanged. A picture an agent asks for is captured by VoxVulgi through the packet 11 capture sequence.
+- The first-version stop (G4) is now after S4; S5 to S8 follow.
+- Pace: agents set it per site inside bounds, refusals escalate by themselves and write a notice (operator, 2026-12-14; WP-0373 VV-0373-POLICY-023 to -025).
+- Notification board in the center console as a shared component for all modules: WP-0377 (operator, 2026-12-14).
+- "No single large crate" (operator, 2026-12-14): toolbox and board are built as small crates.
+- "robots rules honoured for listings" (Appendix D): dropped by the operator on 2026-12-14 ("Discard the robot rules, this is bloat L, agents do this already if they come across it."). VoxVulgi has no robots handling.
+
+**Resolved 2026-12-27 by VV-SB-POLICY-012. Historical question.** Timelines live in three places: the Obsidian vault (skill `maintain-kpop-member-timelines`, with Facial's ledger), Facial's Timeline tab, and this calendar, which only reads the vault. One of them should own the timeline.
 
 </topic>

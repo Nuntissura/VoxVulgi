@@ -9,22 +9,16 @@ use crate::{collections, facial, gallery, items, journal_service, proof, restore
 
 pub(crate) use voxvulgi_sourcebook::commands::DESCRIPTORS;
 
-/// The tables: voxvulgi_sourcebook's, voxvulgi_adopt's five commands (WP-0365), the calendar's 26 (WP-0362,
-/// voxvulgi_calendar_io), the four colour commands (WP-0363), then this packet's fetch start command (WP-0367).
 pub(crate) fn all() -> impl Iterator<Item = &'static CommandDescriptor> {
-    DESCRIPTORS.iter().chain(voxvulgi_adopt::DESCRIPTORS).chain(voxvulgi_calendar_io::DESCRIPTORS).chain(voxvulgi_walks::DESCRIPTORS).chain(voxvulgi_walks::AGENT_DESCRIPTORS).chain(voxvulgi_gates::DESCRIPTORS)
+    DESCRIPTORS.iter().chain(voxvulgi_adopt::DESCRIPTORS).chain(voxvulgi_calendar_io::DESCRIPTORS).chain(voxvulgi_walks::DESCRIPTORS).chain(voxvulgi_walks::AGENT_DESCRIPTORS).chain(voxvulgi_gates::DESCRIPTORS).chain(voxvulgi_toolbox::DESCRIPTORS).chain(voxvulgi_pictures::DESCRIPTORS)
 }
 
-pub(crate) fn descriptor(name: &str) -> Option<&'static CommandDescriptor> {
-    all().find(|d| d.name == name)
-}
+pub(crate) fn descriptor(name: &str) -> Option<&'static CommandDescriptor> { all().find(|d| d.name == name) }
 
-fn served_on(profile: ProfileKind, descriptor: &CommandDescriptor) -> bool {
-    descriptor.effect != Effect::Proof || profile == ProfileKind::Headless
-}
+fn served_on(profile: ProfileKind, descriptor: &CommandDescriptor) -> bool { descriptor.effect != Effect::Proof || profile == ProfileKind::Headless }
 
 pub(crate) fn listed(profile: ProfileKind, actions_enabled: bool) -> Vec<CommandDescriptor> {
-    all().filter(|d| served_on(profile, d) && (actions_enabled || !d.effect.mutates())).copied().collect()
+    all().filter(|d| d.name != voxvulgi_toolbox::FETCH_LIVE && d.name != voxvulgi_pictures::REJECT && served_on(profile, d) && (actions_enabled || !d.effect.mutates())).copied().collect()
 }
 
 /// Checks that do not need the store: known command, size, profile, operation id.
@@ -32,6 +26,9 @@ pub(crate) fn admit(profile: ProfileKind, request: &CommandRequest) -> Result<&'
     let descriptor = descriptor(&request.command).ok_or_else(|| SbError::invalid_input(format!(
         "Unknown Sourcebook command {}; GET /agent/capabilities lists sourcebook_commands.", request.command,
     )))?;
+    if descriptor.name == voxvulgi_toolbox::FETCH_LIVE && (profile != ProfileKind::Installed || request.surface != crate::Surface::Window) {
+        return Err(SbError::new(ErrorCode::NotPermitted, "Change live access in the installed app’s Options."));
+    }
     if !served_on(profile, descriptor) {
         return Err(SbError::new(ErrorCode::NotPermitted, "This proof command runs only on an isolated --agent-headless profile."));
     }
@@ -44,8 +41,9 @@ pub(crate) fn admit(profile: ProfileKind, request: &CommandRequest) -> Result<&'
     if !(request.input.is_object() || request.input.is_null()) {
         return Err(SbError::invalid_input("Send the command input as a JSON object."));
     }
-    if descriptor.effect == Effect::Write {
-        items::require_operation(request.operation_id.as_deref())?;
+    if descriptor.effect == Effect::Write { items::require_operation(request.operation_id.as_deref())?; }
+    if request.actor_verified && request.surface == crate::Surface::Bridge && descriptor.name == "sourcebook.subject.define" {
+        voxvulgi_subjects::plan::check_seat_create(&request.input)?;
     }
     Ok(descriptor)
 }
@@ -56,24 +54,24 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
     let input = if request.input.is_null() { json!({}) } else { request.input.clone() };
     let actor = request.actor.trim();
     let actor = if actor.is_empty() { "operator" } else { actor };
+    let window = request.surface == crate::Surface::Window;
     match descriptor.name {
+        voxvulgi_toolbox::SEARCH_PICTURES => crate::search::pictures(host, &request, &input, actor, window),
+        voxvulgi_toolbox::SEARCH_VIDEOS | voxvulgi_toolbox::QUEUE_VIDEO => crate::videos::dispatch(host, &request, &input),
+        voxvulgi_pictures::GET => crate::fetch::pictures(host, &request, &input, actor, window),
+        voxvulgi_pictures::REJECT if window => voxvulgi_pictures::filing::reject(host.port(), &subjects::HostSync(host, "operator", true, Default::default()), &input),
+        voxvulgi_pictures::REJECT => Err(SbError::new(ErrorCode::NotPermitted, "Only the operator’s window can withdraw a seat’s day.")),
+        voxvulgi_pictures::REVIEW => voxvulgi_pictures::review::apply(host.port(), &input, actor, request.actor_verified, window, voxvulgi_kernel::now_ms()),
         "sourcebook.status" | "sourcebook.lookup" => crate::walks::agent_dispatch(host, &request, &input),
         name if name.starts_with("sourcebook.adopt.") => crate::adopt::dispatch(host, &request, &input, actor),
         name if name.starts_with("sourcebook.calendar.") => crate::calendar::dispatch(host, &request, &input, actor),
         name if name.starts_with("sourcebook.depth.") => crate::walks::dispatch(host, &request, &input, actor),
         "sourcebook.fetch.start" => crate::fetch::start(host, &request, &input),
+        name if voxvulgi_toolbox::serves(name) => crate::fetch::toolbox(host, &subjects::HostSync(host, actor, request.actor_verified, Default::default()), name, &input, request.surface == crate::Surface::Window, &request.cancel),
         "sourcebook.gallery.page" => gallery::page(host, &input),
         "sourcebook.gallery.count" => gallery::count(host, &input),
         "sourcebook.gallery.rows" => gallery::full_rows(host, &input),
         "sourcebook.item.get" => items::item_get(host, &input),
-        "sourcebook.note.set" => {
-            let op = items::require_operation(request.operation_id.as_deref())?;
-            items::note_set(host, &input, &op, actor, request.actor_verified, &request.cancel)
-        }
-        "sourcebook.item.hidden.set" => {
-            let op = items::require_operation(request.operation_id.as_deref())?;
-            items::hidden_set(host, &input, &op, actor, request.actor_verified, &request.cancel)
-        }
         "sourcebook.operation.cancel" => {
             let op = text(&input, "operation_id").filter(|t| !t.is_empty())
                 .ok_or_else(|| SbError::invalid_input("Send the operation_id of the save to cancel."))?;
@@ -83,15 +81,17 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
         "sourcebook.journal.status" => Ok(journal_service::status(host)),
         "sourcebook.journal.verify" => journal_service::verify(host),
         "sourcebook.restore.preview" => restore_host::restore(host, &input, None, true),
-        "sourcebook.restore.run" => {
-            let op = items::require_operation(request.operation_id.as_deref())?;
-            restore_host::restore(host, &input, Some(&op), false)
-        }
+        "sourcebook.restore.run" => restore_host::restore(host, &input, Some(&items::require_operation(request.operation_id.as_deref())?), false),
         "sourcebook.facial.preview" => facial::preview(host, &input),
         "sourcebook.facial.make" => facial::make(host, &input, &items::require_operation(request.operation_id.as_deref())?),
         "sourcebook.removed.check" => restore_host::removed_check(host, &items::require_operation(request.operation_id.as_deref())?),
         "sourcebook.pictures.hash" => restore_host::pictures_hash(host, &input, &items::require_operation(request.operation_id.as_deref())?),
-        "sourcebook.run.status" => host.runs.status(text(&input, "run_id").filter(|t| !t.is_empty())),
+        "sourcebook.run.status" => {
+            let id = text(&input, "run_id").filter(|t| !t.is_empty());
+            if (!window && request.actor_verified) || id.is_some_and(|s| s.starts_with("run_")) {
+                voxvulgi_pictures::status(host.port(), id.unwrap_or_default(), actor, !window && request.actor_verified)
+            } else { host.runs.status(id) }
+        }
         "sourcebook.run.cancel" => {
             let run = text(&input, "run_id").filter(|t| !t.is_empty())
                 .ok_or_else(|| SbError::invalid_input("Send the run_id of the run to cancel."))?;
@@ -106,6 +106,8 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
             let op = items::require_operation(request.operation_id.as_deref())?;
             let (verified, cancel) = (request.actor_verified, &request.cancel);
             match name {
+                "sourcebook.note.set" => items::note_set(host, &input, &op, actor, verified, cancel),
+                "sourcebook.item.hidden.set" => items::hidden_set(host, &input, &op, actor, verified, cancel),
                 "sourcebook.tag.define" => collections::define(host, &input, &op, actor, verified, cancel),
                 "sourcebook.tags.set" => collections::set(host, &input, &op, actor, verified, cancel),
                 "sourcebook.tag.move" => collections::move_item(host, &input, &op, actor, verified, cancel),
@@ -126,120 +128,5 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use voxvulgi_kernel::CancelFlag;
-
-    fn request(command: &str, input: Value, op: Option<&str>) -> CommandRequest {
-        CommandRequest {
-            command: command.into(), input, operation_id: op.map(str::to_owned), actor: "operator".into(),
-            actor_verified: true, surface: crate::Surface::Bridge, cancel: CancelFlag::new(),
-        }
-    }
-
-    #[test]
-    fn wp0359_registry_effects_and_names() {
-        let names: Vec<&str> = DESCRIPTORS.iter().map(|d| d.name).collect();
-        assert_eq!(names, [
-            "sourcebook.gallery.page", "sourcebook.gallery.count", "sourcebook.gallery.rows", "sourcebook.item.get", "sourcebook.note.set",
-            "sourcebook.item.hidden.set", "sourcebook.operation.cancel", "sourcebook.journal.status",
-            "sourcebook.journal.verify", "sourcebook.restore.preview", "sourcebook.restore.run", "sourcebook.facial.preview",
-            "sourcebook.facial.make", "sourcebook.removed.check", "sourcebook.pictures.hash", "sourcebook.run.status",
-            "sourcebook.run.cancel", "sourcebook.proof.hold_lock", "sourcebook.tags.list", "sourcebook.tag.define",
-            "sourcebook.tags.set", "sourcebook.tag.move", "sourcebook.tag.retire", "sourcebook.bulk.apply", "sourcebook.bulk.undo",
-            "sourcebook.subjects.list", "sourcebook.subject.get", "sourcebook.subscriptions.list", "sourcebook.subject.define",
-            "sourcebook.subject.retire", "sourcebook.member.set", "sourcebook.source.link", "sourcebook.book.sync", "sourcebook.book.set",
-        ]);
-        for d in DESCRIPTORS {
-            assert!(d.name.starts_with("sourcebook.") && d.summary.ends_with('.') && d.max_input_bytes > 0, "{}", d.name);
-            assert_eq!(Host::serves(d.name), true);
-            assert_eq!(Host::mutates(d.name), matches!(d.effect, Effect::Write | Effect::Proof), "{}", d.name);
-        }
-        let writes: Vec<&str> = DESCRIPTORS.iter().filter(|d| d.effect == Effect::Write).map(|d| d.name).collect();
-        assert_eq!(writes, ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.restore.run", "sourcebook.facial.make",
-            "sourcebook.removed.check", "sourcebook.pictures.hash", "sourcebook.tag.define", "sourcebook.tags.set", "sourcebook.tag.move",
-            "sourcebook.tag.retire", "sourcebook.bulk.apply", "sourcebook.bulk.undo", "sourcebook.subject.define", "sourcebook.subject.retire",
-            "sourcebook.member.set", "sourcebook.source.link", "sourcebook.book.sync", "sourcebook.book.set"]);
-        assert!(!Host::serves("jobs_list") && !Host::mutates("jobs_list") && !Host::serves(""));
-        // A write without an operation id is refused before anything runs.
-        let error = admit(ProfileKind::Installed, &request("sourcebook.note.set", json!({}), None)).unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(admit(ProfileKind::Installed, &request("sourcebook.note.set", json!({}), Some("not-a-uuid"))).unwrap_err().code, ErrorCode::InvalidInput);
-        assert!(admit(ProfileKind::Installed, &request("sourcebook.note.set", json!({}), Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());
-        // Reads need none; size and shape are checked.
-        assert!(admit(ProfileKind::Installed, &request("sourcebook.journal.status", Value::Null, None)).is_ok());
-        let big = json!({"item_id": "x".repeat(5000)});
-        assert_eq!(admit(ProfileKind::Installed, &request("sourcebook.item.get", big, None)).unwrap_err().code, ErrorCode::TooLarge);
-        assert_eq!(admit(ProfileKind::Installed, &request("sourcebook.item.get", json!([1]), None)).unwrap_err().code, ErrorCode::InvalidInput);
-        assert_eq!(admit(ProfileKind::Installed, &request("sourcebook.nope", json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput);
-    }
-
-    #[test]
-    fn wp0359_proof_command_only_headless() {
-        let hold = request("sourcebook.proof.hold_lock", json!({"lock": "save", "ms": 1}), None);
-        for profile in [ProfileKind::Installed, ProfileKind::InstalledProof] {
-            assert_eq!(admit(profile, &hold).unwrap_err().code, ErrorCode::NotPermitted, "{profile:?}");
-            assert!(listed(profile, true).iter().all(|d| d.effect != Effect::Proof), "{profile:?}");
-        }
-        assert!(admit(ProfileKind::Headless, &hold).is_ok());
-        assert!(listed(ProfileKind::Headless, true).iter().any(|d| d.name == "sourcebook.proof.hold_lock"));
-        // Without actions_enabled only reads are listed.
-        let reads = listed(ProfileKind::Headless, false);
-        assert!(reads.iter().all(|d| d.effect == Effect::Read));
-        assert_eq!(reads.len(), 35);
-        assert_eq!(listed(ProfileKind::Installed, true).len(), 71);
-    }
-
-    #[test]
-    fn wp0364_registry_new_commands() {
-        let effect = |name: &str| descriptor(name).map(|d| d.effect);
-        for name in ["sourcebook.restore.preview", "sourcebook.facial.preview", "sourcebook.run.status", "sourcebook.run.cancel"] {
-            assert_eq!(effect(name), Some(Effect::Read), "{name}");
-        }
-        for name in ["sourcebook.restore.run", "sourcebook.facial.make", "sourcebook.removed.check", "sourcebook.pictures.hash"] {
-            assert_eq!(effect(name), Some(Effect::Write), "{name}");
-            // Write commands follow actions_enabled and need an operation id.
-            assert!(!listed(ProfileKind::Installed, false).iter().any(|d| d.name == name));
-            assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput);
-        }
-        assert!(listed(ProfileKind::Installed, false).iter().any(|d| d.name == "sourcebook.restore.preview"));
-    }
-
-    #[test]
-    fn wp0360_registry_new_commands_and_counts() {
-        let effect = |name: &str| descriptor(name).map(|d| d.effect);
-        assert_eq!(effect("sourcebook.tags.list"), Some(Effect::Read));
-        let writes = ["sourcebook.tag.define", "sourcebook.tags.set", "sourcebook.tag.move", "sourcebook.tag.retire",
-            "sourcebook.bulk.apply", "sourcebook.bulk.undo"];
-        for name in writes {
-            assert_eq!(effect(name), Some(Effect::Write), "{name}");
-            assert!(!listed(ProfileKind::Installed, false).iter().any(|d| d.name == name), "{name} follows actions_enabled");
-            assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput, "{name}");
-        }
-        // 1 new read and 6 new writes (A24); a 2,000-id selection fits the bulk input limit.
-        assert_eq!(DESCRIPTORS.iter().filter(|d| d.effect == Effect::Write).count(), 18);
-        let selection: Vec<String> = (0..2_000).map(|i| format!("{:08x}-0000-4000-8000-{:012x}", i, i)).collect();
-        let input = json!({"action": "link", "tag_id": selection[0], "target": {"item_ids": selection}});
-        assert!(admit(ProfileKind::Installed, &request("sourcebook.bulk.apply", input, Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());
-    }
-
-    #[test]
-    fn wp0361_registry_new_commands_and_counts() {
-        // 3 new reads and 6 new writes (A30); 15 reads and 18 writes listed with actions on.
-        let effect = |name: &str| descriptor(name).map(|d| d.effect);
-        for name in ["sourcebook.subjects.list", "sourcebook.subject.get", "sourcebook.subscriptions.list"] {
-            assert_eq!(effect(name), Some(Effect::Read), "{name}");
-        }
-        for name in ["sourcebook.subject.define", "sourcebook.subject.retire", "sourcebook.member.set", "sourcebook.source.link",
-            "sourcebook.book.sync", "sourcebook.book.set"] {
-            assert_eq!(effect(name), Some(Effect::Write), "{name}");
-            assert!(!listed(ProfileKind::Installed, false).iter().any(|d| d.name == name), "{name} follows actions_enabled");
-            assert_eq!(admit(ProfileKind::Installed, &request(name, json!({}), None)).unwrap_err().code, ErrorCode::InvalidInput, "{name}");
-        }
-        let installed = listed(ProfileKind::Installed, true);
-        assert_eq!((installed.iter().filter(|d| d.effect == Effect::Read).count(), installed.iter().filter(|d| d.effect == Effect::Write).count()), (35, 36));
-        let links: Vec<Value> = (0..64).map(|i| json!({"service": "youtube", "profile_link": format!("https://www.youtube.com/@channel_name_{i:03}/videos")})).collect();
-        let input = json!({"subject_id": "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4", "profile_links": links, "linked": true});
-        assert!(admit(ProfileKind::Installed, &request("sourcebook.source.link", input, Some("0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4"))).is_ok());
-    }
-}
+#[path = "../tests/unit/registry.rs"]
+mod tests;

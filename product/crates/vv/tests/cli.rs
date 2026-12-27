@@ -557,3 +557,36 @@ fn wp0361_vv_verify_counts_subject_kinds() {
     // the earlier copies report no unknown lines
     assert_eq!(json_out(&vv(&["verify", s(&tagged_source())]))["unknown_kind_lines"], json!(0));
 }
+
+#[test]
+fn wp0373_vv_facts_keep_added_sources_and_links() {
+    // A source and its link added by `sourcebook.source.add`: the rebuilt facts keep who added
+    // them, the note and the listing mark; an operator's link of the same source stays `linked`.
+    const K2: &str = "fedcba9876543210fedcba9876543210";
+    let dir = fresh("added");
+    let journal = Journal::open(JournalConfig::new(dir.join("safety_copy"), dir.join("mirror"))).unwrap();
+    journal.set_store_id(STORE);
+    let names = json!([{"name": "Summer", "match": true}]);
+    journal.append(&[keyed(EntryKind::SubjectNames, &[("subject_id", P1), ("subject_kind", "person")], 1, names)]).unwrap();
+    let source_key = [("source_key", K2), ("service", "site"), ("profile_link", "site:https://fan.example.com")];
+    let link_key = |subject: &'static str| [("subject_id", subject), ("source_key", K2), ("service", "site"), ("profile_link", "site:https://fan.example.com")];
+    let def = json!({"profile_id": null, "label": "fan.example.com", "via": "agent", "state": "listed", "added_by": "seat-1", "added_at_ms": 7, "added_verified": true});
+    journal.append(&[keyed(EntryKind::SourceDef, &source_key, 1, def)]).unwrap();
+    let listing = json!({"linked": true, "added_by": "seat-1", "added_at_ms": 7, "added_verified": true, "via": "agent", "note": "2004-02-29", "listing": true});
+    journal.append(&[keyed(EntryKind::SourceLink, &link_key(P1), 1, listing)]).unwrap();
+    journal.append(&[keyed(EntryKind::SourceLink, &link_key(P2), 1, json!(true))]).unwrap();
+    let src = dir.join("safety_copy");
+    let out_dir = fresh("added_out");
+    let out = vv(&["rebuild", s(&src), "--out", s(&out_dir)]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let head = check_source(&src, u64::MAX).unwrap().head_sha;
+    let text = fs::read_to_string(out_dir.join(format!("{head}.jsonl"))).unwrap();
+    let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(header["sources"], json!([{"source_key": K2, "service": "site", "profile_link": "site:https://fan.example.com", "profile_id": null, "label": "fan.example.com",
+        "via": "agent", "added_by": "seat-1", "added_at_ms": 7, "added_verified": true}]));
+    assert_eq!(header["source_links"], json!([
+        {"subject_id": P1, "source_key": K2, "linked": true, "added_by": "seat-1", "added_at_ms": 7, "added_verified": true, "via": "agent", "note": "2004-02-29", "listing": true},
+        {"subject_id": P2, "source_key": K2, "linked": true},
+    ]));
+    assert_eq!(vv(&["verify", s(&src)]).status.code(), Some(0));
+}

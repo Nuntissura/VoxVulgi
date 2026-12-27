@@ -24,7 +24,7 @@ use voxvulgi_calendar::{CalendarHost, Progress, RunCtx, CHUNK_EVENTS, IMPORT_MAX
 /// event_type to kind (every other type is `other`).
 pub const KIND_TABLE: &[(&str, &str)] = &[
     ("fansign", "fansign"), ("music_show_performance", "music_show"), ("airport", "airport"), ("university_festival", "festival"),
-    ("fanmeeting", "fan_meeting"), ("unlabeled_photo_cluster", "pictures"), ("sns_or_event_from_caption", "social_post"), ("public_sns", "social_post"),
+    ("fanmeeting", "fan_meeting"), ("unlabeled_photo_cluster", "pictures"), ("sns_or_event_from_caption", "social_post"), ("public_sns", "social_post"), ("brand_event", "brand_event"),
 ];
 
 /// The registry list's relative path.

@@ -7,6 +7,10 @@
 //! `instagram:<username>[/<path>]`, `tiktok:@<username>`, `image:<normalised URL>`, else
 //! `<service>:raw:<trimmed URL>`. The source key is the first 32 hex characters of the SHA-256 of
 //! the link, the same in every profile.
+//!
+//! WP-0373 (VV-0373-TD-002): sources added by an agent or the operator have the services `site`
+//! (`site:<scheme>://<host>`), `page` and `video` (`<service>:<scheme>://<host><path>[?query]`),
+//! see [`added_link`]; [`site_key`] is the key of the site a link is on.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,6 +26,9 @@ pub struct ProfileLink {
     /// The canonical profile id of an Instagram or TikTok subscription when known.
     pub profile_id: Option<String>,
 }
+
+/// The services of sources added by `sourcebook.source.add` beside the accounts (WP-0373).
+pub const ADDED_SERVICES: [&str; 3] = ["site", "page", "video"];
 
 /// The source key of a profile link: the first 32 lowercase hex characters of SHA-256 of its UTF-8
 /// bytes.
@@ -48,6 +55,53 @@ pub fn profile_link(service: &str, url: &str, canonical_profile_id: Option<&str>
         .filter(|id| !id.is_empty() && matches!(service, "instagram" | "tiktok"))
         .map(str::to_owned);
     ProfileLink { service: service.to_owned(), link, profile_id }
+}
+
+/// WP-0373: the link of an added source of `service` (`site`, `page` or `video`) for an http or
+/// https URL: host lowercased with one trailing dot removed, a default port, the fragment and
+/// every `utm_*` parameter dropped, path and the rest of the query as written; a `site` link is
+/// its scheme and host only. None: another service, not http or https, user info, white space or a
+/// control character in the link, or a host with characters outside ASCII letters, digits, dots
+/// and hyphens.
+pub fn added_link(service: &str, url: &str) -> Option<ProfileLink> {
+    if !ADDED_SERVICES.contains(&service) {
+        return None;
+    }
+    let parsed = Url::parse_plain(url)?;
+    let mut link = format!("{service}:{}://{}", parsed.scheme, parsed.host_key()?);
+    if service != "site" {
+        link.push_str(&parsed.path);
+        let kept: Vec<&str> = parsed.query.as_deref().unwrap_or("").split('&')
+            .filter(|pair| !pair.is_empty() && !pair.split('=').next().unwrap_or("").to_ascii_lowercase().starts_with("utm_")).collect();
+        if !kept.is_empty() {
+            link.push('?');
+            link.push_str(&kept.join("&"));
+        }
+    }
+    Some(ProfileLink { service: service.to_owned(), link, profile_id: None })
+}
+
+/// WP-0373 (VV-0373-TD-004): the site key of an http or https URL, by the rule of the host gate's
+/// key (`voxvulgi_gates::host_key`): the lowercase host with one trailing dot removed, plus
+/// `:<port>` when the port is not the scheme's default. None as for [`added_link`].
+pub fn site_key(url: &str) -> Option<String> {
+    Url::parse_plain(url)?.host_key()
+}
+
+/// The site key of a source: of the URL in a `site`, `page`, `video` or `image` profile link.
+pub fn site_key_of(service: &str, profile_link: &str) -> Option<String> {
+    if !ADDED_SERVICES.contains(&service) && service != "image" {
+        return None;
+    }
+    site_key(profile_link.strip_prefix(service)?.strip_prefix(':')?)
+}
+
+/// The host (lowercase, one trailing dot removed) and the path segments of an http or https URL
+/// without user info or a port (how an account link is read, WP-0373).
+pub fn host_and_segments(url: &str) -> Option<(String, Vec<String>)> {
+    let parsed = Url::parse_plain(url)?;
+    let host = parsed.host_key().filter(|_| parsed.port.is_none())?;
+    Some((host, parsed.segments().into_iter().map(str::to_owned).collect()))
 }
 
 /// The parts of an absolute http or https URL this module reads.
@@ -93,6 +147,39 @@ impl Url {
         };
         let path = if path.is_empty() { "/".to_owned() } else { path.to_owned() };
         Some(Url { scheme, host: host.to_ascii_lowercase(), port, userinfo, path, query })
+    }
+
+    /// A trimmed URL without white space or a control character, parsed.
+    fn parse_plain(text: &str) -> Option<Url> {
+        let text = text.trim();
+        if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        Url::parse(text)
+    }
+
+    /// The host gate's key of this URL: host[:port], None with user info, a host that is not plain
+    /// ASCII labels joined by single dots (after one trailing dot is removed) or a port that is
+    /// not a number up to 65535. A host whose last label is a number (all digits, or `0x…`) is an
+    /// IPv4 address to the fetch client, which also reads short, hex and octal forms as one
+    /// (`2130706433`, `127.1`, `0x7f.0.0.1`); such a host is None unless it is four decimal labels
+    /// of 0 to 255 without a leading zero, so the key here is the gate's key of the same link.
+    fn host_key(&self) -> Option<String> {
+        let host = self.host.strip_suffix('.').unwrap_or(&self.host);
+        let plain = host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+        if !plain || self.userinfo {
+            return None;
+        }
+        let labels: Vec<&str> = host.split('.').collect();
+        let number = |label: &str| label.bytes().all(|b| b.is_ascii_digit()) || label.starts_with("0x");
+        let octet = |label: &&str| label.bytes().all(|b| b.is_ascii_digit()) && (*label == "0" || !label.starts_with('0')) && label.parse::<u8>().is_ok();
+        if labels.last().is_some_and(|last| number(*last)) && !(labels.len() == 4 && labels.iter().all(octet)) {
+            return None;
+        }
+        let Some(port) = &self.port else { return Some(host.to_owned()) };
+        let port: u16 = port.parse().ok()?;
+        let default = if self.scheme == "https" { 443 } else { 80 };
+        Some(if port == default { host.to_owned() } else { format!("{host}:{port}") })
     }
 
     /// Path segments without the leading slash and one trailing slash.
@@ -367,6 +454,56 @@ mod tests {
         assert_eq!(profile_link("tiktok", "https://tiktok.com/@x", Some(" ")).profile_id, None);
         assert_eq!(profile_link("youtube", "https://youtube.com/@x", Some("UC1")).profile_id, None);
         assert_eq!(profile_link("instagram", "https://instagram.com/x", None).service, "instagram");
+    }
+
+    #[test]
+    fn wp0373_added_links_and_site_keys() {
+        let added = |service: &str, url: &str| added_link(service, url).map(|l| l.link);
+        for (service, url, want) in [
+            ("site", "HTTPS://Fan.Example.COM:443/gallery/1?page=2#top", "site:https://fan.example.com"),
+            ("site", "http://fan.example.com.", "site:http://fan.example.com"),
+            ("site", "http://localhost:8080/a", "site:http://localhost:8080"),
+            ("page", "https://Fan.Example.com/Gallery/Summer?utm_source=x&page=2&UTM_medium=y#frag", "page:https://fan.example.com/Gallery/Summer?page=2"),
+            ("page", "https://fan.example.com/a?utm_campaign=z", "page:https://fan.example.com/a"),
+            ("page", "https://fan.example.com", "page:https://fan.example.com/"),
+            ("page", "http://127.0.0.1:0080/p", "page:http://127.0.0.1/p"),
+            ("video", "https://www.youtube.com/watch?v=abc&utm_source=share", "video:https://www.youtube.com/watch?v=abc"),
+            ("video", " https://tv.example.com/v/1 ", "video:https://tv.example.com/v/1"),
+        ] {
+            assert_eq!(added(service, url).as_deref(), Some(want), "{service} {url}");
+        }
+        for (service, url) in [
+            ("page", "ftp://fan.example.com/a"), ("page", "fan.example.com/a"), ("page", "https://user:pw@fan.example.com/a"), ("page", "https://fan.example.com/a b"),
+            ("site", "https://\u{D55C}\u{AD6D}.example/"), ("site", "https://fan_site.example/"), ("site", "https://fan.example.com:99999/"), ("youtube", "https://fan.example.com/"),
+            ("page", "https://[::1]/a"), ("page", "https:///a"),
+            // an empty label, a dot left after the one trailing dot, a label that starts or ends with a hyphen
+            ("site", "https://fan..example.com/"), ("site", "https://fan.example.com../"), ("site", "https://.fan.example.com/"), ("page", "https://../a"),
+            ("site", "https://-fan.example.com/"), ("site", "https://fan-.example.com/"),
+        ] {
+            assert_eq!(added(service, url), None, "{service} {url}");
+        }
+        // the same page with tracking parameters or another host case is one source; a site and its page are two
+        assert_eq!(source_key(&added("page", "https://FAN.example.com/a?utm_source=x").unwrap()), source_key(&added("page", "https://fan.example.com/a#x").unwrap()));
+        assert_ne!(source_key(&added("site", "https://fan.example.com/").unwrap()), source_key(&added("page", "https://fan.example.com/").unwrap()));
+        // site keys: the host gate's rule (www. is kept, a default port is dropped)
+        for (url, want) in [("https://WWW.Example.com/a", "www.example.com"), ("http://example.com:80/", "example.com"), ("https://example.com:8443/x", "example.com:8443"), ("http://example.com./", "example.com")] {
+            assert_eq!(site_key(url).as_deref(), Some(want), "{url}");
+        }
+        // a host the fetch client would read as an IPv4 address is a key only in its one plain form
+        for (url, want) in [("http://127.0.0.1:8080/a", "127.0.0.1:8080"), ("http://127.0.0.1./", "127.0.0.1"), ("https://0.0.0.0/", "0.0.0.0"), ("https://255.255.255.255/", "255.255.255.255"),
+            ("http://1.2.3.4.:80/x.", "1.2.3.4"), ("https://1.example.com/", "1.example.com"), ("https://example.com1/", "example.com1"), ("https://0xy.example/", "0xy.example"), ("https://4chan.example/", "4chan.example")] {
+            assert_eq!(site_key(url).as_deref(), Some(want), "{url}");
+        }
+        for url in ["http://2130706433/", "http://2130706433:8080/a", "http://127.1/", "http://0x7f.0.0.1/", "http://0X7F.0.0.1/", "http://1.2.3.4.5/", "http://1.2.3/", "http://0177.0.0.1/", "http://127.0.0.01/",
+            "http://256.1.1.1/", "http://fan.example.123/", "http://fan.0x10/", "http://0x/", "http://017700000001/"] {
+            assert_eq!((site_key(url), added("page", url)), (None, None), "{url}");
+        }
+        assert_eq!(site_key_of("page", "page:https://fan.example.com/a").as_deref(), Some("fan.example.com"));
+        assert_eq!(site_key_of("site", "site:http://localhost:8080").as_deref(), Some("localhost:8080"));
+        assert_eq!(site_key_of("image", "image:https://img.example.com/g?page=2").as_deref(), Some("img.example.com"));
+        assert_eq!((site_key_of("youtube", "youtube:@odd_youth"), site_key_of("x", "x:@name"), site_key_of("page", "site:https://a.example")), (None, None, None));
+        assert_eq!(host_and_segments("https://X.com/Summer_Fan/media?lang=en"), Some(("x.com".to_owned(), vec!["Summer_Fan".to_owned(), "media".to_owned()])));
+        assert_eq!(host_and_segments("https://x.com:8443/a"), None);
     }
 
     #[test]

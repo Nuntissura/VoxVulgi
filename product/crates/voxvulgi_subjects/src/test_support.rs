@@ -33,7 +33,7 @@ pub fn subject_row(id: &str, kind: SubjectKind, names: &[&str], rev: u64) -> Sub
 pub fn source_row(service: &str, link: &str, rev: u64) -> SourceRow {
     SourceRow {
         source_key: crate::profile::source_key(link), service: service.into(), profile_link: link.into(), profile_id: None, label: link.into(),
-        via: "subscription".into(), state: "listed".into(), rev, field_save: Default::default(), last_op_id: Some(OTHER.into()), last_op_hash: None,
+        via: "subscription".into(), state: "listed".into(), added_by: None, added_at_ms: None, added_verified: None, rev, field_save: Default::default(), last_op_id: Some(OTHER.into()), last_op_hash: None,
     }
 }
 

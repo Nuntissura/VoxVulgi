@@ -60,12 +60,13 @@ RETURN $sources.map(|$source| {
     LET $linked = IF $identity.library_item_id != NONE AND $identity.library_item_id != NULL {
         SELECT VALUE title FROM ONLY type::record('library_item', $identity.library_item_id)
     } ELSE { NONE };
-    LET $url = $source.url;
+    -- WP-0372 (VV-0372-TD-005): the address arrives guarded and raw.
+    LET $url = string::slice($source.url, 1);
     LET $canonical = $identity.canonical_url;
     LET $by_address = IF $linked != NONE AND $linked != NULL { [] } ELSE {
         array::concat(
             (SELECT title, created_at_ms, vv_id FROM library_item WITH INDEX idx_vv_library_uri
-                WHERE source_uri = $url),
+                WHERE source_uri IN array::concat([$url], [$source.url_raw])),
             IF $canonical != NONE AND $canonical != NULL AND $canonical != $url {
                 (SELECT title, created_at_ms, vv_id FROM library_item WITH INDEX idx_vv_library_uri
                     WHERE source_uri = $canonical)
@@ -561,7 +562,7 @@ impl SurrealTrial {
         let mut candidates: HashMap<(String, String), JobTitleCandidate> = HashMap::new();
         for chunk in identities.chunks(300) {
             let sources = chunk.iter().map(|(service, media_id, url)| {
-                json!({"service": service, "media_id": format!("~{media_id}"), "url": url})
+                json!({"service": service, "media_id": format!("~{media_id}"), "url": format!("~{url}"), "url_raw": url})
             }).collect::<Vec<_>>();
             let result = self.query(TITLE_CANDIDATES, json!({"sources": sources}))?;
             let titles: Vec<TitleCandidate> = decode_rows(result, "job title candidates")?;

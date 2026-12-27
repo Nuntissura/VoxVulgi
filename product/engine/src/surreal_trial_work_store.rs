@@ -17,6 +17,7 @@ use crate::{
     surreal_copy_destination::CopiedDestination,
     surreal_desktop_jobs::CopiedRecurring,
     surreal_desktop_legacy_refresh::LegacyYoutubeRefresh,
+    surreal_store_text::{guard_leaves, guard_value, with_text, LIBRARY_ITEM_TEXT, PROVENANCE_TEXT},
     surreal_trial::SurrealTrial,
     surreal_trial_providers::Provider,
 };
@@ -437,8 +438,15 @@ SELECT vv_id, $canary AS canary, $policy.version ?? 0 AS policy_version
     AND trial_claim_nonce = $claim_nonce;
 "#;
 
+// WP-0372 (VV-0372-TD-004, TD-011): `$error`, `$image_error`, the `$item` and `$provenance` text
+// leaves arrive guarded (`guard_finish`) and are unguarded first, so the publication and the
+// `media_availability_observation` path compares use the exact text. Run with `with_text`.
 const FINISH: &str = r#"
 BEGIN TRANSACTION;
+LET $error = $vv_text($error);
+LET $image_error = $vv_text($image_error);
+LET $item = $vv_strip($item, $vv_item_text);
+LET $provenance = $vv_strip($provenance, $vv_provenance_text);
 LET $record = type::record('job', $id);
 LET $ticket = type::record('trial_worker_ticket', $id);
 LET $source = type::record('media_source_identity', string::slice($identity_id, 1));
@@ -611,6 +619,16 @@ IF $ticket.attempt_no = $attempt AND $record.attempt_no = $attempt
 };
 COMMIT TRANSACTION;
 "#;
+
+/// WP-0372: the free text of a FINISH binding travels guarded (FINISH unguards it first).
+fn guard_finish(mut params: Value) -> Value {
+    for key in ["error", "image_error"] {
+        params[key] = guard_value(&params[key]);
+    }
+    guard_leaves(&mut params["item"], LIBRARY_ITEM_TEXT);
+    guard_leaves(&mut params["provenance"], PROVENANCE_TEXT);
+    params
+}
 
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -1363,7 +1381,7 @@ impl SurrealTrial {
         let policy_outcome = self.provider_policy_outcome(work, ProviderOutcome::of(&failure))?;
         let error = bounded_reason(error);
         let _guard = self.lock_trial_work()?;
-        self.query(FINISH, json!({
+        self.query(&with_text(FINISH), guard_finish(json!({
             "id":work.id, "attempt":work.attempt, "kind":work.kind, "status":"failed",
             "claim_nonce":work.claim_nonce,
             "identity_id":format!("~{}", work.identity_id()), "history_id":format!("{}__{}",work.id,work.attempt),
@@ -1377,7 +1395,7 @@ impl SurrealTrial {
             "auto_retry":crate::surreal_desktop_auto_retry::stored_retry(work, &failure, work.lane()),
             "image_failure":json!({"class":failure.class,"kind":failure.kind.name(),"attention":failure.attention,
                 "waits":failure.kind.refresh_waits_ms()}),
-        }))?;
+        })))?;
         Ok(())
     }
 
@@ -1513,7 +1531,7 @@ impl SurrealTrial {
             })).ok().and_then(|mut result| result.pop()).unwrap_or(Value::Null),
             None => Value::Null,
         };
-        self.query(FINISH, prepared.clone())?;
+        self.query(&with_text(FINISH), guard_finish(prepared.clone()))?;
         // SQLite `import_downloaded_file_with_lineage` did the same after its commit: a preflight
         // result cached in this process for the old or the new path must not outlive the
         // publication. The stored observations are invalidated by the publication itself.

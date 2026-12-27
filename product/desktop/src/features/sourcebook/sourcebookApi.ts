@@ -6,7 +6,7 @@ import type { GalleryRequest } from "./galleryCollection";
 export type SourcebookErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "REV_CONFLICT" | "BUSY" | "CANCELLED" | "JOURNAL_UNAVAILABLE" | "JOURNAL_FAILED"
   | "STORE_SLOW" | "STORE_CONFLICT" | "STORE_REFUSED" | "STORE_UNAVAILABLE" | "NOT_READY" | "NOT_PERMITTED"
-  | "OPERATION_REUSED" | "TOO_LARGE" | "UNKNOWN";
+  | "OPERATION_REUSED" | "TOO_LARGE" | "TOO_MANY" | "UNKNOWN";
 
 export class SourcebookError extends Error {
   readonly code: SourcebookErrorCode;
@@ -431,6 +431,7 @@ export type BookSetAnswer = { changed: string[]; unchanged: string[]; still_from
 export type BookBasis = { sources: string[]; group_sources: string[]; added: boolean };
 /** One book holding an item (item.get `books`). */
 export type BookRow = {
+  added_by?: string | null; added_verified?: boolean | null;
   subject_id: string; in_book: boolean; basis: BookBasis; hidden_in_book: boolean; when_ms: number; when_basis: "upload" | "download" | string; upload_at_ms: number | null; rev: number;
 };
 export type ItemSource = { source_key: string; label: string; service: string };

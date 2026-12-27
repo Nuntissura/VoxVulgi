@@ -1,0 +1,16 @@
+[package]
+name = "voxvulgi_pages"
+description = "Sourcebook page reading (WP-0373): sourcebook.page.read with its cache and visit rows, and the operator's pause of all Sourcebook fetching; no engine, no network client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+sourcebook-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "030c8d57bcdad1c5aa0b02a919fa06f927edc0fe" }
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_budget = { path = "../voxvulgi_budget" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+[dev-dependencies]
+encoding_rs = "0.8.35"

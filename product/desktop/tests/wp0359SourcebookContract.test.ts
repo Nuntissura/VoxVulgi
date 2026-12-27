@@ -1,3 +1,4 @@
+import { outsideTabKeyFocus } from "./wp0379TabFocus.ts";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -34,11 +35,11 @@ test("the gallery reads only through sourcebook_invoke: no library_collection_sn
   assert.match(gallery, /createGalleryCollection\(request\)/);
 });
 
-test("Sourcebook files keep the WP-0357 rules: no cards, no innerHTML, no focus or scroll moves, no backend events", () => {
+test("Sourcebook files keep the WP-0357 rules: no cards, no innerHTML, no automatic focus or scroll moves, no backend events", () => {
   for (const { path, text } of sourcebookFiles) {
     assert.doesNotMatch(text, /dangerouslySetInnerHTML|innerHTML/, path);
     assert.doesNotMatch(text, /\bcard\b|className="[^"]*card/, `${path} must not use card UI`);
-    assert.doesNotMatch(text, /\.focus\(|scrollIntoView|\.scrollTo\(/, `${path} must not move focus or scroll on its own`);
+    assert.doesNotMatch(outsideTabKeyFocus(path, text), /\.focus\(|scrollIntoView|\.scrollTo\(/, `${path} must not move focus or scroll on its own`);
     assert.doesNotMatch(text, /@tauri-apps\/api\/event/, path);
     assert.doesNotMatch(text, /window\.confirm|confirm\(/, `${path}: Hide everywhere asks no confirmation`);
   }

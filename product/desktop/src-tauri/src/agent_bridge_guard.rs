@@ -774,7 +774,11 @@ pub(crate) fn token_gate(body: &str, expected: Option<&str>) -> Result<(), Refus
 
 pub(crate) const SEAT_KEY_PREFIX: &str = "vvseat1";
 /// Commands a seat key may run (WP-0366): exact names, in code only, never read from a file.
-pub(crate) const SEAT_ALLOWED_COMMANDS: &[&str] = &["sourcebook.status", "sourcebook.lookup"];
+/// WP-0373 (VV-0373-TD-005): the toolbox's two lists and `sourcebook.source.add`, a write that
+/// follows `actions_enabled` like every write and carries the verified seat as actor; MT-03 adds
+/// `sourcebook.page.read` (a write: VoxVulgi sends the request). `sourcebook.fetch.pause` is the
+/// operator's and is not listed.
+pub(crate) const SEAT_ALLOWED_COMMANDS: &[&str] = &["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"];
 /// WP-0366 seat caps and call limits (`/agent/capabilities` `bridge_limits`).
 pub(crate) const MAX_SEATS: usize = 4;
 pub(crate) const MAX_ENABLED_SEATS: usize = 3;
@@ -1546,7 +1550,7 @@ mod tests {
 
     #[test]
     fn wp0358_empty_registry_refuses_every_seat() {
-        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
+        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
         for candidate in [key("agent-1"), "nonsense".to_string(), String::new()] {
             assert_eq!(verify_seat(&SeatRegistry::empty(), &candidate, None).unwrap_err().code, "seat_refused");
             let mut request = json!({"seat_key": candidate, "actor_id": "agent-1", "command": "jobs_list"});
@@ -1891,7 +1895,7 @@ mod tests {
 
     #[test]
     fn wp0366_allow_list() {
-        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup"]);
+        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
         for command in ["sourcebook.status", "sourcebook.lookup"] {
             assert_eq!(seat_may_run(command, SEAT_ALLOWED_COMMANDS), Ok(()));
         }
@@ -1924,5 +1928,40 @@ mod tests {
             assert_eq!(request["actor_id"], "agent-1");
             assert!(!request.to_string().contains(SECRET) && !request.to_string().contains(&seat_key_sha256(&good)));
         }
+    }
+
+    #[test]
+    fn wp0373_allow_list() {
+        // Seat operations include only the caller’s own picture runs.
+        assert_eq!(SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
+        let good = key("agent-1");
+        let registry = SeatRegistry::with_seats(vec![SeatRecord { seat: "agent-1".into(), key_sha256: seat_key_sha256(&good), enabled: true, created_at_ms: 0 }]);
+        for command in ["sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"] {
+            assert_eq!(seat_may_run(command, SEAT_ALLOWED_COMMANDS), Ok(()));
+            // The seat's write and reads reach the dispatcher with the verified seat as actor and without the key.
+            let mut request = json!({"seat_key": good, "operation_id": "op", "command": command, "input": {"subject_id": "s", "kind": "site", "link": "https://fan.example"}});
+            let mut admitted = None;
+            assert_eq!(command_credentials(&mut request, Some("token"), &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut admitted), Ok(true), "{command}");
+            assert_eq!(request["actor_id"], "agent-1");
+            assert!(request.get("seat_key").is_none() && admitted.is_some() && !request.to_string().contains(SECRET), "{command}");
+            // A seat cannot act under another name.
+            let mut other = json!({"seat_key": good, "actor_id": "operator", "command": command});
+            assert_eq!(command_credentials(&mut other, Some("token"), &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err().code, "actor_mismatch");
+        }
+        // Every other Sourcebook write, and near names, stay refused for a seat.
+        for command in ["sourcebook.source.link", "sourcebook.subject.retire", "sourcebook.calendar.event.confirm", "sourcebook.note.set", "sourcebook.fetch.start", "sourcebook.depth.check",
+            "sourcebook.sources", "sourcebook.source.add ", "sourcebook.source.add.x", "sourcebook.sites.list.all", "sourcebook.site.finding.delete", "sourcebook.frames.list.all", "sourcebook.frames.extract ", "sourcebook.job.file ", "sourcebook.task.next.all", "sourcebook.subjects.list",
+            "sourcebook.fetch.pause", "sourcebook.fetch.live", "sourcebook.fetch.state", "sourcebook.page", "sourcebook.page.read.all", "sourcebook.page.read ", "sourcebook.seat_day.reject"] {
+            assert_eq!(seat_may_run(command, SEAT_ALLOWED_COMMANDS).unwrap_err().code, "not_permitted", "{command}");
+        }
+        // The operator's pause is refused for a seat at the credential step: nothing is dispatched.
+        let mut pause = json!({"seat_key": good, "operation_id": "op", "command": "sourcebook.fetch.pause", "input": {"paused": true}});
+        let refused = command_credentials(&mut pause, Some("token"), &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err();
+        assert_eq!((refused.code, refused.status), ("not_permitted", "403 Forbidden"));
+        assert!(pause.get("seat_key").is_none());
+        // So is the read of the switch's state (the Options screen's; a seat sees `paused` in the capabilities).
+        let mut state = json!({"seat_key": good, "command": "sourcebook.fetch.state", "input": {}});
+        let refused = command_credentials(&mut state, Some("token"), &registry, &SeatLimiter::new(), SEAT_ALLOWED_COMMANDS, &mut None).unwrap_err();
+        assert_eq!((refused.code, refused.status), ("not_permitted", "403 Forbidden"));
     }
 }

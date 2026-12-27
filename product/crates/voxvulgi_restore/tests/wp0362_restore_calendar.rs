@@ -164,7 +164,8 @@ fn rig() -> Rig {
         subjects_json: serde_json::to_string(subjects).unwrap(), ..empty_event()
     };
     let e1 = EventRow { import_id: Some(import_id.clone()), label_basis: Some("authority".into()), ..event(&format!("job\n{task}\nold-1"), "job", "SUMMER fansign", "2024-11-30", 20241130, &[&s, &x]) };
-    let e2 = EventRow { kind: "other".into(), confirm_state: "confirmed".into(), venue: None, ..event(&format!("quick\n{}", id(401)), "quick", "2004-02-29", "2025-06-21", 20250621, &[&s]) };
+    let e2 = EventRow { kind: "brand_event".into(), career_phase: Some("era:debut".into()), evidence_url: Some("https://example.org/post".into()),
+        published_on: Some("2025-06-22".into()), timeline_state: Some("verified".into()), confirm_state: "confirmed".into(), venue: None, ..event(&format!("quick\n{}", id(401)), "quick", "2004-02-29", "2025-06-21", 20250621, &[&s]) };
     let e3 = event(&format!("quick\n{}", id(402)), "quick", "fansign again", "2024-11-30", 20241130, &[&s]);
     save(&a, plan_event_define(&a, &[e1.clone(), e2.clone(), e3.clone()], &ctx(5)).unwrap(), &mut drafts);
     let origin = OriginRow {

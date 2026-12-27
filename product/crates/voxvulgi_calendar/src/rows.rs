@@ -134,6 +134,10 @@ pub struct EventRow {
     #[serde(default, deserialize_with = "null_as_default")]
     pub folded: bool,
     pub vault_status: Option<String>,
+    pub career_phase: Option<String>,
+    pub evidence_url: Option<String>,
+    pub published_on: Option<String>,
+    pub timeline_state: Option<String>,
     /// `active`, `deleted` or `merged`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub state: String,
@@ -184,6 +188,32 @@ impl EventRow {
         self.state == "active"
     }
 
+    pub fn today_at(&self, now_ms: i64) -> u32 {
+        voxvulgi_kernel::when::day_of(now_ms, self.offset_min.unwrap_or_else(crate::placement::default_offset))
+    }
+
+    pub fn is_future(&self, now_ms: i64) -> bool {
+        self.latest_day > self.today_at(now_ms) || self.start_ms.is_some_and(|start| start > now_ms)
+    }
+
+    pub fn can_confirm(&self, now_ms: i64) -> bool {
+        self.is_active() && !self.is_future(now_ms)
+            && !matches!(self.vault_status.as_deref(), Some("cancelled" | "postponed" | "changed" | "unresolved"))
+    }
+
+    pub fn can_confirm_placement(&self, now_ms: i64) -> bool {
+        self.is_confirmed() && self.can_confirm(now_ms)
+    }
+
+    // Confirmation has its own journal entry. Keep the original proposal intact on replay.
+    pub fn effective_timeline_state(&self) -> Option<&str> {
+        match self.timeline_state.as_deref()? {
+            _ if self.is_confirmed() => Some("verified"),
+            "verified" => Some("proposed"),
+            state => Some(state),
+        }
+    }
+
     pub fn is_confirmed(&self) -> bool {
         self.confirm_state == "confirmed"
     }
@@ -197,11 +227,17 @@ impl EventRow {
     /// restore rebuilds every field the event page shows: WP-0362 D8, D9).
     pub fn def_after(&self) -> Value {
         let when = serde_json::from_str::<Value>(&self.when_json).unwrap_or(Value::Null);
-        json!({
+        let mut value = json!({
             "name": self.name, "names": self.names(), "kind": self.kind, "when": when, "where": {"venue": self.venue, "city": self.city},
             "zone": self.zone, "offset_min": self.offset_min, "subject_ids": self.subject_ids(), "origin": self.origin, "vault_status": self.vault_status,
             "label_basis": self.label_basis, "def_source": self.def_source,
-        })
+        });
+        for (key, field) in [("career_phase", &self.career_phase), ("evidence_url", &self.evidence_url), ("published_on", &self.published_on), ("timeline_state", &self.timeline_state)] {
+            if let Some(text) = field {
+                value[key] = json!(text);
+            }
+        }
+        value
     }
 
     /// `event.confirm`'s after: `{confirmed}`.
@@ -281,7 +317,7 @@ pub struct PlacementRow {
     /// `by_date`, `confirmed`, `rejected` or `withdrawn`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub state: String,
-    /// `upload_date`, `old_list`, `operator` or `merged`.
+    /// `upload_date`, `old_list`, `operator`, `agent` or `merged`.
     #[serde(default, deserialize_with = "null_as_default")]
     pub how: String,
     pub basis_day: u32,
@@ -443,7 +479,7 @@ impl VaultLinkRow {
     }
 }
 
-pub const EVENT_COLS: &str = "event_id, origin, import_id, name, names_json, kind, when_json, precision, earliest_day, latest_day, sort_day, start_ms, offset_min, zone, venue, city, confirm_state, label_basis, folded, vault_status, state, merged_into, subjects_json, def_source, rev, field_save, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms";
+pub const EVENT_COLS: &str = "event_id, origin, import_id, name, names_json, kind, when_json, precision, earliest_day, latest_day, sort_day, start_ms, offset_min, zone, venue, city, confirm_state, label_basis, folded, vault_status, career_phase, evidence_url, published_on, timeline_state, state, merged_into, subjects_json, def_source, rev, field_save, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms";
 pub const ORIGIN_COLS: &str = "event_id, origin_key, import_id, label_basis, folded, raw_json, source_label, rows, truncated, rev, field_save, last_op_id, last_op_hash";
 pub const EVSUB_COLS: &str = "event_id, subject_id, linked, state, sort_day, rev";
 pub const PLACE_COLS: &str = "event_id, item_id, state, how, basis_day, sources_json, batch_id, named, rev, field_save, last_op_id, last_op_hash, actor, created_at_ms, updated_at_ms";

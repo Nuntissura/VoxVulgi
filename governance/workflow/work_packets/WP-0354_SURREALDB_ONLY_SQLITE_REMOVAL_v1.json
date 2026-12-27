@@ -6,6 +6,13 @@
   "taskboard": "../TASK_BOARD.md",
   "extends": "WP-0353",
   "refinement": "WP-0354_SURREALDB_ONLY_SQLITE_REMOVAL_v1_REFINEMENT.md",
+  "restart_20261226": {
+    "id": "VV-0354-RESTART-001", "result": "Verified 2026-12-26 in wp_runs/WP-0354/restart_20261226. Installed 0.2.1 ready in normal mode. Queue still paused.",
+    "request": "Remove the old SQLite dependency, preserve all data and verify SurrealDB.",
+    "scope": "Verify backup bytes during migration only. Retain recovery files. Existing profiles must validate the pinned server, receipt, activation, live migration record and queue flags.",
+    "basis": "Installed db_schema mismatch on December 25. SQLite backup API (https://sqlite.org/backup.html) describes a point-in-time copy. SurrealDB INFO FOR DB (https://surrealdb.com/docs/reference/query-language/statements/info) enumerates current tables. Reuse the owned server and migration verification. Never edit hashes or remigrate over newer data.",
+    "proof": "Focused migration and startup ordering tests, governed 0.2.1 core build, hidden migrated copy with no backup, independent before/after reconciliation, installed verification. Preserve rollback."
+  },
   "operator_request": [
     "2026-11-24: transfer everything to SurrealDB so SQLite can be removed from this repo.",
     "2026-11-24: a massive NAS video library is connected to VoxVulgi; it must not break and must be transferred too."

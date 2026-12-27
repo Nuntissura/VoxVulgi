@@ -159,7 +159,7 @@ impl DesktopSurrealRuntime {
         let native = activation.native()?;
         if native {
             native_profile::discard_stage(&profile);
-        } else {
+        } else if initial {
             verify_retained_backup(&profile, &activation.snapshot_sha256)?;
         }
         let runtime = Self::start_verified(&profile, &cli, pinned, lock, native)?;
@@ -221,7 +221,7 @@ impl DesktopSurrealRuntime {
                 }
             }
             // The store itself must agree that it never came from SQLite; otherwise a migrated
-            // profile could drop its retained-backup checks by editing the activation file.
+            // profile could skip receipt verification by editing the activation file.
             None => crate::surreal_desktop_bootstrap::require_native_origin(&store)?,
         }
         Ok(Self { process, store, migration, _profile_lock: lock })

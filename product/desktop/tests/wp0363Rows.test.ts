@@ -5,11 +5,6 @@ import { installTauri, setupDom, type Fake } from "./wp0360FakeSourcebook.ts";
 import { BRUSSELS, hex } from "./wp0362FakeCalendar.ts";
 import { cellOf, createDepthFake } from "./wp0363FakeDepth.ts";
 
-// WP-0363 MT-05 rows (decisions row, picture-tiles, colour-run; VV-0363-POLICY-007, 008; A19 f, A22, A42): a past event with a cell
-// shows one mark at the end of its second line, a button with its glyph and the label only; its title and accessible name begin
-// with the label and carry the reason's sentence and "As of"; it opens the event page; upcoming rows, rows without a cell and the
-// folded lines show none; the tab follows a page answer's depth_run_id and reads again when the run ends; a picture tile of the
-// backend's kind `picture` asks for its tile. Node 24: presence checks only, never an assert on a DOM node.
 const dom = setupDom();
 const fake = createDepthFake();
 installTauri(dom, fake as unknown as Fake);
@@ -42,6 +37,8 @@ beforeEach(() => {
   const summer = fake.subject("person", ["Summer"]);
   fake.seedCalendar(summer);
   fake.addEvent({ name: "Rehearsal", earliest_day: 20250105, subjects: [summer] });
+  fake.depth.sourceCounts.set(MMA, 9);
+  fake.depth.sourceCounts.set(YEOUIDO, 1);
   const cells = fake.depth.cells;
   cells.set(MMA, cellOf("dug", "dug", { n: 22, m: 23, out_of_reach: 1 }));
   cells.set(YEOUIDO, cellOf("partly", "not_downloaded", { n: 1, m: 2, a: 2 }));
@@ -53,59 +50,29 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); setSourcebookSurface({ visible: false, tab: "gallery" }); });
 
-async function openCalendar(t: TestContext, showAll = false) {
+async function openCalendar(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
-  if (showAll) {
-    fireEvent.click(ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-cal-show-all"]')!);
-    await waitFor(() => assert.ok(ui.queryByText("Rehearsal") !== null));
-  }
   return ui;
 }
 const rowOf = (root: HTMLElement, eventId: string) => root.querySelector<HTMLElement>(`[data-testid="sb-cal-row"][data-event-id="${eventId}"]`)!;
 const markOf = (root: HTMLElement, eventId: string) => rowOf(root, eventId).querySelector<HTMLElement>("[data-testid='sb-cal-row-depth']");
-const facts = (mark: HTMLElement | null) => mark === null ? null : {
-  className: mark.className, glyph: mark.querySelector(".sb-dg")?.className, hidden: mark.querySelector(".sb-dg")?.getAttribute("aria-hidden"), text: mark.textContent,
-  title: mark.getAttribute("title"), name: mark.getAttribute("aria-label"), id: mark.getAttribute("data-agent-action-id"), effect: mark.getAttribute("data-agent-effect-class"),
-  label: mark.getAttribute("data-depth-label"), colour: mark.getAttribute("data-depth-colour"), tag: mark.tagName, inLine2: mark.parentElement?.classList.contains("sb-cl2"), last: mark.parentElement?.lastElementChild === mark,
-};
-
-test("each label on its row: the glyph and the label words only, the colour class, the title and name beginning with the label with the sentence and As of", async (t) => {
-  const ui = await openCalendar(t, true);
+test("source totals replace completion labels independently of subscription history", async (t) => {
+  const ui = await openCalendar(t);
   const root = ui.container;
-  await waitFor(() => assert.ok(markOf(root, MMA) !== null));
-  const expected: Array<[string, string, string, string, string]> = [
-    [MMA, "green", "dug", "Dug: 22 of 23 known sources", "Dug: 22 of 23 known sources. Every source VoxVulgi can read was read to its end after this event, and nothing they list from these days is still to download. 1 known source is out of reach. As of 7 Dec 2026."],
-    [YEOUIDO, "amber", "partly", "Partly", "Partly. 2 listed items are not downloaded yet. As of 7 Dec 2026."],
-    [AIRPORT_JOB, "grey", "before", "Before her archives start (30 Sep 2025)", "Before her archives start (30 Sep 2025). Every source VoxVulgi can read starts after this event. The earliest first upload is 30 Sep 2025. As of 7 Dec 2026."],
-    [CONCERT, "grey", "nosource", "No source VoxVulgi can read yet", "No source VoxVulgi can read yet. No source is linked to this event's subjects yet. Link a subscription on a subject's page."],
-    [FANSIGN, "grey", "notstarted", "Not started", "Not started. 3 sources are not finished for this event; the list says why. As of 7 Dec 2026."],
-  ];
-  for (const [eventId, colour, glyph, label, title] of expected) {
-    const got = facts(markOf(root, eventId));
-    assert.ok(got !== null, label);
-    assert.deepEqual(got, {
-      className: `sb-dchip sb-dchip-${colour}`, glyph: `sb-dg sb-dg-${glyph}`, hidden: "true", text: label, title, name: title, id: `sb-cal-row-depth-${eventId}`, effect: "read_only",
-      label: got.label, colour, tag: "BUTTON", inLine2: true, last: true,
-    }, label);
-    assert.ok(title.startsWith(`${label}.`), "the name begins with the visible words (WCAG 2.5.3)");
-    const sentence = title.slice(label.length + 2).replace(/ As of 7 Dec 2026\.$/, "");
-    assert.ok(!rowOf(root, eventId).textContent!.includes(sentence), `${label}: no reason words on the row`);
+  for (const [id, label] of [[MMA, "9 sources"], [YEOUIDO, "1 source"], [YES24, "0 sources"], [BARE, "0 sources"]]) {
+    const button = within(rowOf(root, id)).getByRole("button", { name: label + ". Open event" });
+    assert.equal(button.textContent, label);
+    assert.equal(button.getAttribute("data-agent-action-id"), `sb-cal-row-depth-${id}`);
+    assert.equal(button.getAttribute("data-agent-effect-class"), "read_only");
+    assert.ok(button.parentElement?.classList.contains("sb-cl2"));
   }
-  assert.deepEqual(expected.map(([eventId]) => markOf(root, eventId)?.getAttribute("data-depth-label")), ["dug", "partly", "before_start", "no_source", "not_started"]);
-  // Upcoming rows (even with a cell), rows without a cell and the folded line show none.
-  assert.ok(markOf(root, YES24) === null, "upcoming: no mark");
-  assert.ok(markOf(root, BARE) === null, "no cell: no mark");
-  const fold = ui.getByTestId("sb-cal-folded-2025");
-  assert.equal(fold.querySelectorAll("[data-testid='sb-cal-row-depth']").length, 0, "the folded line shows no mark");
-  assert.equal(rowOf(root, BARE).querySelector(".sb-cl2")?.textContent, "0 pictures", "a row without a cell keeps today's line");
-  assert.equal(rowOf(root, YEOUIDO).querySelector(".sb-cl2")?.textContent, "6 picturesPartly", "the mark follows the counts at the end of line 2");
-  // The row's own buttons are unchanged; the mark is one more button with its own id.
-  assert.deepEqual(within(rowOf(root, AIRPORT_JOB)).getAllByRole("button").map((button) => button.getAttribute("data-agent-action-id")),
-    [`sb-cal-row-depth-${AIRPORT_JOB}`, `sb-cal-row-confirm-${AIRPORT_JOB}`, `sb-cal-row-${AIRPORT_JOB}`]);
+  assert.equal(root.querySelector("[data-depth-label], [data-depth-colour], .sb-dchip"), null);
+  assert.equal(ui.getByTestId("sb-cal-folded-2025").querySelector("[data-testid='sb-cal-row-depth']"), null);
 });
 
 test("the mark opens the event page", async (t) => {
@@ -117,24 +84,15 @@ test("the mark opens the event page", async (t) => {
 
 test("A19 f: the tab follows a page answer's depth_run_id with the run polling and reads the page and the strip once more when it ends", async (t) => {
   fake.depth.pageRunIds.push("colour-run-page");
-  fake.colourRun("colour-run-page", () => { fake.depth.cells.set(MMA, cellOf("partly", "not_downloaded", { n: 21, m: 23, a: 1 })); });
+  fake.colourRun("colour-run-page", () => { fake.depth.sourceCounts.set(MMA, 10); fake.depth.cells.set(MMA, cellOf("partly", "not_downloaded", { n: 21, m: 23, a: 1 })); });
   const ui = await openCalendar(t);
-  await waitFor(() => assert.equal(markOf(ui.container, MMA)?.textContent, "Dug: 22 of 23 known sources"));
+  await waitFor(() => assert.equal(markOf(ui.container, MMA)?.textContent, "9 sources"));
   const pages = fake.of("sourcebook.calendar.page").length;
   const strips = fake.of("sourcebook.calendar.strip").length;
-  await waitFor(() => assert.equal(markOf(ui.container, MMA)?.textContent, "Partly"), { timeout: 5000 });
+  await waitFor(() => assert.equal(markOf(ui.container, MMA)?.textContent, "10 sources"), { timeout: 5000 });
   assert.ok(fake.of("sourcebook.run.status").filter((call) => call.input.run_id === "colour-run-page").length >= 2, "followed with the run polling");
   await waitFor(() => assert.equal(fake.of("sourcebook.calendar.strip").length, strips + 1));
   assert.equal(fake.of("sourcebook.calendar.page").length, pages + 1, "read once more when the run ended");
-  assert.equal(markOf(ui.container, MMA)?.getAttribute("title"), "Partly. 1 listed item is not downloaded yet. As of 7 Dec 2026.");
-});
-
-test("decision row, minor 18: line 2 is drawn for the mark also when the mark is its only content (CalendarRow source)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("../src/features/sourcebook/CalendarRow.tsx", import.meta.url), "utf8");
-  assert.match(source, /\{l2\.length \|\| monthAhead \|\| saved \|\| mark \? <div className="sb-cl2">/);
-  assert.match(source, /const mark = !row\.upcoming && colours\.depth && colours\.colour/);
-  assert.doesNotMatch(source, /colour\?: string \| null;/, "the ignored colour prop is dropped");
 });
 
 function stubTiles() {

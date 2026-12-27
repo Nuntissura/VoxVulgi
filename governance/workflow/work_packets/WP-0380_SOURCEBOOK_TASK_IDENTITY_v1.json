@@ -1,0 +1,66 @@
+{
+  "id": "WP-0380",
+  "version": 1,
+  "title": "Sourcebook Task manager and named task identity",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0380_SOURCEBOOK_TASK_IDENTITY_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 2,
+  "depends_on": [
+    "WP-0379"
+  ],
+  "spec": [
+    "VV-SB-POLICY-022",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-013",
+    "VV-SB-POLICY-015",
+    "VV-SB-POLICY-018..020",
+    "VV-SB-TD-008..011"
+  ],
+  "scope": "Manage named tasks for a subject with stable IDs and explicit adoption of prior briefs. Keep the same shared events. Preserve the existing subject-based workflow and defer new task-specific requirement and filing actions to WP-0381.",
+  "files": [
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src-tauri/src/sourcebook_jobs.rs",
+    "product/crates/voxvulgi_toolbox/src/dig.rs",
+    "product/crates/vv/src/agent.rs"
+  ],
+  "acceptance": [
+    "A01. Persist named tasks with stable identity. Create, select, rename and reopen using explicit subject bindings. Reject missing names and stale writes. Preserve Unicode, same-subject tasks and independent IDs through restart.",
+    "A02. Adopt an existing brief only on explicit selection. Keep the unadopted route usable, preserve history, source links, references and credits and reject duplicate adoption. Avoid automatic naming or generated targets.",
+    "A03. Verify the task manager against independent store reads. Prove create and replay, two tasks on one subject, a brand, rename without ID churn, ambiguous mutation refusal, adoption conflict and restart. Keep agent and operator instructions aligned."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0380-MT-01",
+      "title": "Persist named tasks with stable identity",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0380-MT-02",
+      "title": "Adopt an existing brief only on explicit selection",
+      "covers": [
+        "A02"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0380-MT-03",
+      "title": "Verify the task manager against independent store reads",
+      "covers": [
+        "A03"
+      ],
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0380/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

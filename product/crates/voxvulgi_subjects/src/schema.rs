@@ -36,6 +36,8 @@ pub const MAX_NAMES: usize = 32;
 pub const MAX_MEMBERS: usize = 50;
 /// Linked sources of one subject.
 pub const MAX_SOURCES: usize = 64;
+/// WP-0373: linked listings (`sourcebook.source.add`) of one subject.
+pub const MAX_LISTINGS: usize = 1_000;
 /// Items in one book.
 pub const MAX_BOOK_ITEMS: usize = 50_000;
 /// Items of one book save (sync, book actions, restore).

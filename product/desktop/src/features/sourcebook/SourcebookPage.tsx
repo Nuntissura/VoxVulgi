@@ -5,6 +5,8 @@ import { CalendarTab } from "./CalendarTab";
 import { Gallery, useGallery } from "./Gallery";
 import { SourcebookHelp } from "./SourcebookHelp";
 import { SubjectsTab } from "./SubjectsTab";
+import { SourcesTab, TasksTab } from "./ResearchTabs";
+import { type ResearchPosition } from "./SubjectDig";
 import { Viewer } from "./Viewer";
 import { SB_IDS, setSourcebookSurface } from "./galleryModel";
 import { openEventRequest, subscribeOpenEvent } from "./calendarApi";
@@ -47,18 +49,15 @@ function useViewerHost(rootRef: { current: HTMLDivElement | null }) {
   return host;
 }
 
-export type SourcebookTab = "calendar" | "gallery" | "subjects" | "brought_in";
+export type SourcebookTab = "tasks" | "calendar" | "gallery" | "subjects" | "sources" | "brought_in";
 
-/**
- * WP-0361 (VV-0361-POLICY-019): the tabs Gallery and Subjects; the page keeps opening on Gallery. Open book and
- * Everything from this source on the subject page show the Gallery with that Subject or source filter. WP-0365
- * (VV-0365-POLICY-023, TD-048): the third tab Brought in; the page mounts the viewer for its No event yet shelf too. WP-0362
- * (VV-0362-POLICY-002, TD-047): the tabs are Calendar, Gallery, Subjects and Brought in, and the page opens on Calendar; the page
- * stays mounted while VoxVulgi runs, so it keeps the tab the operator picked. "Open event" in any viewer shows the event's page.
- */
 export function SourcebookPage({ visible }: { visible: boolean }) {
-  const [tab, setTab] = useState<SourcebookTab>("calendar");
+  const [tab, setTab] = useState<SourcebookTab>("tasks");
+  const [taskSubject, setTaskSubject] = useState("");
+  const [taskId, setTaskId] = useState("");
+  const [research, setResearch] = useState<ResearchPosition>({ event: "timeline", pages: [] });
   const [openSubject, setOpenSubject] = useState<string | null>(null);
+  const [bucketId, setBucketId] = useState("");
   const gallery = useGallery(visible && tab === "gallery");
   const [helpOpen, setHelpOpen] = useState(false);
   const { rootRef, height } = useContentHeight(visible);
@@ -66,6 +65,7 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
   const [headSlot, setHeadSlot] = useState<HTMLSpanElement | null>(null);
   // The snapshot settle answer reads which tab shows: no gallery grid, no tiles to wait for (decision mt05-gaps, 11).
   useEffect(() => {
+    if (tab !== "gallery") setBucketId("");
     setSourcebookSurface({ visible, tab });
     return () => setSourcebookSurface({ visible: false, tab });
   }, [visible, tab]);
@@ -78,27 +78,64 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
     gallery.closeViewer();
     setTab("calendar");
   }, [openRequest.seq]);
+  const showSource = (key: string, label: string) => { gallery.showSource(key, label); setTab("gallery"); };
   const tabButton = (which: SourcebookTab, label: string, id: string) =>
-    <button type="button" role="tab" aria-selected={tab === which} data-agent-action-id={id} data-agent-effect-class="read_only" onClick={() => setTab(which)}>{label}</button>;
+    <button type="button" role="tab" aria-selected={tab === which} id={id} aria-controls="sb-panel"
+      tabIndex={tab === which || (tab === "brought_in" && which === "tasks") ? 0 : -1}
+      data-agent-action-id={id} data-agent-effect-class="read_only" onClick={() => setTab(which)}>{label}</button>;
+  const helpId = tab === "tasks" ? SB_IDS.taskHelp : tab === "sources" ? SB_IDS.sourcesHelp :
+    tab === "calendar" ? SB_IDS.calHelp : tab === "subjects" ? SB_IDS.helpSubjects : tab === "brought_in" ? SB_IDS.helpBroughtIn : SB_IDS.help;
   return <div ref={rootRef} className="sb-page" data-testid="sb-page-gallery" data-tab={tab} style={height === null ? undefined : { height }}>
     <div className="sb-head">
       <h1 className="sb-title">Sourcebook</h1>
-      <div className="sb-tabs" role="tablist" aria-label="Sourcebook tabs">
+      <div className="sb-tabs" role="tablist" aria-label="Sourcebook tabs" onKeyDown={event => {
+        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+        const index = buttons.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+          event.key === "ArrowRight" ? (index + 1) % buttons.length :
+          event.key === "ArrowLeft" ? (index + buttons.length - 1) % buttons.length : null;
+        if (next === null) return;
+        event.preventDefault();
+        buttons[next].focus();
+        buttons[next].click();
+      }}>
+        {tabButton("tasks", "Tasks", SB_IDS.tabTasks)}
         {tabButton("calendar", "Calendar", SB_IDS.tabCalendar)}
         {tabButton("gallery", "Gallery", SB_IDS.tab)}
         {tabButton("subjects", "Subjects", SB_IDS.tabSubjects)}
-        {tabButton("brought_in", "Brought in", SB_IDS.tabBroughtIn)}
+        {tabButton("sources", "Sources", SB_IDS.tabSources)}
       </div>
       <span className="sb-spacer" />
-      <span className="sb-head-slot" ref={setHeadSlot} />
-      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={tab === "calendar" ? SB_IDS.calHelp : tab === "subjects" ? SB_IDS.helpSubjects : tab === "brought_in" ? SB_IDS.helpBroughtIn : SB_IDS.help} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
+      <button type="button" className="sb-toggle" aria-pressed={tab === "brought_in"} data-agent-action-id={SB_IDS.tabBroughtIn}
+        data-agent-effect-class="read_only" onClick={() => setTab("brought_in")}>Import</button>
+      <button type="button" className="sb-help-btn" aria-label="Help for this tab" aria-expanded={helpOpen} data-agent-action-id={helpId} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
     </div>
-    {helpOpen ? <SourcebookHelp closeActionId={tab === "calendar" ? SB_IDS.calHelpClose : SB_IDS.helpClose} calendar={tab === "calendar"} onClose={() => setHelpOpen(false)} /> : null}
-    {tab === "calendar"
+    <span className="sb-head-slot" ref={setHeadSlot} />
+    {helpOpen ? <SourcebookHelp closeActionId={tab === "calendar" ? SB_IDS.calHelpClose : SB_IDS.helpClose} calendar={tab === "calendar"} researchTab={tab === "tasks" || tab === "sources" ? tab : undefined} onClose={() => setHelpOpen(false)} /> : null}
+    <div id="sb-panel" className="sb-panel" role={tab === "brought_in" ? "region" : "tabpanel"} aria-label={tab === "brought_in" ? "Import" : tab[0].toUpperCase() + tab.slice(1)}>
+    {tab === "tasks"
+      ? <TasksTab gallery={gallery} visible={visible} subjectId={taskSubject} taskId={taskId} position={research} onPosition={setResearch}
+        onOpenBucket={id => {
+          gallery.clearFilters();
+          gallery.clearPicks();
+          gallery.setKind("all");
+          gallery.setFindText("");
+          gallery.showBook(taskSubject);
+          setBucketId(id);
+          setTab("gallery");
+        }}
+        onChange={(subject, task) => {
+          if (subject !== taskSubject || task !== taskId) setResearch({ event: "timeline", pages: [] });
+          setTaskSubject(subject);
+          setTaskId(task);
+        }} />
+      : tab === "sources"
+      ? <SourcesTab onOpenSource={showSource} />
+      : tab === "calendar"
       ? <CalendarTab gallery={gallery} visible={visible && tab === "calendar"}
         renderViewer={(tiles, scope) => (viewerHost ? createPortal(<Viewer gallery={tiles} scope={scope} />, viewerHost) : null)} />
       : tab === "gallery"
-      ? <Gallery gallery={gallery} visible={visible} />
+      ? <Gallery initialBucketId={bucketId} gallery={gallery} visible={visible} />
       : tab === "brought_in"
       ? <BroughtInTab
         gallery={gallery}
@@ -113,8 +150,9 @@ export function SourcebookPage({ visible }: { visible: boolean }) {
         openId={openSubject}
         onOpenSubject={setOpenSubject}
         onOpenBook={(subjectId) => { gallery.showBook(subjectId); setTab("gallery"); }}
-        onOpenSource={(sourceKey, label) => { gallery.showSource(sourceKey, label); setTab("gallery"); }}
+        onOpenSource={showSource}
       />}
+    </div>
     {gallery.viewer && visible && tab === "gallery" && viewerHost ? createPortal(<Viewer gallery={gallery} />, viewerHost) : null}
   </div>;
 }

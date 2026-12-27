@@ -1,0 +1,40 @@
+{
+  "wp": "WP-0371",
+  "version": 2,
+  "status": "DONE",
+  "depends_on": [
+    "WP-0376",
+    "WP-0373",
+    "WP-0378"
+  ],
+  "refinement": "WP-0371_SOURCEBOOK_AGENT_TASKS_v2_REFINEMENT.md",
+  "prior": "archive/WP-0371/WP-0371_SOURCEBOOK_AGENT_TASKS_v1.json",
+  "carry": "A02-A10,A13-A16,A20,A22,A25-A26 proposal queues, automatic test reads, cost and scheduled walk spikes stay with the WP-0368 review. Preserve existing suggestion and event proposal isolation, role controls and old-job evidence. Use sb_branch in place of a duplicate task table. No operator seed list or automatic classifier.",
+  "acceptance": [
+    "Claim one event branch by locale and source with revision, seat and expiry. Reject a second owner and stale answers. Preserve next action and previous search evidence on return.",
+    "Append subject requirements by expected revision and operation ID. Create one linked bucket per additional target. Exclude prior credits. Expose history, current targets and unfinished branches to successor seats.",
+    "Verify two seats, replay, stale operations, re-opening older work, independent rows, bucket credits and restart."
+  ],
+  "proof": "Focused tests, actual hidden core 0.2.1, vv seat receipts, independent SurrealDB read, built-in audit, snapshot and dump, manual and wp_runs summary. Synchronize TASK_BOARD and packet after proof.",
+  "microtasks": [
+    {
+      "id": "WP-0371-MT-01",
+      "scope": "Claim one event branch by locale and source with revision, seat and expiry. Reject a second owner and stale answers. Preserve next action and previous search evidence on return.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    },
+    {
+      "id": "WP-0371-MT-02",
+      "scope": "Append subject requirements by expected revision and operation ID. Create one linked bucket per additional target. Exclude prior credits. Expose history, current targets and unfinished branches to successor seats.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    },
+    {
+      "id": "WP-0371-MT-03",
+      "scope": "Verify two seats, replay, stale operations, re-opening older work, independent rows, bucket credits and restart.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    }
+  ],
+  "verification": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0371/mt08/search_c63d283288af/result.json"
+}

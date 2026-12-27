@@ -6,6 +6,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+calendar-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "31cbc9333fa4d1e67afa732ab11f9f1e4c782b74", version = "=0.1.0" }
 voxvulgi_calendar = { path = "../voxvulgi_calendar" }
 voxvulgi_kernel = { path = "../voxvulgi_kernel" }
 voxvulgi_annotations = { path = "../voxvulgi_annotations" }

@@ -155,8 +155,10 @@ RETURN $decisions;
 COMMIT TRANSACTION;
 "#;
 
+// WP-0372 (VV-0372-TD-009): `$error` arrives guarded; the plan is compared exactly as before.
 const FINISH_FAILURE: &str = r#"
 BEGIN TRANSACTION;
+LET $error = string::slice($error, 1);
 LET $job = type::record('job', $plan.job_id);
 LET $ticket = type::record('trial_worker_ticket', $plan.job_id);
 LET $source = type::record('youtube_subscription', $plan.source_id);
@@ -534,7 +536,7 @@ impl SurrealTrial {
         let _guard = self.lock_trial_work()?;
         self.query(FINISH_FAILURE, json!({
             "plan":plan,"attempt":work.attempt,"nonce":work.claim_nonce,"now":now,
-            "error":bounded_reason(error),"class":failure.class,"kind":failure.kind.name(),
+            "error":format!("~{}", bounded_reason(error)),"class":failure.class,"kind":failure.kind.name(),
             "attention":failure.attention,"refused":failure.refused,"waits":waits,"policy_outcome":policy_outcome,
             "confirmed_404":crate::subscriptions::is_confirmed_http_404_refresh_error(Some(error)),
         })).map(|_| ())

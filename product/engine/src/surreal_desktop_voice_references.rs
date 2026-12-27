@@ -84,7 +84,7 @@ IF $job.status = 'running' AND $job.type = $job_type AND $job.attempt_no = $atte
         LET $outcome = IF array::len($applied) = 0 { 'no_samples_applied' } ELSE { 'samples_applied' };
         UPDATE $job SET status='succeeded', error=NULL, progress=1.0,
             finished_at_ms=$now, trial_claim_nonce=NONE, native_localization_track_id=$track,
-            native_source_voice_references=object::extend($report, { outcome:$outcome, applied_speakers:$applied })
+            native_source_voice_references=object::extend($vv_voice_report($report), { outcome:$outcome, applied_speakers:$applied })
             RETURN NONE;
     };
 };
@@ -263,9 +263,11 @@ impl SurrealTrial {
         vars["track_path"] = json!(format!("~{}", publication.track.path));
         vars["track_version"] = json!(publication.track.version);
         vars["candidates"] = json!(&publication.candidates);
+        // WP-0372 (VV-0372-TD-011): the report's text travels guarded; `$vv_voice_report` strips it.
         vars["report"] = json!(&publication.report);
+        crate::surreal_store_text::guard_voice_report(&mut vars["report"]);
         let _writer = self.lock_trial_work()?;
-        self.query(PUBLISH, vars)?;
+        self.query(&crate::surreal_store_text::with_text(PUBLISH), vars)?;
         Ok(())
     }
 }

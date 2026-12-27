@@ -1,9 +1,29 @@
 ---
 file_id: wp-0371-sourcebook-agent-tasks-refinement
 file_kind: refinement
-updated_at: 2026-12-12
+updated_at: 2026-12-27
 status: draft_ahead
 ---
+
+<topic id="summer-first">
+
+<a id="summer-first"></a>
+
+## 2026-12-27 decision
+
+WP-0369 is cancelled. Use task status for pending counts. Retain proposal isolation without a New tab dependency.
+
+WP-0371-R01 through R03 cover a fresh agent resuming from the stored brief, deeper searches on past dates and adding a distinct quota with its bucket. Test with two seats, an earlier one-page result and a repeated request for 500 additional fansign originals. Database versioning remains a design option. Preserve the existing review and claim boundaries.
+
+## 2026-12-26 amendment
+
+Assign work by event, locale and source with existing seats and claims. Reuse WP-0373 source suggestions and WP-0376 event proposals. Keep opinions and review separate.
+
+Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.
+
+**Failure check**  Two seats resume a partially searched event without claiming the same branch twice. A new original reopens the prior closure.
+
+</topic>
 
 <topic id="scope" wp="WP-0371" status="draft_ahead" summary="What the packet does and why">
 

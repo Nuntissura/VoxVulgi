@@ -27,9 +27,12 @@ LET $linked = array::distinct($identities.map(|$row| $row.library_item_id)
     .map(|$id| type::record('library_item', $id));
 LET $by_id = SELECT vv_id, title, media_path, file_status, source_uri
     FROM $linked WHERE vv_id != NONE;
+-- WP-0372 (VV-0372-TD-005): the addresses arrive guarded and raw, so a row stored typed before
+-- the guard is still found.
+LET $uri_keys = array::concat($urls.map(|$url| string::slice($url, 1)), $urls_raw);
 LET $by_uri = SELECT vv_id, title, media_path, file_status, source_uri
     FROM library_item WITH INDEX idx_vv_library_uri
-    WHERE source_uri IN $urls ORDER BY created_at_ms DESC, vv_id;
+    WHERE source_uri IN $uri_keys ORDER BY created_at_ms DESC, vv_id;
 LET $media_services = array::distinct($sources.map(|$source| $source.service));
 LET $media_ids = $sources.map(|$source| string::slice($source.literal_media_id, 1));
 LET $excluded = SELECT VALUE string::concat(service, '__', media_id) FROM playlist_exclusion
@@ -139,8 +142,9 @@ impl SurrealTrial {
         })).collect();
         let lookups: HashSet<_> = sources.iter().flatten().map(|source| source.canonical_url.as_str())
             .chain(urls.iter().map(String::as_str)).collect();
+        let (guarded, raw) = crate::surreal_store_text::guarded_and_raw(lookups.iter().copied());
         let query = self.query(DOWNLOAD_PREFLIGHT, json!({
-            "sources":bindings, "urls":lookups, "targets":targets.iter().flatten()
+            "sources":bindings, "urls":guarded, "urls_raw":raw, "targets":targets.iter().flatten()
                 .map(|key| format!("~{key}")).collect::<Vec<_>>()
         }))?;
         let snapshot: PreflightSnapshot = serde_json::from_value(query.into_iter()

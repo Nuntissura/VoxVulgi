@@ -214,7 +214,7 @@ fn wp0363_out_of_reach_link_restores_from_its_lines() {
         let links: Vec<_> = lines.iter().filter(|l| l.kind == EntryKind::SourceLink).map(|l| {
             let key = source_key(l.key["profile_link"].as_str().unwrap());
             let source = sources(port, std::slice::from_ref(&key)).unwrap().remove(0);
-            (link_row(port, &s(1), &key).unwrap(), s(1), source, l.after == json!(true))
+            (link_row(port, &s(1), &key).unwrap(), s(1), source, l.after == json!(true), None)
         }).collect();
         let mut tally_links = json!(null);
         save_now(target, &mut |ctx| plan_restore_links(&links, ctx).map(|(plan, tally)| { tally_links = json!(tally.written); plan }));

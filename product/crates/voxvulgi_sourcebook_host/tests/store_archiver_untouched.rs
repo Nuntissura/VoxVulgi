@@ -22,10 +22,11 @@ const ENGINE_CALLS: [&str; 9] = [
     "desktop_youtube_subscriptions", "desktop_instagram_subscriptions", "desktop_tiktok_subscriptions", "desktop_image_subscriptions",
     "desktop_latest_subscription_index_status", "desktop_playlist_exclusion_page",
 ];
-const ENGINE_PATHS: [&str; 6] = [
+// WP-0373: `image_batch::page_pictures` reads the pictures and links of one HTML text (no request, no store, no file).
+const ENGINE_PATHS: [&str; 7] = [
     "voxvulgi_engine::library::LibraryQueryOptions", "voxvulgi_engine::paths::AppPaths", "voxvulgi_engine::paths::free_space_available_bounded",
     "voxvulgi_engine::sourcebook_port::map_engine_error", "voxvulgi_engine::surreal_trial::SurrealTrial",
-    "voxvulgi_engine::sourcebook_fetch_port",
+    "voxvulgi_engine::sourcebook_fetch_port", "voxvulgi_engine::image_batch::page_pictures",
 ];
 
 fn host_sources() -> Vec<(String, String)> {

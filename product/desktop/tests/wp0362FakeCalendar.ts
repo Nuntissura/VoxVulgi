@@ -23,6 +23,7 @@ export function hex(seed: string): string {
 
 type When = { value: string; precision: string; timezone: string | null; basis: string | null; confidence: string | null };
 type Ev = {
+  can_confirm?: boolean; timeline_state?: string; evidence_url?: string; career_phase?: string; published_on?: string;
   event_id: string; name: string; other_names: string[]; kind: string; precision: string; earliest_day: number; latest_day: number; start_ms: number | null; offset_min: number | null;
   zone: string | null; venue: string | null; city: string | null; confirm_state: "confirmed" | "unconfirmed"; origin: "quick" | "job" | "vault" | "agent"; label_basis: string | null; folded: boolean;
   vault_status: string | null; status_word: string | null; passed_unproven: boolean; subjects: string[]; state: "active" | "deleted" | "merged"; merged_into: string | null; rev: number;
@@ -122,6 +123,7 @@ export function createCalendarFake(count = 120) {
     return {
       event_id: event.event_id, name: event.name, other_names: event.other_names, kind: event.kind, day_text: event.precision === "month" ? `${MONTHS[Math.floor(event.earliest_day / 100) % 100 - 1]} ${Math.floor(event.earliest_day / 10_000)}` : dayText(event.earliest_day),
       earliest_day: event.earliest_day, latest_day: event.latest_day, precision: event.precision, start_ms: event.start_ms, offset_min: event.offset_min, zone: event.zone, venue: event.venue, city: event.city,
+      can_confirm: event.can_confirm, timeline_state: event.timeline_state, evidence_url: event.evidence_url, career_phase: event.career_phase, published_on: event.published_on,
       confirm_state: event.confirm_state, origin: event.origin, label_basis: event.label_basis, folded: event.folded, vault_status: event.vault_status, status_word: event.status_word, passed_unproven: event.passed_unproven,
       subjects: event.subjects.map((id) => ({ subject_id: id, name: base.subjects.get(id)?.names[0]?.name ?? "(no longer listed)", listed: base.subjects.get(id)?.state === "active" })),
       pictures: c.pictures, videos: c.videos, hidden: c.hidden, by_date: c.by_date, by_date_named: c.by_date_named, placed_by_you: c.placed_by_you, tiles: c.tiles,
@@ -136,7 +138,8 @@ export function createCalendarFake(count = 120) {
     const coming = visible.filter((e) => e.latest_day >= today).sort((a, b) => a.earliest_day - b.earliest_day || (a.event_id < b.event_id ? -1 : 1));
     const past = visible.filter((e) => e.latest_day < today).sort((a, b) => b.earliest_day - a.earliest_day || (a.event_id < b.event_id ? 1 : -1));
     const around = input.around_day as number | undefined;
-    if (around) return past.filter((e) => e.earliest_day < around + 100);
+    if (around && around < today) return past.filter((e) => e.earliest_day <= around);
+    if (around) return [...coming.filter((e) => e.earliest_day >= around), ...past];
     return [...coming, ...past];
   }
   function startRun(kind: string, report: Record<string, unknown> | null, changes: Change[], operationId?: string | null) {

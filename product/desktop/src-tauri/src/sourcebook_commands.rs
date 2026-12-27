@@ -29,6 +29,30 @@ pub(super) fn profile_kind(startup: Startup) -> ProfileKind {
     }
 }
 
+pub(super) fn public_job_seat(args: &[String], startup: Startup) -> Result<Option<String>, String> {
+    const FLAG: &str = "--sourcebook-public-job";
+    if !args.iter().skip(1).any(|arg| arg.starts_with(FLAG)) { return Ok(None); }
+    match args {
+        [_, flag, seat] if flag == FLAG && startup == Startup::Installed && super::agent_seats::name_ok(seat) => Ok(Some(seat.clone())),
+        _ => Err("Use --sourcebook-public-job <seat> alone on the installed desktop.".into()),
+    }
+}
+
+/// A refused job should never prevent the operator opening the app to inspect it.
+pub(super) fn prepare_public_job(host: &Host, paths: &AppPaths, seat: &str, workers: bool) {
+    let result = if !workers || !crate::agent_live_actions_enabled() || !FETCH.get().is_some_and(|v| v.get("error").is_none()) {
+        Err(SbError::new(ErrorCode::NotReady, "Public jobs require normal mode, live actions and a working fetch client."))
+    } else {
+        host.prepare_public_job(|| super::agent_seats::provision(paths, seat))
+    };
+    let (level, reason) = match &result {
+        Ok(()) => ("info", None),
+        Err(error) => ("warn", Some(error.message.as_str())),
+    };
+    let _ = crate::append_diagnostics_trace_row_best_effort(paths, "sourcebook_public_job",
+        json!({"seat":seat, "prepared":result.is_ok(), "reason":reason}), level);
+}
+
 fn trace_sink(paths: &AppPaths) -> TraceSink {
     let paths = paths.clone();
     Arc::new(move |event: &str, details: Value, level: &str| {
@@ -52,17 +76,31 @@ pub(super) fn install_fetch(host: &Arc<Host>, fixture_origins: Vec<std::net::Soc
     info
 }
 
-/// `sourcebook_fetch` of `/agent/capabilities`: the Fetcher's info and whether this profile serves the start command.
+/// `sourcebook_fetch` of `/agent/capabilities`: the Fetcher's info, whether this profile serves the start command, and
+/// (WP-0373) whether the operator paused Sourcebook fetching (null: not known, the store is not ready or did not answer).
 pub(super) fn fetch_capabilities() -> Value {
-    let workers = crate::AGENT_APP_HANDLE.get().is_some_and(|app| app.try_state::<super::DesktopQueue>().is_some());
-    fetch_capabilities_of(FETCH.get(), PROFILE.get().copied().unwrap_or(ProfileKind::Installed), workers)
+    let app = crate::AGENT_APP_HANDLE.get();
+    let workers = app.is_some_and(|app| app.try_state::<super::DesktopQueue>().is_some());
+    let host = app.and_then(|app| app.try_state::<Arc<Host>>());
+    let paused = host.as_ref().and_then(|host| host.fetch_paused());
+    let enabled = host.as_ref().and_then(|host| host.fetch_live_enabled());
+    let ready = host.as_ref().is_some_and(|host| host.fetch_saves_ready());
+    let mut info = fetch_capabilities_of(FETCH.get(), PROFILE.get().copied().unwrap_or(ProfileKind::Installed), workers, paused, enabled, ready);
+    info["search_providers"] = json!(host.map(|h| h.search_providers()).unwrap_or_default());
+    info
 }
 
-fn fetch_capabilities_of(info: Option<&Value>, profile: ProfileKind, workers: bool) -> Value {
+fn fetch_capabilities_of(info: Option<&Value>, profile: ProfileKind, workers: bool, paused: Option<bool>, enabled: Option<bool>, saves: bool) -> Value {
     let mut value = info.cloned().unwrap_or_else(|| json!({"live": false, "fixture_origins": [], "limits": null}));
     value["client_name"] = json!(format!("VoxVulgi/{} (personal archive)", env!("CARGO_PKG_VERSION")));
     let origins = value["fixture_origins"].as_array().is_some_and(|o| !o.is_empty());
     value["start_served"] = json!(profile == ProfileKind::Headless && origins && workers && value.get("error").is_none());
+    value["paused"] = json!(paused);
+    if profile == ProfileKind::Installed {
+        value["live_enabled"] = json!(enabled);
+    }
+    value["live"] = json!(profile == ProfileKind::Installed && workers && saves && !origins && info.is_some()
+        && value.get("error").is_none() && enabled == Some(true) && paused == Some(false));
     value
 }
 
@@ -76,6 +114,28 @@ pub(super) fn shutdown(app: &tauri::AppHandle, wait: Duration) {
 
 fn worker_gone(error: impl std::fmt::Display) -> SbError {
     SbError::new(ErrorCode::StoreUnavailable, format!("The Sourcebook worker stopped ({error}); try again."))
+}
+
+fn key_status(host: &Host) -> Value {
+    let names = host.search_providers();
+    json!({"naver": names.iter().any(|p| p == "naver"), "brave": names.iter().any(|p| p == "brave")})
+}
+
+#[tauri::command]
+pub(super) fn sourcebook_search_keys_status(host: State<'_, Arc<Host>>) -> Value {
+    key_status(&host)
+}
+
+#[tauri::command]
+pub(super) async fn sourcebook_search_keys_set(
+    host: State<'_, Arc<Host>>, provider: String, client_id: Option<String>, secret: Option<String>,
+) -> Result<Value, String> {
+    let host = Arc::clone(&host);
+    tauri::async_runtime::spawn_blocking(move || {
+        host.set_search_key(&provider, client_id.as_deref().unwrap_or_default(), secret.as_deref().unwrap_or_default())
+            .map_err(|_| "Could not save search settings. Check the provider and credentials.".to_string())?;
+        Ok(key_status(&host))
+    }).await.map_err(|_| "Could not finish saving search settings.".to_string())?
 }
 
 /// The one window command: the registry on `spawn_blocking`, never on the window thread.
@@ -143,12 +203,12 @@ pub(super) async fn sourcebook_data_dir_use_default(
 // ---- /agent/command ----
 
 pub(super) fn serves(command: &str) -> bool {
-    Host::serves(command)
+    matches!(command, "sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.list" | "sourcebook.frames.extract" | "sourcebook.buckets.list" | "sourcebook.buckets.edit") || Host::serves(command)
 }
 
 /// Registry write and proof commands follow `actions_enabled` (command_mutation_gate).
 pub(super) fn mutates(command: &str) -> bool {
-    Host::mutates(command)
+    matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.extract" | "sourcebook.buckets.edit") || Host::mutates(command)
 }
 
 /// `sourcebook_commands` of `/agent/capabilities`: proof commands only on `--agent-headless`;
@@ -159,18 +219,30 @@ pub(super) fn capabilities(actions_enabled: bool) -> Value {
 }
 
 fn capabilities_for(profile: ProfileKind, actions_enabled: bool) -> Value {
-    Value::Array(Host::descriptors_for(profile, actions_enabled).into_iter()
-        .map(|d| json!({"name": d.name, "effect": d.effect, "summary": d.summary})).collect())
+    let mut list: Vec<Value> = Host::descriptors_for(profile, actions_enabled).into_iter()
+        .map(|d| json!({"name": d.name, "effect": d.effect, "summary": d.summary})).collect();
+    list.push(json!({"name":"sourcebook.frames.list","effect":"read","summary":"Find local library videos."}));
+    if actions_enabled { list.push(json!({"name":"sourcebook.frames.extract","effect":"write","summary":"Sample stills by library ID and time offset."})); }
+    list.push(json!({"name":"sourcebook.buckets.list","effect":"read","summary":"List owned images, revisions and buckets."}));
+    if actions_enabled { list.push(json!({"name":"sourcebook.buckets.edit","effect":"write","summary":"Edit Gallery buckets and file Sourcebook downloads."})); }
+    list.push(json!({"name":"sourcebook.job.resume","effect":"read","summary":"Read subject requirements and bucket credits."}));
+    list.push(json!({"name":"sourcebook.task.list","effect":"read","summary":"List named tasks and the current brief revision for one subject."}));
+    if actions_enabled {
+        list.push(json!({"name":"sourcebook.task.save","effect":"write","summary":"Create or rename a task or explicitly adopt an existing brief."}));
+        list.push(json!({"name":"sourcebook.job.amend","effect":"write","summary":"Add a versioned target and bucket."}));
+        list.push(json!({"name":"sourcebook.job.file","effect":"write","summary":"File a new accepted original against a target."}));
+    }
+    Value::Array(list)
 }
 
-/// HTTP status and body of a registry answer: 200 completed; BUSY 429 with retry_after_ms (the
+/// HTTP status and body of a registry answer: 200 completed; BUSY and TOO_MANY (WP-0373) 429 with retry_after_ms (the
 /// bridge adds Retry-After); NOT_PERMITTED 403; NOT_READY 503; any other error 422.
 pub(super) fn answer(result: Result<Value, SbError>, operation: &str) -> (&'static str, String) {
     match result {
         Ok(result) => ("200 OK", json!({"status": "completed", "operation_id": operation, "result": result}).to_string()),
         Err(error) => {
             let status = match error.code {
-                ErrorCode::Busy => "429 Too Many Requests",
+                ErrorCode::Busy | ErrorCode::TooMany => "429 Too Many Requests",
                 ErrorCode::NotPermitted => "403 Forbidden",
                 ErrorCode::NotReady => "503 Service Unavailable",
                 _ => "422 Unprocessable Entity",
@@ -191,6 +263,22 @@ pub(super) fn bridge_dispatch(request: &Value, actor_verified: bool) -> (&'stati
     let Some(host) = host else {
         return answer(Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is still starting; try again in a moment.")), &operation);
     };
+    if matches!(request["command"].as_str(), Some("sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file")) {
+        return answer(super::sourcebook_jobs::dispatch(&host, request, actor_verified), &operation);
+    }
+    if matches!(request["command"].as_str(), Some("sourcebook.frames.list" | "sourcebook.frames.extract")) {
+        return answer(super::sourcebook_frames::dispatch(&host, request, actor_verified), &operation);
+    }
+    if let Some(name @ ("sourcebook.buckets.list" | "sourcebook.buckets.edit")) = request["command"].as_str() {
+        let mut input = request["input"].clone();
+        if name == "sourcebook.buckets.list" { input = json!({"action":"list"}); }
+        if actor_verified || !input.is_object() || uuid::Uuid::parse_str(&operation).is_err() {
+            return answer(Err(SbError::new(ErrorCode::NotPermitted, "Use a full bridge key and an operation UUID.")), &operation);
+        }
+        input["operation_id"] = json!(operation);
+        return answer(super::sourcebook_buckets::run(&host, &input, request["actor_id"].as_str().unwrap_or("agent"), None)
+            .map_err(SbError::invalid_input), &operation);
+    }
     let result = host.dispatch(CommandRequest {
         command: request["command"].as_str().unwrap_or_default().to_owned(),
         input: request["input"].clone(),
@@ -245,7 +333,7 @@ mod tests {
         assert_eq!((body["code"].as_str(), body["retry_after_ms"].as_u64(), body["status"].as_str()), (Some("BUSY"), Some(250), Some("failed")));
         assert_eq!(crate::agent_bridge_guard::retry_after_seconds(busy.0, &busy.1), Some(1), "the bridge sends Retry-After");
         for (code, status) in [
-            (ErrorCode::NotPermitted, "403 Forbidden"), (ErrorCode::NotReady, "503 Service Unavailable"),
+            (ErrorCode::NotPermitted, "403 Forbidden"), (ErrorCode::NotReady, "503 Service Unavailable"), (ErrorCode::TooMany, "429 Too Many Requests"),
             (ErrorCode::RevConflict, "422 Unprocessable Entity"), (ErrorCode::InvalidInput, "422 Unprocessable Entity"),
             (ErrorCode::JournalFailed, "422 Unprocessable Entity"), (ErrorCode::StoreSlow, "422 Unprocessable Entity"),
         ] {
@@ -257,6 +345,23 @@ mod tests {
         // No running app in a unit test: NOT_READY, 503.
         let request = json!({"command": "sourcebook.journal.status", "operation_id": op, "actor_id": "test.agent", "input": {}});
         assert_eq!(bridge_dispatch(&request, false).0, "503 Service Unavailable");
+    }
+
+    #[test]
+    fn wp0373_only_an_explicit_installed_launch_provisions_a_job() {
+        let args = ["desktop.exe".to_owned(), "--sourcebook-public-job".to_owned(), "agent-1".to_owned()];
+        assert_eq!(public_job_seat(&args, Startup::Installed).unwrap().as_deref(), Some("agent-1"));
+        assert_eq!(public_job_seat(&args[..1], Startup::Installed).unwrap(), None);
+        assert!(public_job_seat(&args[..2], Startup::Installed).is_err());
+        for hidden in [Startup::NormalCopy, Startup::InstalledProof] {
+            assert!(public_job_seat(&args, hidden).is_err());
+        }
+        let mut bad = args.to_vec();
+        bad.push("--safe-mode".into());
+        assert!(public_job_seat(&bad, Startup::Installed).is_err());
+        bad.pop();
+        bad[2] = "../admin".into();
+        assert!(public_job_seat(&bad, Startup::Installed).is_err());
     }
 
     #[test]
@@ -285,9 +390,7 @@ mod tests {
 
     #[test]
     fn wp0364_start_upkeep_only_with_queue() {
-        let source = include_str!("surreal_desktop_mode.rs").replace("
-", "
-");
+        let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
         let publish = &source[source.find("
     fn publish(").unwrap()..source.find("
 pub(super) fn run(").unwrap()];
@@ -300,18 +403,14 @@ pub(super) fn run(").unwrap()];
 
     #[test]
     fn wp0364_start_new_window_command_registered() {
-        let source = include_str!("surreal_desktop_mode.rs").replace("
-", "
-");
+        let source = include_str!("surreal_desktop_mode.rs").replace("\r\n", "\n");
         let handler = &source[source.find(".invoke_handler(main_window_commands(tauri::generate_handler![").unwrap()..];
         let handler = &handler[..handler.find("]))").unwrap()];
         for command in ["sourcebook_commands::sourcebook_data_dir_start_new", "sourcebook_commands::sourcebook_data_dir_set",
             "sourcebook_commands::sourcebook_data_dir_use_default", "sourcebook_commands::sourcebook_data_dir_status"] {
             assert!(handler.contains(command), "{command}");
         }
-        let own = include_str!("sourcebook_commands.rs").replace("
-", "
-");
+        let own = include_str!("sourcebook_commands.rs").replace("\r\n", "\n");
         let own = production_source(&own);
         let start_new = &own[own.find("pub(super) async fn sourcebook_data_dir_start_new(").unwrap()..];
         assert!(start_new[..start_new.find("
@@ -332,13 +431,32 @@ pub(super) fn run(").unwrap()];
     #[test]
     fn wp0367_capabilities_sourcebook_fetch() {
         let info = json!({"live": false, "client_name": "VoxVulgi/0.2.1 (personal archive)", "fixture_origins": ["http://127.0.0.1:5000/"], "limits": {"redirect_hops": 5}});
-        let served = fetch_capabilities_of(Some(&info), ProfileKind::Headless, true);
-        assert_eq!((&served["fixture_origins"], &served["start_served"], &served["limits"]), (&json!(["http://127.0.0.1:5000/"]), &json!(true), &info["limits"]));
+        let served = fetch_capabilities_of(Some(&info), ProfileKind::Headless, true, Some(false), None, true);
+        assert_eq!((&served["fixture_origins"], &served["start_served"], &served["limits"], &served["paused"]), (&json!(["http://127.0.0.1:5000/"]), &json!(true), &info["limits"], &json!(false)));
         for (profile, workers) in [(ProfileKind::Installed, true), (ProfileKind::InstalledProof, true), (ProfileKind::Headless, false)] {
-            assert_eq!(fetch_capabilities_of(Some(&info), profile, workers)["start_served"], false, "{profile:?}");
+            assert_eq!(fetch_capabilities_of(Some(&info), profile, workers, Some(false), None, true)["start_served"], false, "{profile:?}");
         }
-        let none = fetch_capabilities_of(None, ProfileKind::Headless, true);
-        assert_eq!((&none["live"], &none["start_served"], &none["client_name"]), (&json!(false), &json!(false), &json!("VoxVulgi/0.2.1 (personal archive)")));
+        let none = fetch_capabilities_of(None, ProfileKind::Headless, true, None, None, false);
+        assert_eq!((&none["live"], &none["start_served"], &none["client_name"], &none["paused"]), (&json!(false), &json!(false), &json!("VoxVulgi/0.2.1 (personal archive)"), &Value::Null));
+        // WP-0373: the operator's pause shows beside the fetch info; live stays false
+        let paused = fetch_capabilities_of(Some(&info), ProfileKind::Headless, true, Some(true), None, true);
+        assert_eq!((&paused["paused"], &paused["live"], &paused["start_served"]), (&json!(true), &json!(false), &json!(true)));
         assert!(include_str!("surreal_desktop_bridge.rs").contains("\"sourcebook_fetch\": super::sourcebook_commands::fetch_capabilities(),"));
+    }
+
+    #[test]
+    fn wp0373_live_capability_uses_current_permission_and_pause() {
+        for profile in [ProfileKind::Installed, ProfileKind::InstalledProof, ProfileKind::Headless] {
+            for enabled in [None, Some(false), Some(true)] {
+                for paused in [None, Some(false), Some(true)] {
+                    let stale = json!({"live": enabled != Some(true), "fixture_origins": []});
+                    let answer = fetch_capabilities_of(Some(&stale), profile, true, paused, enabled, true);
+                    assert_eq!(answer["live"], profile == ProfileKind::Installed && enabled == Some(true) && paused == Some(false));
+                    assert_eq!(answer["start_served"], false);
+                    assert_eq!(fetch_capabilities_of(Some(&stale), profile, false, paused, enabled, true)["live"], false);
+                    assert_eq!(fetch_capabilities_of(Some(&stale), profile, true, paused, enabled, false)["live"], false);
+                }
+            }
+        }
     }
 }

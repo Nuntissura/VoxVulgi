@@ -216,7 +216,7 @@ impl FakePort {
                 let text = &r["text"];
                 let slice = |v: &Value| v.as_str().map(|s| json!(s.chars().skip(1).collect::<String>()));
                 let fields: &[(&str, bool)] = match table.as_str() {
-                    "sb_event" if text.get("name").is_some() => &[("name", false), ("zone", true), ("venue", true), ("city", true)],
+                    "sb_event" if text.get("name").is_some() => &[("name", false), ("zone", true), ("venue", true), ("city", true), ("career_phase", true), ("evidence_url", true), ("published_on", true)],
                     "sb_event_origin" if text.get("source_label").is_some() => &[("source_label", false), ("origin_key", false)],
                     "sb_attachment" if text.get("link").is_some() => &[("link", false)],
                     "sb_cal_import" if text.get("label").is_some() => &[("label", false), ("task_id", false)],
@@ -318,7 +318,7 @@ impl FakeHost {
             journal: Mutex::new(Vec::new()),
             traces: Mutex::new(Vec::new()),
             runs: Mutex::new(BTreeMap::new()),
-            gate: Mutex::new(Gate { safe_mode: false, installed: false, from_window: false, actor: "operator".into(), actor_verified: true, now_ms: NOW_MS }),
+            gate: Mutex::new(Gate { safe_mode: false, installed: false, from_window: true, actor: "operator".into(), actor_verified: true, now_ms: NOW_MS }),
             data_root,
             app_data,
             saves: AtomicU64::new(0),

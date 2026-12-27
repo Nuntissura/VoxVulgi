@@ -30,7 +30,9 @@ use voxvulgi_sourcebook_host::{Effect, ErrorCode, Host, ProfileKind, Surface};
 
 const TODAY: u32 = 20_261_205;
 
-const READS: [&str; 11] = [
+const READS: [&str; 13] = [
+    "sourcebook.calendar.resolve",
+    "sourcebook.calendar.grid",
     "sourcebook.calendar.page", "sourcebook.calendar.strip", "sourcebook.calendar.event.get", "sourcebook.calendar.parse",
     "sourcebook.calendar.unplaced.days", "sourcebook.calendar.unplaced.page", "sourcebook.calendar.nearest", "sourcebook.calendar.import.preview",
     "sourcebook.calendar.attach_batch.preview", "sourcebook.calendar.notes.status", "sourcebook.calendar.attachment.read",
@@ -142,8 +144,8 @@ fn restart(rig: &Rig, host: Arc<Host>, after: &str) -> Arc<Host> {
 fn wp0362_registry_serves_three_tables() {
     let names: Vec<&str> = Host::descriptors().iter().map(|d| d.name).collect();
     let calendar: Vec<&str> = voxvulgi_calendar_io::DESCRIPTORS.iter().map(|d| d.name).collect();
-    assert_eq!(names[names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len() - 26..names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len()], calendar[..], "the calendar's table comes directly before the walks table");
-    assert!(names.iter().position(|n| *n == "sourcebook.adopt.days").unwrap() < names.len() - 26, "after voxvulgi_adopt's");
+    assert_eq!(names[names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len() - voxvulgi_toolbox::DESCRIPTORS.len() - voxvulgi_pictures::DESCRIPTORS.len() - calendar.len()..names.len() - voxvulgi_walks::DESCRIPTORS.len() - voxvulgi_walks::AGENT_DESCRIPTORS.len() - voxvulgi_gates::DESCRIPTORS.len() - voxvulgi_toolbox::DESCRIPTORS.len() - voxvulgi_pictures::DESCRIPTORS.len()], calendar[..], "the calendar's table comes directly before the walks table");
+    assert!(names.iter().position(|n| *n == "sourcebook.adopt.days").unwrap() < names.len() - calendar.len(), "after voxvulgi_adopt's");
     for name in READS {
         assert!(Host::serves(name) && !Host::mutates(name), "{name}");
         assert_eq!(voxvulgi_calendar_io::DESCRIPTORS.iter().find(|d| d.name == name).map(|d| d.effect), Some(Effect::Read), "{name}");
@@ -152,17 +154,18 @@ fn wp0362_registry_serves_three_tables() {
         assert!(Host::serves(name) && Host::mutates(name), "{name}");
     }
     assert_eq!(calendar.len(), READS.len() + WRITES.len());
-    // Listed with actions on: 30 reads and 34 writes; with actions off only the 30 reads.
     for profile in [ProfileKind::Installed, ProfileKind::InstalledProof, ProfileKind::Headless] {
         let listed = Host::descriptors_for(profile, true);
         let count = |effect: Effect| listed.iter().filter(|d| d.effect == effect).count();
-        assert_eq!((count(Effect::Read), count(Effect::Write)), (35, 36), "{profile:?}");
+        assert_eq!((count(Effect::Read), count(Effect::Write)), (42, 50), "{profile:?}");
         let off = Host::descriptors_for(profile, false);
-        assert!(off.iter().all(|d| d.effect == Effect::Read) && off.len() == 35, "{profile:?}");
+        assert!(off.iter().all(|d| d.effect == Effect::Read) && off.len() == 42, "{profile:?}");
     }
     // Writes need an operation id and keep their size limit, before anything runs.
     let rig = Rig::memory("wp0362_registry");
     let (host, _) = rig.host();
+    let grid = win(&host, "sourcebook.calendar.grid", json!({"view":"month","focus":"2024-02-28","key":"ArrowRight"}), None);
+    assert_eq!(grid["focus"], "2024-02-29");
     for name in WRITES {
         let error = cal(&host, name, json!({}), None, Surface::Window).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput, "{name}: {error:?}");

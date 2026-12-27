@@ -65,8 +65,10 @@ impl Drop for StartupPhase {
 /// The first statement of a request, short: which request it was, without any parameter value.
 fn statement_label(sql: &str) -> String {
     let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = text.strip_prefix("BEGIN TRANSACTION; ").unwrap_or(&text);
-    let first = text.split(';').next().unwrap_or_default().trim();
+    // WP-0372: skip the shared `LET $vv_*` text helpers (`surreal_store_text::with_text`).
+    let first = text.split(';').map(str::trim)
+        .find(|s| !s.is_empty() && *s != "BEGIN TRANSACTION" && !s.starts_with("LET $vv_"))
+        .unwrap_or_default();
     let mut label: String = first.chars().take(90).collect();
     if first.chars().count() > 90 { label.push('…'); }
     label
@@ -355,5 +357,18 @@ impl SurrealTrial {
             },
             response => response,
         }
+    }
+}
+
+#[cfg(test)]
+mod wp0372_label_tests {
+    use super::statement_label;
+
+    #[test]
+    fn wp0372_label_skips_the_text_helpers() {
+        let sql = crate::surreal_store_text::with_text("BEGIN TRANSACTION; UPDATE job SET error = $vv_text($error); COMMIT TRANSACTION;");
+        assert_eq!(statement_label(&sql), "UPDATE job SET error = $vv_text($error)");
+        assert_eq!(statement_label("BEGIN TRANSACTION; SELECT * FROM job; COMMIT TRANSACTION;"), "SELECT * FROM job");
+        assert_eq!(statement_label("LET $x = 1; RETURN $x;"), "LET $x = 1");
     }
 }

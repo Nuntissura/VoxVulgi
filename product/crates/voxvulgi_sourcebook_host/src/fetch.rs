@@ -1,10 +1,6 @@
-//! WP-0367 (interface.host; decisions trigger, capture-sequence, checkpoint, repair-rule): the Fetcher and the
-//! CapturePort adapter over `voxvulgi_adopt::fetched`, installed into the engine; `sourcebook.fetch.start`; the
-//! capture repair's call inside run_repair. Trace rows carry counts and hosts only.
+//! Engine fetch and capture ports, explicit picture jobs and startup repair.
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::{collections::HashMap, net::SocketAddr, path::{Path, PathBuf}};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,16 +13,15 @@ use voxvulgi_journal::{Journal, Line};
 use voxvulgi_kernel::fetch::{CaptureInput, CapturePort, CaptureStep, Captured, FetchStop, StopReason};
 use voxvulgi_kernel::{now_ms, CancelFlag, EntryKind, ErrorCode, SbError, StorePort};
 
-use crate::adopt::HostAdopt;
-use crate::{CommandRequest, Host, ProfileKind};
+use crate::{adopt::HostAdopt, CommandRequest, Host, ProfileKind};
 pub use voxvulgi_gates::parse_fixture_origins;
 
 /// What the shell hands `Host::install_fetch`: the app version, the fixture origins and the crash harness's observer.
 pub struct FetchSetup { pub app_version: String, pub fixture_origins: Vec<SocketAddr>, pub observer: Option<Arc<dyn Fn(CaptureStep) + Send + Sync>> }
 
-/// The installed Fetcher, the capture check's unfinished flag, and per job [journal seq at its first capture, pictures stored, second finds].
+/// Jobs store [initial journal seq, pictures stored, second finds].
 #[derive(Default)]
-pub(crate) struct FetchState { fetcher: Mutex<Option<Arc<voxvulgi_gates::Fetcher>>>, unfinished: AtomicBool, jobs: Mutex<HashMap<String, [u64; 3]>> }
+pub(crate) struct FetchState { pub(crate) fetcher: Mutex<Option<Arc<voxvulgi_gates::Fetcher>>>, unfinished: AtomicBool, jobs: Mutex<HashMap<String, [u64; 3]>>, pub(crate) paused: voxvulgi_toolbox::PauseSeen }
 
 struct Capture(Arc<Host>, Option<Arc<dyn Fn(CaptureStep) + Send + Sync>>);
 
@@ -35,6 +30,13 @@ fn plain(out: Result<Captured, String>) -> Result<(), String> { match out? { Cap
 fn not_ready(sentence: impl Into<String>) -> SbError { SbError::new(ErrorCode::NotReady, sentence) }
 
 impl CapturePort for Capture {
+    fn measure_picture(&self, item: &mut Value, bytes: &[u8]) { voxvulgi_pictures::review::measure(item, bytes); }
+    fn picture_budget(&self, run: &Value) -> Result<(), String> { voxvulgi_pictures::budget(self.0.port(), run).map_err(|e| e.message) }
+    fn picture_sent(&self, run: &Value) -> Result<(), String> { voxvulgi_pictures::charge(self.0.port(), run).map_err(|e| e.message) }
+    fn picture_update(&self, run: &Value, items: &mut Value, index: usize) -> Result<(), String> {
+        let sync = crate::subjects::HostSync(&self.0, run["actor"].as_str().unwrap_or_default(), run["verified"] == true, Default::default());
+        voxvulgi_pictures::record(self.0.port(), &sync, run, items, index).map_err(|e| e.message)
+    }
     fn ready(&self) -> Result<(), FetchStop> { fetched::ready(&HostAdopt(&self.0, "voxvulgi".into())) }
     fn app_data(&self) -> PathBuf { self.0.paths.base_dir.clone() }
     fn store_root(&self) -> PathBuf { let root = crate::journal_service::data_root(&self.0.paths); std::fs::canonicalize(&root).unwrap_or(root) }
@@ -69,8 +71,9 @@ pub(crate) fn install(host: &Arc<Host>, setup: FetchSetup) -> Result<Value, Stri
         }
         host.emit(event, row, if event == "sourcebook_fetch_stop" { "warn" } else { "info" });
     });
-    let built = voxvulgi_gates::Fetcher::new(config, Arc::clone(&host.store) as Arc<dyn StorePort + Send + Sync>, trace).map(Arc::new);
-    host.emit("sourcebook_fetch_installed", json!({"live": false, "client_name": client_name, "fixture_origins": origins, "error": built.as_ref().err()}), if built.is_ok() { "info" } else { "warn" });
+    let build = if host.profile == ProfileKind::Installed { voxvulgi_gates::Fetcher::new_live } else { voxvulgi_gates::Fetcher::new };
+    let built = build(config, Arc::clone(&host.store) as Arc<dyn StorePort + Send + Sync>, trace).map(Arc::new);
+    host.emit("sourcebook_fetch_installed", json!({"live": built.is_ok() && host.fetch_live_enabled() == Some(true) && host.fetch_paused() == Some(false), "client_name": client_name, "fixture_origins": origins, "error": built.as_ref().err()}), if built.is_ok() { "info" } else { "warn" });
     let fetcher = built?;
     *host.fetch.fetcher.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::clone(&fetcher));
     sourcebook_fetch_port::install(sourcebook_fetch_port::SourcebookPorts { fetch: fetcher.clone(), capture: Arc::new(Capture(Arc::clone(host), setup.observer)) });
@@ -85,9 +88,30 @@ pub(crate) fn capture_ready(host: &Host) -> Result<(), SbError> {
     Ok(())
 }
 
+pub(crate) fn read_ready(host: &Host) -> Result<(), SbError> { if !host.queue_runs.load(Ordering::SeqCst) { return Err(not_ready("Sourcebook page reads need the job queue; start VoxVulgi without Safe Mode.")); } crate::restore_host::saves_on(host).map_err(|e| not_ready(e.message)) }
+pub(crate) fn toolbox(host: &Host, sync: &dyn voxvulgi_subjects::SyncHost, name: &str, input: &Value, window: bool, cancel: &CancelFlag) -> Result<Value, SbError> {
+    let fetcher = host.fetch.fetcher.lock().unwrap_or_else(|p| p.into_inner()).clone(); // the lock is released before the command runs
+    let mut answer = voxvulgi_toolbox::dispatch(host.port(), sync, name, input, window, cancel, &voxvulgi_toolbox::Tools { fetch: fetcher.as_deref().map(|f| f as &dyn voxvulgi_kernel::fetch::FetchPort), extract: voxvulgi_engine::image_batch::page_pictures, trace: &|event, row| host.emit(event, row, if event == "sourcebook_page_record_lost" { "warn" } else { "info" }), ready: &|| read_ready(host), paused: Some(&host.fetch.paused) })?;
+    if name == voxvulgi_toolbox::FETCH_STATE && host.profile == ProfileKind::Installed {
+        answer["live_supported"] = json!(true);
+        answer["live_enabled"] = json!(voxvulgi_kernel::fetch::live_enabled(host.port())?);
+        answer["live_ready"] = json!(fetcher.is_some() && read_ready(host).is_ok());
+    }
+    Ok(answer)
+}
+
+pub(crate) fn pictures(host: &Host, request: &CommandRequest, input: &Value, actor: &str, window: bool) -> Result<Value, SbError> {
+    let fetcher = host.fetch.fetcher.lock().unwrap_or_else(|p| p.into_inner()).clone().ok_or_else(|| not_ready("Sourcebook fetching is unavailable."))?;
+    read_ready(host)?;
+    fetched::ready(&HostAdopt(host, "voxvulgi".into())).map_err(|s| not_ready(s.sentence))?;
+    let sync = crate::subjects::HostSync(host, actor, request.actor_verified, Default::default());
+    voxvulgi_pictures::start(host.port(), &sync, input, window, &request.operation_id.as_deref().unwrap_or_default().trim().to_ascii_lowercase(),
+        |url| fetcher.check_start(url).map(|_| ()), |run| host.store.sourcebook_pictures_start(run))
+}
+
 /// `sourcebook.fetch.start`: the refusals of decision trigger in order (the disk stop before the enqueue, which commits), then the job.
 pub(crate) fn start(host: &Host, _request: &CommandRequest, input: &Value) -> Result<Value, SbError> {
-    if host.profile != ProfileKind::Headless { return Err(SbError::new(ErrorCode::NotPermitted, "Sourcebook fetching starts in a later version; this build fetches only on an isolated test profile with fixture hosts.")); }
+    if host.profile != ProfileKind::Headless { return Err(SbError::new(ErrorCode::NotPermitted, "This version starts Sourcebook fetch jobs only on an isolated test profile with fixture hosts.")); }
     let url = input["source_url"].as_str().ok_or_else(|| SbError::invalid_input("Send source_url, the http or https link of the source."))?;
     let max_pages = if input["max_pages"].is_null() { Some(20) } else { input["max_pages"].as_u64().filter(|n| (1..=200).contains(n)) };
     let max_pages = max_pages.ok_or_else(|| SbError::invalid_input("max_pages must be a whole number from 1 to 200."))? as usize;

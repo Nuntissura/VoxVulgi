@@ -40,7 +40,7 @@ async function renderSubjects(t: { mock: { getter: (object: object, name: string
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const ui = render(createElement(SourcebookPage, { visible: true }));
-  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   await ui.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
   await ui.findByTestId("sb-subjects-tab");
@@ -49,18 +49,19 @@ async function renderSubjects(t: { mock: { getter: (object: object, name: string
 }
 const rowNames = (ui: Ui) => [...ui.getByTestId("sb-subjects-table").querySelectorAll("tbody .sb-rowbtn")].map((button) => button.textContent);
 
-test("the page opens on Gallery; the Subjects tab lists every kind with groups, members, sources and book counts, persons with their groups", async (t) => {
+test("the page opens on Tasks; the Subjects tab lists every kind with groups, members, sources and book counts, persons with their groups", async (t) => {
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 900);
   const first = render(createElement(SourcebookPage, { visible: true }));
-  assert.equal(first.getByRole("tab", { name: "Calendar" }).getAttribute("aria-selected"), "true"); // WP-0362: the page opens on Calendar
-  fireEvent.click(first.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
+  assert.equal(first.getByRole("tab", { name: "Tasks" }).getAttribute("aria-selected"), "true");
+  fireEvent.click(first.getByRole("tab", { name: "Gallery" }));
   await first.findByRole("button", { name: /^Open picture 1: Stage photo 1\b/ });
   assert.deepEqual(first.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("aria-selected"), tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class")]), [
+    ["Tasks", "false", "sb-tab-tasks", "read_only"],
     ["Calendar", "false", "sb-tab-calendar", "read_only"],
     ["Gallery", "true", "sb-tab-gallery", "read_only"],
     ["Subjects", "false", "sb-tab-subjects", "read_only"],
-    ["Brought in", "false", "sb-tab-brought-in", "read_only"],
+    ["Sources", "false", "sb-tab-sources", "read_only"],
   ]);
   first.unmount();
 

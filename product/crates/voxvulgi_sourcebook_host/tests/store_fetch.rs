@@ -104,8 +104,10 @@ fn wp0367_schema_order_in_source() {
 #[test]
 fn wp0367_registry_lists_the_fetch_start() {
     let all = Host::descriptors();
-    let last = all.last().unwrap();
+    // WP-0373: the toolbox's commands come after it.
+    let last = &all[all.len() - 1 - voxvulgi_toolbox::DESCRIPTORS.len() - voxvulgi_pictures::DESCRIPTORS.len()];
     assert_eq!((last.name, last.effect, last.max_input_bytes), ("sourcebook.fetch.start", Effect::Write, 4_096));
+    assert_eq!(all[all.len() - voxvulgi_toolbox::DESCRIPTORS.len() - voxvulgi_pictures::DESCRIPTORS.len()..].iter().map(|d| d.name).collect::<Vec<_>>(), ["sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.fetch.pause", "sourcebook.fetch.state", "sourcebook.fetch.live", "sourcebook.site.pace", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.site.finding", "sourcebook.pictures.get", "sourcebook.seat_day.reject", "sourcebook.pictures.review"]);
     assert!(Host::serves("sourcebook.fetch.start") && Host::mutates("sourcebook.fetch.start"));
     for profile in [ProfileKind::Installed, ProfileKind::InstalledProof, ProfileKind::Headless] {
         assert!(Host::descriptors_for(profile, true).iter().any(|d| d.name == "sourcebook.fetch.start"), "{profile:?}");
@@ -115,6 +117,124 @@ fn wp0367_registry_lists_the_fetch_start() {
 }
 
 // ---- pinned server ----
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn wp0376_pictures_require_a_confirmed_occurrence_before_enqueue_and_filing() {
+    use voxvulgi_sourcebook_host::{CommandRequest, Surface};
+    let _serial = serial();
+    let rig = Rig::memory("wp0376_placement");
+    queue_open(&rig);
+    let fixture = Fixture::start();
+    fixture.route("/photo.jpg", 200, "image/jpeg", jpeg(17, 6500));
+    let (host, _, _) = fetch_host(&rig, ProfileKind::Headless, vec![fixture.addr()], None, true);
+    let subject = call(&host, "sourcebook.subject.define", json!({"subject_id":null,"kind":"person","names":[{"name":"Picture Summer","match":true}],
+        "begin_date":null,"expected_rev":0,"confirm_duplicate":true}), Some(&op())).unwrap()["subject_id"].clone();
+    let event = call(&host, "sourcebook.calendar.event.define", json!({"event_id":null, "name":"Picture showcase", "other_names":[], "kind":"fansign",
+        "when":{"start":{"value":"2020-11-02","precision":"date","timezone":null,"basis":null,"confidence":null},"end":null},
+        "zone":null,"venue":null,"city":null,"subject_ids":[subject]}), Some(&op())).unwrap()["event_id"].clone();
+    let enqueue = || host.dispatch(CommandRequest {
+        command: "sourcebook.pictures.get".into(), operation_id: Some(op()), actor: "codex:agent1".into(),
+        actor_verified: true, surface: Surface::Bridge, cancel: CancelFlag::new(),
+        input: json!({"subject_id":subject,"event_id":event,"items":[{"picture_link":fixture.url("/photo.jpg"),"page_link":fixture.url("/album")}]}),
+    });
+    rig.write("UPDATE sb_event SET confirm_state = 'unconfirmed' RETURN NONE;", json!({}));
+    assert_eq!(enqueue().unwrap_err().code, ErrorCode::InvalidInput);
+    rig.write("UPDATE sb_event SET confirm_state = 'confirmed', earliest_day = 20991231, latest_day = 20991231 RETURN NONE;", json!({}));
+    assert_eq!(enqueue().unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(count(&rig, "sb_picture_run"), 0);
+    assert_eq!(fixture.requests("/photo.jpg"), 0);
+
+    rig.write("UPDATE sb_event SET earliest_day = 20201102, latest_day = 20201102 RETURN NONE;", json!({}));
+    let run = enqueue().unwrap();
+    let job = rig.sql("SELECT VALUE job_id FROM type::record('sb_picture_run', $run_id);", run.clone())[0][0].clone();
+    rig.write("UPDATE sb_event SET confirm_state = 'unconfirmed', timeline_state = 'planned' RETURN NONE;", json!({}));
+    let finished = run_job(&rig, &fixture, job.as_str().unwrap(), false);
+    let result = call(&host, "sourcebook.run.status", run, Some(&op())).unwrap();
+    assert_eq!(result["items"][0]["status"], "failed", "{result} {finished}");
+    assert!(result["items"][0]["reason"].as_str().unwrap().contains("confirmed event"), "{result}");
+    assert_eq!(count(&rig, "sb_placement"), 0);
+    assert_eq!(count(&rig, "sb_book_item"), 0);
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn wp0373_pictures_capture_file_replay_and_reject() {
+    use voxvulgi_sourcebook_host::{CommandRequest, Surface};
+    let _serial = serial();
+    let rig = Rig::memory("wp0373_pictures");
+    queue_open(&rig);
+    let fixture = Fixture::start();
+    let bytes = jpeg(17, 6500);
+    fixture.route("/photo.jpg", 200, "image/jpeg", bytes.clone());
+    let (host, _, _) = fetch_host(&rig, ProfileKind::Headless, vec![fixture.addr()], None, true);
+    let command = |actor: &str, surface: Surface, name: &str, input: Value, operation_id: String| host.dispatch(CommandRequest {
+        command: name.into(), input, operation_id: Some(operation_id), actor: actor.to_owned(), actor_verified: true, surface, cancel: CancelFlag::new(),
+    });
+    let subject = call(&host, "sourcebook.subject.define", json!({"subject_id":null,"kind":"person","names":[{"name":"Picture Summer","match":true}],
+        "begin_date":null,"expected_rev":0,"confirm_duplicate":true}), Some(&op())).unwrap()["subject_id"].clone();
+    let event = call(&host, "sourcebook.calendar.event.define", json!({"event_id":null, "name":"Picture showcase", "other_names":[], "kind":"fansign",
+        "when":{"start":{"value":"2026-11-02","precision":"date","timezone":null,"basis":null,"confidence":null},"end":null},
+        "zone":null,"venue":null,"city":null,"subject_ids":[subject]}), Some(&op())).unwrap()["event_id"].clone();
+    let seat = "codex:agent1";
+    assert_eq!(command(seat, Surface::Bridge, "sourcebook.run.status", json!({}), op()).unwrap_err().code, ErrorCode::NotFound);
+    for items in [vec![], vec![json!({"picture_link": fixture.url("/photo.jpg")}); 51]] {
+        assert_eq!(command(seat, Surface::Bridge, "sourcebook.pictures.get", json!({"subject_id":subject,"items":items}), op()).unwrap_err().code, ErrorCode::InvalidInput);
+    }
+    let get = |operation| command(seat, Surface::Bridge, "sourcebook.pictures.get", json!({"subject_id":subject,"event_id":event,
+        "items":[{"picture_link":fixture.url("/photo.jpg"), "page_link":fixture.url("/album")}]}), operation).unwrap();
+    for expected in ["new", "known"] {
+        let operation = op();
+        let run = get(operation.clone());
+        assert_eq!(get(operation), run);
+        let status = |actor| command(actor, Surface::Bridge, "sourcebook.run.status", run.clone(), op());
+        assert_eq!(status("codex:agent2").unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(status(seat).unwrap()["items"][0]["status"], "waiting");
+        let job = rig.sql("SELECT VALUE job_id FROM type::record('sb_picture_run', $run_id);", run.clone())[0][0].clone();
+        let finished = run_job(&rig, &fixture, job.as_str().unwrap(), false);
+        let answer = status(seat).unwrap();
+        assert_eq!(answer["state"], "succeeded", "{answer} {finished}");
+        assert_eq!(answer["items"][0]["status"], expected, "{answer}");
+        assert_eq!(answer["items"][0]["scrape_id"], sha(&bytes));
+        assert_eq!(answer["items"][0]["source_url"], fixture.url("/album"));
+        assert_eq!(answer["items"][0]["source_id"], sha(fixture.url("/album").as_bytes()));
+        let mut review = json!({"run_id":run["run_id"], "scrape_id":sha(&bytes)});
+        let ask = |actor, data| command(actor, Surface::Bridge, "sourcebook.pictures.review", data, op());
+        assert_eq!(ask("codex:agent2", review.clone()).unwrap_err().code, ErrorCode::NotFound);
+        let before = ask(seat, review.clone()).unwrap();
+        if expected == "new" {
+            assert_eq!(before["review"]["decision"], "candidate");
+            review["decision"] = json!("uncertain");
+            review["expected_rev"] = json!(0);
+            review["evidence"] = json!("fixture:identity");
+            let saved = ask(seat, review).unwrap();
+            assert_eq!(saved["review"]["rev"], 1);
+        } else {
+            assert_eq!(before["review"]["evidence"], "fixture:identity");
+            assert_eq!(before["review"]["decision"], "uncertain");
+            assert_eq!(count(&rig, "sb_picture_review"), 1);
+        }
+    }
+    assert_eq!(fixture.requests("/photo.jpg"), 1);
+    assert_eq!(fixture.requests("/album"), 0);
+    assert_eq!(count(&rig, "library_item"), 1);
+    assert_eq!(count(&rig, "sb_visit"), 2);
+    assert_eq!(rig.sql("SELECT VALUE pictures FROM sb_meta WHERE kind = 'toolbox_day' AND actor = string::slice($seat, 1);", json!({"seat":voxvulgi_kernel::text::text(seat)}))[0], json!([1]));
+    assert_eq!(rig.sql("SELECT VALUE event_id FROM sb_fetched;", json!({}))[0], json!([event]));
+    rig.write("UPDATE sb_meta SET pictures = 2000 WHERE kind = 'toolbox_day' AND actor = string::slice($seat, 1) RETURN NONE;", json!({"seat":voxvulgi_kernel::text::text(seat)}));
+    let over = command(seat, Surface::Bridge, "sourcebook.pictures.get", json!({"subject_id":subject,
+        "items":[{"picture_link":fixture.url("/photo.jpg")}]}), op()).unwrap_err();
+    assert_eq!(over.code, ErrorCode::TooMany);
+    assert!(over.retry_after_ms.is_some());
+    let book = rig.sql("SELECT added_by, added_day, page_link, in_book FROM sb_book_item;", json!({}))[0][0].clone();
+    assert_eq!(book["added_by"], seat);
+    assert_eq!(book["page_link"], fixture.url("/album"));
+    assert_eq!(book["in_book"], true);
+    let reject = |surface| command("operator", surface, "sourcebook.seat_day.reject", json!({"seat":seat,"day":book["added_day"]}), op());
+    assert_eq!(reject(Surface::Bridge).unwrap_err().code, ErrorCode::NotPermitted);
+    assert_eq!(reject(Surface::Window).unwrap()["removed"], 1);
+    assert_eq!(count(&rig, "library_item"), 1);
+}
 
 #[test]
 #[ignore = "starts the pinned SurrealDB server"]
@@ -166,6 +286,12 @@ fn wp0367_install_fetch_answers_info() {
     assert_eq!(other.traced("sourcebook_fetch_installed").pop().unwrap()["error"], json!(refused));
 }
 
+fn host_params(key: &str, mut row: Value) -> Value {
+    let mut text = Value::Null;
+    voxvulgi_kernel::text::split_text(&mut row, &mut text);
+    json!({"key": key, "row": row, "text": text})
+}
+
 #[test]
 #[ignore = "starts the pinned SurrealDB server"]
 fn wp0367_sb_host_sql_on_pinned_server() {
@@ -178,8 +304,8 @@ fn wp0367_sb_host_sql_on_pinned_server() {
     assert_eq!(rig.sql(READ_HOST_SQL, json!({"key": key})).last().unwrap(), &json!([]), "no row yet");
     let row = json!({"host": "127.0.0.1:5000", "next_allowed_ms": 17, "wait_until_ms": 1_900_000_000_000_i64, "wait_level": 2,
         "wait_reason": "rate limited", "wait_status": 429, "day": 20_434, "pages": 3, "pictures": 9, "updated_at_ms": 5});
-    rig.write(SAVE_HOST_SQL, json!({"key": key, "row": row}));
-    rig.write(SAVE_HOST_SQL, json!({"key": key, "row": row}));
+    rig.write(SAVE_HOST_SQL, host_params(&key, row.clone()));
+    rig.write(SAVE_HOST_SQL, host_params(&key, row.clone()));
     let read = rig.sql(READ_HOST_SQL, json!({"key": key})).last().unwrap().clone();
     assert_eq!(read.as_array().unwrap().len(), 1, "{read}");
     for field in ["host", "next_allowed_ms", "wait_until_ms", "wait_level", "wait_reason", "wait_status", "day", "pages", "pictures"] {
@@ -187,10 +313,60 @@ fn wp0367_sb_host_sql_on_pinned_server() {
     }
     let cleared = json!({"host": "127.0.0.1:5000", "next_allowed_ms": 18, "wait_until_ms": null, "wait_level": 0, "wait_reason": null,
         "wait_status": null, "day": 20_434, "pages": 4, "pictures": 9, "updated_at_ms": 6});
-    rig.write(SAVE_HOST_SQL, json!({"key": key, "row": cleared}));
+    rig.write(SAVE_HOST_SQL, host_params(&key, cleared));
     let read = rig.sql(READ_HOST_SQL, json!({"key": key})).last().unwrap().clone();
     assert!(read[0]["wait_until_ms"].is_null() && read[0]["pages"] == 4, "{read}");
     assert_eq!(count(&rig, "sb_host"), 1);
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
+fn wp0373_installed_live_access() {
+    use voxvulgi_sourcebook_host::{CommandRequest, Surface};
+    let _serial = serial();
+    let rig = Rig::memory("wp0373_live");
+    let issue = |host: &Host, surface: Surface, command: &str, input: Value| host.dispatch(CommandRequest {
+        command: command.into(), input, operation_id: Some(op()), actor: "operator".into(),
+        actor_verified: surface == Surface::Window, surface, cancel: CancelFlag::new(),
+    });
+    let state = |host: &Host| issue(host, Surface::Window, "sourcebook.fetch.state", json!({})).unwrap();
+    let live = |host: &Host, surface, enabled: bool| issue(host, surface, "sourcebook.fetch.live", json!({"enabled": enabled}));
+    let (host, info, _) = fetch_host(&rig, ProfileKind::Installed, vec![], None, true);
+    assert_eq!(info["live"], false);
+    assert_eq!(state(&host)["live_enabled"], false);
+    assert_eq!(live(&host, Surface::Bridge, true).unwrap_err().code, ErrorCode::NotPermitted);
+    assert_eq!(host.fetch_live_enabled(), Some(false));
+    assert!(host.prepare_public_job(|| Err(voxvulgi_kernel::SbError::invalid_input("seat refused"))).is_err());
+    assert_eq!(host.fetch_live_enabled(), Some(false));
+    host.prepare_public_job(|| Ok(())).unwrap();
+    host.prepare_public_job(|| Ok(())).unwrap();
+    assert_eq!(host.fetch_live_enabled(), Some(true));
+    live(&host, Surface::Window, true).unwrap();
+    for paused in [true, false] {
+        issue(&host, Surface::Window, "sourcebook.fetch.pause", json!({"paused": paused})).unwrap();
+        let current = state(&host);
+        assert_eq!(current["paused"], paused);
+        if paused {
+            assert_eq!(host.prepare_public_job(|| panic!("no seat during pause")).unwrap_err().code, ErrorCode::NotPermitted);
+        }
+        assert_eq!(current["live_enabled"], true);
+        assert_eq!(current["live_ready"], true);
+    }
+    host.shutdown(Duration::from_secs(3));
+    let (host, info, _) = fetch_host(&rig, ProfileKind::Installed, vec![], None, true);
+    assert_eq!(info["live"], true);
+    assert_eq!(state(&host)["live_enabled"], true);
+    live(&host, Surface::Window, false).unwrap();
+    assert_eq!(host.prepare_public_job(|| panic!("no seat after revocation")).unwrap_err().code, ErrorCode::NotPermitted);
+    assert_eq!(state(&host)["live_enabled"], false);
+    host.shutdown(Duration::from_secs(3));
+    for profile in [ProfileKind::Headless, ProfileKind::InstalledProof] {
+        let (host, _, _) = fetch_host(&rig, profile, vec![], None, false);
+        assert_eq!(live(&host, Surface::Window, true).unwrap_err().code, ErrorCode::NotPermitted);
+        assert!(state(&host).get("live_supported").is_none());
+        assert_eq!(host.prepare_public_job(|| panic!("no installed job in proof mode")).unwrap_err().code, ErrorCode::NotPermitted);
+        host.shutdown(Duration::from_secs(3));
+    }
 }
 
 #[test]
@@ -203,7 +379,7 @@ fn wp0367_start_answers_and_refusals() {
         let (host, _, _) = fetch_host(&rig, profile, Vec::new(), None, true);
         let (code_, text, _) = code(start(&host, "not even a link", 20));
         assert_eq!((code_, text.as_str()), (ErrorCode::NotPermitted,
-            "Sourcebook fetching starts in a later version; this build fetches only on an isolated test profile with fixture hosts."), "{profile:?}");
+            "This version starts Sourcebook fetch jobs only on an isolated test profile with fixture hosts."), "{profile:?}");
     }
     let rig = Rig::memory("wp0367_start");
     let (fixture, waiting) = (Fixture::start(), Fixture::start());
@@ -223,8 +399,8 @@ fn wp0367_start_answers_and_refusals() {
     use voxvulgi_gates::pace::{host_record_key, SAVE_HOST_SQL};
     let now = voxvulgi_kernel::now_ms();
     let waiting_key = format!("127.0.0.1:{}", waiting.port);
-    rig.write(SAVE_HOST_SQL, json!({"key": host_record_key(&waiting_key), "row": {"host": waiting_key, "next_allowed_ms": 0, "wait_until_ms": now + 600_000,
-        "wait_level": 1, "wait_reason": "rate limited", "wait_status": 429, "day": now / 86_400_000, "pages": 0, "pictures": 0, "updated_at_ms": now}}));
+    rig.write(SAVE_HOST_SQL, host_params(&host_record_key(&waiting_key), json!({"host": waiting_key, "next_allowed_ms": 0, "wait_until_ms": now + 600_000,
+        "wait_level": 1, "wait_reason": "rate limited", "wait_status": 429, "day": now / 86_400_000, "pages": 0, "pictures": 0, "updated_at_ms": now})));
     let queue_text = "Sourcebook fetches need the job queue; start VoxVulgi without Safe Mode.";
     assert_eq!(code(start(&host, &waiting.url("/gallery/"), 20)), (ErrorCode::NotReady, queue_text.to_owned(), None));
     assert_eq!(code(start(&host, &fixture.url("/gallery/"), 20)).1, queue_text);

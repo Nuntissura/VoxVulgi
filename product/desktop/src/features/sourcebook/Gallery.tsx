@@ -6,6 +6,7 @@ import { readFavourites } from "../../shared/favourites";
 import { galleryTileLoader, type TileHandle } from "../../shared/tiles/tileLoader";
 import { galleryTiles } from "../../shared/tiles/tilesSettled";
 import { BulkRunLine, useTagRuns, type RunTarget } from "./BulkRunLine";
+import { BucketBar } from "./BucketBar";
 import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFolderBar";
 import { GalleryTile } from "./GalleryTile";
 import { SelectionBar, type SelectionAction } from "./SelectionBar";
@@ -391,12 +392,13 @@ export function useGallery(visible: boolean) {
 
 export type GalleryState = ReturnType<typeof useGallery>;
 
-export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: boolean }) {
+export function Gallery({ gallery, visible, initialBucketId }: { initialBucketId?: string; gallery: GalleryState; visible: boolean }) {
   const { rows, favourites, captions } = gallery;
   const facial = useFacialFolder(gallery.request);
   // WP-0362: Send to Facial… sends the view without the Event, When and Where filters, so it waits until they are off.
   if (gallery.eventFiltered) facial.begin = async () => gallery.eventNotice(VIEW_RUN_EVENT_TEXT);
   const [drawer, setDrawer] = useState<TagKind | null>(null);
+  const [buckets, setBuckets] = useState(!!initialBucketId);
   const runs = useTagRuns(gallery.request, gallery.catalogState, (what) => {
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
     if (what.hidden) gallery.clearPicks();
@@ -479,6 +481,7 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
       <WhenMenu gallery={gallery} />
       <WhereMenu gallery={gallery} />
       <button type="button" aria-pressed={gallery.selecting} data-agent-action-id={SB_IDS.select} data-agent-effect-class="read_only" onClick={gallery.toggleSelecting}>Select</button>
+      <button type="button" className="sb-toggle" aria-pressed={buckets} data-agent-action-id="sourcebook.buckets.toggle" data-agent-effect-class="read_only" onClick={() => setBuckets(!buckets)}>Buckets</button>
       <span className="sb-count" role="status" data-testid="sb-gallery-count">{countText}</span>
       <span className="sb-spacer" />
       <label className="sb-size">
@@ -510,6 +513,10 @@ export function Gallery({ gallery, visible }: { gallery: GalleryState; visible: 
       <SendToFacialButton facial={facial} />
     </div>
     <FacialFolderBar facial={facial} />
+    {buckets && <BucketBar initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
+      busy={runs.running || runs.state.step === "confirm"}
+      onTag={(ids, bucketLabel) => runs.ask({ action: "link", tagKind: "tag", bucketLabel, target: { kind: "selection", ids } })}
+      onChange={() => { gallery.refreshView(); void gallery.subjects.refresh(); }} />}
     {gallery.picked.size > 0
       ? <SelectionBar count={gallery.picked.size} busy={runs.running} onAction={onSelection} onClear={gallery.clearPicks} inBook={inBook} />
       : <FilterLine catalog={gallery.catalogState} tagIds={gallery.tagIds} albumId={gallery.albumId} onRemove={gallery.removeFilter} onClear={gallery.clearFilters} subject={gallery.subjectId ? { id: gallery.subjectId, label: gallery.subjectLabel(gallery.subjectId) } : null} source={gallery.source} onRemoveSubject={gallery.removeSubject} onRemoveSource={gallery.removeSource} book={book} />}

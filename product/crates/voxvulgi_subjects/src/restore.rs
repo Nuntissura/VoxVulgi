@@ -14,8 +14,8 @@
 //! subscription.
 
 use crate::names::{names_input, names_value, normalise_begin_date, normalise_names};
-use crate::plan::{book_entry_key, link_entry_key, member_entry_key, names_key, new_source_fields, new_subject_fields, parse_state, plan_of, source_entry_key, subject_key, BOOK_COMMIT_SQL, MEMBER_COMMIT_SQL, SOURCE_COMMIT_SQL, SOURCE_LINK_COMMIT_SQL, SUBJECT_COMMIT_SQL};
-use crate::rows::{book_key, link_key_of, member_key, BookBasis, BookDates, BookRow, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
+use crate::plan::{book_entry_key, link_entry_key, link_fields, member_entry_key, names_key, new_source_fields, new_subject_fields, parse_state, plan_of, source_entry_key, subject_key, BOOK_COMMIT_SQL, MEMBER_COMMIT_SQL, SOURCE_COMMIT_SQL, SOURCE_LINK_COMMIT_SQL, SUBJECT_COMMIT_SQL};
+use crate::rows::{book_key, link_key_of, link_value, member_key, BookBasis, BookDates, BookRow, LinkAdded, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
 use crate::schema::{SubjectKind, CHUNK_ITEMS};
 use crate::{check_source_key, check_subject_id};
 use serde::Serialize;
@@ -242,7 +242,8 @@ pub fn plan_restore_sources(items: &[(Option<SourceRow>, RestoreSourceFields)], 
         let source = SourceRow {
             source_key: wanted.source_key.clone(), service: wanted.service.clone(), profile_link: wanted.profile_link.clone(),
             profile_id: wanted.def["profile_id"].as_str().map(str::to_owned), label: text("label", ""), via: text("via", "subscription"),
-            state: text("state", "listed"), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
+            state: text("state", "listed"), added_by: wanted.def["added_by"].as_str().map(str::to_owned), added_at_ms: wanted.def["added_at_ms"].as_i64(),
+            added_verified: wanted.def["added_verified"].as_bool(), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
         };
         count(&mut tally.written, EntryKind::SourceDef);
         entries.push(draft(EntryKind::SourceDef, source_entry_key(&source), 1, source.def_value(), ctx));
@@ -284,13 +285,15 @@ pub fn plan_restore_members(items: &[(Option<MemberRow>, String, String, bool)],
 }
 
 /// Restore's source links (fill rule) for 1 to 200 `(this profile's row of (mapped subject, source),
-/// mapped subject id, the source row, folded linked)`: written (one `source.link` line) only where no
-/// row exists and the copy says linked.
-pub fn plan_restore_links(items: &[(Option<SourceLinkRow>, String, SourceRow, bool)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError> {
+/// mapped subject id, the source row, folded linked, the added facts of `sourcebook.source.add`
+/// with the listing mark)`: written (one `source.link` line) only where no row exists and the copy
+/// says linked.
+#[allow(clippy::type_complexity)]
+pub fn plan_restore_links(items: &[(Option<SourceLinkRow>, String, SourceRow, bool, Option<LinkAdded>)], ctx: &SaveContext) -> Result<(PlanOutcome, RestoreTally), SbError> {
     check_items(items.len(), "link")?;
     let mut tally = RestoreTally::default();
     let (mut rows, mut entries, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
-    for (current, subject_id, source, linked) in items {
+    for (current, subject_id, source, linked, added) in items {
         check_subject_id(subject_id)?;
         check_source_key(&source.source_key)?;
         let key = link_key_of(subject_id, &source.source_key);
@@ -307,11 +310,8 @@ pub fn plan_restore_links(items: &[(Option<SourceLinkRow>, String, SourceRow, bo
             continue;
         }
         count(&mut tally.written, EntryKind::SourceLink);
-        entries.push(draft(EntryKind::SourceLink, link_entry_key(subject_id, source), 1, json!(true), ctx));
-        let fields = json!({"subject_id": subject_id, "source_key": source.source_key, "linked": true, "synced_at_ms": null, "sync": {}, "rev": 1,
-            "field_save": {"source_linked": ctx.save_id}, "last_op_id": ctx.op_id, "last_op_hash": ctx.op_hash, "actor": ctx.actor,
-            "created_at_ms": ctx.at_ms, "updated_at_ms": ctx.at_ms});
-        rows.push((key, 0, fields));
+        entries.push(draft(EntryKind::SourceLink, link_entry_key(subject_id, source), 1, link_value(true, added.as_ref()), ctx));
+        rows.push((key, 0, link_fields(subject_id, &source.source_key, true, 1, true, added.as_ref(), ctx)));
     }
     finish(rows, entries, SOURCE_LINK_COMMIT_SQL, tally)
 }

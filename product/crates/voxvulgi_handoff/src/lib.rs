@@ -14,6 +14,7 @@
 //! any name (operator ruling O3). No engine, no store, no kernel.
 
 pub mod capture;
+pub mod filing;
 mod hash;
 mod list;
 mod place;

@@ -15,7 +15,7 @@ use ureq::unversioned::transport::NextTimeout;
 
 use crate::DNS_ANSWERS;
 
-/// This packet: names false, public false, permit = exactly the fixture origins' socket addresses.
+/// Fixtures permit only their loopback sockets. Live profiles allow public names and addresses without exceptions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressPolicy {
     pub permit: Vec<SocketAddr>,

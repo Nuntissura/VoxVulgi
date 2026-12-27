@@ -1,9 +1,23 @@
 ---
 file_id: wp-0368-sourcebook-first-dig-refinement
 file_kind: refinement
-updated_at: 2026-12-12
+updated_at: 2026-12-26
 status: draft_ahead
 ---
+
+<topic id="summer-first">
+
+<a id="summer-first"></a>
+
+## 2026-12-26 amendment
+
+Scheduled walks follow the Summer trial and S4. Reuse WP-0373 live controls, WP-0374 site knowledge and WP-0376 events. Preserve the authorized Spike 11 control-page check and site selection.
+
+Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.
+
+**Failure check**  Resume a paginated walk after a wait. Compare visit evidence and hashes against a manual pass. No second switch or duplicate capture.
+
+</topic>
 
 <topic id="scope" wp="WP-0368" status="draft_ahead" summary="What the packet does and why">
 

@@ -94,7 +94,7 @@ pub fn part_path(data_root: &Path, scrape_id: &str) -> PathBuf {
     data_root.join(STAGING_DIR).join(format!("cap-{scrape_id}.part"))
 }
 
-/// `<data root>/<first 3 hex>/<scrape id>.<type>`.
+/// Initial unfiled path. For a live store use [`crate::filing::resolve`].
 pub fn store_path(data_root: &Path, scrape_id: &str, file_type: &str) -> PathBuf {
     data_root.join(scrape_id.get(..3).unwrap_or(scrape_id)).join(format!("{scrape_id}.{file_type}"))
 }
@@ -218,7 +218,9 @@ pub fn place_part_with(files: &dyn Files, data_root: &Path, scrape_id: &str, fil
     if fs::symlink_metadata(&part).is_err() {
         return Place::NoPart;
     }
-    let target = store_path(data_root, scrape_id, file_type);
+    let Ok((_guard, target)) = crate::filing::locked_path(data_root, scrape_id, file_type) else {
+        return Place::Conflict;
+    };
     let code = |e: &io::Error| e.raw_os_error().unwrap_or(0);
     if let Some(folder) = target.parent() {
         if let Err(e) = retry(files, || files.create_dir_all(folder)) {
@@ -227,7 +229,7 @@ pub fn place_part_with(files: &dyn Files, data_root: &Path, scrape_id: &str, fil
     }
     match retry(files, || files.hard_link(&part, &target)) {
         Ok(()) => Place::Linked,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match final_state_with(files, data_root, scrape_id, file_type) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match state_at(files, &target, scrape_id) {
             Ok(FinalState::Equal) => Place::AlreadyEqual,
             Ok(FinalState::Different) => Place::Conflict,
             Ok(FinalState::Absent) => Place::NotLinkable(code(&e)),
@@ -281,7 +283,12 @@ pub fn final_state(data_root: &Path, scrape_id: &str, file_type: &str) -> io::Re
 }
 
 pub fn final_state_with(files: &dyn Files, data_root: &Path, scrape_id: &str, file_type: &str) -> io::Result<FinalState> {
-    match file_sha256(files, &store_path(data_root, scrape_id, file_type)) {
+    let (_guard, path) = crate::filing::locked_path(data_root, scrape_id, file_type)?;
+    state_at(files, &path, scrape_id)
+}
+
+fn state_at(files: &dyn Files, path: &Path, scrape_id: &str) -> io::Result<FinalState> {
+    match file_sha256(files, path) {
         Ok(hash) if hash == scrape_id => Ok(FinalState::Equal),
         Ok(_) => Ok(FinalState::Different),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(FinalState::Absent),

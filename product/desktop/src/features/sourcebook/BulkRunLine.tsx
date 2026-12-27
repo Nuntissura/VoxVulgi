@@ -36,7 +36,7 @@ import { labelOf, sortedSubjects, subjectLabel, type SubjectCatalogState } from 
  * WP-0361 (VV-0361-POLICY-025, 045 c, i): the selection's book actions run the same way, with their own sentences.
  */
 export type RunTarget = { kind: "view"; count: number | null; plus: boolean } | { kind: "selection"; ids: string[] };
-export type RunAsk = { action: BulkAction; tagKind: TagKind; target: RunTarget };
+export type RunAsk = { action: BulkAction; tagKind: TagKind; target: RunTarget; bucketLabel?: string };
 /** A book run: Add to book… asks which book; the others act on the book of the Subject filter (`subjectId`). */
 export type BookAsk = { book: BulkBookAction; target: RunTarget; subjectId: string | null; exclude?: string | null };
 
@@ -122,6 +122,9 @@ export function stoppedSentence(report: BulkReport | null, progress: { done: num
 }
 
 export function askText(ask: RunAsk): { before: string; after: string } {
+  if (ask.bucketLabel && ask.target.kind === "selection") {
+    return { before: `Tag all ${itemsText(ask.target.ids.length)} in “${ask.bucketLabel}” with`, after: "?" };
+  }
   const many = ask.target.kind === "view"
     ? `the ${ask.target.count === null ? "" : `${groupDigits(ask.target.count)}${ask.target.plus ? "+" : ""} `}items of this view`
     : `the ${groupDigits(ask.target.ids.length)} selected ${ask.target.ids.length === 1 ? "item" : "items"}`;
@@ -368,7 +371,7 @@ export function BulkRunLine({ runs, catalog, subjects = null }: { runs: TagRuns;
           <span>{words.after}</span>
           {button("Confirm", SB_IDS.runConfirm, "reversible_state_change", () => void runs.accept(), true, !state.tagId)}
           {button("Cancel", SB_IDS.runCancel, "read_only", runs.cancel)}
-          <span className="sb-muted">{ask.target.kind === "view" ? "Every item of the view is changed, not only the ones on screen." : "Only the picked items are changed."}</span>
+          <span className="sb-muted">{ask.bucketLabel ? "Includes bucket images outside the current view." : ask.target.kind === "view" ? "Every item of the view is changed, not only the ones on screen." : "Only the picked items are changed."}</span>
         </>;
       break;
     }

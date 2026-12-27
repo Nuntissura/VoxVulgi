@@ -55,7 +55,14 @@ pub const FOLD_HELD_REV: u64 = 9_007_199_254_740_991;
 /// The conditional commit over `tag` rows (VV-0359-TD-017) plus the fold check of VV-0360-TD-006:
 /// every row whose fields set `sb_state` 'active' and `name_fold` (with `kind`) answers
 /// [`FOLD_HELD_REV`] when another active tag of that kind holds the fold, so nothing is applied.
-pub const TAG_COMMIT_SQL: &str = "LET $current = $rows.map(|$r| IF $r.fields.sb_state == 'active' AND $r.fields.name_fold != NONE AND array::len((SELECT VALUE vv_id FROM tag WHERE kind = $r.fields.kind AND name_fold = $r.fields.name_fold AND sb_state = 'active' AND vv_id != $r.key LIMIT 1)) > 0 { 9007199254740991 } ELSE { (SELECT VALUE rev FROM ONLY type::record('tag', $r.key)) ?? 0 }); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('tag', $r.key) MERGE $r.fields RETURN NONE; }; }; RETURN $current;";
+/// WP-0372 (VV-0372-TD-005): the fold to check arrives guarded (`$r.fold`) and unguarded
+/// (`$r.fold_raw`, see `rows_param`); a row stored as text matches the first arm, a row stored
+/// typed before WP-0372 the second.
+pub const TAG_COMMIT_SQL: &str = concat!(
+    "LET $current = $rows.map(|$r| IF $r.fields.sb_state == 'active' AND $r.fold != NONE AND array::len((SELECT VALUE vv_id FROM tag WHERE kind = $r.fields.kind AND (name_fold = string::slice($r.fold, 1) OR name_fold = $r.fold_raw) AND sb_state = 'active' AND vv_id != $r.key LIMIT 1)) > 0 { 9007199254740991 } ELSE { (SELECT VALUE rev FROM ONLY type::record('tag', $r.key)) ?? 0 }); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('tag', $r.key) MERGE ",
+    voxvulgi_kernel::text_merge!(),
+    " RETURN NONE; }; }; RETURN $current;"
+);
 
 /// The conditional commit for `library_item_tag` rows.
 pub const LINK_COMMIT_SQL: &str = commit_sql!("library_item_tag");
@@ -395,7 +402,9 @@ pub fn plan_tag_state(tag: &TagRow, state: &str, ctx: &SaveContext) -> Result<Pl
     state_fields(&mut fields, &parsed);
     if matches!(parsed, TagState::Active) {
         fields["kind"] = json!(tag.kind.as_str());
-        fields["name_fold"] = json!(tag.name_fold);
+        // Checked, not written: the stored fold stays as it is (a fold stored typed before WP-0372
+        // is not rewritten from its read-back form).
+        fields["fold_check"] = json!(tag.name_fold);
     }
     let entries = vec![draft(EntryKind::TagState, tag_key(&tag.tag_id, tag.kind), rev, json!(state), ctx)];
     plan_of(entries, TAG_COMMIT_SQL, vec![(tag.tag_id.clone(), tag.rev, fields)])
@@ -754,7 +763,7 @@ pub fn plan_restore_tag_links(items: &[(ItemIdentity, Option<LinkRow>, TagRow, O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::test_support::{ctx, identity};
+    use crate::plan::test_support::{ctx, identity, stored};
 
     const OP: &str = "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4";
     const OTHER: &str = "11111111-2222-4333-8444-555555555555";
@@ -966,11 +975,12 @@ mod tests {
     #[test]
     fn wp0360_tag_commit_sql_checks_fold() {
         let sql = TAG_COMMIT_SQL;
-        assert!(sql.starts_with("LET $current = $rows.map(|$r| IF $r.fields.sb_state == 'active' AND $r.fields.name_fold != NONE"));
-        assert!(sql.contains("FROM tag WHERE kind = $r.fields.kind AND name_fold = $r.fields.name_fold AND sb_state = 'active' AND vv_id != $r.key"));
+        assert!(sql.starts_with("LET $current = $rows.map(|$r| IF $r.fields.sb_state == 'active' AND $r.fold != NONE"));
+        assert!(sql.contains("FROM tag WHERE kind = $r.fields.kind AND (name_fold = string::slice($r.fold, 1) OR name_fold = $r.fold_raw) AND sb_state = 'active' AND vv_id != $r.key"));
         assert!(sql.contains(&FOLD_HELD_REV.to_string()));
         assert!(sql.contains("(SELECT VALUE rev FROM ONLY type::record('tag', $r.key)) ?? 0"));
-        assert!(sql.contains("IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('tag', $r.key) MERGE $r.fields RETURN NONE; }; };"));
+        assert!(sql.contains("IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('tag', $r.key) MERGE object::extend($r.fields, "));
+        assert!(sql.contains(voxvulgi_kernel::text::TEXT_MERGE));
         assert!(sql.ends_with("RETURN $current;"));
         assert!(!sql.contains("BEGIN") && !sql.contains("COMMIT") && !sql.contains("THROW"));
         assert_eq!(FOLD_HELD_REV, voxvulgi_kernel::MAX_EXACT_INTEGER, "a whole number the commit answer can carry");
@@ -983,7 +993,7 @@ mod tests {
         );
         assert_eq!(crate::plan::commit_outcome(&plan, &[json!([0])]).unwrap(), crate::plan::CommitOutcome::Applied);
         // every plan that makes a row active carries kind and fold for the check
-        let rows = |plan: &WritePlan| plan.params["rows"][0]["fields"].clone();
+        let rows = |plan: &WritePlan| stored(&plan.params["rows"][0]);
         let create = rows(&plan);
         assert_eq!((create["sb_state"].clone(), create["kind"].clone(), create["name_fold"].clone()), (json!("active"), json!("tag"), json!("red gown")));
         let rename = planned(plan_tag_define(T1, TagKind::Tag, Some(&tag(T1, TagKind::Tag, "red gown", 2)), None, "Blue Gown", 2, &ctx(OP)).unwrap());
@@ -993,10 +1003,14 @@ mod tests {
         deleted.sb_state = "deleted".into();
         let back = planned(plan_tag_state(&deleted, "active", &ctx(OP)).unwrap());
         let fields = rows(&back);
-        assert_eq!((fields["sb_state"].clone(), fields["kind"].clone(), fields["name_fold"].clone()), (json!("active"), json!("album"), json!("best")));
+        assert_eq!((fields["sb_state"].clone(), fields["kind"].clone()), (json!("active"), json!("album")));
+        // WP-0372: the fold is checked guarded and raw; a state change does not write it
+        assert!(fields.get("name_fold").is_none() && fields.get("fold_check").is_none());
+        assert_eq!((back.params["rows"][0]["fold"].clone(), back.params["rows"][0]["fold_raw"].clone()), (json!("~best"), json!("best")));
+        assert_eq!((plan.params["rows"][0]["fold"].clone(), plan.params["rows"][0]["fold_raw"].clone()), (json!("~red gown"), json!("red gown")));
         // a delete carries no fold, so it is never refused by the check
         let gone = planned(plan_tag_state(&tag(T1, TagKind::Tag, "x", 1), "deleted", &ctx(OP)).unwrap());
-        assert!(rows(&gone).get("name_fold").is_none());
+        assert!(rows(&gone).get("name_fold").is_none() && gone.params["rows"][0].get("fold").is_none());
     }
 
     #[test]
@@ -1005,7 +1019,7 @@ mod tests {
         let plan = planned(plan_tag_define(T1, TagKind::Tag, None, None, "  Red  Gown ", 0, &ctx(OP)).unwrap());
         assert_eq!(plan.commit_sql, TAG_COMMIT_SQL);
         assert_eq!(plan.expected, vec![(T1.to_string(), 0)]);
-        let fields = &plan.params["rows"][0]["fields"];
+        let fields = &stored(&plan.params["rows"][0]);
         assert_eq!(fields["vv_id"], json!(T1));
         assert_eq!(fields["name"], json!("Red Gown"));
         assert_eq!(fields["name_fold"], json!("red gown"));
@@ -1015,6 +1029,7 @@ mod tests {
         assert_eq!(fields["field_save"], json!({"tag_name": ctx(OP).save_id, "tag_state": ctx(OP).save_id}));
         assert_eq!((fields["created_at_ms"].clone(), fields["updated_at_ms"].clone()), (json!(1_764_000_000_000i64), json!(1_764_000_000_000i64)));
         assert_eq!(fields["actor"], json!("operator"));
+        assert_eq!(plan.params["rows"][0]["text"], json!({"name": "~Red Gown", "name_fold": "~red gown", "actor": "~operator"}), "free text guarded (WP-0372)");
         let kinds: Vec<(EntryKind, String, Value)> = plan.entries.iter().map(|e| (e.kind, e.field.clone(), e.after.clone())).collect();
         assert_eq!(kinds, vec![(EntryKind::TagName, "tag_name".into(), json!("Red Gown")), (EntryKind::TagState, "tag_state".into(), json!("active"))]);
         for entry in &plan.entries {
@@ -1053,12 +1068,12 @@ mod tests {
         assert_eq!(plan.entries.len(), 1);
         assert_eq!((plan.entries[0].kind, plan.entries[0].rev, plan.entries[0].after.clone()), (EntryKind::TagName, 3, json!("Scarlet Gown")));
         assert_eq!(Value::Object(plan.entries[0].key.clone()), json!({"tag_id": T1, "tag_kind": "tag"}), "kind of the row, not the request");
-        let fields = &plan.params["rows"][0]["fields"];
+        let fields = &stored(&plan.params["rows"][0]);
         assert_eq!(fields["field_save"], json!({"tag_name": ctx(OP).save_id}));
         assert!(fields.get("vv_id").is_none() && fields.get("created_at_ms").is_none());
         // a case-only rename of the same tag is allowed (its own fold)
         let plan = planned(plan_tag_define(T1, TagKind::Tag, Some(&current), Some(&current), "Red Gown", 2, &ctx(OP)).unwrap());
-        assert_eq!(plan.params["rows"][0]["fields"]["name"], json!("Red Gown"));
+        assert_eq!(plan.params["rows"][0]["text"]["name"], json!("~Red Gown"));
         // the same name: nothing to do
         assert!(matches!(plan_tag_define(T1, TagKind::Tag, Some(&current), None, " red  gown", 2, &ctx(OP)).unwrap(), PlanOutcome::NothingToDo(_)));
         // a rename to a held fold is refused with the sentence
@@ -1088,7 +1103,7 @@ mod tests {
         let plan = planned(plan_tag_state(&t, "deleted", &ctx(OP)).unwrap());
         assert_eq!(plan.expected, vec![(T1.to_string(), 4)]);
         assert_eq!((plan.entries[0].kind, plan.entries[0].field.as_str(), plan.entries[0].after.clone(), plan.entries[0].rev), (EntryKind::TagState, "tag_state", json!("deleted"), 5));
-        let fields = &plan.params["rows"][0]["fields"];
+        let fields = &stored(&plan.params["rows"][0]);
         assert_eq!((fields["sb_state"].clone(), fields["merged_into"].clone()), (json!("deleted"), Value::Null));
         assert_eq!(fields["field_save"], json!({"tag_state": ctx(OP).save_id}));
         let merged = planned(plan_tag_state(&t, &format!("merged:{T2}"), &ctx(OP)).unwrap());
@@ -1119,7 +1134,7 @@ mod tests {
         assert_eq!(plan.expected, vec![(format!("{T1}.a"), 0), (format!("{T1}.c"), 2)]);
         assert_eq!(plan.entries.len(), 2, "one tag.link line per change, no tag.pos for a tag");
         assert!(plan.entries.iter().all(|e| e.kind == EntryKind::TagLink && e.field == "linked" && e.after == json!(true)));
-        let a = &plan.params["rows"][0]["fields"];
+        let a = &stored(&plan.params["rows"][0]);
         // exactly the link-row fields of decision link-rows on a new row
         let mut names: Vec<&str> = a.as_object().unwrap().keys().map(String::as_str).collect();
         names.sort();
@@ -1128,7 +1143,7 @@ mod tests {
         assert_eq!(a["item_created_at_ms"], json!(1_700_000_000_000i64), "copied from the library row");
         assert_eq!(a["field_save"], json!({"linked": ctx(OP).save_id}));
         assert_eq!(a["rev"], 1);
-        let c = &plan.params["rows"][1]["fields"];
+        let c = &stored(&plan.params["rows"][1]);
         assert!(c.get("item_created_at_ms").is_none() && c.get("created_at_ms").is_none(), "only when the row is first written");
         assert_eq!(c["rev"], 3);
         // link keys carry the item identity, tag id and kind
@@ -1174,7 +1189,7 @@ mod tests {
         ];
         let plan = planned(plan_tag_links(&items, &t, false, &ctx(OP)).unwrap());
         assert_eq!(plan.expected, vec![(format!("{T1}.a"), 5)]);
-        let a = &plan.params["rows"][0]["fields"];
+        let a = &stored(&plan.params["rows"][0]);
         assert_eq!((a["linked"].clone(), a["tag_id"].clone(), a["pos"].clone()), (json!(false), Value::Null, Value::Null));
         assert_eq!(a["sb_tag_id"], json!(T1), "the row stays and keeps its tag");
         assert_eq!(a["rev"], 6, "revs stay monotonic");
@@ -1199,9 +1214,9 @@ mod tests {
         let kinds: Vec<(EntryKind, Value)> = plan.entries.iter().map(|e| (e.kind, e.after.clone())).collect();
         assert_eq!(kinds, vec![(EntryKind::TagLink, json!(true)), (EntryKind::TagPos, json!("a0")), (EntryKind::TagPos, json!("a2"))]);
         assert!(plan.entries.iter().all(|e| e.key["tag_kind"] == json!("album")));
-        let a = &plan.params["rows"][0]["fields"];
+        let a = &stored(&plan.params["rows"][0]);
         assert_eq!((a["pos"].clone(), a["field_save"].clone()), (json!("a0"), json!({"linked": ctx(OP).save_id, "tag_pos": ctx(OP).save_id})));
-        let b = &plan.params["rows"][1]["fields"];
+        let b = &stored(&plan.params["rows"][1]);
         assert!(b.get("linked").is_none(), "a move changes only the position");
         assert_eq!((b["pos"].clone(), b["field_save"].clone()), (json!("a2"), json!({"tag_pos": ctx(OP).save_id})));
         // an unlink of a member writes tag.link false and tag.pos null
@@ -1231,7 +1246,7 @@ mod tests {
         assert_eq!(plan.expected, vec![(format!("{A1}.b"), 3)]);
         assert_eq!(plan.entries.len(), 1);
         assert_eq!((plan.entries[0].kind, plan.entries[0].after.clone(), plan.entries[0].rev), (EntryKind::TagPos, json!("Zz"), 4));
-        let fields = &plan.params["rows"][0]["fields"];
+        let fields = &stored(&plan.params["rows"][0]);
         assert_eq!((fields["pos"].clone(), fields["rev"].clone(), fields["field_save"].clone()), (json!("Zz"), json!(4), json!({"tag_pos": ctx(OP).save_id})));
         assert!(fields.get("linked").is_none() && fields.get("tag_id").is_none());
         // undo of a move saves the previous key back exactly
@@ -1282,9 +1297,9 @@ mod tests {
         let plan = planned(outcome);
         assert_eq!(plan.commit_sql, TAG_COMMIT_SQL);
         assert_eq!(plan.expected, vec![(A1.to_string(), 0), (T3.to_string(), 0)]);
-        let album = &plan.params["rows"][0]["fields"];
+        let album = &stored(&plan.params["rows"][0]);
         assert_eq!((album["vv_id"].clone(), album["kind"].clone(), album["sb_state"].clone(), album["actor"].clone()), (json!(A1), json!("album"), json!("active"), json!("restore")));
-        let merged = &plan.params["rows"][1]["fields"];
+        let merged = &stored(&plan.params["rows"][1]);
         assert_eq!((merged["sb_state"].clone(), merged["merged_into"].clone()), (json!("merged"), json!(T1)));
         assert_eq!(plan.entries.len(), 4);
         assert!(plan.entries.iter().all(|e| e.actor == "restore" && e.rev == 1));
@@ -1319,7 +1334,7 @@ mod tests {
         assert_eq!(plan.expected, vec![(format!("{T1}.a"), 0), (format!("{A1}.a"), 0)]);
         let kinds: Vec<(EntryKind, Value)> = plan.entries.iter().map(|e| (e.kind, e.after.clone())).collect();
         assert_eq!(kinds, vec![(EntryKind::TagLink, json!(true)), (EntryKind::TagLink, json!(true)), (EntryKind::TagPos, json!("a1"))]);
-        let row = &plan.params["rows"][1]["fields"];
+        let row = &stored(&plan.params["rows"][1]);
         assert_eq!((row["tag_id"].clone(), row["linked"].clone(), row["pos"].clone(), row["actor"].clone()), (json!(A1), json!(true), json!("a1"), json!("restore")));
         assert_eq!(row["field_save"], json!({"linked": ctx(OP).save_id, "tag_pos": ctx(OP).save_id}));
         assert_eq!((n(&tally.written, "tag.link"), n(&tally.written, "tag.pos")), (2, 1));

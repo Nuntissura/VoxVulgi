@@ -1,0 +1,19 @@
+[package]
+name = "voxvulgi_pictures"
+description = "Sourcebook explicit picture runs, attribution and filing (WP-0373)"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+imagesize = "=0.15.0"
+voxvulgi_kernel = { path = "../voxvulgi_kernel" }
+voxvulgi_annotations = { path = "../voxvulgi_annotations" }
+voxvulgi_subjects = { path = "../voxvulgi_subjects" }
+voxvulgi_calendar = { path = "../voxvulgi_calendar" }
+voxvulgi_budget = { path = "../voxvulgi_budget" }
+voxvulgi_pages = { path = "../voxvulgi_pages" }
+voxvulgi_toolbox = { path = "../voxvulgi_toolbox" }
+serde_json = "1"
+sha2 = "0.10.9"
+uuid = { version = "1.18.1", features = ["v4"] }

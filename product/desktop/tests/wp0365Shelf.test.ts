@@ -34,20 +34,23 @@ async function openTab(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
-  fireEvent.click(ui.getByRole("tab", { name: "Gallery" })); // WP-0362: the page opens on Calendar
+  fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   await ui.findByRole("button", { name: /^Open picture 1:/ });
-  fireEvent.click(ui.getByRole("tab", { name: "Brought in" }));
+  fireEvent.click(ui.getByRole("button", { name: "Import" }));
   return ui;
 }
 type Ui = Awaited<ReturnType<typeof openTab>>;
 const shelf = (ui: Ui) => ui.getByTestId("sb-shelf");
 const pages = () => fake.of("sourcebook.adopt.page").map((call) => call.input);
 
-test("the third tab Brought in follows Gallery and Subjects; its help names the tab; the snapshot settle answers no_gallery until the shelf mounts, then waits for its tiles", async (t) => {
+test("Import opens Brought in outside the tabs; its help names the action; the snapshot settle answers no_gallery until the shelf mounts, then waits for its tiles", async (t) => {
   const ui = await openTab(t);
   assert.deepEqual(ui.getAllByRole("tab").map((tab) => [tab.textContent, tab.getAttribute("data-agent-action-id"), tab.getAttribute("data-agent-effect-class"), tab.getAttribute("aria-selected")]), [
-    ["Calendar", "sb-tab-calendar", "read_only", "false"], ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Brought in", "sb-tab-brought-in", "read_only", "true"],
+    ["Tasks", "sb-tab-tasks", "read_only", "false"], ["Calendar", "sb-tab-calendar", "read_only", "false"], ["Gallery", "sb-tab-gallery", "read_only", "false"], ["Subjects", "sb-tab-subjects", "read_only", "false"], ["Sources", "sb-tab-sources", "read_only", "false"],
   ]);
+  const action = ui.getByRole("button", { name: "Import", pressed: true });
+  assert.equal(action.getAttribute("data-agent-action-id"), "sb-tab-brought-in");
+  assert.equal(action.getAttribute("data-agent-effect-class"), "read_only");
   assert.ok(await ui.findByTestId("sb-adopt-empty"));
   assert.equal(ui.getByTestId("sb-page-gallery").getAttribute("data-tab"), "brought_in");
   const help = ui.getByRole("button", { name: "Help for this tab" });

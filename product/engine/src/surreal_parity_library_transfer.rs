@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 use crate::library::{self, FallbackResyncReport, LibraryItem};
 use crate::paths::AppPaths;
+use crate::surreal_store_text::{guard_leaves, with_text, TRANSFER_SUMMARY_TEXT};
 use crate::subscriptions::{self, YoutubeSubscriptionUpsert};
 use crate::surreal_desktop_library::MEDIA_COLUMNS;
 use crate::surreal_trial::SurrealTrial;
@@ -94,7 +95,8 @@ IF array::len($running) = 0 {
     CREATE type::record('library_transfer_run', <uuid> string::slice($id, 1)) CONTENT {
         kind: $kind, fingerprint: string::slice($fingerprint, 1), status: 'running',
         total_units: $total_units, applied_units: 0, segment: -1, segments: [],
-        run_dir: string::slice($run_dir, 1), summary: $summary, created_at_ms: $now, updated_at_ms: $now,
+        run_dir: string::slice($run_dir, 1), summary: $vv_strip($summary, $vv_transfer_summary_text),
+        created_at_ms: $now, updated_at_ms: $now,
         inputs_sha256: IF $inputs_sha256 = NULL { NULL } ELSE { string::slice($inputs_sha256, 1) }
     } RETURN NONE;
 };
@@ -209,7 +211,8 @@ IF $ready {
         UPDATE $extra_ids SET invalidated_at_ms = $now, next_refresh_at_ms = 0 RETURN NONE;
     };
     IF $run != NULL {
-        UPDATE $run_record SET applied_units = $run.end, summary = $run.summary, updated_at_ms = $now RETURN NONE;
+        UPDATE $run_record SET applied_units = $run.end,
+            summary = $vv_strip($run.summary, $vv_transfer_summary_text), updated_at_ms = $now RETURN NONE;
     };
 };
 RETURN { library_transfer_chunk: true, applied: $ready, run_ok: $run_ok, stale_ops: $stale_ops, stale_sets: $stale_sets };
@@ -1438,7 +1441,10 @@ impl SurrealTrial {
         inputs_sha256: Option<&str>,
     ) -> Result<RunRecord, String> {
         let _writer = self.lock_trial_work()?;
-        let created: Value = projection(self.query(CREATE_RUN, json!({
+        // WP-0372: the summary's text (the bundle path) travels guarded; CREATE_RUN strips it.
+        let mut summary = summary.clone();
+        guard_leaves(&mut summary, TRANSFER_SUMMARY_TEXT);
+        let created: Value = projection(self.query(&with_text(CREATE_RUN), json!({
             "id": format!("~{run_id}"), "kind": kind, "fingerprint": format!("~{fingerprint}"),
             "total_units": total_units, "run_dir": format!("~{}", run_dir.to_string_lossy()),
             "inputs_sha256": inputs_sha256.map(|sha| format!("~{sha}")), "summary": summary, "now": now_ms(),
@@ -1476,19 +1482,21 @@ impl SurrealTrial {
     }
 
     fn lt_apply(&self, checkpoint: Option<&Value>, chunk: &Chunk, now: i64) -> Result<ChunkOutcome, String> {
+        let mut run = checkpoint.cloned().unwrap_or(Value::Null);
+        if let Some(summary) = run.get_mut("summary") { guard_leaves(summary, TRANSFER_SUMMARY_TEXT); }
         let params = json!({
             "ops": chunk.ops.iter().map(Op::wire).collect::<Vec<_>>(),
             "sets": chunk.sets.iter().map(SetGuard::wire).collect::<Vec<_>>(),
             "obs": chunk.obs.iter().map(|path| format!("~{path}")).collect::<Vec<_>>(),
             "obs_extra": chunk.obs_extra.iter().map(|(key, path)| json!([format!("~{key}"), format!("~{path}")])).collect::<Vec<_>>(),
-            "run": checkpoint.cloned().unwrap_or(Value::Null),
+            "run": run,
             "now": now,
         });
         let mut attempt = 0;
         loop {
             let result = {
                 let _writer = self.lock_trial_work()?;
-                self.query(APPLY_CHUNK, params.clone())
+                self.query(&with_text(APPLY_CHUNK), params.clone())
             };
             match result {
                 Ok(results) => {

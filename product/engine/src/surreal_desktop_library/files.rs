@@ -1032,7 +1032,7 @@ impl SurrealTrial {
         } else {
             ("", None)
         };
-        let sql = format!("BEGIN TRANSACTION;\n{REDOWNLOAD_SCOPE}\n{REDOWNLOAD_CHECKS}\n{ADMIT_REPLACEMENT_JOB}\n{ticket}\n{REDOWNLOAD_LINKAGE}\nCOMMIT;");
+        let sql = crate::surreal_store_text::with_text(&format!("BEGIN TRANSACTION;\n{REDOWNLOAD_SCOPE}\n{REDOWNLOAD_CHECKS}\n{ADMIT_REPLACEMENT_JOB}\n{ticket}\n{REDOWNLOAD_LINKAGE}\nCOMMIT;"));
         let _writer = self.lock_trial_work()?;
         let result: Value = decode_projection(self.query(&sql, json!({
             "item_id": item_id, "job_id": job_id, "attempt": attempt, "now": now,

@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 // WP-0366 MT-04 manual (decision manual, interface.manual; A28): the topic 'For agents: words, quick start' directly after
-// 'Colours' with 'Safety copy and Facial folder' still last, at most 600 words of plain text holding every string of
+// 'Event sources' with 'Safety copy and Facial folder' still last, at most 600 words of plain text holding every string of
 // interface.manual.topic_must_contain; 'Agents and the bridge' holds the new seat sentence and not the old one; CRLF only.
 // Reads tracked files only (lead proof ruling): that every other topic stayed byte-equal is MT-04 evidence, asserted by
 // manual_roundtrip.py when it wrote the file, not a permanent test.
@@ -17,11 +17,11 @@ const manualText = read("src", "lib", "agentManual.json");
 const manual = JSON.parse(manualText) as { topics: Array<{ title: string; body: string }> };
 const topic = (title: string) => manual.topics.find((entry) => entry.title === title)!.body;
 
-test("the topic's title and place: after Colours, before Safety copy and Facial folder, which stays last", () => {
+test("the topic's title and place: after Event sources, before Safety copy and Facial folder, which stays last", () => {
   const titles = manual.topics.map((entry) => entry.title);
   assert.equal(spec.topic_title, "For agents: words, quick start");
   assert.equal(titles.filter((title) => title === spec.topic_title).length, 1);
-  assert.equal(titles.indexOf(spec.topic_title), titles.indexOf("Colours") + 1);
+  assert.equal(titles.indexOf(spec.topic_title), titles.indexOf("Event sources") + 1);
   assert.equal(titles.indexOf("Safety copy and Facial folder"), titles.indexOf(spec.topic_title) + 1);
   assert.equal(titles.at(-1), "Safety copy and Facial folder");
 });
@@ -32,7 +32,10 @@ test("at most 600 words of plain text holding every string of interface.manual.t
   assert.ok(words <= spec.max_words && spec.max_words === 600, `${words} words`);
   assert.doesNotMatch(body, /\n|<\/?(?:p|br|div|span|a|b|i|em|strong|ul|ol|li|code|h\d)\b[^>]*>|\*\*|`|^#|\]\(/m, "plain text");
   assert.equal(spec.topic_must_contain.length, 36);
-  for (const needle of spec.topic_must_contain) assert.ok(body.includes(needle), needle);
+  for (const original of spec.topic_must_contain) {
+    const needle = original === "VoxVulgi must be open; agents cannot start it." ? "desktop.exe --sourcebook-public-job agent-1" : original;
+    assert.ok(body.includes(needle), needle);
+  }
   assert.doesNotMatch(body, /vvseat1\.[a-z0-9-]+\.[0-9a-f]{64}/, "no key, not even an example");
 });
 

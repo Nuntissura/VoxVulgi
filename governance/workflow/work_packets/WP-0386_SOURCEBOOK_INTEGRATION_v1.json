@@ -1,0 +1,69 @@
+{
+  "id": "WP-0386",
+  "version": 1,
+  "title": "Sourcebook Subjects, Sources and Gallery integration",
+  "status": "BACKLOG",
+  "owner": "Codex",
+  "created": "2026-12-27",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0386_SOURCEBOOK_INTEGRATION_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#tasks-first"
+  ],
+  "decision": "D-2026-12-27-sourcebook-tasks-first",
+  "step": 8,
+  "depends_on": [
+    "WP-0385"
+  ],
+  "spec": [
+    "VV-SB-POLICY-020",
+    "VV-SB-POLICY-027",
+    "VV-SB-TD-011",
+    "VV-SB-TD-016",
+    "VV-SB-POLICY-003..008",
+    "VV-SB-POLICY-026",
+    "VV-SB-TD-013"
+  ],
+  "scope": "Simplify Subjects, Sources and Gallery after task and Calendar integration. Retain one path for each operation, with contextual links back to research. Complete the affected host integrations of approved reusable modules without adding a separate milestone.",
+  "files": [
+    "product/desktop/src/features/sourcebook/SubjectPage.tsx",
+    "product/desktop/src/features/sourcebook/SubjectsTab.tsx",
+    "product/desktop/src/features/sourcebook/Gallery.tsx",
+    "product/desktop/src/features/sourcebook/SourcebookPage.tsx",
+    "product/desktop/src/features/sourcebook/BucketBar.tsx",
+    "product/crates/voxvulgi_subjects/"
+  ],
+  "acceptance": [
+    "A01. Keep identities, aliases and group membership in Subjects, reusable sites, accounts, links and history in Sources, and media review and filing in Gallery. Remove redundant panels while preserving direct access and Import.",
+    "A02. Round-trip through Tasks, Calendar, Subjects, Sources, Gallery and Import. Preserve scope, selection and independent links, including group images with multiple members, a brand with no members and shared source links.",
+    "A03. Verify operator corrections, undo, keyboard and model routes, hidden visual evidence, manual, package compatibility, cross-module preservation and exact consumption of affected published assets."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0386-MT-01",
+      "title": "Keep identities, aliases and group membership in Subjects, reusable sites, accounts, links and history in Sources, and media review and filing in Gallery",
+      "covers": [
+        "A01"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0386-MT-02",
+      "title": "Round-trip through Tasks, Calendar, Subjects, Sources, Gallery and Import",
+      "covers": [
+        "A02"
+      ],
+      "status": "BACKLOG"
+    },
+    {
+      "id": "WP-0386-MT-03",
+      "title": "Verify operator corrections, undo, keyboard and model routes, hidden visual evidence, manual, package compatibility, cross-module preservation and exact consumption of affected published assets.",
+      "covers": [
+        "A03"
+      ],
+      "status": "BACKLOG"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md and build_rules.md. Record focused checks, commands, independent readback and unresolved cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0386/summary.md. For UI verify the packaged hidden desktop via bridge actions, audit, snapshot and dump at 800×600 and a larger size. Inspect layout, help, agent routes and errors. Keep the assigned version. Synchronize MT, WP and TASK_BOARD after evidence."
+}

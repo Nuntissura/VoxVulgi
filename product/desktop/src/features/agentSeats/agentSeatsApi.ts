@@ -48,10 +48,10 @@ export const makeSeat = (seat: string) => invoke<SeatChange>("agent_seat_make", 
 export const setSeatEnabled = (seat: string, enabled: boolean) => invoke<SeatChange>("agent_seat_set_enabled", { seat, enabled });
 export const newSeatKey = (seat: string) => invoke<SeatChange>("agent_seat_new_key", { seat });
 
-/* Words: interface.options, word for word. */
+/* WP-0366 interface.options with WP-0373 interface.seat_intro. */
 export const SEAT_WORDS = {
   heading: "Agent seats",
-  intro: "A seat is one agent's own key. With it an agent can read Sourcebook's status and look things up, and nothing else.",
+  intro: "A seat is one agent's own key. It can look things up, add sources, set site pacing, track searches and review its captures. With live access enabled, it can read public pages and save pictures to books.",
   help_line: "Options > User manual > For agents: words, quick start tells more.",
   help_button_label: "Help for agent seats",
   empty: "No seats yet. Make one, then tell the agent's vv which seat to use.",

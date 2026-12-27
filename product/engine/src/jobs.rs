@@ -6387,7 +6387,7 @@ fn run_yt_dlp_output_with_control(
     run_command_output_with_control_inner(paths, cmd, job_id, timeout_secs, true, None)
 }
 
-fn run_trial_provider_command(
+pub(crate) fn run_trial_provider_command(
     paths: &AppPaths,
     cmd: &mut std::process::Command,
     timeout_secs: u64,

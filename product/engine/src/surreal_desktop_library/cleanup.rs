@@ -152,14 +152,14 @@ pub(super) const ADMIT_REPLACEMENT_JOB: &str = r#"
 LET $job = type::record('job', $job_id);
 IF $change = NULL {
     IF array::len($previous) != 0 { THROW 'A job already owns the restore target'; };
-    CREATE $job CONTENT object::extend($new_job, { target_key: $target }) RETURN NONE;
+    CREATE $job CONTENT object::extend($vv_strip($new_job, $vv_job_text), { target_key: $target }) RETURN NONE;
 } ELSE {
     IF array::len($previous) != 1 OR $prior.vv_id != $job_id OR $prior.type != 'download_direct_url'
         OR $prior.status NOT IN ['failed', 'canceled', 'succeeded'] OR $prior.status != $change.status
         OR $prior.attempt_no != $change.attempt_no OR $prior.params_json != $change.expected_params {
         THROW 'The previous restore attempt changed';
     };
-    CREATE type::record('job_attempt', $change.history_id) CONTENT $change.history RETURN NONE;
+    CREATE type::record('job_attempt', $change.history_id) CONTENT $vv_strip($change.history, $vv_attempt_text) RETURN NONE;
     UPDATE $job MERGE $change.patch RETURN NONE;
     LET $older = SELECT id, attempt_no FROM job_attempt WHERE job_id = $job_id
         ORDER BY attempt_no DESC START $history_limit;
@@ -276,7 +276,8 @@ pub(super) fn replacement_job(
     let job = json!({
         "vv_id": job_id, "item_id": item_id, "batch_id": batch, "type": "download_direct_url",
         "status": "queued", "progress": 0.0, "params_json": params, "created_at_ms": now,
-        "logs_path": format!("logs/jobs/{job_id}.jsonl"), "target_title": title,
+        // WP-0372: guarded; ADMIT_REPLACEMENT_JOB strips it (`$vv_job_text`).
+        "logs_path": format!("logs/jobs/{job_id}.jsonl"), "target_title": title.map(crate::surreal_store_text::guard),
         "lane": lane, "track": track, "attempt_no": 1, "app_busy_attempts": 0, "media_retry_count": 0,
     });
     Ok((job_id, 1, job, Value::Null))
@@ -554,7 +555,7 @@ impl SurrealTrial {
             "installed_profile": installed, "literal_destination_sha256": destination,
         }).as_object().ok_or("Invalid restore mutation")?.clone());
         let ticket = if installed { INSTALLED_REPLACEMENT_TICKET } else { "" };
-        let sql = format!("BEGIN TRANSACTION;\n{RESTORE_SCOPE}\n{RESTORE_ADMISSION}\n{ADMIT_REPLACEMENT_JOB}\n{ticket}\n{RESTORE_LINKAGE}\nCOMMIT;");
+        let sql = crate::surreal_store_text::with_text(&format!("BEGIN TRANSACTION;\n{RESTORE_SCOPE}\n{RESTORE_ADMISSION}\n{ADMIT_REPLACEMENT_JOB}\n{ticket}\n{RESTORE_LINKAGE}\nCOMMIT;"));
         let result: Value = decode_projection(self.query(&sql, mutation)?, "queued")?;
         if result["queued"] != true {
             return Err("No replacement was queued. The exclusion remains active.".into());

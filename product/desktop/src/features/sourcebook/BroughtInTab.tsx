@@ -94,7 +94,7 @@ export function resetAdoptSession() {
 }
 
 /** The start button's agent id exists only on an isolated --agent-headless profile (VV-0365-TD-048). */
-function useIsolatedHeadless(probe: BridgeProbe | undefined): boolean {
+export function useIsolatedHeadless(probe?: BridgeProbe): boolean {
   const [value, setValue] = useState(isolatedKnown === true);
   useEffect(() => {
     if (isolatedKnown !== null) { setValue(isolatedKnown); return; }

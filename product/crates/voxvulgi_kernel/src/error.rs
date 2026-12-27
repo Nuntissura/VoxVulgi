@@ -21,6 +21,8 @@ pub enum ErrorCode {
     NotPermitted,
     OperationReused,
     TooLarge,
+    /// WP-0373: a day budget is used up (`retry_after_ms` is the time to its reset).
+    TooMany,
 }
 
 impl ErrorCode {
@@ -42,6 +44,7 @@ impl ErrorCode {
             ErrorCode::NotPermitted => "NOT_PERMITTED",
             ErrorCode::OperationReused => "OPERATION_REUSED",
             ErrorCode::TooLarge => "TOO_LARGE",
+            ErrorCode::TooMany => "TOO_MANY",
         }
     }
 }
@@ -88,7 +91,7 @@ mod tests {
         assert_eq!(value, serde_json::json!({"code": "REV_CONFLICT", "message": "Reload the note."}));
         let busy = serde_json::to_value(SbError::new(ErrorCode::Busy, "Try again.").with_retry_after(250)).unwrap();
         assert_eq!(busy["retry_after_ms"], 250);
-        for code in [ErrorCode::JournalUnavailable, ErrorCode::OperationReused, ErrorCode::TooLarge, ErrorCode::NotPermitted] {
+        for code in [ErrorCode::JournalUnavailable, ErrorCode::OperationReused, ErrorCode::TooLarge, ErrorCode::NotPermitted, ErrorCode::TooMany] {
             assert_eq!(serde_json::to_value(code).unwrap(), serde_json::json!(code.as_str()));
         }
     }

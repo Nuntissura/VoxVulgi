@@ -154,7 +154,7 @@ struct SeatFile<'a> {
 }
 
 /// The name rule is the key parser's own: a name is good when its key would parse.
-fn name_ok(name: &str) -> bool {
+pub(super) fn name_ok(name: &str) -> bool {
     let probe = format!("{}.{name}.{}", guard::SEAT_KEY_PREFIX, "0".repeat(64));
     guard::parse_seat_key(&probe).is_some_and(|key| key.seat == name)
 }
@@ -408,6 +408,32 @@ fn done(env: &SeatEnv, action: &'static str, record: &SeatRecord) -> SeatDone {
         action, seat: record.seat.clone(), enabled: record.enabled,
         seat_file: super::sourcebook_tiles::display(&env.seat_file(&record.seat)),
     }
+}
+
+/// The explicit public-job launch runs before publication. No key is read, replaced or enabled here.
+fn provision_in(lock: &RwLock<SeatState>, env: &SeatEnv, seat: &str) -> Result<(), SeatError> {
+    if env.safe_mode { return Err(SAFE_MODE); }
+    if !name_ok(seat) { return Err(BAD_NAME); }
+    let status = status_in(lock, env);
+    if status.record_state == "unreadable" { return Err(RECORD_UNREADABLE); }
+    let file = match std::fs::symlink_metadata(env.seat_file(seat)) {
+        Ok(meta) if meta.is_file() => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        _ => return Err(WRITE_FAILED),
+    };
+    if let Some(row) = status.seats.iter().find(|row| row.seat == seat) {
+        if !row.enabled { return Err(seat_error("disabled", "This seat is disabled.")); }
+        return if file { Ok(()) } else { Err(seat_error("missing", "The seat file is missing.")) };
+    }
+    if file { return Err(seat_error("orphan", "A seat file already exists outside the seat list.")); }
+    if status.seats.iter().filter(|row| row.enabled).count() >= MAX_ENABLED_SEATS { return Err(TOO_MANY_ENABLED); }
+    change_in(lock, env, SeatOp::Make(seat)).map(|_| ())
+}
+
+pub(super) fn provision(paths: &AppPaths, seat: &str) -> Result<(), voxvulgi_sourcebook_host::SbError> {
+    use voxvulgi_sourcebook_host::{ErrorCode, SbError};
+    provision_in(&SEATS, &SeatEnv::production(paths, false), seat)
+        .map_err(|error| SbError::new(ErrorCode::NotPermitted, error.message))
 }
 
 fn window_env(state: &crate::AppState) -> SeatEnv {

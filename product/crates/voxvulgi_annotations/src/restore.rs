@@ -252,7 +252,7 @@ pub fn plan_restore_notes(items: &[(ItemIdentity, Option<NoteRow>, String)], ctx
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::test_support::{ctx, identity};
+    use crate::plan::test_support::{ctx, identity, stored};
 
     const OP: &str = "0b7c9d2e-1f3a-4c5b-8d6e-7f8091a2b3c4";
     const OTHER: &str = "11111111-2222-4333-8444-555555555555";
@@ -349,9 +349,10 @@ mod tests {
         };
         assert_eq!(plan.commit_sql, NOTE_COMMIT_SQL);
         assert_eq!(plan.expected, vec![("item.a".to_string(), 0), ("item.b".to_string(), 0)]);
-        assert_eq!(plan.params["rows"][0]["fields"]["text"], "restored\ntext");
-        assert_eq!(plan.params["rows"][1]["fields"]["text"], "");
-        assert_eq!(plan.params["rows"][0]["fields"]["actor"], "restore");
+        assert_eq!(stored(&plan.params["rows"][0])["text"], "restored\ntext");
+        assert_eq!(stored(&plan.params["rows"][1])["text"], "");
+        assert_eq!(stored(&plan.params["rows"][0])["actor"], "restore");
+        assert_eq!(plan.params["rows"][0]["text"]["text"], "~restored\ntext", "free text guarded (WP-0372)");
         assert_eq!(plan.entries.len(), 2);
         assert!(plan.entries.iter().all(|e| e.kind == EntryKind::NoteText && e.rev == 1));
         assert_eq!((n(&tally.written, "note.text"), n(&tally.kept, "note.text")), (2, 1));

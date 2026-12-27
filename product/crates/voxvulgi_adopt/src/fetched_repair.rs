@@ -67,7 +67,8 @@ impl Repair<'_> {
     /// Whether the remaining budget covers hashing `bytes` at 100 MiB/s plus 100 ms; else the repair
     /// stops before this case and the case counts as left.
     fn affordable(&mut self, scrape_id: &str, file_type: &str) -> bool {
-        let bytes = len_of(&capture::part_path(&self.root, scrape_id)) + len_of(&capture::store_path(&self.root, scrape_id, file_type));
+        let current = voxvulgi_handoff::filing::resolve(&self.root, scrape_id, file_type);
+        let bytes = len_of(&capture::part_path(&self.root, scrape_id)) + current.map_or(0, |p| len_of(&p));
         let need = Duration::from_millis(CASE_MARGIN_MS) + Duration::from_secs_f64(bytes as f64 / HASH_BYTES_PER_SEC as f64);
         if !self.stopped && self.deadline.checked_duration_since(Instant::now()).is_some_and(|left| left >= need) {
             return true;
@@ -113,14 +114,23 @@ impl Repair<'_> {
         for (id, line) in last {
             let field = line.kind.field().unwrap_or_default();
             let row = rows.get(&id);
-            let Some(wanted) = row_from_line(line, &id) else { continue };
             if row.is_some_and(|r| r.field_save.get(field) == Some(&line.save_id)) {
                 continue;
             }
+            let Some(mut wanted) = row_from_line(line, &id) else { continue };
             if self.stopped {
                 self.report.pending_left += 1;
                 continue;
             }
+            let Ok(path) = crate::fetched::relative_home(&self.root, &wanted.scrape_id, &wanted.file_type) else {
+                self.report.conflicts += 1;
+                continue;
+            };
+            if !wanted.store_path.is_empty() && wanted.store_path != path && !self.root.join(&path).is_file() {
+                self.report.conflicts += 1;
+                continue;
+            }
+            wanted.store_path = path;
             let expected = row.map_or(0, |r| r.rev);
             let wanted = FetchedRow { rev: expected + 1, field_save: BTreeMap::from([(field.to_owned(), line.save_id.clone())]), ..wanted };
             if line.kind == EntryKind::FetchSecond {
@@ -132,7 +142,12 @@ impl Repair<'_> {
             if !self.affordable(&wanted.scrape_id, &wanted.file_type) {
                 continue;
             }
-            match self.matches(&wanted.scrape_id) {
+            let matched = if matches!(capture::final_state(&self.root, &wanted.scrape_id, &wanted.file_type), Ok(FinalState::Equal)) {
+                Some(true)
+            } else {
+                self.matches(&wanted.scrape_id)
+            };
+            match matched {
                 Some(true) => {
                     self.save(1, |ctx| fetch_plan(&[(stamped(wanted, ctx.at_ms), expected)], Vec::new()));
                 }
@@ -162,6 +177,10 @@ impl Repair<'_> {
         }
         let mut state = capture::final_state(&self.root, scrape, file_type).unwrap_or(FinalState::Different);
         if state == FinalState::Absent {
+            if !row.store_path.is_empty() && row.store_path != format!("{}/{scrape}.{file_type}", &scrape[..3]) {
+                self.report.conflicts += 1;
+                return Ok(true);
+            }
             let matched = self.matches(scrape);
             if matched == Some(true) {
                 match capture::place_part(&self.root, scrape, file_type) {
@@ -236,8 +255,12 @@ impl Repair<'_> {
             (Some(true), Some(file_type)) => match capture::final_state(&self.root, scrape, &file_type) {
                 Ok(FinalState::Equal) => self.remove(scrape, false),
                 Ok(FinalState::Different) => self.report.conflicts += 1,
-                Err(_) => {}
+                Err(_) => self.report.conflicts += 1,
                 Ok(FinalState::Absent) => {
+                    if rows.iter().any(|r| !r.store_path.is_empty() && r.store_path != format!("{}/{scrape}.{file_type}", &scrape[..3])) {
+                        self.report.conflicts += 1;
+                        return Ok(());
+                    }
                     // C9: placed again only when a capture row (stored or registered) or a library item
                     // at the store path names it; a second find alone does not (lead ruling R5).
                     let named = rows.iter().any(|r| r.how == "stored" && matches!(r.state.as_str(), "stored" | "registered"))
@@ -275,7 +298,8 @@ fn row_from_line(line: &FetchLine, fetch_id: &str) -> Option<FetchedRow> {
     let file_type = text("type");
     Some(FetchedRow {
         fetch_id: fetch_id.to_owned(), state: if second { "second_find" } else { "pending" }.into(), how: if second { "second_find" } else { "stored" }.into(),
-        store_path: format!("{}/{scrape_id}.{file_type}", &scrape_id[..3]), size: line.after.get("size").and_then(Value::as_u64).unwrap_or(0),
+        store_path: text("store_path"), size: line.after.get("size").and_then(Value::as_u64).unwrap_or(0),
+        event_id: line.after.get("event_id").and_then(Value::as_str).map(str::to_owned),
         picture_link: text("picture_link"), page_link: text("page_link"), source_id: text("source_id"), source_url: text("source_url"), job_id: text("job_id"),
         reason: line.after.get("reason").and_then(Value::as_str).map(str::to_owned), item_id: second.then(|| text("item_id")),
         save_id: line.save_id.clone(), scrape_id, file_type, ..FetchedRow::default()

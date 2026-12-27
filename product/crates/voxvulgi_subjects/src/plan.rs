@@ -6,7 +6,7 @@
 
 use crate::names::{names_value, normalise_begin_date, normalise_names};
 use crate::profile::{source_key, ProfileLink};
-use crate::rows::{book_key, link_key_of, member_key, BookBasis, BookDates, BookRow, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
+use crate::rows::{book_key, link_key_of, link_value, member_key, BookBasis, BookDates, BookRow, LinkAdded, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
 use crate::schema::{SubjectKind, CHUNK_ITEMS};
 use crate::{check_source_key, check_subject_id};
 use serde_json::{json, Map, Value};
@@ -14,7 +14,19 @@ use std::collections::BTreeSet;
 use voxvulgi_annotations::{check_chunk_bytes, draft, identity_key, replay, rows_param, ItemIdentity, PlanOutcome, Replay, SaveContext, WritePlan};
 use voxvulgi_kernel::{EntryDraft, EntryKind, ErrorCode, ItemId, SbError};
 
-/// The conditional commit of `voxvulgi_annotations` (`commit_sql!`), for one table of this crate.
+/// Seats may propose new subjects, but cannot edit a book or bypass a matching name.
+pub fn check_seat_create(input: &Value) -> Result<(), SbError> {
+    if !input["subject_id"].is_null()
+        || input.get("expected_rev").is_some_and(|v| v.as_u64() != Some(0))
+        || input.get("confirm_duplicate").is_some_and(|v| v.as_bool() != Some(false))
+    {
+        return Err(SbError::new(ErrorCode::NotPermitted, "A seat can only create a new subject. Look up matching names before creating one."));
+    }
+    Ok(())
+}
+
+/// The conditional commit of `voxvulgi_annotations` (`commit_sql!`), for one table of this crate;
+/// free text through `voxvulgi_kernel::text` (WP-0372).
 macro_rules! commit_sql {
     ($table:literal) => {
         concat!(
@@ -22,7 +34,9 @@ macro_rules! commit_sql {
             $table,
             "', $r.key)) ?? 0); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('",
             $table,
-            "', $r.key) MERGE $r.fields RETURN NONE; }; }; RETURN $current;"
+            "', $r.key) MERGE ",
+            voxvulgi_kernel::text_merge!(),
+            " RETURN NONE; }; }; RETURN $current;"
         )
     };
 }
@@ -306,7 +320,7 @@ pub fn plan_source_def(row: Option<&SourceRow>, link: &ProfileLink, label: &str,
     }
     let source = SourceRow {
         source_key: key.clone(), service: link.service.clone(), profile_link: link.link.clone(), profile_id: link.profile_id.clone(),
-        label, via: "subscription".into(), state: "listed".into(), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
+        label, via: "subscription".into(), state: "listed".into(), added_by: None, added_at_ms: None, added_verified: None, rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
     };
     plan_of(
         vec![draft(EntryKind::SourceDef, source_entry_key(&source), 1, source.def_value(), ctx)],
@@ -315,20 +329,57 @@ pub fn plan_source_def(row: Option<&SourceRow>, link: &ProfileLink, label: &str,
     )
 }
 
-pub(crate) fn new_source_fields(source: &SourceRow, ctx: &SaveContext) -> Value {
+/// The fields of a new source row (the added facts only for an added source, WP-0373).
+pub fn new_source_fields(source: &SourceRow, ctx: &SaveContext) -> Value {
     let mut fields = json!({
         "source_key": source.source_key, "service": source.service, "profile_link": source.profile_link, "profile_id": source.profile_id,
         "label": source.label, "via": source.via, "state": source.state, "rev": 1, "field_save": {"source_def": ctx.save_id},
         "created_at_ms": ctx.at_ms,
     });
+    if let Some(by) = &source.added_by {
+        fields["added_by"] = json!(by);
+        fields["added_at_ms"] = json!(source.added_at_ms);
+        fields["added_verified"] = json!(source.added_verified.unwrap_or(false));
+    }
     op_fields(&mut fields, ctx);
     fields
 }
 
-/// Plan linking (`linked` true) or unlinking (`linked` false, the row kept) one source to one
-/// subject: one `source.link` line. Linking needs an active subject; the 64-source limit is checked
-/// by the caller (`reads::check_source_room`). Answers `{source_key, changed, rev}`.
+/// WP-0373: the fields of a source link write at `rev` (a new row when `new`); the added facts
+/// are written only when given (else the row keeps its own).
+pub fn link_fields(subject_id: &str, source_key: &str, linked: bool, rev: u64, new: bool, added: Option<&LinkAdded>, ctx: &SaveContext) -> Value {
+    let mut fields = json!({"subject_id": subject_id, "source_key": source_key, "linked": linked, "rev": rev, "field_save": {"source_linked": ctx.save_id}});
+    if new {
+        fields["synced_at_ms"] = Value::Null;
+        fields["sync"] = json!({});
+        fields["created_at_ms"] = json!(ctx.at_ms);
+    }
+    if let Some(added) = added {
+        fields["added_by"] = json!(added.added_by);
+        fields["added_at_ms"] = json!(added.added_at_ms);
+        fields["added_verified"] = json!(added.added_verified);
+        fields["added_via"] = json!(added.via);
+        fields["note"] = json!(added.note);
+        fields["listing"] = json!(added.listing);
+    }
+    op_fields(&mut fields, ctx);
+    fields
+}
+
+/// Plan the operator's linking (`linked` true) or unlinking (`linked` false, the row kept) of one
+/// source to one subject: one `source.link` line. Linking needs an active subject; the 64-source
+/// limit is checked by the caller (`reads::check_source_room`). WP-0373: the operator's link
+/// counts, so linking a listing of `sourcebook.source.add` clears its mark (its added facts
+/// stay); unlinking keeps the row as it is. Answers `{source_key, changed, rev}`.
 pub fn plan_source_link(subject: &SubjectRow, source: &SourceRow, row: Option<&SourceLinkRow>, linked: bool, ctx: &SaveContext) -> Result<PlanOutcome, SbError> {
+    let counting = row.and_then(SourceLinkRow::added).filter(|a| linked && a.listing).map(|a| LinkAdded { listing: false, ..a });
+    plan_source_link_as(subject, source, row, linked, counting.as_ref(), ctx)
+}
+
+/// WP-0373: plan a link as `linked` with the added facts `added` (None: the row keeps its own):
+/// `sourcebook.source.add` (a listing), merge and Undo (a link moved or put back as it was). One
+/// `source.link` line whose after is [`link_value`]; nothing to do when the row already is so.
+pub fn plan_source_link_as(subject: &SubjectRow, source: &SourceRow, row: Option<&SourceLinkRow>, linked: bool, added: Option<&LinkAdded>, ctx: &SaveContext) -> Result<PlanOutcome, SbError> {
     check_subject_id(&subject.subject_id)?;
     check_source_key(&source.source_key)?;
     if let Some(row) = row {
@@ -339,8 +390,9 @@ pub fn plan_source_link(subject: &SubjectRow, source: &SourceRow, row: Option<&S
             return Ok(PlanOutcome::AlreadyApplied(json!({"source_key": source.source_key, "changed": true, "rev": row.rev})));
         }
     }
-    let now = row.is_some_and(|r| r.linked);
-    if now == linked {
+    let now = (row.is_some_and(|r| r.linked), row.and_then(SourceLinkRow::added));
+    let wanted = added.cloned().or_else(|| now.1.clone());
+    if now.0 == linked && now.1 == wanted {
         return Ok(PlanOutcome::NothingToDo(json!({"source_key": source.source_key, "changed": false, "rev": row.map(|r| r.rev).unwrap_or(0)})));
     }
     if linked && !subject.is_active() {
@@ -348,17 +400,8 @@ pub fn plan_source_link(subject: &SubjectRow, source: &SourceRow, row: Option<&S
     }
     let expected = row.map(|r| r.rev).unwrap_or(0);
     let rev = expected + 1;
-    let mut fields = json!({
-        "subject_id": subject.subject_id, "source_key": source.source_key, "linked": linked, "rev": rev,
-        "field_save": {"source_linked": ctx.save_id},
-    });
-    if row.is_none() {
-        fields["synced_at_ms"] = Value::Null;
-        fields["sync"] = json!({});
-        fields["created_at_ms"] = json!(ctx.at_ms);
-    }
-    op_fields(&mut fields, ctx);
-    let entries = vec![draft(EntryKind::SourceLink, link_entry_key(&subject.subject_id, source), rev, json!(linked), ctx)];
+    let fields = link_fields(&subject.subject_id, &source.source_key, linked, rev, row.is_none(), added, ctx);
+    let entries = vec![draft(EntryKind::SourceLink, link_entry_key(&subject.subject_id, source), rev, link_value(linked, wanted.as_ref()), ctx)];
     plan_of(entries, SOURCE_LINK_COMMIT_SQL, vec![(link_key_of(&subject.subject_id, &source.source_key), expected, fields)])
 }
 
@@ -512,11 +555,15 @@ pub fn plan_source_defs(port: &dyn voxvulgi_kernel::StorePort, defs: &[SourceDef
             continue;
         }
         let label: String = def.label.trim().chars().take(256).collect();
+        let held = existing.iter().find(|r| r.source_key == key);
+        // WP-0373: a source `sourcebook.source.add` listed first keeps who added it (the row keeps
+        // those fields, so the line and the compare carry them too).
         let wanted = SourceRow {
             source_key: key.clone(), service: def.service.clone(), profile_link: def.profile_link.clone(), profile_id: def.profile_id.clone(),
-            label, via: def.via.clone(), state: def.state.clone(), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
+            label, via: def.via.clone(), state: def.state.clone(), added_by: held.and_then(|r| r.added_by.clone()), added_at_ms: held.and_then(|r| r.added_at_ms),
+            added_verified: held.and_then(|r| r.added_verified), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
         };
-        match existing.iter().find(|r| r.source_key == key) {
+        match held {
             None => {
                 entries.push(draft(EntryKind::SourceDef, source_entry_key(&wanted), 1, wanted.def_value(), ctx));
                 rows.push((key, 0, new_source_fields(&wanted, ctx)));
@@ -566,8 +613,10 @@ mod tests {
         assert_eq!(plan.entries[2].after, json!("active"));
         let row = &plan.params["rows"][0];
         assert_eq!((row["key"].clone(), row["expected_rev"].clone()), (json!(id), json!(0)));
-        let f = &row["fields"];
-        assert_eq!((f["name"].clone(), f["name_fold"].clone(), f["sb_state"].clone(), f["rev"].clone()), (json!("Summer"), json!("summer"), json!("active"), json!(1)));
+        let (f, t) = (&row["fields"], &row["text"]);
+        assert_eq!((t["name"].clone(), t["name_fold"].clone(), f["sb_state"].clone(), f["rev"].clone()), (json!("~Summer"), json!("~summer"), json!("active"), json!(1)));
+        assert_eq!((t["begin_date"].clone(), t["actor"].clone(), t["names"][1]["name"].clone(), t["names"][1]["match"].clone()), (json!("~2004"), json!("~operator"), json!("~\u{C368}\u{BA38}"), json!(true)));
+        assert!(f.get("name").is_none() && f.get("names").is_none() && f.get("begin_date").is_none(), "free text only guarded (WP-0372)");
         assert_eq!(f["field_save"], json!({"subject_names": ctx(OP).save_id, "subject_info": ctx(OP).save_id, "subject_state": ctx(OP).save_id}));
         assert_eq!(plan.commit_sql, SUBJECT_COMMIT_SQL);
         // the same display fold of an active subject of the kind: similar, unless confirmed
@@ -675,6 +724,10 @@ mod tests {
         let ig = crate::profile::profile_link("instagram", "https://instagram.com/odd.youth", Some("4242"));
         let with_id = planned(plan_source_def(Some(&ig_row), &ig, "x", &ctx(OP)).unwrap());
         assert_eq!(with_id.entries[0].after["profile_id"], json!("4242"));
+        // WP-0373: a source an agent listed first is left as it is when the operator links it from the list
+        let mut listed = source_row("youtube", "youtube:@odd_youth/shorts", 2);
+        (listed.via, listed.added_by, listed.added_at_ms, listed.added_verified) = ("agent".into(), Some("seat-1".into()), Some(7), Some(true));
+        assert!(matches!(plan_source_def(Some(&listed), &link, "x", &ctx(OP)).unwrap(), PlanOutcome::NothingToDo(_)));
         // link and unlink: one source.link line each, the row kept
         let subject = subject_row(&s(1), SubjectKind::Group, &["ODD YOUTH"], 1);
         let plan = planned(plan_source_link(&subject, &row, None, true, &ctx(OP)).unwrap());
@@ -683,7 +736,7 @@ mod tests {
         assert_eq!(serde_json::Value::Object(plan.entries[0].key.clone()), json!({"subject_id": s(1), "source_key": row.source_key, "service": "youtube", "profile_link": "youtube:@odd_youth/shorts"}));
         assert_eq!(plan.params["rows"][0]["key"], json!(format!("{}.{}", s(1), row.source_key)));
         assert_eq!(plan.params["rows"][0]["fields"]["sync"], json!({}));
-        let linked = SourceLinkRow { subject_id: s(1), source_key: row.source_key.clone(), linked: true, synced_at_ms: None, sync: json!({}), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None };
+        let linked = SourceLinkRow { subject_id: s(1), source_key: row.source_key.clone(), linked: true, synced_at_ms: None, sync: json!({}), added_by: None, added_at_ms: None, added_verified: None, added_via: None, note: None, listing: None, rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None };
         let unlink = planned(plan_source_link(&subject, &row, Some(&linked), false, &ctx(OP)).unwrap());
         assert_eq!(unlink.entries[0].after, json!(false));
         assert_eq!(unlink.params["rows"][0]["fields"]["linked"], false);
@@ -692,6 +745,46 @@ mod tests {
         let mut gone = subject.clone();
         gone.sb_state = "merged".into();
         assert!(plan_source_link(&gone, &row, None, true, &ctx(OP)).is_err());
+    }
+
+    #[test]
+    fn wp0373_listing_links_and_the_operators_link() {
+        let subject = subject_row(&s(1), SubjectKind::Person, &["Summer"], 1);
+        let source = source_row("youtube", "youtube:@odd_youth/shorts", 1);
+        let facts = LinkAdded { added_by: "seat-1".into(), added_at_ms: 7, added_verified: true, via: "agent".into(), note: Some("2004-02-29".into()), listing: true };
+        let value = |linked: bool, listing: bool| json!({"linked": linked, "added_by": "seat-1", "added_at_ms": 7, "added_verified": true, "via": "agent", "note": "2004-02-29", "listing": listing});
+        // sourcebook.source.add: a listing; the line's after carries the added facts, its key is the plain link key
+        let add = planned(plan_source_link_as(&subject, &source, None, true, Some(&facts), &ctx(OP)).unwrap());
+        assert_eq!((add.entries.len(), add.entries[0].kind, add.entries[0].after.clone(), add.entries[0].rev), (1, EntryKind::SourceLink, value(true, true), 1));
+        assert_eq!(Value::Object(add.entries[0].key.clone()), json!({"subject_id": s(1), "source_key": source.source_key, "service": "youtube", "profile_link": "youtube:@odd_youth/shorts"}));
+        let (f, t) = (&add.params["rows"][0]["fields"], &add.params["rows"][0]["text"]);
+        assert_eq!((f["linked"].clone(), f["listing"].clone(), f["added_verified"].clone(), f["added_via"].clone(), f["added_at_ms"].clone(), f["sync"].clone()), (json!(true), json!(true), json!(true), json!("agent"), json!(7), json!({})));
+        assert_eq!((t["added_by"].clone(), t["note"].clone()), (json!("~seat-1"), json!("~2004-02-29")), "free text rides guarded");
+        let listing = SourceLinkRow {
+            subject_id: s(1), source_key: source.source_key.clone(), linked: true, synced_at_ms: None, sync: json!({}), added_by: Some("seat-1".into()), added_at_ms: Some(7),
+            added_verified: Some(true), added_via: Some("agent".into()), note: Some("2004-02-29".into()), listing: Some(true), rev: 1, field_save: Default::default(), last_op_id: None, last_op_hash: None,
+        };
+        assert!(matches!(plan_source_link_as(&subject, &source, Some(&listing), true, Some(&facts), &ctx(OP)).unwrap(), PlanOutcome::NothingToDo(_)));
+        assert!(matches!(plan_source_link_as(&subject, &source, Some(&listing), true, None, &ctx(OP)).unwrap(), PlanOutcome::NothingToDo(_)), "none keeps the row's facts");
+        // the operator's link of the same subject clears the mark and keeps who added it and the note
+        let counts = planned(plan_source_link(&subject, &source, Some(&listing), true, &ctx(OP)).unwrap());
+        assert_eq!((counts.entries[0].after.clone(), counts.entries[0].rev, counts.params["rows"][0]["expected_rev"].clone()), (value(true, false), 2, json!(1)));
+        let f = &counts.params["rows"][0]["fields"];
+        assert_eq!((f["listing"].clone(), f["linked"].clone(), counts.params["rows"][0]["text"]["added_by"].clone()), (json!(false), json!(true), json!("~seat-1")));
+        let mut counting = listing.clone();
+        counting.listing = Some(false);
+        assert!(matches!(plan_source_link(&subject, &source, Some(&counting), true, &ctx(OP)).unwrap(), PlanOutcome::NothingToDo(_)));
+        // unlinking keeps the row's facts (the line says what the row holds)
+        let unlink = planned(plan_source_link(&subject, &source, Some(&listing), false, &ctx(OP)).unwrap());
+        assert_eq!(unlink.entries[0].after, value(false, true));
+        assert!(unlink.params["rows"][0]["fields"].get("listing").is_none() && unlink.params["rows"][0]["text"].get("note").is_none());
+        // put back as it was (Undo, the operator's own add): linked again, still a listing
+        let mut unlinked = listing.clone();
+        (unlinked.linked, unlinked.rev) = (false, 2);
+        let back = planned(plan_source_link_as(&subject, &source, Some(&unlinked), true, None, &ctx(OP)).unwrap());
+        assert_eq!((back.entries[0].after.clone(), back.entries[0].rev), (value(true, true), 3));
+        // the operator's link of an unlinked listing counts
+        assert_eq!(planned(plan_source_link(&subject, &source, Some(&unlinked), true, &ctx(OP)).unwrap()).entries[0].after, value(true, false));
     }
 
     #[test]

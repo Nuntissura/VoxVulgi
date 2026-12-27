@@ -41,15 +41,34 @@ if ($AdditionalBuildArtifacts) {
   $repoLocal = (Join-Path $repoRoot '.local') + '\'
   $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
   $tauriRoot = Join-Path $desktopRoot 'src-tauri'
+  $tempRoot = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\')
+  $workspaceTarget = Join-Path $repoRoot 'product\target'
   foreach ($artifact in $AdditionalBuildArtifacts) {
-    $path = (Resolve-Path -LiteralPath $artifact).ProviderPath
+    $path = (Get-Item -LiteralPath $artifact -Force).FullName
     $parent = Split-Path -Parent $path
     $leaf = Split-Path -Leaf $path
     $isDesktopTarget = $parent -eq $tauriRoot -and $leaf -match '^target_[a-zA-Z0-9_-]+$'
     $isQueueProfile = $leaf -match '^VoxVulgi_queue_proof_[a-zA-Z0-9_-]+$' -and (
       $parent -eq $localAppData -or $path.StartsWith($repoLocal, [StringComparison]::OrdinalIgnoreCase)
     )
-    if ($path -ne $buildPaths.CargoCacheDir -and -not $isDesktopTarget -and -not $isQueueProfile) {
+    $isCargoTest = $path -eq $workspaceTarget -or ($parent -eq $tempRoot -and $leaf -match '^vv-\d{4}-owner$')
+    if ($isCargoTest) {
+      $tag = Join-Path $path 'CACHEDIR.TAG'
+      if ((Get-Content -LiteralPath $tag -TotalCount 1) -ne 'Signature: 8a477f597d28d172789f06886806bc55' -or
+          (Get-Process cargo,rustc -ErrorAction SilentlyContinue)) {
+        throw "Unverified or busy Cargo cache: $path"
+      }
+    }
+    $isProof = $false
+    if ($leaf -match '^search_[0-9a-f]{12}$' -and (Split-Path -Parent $parent) -eq $tempRoot -and
+        (Split-Path -Leaf $parent) -match '^vv-proof-([0-9]{3})$') {
+      $receipt = Join-Path $desktopRoot "build_target\tool_artifacts\wp_runs\WP-0$($Matches[1])\mt08\$leaf\inputs.json"
+      $profile = Join-Path $path 'profile'
+      $isProof = (Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json).profile -eq $profile -and
+        -not (Test-Path -LiteralPath (Join-Path $profile 'agent_bridge.json')) -and
+        -not (Get-ChildItem -LiteralPath $path -Force | Where-Object Name -NotIn 'profile','temp')
+    }
+    if ($path -ne $buildPaths.CargoCacheDir -and -not $isDesktopTarget -and -not $isQueueProfile -and -not $isCargoTest -and -not $isProof) {
       throw "Not a supported build or disposable queue-test artifact: $path"
     }
     if (-not (Test-Path -LiteralPath $path -PathType Container)) {

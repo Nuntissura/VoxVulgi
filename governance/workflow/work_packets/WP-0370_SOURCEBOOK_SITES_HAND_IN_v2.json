@@ -1,0 +1,39 @@
+{
+  "wp": "WP-0370",
+  "version": 2,
+  "status": "DONE",
+  "depends_on": [
+    "WP-0371",
+    "WP-0374"
+  ],
+  "refinement": "WP-0370_SOURCEBOOK_SITES_HAND_IN_v2_REFINEMENT.md",
+  "prior": "archive/WP-0370/WP-0370_SOURCEBOOK_SITES_HAND_IN_v1.json",
+  "carry": "A02-A03,A06,A15,A18,A20,A22,A23 scheduled listers, walk consent UI and A4 spike remain under WP-0368 review. Retain direct capture restrictions, no custom username or Referer, no site authorization override.",
+  "acceptance": [
+    "Select two public site patterns from observed gaps. Verify gated extraction on both with original links and refusals.",
+    "Reuse event hand-in and dedupe. Show and independently verify weekly hand-ins. Keep actor, page, date and source provenance.",
+    "Exercise known and new links, disabled access, blocked sites, limits, restart and independent read."
+  ],
+  "proof": "Focused tests, actual hidden core 0.2.1, vv seat receipts, independent SurrealDB read, built-in audit, snapshot and dump, manual and wp_runs summary. Synchronize TASK_BOARD and packet after proof.",
+  "microtasks": [
+    {
+      "id": "WP-0370-MT-01",
+      "scope": "Select two public site patterns from observed gaps. Verify gated extraction on both with original links and refusals.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    },
+    {
+      "id": "WP-0370-MT-02",
+      "scope": "Reuse event hand-in and dedupe. Show and independently verify weekly hand-ins. Keep actor, page, date and source provenance.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    },
+    {
+      "id": "WP-0370-MT-03",
+      "scope": "Exercise known and new links, disabled access, blocked sites, limits, restart and independent read.",
+      "status": "DONE",
+      "files": "product/crates/voxvulgi_toolbox, product/desktop/src-tauri/src/sourcebook_*, product/crates/vv, product/desktop/src/features/sourcebook"
+    }
+  ],
+  "verification": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0370/mt08/search_860e61f16f92/result.json"
+}

@@ -19,6 +19,7 @@ pub mod restore;
 pub mod retire;
 pub mod rows;
 pub mod schema;
+pub mod site;
 pub mod sync;
 
 #[cfg(test)]
@@ -27,10 +28,16 @@ pub(crate) mod test_support;
 use voxvulgi_kernel::SbError;
 
 pub use names::{is_spaced_letter, names_title, normalise_begin_date, normalise_names, SubjectName};
-pub use profile::{profile_link, source_key, ProfileLink};
-pub use rows::{book_key, link_key_of, member_key, BookBasis, BookDates, BookRow, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
-pub use schema::{SubjectKind, MAX_ACTIVE_SUBJECTS, MAX_BOOK_ITEMS, MAX_MEMBERS, MAX_NAMES, MAX_SOURCES, SUBJECT_SCHEMA};
+pub use profile::{added_link, profile_link, site_key, site_key_of, source_key, ProfileLink};
+pub use rows::{book_key, link_key_of, member_key, BookBasis, BookDates, BookRow, LinkAdded, MemberRow, SourceLinkRow, SourceRow, SubjectRow};
+pub use schema::{SubjectKind, MAX_ACTIVE_SUBJECTS, MAX_BOOK_ITEMS, MAX_LISTINGS, MAX_MEMBERS, MAX_NAMES, MAX_SOURCES, SUBJECT_SCHEMA};
 pub use sync::{SubscriptionRef, SyncHost, SyncReport};
+
+/// WP-0373: the subject id in `field` of a command's input: a UUID, answered lowercase; else INVALID_INPUT naming the field.
+pub fn subject_id_input(input: &serde_json::Value, field: &str) -> Result<String, SbError> {
+    let id = input.get(field).and_then(serde_json::Value::as_str).map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    if is_subject_id(&id) { Ok(id) } else { Err(SbError::invalid_input(format!("Send {field} as the id of a subject."))) }
+}
 
 /// True for a hyphenated 8-4-4-4-12 lowercase hex id (subject ids are host-made UUID v4).
 pub fn is_subject_id(text: &str) -> bool {

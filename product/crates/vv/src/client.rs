@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 /// Timeouts: the GET routes 3 s, /agent/command 10 s.
 pub const GET_LIMIT: Duration = Duration::from_secs(3);
 pub const POST_LIMIT: Duration = Duration::from_secs(10);
+/// A page read may wait for its turn at the site before each paced request of a redirect chain.
+pub const READ_PAGE_LIMIT: Duration = Duration::from_secs(45);
 const SEAT_SCHEMA: &str = "voxvulgi.agent_seat.v1";
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -192,8 +194,8 @@ pub fn check_app(port: u16, root: &Path) -> Result<Value, Fault> {
     }
 }
 
-/// POST /agent/command as the seat: {seat_key, operation_id, command, input}, 10 s.
+/// POST /agent/command as the seat: {seat_key, operation_id, command, input}; 10 s, a page read 45 s.
 pub fn command(port: u16, key: &str, operation_id: &str, name: &str, input: &Value) -> Result<Answer, Fault> {
     let body = json!({"seat_key": key, "operation_id": operation_id, "command": name, "input": input}).to_string();
-    exchange(port, "POST", "/agent/command", Some(&body), POST_LIMIT)
+    exchange(port, "POST", "/agent/command", Some(&body), if matches!(name, "sourcebook.page.read" | "sourcebook.search.pictures" | "sourcebook.search.videos" | "sourcebook.frames.extract") { READ_PAGE_LIMIT } else { POST_LIMIT })
 }

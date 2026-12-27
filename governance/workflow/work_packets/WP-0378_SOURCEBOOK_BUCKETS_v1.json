@@ -1,0 +1,77 @@
+{
+  "id": "WP-0378",
+  "version": 1,
+  "title": "Sourcebook reusable buckets and physical filing",
+  "status": "DONE",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0378_SOURCEBOOK_BUCKETS_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#summer-first"
+  ],
+  "depends_on": [
+    "WP-0360",
+    "WP-0361",
+    "WP-0364",
+    "WP-0367",
+    "WP-0373 MT-04 owned capture and MT-09 initial job"
+  ],
+  "spec": [
+    "VV-SB-POLICY-004..007",
+    "VV-SB-TD-002..005"
+  ],
+  "files": [
+    "product/crates/voxvulgi_handoff/src/capture.rs",
+    "product/crates/voxvulgi_adopt/",
+    "product/crates/voxvulgi_sourcebook_host/src/facial.rs",
+    "product/desktop/src/",
+    "governance/workflow/TASK_BOARD.md"
+  ],
+  "acceptance": [
+    "A01. Run create-assets before-use, verify the authorized published Sorter Core revision and test assignment without export. Reuse it. If extension is required use the owning asset session, isolated candidate, CUI Studio and VV consumer checks, independent review, approved publication, exact adoption and rollback proof. No fork or host duplicate.",
+    "A02. Use a single data-driven Gallery control and shared backend for create, duplicate empty configuration with a fresh ID, rename, reorder, remove, assign, undo and batch tag. Link subject and job or criterion. Confirm a destination before removing populated buckets. Preserve bytes on cancellation.",
+    "A03. Move changes the sole managed physical home and primary links. Add association leaves it in place. Correct a member without losing unrelated subjects. Verify Open folder, opaque IDs and stable names after display rename. Never move external media, imported originals or videos.",
+    "A04. Verify journal recovery, concurrency and legacy restore under VV-SB-TD-002..003. Recapture the same bytes after a move and restore. Verify one file, one library entry and all provenance, including Facial lookup.",
+    "A05. Batch tagging covers the full confirmed selection across pages under VV-0360-POLICY-009 with cancel and undo. Test a configurable baseline plus 500 additional fansign originals. One overlapping file earns one credit. Reassignment recomputes affected totals.",
+    "A06. Verify backend and hidden UI actions, snapshots, readable controls without new cards, manual and agent instructions, attributed replay, unchanged subscriptions and videos. Record independent readback and unresolved cases under the WP proof standard."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0378-MT-01",
+      "title": "Verify Sorter Core fit and approved consumption",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE",
+      "asset_session": "62c14496-100a-4a2d-b168-ef79abc58ae6"
+    },
+    {
+      "id": "WP-0378-MT-02",
+      "title": "Resolve owned paths, journal and restore moves",
+      "covers": [
+        "A03",
+        "A04"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0378-MT-03",
+      "title": "Connect one bucket control, selection and counts",
+      "covers": [
+        "A02",
+        "A05"
+      ],
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0378-MT-04",
+      "title": "Prove filing and recovery through the desktop",
+      "covers": [
+        "A06"
+      ],
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow governance/workflow/PROOF_STANDARD.md. Record per-task results in product/desktop/build_target/tool_artifacts/wp_runs/WP-0378/summary.md and synchronize the packet and board. No DONE without required independent proof.",
+  "owner": "Codex"
+}

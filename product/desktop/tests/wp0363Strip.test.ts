@@ -5,10 +5,6 @@ import { installTauri, setupDom, type Fake } from "./wp0360FakeSourcebook.ts";
 import { BRUSSELS, hex } from "./wp0362FakeCalendar.ts";
 import { createDepthFake } from "./wp0363FakeDepth.ts";
 
-// WP-0363 MT-05 year strip (decision strip; VV-0363-POLICY-010; A23): a coloured month's dot keeps its size class and gains sb-dd
-// and one depth class, sb-dd-oor for a month with an out-of-reach known source; the month's name gains the words; a month
-// without a colour keeps today's markup and name; the strip's HTML holds no style attribute. Shapes and sizes from the CSS are
-// in wp0363Layout800.test.ts.
 const dom = setupDom();
 const fake = createDepthFake();
 installTauri(dom, fake as unknown as Fake);
@@ -47,8 +43,8 @@ async function openShowAll(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getByTestId("sb-cal-strip").querySelector(".sb-mcell") !== null));
-  fireEvent.click(ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-cal-show-all"]')!);
   await waitFor(() => assert.ok(ui.container.querySelector('[data-agent-action-id="sb-cal-strip-2024-08"] .sb-sd') !== null));
   return ui;
 }
@@ -56,22 +52,22 @@ const cell = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>
 const dot = (root: HTMLElement, key: string) => cell(root, key).querySelector(".sb-sd")?.className ?? null;
 const name = (root: HTMLElement, key: string) => cell(root, key).getAttribute("aria-label");
 
-test("coloured months: size class, sb-dd and one depth class per colour and size, the ring, and the words in the month's name", async (t) => {
+test("picture volume alone determines the month marker and label", async (t) => {
   const ui = await openShowAll(t);
   const root = ui.container;
   assert.deepEqual(["01", "02", "03", "04", "05", "06", "07", "08"].map((month) => dot(root, `2024-${month}`)), [
-    "sb-sd sb-sd0 sb-dd sb-dd-green", "sb-sd sb-sd1 sb-dd sb-dd-green", "sb-sd sb-sd2 sb-dd sb-dd-green", "sb-sd sb-sd3 sb-dd sb-dd-green",
-    "sb-sd sb-sd0 sb-dd sb-dd-amber sb-dd-oor", "sb-sd sb-sd1 sb-dd sb-dd-amber sb-dd-oor", "sb-sd sb-sd2 sb-dd sb-dd-grey sb-dd-oor", "sb-sd sb-sd3 sb-dd sb-dd-grey",
+    "sb-sd sb-sd0", "sb-sd sb-sd1", "sb-sd sb-sd2", "sb-sd sb-sd3",
+    "sb-sd sb-sd0", "sb-sd sb-sd1", "sb-sd sb-sd2", "sb-sd sb-sd3",
   ]);
   assert.deepEqual(["01", "04", "05", "07", "08"].map((month) => name(root, `2024-${month}`)), [
-    "Jan 2024, no pictures, Dug",
-    "Apr 2024, 100 or more pictures, Dug",
-    "May 2024, no pictures, Partly, something out of reach",
-    "Jul 2024, 10 to 99 pictures, Not started, before her archives start or no source VoxVulgi can read yet, something out of reach",
-    "Aug 2024, 100 or more pictures, Not started, before her archives start or no source VoxVulgi can read yet",
+    "Jan 2024, no pictures",
+    "Apr 2024, 100 or more pictures",
+    "May 2024, no pictures",
+    "Jul 2024, 10 to 99 pictures",
+    "Aug 2024, 100 or more pictures",
   ]);
-  assert.equal(name(root, "2025-11"), "Nov 2025, 10 to 99 pictures, Partly");
-  assert.equal(dot(root, "2025-11"), "sb-sd sb-sd2 sb-dd sb-dd-amber");
+  assert.equal(name(root, "2025-11"), "Nov 2025, 10 to 99 pictures");
+  assert.equal(dot(root, "2025-11"), "sb-sd sb-sd2");
   assert.doesNotMatch(ui.getByTestId("sb-cal-strip").innerHTML, /style=/, "colours come from classes only");
 });
 
@@ -88,12 +84,13 @@ test("months without a colour keep today's markup and name: not measured yet, or
   assert.equal(monthDepthWords({ colour: null, out_of_reach: true }), "", "the ring's words only on a coloured month");
 });
 
-test("the default view's strip takes a month's colour from its strip answer too; months without one keep today's dot", async (t) => {
+test("the default view includes past events without media and ignores subscription colours", async (t) => {
   t.mock.getter(dom.window.Element.prototype, "clientHeight", () => 600);
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement(SourcebookPage, { visible: true }));
-  await waitFor(() => assert.equal(dot(ui.container, "2025-11"), "sb-sd sb-sd2 sb-dd sb-dd-amber"));
-  assert.equal(fake.of("sourcebook.calendar.strip").at(-1)?.input.show_all, false);
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
+  await waitFor(() => assert.equal(dot(ui.container, "2025-11"), "sb-sd sb-sd2"));
+  assert.equal(fake.of("sourcebook.calendar.strip").at(-1)?.input.show_all, true);
   assert.equal(dot(ui.container, "2026-12"), "sb-sd sb-sd0");
 });

@@ -425,7 +425,9 @@ impl Runner<'_> {
             self.fail(&name, "outside the old job's three folders");
             return Ok(None);
         }
-        let folder = self.data_root.join(&hash[..3]);
+        let (_guard, path) = voxvulgi_handoff::filing::locked_path(&self.data_root, hash, &picture.file_type)
+            .map_err(|e| SbError::invalid_input(format!("Cannot inspect the Sourcebook picture home ({e}).")))?;
+        let folder = path.parent().ok_or_else(|| SbError::invalid_input("Missing Sourcebook picture folder."))?.to_owned();
         if let Err(e) = std::fs::create_dir_all(&folder) {
             self.fail(&name, format!("the store folder cannot be made ({e})"));
             return Ok(None);
@@ -484,7 +486,8 @@ impl Runner<'_> {
                 }
             }
         };
-        let file = RegisterAdopt { path: folder.join(format!("{hash}.{}", picture.file_type)), scrape_id: hash.clone(), size: picture.size };
+        drop(_guard);
+        let file = RegisterAdopt { path, scrape_id: hash.clone(), size: picture.size };
         match self.host.register(&file) {
             Ok(answer) => {
                 match answer {

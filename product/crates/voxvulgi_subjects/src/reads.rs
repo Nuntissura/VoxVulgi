@@ -7,7 +7,7 @@ use crate::rows::{
     book_key, book_rows_by_key, link_key_of, link_rows, member_key, member_rows, read_keyed, source_rows, subject_rows_by_key, BookRow, MemberRow,
     SourceLinkRow, SourceRow, SubjectRow, BOOK_COLS, LINK_COLS, MEMBER_COLS, SUBJECT_COLS,
 };
-use crate::schema::{SubjectKind, IN_BATCH, MAX_ACTIVE_SUBJECTS, MAX_MEMBERS, MAX_SOURCES};
+use crate::schema::{SubjectKind, IN_BATCH, MAX_ACTIVE_SUBJECTS, MAX_LISTINGS, MAX_MEMBERS, MAX_SOURCES};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,8 +21,11 @@ pub fn all_subjects_sql() -> String {
 }
 /// Linked member rows of every group.
 pub const LINKED_MEMBERS_SQL: &str = "SELECT VALUE [group_id, person_id] FROM sb_member WHERE linked = true;";
-/// Linked source links of every subject.
-pub const LINKED_LINKS_SQL: &str = "SELECT VALUE [subject_id, source_key] FROM sb_source_link WHERE linked = true;";
+/// Linked source links of every subject that count (WP-0373, VV-0373-TD-003: not the listings
+/// of `sourcebook.source.add`).
+pub const LINKED_LINKS_SQL: &str = "SELECT VALUE [subject_id, source_key] FROM sb_source_link WHERE linked = true AND listing != true;";
+/// The linked listings of every subject (WP-0373).
+pub const LISTING_LINKS_SQL: &str = "SELECT VALUE [subject_id, source_key] FROM sb_source_link WHERE linked = true AND listing = true;";
 
 pub fn members_of_sql() -> String {
     format!("SELECT {MEMBER_COLS} FROM sb_member WHERE group_id = $g;")
@@ -36,8 +39,10 @@ pub fn links_of_sql() -> String {
 pub fn links_of_source_sql() -> String {
     format!("SELECT {LINK_COLS} FROM sb_source_link WHERE source_key = $k;")
 }
+/// WP-0372 (VV-0372-TD-005): `$fold_g` guarded finds a fold stored as text, `$fold` as computed one
+/// stored typed before WP-0372; `exact_fold` marks the text rows.
 pub fn similar_sql() -> String {
-    format!("SELECT {SUBJECT_COLS} FROM sb_subject WHERE name_fold = $fold;")
+    format!("SELECT {SUBJECT_COLS}, type::is_string(name_fold) AS exact_fold FROM sb_subject WHERE name_fold = string::slice($fold_g, 1) OR name_fold = $fold;")
 }
 /// Book rows of one subject in item order (idx_sb_book_item_subject), after `$after`.
 pub fn book_rows_all_sql(after: bool, limit: usize) -> String {
@@ -48,7 +53,7 @@ pub fn book_rows_all_sql(after: bool, limit: usize) -> String {
     }
 }
 pub fn item_books_sql() -> String {
-    format!("SELECT {BOOK_COLS} FROM sb_book_item WHERE item_id = $i;")
+    format!("SELECT {BOOK_COLS}, added_save, added_by, added_verified FROM sb_book_item WHERE item_id = $i;")
 }
 /// Who marks: one statement per batch of at most 32 item ids (`$b0`, `$b1`, ...).
 pub fn who_sql(batches: usize) -> String {
@@ -81,8 +86,10 @@ pub struct SubjectEntry {
     pub groups: Vec<String>,
     /// Active persons linked to a group.
     pub members: Vec<String>,
-    /// Linked sources.
+    /// Linked sources that count (not the listings of `sourcebook.source.add`).
     pub sources: u64,
+    /// WP-0373: linked listings (`sourcebook.sources.list` serves them).
+    pub sources_listed: u64,
     /// Items in the book and not hidden in it (None when counts were not asked).
     pub items: Option<u64>,
     pub rev: u64,
@@ -115,9 +122,13 @@ pub fn list_subjects(port: &dyn StorePort, include_retired: bool, with_counts: b
             members.entry(group.as_str()).or_default().push(person.clone());
         }
     }
-    let mut sources: BTreeMap<&str, u64> = BTreeMap::new();
+    let listings: Vec<(String, String)> = read_last(port, LISTING_LINKS_SQL, json!({}))?;
+    let (mut sources, mut listed): (BTreeMap<&str, u64>, BTreeMap<&str, u64>) = Default::default();
     for (subject, _) in &links {
         *sources.entry(subject.as_str()).or_default() += 1;
+    }
+    for (subject, _) in &listings {
+        *listed.entry(subject.as_str()).or_default() += 1;
     }
     let name_of = |id: &str| by_id.get(id).map(|r| (r.name_fold.clone(), r.name.clone())).unwrap_or_default();
     let mut out: Vec<SubjectEntry> = rows
@@ -132,7 +143,7 @@ pub fn list_subjects(port: &dyn StorePort, include_retired: bool, with_counts: b
             SubjectEntry {
                 subject_id: r.subject_id.clone(), kind: r.kind, name: r.name.clone(), display, names: r.names.clone(), begin_date: r.begin_date.clone(),
                 state: r.sb_state.clone(), merged_into: r.merged_into.clone(), groups: g, members: m,
-                sources: sources.get(r.subject_id.as_str()).copied().unwrap_or(0), items: None, rev: r.rev,
+                sources: sources.get(r.subject_id.as_str()).copied().unwrap_or(0), sources_listed: listed.get(r.subject_id.as_str()).copied().unwrap_or(0), items: None, rev: r.rev,
             }
         })
         .collect();
@@ -169,11 +180,19 @@ pub fn subject_row(port: &dyn StorePort, id: &str) -> Result<Option<SubjectRow>,
 }
 
 /// An active subject of `kind` whose display fold is `fold`: the one whose last operation is
-/// `op_id` when there is one (a retried create), else the first by id (idx_sb_subject_fold).
+/// `op_id` when there is one (a retried create), else the first by id (idx_sb_subject_fold), a fold
+/// stored as text before one stored typed (WP-0372); the row answers with the fold it was found by.
 pub fn similar_subject(port: &dyn StorePort, kind: SubjectKind, fold: &str, op_id: Option<&str>) -> Result<Option<SubjectRow>, SbError> {
-    let mut rows: Vec<SubjectRow> = read_at(port, &similar_sql(), json!({"fold": fold}), 0)?;
-    rows.retain(|r| r.is_active() && r.kind == kind);
-    rows.sort_by(|a, b| a.subject_id.cmp(&b.subject_id));
+    let found: Vec<Value> = read_at(port, &similar_sql(), json!({"fold": fold, "fold_g": voxvulgi_kernel::text::text(fold)}), 0)?;
+    let mut rows = Vec::with_capacity(found.len());
+    for value in found {
+        let exact = value["exact_fold"].as_bool() != Some(false);
+        let row: SubjectRow = serde_json::from_value(value).map_err(|e| SbError::new(ErrorCode::StoreRefused, format!("A subject row cannot be read ({e}); check Diagnostics.")))?;
+        rows.push((!exact, SubjectRow { name_fold: fold.to_owned(), ..row }));
+    }
+    rows.retain(|(_, r)| r.is_active() && r.kind == kind);
+    rows.sort_by(|a, b| (a.0, &a.1.subject_id).cmp(&(b.0, &b.1.subject_id)));
+    let mut rows: Vec<SubjectRow> = rows.into_iter().map(|(_, r)| r).collect();
     let same_op = rows.iter().position(|r| op_id.is_some() && r.last_op_id.as_deref() == op_id);
     Ok(match same_op {
         Some(i) => Some(rows.swap_remove(i)),
@@ -229,7 +248,7 @@ pub fn sources(port: &dyn StorePort, keys: &[String]) -> Result<Vec<SourceRow>, 
 }
 
 /// Sources in one state by key (idx_sb_source_state; WP-0363).
-pub const SOURCES_IN_STATE_SQL: &str = "SELECT source_key, service, profile_link, profile_id, label, via, state, rev, field_save, last_op_id, last_op_hash FROM sb_source WHERE state = $st ORDER BY source_key LIMIT $n;";
+pub const SOURCES_IN_STATE_SQL: &str = "SELECT source_key, service, profile_link, profile_id, label, via, state, added_by, added_at_ms, added_verified, rev, field_save, last_op_id, last_op_hash FROM sb_source WHERE state = $st ORDER BY source_key LIMIT $n;";
 
 /// The sources in `state`, in key order, at most `limit`.
 pub fn sources_in_state(port: &dyn StorePort, state: &str, limit: usize) -> Result<Vec<SourceRow>, SbError> {
@@ -311,10 +330,34 @@ pub fn who_marks(port: &dyn StorePort, item_ids: &[String]) -> Result<HashMap<St
         .collect())
 }
 
+#[derive(serde::Deserialize)]
+pub struct ItemBook {
+    #[serde(flatten)]
+    pub book: BookRow,
+    added_save: Option<String>,
+    added_by: Option<String>,
+    added_verified: Option<bool>,
+}
+
+impl ItemBook {
+    pub fn answer(&self) -> Value {
+        let b = &self.book;
+        let mut row = json!({
+            "subject_id": b.subject_id, "in_book": b.in_book, "basis": b.basis, "hidden_in_book": b.hidden_in_book,
+            "when_ms": b.book_when_ms, "when_basis": b.when_basis, "upload_at_ms": b.upload_at_ms, "rev": b.rev,
+        });
+        if b.basis.added && self.added_save.is_some() && self.added_save.as_ref() == b.field_save.get("book_basis") {
+            row["added_by"] = json!(self.added_by);
+            row["added_verified"] = json!(self.added_verified);
+        }
+        row
+    }
+}
+
 /// Every book row of one item (idx_sb_book_item), by subject id.
-pub fn item_books(port: &dyn StorePort, item_id: &str) -> Result<Vec<BookRow>, SbError> {
-    let mut rows: Vec<BookRow> = read_at(port, &item_books_sql(), json!({"i": item_id}), 0)?;
-    rows.sort_by(|a, b| a.subject_id.cmp(&b.subject_id));
+pub fn item_books(port: &dyn StorePort, item_id: &str) -> Result<Vec<ItemBook>, SbError> {
+    let mut rows: Vec<ItemBook> = read_at(port, &item_books_sql(), json!({"i": item_id}), 0)?;
+    rows.sort_by(|a, b| a.book.subject_id.cmp(&b.book.subject_id));
     Ok(rows)
 }
 
@@ -381,11 +424,21 @@ pub fn check_member_room(port: &dyn StorePort, group_id: &str) -> Result<(), SbE
     Ok(())
 }
 
-/// Linking `adding` more sources is refused past [`MAX_SOURCES`] linked sources.
+/// Linking `adding` more sources is refused past [`MAX_SOURCES`] linked sources (WP-0373: the
+/// listings of `sourcebook.source.add` are not counted here; they have [`check_listing_room`]).
 pub fn check_source_room(port: &dyn StorePort, subject_id: &str, adding: usize) -> Result<(), SbError> {
-    let n = links_of(port, subject_id)?.iter().filter(|r| r.linked).count();
+    let n = links_of(port, subject_id)?.iter().filter(|r| r.counts()).count();
     if n + adding > MAX_SOURCES {
         return Err(SbError::new(ErrorCode::TooLarge, format!("A subject has at most {MAX_SOURCES} sources ({n} are linked); unlink one before linking more.")));
+    }
+    Ok(())
+}
+
+/// WP-0373: listing `adding` more sources is refused past [`MAX_LISTINGS`] listings of one subject.
+pub fn check_listing_room(port: &dyn StorePort, subject_id: &str, adding: usize) -> Result<(), SbError> {
+    let n = links_of(port, subject_id)?.iter().filter(|r| r.linked && r.is_listing()).count();
+    if n + adding > MAX_LISTINGS {
+        return Err(SbError::new(ErrorCode::TooLarge, format!("A subject has at most {MAX_LISTINGS} added sources ({n} are listed); unlink some before adding more.")));
     }
     Ok(())
 }

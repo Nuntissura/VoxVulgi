@@ -216,7 +216,7 @@ pub fn call(host: &Host, command: &str, input: Value, op: Option<&str>) -> Resul
         operation_id: op.map(str::to_owned),
         actor: "operator".into(),
         actor_verified: true,
-        surface: Surface::Bridge,
+        surface: if matches!(command, "sourcebook.run.status" | "sourcebook.subject.define" | "sourcebook.calendar.event.define") { Surface::Window } else { Surface::Bridge },
         cancel: CancelFlag::new(),
     })
 }

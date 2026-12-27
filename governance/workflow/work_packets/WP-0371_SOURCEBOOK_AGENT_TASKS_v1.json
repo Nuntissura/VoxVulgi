@@ -1,5 +1,21 @@
 {
   "id": "WP-0371",
+  "alignment": {
+    "id": "WP-0371-ALIGN-01",
+    "date": "2026-12-27",
+    "operator_decision": "WP-0369 is cancelled. Use task status for pending counts. Retain proposal isolation without a New tab dependency.",
+    "state": "planning_amendment",
+    "plan": "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#summer-first",
+    "precedence": "The operator_decision overrides all earlier WP-0369 references, including tasks, screens and proofs. Current scope takes precedence over earlier scheduling and duplicated tool ownership. VV-0373-POLICY-007 retires robots work throughout older drafts. Keep all other proof and consent gates.",
+    "scope": "Assign work by event, locale and source with existing seats and claims. Reuse WP-0373 source suggestions and WP-0376 event proposals. Keep opinions and review separate.",
+    "operator_requirements": [
+      "WP-0371-R01. A fresh agent can resume the same job from VoxVulgi alone, including its current brief, outstanding targets, prior coverage, blocked leads and next actions.",
+      "WP-0371-R02. Revisit an earlier date and deepen individual language, account, platform and source searches without losing prior visits or treating a successful first page as exhaustion.",
+      "WP-0371-R03. An authorized agent can add a criterion and its bucket together. An extra 500 unique fansign images must be additional to the baseline. Preserve previous work and prevent double credit."
+    ],
+    "design_option": "Consider versioned requirement changes in SurrealDB. No storage design selected.",
+    "verify": "A second seat finds an earlier date, advances beyond the first page and sees the new fansign target. Replay the amendment without a second bucket or duplicate credits. Two seats resume a partially searched event without claiming the same branch twice. A new original reopens the prior closure."
+  },
   "version": 1,
   "title": "Sourcebook packet 15 (stop 2: first version): agent tasks and commands. VoxVulgi asks agents questions (find_sources, place, check_source if its spike passes, read_page) through sourcebook.task.next and sourcebook.task.answer, and takes unasked hints through sourcebook.suggest; everything an agent adds starts Proposed in sb_opinion, sb_link or a proposed sb_source and changes no colour or count until the operator accepts; proposed sources get a test read (15 requests, 10 a day) and are listed when an approved name appears on 3 of their first 12 items; picture links agents hand in are fetched through packet 14's hand-in path onto the Handed in shelf; seat limits of Appendix F, TOO_MANY with reset times, and 'reject a seat's day'; the vv client gains task and suggest; manual topics for agents.",
   "status": "BACKLOG",
@@ -34,10 +50,10 @@
   "depends_on": [
     "WP-0366 (packet 10) DONE: seats, limiter, allow-list, vv read client, error table.",
     "WP-0370 (packet 14) DONE: hand-in path, sb_link, Handed in shelf, ticks and caps.",
-    "WP-0368 (packet 12): site sources, walks, colours; WP-0369 (packet 13): New tab, Waiting set."
+    "WP-0368 (packet 12): site sources, walks, colours."
   ],
   "depends_on_rules": [
-    "VV-0356-POLICY-031; VV-0356-TD-008, -011, -040; VV-0366-POLICY-007, -009, -011, -015, -016, -018, -023; VV-0366-TD-027; VV-0362-POLICY-017; VV-0362-TD-008; VV-0361-POLICY-003; VV-0365-POLICY-041; VV-0365-TD-018; VV-BRIDGE-004, -005; the VV-0368 to VV-0370 rules"
+    "VV-0356-POLICY-031; VV-0356-TD-008, -011, -040; VV-0366-POLICY-007, -009, -011, -015, -016, -018, -023; VV-0366-TD-027; VV-0362-POLICY-017; VV-0362-TD-008; VV-0361-POLICY-003; VV-0365-POLICY-041; VV-0365-TD-018; VV-BRIDGE-004, -005; the VV-0368 and VV-0370 rules"
   ],
   "amends_rules": [
     "VV-0366-POLICY-007 (exact two-name seat allow-list): grows by name to the three packet-15 commands (and sourcebook.operation.get, open decision 3); still no wildcard or prefix matching.",
@@ -46,7 +62,7 @@
     "VV-0360-POLICY-026 ('suggested or agent tags (packet 15)'): no agent tags in version one (plan Appendix F, SYNTHESIS decision 12); the rule is amended.",
     "VV-0366-POLICY-011 (lookup never reveals anything proposed): amended: lookup gains the 'link' kind and proposed sources, each limited to the seat's own rows (open decision 4; carries the WP-0366 packet-15-room promise).",
     "WP-0370's sb_link stays picture links; 'Mentioned, not listed' gets its own table sb_mention (recheck 7).",
-    "WP-0368's summary counters and the WP-0369 New-tab counts exclude agent fetches not yet accepted (recheck 8)."
+    "WP-0368's summary counters and the accepted picture counts exclude agent fetches not yet accepted (recheck 8)."
   ],
   "decisions": [
     {
@@ -155,14 +171,14 @@
     "test_read": "A proposed source gets one test read only if its site has a shipped profile (a lister) and the profile's domains have consent with live_enabled_at_ms (WP-0368 consent record; recheck 9): at most 15 requests, at most 10 test reads a day in total; listed when an approved subject name appears on 3 of its first 12 items; else stays proposed with the result shown. A proposed source on a site without a profile is never test-read and stays proposed with result 'no_profile' until the operator accepts or rejects it (review M14). A test read changes no colour.",
     "colours_rule": "Proposals change no colour or count (plan row proof): cells_json, depth and the summary line are byte-identical before and after any agent call until the operator accepts.",
     "vv_client": "vv sourcebook task next [--kind ..] | task answer <task_id> --file rows.json [--more|--give-up] | suggest --subject <id> --file rows.json | status --for operator; the manifest description 'no network' corrected (WP-0366 observation); eight-error table unchanged in names, texts updated.",
-    "status_slot": "tasks {open, claimed, waiting_on_operator} in sourcebook.status; the New tab shows 'N questions wait for an agent'.",
+    "status_slot": "tasks {open, claimed, waiting_on_operator} in sourcebook.status; include the number of questions waiting for an agent.",
     "manual": "Topics 'For agents: what you may hand in' and 'For agents: errors and the never-list' (plan topics 11 and 12) inserted before 'Safety copy and Facial folder'; manual pins amended.",
     "never_list": "No fetch scripts or bulk downloads; no navigate, snapshot or screen actions; no file moves; no cookie, token or seat files other than the seat's own; never through the operator's signed-in accounts (plan Appendix F).",
     "mentions": "'Mentioned, not listed' (review M13): computed here from the brought-in pictures' claims (VV-0365-POLICY-041, VV-0365-TD-047, capped per VV-0365-TD-018) as rows of a new table sb_mention {mention_id, subject_id, kind ('site'|'handle'), value (guarded text), pages_seen, first_seen_from (adoption batch), state ('shown'|'stop_listed'|'asked'), rev} (outbound sites and @names; recheck 7: not sb_link, whose rows are picture links), shown in a subject's Details when seen on 3 pages or more, minus a stop-list, at most 500 per subject (Appendix E); they feed find_sources. The fetched-page half is not in version one (plan rule; WP-0368 open decision 11).",
     "errors": "Refusals map to kernel ErrorCode values and vv's eight names (review M12): claim expired -> new kernel code TaskExpired / TASK_EXPIRED; no open task -> new NoTasks / NO_TASKS; limits -> TooMany / TOO_MANY with reset_at_ms (added in packet 14); bad rows -> InvalidInput / BAD_INPUT; unknown task or link -> NotFound / UNKNOWN_ID; operator-only commands -> NotPermitted / NOT_PERMITTED. voxvulgi_kernel/src/error.rs gains the two codes with a pinned mapping test. vv's result_of (product/crates/vv/src/agent.rs :74-96 at 9687f5c) gains 'TASK_EXPIRED', 'NO_TASKS' and 'TOO_MANY' (the kernel code from packet 14) beside the bridge's lowercase 'too_many'; owner MT-03.",
     "window_only": "On installed profiles sourcebook.proposals.decide and sourcebook.seat_day.reject are window-only for every bridge caller, full token included (review B3). Controls that grant consent or move toward reading (consent grant, enable_live, tick, operator hand-in, Resume reading, proposals.decide, seat_day.reject) carry no data-agent-action-id or effect class on installed profiles, so /agent/ui_action cannot drive them; they carry ids only on isolated --agent-headless profiles (the VV-0365-TD-048 precedent: BroughtInTab.tsx:96, CalendarImport.tsx 'isolated' gate). Proof: ui_audit on an installed-kind hidden profile (--surreal-installed-profile-proof) lists none of them.",
     "agent_session": "Spike and cost proofs (review M16): spike A3 uses 20 sources the operator already judged (round_3/agent_tooling.md:231), listed by the operator at start; the agent session is run by the lead with a named agent (model and version recorded) holding a seat on an isolated profile; the agent may browse public pages with its own tools only for read_page and check_source questions on those 20 sources, never sends a request through VoxVulgi except hand-ins under the caps, runs zero scripts against VoxVulgi other than vv, and makes zero navigate calls (spike A5).",
-    "agent_fetch_rule": "Agent picture links are fetched before acceptance (plan topic agents: 'fetched pictures land on a \"Handed in\" shelf, subject proposed'), but those fetches are excluded from every count and colour until the operator accepts: packet 12's summary counters, books, placements, cells and the New tab count only fetched rows whose sb_link actor is the operator or whose proposal was accepted (recheck 8)."
+    "agent_fetch_rule": "Agent picture links are fetched before acceptance (plan topic agents: 'fetched pictures land on a \"Handed in\" shelf, subject proposed'), but those fetches are excluded from every count and colour until the operator accepts: packet 12's summary counters, books, placements, cells and the accepted totals count only fetched rows whose sb_link actor is the operator or whose proposal was accepted (recheck 8)."
   },
   "acceptance": [
     "A01. Start checklist C1 to C9 done and recorded.",
@@ -171,7 +187,7 @@
     "A04. task.next claims with a claim_id and a 30-minute expiry; a third open claim by one seat is TOO_MANY; NO_TASKS when none; an expired claim is reopened at the next call; the receipt is stored by operation_id and a retry with the same operation_id returns the same answer.",
     "A05. task.answer with a stale claim_id is TASK_EXPIRED; rows over per-answer limits are refused per row with reasons; per-day limits persist across a restart and answer TOO_MANY with reset time.",
     "A06. suggest stores a closed 'unasked' task; 5 sources and 20 links a day per seat.",
-    "A07. Proposals change no colour (plan row proof): cells_json, depth answers, books, the summary line and the New tab counts are byte-identical before and after a full agent session on fixtures (agent picture fetches included, interface.agent_fetch_rule), until the operator accepts.",
+    "A07. Proposals change no colour (plan row proof): cells_json, depth answers, books, the summary line and the accepted picture counts are byte-identical before and after a full agent session on fixtures (agent picture fetches included, interface.agent_fetch_rule), until the operator accepts.",
     "A08. Accept and reject: accept turns an opinion into its row (event Unconfirmed with origin 'agent'; placement awaiting yes as by-date rules say; source listed) and only then may colours change; reject leaves nothing; reject-a-seat's-day rejects every open row of that seat and day and lists accepted ones.",
     "A09. Agent picture links go through packet 14's hand-in path: refused domains, ticks, 200 a site a day, page check; fetched pictures land on the Handed in shelf with subject proposed.",
     "A10. Test read: only for a proposed source whose site has a profile and whose domains have consent with live enablement; at most 15 requests per proposed source and 10 test reads a day; listed only on 3 matches in the first 12 items; fixture log proves the counts and that a non-enabled domain gets zero requests.",
@@ -179,7 +195,7 @@
     "A12. vv client: task next/answer/suggest and status --for operator work against the hidden app; errors map to the eight names; texts no longer say '(packet 15)'.",
     "A13. check_source offered only if spike A3 passes: on the 20 sources the operator already judged (listed at start), the agent agrees with the operator's judgement on 18 of 20; result recorded either way.",
     "A14. Session cost (spike A5): one agent session (interface.agent_session) records tokens per task (target at most 600) with zero scripts against VoxVulgi other than vv and zero navigate calls (bridge trace); operation.get timing p95 under 50 ms (spike A6) if open decision 3 adds it.",
-    "A15. Status slot tasks and the New tab line 'N questions wait for an agent' equal independent reads.",
+    "A15. Status slot tasks and pending question counts equal independent reads.",
     "A16. Frontend: proposals list per subject (accept all, reject all, reject by agent), 'list full' at 20, reject a seat's day; audit, snapshot, dump; no card; action ids and effect classes; no agent event changes tab, scroll, selection or focus.",
     "A17. Manual topics 11 and 12 written; the vv error table in the manual matches the code; manual pins amended and green.",
     "A18. Operator rows byte-identical across all proofs; nothing written to the live profile.",
@@ -190,7 +206,8 @@
     "A23. Typed strings (review M15): sb_task.question, remarks (500 characters), reasons and sb_opinion.payload round-trip exactly with the risky shapes (a:b, dates, instants, uuids, mailto:x) on the pinned server, through the '~' guard or WP-0372's fix.",
     "A24. Error mapping (review M12): each refusal answers the kernel code and vv name of interface.errors; pinned mapping test for TaskExpired and NoTasks.",
     "A25. 'Mentioned, not listed' (review M13): mention rows from old-job claims equal an independent computation on fixtures; the 3-page threshold, stop-list and 500-per-subject cap hold; the Details line shows them; find_sources uses them.",
-    "A26. Test read without a profile (review M14): a proposed source on a site without a shipped profile makes zero requests and shows 'no_profile'."
+    "A26. Test read without a profile (review M14): a proposed source on a site without a shipped profile makes zero requests and shows 'no_profile'.",
+    "WP-0371-ALIGN-01. Two seats resume a partially searched event without claiming the same branch twice. A new original reopens the prior closure."
   ],
   "microtasks": [
     {
@@ -303,7 +320,7 @@
     },
     {
       "id": "WP-0371-MT-04",
-      "title": "Frontend and manual: proposals list, list full, reject a seat's day, New-tab questions line, topics 11 and 12",
+      "title": "Frontend and manual: proposals list, list full, reject a seat's day, pending question count, topics 11 and 12",
       "status": "BACKLOG",
       "owner_scope": "Sourcebook frontend files named at start; agentManual.json; manual tests.",
       "depends_on": [

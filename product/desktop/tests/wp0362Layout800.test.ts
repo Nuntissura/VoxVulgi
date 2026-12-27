@@ -53,6 +53,8 @@ test("the top line, the add line, the chips line and the strip take at most 150 
   const add = px(rule(".sb-addline"), "height");
   const chips = px(rule(".sb-chipsline"), "height");
   const stripRow = px(rule(".sb-yrow"), "height");
+  assert.equal(px(rule(".sb-page .sb-yright button"), "height"), stripRow);
+  assert.match(rule(".sb-yrow"), /grid-template-rows: 100%/);
   const stripHead = px(rule(".sb-yhead"), "height");
   // The strip: its padding (1 + 2 px), the month names and three open years, and its rule; the top and chips lines' rules.
   const strip = 3 + stripHead + 3 * stripRow + 1;
@@ -111,6 +113,7 @@ async function open800(t: TestContext) {
   t.mock.getter(dom.window.Element.prototype, "clientWidth", () => 800);
   t.mock.method(console, "log", () => undefined);
   const ui = render(createElement("div", { className: "app-shell" }, createElement("main", { className: "content" }, createElement(SourcebookPage, { visible: true }))));
+  fireEvent.click(ui.getByRole("tab", { name: "Calendar" }));
   await waitFor(() => assert.ok(ui.getAllByTestId("sb-cal-row").length > 0));
   return ui;
 }
@@ -123,6 +126,8 @@ test("the DOM at 800 x 600 in each view: the fixed lines, then one scroller", as
   const tab = ui.getByTestId("sb-calendar");
   assert.deepEqual(children(tab), ["sb-ctop", "sb-addline", "sb-chipsline", "sb-ystrip", "sb-clist"]);
   assert.deepEqual(scrollers(tab), ["sb-cal-list"]);
+  fireEvent.click(byId("sb-cal-show-all"));
+  await waitFor(() => assert.ok(ui.getByTestId("sb-cal-held")));
   assert.ok(ui.getByTestId("sb-cal-list").firstElementChild?.classList.contains("sb-cheld"), "the held-back line is the list's first row (s0-gaps 14)");
   fireEvent.click(byId(`sb-cal-row-${hex("MMA red carpet")}`));
   await waitFor(() => assert.ok(ui.getByTestId("sb-event-head")));
@@ -159,9 +164,9 @@ test("D3: Show all is drawn pressed with the .sb-seg pressed colours while Show 
   const ui = await open800(t);
   const showAll = ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-cal-show-all"]')!;
   assert.equal(showAll.className, "sb-toggle");
-  assert.equal(showAll.getAttribute("aria-pressed"), "false");
+  assert.equal(showAll.getAttribute("aria-pressed"), "true");
   fireEvent.click(showAll);
-  await waitFor(() => assert.equal(showAll.getAttribute("aria-pressed"), "true"));
+  await waitFor(() => assert.equal(showAll.getAttribute("aria-pressed"), "false"));
 });
 
 // D10 (A39): at 800 x 600 the import check's report shows the Job line, the files table (head and two files) and the Events line
