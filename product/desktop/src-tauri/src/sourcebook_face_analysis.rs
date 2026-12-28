@@ -595,12 +595,25 @@ fn associate(
         content_revision: &source.content,
     };
     let mut anchors = Vec::new();
-    let mut manual = std::collections::BTreeSet::new();
-    for row in rows.iter().filter(|row| row.active) {
+    let mut manual = BTreeSet::new();
+    let mut retired = BTreeMap::new();
+    for row in rows {
         let store::Fact::Face { face } = &row.fact else {
             continue;
         };
+        if face.source != *source || row.workspace != source.workspace {
+            return Err(store::conflict());
+        }
         let region = Region::new(face.region.bounds()).map_err(|_| store::conflict())?;
+        if !row.active {
+            if retired
+                .insert(exact_bounds(region), face.face_id.as_str())
+                .is_some()
+            {
+                return Err(store::conflict());
+            }
+            continue;
+        }
         if face.manual {
             manual.insert(face.face_id.as_str());
         }
@@ -650,15 +663,147 @@ fn associate(
             RebindOutcome::Hold { face, .. } => held.push(face.face_id.to_owned()),
         }
     }
+    // Undo retains the unique exact region key. Reuse its ID for an unresolved
+    // observation so a later explicit review can revive the same row by revision.
+    let mut retired_matches: BTreeMap<_, Option<&str>> = BTreeMap::new();
+    for region in &regions {
+        if let Some(face_id) = retired.get(&exact_bounds(region.region)) {
+            retired_matches
+                .entry(*face_id)
+                .and_modify(|matched| *matched = None)
+                .or_insert(Some(region.observation_id));
+        }
+    }
+    let mut provisional: BTreeMap<_, _> = retired_matches
+        .into_iter()
+        .filter_map(|(face_id, observed_id)| {
+            observed_id.map(|id| (id.to_owned(), face_id.to_owned()))
+        })
+        .collect();
     for face in &mut observed {
-        face.observation.face_id = bound.remove(&face.observation.observation_id);
+        let observation = &mut face.observation;
+        observation.face_id = bound.remove(&observation.observation_id);
+        if observation.face_id.is_none() {
+            if let Some(retired_id) = provisional.remove(&observation.observation_id) {
+                observation.observation_id = retired_id;
+            }
+        }
     }
     Ok((observed, held))
+}
+
+fn exact_bounds(region: Region) -> [u32; 4] {
+    region
+        .bounds()
+        .map(|value| if value == 0.0 { 0 } else { value.to_bits() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn source() -> store::Source {
+        store::Source {
+            workspace: "workspace".into(),
+            asset: "registered-image".into(),
+            content: "a".repeat(64),
+        }
+    }
+
+    fn anchor(source: &store::Source, id: &str, bounds: [f32; 4], active: bool) -> store::Record {
+        store::Record {
+            workspace: source.workspace.clone(),
+            rev: if active { 1 } else { 2 },
+            active,
+            fact: store::Fact::Face {
+                face: store::Face {
+                    face_id: id.into(),
+                    source: source.clone(),
+                    region: store::FaceRegion::new(bounds).unwrap(),
+                    manual: false,
+                },
+            },
+        }
+    }
+
+    fn detected(id: &str, bounds: [f32; 4]) -> ObservedFace {
+        ObservedFace {
+            observation: store::Observation {
+                observation_id: id.into(),
+                face_id: None,
+                region: store::FaceRegion::new(bounds).unwrap(),
+                quality: None,
+                proposal: None,
+                trust_evidence: None,
+            },
+            embedding: None,
+            pose: None,
+        }
+    }
+
+    #[test]
+    fn wp0390_reanalysis_reuses_only_the_exact_inactive_region() {
+        let source = source();
+        let region = [0x3e56a3d1, 0x3eafcbf6, 0x3da863b2, 0x3e122cb6].map(f32::from_bits);
+        let old_id = "70c8af27-88b3-40d4-99de-36d46bd84420";
+        let rows = [anchor(&source, old_id, region, false)];
+        let mut shifted = region;
+        shifted[0] = shifted[0].next_up();
+        let (faces, held) = associate(
+            &source,
+            &rows,
+            vec![detected("new-id", region), detected("shifted-id", shifted)],
+            true,
+        )
+        .unwrap();
+        assert!(held.is_empty());
+        assert_eq!(faces[0].observation.observation_id, old_id);
+        assert_eq!(faces[0].observation.face_id, None);
+        assert_eq!(faces[1].observation.observation_id, "shifted-id");
+        assert_eq!(faces[1].observation.face_id, None);
+        assert_eq!(rows[0].rev, 2);
+        assert!(!rows[0].active);
+
+        let (duplicates, _) = associate(
+            &source,
+            &rows,
+            vec![detected("first", region), detected("second", region)],
+            true,
+        )
+        .unwrap();
+        assert_eq!(duplicates[0].observation.observation_id, "first");
+        assert_eq!(duplicates[1].observation.observation_id, "second");
+    }
+
+    #[test]
+    fn wp0390_retired_region_reuse_respects_active_bindings_and_holds() {
+        let source = source();
+        let left = [0.05, 0.1, 0.18, 0.18];
+        let right = [0.43, 0.4, 0.25, 0.25];
+        let rows = [
+            anchor(&source, "left-active", [0.051, 0.1, 0.18, 0.18], true),
+            anchor(&source, "left-retired", left, false),
+            anchor(&source, "right-active", [0.40, 0.4, 0.25, 0.25], true),
+            anchor(&source, "right-retired", right, false),
+        ];
+        let (faces, held) = associate(
+            &source,
+            &rows,
+            vec![
+                detected("left-observation", left),
+                detected("right-observation", right),
+                detected("right-rival", [0.39, 0.4, 0.25, 0.25]),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(held, ["right-active"]);
+        assert_eq!(faces[0].observation.face_id.as_deref(), Some("left-active"));
+        assert_eq!(faces[0].observation.observation_id, "left-observation");
+        assert_eq!(faces[1].observation.face_id, None);
+        assert_eq!(faces[1].observation.observation_id, "right-retired");
+        assert_eq!(faces[2].observation.observation_id, "right-rival");
+    }
 
     fn reference(face_id: &str, person: &str, family: &str, axis: usize) -> Reference {
         let mut embedding = vec![0.0; DIMENSION];
