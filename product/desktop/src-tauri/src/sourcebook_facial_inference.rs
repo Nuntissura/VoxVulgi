@@ -5,7 +5,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Cursor, Read},
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use facial_kit::{
@@ -138,9 +138,19 @@ pub(super) struct ReviewProfile {
 }
 
 pub(super) struct ReviewImage {
+    pub original: File,
     pub raster: RgbImage,
     pub content_revision: String,
     pub item_revision: u64,
+}
+
+fn registered_item(host: &Host, item_id: &str) -> Result<ItemRecord, SbError> {
+    let row = voxvulgi_sourcebook_host::face_review::source_row(host.port(), item_id)
+        .map_err(|error| match error.code {
+            ErrorCode::NotFound => stale_original(),
+            _ => redact_store_error(error),
+        })?;
+    Ok(ItemRecord { hash: row.source.content, rev: row.item_revision })
 }
 
 fn review_request(host: &Host, item_id: &str, item_revision: u64) -> Result<Request, SbError> {
@@ -149,12 +159,7 @@ fn review_request(host: &Host, item_id: &str, item_revision: u64) -> Result<Requ
             "Choose an existing Sourcebook image.",
         ));
     }
-    let rows: Vec<ItemRecord> = read_store_rows(
-        host.port(),
-        "SELECT hash, rev FROM type::record('sb_item', $item) WHERE item_id != NONE AND removed != true;",
-        json!({"item": item_id}),
-    ).map_err(redact_store_error)?;
-    let item = rows.into_iter().next().ok_or_else(stale_original)?;
+    let item = registered_item(host, item_id)?;
     if item.rev != item_revision || !is_sha256(&item.hash) {
         return Err(stale_original());
     }
@@ -179,18 +184,30 @@ pub(super) fn review_image(
     item_id: &str,
     item_revision: u64,
 ) -> Result<ReviewImage, SbError> {
+    let trial = review_store()?;
+    review_image_in_store(host, &trial, item_id, item_revision)
+}
+
+pub(super) fn review_image_in_store(
+    host: &Host,
+    trial: &SurrealTrial,
+    item_id: &str,
+    item_revision: u64,
+) -> Result<ReviewImage, SbError> {
     let request = review_request(host, item_id, item_revision)?;
-    let original = current_original(host, &request)?;
+    let original = read_original(host, trial, &request)?;
     let path = review_original_path(host, &original)?;
-    let bytes = read_bounded_file(&path, &path, MAX_IMAGE_BYTES).map_err(|_| stale_original())?;
+    let mut file = open_bounded_file(&path, &path, MAX_IMAGE_BYTES).map_err(|_| stale_original())?;
+    let bytes = read_open_file(&mut file, MAX_IMAGE_BYTES).map_err(|_| stale_original())?;
     if bytes.len() as u64 != original.fetched.size
         || sha256(&bytes) != request.expected_sha256
-        || original != current_original(host, &request)?
+        || original != read_original(host, trial, &request)?
         || review_original_path(host, &original)? != path
     {
         return Err(stale_original());
     }
     Ok(ReviewImage {
+        original: file,
         raster: decode_raster(&bytes, true)?,
         content_revision: request.expected_sha256,
         item_revision,
@@ -202,8 +219,18 @@ pub(super) fn verify_review_original(
     item_id: &str,
     item_revision: u64,
 ) -> Result<(), SbError> {
+    let trial = review_store()?;
+    verify_review_original_in_store(host, &trial, item_id, item_revision).map(drop)
+}
+
+pub(super) fn verify_review_original_in_store(
+    host: &Host,
+    trial: &SurrealTrial,
+    item_id: &str,
+    item_revision: u64,
+) -> Result<File, SbError> {
     let request = review_request(host, item_id, item_revision)?;
-    let original = current_original(host, &request)?;
+    let original = read_original(host, trial, &request)?;
     let path = review_original_path(host, &original)?;
     let mut file =
         open_bounded_file(&path, &path, original.fetched.size).map_err(|_| stale_original())?;
@@ -215,20 +242,20 @@ pub(super) fn verify_review_original(
     .map_err(|_| stale_original())?;
     if copied != original.fetched.size
         || hex::encode(digest.finalize()) != request.expected_sha256
-        || original != current_original(host, &request)?
+        || original != read_original(host, trial, &request)?
         || path != review_original_path(host, &original)?
     {
         return Err(stale_original());
     }
-    Ok(())
+    Ok(file)
 }
 
-fn current_original(host: &Host, request: &Request) -> Result<Original, SbError> {
-    let trial = crate::AGENT_APP_HANDLE
+pub(super) fn review_store() -> Result<Arc<SurrealTrial>, SbError> {
+    crate::AGENT_APP_HANDLE
         .get()
-        .and_then(|app| app.try_state::<std::sync::Arc<SurrealTrial>>())
-        .ok_or_else(|| not_ready("Wait for the library store to become available."))?;
-    read_original(host, trial.inner(), request)
+        .and_then(|app| app.try_state::<Arc<SurrealTrial>>())
+        .map(|state| Arc::clone(state.inner()))
+        .ok_or_else(|| not_ready("Wait for the library store to become available."))
 }
 
 fn review_original_path(host: &Host, original: &Original) -> Result<PathBuf, SbError> {
@@ -480,13 +507,7 @@ fn read_original(
     request: &Request,
 ) -> Result<Original, SbError> {
     let params = json!({"item": request.item_id, "fetch": request.fetch_id});
-    let items: Vec<ItemRecord> = read_store_rows(
-        host.port(),
-        "SELECT hash, rev FROM type::record('sb_item', $item) WHERE item_id != NONE AND removed != true;",
-        params.clone(),
-    )
-    .map_err(redact_store_error)?;
-    let item = items.into_iter().next().ok_or_else(stale_original)?;
+    let item = registered_item(host, &request.item_id)?;
     if item.hash != request.expected_sha256 || item.rev != request.expected_item_rev {
         return Err(stale_original());
     }
@@ -587,7 +608,11 @@ fn read_bounded(paths: &AppPaths, requested: &Path, max_bytes: u64) -> Result<Ve
 }
 
 fn read_bounded_file(scoped: &Path, expected: &Path, max_bytes: u64) -> Result<Vec<u8>, ()> {
-    let file = open_bounded_file(scoped, expected, max_bytes)?;
+    let mut file = open_bounded_file(scoped, expected, max_bytes)?;
+    read_open_file(&mut file, max_bytes)
+}
+
+fn read_open_file(file: &mut File, max_bytes: u64) -> Result<Vec<u8>, ()> {
     let size = file.metadata().map_err(|_| ())?.len();
     let mut bytes = Vec::with_capacity(size as usize);
     file.take(max_bytes.saturating_add(1))

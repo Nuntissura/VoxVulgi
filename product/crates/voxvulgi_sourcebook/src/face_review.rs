@@ -23,17 +23,41 @@ pub fn source(port: &dyn StorePort, item_id: &str) -> Result<Source, SbError> {
 
 pub fn source_row(port: &dyn StorePort, item_id: &str) -> Result<SourceRow, SbError> {
     let item = ItemId::try_from(item_id)?;
-    let current: Option<(String, u64)> = read_last(port, "
-LET $current = SELECT hash, rev FROM ONLY type::record('sb_item', $item) WHERE removed != true;
-LET $registered = SELECT VALUE fetch_id FROM sb_fetched WHERE scrape_id = $current.hash AND state = 'registered'
-    AND how = 'stored' AND <string>item_id = <string>$item LIMIT 1;
-LET $status = SELECT VALUE file_status FROM ONLY type::record('library_item', $item);
-RETURN IF $status = 'available' AND $registered != [] { [$current.hash,$current.rev] } ELSE { NULL };", json!({"item": item}))?;
+    let sql = format!("{SOURCE_GUARDS} RETURN IF $source_available {{ [$source.hash, $source.rev] }} ELSE {{ NULL }};");
+    let current: Option<(String, u64)> = read_last(port, &sql, json!({"source_item": item}))?;
     let (content, item_revision) = current.filter(|(hash, _)| is_digest(hash)).ok_or_else(|| {
         SbError::new(ErrorCode::NotFound, "No available registered Sourcebook original matches the item.")
     })?;
     Ok(SourceRow { source: Source { workspace: workspace(port)?, asset: item.into(), content }, item_revision })
 }
+
+pub(crate) const SOURCE_GUARDS: &str = "
+LET $source_name = <string>$source_item;
+LET $source_string = SELECT id, hash, rev, removed FROM ONLY type::record('sb_item', $source_name);
+LET $source_uuid = IF string::is_uuid($source_name) {
+    LET $candidate = <uuid>$source_name;
+    IF <string>$candidate = $source_name {
+        (SELECT id, hash, rev, removed FROM ONLY type::record('sb_item', $candidate))
+    } ELSE { NONE }
+} ELSE { NONE };
+LET $source = $source_string ?? $source_uuid;
+LET $source_status = IF $source.id != NONE {
+    (SELECT VALUE file_status FROM ONLY type::record('library_item', record::id($source.id)))
+} ELSE { NONE };
+LET $source_other_status = IF $source.id != NONE AND $source_status = NONE AND string::is_uuid($source_name) {
+    LET $other = IF type::is_uuid(record::id($source.id)) { $source_name } ELSE { <uuid>$source_name };
+    (SELECT VALUE file_status FROM ONLY type::record('library_item', $other))
+} ELSE { NONE };
+LET $source_hash_ok = type::is_string($source.hash)
+    AND string::matches(<string>($source.hash ?? ''), '^[0-9a-f]{64}$');
+LET $source_registered = IF $source_hash_ok {
+    (SELECT VALUE fetch_id FROM sb_fetched WITH INDEX idx_sb_fetched_scrape
+        WHERE scrape_id = $source.hash AND state = 'registered' AND how = 'stored'
+        AND <string>item_id = $source_name LIMIT 1)
+} ELSE { [] };
+LET $source_available = ($source.id != NONE AND ($source_string.id = NONE OR $source_uuid.id = NONE)
+    AND ($source.removed ?? false) = false AND $source_hash_ok AND $source.rev != NONE
+    AND ($source_status ?? $source_other_status) = 'available' AND $source_registered != []) ?? false;";
 
 #[derive(Deserialize)]
 struct Stored {
@@ -273,6 +297,21 @@ SELECT rev, analysis_json FROM type::record('sb_face_analysis', $key) WHERE anal
 }
 
 pub fn save_analysis(port: &dyn StorePort, analysis: &Analysis, expected_rev: u64) -> Result<AnalysisRow, SbError> {
+    let prepared = prepare_analysis(port, analysis, expected_rev)?;
+    let sql = format!("{SOURCE_GUARDS} {ANALYSIS_CAS_GUARDS} IF $matches {{ {ANALYSIS_CAS_WRITE} }}; RETURN $matches;");
+    let answers = port.commit(&sql, prepared.params)?;
+    if answers.last().and_then(Value::as_bool) != Some(true) { return Err(conflict()); }
+    Ok(AnalysisRow { rev: prepared.revision, analysis: analysis.clone() })
+}
+
+pub(crate) struct PreparedAnalysis {
+    pub(crate) params: Value,
+    pub(crate) revision: u64,
+}
+
+pub(crate) fn prepare_analysis(
+    port: &dyn StorePort, analysis: &Analysis, expected_rev: u64,
+) -> Result<PreparedAnalysis, SbError> {
     analysis.validate()?;
     let current_source = source_row(port, &analysis.source.asset)?;
     if current_source.source != analysis.source || current_source.item_revision != analysis.scope_revision { return Err(conflict()); }
@@ -285,33 +324,30 @@ pub fn save_analysis(port: &dyn StorePort, analysis: &Analysis, expected_rev: u6
     { return Err(conflict()); }
     let guards: Vec<_> = linked.into_iter().map(|(key, row)| json!({"key":key, "rev":row.rev})).collect();
     let params = json!({
-        "key":analysis_key(&analysis.source), "s":analysis.source, "rev":rev, "expected":expected_rev,
+        "key":analysis_key(&analysis.source), "s":analysis.source, "source_item":analysis.source.asset,
+        "rev":rev, "expected":expected_rev,
         "analysis":text(&json!(analysis).to_string()), "guards":guards,
         "gallery_key":gallery_key(&analysis.source.workspace),"gallery_rev":analysis.gallery_revision,
         "source_rev":analysis.scope_revision,
     });
-    let answers = port.commit("
+    Ok(PreparedAnalysis { params, revision: rev })
+}
+
+pub(crate) const ANALYSIS_CAS_GUARDS: &str = "
 LET $workspace = SELECT VALUE <string>store_id FROM ONLY type::record('sb_meta', 'store');
-LET $item = SELECT hash, rev FROM ONLY type::record('sb_item', $s.asset) WHERE removed != true;
-LET $registered = SELECT VALUE fetch_id FROM sb_fetched WHERE scrape_id = $s.content AND state = 'registered'
-    AND how = 'stored' AND <string>item_id = <string>$s.asset LIMIT 1;
-LET $status = SELECT VALUE file_status FROM ONLY type::record('library_item', $s.asset);
 LET $current = (SELECT VALUE rev FROM ONLY type::record('sb_face_analysis', $key)) ?? 0;
 LET $gallery = (SELECT VALUE rev FROM ONLY type::record('sb_face_review', $gallery_key)) ?? 0;
 LET $still_linked = $guards.map(|$g| (
     (SELECT VALUE rev FROM ONLY type::record('sb_face_review', $g.key)) = $g.rev
 ));
-LET $matches = $workspace = <string>$s.workspace AND $item.hash = $s.content AND $item.rev = $source_rev AND $registered != []
-    AND $status = 'available' AND $current = $expected AND $gallery = $gallery_rev
-    AND !($still_linked CONTAINS false);
-IF $matches {
-    UPSERT type::record('sb_face_analysis', $key) SET analysis_json = string::slice($analysis, 1),
-        rev = $rev RETURN NONE;
-};
-RETURN $matches;", params)?;
-    if answers.last().and_then(Value::as_bool) != Some(true) { return Err(conflict()); }
-    Ok(AnalysisRow { rev, analysis: analysis.clone() })
-}
+LET $matches = $workspace = <string>$s.workspace AND $source_available
+    AND $source_name = <string>$s.asset AND $source.hash = $s.content AND $source.rev = $source_rev
+    AND $current = $expected AND $gallery = $gallery_rev
+    AND !($still_linked CONTAINS false);";
+
+pub(crate) const ANALYSIS_CAS_WRITE: &str = "
+UPSERT type::record('sb_face_analysis', $key) SET analysis_json = string::slice($analysis, 1),
+    rev = $rev RETURN NONE;";
 
 pub(crate) fn read_repair_rows(
     port: &dyn StorePort, keys: &BTreeSet<(EntryKind, String)>,

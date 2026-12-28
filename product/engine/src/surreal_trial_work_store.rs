@@ -25,6 +25,9 @@ use crate::{
 const VIDEO: &str = "download_direct_url";
 const IMAGES: &str = "download_image_batch";
 
+mod still_analysis;
+pub use still_analysis::sourcebook_still_job_id;
+
 pub(crate) struct TrialWork {
     pub id: String,
     pub attempt: i64,
@@ -106,6 +109,7 @@ FROM (
     FROM trial_worker_ticket WITH INDEX idx_vv_worker_ticket_dispatch_queue WHERE dispatch_queue = 'standard'
 )
 WHERE target.type IN $kinds AND target.track IN $tracks AND target.status = 'queued' AND target.attempt_no = attempt_no
+    AND (target.type != 'sourcebook_still_analysis_v1' OR (target.trial_still_paused ?? false) = false)
     AND (target.type != 'download_direct_url' OR target.lane != 'recurring'
         OR target.batch_id = NONE OR target.batch_id = NULL
         OR type::record('job', target.batch_id).type NOT IN ['youtube_subscription_refresh_v1', 'instagram_subscription_refresh_v1', 'tiktok_subscription_refresh_v1']
@@ -378,6 +382,7 @@ IF $parked {
         AND fn::vv_legacy_youtube_refresh_ready($refresh_projection, $now, $has_session)))
     AND $record.status = 'queued' AND $record.attempt_no = $attempt
     AND $record.type = $kind AND $record.params_json = $params_json
+    AND ($kind != 'sourcebook_still_analysis_v1' OR ($record.trial_still_paused ?? false) = false)
     AND ($record.media_retry_not_before_ms ?? 0) <= $now
     AND ($record.trial_wait_until_ms ?? 0) <= $now AND $policy_hold = false
     AND ($desktop = false OR (

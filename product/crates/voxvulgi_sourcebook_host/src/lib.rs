@@ -37,6 +37,7 @@ mod restore_host;
 mod runs;
 mod save;
 mod schema;
+pub mod still_membership;
 mod subjects;
 mod upkeep;
 mod walks;
@@ -58,7 +59,8 @@ use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_journal::Journal;
 
-pub use voxvulgi_sourcebook::{face_review, gallery_plans::{plan_statements, KIND_INDEX}};
+pub use voxvulgi_sourcebook::{face_review, face_stills, gallery_plans::{plan_statements, KIND_INDEX}};
+pub use voxvulgi_kernel::ItemId;
 pub use voxvulgi_annotations::facial_tag;
 pub use journal_service::DataDirStatus;
 pub use voxvulgi_adopt::filing;

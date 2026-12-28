@@ -9,6 +9,14 @@ impl Host {
     pub fn bind_video_workers(&self, workers: &Arc<SurrealTrialWorkers>) {
         let _ = self.video_workers.set(Arc::downgrade(workers));
     }
+
+    pub fn sourcebook_queue_workers(&self) -> Option<Arc<SurrealTrialWorkers>> {
+        self.video_workers.get().and_then(Weak::upgrade)
+    }
+
+    pub fn sourcebook_still_analysis_status(&self, run_id: &str) -> Result<Option<Value>, String> {
+        self.store.sourcebook_still_analysis_status(run_id)
+    }
 }
 
 fn unavailable(message: impl Into<String>) -> SbError { SbError::new(ErrorCode::NotReady, message) }
@@ -64,7 +72,7 @@ pub(crate) fn dispatch(host: &Host, request: &CommandRequest, input: &Value) -> 
 
 fn queue(host: &Host, input: &Value, request: &CommandRequest, window: bool) -> Result<Value, SbError> {
     permitted(host)?;
-    let workers = host.video_workers.get().and_then(Weak::upgrade)
+    let workers = host.sourcebook_queue_workers()
         .ok_or_else(|| unavailable("Video queue workers are unavailable."))?;
     let caller = budget::Caller::of(&request.actor, request.actor_verified, window)?;
     let subject_id = voxvulgi_subjects::subject_id_input(input, "subject_id")?;

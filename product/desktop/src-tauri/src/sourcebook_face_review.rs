@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use voxvulgi_sourcebook_host::{face_review as store, CommandRequest, Host, SbError, Surface};
-use super::sourcebook_face_batch as batch;
+use super::{sourcebook_face_batch as batch, sourcebook_stills as stills};
 
 #[path = "sourcebook_face_actions.rs"]
 mod actions;
@@ -13,6 +13,7 @@ mod analysis;
 mod groups;
 #[path = "sourcebook_face_views.rs"]
 mod views;
+pub(super) use self::analysis::{acquire as acquire_analysis, prepare as prepare_analysis, GalleryCache};
 pub(super) use self::views::BatchReview;
 
 pub(super) const GET: &str = "sourcebook.facial.review.get";
@@ -27,12 +28,12 @@ const BATCH_CONFIRM: &str = "sourcebook.facial.batch.confirm";
 const BATCH_UNDO: &str = "sourcebook.facial.batch.undo";
 
 pub(super) fn serves(command: &str) -> bool {
-    matches!(command, GET | ANALYZE | PREVIEW | APPLY | GROUPS
+    stills::serves(command) || matches!(command, GET | ANALYZE | PREVIEW | APPLY | GROUPS
         | BATCH_PREVIEW | BATCH_PAGE | BATCH_STATUS | BATCH_CONFIRM | BATCH_UNDO)
 }
 
 pub(super) fn mutates(command: &str) -> bool {
-    matches!(command, ANALYZE | APPLY | BATCH_PREVIEW | BATCH_CONFIRM | BATCH_UNDO)
+    matches!(command, ANALYZE | APPLY | BATCH_PREVIEW | BATCH_CONFIRM | BATCH_UNDO | stills::START | stills::CONTROL)
 }
 
 pub(super) fn descriptors(actions_enabled: bool) -> impl Iterator<Item = Value> {
@@ -66,6 +67,7 @@ pub(super) fn descriptors(actions_enabled: bool) -> impl Iterator<Item = Value> 
         let effect = if mutates(name) { "write" } else { "read" };
         json!({"name": name, "effect": effect, "summary": summary})
     })
+    .chain(stills::descriptors(actions_enabled))
 }
 
 pub(super) fn dispatch(host: &Host, request: &CommandRequest) -> Result<Value, SbError> {
@@ -91,6 +93,7 @@ pub(super) fn dispatch(host: &Host, request: &CommandRequest) -> Result<Value, S
         BATCH_STATUS => batch::status(host, request),
         BATCH_CONFIRM => batch::confirm(host, request),
         BATCH_UNDO => batch::undo(host, request),
+        command if stills::serves(command) => stills::dispatch(host, request),
         _ => Err(SbError::invalid_input(
             "Choose an existing face review command.",
         )),

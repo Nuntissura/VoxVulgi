@@ -9,6 +9,7 @@ pub mod book_filters;
 pub mod bulk;
 pub mod commands;
 pub mod face_review;
+pub mod face_stills;
 pub mod find;
 pub mod gallery_plans;
 pub mod input;

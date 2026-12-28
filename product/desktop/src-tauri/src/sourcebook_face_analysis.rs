@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_sourcebook_host::{read_store_rows, ErrorCode, Host, SbError};
 
 use super::{super::sourcebook_facial_inference as inference, store};
@@ -29,7 +30,7 @@ static ANALYSIS: Mutex<()> = Mutex::new(());
 const LINEAGE_MIN_IOU: f32 = 0.5;
 const MAX_EXACT_REFERENCES: u32 = 16;
 
-pub(super) fn acquire() -> Result<MutexGuard<'static, ()>, SbError> {
+pub(in super::super) fn acquire() -> Result<MutexGuard<'static, ()>, SbError> {
     ANALYSIS.try_lock().map_err(|_| {
         SbError::new(
             ErrorCode::Busy,
@@ -47,11 +48,28 @@ struct Reference {
     embedding: Vec<f32>,
 }
 
+#[derive(Default)]
+pub(in super::super) struct GalleryCache {
+    revision: Option<u64>,
+    images: BTreeMap<store::Source, (u64, BTreeMap<String, Vec<f32>>)>,
+}
+
+impl GalleryCache {
+    fn for_revision(&mut self, revision: u64) {
+        if self.revision != Some(revision) {
+            self.images.clear();
+            self.revision = Some(revision);
+        }
+    }
+}
+
 fn exact_gallery(
     host: &Host,
+    trial: &SurrealTrial,
     current: &store::Source,
     models: &inference::ReviewModels,
     current_families: &[String],
+    cache: &mut GalleryCache,
 ) -> Result<Option<Vec<Reference>>, SbError> {
     let port = host.port();
     let (trusted, next) = store::list(
@@ -75,8 +93,7 @@ fn exact_gallery(
         .flatten()
         .collect();
     let facts = store::read_records(port, &current.workspace, &keys)?;
-    let mut references = Vec::new();
-    let mut measured = BTreeMap::<String, BTreeMap<String, Vec<f32>>>::new();
+    let mut eligible = BTreeMap::<_, Vec<_>>::new();
     for row in trusted {
         let store::Fact::Trusted {
             face_id,
@@ -125,33 +142,33 @@ fn exact_gallery(
         if *current_look != look_id {
             continue;
         }
-        if !measured.contains_key(&face.source.asset) {
-            let Some(vectors) = measure_reference_image(host, &face.source, models)? else {
-                return Ok(None);
-            };
-            measured.insert(face.source.asset.clone(), vectors);
-        }
-        let Some(vector) = measured
-            .get_mut(&face.source.asset)
-            .and_then(|image| image.remove(&face_id))
-        else {
+        eligible.entry(&face.source).or_default().push((
+            face_id, person_id.clone(), look_id, auth.capture_families
+        ));
+    }
+    let mut references = Vec::new();
+    for (source, entries) in eligible {
+        let wanted = entries.iter().map(|entry| entry.0.as_str()).collect();
+        let Some(mut vectors) = measure_reference_image(host, trial, source, models, cache, &wanted)? else {
             return Ok(None);
         };
-        references.push(Reference {
-            face_id,
-            person_id: person_id.clone(),
-            look_id,
-            families: auth.capture_families,
-            embedding: vector,
-        });
+        for (face_id, person_id, look_id, families) in entries {
+            let Some(embedding) = vectors.remove(&face_id) else {
+                return Ok(None);
+            };
+            references.push(Reference { face_id, person_id, look_id, families, embedding });
+        }
     }
     Ok(Some(references))
 }
 
 fn measure_reference_image(
     host: &Host,
+    trial: &SurrealTrial,
     source: &store::Source,
     models: &inference::ReviewModels,
+    cache: &mut GalleryCache,
+    wanted: &BTreeSet<&str>,
 ) -> Result<Option<BTreeMap<String, Vec<f32>>>, SbError> {
     let port = host.port();
     let Ok(current) = store::source_row(port, &source.asset) else {
@@ -160,7 +177,17 @@ fn measure_reference_image(
     if current.source != *source {
         return Ok(None);
     }
-    let Ok(image) = inference::review_image(host, &source.asset, current.item_revision) else {
+    if let Some((revision, vectors)) = cache.images.get(source) {
+        if *revision == current.item_revision && wanted.iter().all(|id| vectors.contains_key(*id)) {
+            if inference::verify_review_original_in_store(host, trial, &source.asset, *revision).is_err() {
+                return Ok(None);
+            }
+            return Ok(Some(vectors.clone()));
+        }
+    }
+    let Ok(image) =
+        inference::review_image_in_store(host, trial, &source.asset, current.item_revision)
+    else {
         return Ok(None);
     };
     let Ok(detected) = models.engine.analyze(&image.raster) else {
@@ -181,12 +208,15 @@ fn measure_reference_image(
         return Ok(None);
     }
     let (faces, _) = associate(source, &anchors, faces, complete)?;
-    Ok(Some(
-        faces
-            .into_iter()
-            .filter_map(|row| row.observation.face_id.zip(row.embedding))
-            .collect(),
-    ))
+    let vectors: BTreeMap<_, _> = faces
+        .into_iter()
+        .filter_map(|row| row.observation.face_id.zip(row.embedding))
+        .filter(|(id, _)| wanted.contains(id.as_str()))
+        .collect();
+    if cache.images.len() < MAX_EXACT_REFERENCES as usize {
+        cache.images.insert(source.clone(), (current.item_revision, vectors.clone()));
+    }
+    Ok(Some(vectors))
 }
 
 fn score(
@@ -285,15 +315,17 @@ fn supported_proposal(
 }
 fn identify(
     host: &Host,
+    trial: &SurrealTrial,
     source: &store::Source,
     models: &inference::ReviewModels,
     facts: &[store::Record],
     families: Option<&[String]>,
     faces: &mut [ObservedFace],
+    cache: &mut GalleryCache,
 ) -> Result<(), SbError> {
     let enabled = models.policy.zip(families);
     if let Some((policy, families)) = enabled {
-        let references = exact_gallery(host, source, models, families)?;
+        let references = exact_gallery(host, trial, source, models, families, cache)?;
         for face in faces {
             let Some(values) = face.embedding.as_ref() else {
                 continue;
@@ -867,6 +899,20 @@ mod tests {
 
 pub(super) fn analyze(host: &Host, item_id: &str, item_revision: u64) -> Result<(), SbError> {
     let _lane = acquire()?;
+    let trial = inference::review_store()?;
+    let (analysis, expected_rev, _original) = prepare(host, &trial, item_id, item_revision, None, &mut GalleryCache::default())?;
+    store::save_analysis(host.port(), &analysis, expected_rev)?;
+    Ok(())
+}
+
+pub(in super::super) fn prepare(
+    host: &Host,
+    trial: &SurrealTrial,
+    item_id: &str,
+    item_revision: u64,
+    models: Option<&inference::ReviewModels>,
+    cache: &mut GalleryCache,
+) -> Result<(store::Analysis, u64, std::fs::File), SbError> {
     let port = host.port();
     let row = store::source_row(port, item_id)?;
     if row.item_revision != item_revision {
@@ -874,11 +920,18 @@ pub(super) fn analyze(host: &Host, item_id: &str, item_revision: u64) -> Result<
     }
     let prior = store::read_analysis(port, &row.source)?;
     let gallery_revision = store::gallery_revision(port, &row.source.workspace)?;
-    let image = inference::review_image(host, item_id, item_revision)?;
+    let image = inference::review_image_in_store(host, trial, item_id, item_revision)?;
     if image.content_revision != row.source.content || image.item_revision != row.item_revision {
         return Err(store::conflict());
     }
-    let models = inference::review_models(host.frame_paths())?;
+    let loaded;
+    let models = match models {
+        Some(models) => models,
+        None => {
+            loaded = inference::review_models(host.frame_paths())?;
+            &loaded
+        }
+    };
     let detected = models.engine.analyze(&image.raster).map_err(|error| {
         SbError::new(
             ErrorCode::NotReady,
@@ -915,33 +968,35 @@ pub(super) fn analyze(host: &Host, item_id: &str, item_revision: u64) -> Result<
         associate(&row.source, &anchors, observed, coverage_complete)?;
     let coverage_complete = coverage_complete && held_face_ids.is_empty();
     add_trust_evidence(&mut measured, families.as_deref(), dimensions);
+    cache.for_revision(gallery_revision);
     identify(
         host,
+        trial,
         &row.source,
-        &models,
+        models,
         &anchors,
         families.as_deref(),
         &mut measured,
+        cache,
     )?;
     let active = inference::review_profile(host.frame_paths())?;
     if active.generation != models.generation || active.policy_revision != models.policy_revision {
         return Err(store::conflict());
     }
     let faces = measured.into_iter().map(|face| face.observation).collect();
-    store::save_analysis(
-        port,
-        &store::Analysis {
+    Ok((
+        store::Analysis {
             source: row.source,
             scope_revision: row.item_revision,
             gallery_revision,
-            policy_revision: models.policy_revision,
+            policy_revision: models.policy_revision.clone(),
             index_watermark: gallery_revision.to_string(),
-            model_generation: models.generation,
+            model_generation: models.generation.clone(),
             coverage_complete,
             held_face_ids,
             faces,
         },
         prior.map_or(0, |row| row.rev),
-    )?;
-    Ok(())
+        image.original,
+    ))
 }

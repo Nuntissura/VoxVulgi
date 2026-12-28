@@ -1,5 +1,5 @@
 use crate::image_batch::{build_image_batch_request, ImageBatchRequest};
-use crate::jobs::{configured_job_track_limit, JobTrack};
+use crate::jobs::{configured_job_track_limit, JobTrack, SOURCEBOOK_STILL_ANALYSIS_JOB_KIND};
 use crate::paths::AppPaths;
 use crate::surreal_parity_runtime_settings::{DesktopTerminalRetention, DesktopYoutubeStartGate};
 use crate::surreal_desktop_asr::{DesktopAsrPublication, ASR_JOB_KIND};
@@ -15,8 +15,10 @@ use crate::surreal_parity_job_types::{DesktopJobTypePublication, DUMMY_JOB_KIND,
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_providers::{Provider, ProviderEntry, INSTAGRAM_DISCOVERY};
 use crate::surreal_trial_work_store::TrialWork;
+pub use crate::surreal_trial_work_store::sourcebook_still_job_id;
 use crate::EngineError;
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -33,6 +35,27 @@ const MAINTENANCE_TICK: Duration = Duration::from_secs(60);
 /// A subscription refresh and a download never start within this time of each other.
 const YOUTUBE_REQUEST_GAP: Duration = Duration::from_secs(5);
 
+pub struct SourcebookStillAttempt<'a> {
+    pub job_id: &'a str,
+    pub run_id: &'a str,
+    pub attempt_no: i64,
+    pub claim_nonce: &'a str,
+}
+
+pub enum SourcebookStillStep {
+    Continue { progress: f64 },
+    Paused { progress: f64 },
+    Canceled { progress: f64 },
+    Finished { progress: f64 },
+}
+
+/// One bounded host step. Publication must fence the attempt in its own transaction.
+pub type SourcebookStillExecutor = Arc<
+    dyn for<'a> Fn(SourcebookStillAttempt<'a>, &dyn Fn() -> bool) -> Result<SourcebookStillStep, String>
+        + Send
+        + Sync,
+>;
+
 pub(crate) struct WorkerControl {
     stopped: AtomicBool,
     wake: Condvar,
@@ -42,6 +65,8 @@ pub(crate) struct WorkerControl {
     budgets: Mutex<Option<(Instant, HashMap<JobTrack, usize>)>>,
     /// Desktop only: running jobs per scheduling track, across every lane that claims it.
     track_active: HashMap<JobTrack, Arc<AtomicUsize>>,
+    still_executor: Option<SourcebookStillExecutor>,
+    still_active: AtomicBool,
     /// Desktop only: YouTube subscription refreshes run one at a time, outside the YouTube
     /// download budgets, as in the SQLite scheduler.
     youtube_refresh_active: AtomicBool,
@@ -56,6 +81,7 @@ pub(crate) struct WorkerControl {
 struct WorkerSlot {
     control: Arc<WorkerControl>,
     counter: Option<Arc<AtomicUsize>>,
+    still_analysis: bool,
 }
 
 impl Drop for WorkerSlot {
@@ -65,6 +91,9 @@ impl Drop for WorkerSlot {
                 counter.fetch_sub(1, Ordering::AcqRel);
             }
             None => self.control.youtube_refresh_active.store(false, Ordering::Release),
+        }
+        if self.still_analysis {
+            self.control.still_active.store(false, Ordering::Release);
         }
         self.control.wake.notify_all();
     }
@@ -133,7 +162,7 @@ pub fn validate_installed_provider_request(lane: &str, _output_dir: Option<&str>
 
 impl SurrealTrialWorkers {
     pub fn start(store: &SurrealTrial, profile: &Path, origin: Option<&str>, providers: bool) -> Result<Self, String> {
-        Self::start_with_queue(store, &AppPaths::new(profile.to_path_buf()), origin, providers, false, None, false)
+        Self::start_with_queue(store, &AppPaths::new(profile.to_path_buf()), origin, providers, false, None, false, None)
     }
 
     /// `saved_destinations` is true only for the installed desktop: downloads then go to each
@@ -143,10 +172,24 @@ impl SurrealTrialWorkers {
         store: &SurrealTrial, paths: &AppPaths, origin: Option<&str>, smb_output: Option<&Path>,
         saved_destinations: bool,
     ) -> Result<Self, String> {
+        Self::start_desktop_workers(store, paths, origin, smb_output, saved_destinations, None)
+    }
+
+    pub fn start_desktop_with_still_analysis(
+        store: &SurrealTrial, paths: &AppPaths, origin: Option<&str>, smb_output: Option<&Path>,
+        saved_destinations: bool, still_executor: SourcebookStillExecutor,
+    ) -> Result<Self, String> {
+        Self::start_desktop_workers(store, paths, origin, smb_output, saved_destinations, Some(still_executor))
+    }
+
+    fn start_desktop_workers(
+        store: &SurrealTrial, paths: &AppPaths, origin: Option<&str>, smb_output: Option<&Path>,
+        saved_destinations: bool, still_executor: Option<SourcebookStillExecutor>,
+    ) -> Result<Self, String> {
         if saved_destinations && (origin.is_some() || smb_output.is_some()) {
             return Err("Saved destinations cannot be combined with fixture or SMB proof output".into());
         }
-        let workers = Self::start_with_queue(store, paths, origin, true, true, smb_output, saved_destinations)?;
+        let workers = Self::start_with_queue(store, paths, origin, true, true, smb_output, saved_destinations, still_executor)?;
         if saved_destinations {
             // Installed desktop: request cookies of Instagram posts whose discovery ended while the
             // application was closed now belong to the downloads still queued, as in SQLite.
@@ -155,9 +198,10 @@ impl SurrealTrialWorkers {
         Ok(workers)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start_with_queue(
         store: &SurrealTrial, paths: &AppPaths, origin: Option<&str>, providers: bool, desktop: bool,
-        smb_output: Option<&Path>, saved_destinations: bool,
+        smb_output: Option<&Path>, saved_destinations: bool, still_executor: Option<SourcebookStillExecutor>,
     ) -> Result<Self, String> {
         let origin = origin.map(Url::parse).transpose().map_err(|_| "Provide the owned loopback fixture origin")?;
         if origin.as_ref().is_some_and(|origin| origin.scheme() != "http" || origin.host_str() != Some("127.0.0.1")
@@ -205,6 +249,8 @@ impl SurrealTrialWorkers {
                 dispatch: Mutex::new(()),
                 budgets: Mutex::new(None),
                 track_active: JobTrack::ALL.into_iter().map(|track| (track, Arc::new(AtomicUsize::new(0)))).collect(),
+                still_executor,
+                still_active: AtomicBool::new(false),
                 youtube_refresh_active: AtomicBool::new(false),
                 youtube_starts: Mutex::new(saved_youtube_start(store)),
                 executions: Mutex::new(Vec::new()),
@@ -326,6 +372,35 @@ impl SurrealTrialWorkers {
         jobs.pop().map(|row| row.id).ok_or_else(|| {
             format!("The downloader did not queue this video ({}).", receipt["results"][0]["status"].as_str().unwrap_or("unavailable"))
         })
+    }
+
+    pub fn enqueue_sourcebook_still_analysis(&self, run_id: &str) -> Result<Value, String> {
+        if self.control.still_executor.is_none() {
+            return Err("Sourcebook still analysis worker is unavailable".into());
+        }
+        let receipt = self.store.enqueue_still_analysis_work(run_id)?;
+        self.wake();
+        Ok(receipt)
+    }
+
+    pub fn pause_sourcebook_still_analysis(&self, run_id: &str, revision: u64) -> Result<Value, String> {
+        self.store.set_still_analysis_held(run_id, true, revision)
+    }
+
+    pub fn resume_sourcebook_still_analysis(&self, run_id: &str, revision: u64) -> Result<Value, String> {
+        let receipt = self.store.set_still_analysis_held(run_id, false, revision)?;
+        self.wake();
+        Ok(receipt)
+    }
+
+    pub fn cancel_sourcebook_still_analysis(&self, run_id: &str) -> Result<bool, String> {
+        if self.store.sourcebook_still_analysis_status(run_id)?.is_none() {
+            return Ok(false);
+        }
+        let id = sourcebook_still_job_id(run_id)?;
+        let canceled = self.store.cancel_trial_work(&id)?;
+        self.wake();
+        Ok(canceled)
     }
 
     fn enqueue_video_batch(
@@ -726,7 +801,10 @@ impl Lane {
         match self {
             // `dummy_sleep` runs on its SQLite `other_video` track, beside direct downloads.
             Self::Direct => claim(&["download_direct_url", DUMMY_JOB_KIND], &["other_video"]),
-            Self::Images => claim(&["download_image_batch"], &["image_archive"]),
+            Self::Images => claim(
+                &["download_image_batch", SOURCEBOOK_STILL_ANALYSIS_JOB_KIND],
+                &["image_archive"],
+            ),
             Self::Localization => {
                 if desktop {
                     // WP-0353: auto-pipeline continuations of voice A/B previews and experimental renders.
@@ -838,14 +916,16 @@ fn claim_within_budget(
     store: &SurrealTrial, lane: Lane, paths: &AppPaths, control: &Arc<WorkerControl>,
     lane_active: &Arc<AtomicUsize>, desktop: bool,
 ) -> Result<Option<(TrialWork, WorkerSlot)>, String> {
-    let slot = |counter: Option<Arc<AtomicUsize>>| WorkerSlot { control: Arc::clone(control), counter };
+    let slot = |counter: Option<Arc<AtomicUsize>>, still_analysis: bool| WorkerSlot {
+        control: Arc::clone(control), counter, still_analysis,
+    };
     if !desktop {
         if lane_active.load(Ordering::Acquire) >= 1 {
             return Ok(None);
         }
-        return lane.claim(store, desktop, paths, &|_| true, &|_| true).map(|work| work.map(|work| {
+        return lane.claim(store, desktop, paths, &|kind| kind != SOURCEBOOK_STILL_ANALYSIS_JOB_KIND, &|_| true).map(|work| work.map(|work| {
             lane_active.fetch_add(1, Ordering::AcqRel);
-            (work, slot(Some(Arc::clone(lane_active))))
+            (work, slot(Some(Arc::clone(lane_active)), false))
         }));
     }
     let refresh_kind = Provider::Youtube.refresh_kind();
@@ -855,12 +935,20 @@ fn claim_within_budget(
         let budget = budgets.get(&track).copied().unwrap_or_else(|| configured_job_track_limit(track, None));
         control.track_active.get(&track).is_some_and(|active| active.load(Ordering::Acquire) < budget)
     });
-    let counted = |kind: &str| !(split_refresh && kind == refresh_kind);
+    let counted = |kind: &str| {
+        !(split_refresh && kind == refresh_kind)
+            && (kind != SOURCEBOOK_STILL_ANALYSIS_JOB_KIND
+                || control.still_executor.is_some() && !control.still_active.load(Ordering::Acquire))
+    };
     if let Some(work) = lane.claim(store, desktop, paths, &counted, &open)? {
         let counter = JobTrack::from_str(&work.track).and_then(|track| control.track_active.get(&track))
             .map_or_else(|| Arc::clone(lane_active), Arc::clone);
         counter.fetch_add(1, Ordering::AcqRel);
-        return Ok(Some((work, slot(Some(counter)))));
+        let still_analysis = work.kind == SOURCEBOOK_STILL_ANALYSIS_JOB_KIND;
+        if still_analysis {
+            control.still_active.store(true, Ordering::Release);
+        }
+        return Ok(Some((work, slot(Some(counter), still_analysis))));
     }
     if split_refresh && !control.youtube_refresh_active.load(Ordering::Acquire)
         && control.youtube_starts.lock().is_ok_and(|gate| gate.other_request_ready(YOUTUBE_REQUEST_GAP, Instant::now()))
@@ -870,7 +958,7 @@ fn claim_within_budget(
             if let Ok(mut gate) = control.youtube_starts.lock() {
                 gate.note_other_request(YOUTUBE_REQUEST_GAP, Instant::now());
             }
-            (work, slot(None))
+            (work, slot(None, false))
         }));
     }
     Ok(None)
@@ -912,11 +1000,69 @@ fn run_job(
     store: &SurrealTrial, work: &TrialWork, paths: &AppPaths, root: &Path, origin: Option<&Url>, lane: Lane,
     control: &WorkerControl, desktop: bool, saved_destinations: bool,
 ) {
+    if work.kind == SOURCEBOOK_STILL_ANALYSIS_JOB_KIND {
+        run_still_analysis_step(store, work, paths, control);
+        return;
+    }
     let youtube_download = desktop && work.kind == "download_direct_url" && work.track.starts_with("youtube_");
     if !youtube_download || wait_for_youtube_start(store, work, paths, control) {
         execute_work(store, work, paths, root, origin, lane, control, saved_destinations);
     }
     crate::surreal_parity_runtime_settings::clear_terminal_job_cookie(store, paths, &work.id, &work.kind, &work.track);
+}
+
+fn run_still_analysis_step(
+    store: &SurrealTrial, work: &TrialWork, paths: &AppPaths, control: &WorkerControl,
+) {
+    let interrupted = Cell::new(false);
+    let canceled = || {
+        if control.stopped.load(Ordering::Acquire) || interrupted.get() {
+            return true;
+        }
+        let held = !matches!(store.still_analysis_queue_hold(work), Ok(Some(false)));
+        interrupted.set(held);
+        held
+    };
+    let result = if canceled() {
+        None
+    } else {
+        let run_id = work.params["run_id"].as_str().unwrap_or_default();
+        Some(match (&control.still_executor, sourcebook_still_job_id(run_id)) {
+            (Some(execute), Ok(job_id)) if job_id == work.id => execute(
+                SourcebookStillAttempt {
+                    job_id: &work.id, run_id, attempt_no: work.attempt, claim_nonce: &work.claim_nonce,
+                },
+                &canceled,
+            ),
+            _ => Err("Invalid Sourcebook still analysis attempt".into()),
+        })
+    };
+    // A hold can win between the final check and the host's checkpoint transaction.
+    let outcome = match result.as_ref() {
+        Some(Err(_)) if canceled() => None,
+        outcome => outcome,
+    };
+    let mut delay = Duration::from_secs(1);
+    while !control.stopped.load(Ordering::Acquire) {
+        match store.finish_still_analysis_step(work, outcome) {
+            Ok(false) => return,
+            Ok(true) => {
+                match outcome {
+                    None | Some(Ok(SourcebookStillStep::Continue { .. })) => {}
+                    Some(Ok(SourcebookStillStep::Paused { .. })) => log_attempt(paths, work, "info", "job_paused", json!({})),
+                    Some(Ok(SourcebookStillStep::Canceled { .. })) => log_attempt(paths, work, "info", "job_stopped", json!({})),
+                    Some(Ok(SourcebookStillStep::Finished { .. })) => log_attempt(paths, work, "info", "job_succeeded", json!({})),
+                    Some(Err(_)) => log_attempt(paths, work, "error", "job_failed", json!({"code": "still_checkpoint_failed"})),
+                }
+                return;
+            }
+            Err(_) => {
+                let Ok(lock) = control.lock.lock() else { return };
+                drop(control.wake.wait_timeout_while(lock, delay, |_| !control.stopped.load(Ordering::Acquire)));
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+        }
+    }
 }
 
 /// SQLite `YoutubeStartWaiter::wait`: a claimed YouTube download starts once the shared gate

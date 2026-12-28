@@ -1009,6 +1009,9 @@ ul.sb-othersrc .sb-mono { display: inline; }
 .sb-face-section p, .sb-face-review p { margin: .25rem 0; }
 .sb-face-reasons, .sb-face-preview ul { margin: .25rem 0; padding-inline-start: 1.25rem; }
 .sb-face-search { flex: 0 1 auto; max-height: 47vh; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.sb-face-stills { flex-shrink: 0; max-height: none; }
+.sb-page[data-tab="gallery"] > .sb-panel:has(> .sb-face-stills:not([hidden])) { overflow-y: auto; overflow-anchor: none; }
+.sb-panel:has(> .sb-face-stills:not([hidden])) > .sb-body { min-height: 10rem; }
 .sb-face-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: .25rem 1rem; }
 .sb-face-list { list-style: none; padding: 0; margin: .25rem 0; }
 .sb-face-list li { padding: .2rem 0; border-top: 1px solid var(--sb-rule, #394657); }

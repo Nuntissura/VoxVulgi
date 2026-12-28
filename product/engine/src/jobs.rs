@@ -459,6 +459,8 @@ pub fn prune_job_logs_now(paths: &AppPaths) -> Result<()> {
     prune_job_logs(paths)
 }
 
+pub const SOURCEBOOK_STILL_ANALYSIS_JOB_KIND: &str = "sourcebook_still_analysis_v1";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
@@ -491,6 +493,7 @@ pub enum JobType {
     InstagramSubscriptionRefreshV1,
     TiktokSubscriptionRefreshV1,
     DownloadImageBatch,
+    SourcebookStillAnalysisV1,
     AsrLocal,
     TranslateLocal,
     DiarizeLocalV1,
@@ -632,7 +635,7 @@ impl JobTrack {
             JobType::YoutubeSubscriptionRefreshV1 => JobTrack::YoutubeRecurring,
             JobType::InstagramSubscriptionRefreshV1 => JobTrack::InstagramRecurring,
             JobType::TiktokSubscriptionRefreshV1 => JobTrack::TiktokRecurring,
-            JobType::DownloadImageBatch => JobTrack::ImageArchive,
+            JobType::DownloadImageBatch | JobType::SourcebookStillAnalysisV1 => JobTrack::ImageArchive,
             JobType::AsrLocal
             | JobType::TranslateLocal
             | JobType::DiarizeLocalV1
@@ -680,6 +683,7 @@ impl JobType {
             JobType::InstagramSubscriptionRefreshV1 => "instagram_subscription_refresh_v1",
             JobType::TiktokSubscriptionRefreshV1 => "tiktok_subscription_refresh_v1",
             JobType::DownloadImageBatch => "download_image_batch",
+            JobType::SourcebookStillAnalysisV1 => SOURCEBOOK_STILL_ANALYSIS_JOB_KIND,
             JobType::AsrLocal => "asr_local",
             JobType::TranslateLocal => "translate_local",
             JobType::DiarizeLocalV1 => "diarize_local_v1",

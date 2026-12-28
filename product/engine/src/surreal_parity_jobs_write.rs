@@ -77,7 +77,12 @@ LET $parents = SELECT VALUE batch_id FROM job WITH INDEX idx_vv_job_batch_create
     WHERE batch_id IN $terminal AND (status IN ['queued', 'running']
         OR (status = 'failed' AND (auto_retry_not_before_ms ?? NULL) != NULL));
 LET $runs = SELECT VALUE job_id FROM trial_localization_active_run WHERE job_id IN $terminal;
-LET $kept = array::distinct(array::flatten([$stateful, $published, $parents, $runs]));
+LET $still = SELECT VALUE vv_id FROM $records WHERE status IN $statuses AND type = 'sourcebook_still_analysis_v1';
+LET $active_stills = IF array::len($still) = 0 { [] } ELSE {
+    SELECT VALUE job_key FROM sb_face_still_run WITH INDEX idx_sb_face_still_run_job
+        WHERE job_key IN $still AND phase IN ['running', 'paused']
+};
+LET $kept = array::distinct(array::flatten([$stateful, $published, $parents, $runs, $active_stills]));
 LET $removable = array::complement($terminal, $kept);
 LET $deleted = DELETE $removable.map(|$id| type::record('job', $id)) WHERE status IN $statuses RETURN BEFORE;
 LET $removed = $deleted.vv_id;

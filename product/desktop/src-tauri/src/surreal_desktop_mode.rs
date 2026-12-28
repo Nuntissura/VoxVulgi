@@ -33,6 +33,8 @@ mod sourcebook_commands;
 mod sourcebook_face_review;
 #[path = "sourcebook_face_batch.rs"]
 mod sourcebook_face_batch;
+#[path = "sourcebook_stills.rs"]
+mod sourcebook_stills;
 #[path = "sourcebook_facial_inference.rs"]
 mod sourcebook_facial_inference;
 #[path = "sourcebook_buckets.rs"]
@@ -2233,8 +2235,9 @@ impl NativeDesktop {
                 // The startup checks run after publication, with the other background work of a start.
                 voxvulgi_engine::provider_start_gate::expect_startup_checks(paths);
             }
-            let workers = SurrealTrialWorkers::start_desktop(
+            let workers = SurrealTrialWorkers::start_desktop_with_still_analysis(
                 &store, paths, origin, smb_output, startup == Startup::Installed,
+                sourcebook_stills::executor(Arc::clone(&sourcebook), store.clone()),
             )?;
             let workers = Arc::new(workers);
             sourcebook.bind_video_workers(&workers);
@@ -2801,7 +2804,7 @@ fn wp0354_surreal_startup_keeps_database_gate_before_background_surfaces() {
         "store.desktop_prepare_legacy_queue_admission(paths)",
         // K1: the startup checks are expected before a worker can claim anything.
         "provider_start_gate::expect_startup_checks(paths);",
-        "SurrealTrialWorkers::start_desktop(",
+        "SurrealTrialWorkers::start_desktop_with_still_analysis(",
     ]);
     // Publication runs only after `db_schema` is ready; the bridge is the last surface it starts.
     let publish = section("\n    fn publish(", "\npub(super) fn run(");

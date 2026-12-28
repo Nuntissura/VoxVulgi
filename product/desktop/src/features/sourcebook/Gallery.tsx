@@ -11,6 +11,7 @@ import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFo
 import { FaceBatchReview } from "./FaceBatchReview";
 import { FaceGroupReview } from "./FaceGroupReview";
 import { faceReadAction } from "./FaceReview";
+import { FaceStillsPanel } from "./FaceStillsPanel";
 import { MAX_GROUP_ITEMS, MIN_GROUP_ITEMS } from "./faceReviewApi";
 import { GalleryPeopleSearch } from "./FaceReviewSearch";
 import { GalleryTile } from "./GalleryTile";
@@ -411,6 +412,8 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
   const [groupIds, setGroupIds] = useState<string[]>();
   const [batchIds, setBatchIds] = useState<string[]>();
   const [batchOpen, setBatchOpen] = useState(false);
+  const [stillsOpened, setStillsOpened] = useState(false);
+  const [stillsOpen, setStillsOpen] = useState(false);
   const [bucketChoices, setBucketChoices] = useState<readonly BucketChoice[]>([]);
   const runs = useTagRuns(gallery.request, gallery.catalogState, (what) => {
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
@@ -466,6 +469,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
     {...faceReadAction("batch-open")} onClick={() => {
       setGroupIds(undefined);
       setPeopleSearch(false);
+      setStillsOpen(false);
       if (!batchIds) setBatchIds([...gallery.picked]);
       setBatchOpen(true);
     }}>Face batches</button>;
@@ -495,7 +499,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
         />
       </label>
       <button type="button" aria-expanded={peopleSearch} {...faceReadAction("gallery-people")}
-        onClick={() => { setBatchOpen(false); setGroupIds(undefined); setPeopleSearch(current => !current); }}>People</button>
+        onClick={() => { setBatchOpen(false); setGroupIds(undefined); setStillsOpen(false); setPeopleSearch(current => !current); }}>People</button>
       <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
       {gallery.subjectId && <button type="button" data-agent-action-id="sb-gallery-research" data-agent-effect-class="read_only"
         onClick={() => gallery.subjectId && onResearch(gallery.subjectId)}>View research</button>}
@@ -512,9 +516,17 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
         {...faceReadAction("groups-open")} onClick={() => {
           setBatchOpen(false);
           setPeopleSearch(false);
+          setStillsOpen(false);
           setGroupIds([...gallery.picked]);
         }}>Review unnamed groups</button>}
       {batchButton}
+      <button type="button" aria-expanded={stillsOpen} {...faceReadAction("stills-open")} onClick={() => {
+        setGroupIds(undefined);
+        setPeopleSearch(false);
+        setBatchOpen(false);
+        setStillsOpened(true);
+        setStillsOpen(current => !current);
+      }}>Still analysis</button>
       <button type="button" className="sb-toggle" aria-pressed={buckets} data-agent-action-id="sourcebook.buckets.toggle" data-agent-effect-class="read_only" onClick={() => { if (buckets) onBucket(""); setBuckets(!buckets); }}>Buckets</button>
       <span className="sb-count" role="status" data-testid="sb-gallery-count">{countText}</span>
       <span className="sb-spacer" />
@@ -561,6 +573,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
       visible={batchOpen && visible && !gallery.viewer} selectionChanged={selectionChanged(batchIds)} otherRun={galleryRunBusy}
       onChanged={() => { gallery.refreshView(); void gallery.catalog.refresh(); void gallery.subjects.refresh(); }}
       close={() => { setBatchOpen(false); setBatchIds(undefined); }} />}
+    {stillsOpened && <FaceStillsPanel visible={stillsOpen && visible && !gallery.viewer} />}
     <BulkRunLine runs={runs} catalog={gallery.catalogState} subjects={gallery.subjectsState} />
     {gallery.eventFiltered && gallery.picked.size === 0 ? <EventFilterLine gallery={gallery} own={!(gallery.tagIds.length || gallery.albumId || gallery.subjectId || gallery.source)} /> : null}
     {inBook && gallery.kind === "hidden" ? <p className="sb-notice sb-muted" data-testid="sb-book-hidden-note">Hidden in the book of {gallery.subjectLabel(gallery.subjectId)}. Open an item for “Show in this book again” or “Show again”.</p> : null}

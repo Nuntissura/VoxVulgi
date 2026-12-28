@@ -101,7 +101,9 @@ impl Host {
     ) -> Result<(Arc<Host>, SchemaReport), String> {
         let started = Instant::now();
         store.define(SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
-        for statements in [crate::face_review::SCHEMA, crate::facial_tag::SCHEMA] { store.define(statements).map_err(|error| format!("Sourcebook Facial schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?; }
+        for statements in [crate::face_review::SCHEMA, crate::facial_tag::SCHEMA, crate::face_stills::SCHEMA] {
+            store.define(statements).map_err(|error| format!("Sourcebook Facial schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        }
         // The Pictures index on library_item (remediation d1): built here once, timed.
         let index_started = Instant::now();
         store.define(&[KIND_INDEX]).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
@@ -125,6 +127,8 @@ impl Host {
         let walks_index_ms = index_started.elapsed().as_millis() as u64;
         let index_started = Instant::now();
         store.define(voxvulgi_adopt::FETCH_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        store.define(&["DEFINE INDEX IF NOT EXISTS idx_sb_fetched_still_item ON sb_fetched FIELDS item_id;"])
+            .map_err(|error| format!("Sourcebook still membership index failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
         let fetch_index_ms = index_started.elapsed().as_millis() as u64;
         let index_started = Instant::now();
         store.define(voxvulgi_gates::GATE_SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
