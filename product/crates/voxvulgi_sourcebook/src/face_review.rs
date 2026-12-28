@@ -117,7 +117,7 @@ pub fn list(
     params["after"] = json!(after);
     params["limit"] = json!(limit + 1);
     let sql = format!("SELECT row_key, value_json FROM sb_face_review WHERE workspace = $workspace
-        AND {filter} AND row_key > $after ORDER BY row_key LIMIT $limit;");
+        AND fact_kind != 'receipt' AND {filter} AND row_key > $after ORDER BY row_key LIMIT $limit;");
     let rows: Vec<Stored> = read_last(port, &sql, params)?;
     let next = (rows.len() > limit as usize).then(|| rows[limit as usize - 1].row_key.clone());
     let records = rows.into_iter().take(limit as usize).map(|row| decode(&row.value_json)).collect::<Result<_, _>>()?;
