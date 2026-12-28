@@ -29,6 +29,12 @@ mod sign_in_window;
 mod sourcebook_tiles;
 #[path = "sourcebook_commands.rs"]
 mod sourcebook_commands;
+#[path = "sourcebook_face_review.rs"]
+mod sourcebook_face_review;
+#[path = "sourcebook_face_batch.rs"]
+mod sourcebook_face_batch;
+#[path = "sourcebook_facial_inference.rs"]
+mod sourcebook_facial_inference;
 #[path = "sourcebook_buckets.rs"]
 mod sourcebook_buckets;
 #[path = "sourcebook_frames.rs"]

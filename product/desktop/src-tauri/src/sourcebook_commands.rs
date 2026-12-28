@@ -16,7 +16,7 @@ use voxvulgi_sourcebook_host::{
     CancelFlag, CommandRequest, DataDirStatus, ErrorCode, FetchSetup, Host, ProfileKind, SbError, Surface, TraceSink,
 };
 
-use super::Startup;
+use super::{sourcebook_face_review as face_review, sourcebook_facial_inference as facial_inference, Startup};
 
 static PROFILE: OnceLock<ProfileKind> = OnceLock::new();
 static FETCH: OnceLock<Value> = OnceLock::new();
@@ -145,17 +145,26 @@ pub(super) async fn sourcebook_invoke(
     operation_id: Option<String>, request_id: Option<String>, span_id: Option<String>,
 ) -> Result<Value, SbError> {
     let timer = crate::InvokeTimer::start_with_context(paths.inner().clone(), "sourcebook_invoke", request_id, span_id);
-    let phase = Host::descriptors().iter().find(|d| d.name == command).map_or("sourcebook.unknown", |d| d.name);
+    let phase = if face_review::serves(&command) {
+        "sourcebook.facial.review"
+    } else {
+        Host::descriptors().iter().find(|d| d.name == command).map_or("sourcebook.unknown", |d| d.name)
+    };
     let recorder = timer.phase_recorder();
     let host = Arc::clone(&host);
     let queued = Instant::now();
     tauri::async_runtime::spawn_blocking(move || {
         recorder.phase("dispatch_queue_wait", queued.elapsed());
         let started = Instant::now();
-        let result = host.dispatch(CommandRequest {
+        let request = CommandRequest {
             command, input, operation_id, actor: "operator".into(), actor_verified: true,
             surface: Surface::Window, cancel: CancelFlag::new(),
-        });
+        };
+        let result = if face_review::serves(&request.command) {
+            face_review::dispatch(&host, &request)
+        } else {
+            host.dispatch(request)
+        };
         recorder.phase(phase, started.elapsed());
         result
     }).await.map_err(worker_gone)?
@@ -203,12 +212,15 @@ pub(super) async fn sourcebook_data_dir_use_default(
 // ---- /agent/command ----
 
 pub(super) fn serves(command: &str) -> bool {
-    matches!(command, "sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.list" | "sourcebook.frames.extract" | "sourcebook.buckets.list" | "sourcebook.buckets.edit") || Host::serves(command)
+    if command == facial_inference::COMMAND {
+        return facial_inference::enabled(PROFILE.get().copied().unwrap_or(ProfileKind::Installed));
+    }
+    face_review::serves(command) || matches!(command, "sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.list" | "sourcebook.frames.extract" | "sourcebook.buckets.list" | "sourcebook.buckets.edit") || Host::serves(command)
 }
 
 /// Registry write and proof commands follow `actions_enabled` (command_mutation_gate).
 pub(super) fn mutates(command: &str) -> bool {
-    matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.extract" | "sourcebook.buckets.edit") || Host::mutates(command)
+    face_review::mutates(command) || matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.extract" | "sourcebook.buckets.edit") || Host::mutates(command)
 }
 
 /// `sourcebook_commands` of `/agent/capabilities`: proof commands only on `--agent-headless`;
@@ -221,6 +233,10 @@ pub(super) fn capabilities(actions_enabled: bool) -> Value {
 fn capabilities_for(profile: ProfileKind, actions_enabled: bool) -> Value {
     let mut list: Vec<Value> = Host::descriptors_for(profile, actions_enabled).into_iter()
         .map(|d| json!({"name": d.name, "effect": d.effect, "summary": d.summary})).collect();
+    if facial_inference::enabled(profile) {
+        list.push(json!({"name": facial_inference::COMMAND, "effect": "read", "summary": "Analyze a registered original in the opted-in Facial proof profile."}));
+    }
+    list.extend(face_review::descriptors(actions_enabled));
     list.push(json!({"name":"sourcebook.frames.list","effect":"read","summary":"Find local library videos."}));
     if actions_enabled { list.push(json!({"name":"sourcebook.frames.extract","effect":"write","summary":"Sample stills by library ID and time offset."})); }
     list.push(json!({"name":"sourcebook.buckets.list","effect":"read","summary":"List owned images, revisions and buckets."}));
@@ -263,6 +279,9 @@ pub(super) fn bridge_dispatch(request: &Value, actor_verified: bool) -> (&'stati
     let Some(host) = host else {
         return answer(Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is still starting; try again in a moment.")), &operation);
     };
+    if request["command"].as_str() == Some(facial_inference::COMMAND) {
+        return answer(facial_inference::run(&host, &request["input"], actor_verified), &operation);
+    }
     if matches!(request["command"].as_str(), Some("sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file")) {
         return answer(super::sourcebook_jobs::dispatch(&host, request, actor_verified), &operation);
     }
@@ -279,7 +298,7 @@ pub(super) fn bridge_dispatch(request: &Value, actor_verified: bool) -> (&'stati
         return answer(super::sourcebook_buckets::run(&host, &input, request["actor_id"].as_str().unwrap_or("agent"), None)
             .map_err(SbError::invalid_input), &operation);
     }
-    let result = host.dispatch(CommandRequest {
+    let command = CommandRequest {
         command: request["command"].as_str().unwrap_or_default().to_owned(),
         input: request["input"].clone(),
         operation_id: Some(operation.clone()),
@@ -287,7 +306,12 @@ pub(super) fn bridge_dispatch(request: &Value, actor_verified: bool) -> (&'stati
         actor_verified,
         surface: Surface::Bridge,
         cancel: CancelFlag::new(),
-    });
+    };
+    let result = if face_review::serves(&command.command) {
+        face_review::dispatch(&host, &command)
+    } else {
+        host.dispatch(command)
+    };
     answer(result, &operation)
 }
 
