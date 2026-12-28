@@ -589,14 +589,29 @@ pub fn run_restore(env: &Env, input: &RestoreInput, dry_run: bool, progress: &dy
     let mut subject_folder = SubjectFolder::default();
     let mut adopt_folder = AdoptFolder::default();
     let mut calendar_folder = CalendarFolder::default();
+    let mut held_face_rows = std::collections::BTreeSet::new();
     fold_source(&valid.source, &summary, &mut |line: &Line| {
         folder.push(line);
         definitions.push(line);
         subject_folder.push(line);
         adopt_folder.push(line);
         calendar_folder.push(line);
+        if !summary.voided.contains(&line.seq)
+            && (line.kind == EntryKind::FaceReview || (line.kind == EntryKind::Repair && line.field == "face_review"))
+        {
+            if let Some(key) = voxvulgi_kernel::subject_of(EntryKind::FaceReview, &line.key) {
+                held_face_rows.insert(key);
+            }
+        }
     })?;
     report.unknown_kind_lines = subject_folder.unknown_kind_lines();
+    if !held_face_rows.is_empty() {
+        // FaceIds and review receipts belong to the originating workspace. A foreign safety copy
+        // can contain this evidence without proving that the receiving workspace owns those facts.
+        let counts = report.kind(EntryKind::FaceReview.as_str());
+        counts.in_copy = held_face_rows.len() as u64;
+        counts.not_matched = counts.in_copy;
+    }
     let facts = calendar::without_placements(folder.finish());
     let defs = definitions.finish();
     let subject_defs = subject_folder.finish();

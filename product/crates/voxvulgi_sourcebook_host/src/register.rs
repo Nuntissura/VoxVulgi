@@ -49,17 +49,7 @@ struct PathMatch {
 
 fn ordinary(path: &Path) -> String {
     let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
-        _ => text.into_owned(),
-    }
-}
-
-fn is_sha256(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    text.strip_prefix(r"\\?\UNC\").map_or_else(|| voxvulgi_journal::folder::display(path), |rest| format!(r"\\{rest}"))
 }
 
 /// One registration per hash at a time in this process.
@@ -90,7 +80,7 @@ impl Drop for Flight<'_> {
 
 pub(crate) fn register_one(host: &Host, store: &SurrealTrial, paths: &AppPaths, file: &RegisterFile, write_hash: bool) -> Result<RegisterOutcome, SbError> {
     let hash = file.sha256.trim().to_ascii_lowercase();
-    if !is_sha256(&hash) {
+    if !voxvulgi_handoff::is_scrape_id(&hash) {
         return Err(SbError::invalid_input("Send the file's SHA-256 as 64 hex characters."));
     }
     let _flight = Flight::begin(host, &hash);

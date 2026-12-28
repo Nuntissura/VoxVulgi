@@ -134,6 +134,8 @@ pub enum EntryKind {
     FetchCapture,
     /// WP-0367: a fetched picture already in the library (`fetch.second`, field `fetch_second`, key `{fetch_id, scrape_id}`); no subject.
     FetchSecond,
+    /// WP-0390: a Facial review fact or operation receipt (`face.review`, key `{row_key}`).
+    FaceReview,
     /// `void`
     Void,
     /// `repair`
@@ -170,7 +172,7 @@ impl<'de> Deserialize<'de> for EntryKind {
 }
 
 impl EntryKind {
-    /// The kinds that carry a field value (repair lines fold under one of these).
+    /// The original restore ladder's kinds, in the order used by its replay fixtures.
     pub const VALUE_KINDS: [EntryKind; 26] = [
         EntryKind::NoteText,
         EntryKind::ItemHidden,
@@ -260,6 +262,7 @@ impl EntryKind {
             EntryKind::VaultLink => "vault.link",
             EntryKind::FetchCapture => "fetch.capture",
             EntryKind::FetchSecond => "fetch.second",
+            EntryKind::FaceReview => "face.review",
             EntryKind::Void => "void",
             EntryKind::Repair => "repair",
             EntryKind::Checkpoint => "checkpoint",
@@ -269,7 +272,7 @@ impl EntryKind {
 
     /// The kind of a wire name; a name this build does not know is `Unknown`.
     pub fn from_wire(name: &str) -> EntryKind {
-        const KNOWN: [EntryKind; 31] = [
+        const KNOWN: [EntryKind; 32] = [
             EntryKind::NoteText,
             EntryKind::ItemHidden,
             EntryKind::ItemHash,
@@ -298,6 +301,7 @@ impl EntryKind {
             EntryKind::VaultLink,
             EntryKind::FetchCapture,
             EntryKind::FetchSecond,
+            EntryKind::FaceReview,
             EntryKind::Void,
             EntryKind::Repair,
             EntryKind::Checkpoint,
@@ -345,6 +349,7 @@ impl EntryKind {
             EntryKind::VaultLink => Some("vault_link"),
             EntryKind::FetchCapture => Some("fetch_capture"),
             EntryKind::FetchSecond => Some("fetch_second"),
+            EntryKind::FaceReview => Some("face_review"),
             _ => None,
         }
     }
@@ -354,6 +359,7 @@ impl EntryKind {
 pub fn value_kind_for_field(field: &str) -> Option<EntryKind> {
     EntryKind::VALUE_KINDS
         .into_iter()
+        .chain([EntryKind::FaceReview])
         .find(|kind| kind.field() == Some(field))
 }
 
@@ -392,6 +398,7 @@ pub fn subject_of(kind: EntryKind, key: &serde_json::Map<String, serde_json::Val
         EntryKind::EventAttach => text("attachment_id"),
         EntryKind::CalendarImport => text("import_id"),
         EntryKind::VaultLink => text("vault_id"),
+        EntryKind::FaceReview => text("row_key"),
         EntryKind::FetchCapture | EntryKind::FetchSecond => None,
         EntryKind::Void | EntryKind::Repair | EntryKind::Checkpoint | EntryKind::Unknown(_) => None,
     }

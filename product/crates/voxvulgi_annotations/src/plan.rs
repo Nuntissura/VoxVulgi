@@ -68,6 +68,14 @@ macro_rules! commit_sql {
             " RETURN NONE; }; }; RETURN $current;"
         )
     };
+    ($table:literal, $setup:literal, $current:literal, $receipt:literal) => {
+        concat!(
+            $setup, "LET $current = $rows.map(|$r| ", $current,
+            "); IF $current == $rows.map(|$r| $r.expected_rev) { FOR $r IN $rows { UPSERT type::record('",
+            $table, "', $r.key) MERGE ", voxvulgi_kernel::text_merge!(),
+            " RETURN NONE; }; ", $receipt, "}; RETURN $current;"
+        )
+    };
 }
 pub(crate) use commit_sql;
 

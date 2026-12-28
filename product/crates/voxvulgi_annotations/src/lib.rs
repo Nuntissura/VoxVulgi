@@ -17,6 +17,8 @@ pub mod schema;
 pub mod tags;
 pub mod verify_rows;
 pub mod depth;
+pub mod face_review;
+pub mod facial_tag;
 
 pub use items::{plan_hash_set, plan_hashes_set, plan_hidden_set, plan_removed_set, ItemRow, ITEM_COMMIT_SQL, READ_ITEMS_SQL};
 pub use notes::{normalise_note_text, note_key, plan_note_set, subject_note_key, NoteRow, NoteTarget, NOTE_COMMIT_SQL, READ_NOTE_SQL};

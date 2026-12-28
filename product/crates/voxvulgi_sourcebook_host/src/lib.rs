@@ -58,7 +58,8 @@ use voxvulgi_engine::paths::AppPaths;
 use voxvulgi_engine::surreal_trial::SurrealTrial;
 use voxvulgi_journal::Journal;
 
-pub use voxvulgi_sourcebook::gallery_plans::{plan_statements, KIND_INDEX};
+pub use voxvulgi_sourcebook::{face_review, gallery_plans::{plan_statements, KIND_INDEX}};
+pub use voxvulgi_annotations::facial_tag;
 pub use journal_service::DataDirStatus;
 pub use voxvulgi_adopt::filing;
 pub use voxvulgi_kernel::store_ext::read_last as read_store_rows;
@@ -146,6 +147,25 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn facial_gallery_ids(&self, view: &Value, cap: usize, cancel: &CancelFlag) -> Result<(Vec<String>, bool), SbError> { gallery::view_ids(self, view, cap, cancel) }
+    pub fn save_facial_tag(&self, request: &facial_tag::Change, operation: &str, actor: &str, actor_verified: bool, cancel: &CancelFlag) -> Result<facial_tag::Receipt, SbError> {
+        let op = voxvulgi_kernel::OperationId::try_from(operation)?;
+        let ctx = face_review::save_context(request, &op, actor, actor_verified, new_uuid());
+        let plan = || facial_tag::plan(self.port(), request, &ctx, |tag| collections::link_items(self.port(), self, tag, std::slice::from_ref(&request.source.source.asset), request.linked, &Value::Null));
+        match items::host_save(self, "sourcebook.facial.tag", &op, actor, actor_verified, cancel, plan, save::OnStale::Conflict)? {
+            save::SaveResult::Stored(value) => facial_tag::decode_receipt(value),
+            save::SaveResult::Applied { .. } => facial_tag::read_receipt(self.port(), &ctx.op_id, actor)?.ok_or_else(|| SbError::new(ErrorCode::StoreRefused, "The Facial tag acknowledgement is unavailable; retry the same operation.")),
+        }
+    }
+    pub fn save_face_review(&self, request: &face_review::ReviewRequest, operation: &str, actor: &str, actor_verified: bool, cancel: &CancelFlag) -> Result<face_review::Receipt, SbError> {
+        let op = voxvulgi_kernel::OperationId::try_from(operation)?;
+        let ctx = face_review::save_context(request, &op, actor, actor_verified, new_uuid());
+        let result = items::host_save(self, "sourcebook.facial.review", &op, actor, actor_verified, cancel, || face_review::plan(self.port(), request, &ctx), save::OnStale::Conflict);
+        let stored = face_review::reconcile(self.port(), request.workspace(), &ctx);
+        if let Ok(Some(ref receipt)) = stored { return Ok(receipt.clone()); }
+        result?;
+        stored?.ok_or_else(|| SbError::new(ErrorCode::StoreRefused, "The Facial acknowledgement is unavailable; retry the same operation."))
+    }
     pub fn sorter_paths(&self) -> (std::path::PathBuf, std::path::PathBuf, bool) {
         (journal_service::data_root(&self.paths), self.paths.base_dir.join("sourcebook").join("sorter"), self.profile.isolated())
     }
@@ -251,7 +271,7 @@ impl Host {
         journal_service::shutdown(self, wait);
     }
 
-    pub(crate) fn enter_command(&self) -> Result<InFlight<'_>, SbError> {
+    pub fn enter_command(&self) -> Result<InFlight<'_>, SbError> {
         if self.closing.load(Ordering::SeqCst) {
             return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
         }
@@ -264,7 +284,7 @@ impl Host {
     }
 }
 
-pub(crate) struct InFlight<'a>(&'a Host);
+pub struct InFlight<'a>(&'a Host);
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {

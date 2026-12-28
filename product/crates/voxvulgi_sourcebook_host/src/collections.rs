@@ -101,7 +101,7 @@ pub(crate) fn define(host: &Host, input: &Value, op: &OperationId, actor: &str, 
 }
 
 /// One link chunk: `(identity, current row, wanted pos)` per item, the 64-tags-per-item rule.
-fn link_items(port: &dyn StorePort, host: &Host, tag: &TagRow, ids: &[String], linked: bool, place: &Value)
+pub(crate) fn link_items(port: &dyn StorePort, host: &Host, tag: &TagRow, ids: &[String], linked: bool, place: &Value)
     -> Result<Vec<(ItemIdentity, Option<LinkRow>, Option<String>)>, SbError> {
     let found = identities(host, ids)?;
     let rows = tags::link_rows(port, &tag.tag_id, ids)?;

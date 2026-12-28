@@ -101,6 +101,7 @@ impl Host {
     ) -> Result<(Arc<Host>, SchemaReport), String> {
         let started = Instant::now();
         store.define(SCHEMA).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
+        for statements in [crate::face_review::SCHEMA, crate::facial_tag::SCHEMA] { store.define(statements).map_err(|error| format!("Sourcebook Facial schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?; }
         // The Pictures index on library_item (remediation d1): built here once, timed.
         let index_started = Instant::now();
         store.define(&[KIND_INDEX]).map_err(|error| format!("Sourcebook schema failed: {}", voxvulgi_kernel::SbError::from(error).message))?;
