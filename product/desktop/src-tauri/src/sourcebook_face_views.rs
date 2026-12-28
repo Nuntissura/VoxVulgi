@@ -248,8 +248,8 @@ fn person_items(host: &Host, input: PersonQuery) -> Result<Value, SbError> {
 fn expected_person(host: &Host, workspace: &str, subject: &str) -> Result<Option<Person>, SbError> {
     let mut mapped: Vec<Person> = read_store_rows(
         host.port(),
-        &format!("{PERSON_ROWS} AND <string>mapped_subject = $subject LIMIT 2;"),
-        json!({"workspace":workspace,"subject":subject}),
+        &format!("{PERSON_ROWS} AND <string>mapped_subject = string::slice($subject, 1) LIMIT 2;"),
+        json!({"workspace":workspace,"subject":format!("~{subject}")}),
     )?;
     Ok(if mapped.len() == 1 {
         mapped.pop()
@@ -260,9 +260,12 @@ fn expected_person(host: &Host, workspace: &str, subject: &str) -> Result<Option
 
 fn job_bucket_ids(host: &Host, subject: &str, task: &str) -> Result<Vec<String>, SbError> {
     host.check_bucket_subject(subject)?;
+    let subject = format!("~{subject}");
+    let task = format!("~{task}");
     let rows: Vec<String> = read_store_rows(
         host.port(),
-        "SELECT VALUE body FROM sb_named_task WHERE subject_id = $subject AND task_id = $task
+        "SELECT VALUE body FROM sb_named_task
+         WHERE subject_id = string::slice($subject, 1) AND task_id = string::slice($task, 1)
          ORDER BY revision DESC LIMIT 1;",
         json!({"subject":subject,"task":task}),
     )?;
@@ -274,8 +277,9 @@ fn job_bucket_ids(host: &Host, subject: &str, task: &str) -> Result<Vec<String>,
     let adopt_legacy = row["task"]["adopted"] == true;
     read_store_rows(
         host.port(),
-        "SELECT VALUE <string>record::id(id) FROM sb_requirement WHERE subject_id = $subject
-         AND (task_id = $task OR (task_id = NONE AND $adopt_legacy)) LIMIT 201;",
+        "SELECT VALUE <string>record::id(id) FROM sb_requirement
+         WHERE subject_id = string::slice($subject, 1)
+         AND (task_id = string::slice($task, 1) OR (task_id = NONE AND $adopt_legacy)) LIMIT 201;",
         json!({"subject":subject,"task":task,"adopt_legacy":adopt_legacy}),
     )
 }
