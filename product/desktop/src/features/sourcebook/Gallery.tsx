@@ -6,9 +6,12 @@ import { readFavourites } from "../../shared/favourites";
 import { galleryTileLoader, type TileHandle } from "../../shared/tiles/tileLoader";
 import { galleryTiles } from "../../shared/tiles/tilesSettled";
 import { BulkRunLine, useTagRuns, type RunTarget } from "./BulkRunLine";
-import { BucketBar } from "./BucketBar";
+import { BucketBar, type BucketChoice } from "./BucketBar";
 import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFolderBar";
+import { FaceBatchReview } from "./FaceBatchReview";
+import { FaceGroupReview } from "./FaceGroupReview";
 import { faceReadAction } from "./FaceReview";
+import { MAX_GROUP_ITEMS, MIN_GROUP_ITEMS } from "./faceReviewApi";
 import { GalleryPeopleSearch } from "./FaceReviewSearch";
 import { GalleryTile } from "./GalleryTile";
 import { SelectionBar, type SelectionAction } from "./SelectionBar";
@@ -405,6 +408,10 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
   const [drawer, setDrawer] = useState<TagKind | null>(null);
   const [buckets, setBuckets] = useState(!!initialBucketId);
   const [peopleSearch, setPeopleSearch] = useState(false);
+  const [groupIds, setGroupIds] = useState<string[]>();
+  const [batchIds, setBatchIds] = useState<string[]>();
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [bucketChoices, setBucketChoices] = useState<readonly BucketChoice[]>([]);
   const runs = useTagRuns(gallery.request, gallery.catalogState, (what) => {
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
     if (what.hidden) gallery.clearPicks();
@@ -453,6 +460,15 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
       return toSourcebookError(error).message;
     }
   };
+  const galleryRunBusy = runs.running || runs.state.step === "confirm";
+  const selectionChanged = (ids: readonly string[]) => ids.length !== gallery.picked.size || ids.some(id => !gallery.picked.has(id));
+  const batchButton = <button type="button" aria-expanded={batchOpen} disabled={batchOpen || galleryRunBusy}
+    {...faceReadAction("batch-open")} onClick={() => {
+      setGroupIds(undefined);
+      setPeopleSearch(false);
+      if (!batchIds) setBatchIds([...gallery.picked]);
+      setBatchOpen(true);
+    }}>Face batches</button>;
   return <>
     <div className="sb-strip">
       <div className="sb-seg" role="group" aria-label="Kind">
@@ -479,7 +495,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
         />
       </label>
       <button type="button" aria-expanded={peopleSearch} {...faceReadAction("gallery-people")}
-        onClick={() => setPeopleSearch(current => !current)}>People</button>
+        onClick={() => { setBatchOpen(false); setGroupIds(undefined); setPeopleSearch(current => !current); }}>People</button>
       <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
       {gallery.subjectId && <button type="button" data-agent-action-id="sb-gallery-research" data-agent-effect-class="read_only"
         onClick={() => gallery.subjectId && onResearch(gallery.subjectId)}>View research</button>}
@@ -491,6 +507,14 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
       <WhenMenu gallery={gallery} />
       <WhereMenu gallery={gallery} />
       <button type="button" aria-pressed={gallery.selecting} data-agent-action-id={SB_IDS.select} data-agent-effect-class="read_only" onClick={gallery.toggleSelecting}>Select</button>
+      {gallery.picked.size > 0 && <button type="button" aria-expanded={!!groupIds} title="Select 3–16 pictures to compare their existing face evidence"
+        disabled={runs.running || gallery.picked.size < MIN_GROUP_ITEMS || gallery.picked.size > MAX_GROUP_ITEMS}
+        {...faceReadAction("groups-open")} onClick={() => {
+          setBatchOpen(false);
+          setPeopleSearch(false);
+          setGroupIds([...gallery.picked]);
+        }}>Review unnamed groups</button>}
+      {batchButton}
       <button type="button" className="sb-toggle" aria-pressed={buckets} data-agent-action-id="sourcebook.buckets.toggle" data-agent-effect-class="read_only" onClick={() => { if (buckets) onBucket(""); setBuckets(!buckets); }}>Buckets</button>
       <span className="sb-count" role="status" data-testid="sb-gallery-count">{countText}</span>
       <span className="sb-spacer" />
@@ -525,12 +549,18 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
     {peopleSearch && visible && !gallery.viewer && <GalleryPeopleSearch />}
     <FacialFolderBar facial={facial} />
     {buckets && <BucketBar onSelect={onBucket} initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
-      busy={runs.running || runs.state.step === "confirm"}
+      busy={galleryRunBusy} onBuckets={setBucketChoices}
       onTag={(ids, bucketLabel) => runs.ask({ action: "link", tagKind: "tag", bucketLabel, target: { kind: "selection", ids } })}
       onChange={() => { gallery.refreshView(); void gallery.subjects.refresh(); }} />}
     {gallery.picked.size > 0
       ? <SelectionBar count={gallery.picked.size} busy={runs.running} onAction={onSelection} onClear={gallery.clearPicks} inBook={inBook} />
       : <FilterLine catalog={gallery.catalogState} tagIds={gallery.tagIds} albumId={gallery.albumId} onRemove={gallery.removeFilter} onClear={gallery.clearFilters} subject={gallery.subjectId ? { id: gallery.subjectId, label: gallery.subjectLabel(gallery.subjectId) } : null} source={gallery.source} onRemoveSubject={gallery.removeSubject} onRemoveSource={gallery.removeSource} book={book} />}
+    {groupIds && visible && !gallery.viewer && <FaceGroupReview itemIds={groupIds}
+      selectionChanged={selectionChanged(groupIds)} close={() => setGroupIds(undefined)} />}
+    {batchIds && <FaceBatchReview itemIds={batchIds} catalog={gallery.catalogState} subjects={gallery.subjectsState} buckets={bucketChoices}
+      visible={batchOpen && visible && !gallery.viewer} selectionChanged={selectionChanged(batchIds)} otherRun={galleryRunBusy}
+      onChanged={() => { gallery.refreshView(); void gallery.catalog.refresh(); void gallery.subjects.refresh(); }}
+      close={() => { setBatchOpen(false); setBatchIds(undefined); }} />}
     <BulkRunLine runs={runs} catalog={gallery.catalogState} subjects={gallery.subjectsState} />
     {gallery.eventFiltered && gallery.picked.size === 0 ? <EventFilterLine gallery={gallery} own={!(gallery.tagIds.length || gallery.albumId || gallery.subjectId || gallery.source)} /> : null}
     {inBook && gallery.kind === "hidden" ? <p className="sb-notice sb-muted" data-testid="sb-book-hidden-note">Hidden in the book of {gallery.subjectLabel(gallery.subjectId)}. Open an item for “Show in this book again” or “Show again”.</p> : null}

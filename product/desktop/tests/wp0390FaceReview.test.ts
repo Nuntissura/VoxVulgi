@@ -22,6 +22,7 @@ const source = (): FaceItem => ({
 });
 let item: FaceItem;
 let failApply: boolean;
+let groupsIncomplete: boolean;
 installTauri(dom, createFake(), {
   sourcebook_invoke(args) {
     const { command, input, operationId } = args as typeof calls[number];
@@ -34,6 +35,22 @@ installTauri(dom, createFake(), {
       if (input.person_id) return { items: [{ item_id: item.item_id, title: "Group photo" }] };
       return item;
     }
+    if (command === `${route}.groups`) {
+      const [first, second, third] = input.item_ids as string[];
+      return groupsIncomplete ? {
+        status: "incomplete", item_count: 3, evaluated_items: 2, groups: [],
+        excluded: [{ item_id: third, reason: "analysis_stale_or_incomplete" }],
+      } : {
+        status: "ready", item_count: 3, evaluated_items: 3, excluded: [],
+        groups: [{ group_id: "group-a", members: [first, second, third].map((item_id, index) => ({
+          item_id, face_id: `face-${index}`, source_revision: "before", region: [.25, .25, .25, .25],
+        })) }],
+      };
+    }
+    if (command === "sourcebook.gallery.rows") return {
+      rows: [{ id: (input.item_ids as string[])[0], media_path: "D:\\fixture\\picture.jpg", kind: "image", scrape_id: "after" }],
+      missing: [], elapsed_ms: 0,
+    };
     if (command === `${route}.preview`) return { preview_id: "preview-1", affected: [
       { kind: "placement", id: "face-a", summary: "Confirm the selected face for Ada." },
     ] };
@@ -50,6 +67,7 @@ installTauri(dom, createFake(), {
 });
 
 const { cleanup, fireEvent, render, waitFor } = await import("@testing-library/react");
+const { FaceGroupReview } = await import("../src/features/sourcebook/FaceGroupReview.tsx");
 const { FaceReview } = await import("../src/features/sourcebook/FaceReview.tsx");
 const { GalleryPeopleSearch, JobFaceReview } = await import("../src/features/sourcebook/FaceReviewSearch.tsx");
 
@@ -57,6 +75,7 @@ beforeEach(() => {
   item = source();
   calls.length = 0;
   failApply = false;
+  groupsIncomplete = false;
 });
 afterEach(cleanup);
 
@@ -125,6 +144,27 @@ test("selective undo previews the chosen current facts and excludes later edits"
     action: { kind: "undo", operation_id: "saved-op", facts: ["face.face-a"] },
   });
   assert.equal(calls.some(call => call.command.endsWith(".apply")), false);
+});
+
+test("unnamed grouping reads the frozen pictures and leaves incomplete evidence for review", async () => {
+  const itemIds = ["page-1-picture", "page-2-picture", "page-3-picture"];
+  const ui = render(createElement(FaceGroupReview, { itemIds, selectionChanged: true, close() {} }));
+  assert.ok(await ui.findByText("3 of 3 pictures evaluated."));
+  assert.ok(ui.getByText("3 similar faces"));
+  assert.ok(ui.getByText(/Gallery selection changed/));
+  assert.deepEqual(calls.map(call => call.input), [{ item_ids: itemIds }]);
+
+  fireEvent.click(ui.getByRole("button", { name: "Picture 1" }));
+  assert.ok(await ui.findByText("The original changed. Refresh the group results."));
+  assert.deepEqual(calls[1].input, { item_ids: [itemIds[0]], query: null, subject_id: null, source_key: null });
+
+  groupsIncomplete = true;
+  fireEvent.click(ui.getByRole("button", { name: "Refresh results" }));
+  assert.ok(await ui.findByText(/2 of 3 pictures evaluated/));
+  assert.ok(ui.getByText(/Picture 3 · Review or refresh/));
+  assert.equal(ui.queryByText("3 similar faces"), null);
+  assert.deepEqual(calls.map(call => call.command), [`${route}.groups`, "sourcebook.gallery.rows", `${route}.groups`]);
+  assert.deepEqual(calls[2].input, { item_ids: itemIds });
 });
 
 test("identity review reads the named job only after opening and labels a possible wrong person", async () => {

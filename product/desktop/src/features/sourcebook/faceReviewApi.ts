@@ -20,6 +20,16 @@ export type FaceObservation = FaceReference & {
   exemplar_eligible?: boolean;
 };
 export type FaceGroup = { group_id: string; label?: string; face_ids: string[] };
+export type GroupMember = { item_id: string; face_id: string; source_revision: string; region: FaceRegion };
+export type GroupReview = {
+  status: "ready" | "incomplete";
+  item_count: number;
+  evaluated_items: number;
+  excluded: { item_id: string; reason: string }[];
+  groups: { group_id: string; members: GroupMember[] }[];
+};
+export const MIN_GROUP_ITEMS = 3;
+export const MAX_GROUP_ITEMS = 16;
 export type FaceOperation = {
   operation_id: string;
   summary?: string;
@@ -72,6 +82,8 @@ const read = <T>(input: unknown) => sourcebookInvoke<T>(`${route}.get`, input, {
 });
 
 export const readFaces = (itemId: string) => read<FaceItem>({ item_id: itemId });
+export const readFaceGroups = (itemIds: readonly string[]) =>
+  sourcebookInvoke<GroupReview>(`${route}.groups`, { item_ids: itemIds });
 export const readJobFaces = (subjectId: string, jobId: string, cursor?: string) =>
   read<JobFaces>({ subject_id: subjectId, job_id: jobId, ...(cursor && { cursor }) });
 export const readFacePeople = (query: string, cursor?: string) => read<{ people: FacePerson[]; next_cursor?: string | null }>(

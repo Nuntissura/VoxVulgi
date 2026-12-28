@@ -4,6 +4,7 @@ import { MAX_SELECTION, newOperationId, toSourcebookError } from "./sourcebookAp
 import { labelOf, sortedSubjects, subjectLabel, type SubjectCatalogState } from "./subjectCatalog";
 
 type Bucket = { id: string; label: string; subject_id: string | null; criterion: string; count: number; credited: number; target: number };
+export type BucketChoice = Pick<Bucket, "id" | "label" | "subject_id">;
 type Snapshot = {
   buckets: Bucket[];
   items: { item_id: string; bucket_id: string | null; revision: number }[];
@@ -14,13 +15,15 @@ const control = (id: string, kind?: "select" | "text", effect = "read_only") => 
   "data-agent-action-id": "sourcebook.buckets." + id, "data-agent-effect-class": effect, "data-agent-input-kind": kind,
 });
 
-export function BucketBar({ initialBucketId = "", onSelect, picked, subjects, subjectId, busy, onTag, onChange }: {
+export function BucketBar({ initialBucketId = "", onSelect, picked, subjects, subjectId, busy, onTag, onChange, onBuckets }: {
   initialBucketId?: string; onSelect?: (id: string) => void; picked: ReadonlySet<string>; subjects: SubjectCatalogState; subjectId: string | null;
   busy: boolean; onTag: (ids: string[], label: string) => void; onChange: () => void;
+  onBuckets?: (buckets: readonly BucketChoice[]) => void;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [selected, setSelected] = useState(initialBucketId);
   useEffect(() => { onSelect?.(selected); }, [onSelect, selected]);
+  useEffect(() => { if (snapshot) onBuckets?.(snapshot.buckets); }, [onBuckets, snapshot]);
   const [edit, setEdit] = useState<Edit>();
   const [label, setLabel] = useState("");
   const [criterion, setCriterion] = useState("");

@@ -1,11 +1,13 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { MediaLibraryPlayback } from "../../components/archiver/MediaLibraryPlayback";
 import { FaceReview, faceReadAction, faceStateLabel } from "./FaceReview";
+import { FaceRegions, type FaceRegionMark } from "./FaceRegions";
+import type { GalleryRowsAnswer } from "./galleryCollection";
+import { mediaKind } from "./galleryModel";
 import { readFacePeople, readJobFaces, readPersonFaces, type FacePerson, type FaceSearchItem } from "./faceReviewApi";
-import { toSourcebookError } from "./sourcebookApi";
+import { sourcebookInvoke, sourcebookRequestId, toSourcebookError } from "./sourcebookApi";
 
-function useFacePage<T extends { next_cursor?: string | null }>(read: (cursor?: string) => Promise<T>) {
+export function useFacePage<T extends { next_cursor?: string | null }>(read: (cursor?: string) => Promise<T>) {
   const [cursors, setCursors] = useState<string[]>([]);
   const [result, setResult] = useState<T>();
   const [refresh, setRefresh] = useState(0);
@@ -25,7 +27,7 @@ function useFacePage<T extends { next_cursor?: string | null }>(read: (cursor?: 
     refresh: () => setRefresh(current => current + 1) };
 }
 
-function FacePages({ scope, index, next, previous, refresh }: {
+export function FacePages({ scope, index, next, previous, refresh }: {
   scope: string; index: number; next?: () => void; previous?: () => void; refresh: () => void;
 }) {
   return <div className="sb-face-toolbar">
@@ -38,29 +40,39 @@ function FacePages({ scope, index, next, previous, refresh }: {
   </div>;
 }
 
-function FaceReviewPicture({ item }: { item: FaceSearchItem }) {
+export function FaceReviewPicture({ item, groupMark, reviewOnly = false }: {
+  item: FaceSearchItem; groupMark?: FaceRegionMark & { sourceRevision: string }; reviewOnly?: boolean;
+}) {
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     let active = true;
-    invoke<{ id: string; media_path: string }>("library_get", { itemId: item.item_id }).then(row => {
+    const route = "sourcebook.gallery.rows";
+    sourcebookInvoke<GalleryRowsAnswer>(route, { item_ids: [item.item_id], query: null, subject_id: null, source_key: null },
+      { requestId: sourcebookRequestId(route, "faces") }).then(reply => {
       if (!active) return;
-      if (row.id !== item.item_id || !row.media_path) {
+      const row = reply.rows.find(entry => entry.id === item.item_id);
+      if (!row?.media_path || mediaKind(row) !== "image") {
         setError("The original is unavailable.");
+        return;
+      }
+      if (groupMark && row.scrape_id !== groupMark.sourceRevision) {
+        setError("The original changed. Refresh the group results.");
         return;
       }
       setPath(row.media_path);
     }).catch(() => { if (active) setError("Could not read the original picture."); });
     return () => { active = false; };
-  }, [item.item_id]);
+  }, [item.item_id, groupMark?.sourceRevision]);
 
   return <>
     <div className="sb-face-picture" ref={setStage}>
       {path ? <MediaLibraryPlayback itemId={item.item_id} path={path} mediaKind="image" />
         : error ? <p role="alert">{error}</p> : <p role="status">Opening picture…</p>}
     </div>
-    <FaceReview itemId={item.item_id} stage={stage} />
+    {groupMark && path && <FaceRegions stage={stage} marks={[groupMark]} />}
+    {!groupMark && !reviewOnly && <FaceReview itemId={item.item_id} stage={stage} />}
   </>;
 }
 
