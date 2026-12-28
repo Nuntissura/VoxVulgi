@@ -2,7 +2,7 @@
   "id": "WP-0390",
   "version": 1,
   "title": "Sourcebook adopts Facial for per-face review and filing",
-  "status": "IN_PROGRESS",
+  "status": "DONE",
   "owner": "Codex",
   "created": "2026-12-28",
   "contract_state": "ACTIVE",
@@ -46,8 +46,8 @@
       "covers": [
         "A01"
       ],
-      "status": "IN_PROGRESS",
-      "progress": "The d011cc60 candidate passed the isolated 0.2.1 packaged inference and exact standalone geometry check on Tract .23.5. Refusals, detector-only use without the embedder and pre-Facial binary rollback passed with 26 canonical tables and the original bytes intact. Independent release review and exact published consumption remain open."
+      "status": "DONE",
+      "progress": "Both independently reviewed assets published at revision 4 and 0.1.0 at af604f82. Fresh Portal readback verified VoxVulgi first adoption at pin generation 1 and host 11b31a0. The rebuilt 0.2.1 runtime consumed all exact locked packages and passed inference, reviewed exemplar, rollback and reopen with original bytes and 28 checked tables intact."
     },
     {
       "id": "WP-0390-MT-02",
@@ -55,8 +55,8 @@
       "covers": [
         "A02"
       ],
-      "status": "IN_PROGRESS",
-      "progress": "The 90B2 package passed the conservative group and named-job scenarios, Person and Look readback, manual correction, merge and split, conflict refusal, restart and isolated rollback. A separate disposable functional profile verified affirmative Same, Different and Not sure on a real model candidate, with selective undo after reanalysis on the same face record. Native viewport captures aligned all three overlays. Conservative unnamed-group review returned no supported group in the tested fixture."
+      "status": "DONE",
+      "progress": "The packaged group and named-job scenarios verified People and Looks, the same image in both people searches, manual correction, merge and split, conflict refusal, restart and selective undo. A disposable approved test configuration exercised affirmative Same, Different and Not sure on a real model candidate. Native viewport captures aligned all three overlays. The normal unnamed-group run abstained on the four tested stills. Accuracy is outside this proof."
     },
     {
       "id": "WP-0390-MT-03",
@@ -64,8 +64,8 @@
       "covers": [
         "A03"
       ],
-      "status": "IN_PROGRESS",
-      "progress": "The 9D97 package repeated the frozen cross-page selection, recovery after Windows rename denial, and selective filing undo with original bytes, other links and credits intact. The packaged visual replay verified the full batch controls and row reveal at 800 by 600 and 1280 by 900. Validation against the final published pin remains open."
+      "status": "DONE",
+      "progress": "The exact published 8D127B0E package froze the cross-page selection, excluded the late original and verified the four proposal states. A Windows rename denial left one resumable filing and an independent stale change remained held. After resume, selective filing undo preserved bytes, unrelated links, review and original credit. Nested row reveal and all preview controls were visually verified at 800 by 600 and 1280 by 900."
     },
     {
       "id": "WP-0390-MT-04",
@@ -74,8 +74,8 @@
         "A01",
         "A04"
       ],
-      "status": "IN_PROGRESS",
-      "progress": "Packaged capability discovery, manual region preview, stale recovery and credential and actor refusals passed with 30 canonical tables unchanged. Native compositor captures and canonical readback on the 711E package verified the compact People fix at 800 by 600 and 1280 by 900. Guarded release approval and first published adoption remain open."
+      "status": "DONE",
+      "progress": "The isolated packaged agent/manual proof passed capability discovery, no-model fallback, manual regions, stale recovery and credential and actor refusals. Native People captures verified the compact interface. The published rebuild differed from the visually checked package only in timestamps and PDB signature. Exact adoption and quiet runtime rollback passed. The assigned version and release changelog passed the build identity check."
     }
   ],
   "proof": "Use PROOF_STANDARD.md and build_rules.md. Record exact package and source pin, resolved dependencies, host executable hash and version, capabilities/manual, scoped visual evidence at 800×600 and a larger viewport, replay and restart, independent canonical face, media, relation, home, filing, review and credit readback, rollback and Portal evidence in product/desktop/build_target/tool_artifacts/wp_runs/WP-0390/summary.md and companion evidence. Synchronize board, packet and microtask states on proof."
