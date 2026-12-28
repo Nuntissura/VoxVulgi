@@ -9,8 +9,8 @@ type TaskList = { tasks: Task[]; brief_revision: number };
 type Edit = { action: "create" | "rename" | "adopt"; title: string; operationId: string };
 const submitLabels = { create: "Create task", rename: "Save name", adopt: "Link brief" };
 
-export function TaskManager({ onOpenBucket, subjectId, taskId, onSelect, position, onPosition, saving, setSaving }: {
-  onOpenBucket: (id: string) => void; subjectId: string; taskId: string; onSelect: (id: string) => void;
+export function TaskManager({ onOpenBucket, subjectId, individual, taskId, onSelect, position, onPosition, saving, setSaving }: {
+  onOpenBucket: (id: string) => void; subjectId: string; individual: boolean; taskId: string; onSelect: (id: string) => void;
   position: ResearchPosition; onPosition: (next: ResearchPosition) => void;
   saving: boolean; setSaving: (value: boolean) => void;
 }) {
@@ -111,7 +111,7 @@ export function TaskManager({ onOpenBucket, subjectId, taskId, onSelect, positio
         onClick={() => { setEdit(undefined); setError(""); }}>Cancel</button>
     </form>}
     {error && <p role="alert">{error} Refresh tasks to see the latest saved names.</p>}
-    {(!taskId || selected) && <SubjectDig taskLabels={labels} key={taskId} subjectId={subjectId} task={selected ? { id: taskId, onOpenBucket, saving, setSaving, editing: !!edit, isolated } : undefined}
+    {(!taskId || selected) && <SubjectDig taskLabels={labels} key={taskId} subjectId={subjectId} task={selected ? { id: taskId, onOpenBucket, saving, setSaving, editing: !!edit, isolated, individual } : undefined}
       position={position} onPosition={onPosition} />}
   </>;
 }

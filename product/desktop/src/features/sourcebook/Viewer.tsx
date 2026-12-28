@@ -14,6 +14,7 @@ import { ViewerBookButton, ViewerBookStatus, ViewerWhoRows, useViewerWho } from 
 import { SB_IDS, SLIDESHOW_INTERVAL_MS, hasTile, itemTitle, kindWord, mediaKind, nextSlideshowIndex, viewerFacts } from "./galleryModel";
 import { setHiddenEverywhere, toSourcebookError } from "./sourcebookApi";
 import { isFullRow } from "./galleryCollection";
+import { FaceReview, faceReadAction } from "./FaceReview";
 
 type SaveState = { itemId: string; state: "saving" | "saved" | "error"; message?: string } | null;
 type HideState = { itemId: string; state: "saving" | "hidden" | "shown" | "error"; message?: string } | null;
@@ -31,6 +32,8 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
   const full = isFullRow(item);
   const kind = item ? mediaKind(item) : null;
   const stageRef = useRef<HTMLDivElement>(null);
+  const [faceStage, setFaceStage] = useState<HTMLDivElement | null>(null);
+  const [faceReviewItem, setFaceReviewItem] = useState<string>();
   const [playback, setPlayback] = useState<Playback>("loading");
   const [tile, setTile] = useState<TileOutcome | null>(null);
   const [save, setSave] = useState<SaveState>(null);
@@ -43,7 +46,7 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
   const clearBookStatus = who.clearStatus;
 
   // Moving to another item drops the last save line; only a shrinking result set keeps it (see saveLine).
-  const show = useCallback((index: number, slideshow = false) => { setSave(null); setHide(null); clearBookStatus(); setViewer({ index, slideshow }); }, [setViewer, clearBookStatus]);
+  const show = useCallback((index: number, slideshow = false) => { setSave(null); setHide(null); setFaceReviewItem(undefined); clearBookStatus(); setViewer({ index, slideshow }); }, [setViewer, clearBookStatus]);
   const move = useCallback((delta: number) => {
     if (total <= 0) return;
     show(Math.min(total - 1, Math.max(0, state.index + delta)));
@@ -145,7 +148,9 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
   const facts = item && full ? viewerFacts(item, who.dateFact) : [];
   const position = total > 0 ? { text: `${state.index + 1} / ${gallery.totalText}`, label: `Item ${state.index + 1} of ${gallery.totalText}` }
     : empty ? { text: "0 / 0", label: "No items in this view" } : { text: "… / …", label: "Loading items" };
-  return <div className="sb-viewer" role="dialog" aria-modal="true" aria-label="Viewer" data-testid="sb-viewer" data-no-drag="true" data-slideshow={state.slideshow ? "on" : "off"}>
+  const faceAllowed = !!item && kind === "image" && !state.slideshow;
+  const faceOpen = faceAllowed && faceReviewItem === item?.id;
+  return <div className={faceAllowed ? "sb-viewer sb-viewer-with-faces" : "sb-viewer"} role="dialog" aria-modal="true" aria-label="Viewer" data-testid="sb-viewer" data-no-drag="true" data-slideshow={state.slideshow ? "on" : "off"}>
     <div className="sb-viewer-top">
       <span className="sb-viewer-title">{item ? itemTitle(item) : empty ? "Nothing to show" : "Loading…"}</span>
       <span className="sb-spacer" />
@@ -155,6 +160,8 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
       {scope ? <span className="sb-viewer-album" data-testid="sb-viewer-scope">{scope}</span> : null}
       <span className="sb-spacer" />
       <button type="button" aria-pressed={state.slideshow} disabled={empty} data-agent-action-id={SB_IDS.viewerSlideshow} data-agent-effect-class="read_only" onClick={() => show(state.index, !state.slideshow)}>{state.slideshow ? "❚❚ Pause" : "▶ Slideshow"}</button>
+      {faceAllowed && <button type="button" aria-expanded={faceOpen} {...faceReadAction("viewer")}
+        onClick={() => setFaceReviewItem(faceOpen ? undefined : item?.id)}>{faceOpen ? "Close face review" : "Review faces"}</button>}
       <button type="button" className="sb-help-btn" aria-label="Help for the viewer" aria-expanded={helpOpen} data-agent-action-id={SB_IDS.viewerHelp} data-agent-effect-class="read_only" onClick={() => setHelpOpen((open) => !open)}>?</button>
       <button type="button" aria-label="Close viewer" data-agent-action-id={SB_IDS.viewerClose} data-agent-effect-class="read_only" onClick={close}>✕ Close</button>
     </div>
@@ -162,7 +169,7 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
     {/* /agent/ui_audit reports data-testid elements with their class_name, so the playback state is readable there as sb-playback-<state>. */}
     <div className={`sb-viewer-stage sb-playback-${playback}`} ref={stageRef} data-testid="sb-viewer-stage" data-playback-state={playback}>
       <button type="button" className="sb-navbtn" aria-label="Previous" disabled={state.index <= 0 || total === 0} data-agent-action-id={SB_IDS.viewerPrevious} data-agent-effect-class="read_only" onClick={() => move(-1)}>‹</button>
-      <div className="sb-viewer-media" key={item?.id ?? `pending-${state.index}`}>
+      <div className="sb-viewer-media" key={item?.id ?? `pending-${state.index}`} ref={setFaceStage}>
         {tile?.state === "loaded" ? <img className="sb-viewer-tile" src={tile.url} alt="" draggable={false} /> : null}
         {!item ? <p role="status" className="sb-viewer-wait">{empty ? "Nothing left to show in this view." : "Loading…"}</p>
           : kind === "other" ? <span className="sb-no-preview"><span>No preview</span><span>{word}</span></span>
@@ -170,7 +177,7 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
       </div>
       <button type="button" className="sb-navbtn" aria-label="Next" disabled={state.index >= total - 1} data-agent-action-id={SB_IDS.viewerNext} data-agent-effect-class="read_only" onClick={() => move(1)}>›</button>
     </div>
-    <div className="sb-viewer-meta">
+    {faceOpen && item ? <FaceReview key={item.id} itemId={item.id} stage={faceStage} className="sb-viewer-face-panel" /> : <div className="sb-viewer-meta">
       <div className="sb-viewer-about">
       {item && !full ? <p className="sb-viewer-wait" role="status" data-testid="sb-viewer-details-wait">{gallery.status.fullError ? `Could not load the details: ${gallery.status.fullError}` : "Loading details…"}</p> : null}
       {item ? <ViewerWhoRows who={who} /> : null}
@@ -205,6 +212,6 @@ export function Viewer({ gallery, scope }: { gallery: GalleryState; scope?: stri
         {item && kind === "video" ? <button type="button" onClick={() => void openPathBestEffort(item.media_path).catch((error: unknown) => setOpenError(String(error)))}>Open in your player</button> : null}
         {openError ? <span className="sb-saveerror" role="alert">{openError}</span> : null}
       </div>
-    </div>
+    </div>}
   </div>;
 }

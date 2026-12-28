@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { newOperationId, toSourcebookError } from "./sourcebookApi";
 import { shownLink, type SourcesListAnswer } from "./sourcesApi";
+import { JobFaceReview } from "./FaceReviewSearch";
 
 type Requirement = {
   revision: number; criterion: string; label: string; target: number; credited: number; bucket_id: string;
@@ -10,7 +11,7 @@ type Requirement = {
 type Brief = { revision: number; requirements: Requirement[]; sources?: SourcesListAnswer };
 export type RequirementTask = {
   id: string; onOpenBucket: (id: string) => void; saving: boolean; setSaving: (value: boolean) => void;
-  editing: boolean; isolated: boolean;
+  editing: boolean; isolated: boolean; individual: boolean;
 };
 
 export function JobRequirements({ subjectId, task, showEmpty, onSources }: {
@@ -65,6 +66,7 @@ export function JobRequirements({ subjectId, task, showEmpty, onSources }: {
         {!!job.sources?.rows.length && <span style={{ overflowWrap: "anywhere" }}>Known sources · {job.sources.rows.slice(0, 3).map(shownLink).join(" · ")}
           {(job.sources.rows.length > 3 || job.sources.next_cursor) && " …"}</span>}
       </div>
+      {task.individual && <JobFaceReview key={task.id} subjectId={subjectId} jobId={task.id} />}
       {adding && <AddRequirement task={task} subjectId={subjectId} revision={job.revision} onClose={saved => {
         if (saved) setJob({ ...job, ...saved });
         setAdding(false);

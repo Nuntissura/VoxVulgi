@@ -30,7 +30,7 @@ export function TasksTab({ onOpenSources, onOpenBucket, gallery, visible, subjec
         <button type="button" data-agent-action-id="sb-task-retry" data-agent-effect-class="read_only" onClick={() => void subjects.refresh()}>Retry</button></>}
     </div>
     {selected
-      ? <TaskManager onOpenBucket={onOpenBucket} key={subjectId} subjectId={subjectId} taskId={taskId} onSelect={id => onChange(subjectId, id)} saving={saving} setSaving={setSaving}
+      ? <TaskManager onOpenBucket={onOpenBucket} key={subjectId} subjectId={subjectId} individual={selected.kind === "person"} taskId={taskId} onSelect={id => onChange(subjectId, id)} saving={saving} setSaving={setSaving}
           position={position} onPosition={onPosition} />
       : !catalog.error && <p role="status">{!catalog.loaded ? "Reading subjects…" : !catalog.subjects.length ?
         "No subjects yet. Open Subjects to add one." : "Choose a subject to see its requirements, timeline and research leads."}</p>}

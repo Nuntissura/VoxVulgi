@@ -8,6 +8,8 @@ import { galleryTiles } from "../../shared/tiles/tilesSettled";
 import { BulkRunLine, useTagRuns, type RunTarget } from "./BulkRunLine";
 import { BucketBar } from "./BucketBar";
 import { FacialFolderBar, SendToFacialButton, useFacialFolder } from "./FacialFolderBar";
+import { faceReadAction } from "./FaceReview";
+import { GalleryPeopleSearch } from "./FaceReviewSearch";
 import { GalleryTile } from "./GalleryTile";
 import { SelectionBar, type SelectionAction } from "./SelectionBar";
 import { FilterLine, SubjectMenu, useBookOpen, useBookUpdate } from "./SubjectMenu";
@@ -402,6 +404,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
   if (gallery.eventFiltered) facial.begin = async () => gallery.eventNotice(VIEW_RUN_EVENT_TEXT);
   const [drawer, setDrawer] = useState<TagKind | null>(null);
   const [buckets, setBuckets] = useState(!!initialBucketId);
+  const [peopleSearch, setPeopleSearch] = useState(false);
   const runs = useTagRuns(gallery.request, gallery.catalogState, (what) => {
     if (what.tagRetired) gallery.forgetTag(what.tagRetired);
     if (what.hidden) gallery.clearPicks();
@@ -475,6 +478,8 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
           onChange={(event) => gallery.setFindText(event.currentTarget.value)}
         />
       </label>
+      <button type="button" aria-expanded={peopleSearch} {...faceReadAction("gallery-people")}
+        onClick={() => setPeopleSearch(current => !current)}>People</button>
       <SubjectMenu catalog={gallery.subjectsState} active={gallery.subjectId} onChoose={gallery.chooseSubject} onOpen={() => void gallery.subjects.refresh()} />
       {gallery.subjectId && <button type="button" data-agent-action-id="sb-gallery-research" data-agent-effect-class="read_only"
         onClick={() => gallery.subjectId && onResearch(gallery.subjectId)}>View research</button>}
@@ -517,6 +522,7 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
       <button type="button" data-agent-action-id={SB_IDS.slideshow} data-agent-effect-class="read_only" onClick={gallery.startSlideshow}>▶ Slideshow</button>
       <SendToFacialButton facial={facial} />
     </div>
+    {peopleSearch && visible && !gallery.viewer && <GalleryPeopleSearch />}
     <FacialFolderBar facial={facial} />
     {buckets && <BucketBar onSelect={onBucket} initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
       busy={runs.running || runs.state.step === "confirm"}
