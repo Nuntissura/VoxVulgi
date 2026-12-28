@@ -152,7 +152,7 @@ impl Host {
         let op = voxvulgi_kernel::OperationId::try_from(operation)?;
         let ctx = face_review::save_context(request, &op, actor, actor_verified, new_uuid());
         let plan = || facial_tag::plan(self.port(), request, &ctx, |tag| collections::link_items(self.port(), self, tag, std::slice::from_ref(&request.source.source.asset), request.linked, &Value::Null));
-        match items::host_save(self, "sourcebook.facial.tag", &op, actor, actor_verified, cancel, plan, save::OnStale::Conflict)? {
+        match items::host_save(self, "sourcebook.facial.tag", op.as_str(), actor, 1, cancel, plan, save::OnStale::Conflict)? {
             save::SaveResult::Stored(value) => facial_tag::decode_receipt(value),
             save::SaveResult::Applied { .. } => facial_tag::read_receipt(self.port(), &ctx.op_id, actor)?.ok_or_else(|| SbError::new(ErrorCode::StoreRefused, "The Facial tag acknowledgement is unavailable; retry the same operation.")),
         }
@@ -160,7 +160,7 @@ impl Host {
     pub fn save_face_review(&self, request: &face_review::ReviewRequest, operation: &str, actor: &str, actor_verified: bool, cancel: &CancelFlag) -> Result<face_review::Receipt, SbError> {
         let op = voxvulgi_kernel::OperationId::try_from(operation)?;
         let ctx = face_review::save_context(request, &op, actor, actor_verified, new_uuid());
-        let result = items::host_save(self, "sourcebook.facial.review", &op, actor, actor_verified, cancel, || face_review::plan(self.port(), request, &ctx), save::OnStale::Conflict);
+        let result = items::host_save(self, "sourcebook.facial.review", op.as_str(), actor, request.cost(), cancel, || face_review::plan(self.port(), request, &ctx), save::OnStale::Conflict);
         let stored = face_review::reconcile(self.port(), request.workspace(), &ctx);
         if let Ok(Some(ref receipt)) = stored { return Ok(receipt.clone()); }
         result?;
