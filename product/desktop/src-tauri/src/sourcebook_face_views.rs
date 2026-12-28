@@ -119,7 +119,7 @@ fn catalog(
         host.port(),
         &format!(
             "{PERSON_ROWS}
-         AND <string>person > $after
+         AND <string>person > <string>$after
          AND ($query = '' OR string::contains(string::lowercase(display_name), $query))
          ORDER BY person_id LIMIT $limit;"
         ),
@@ -220,11 +220,11 @@ fn person_items(host: &Host, input: PersonQuery) -> Result<Value, SbError> {
         host.port(),
         "SELECT <string>asset AS item_id, content FROM sb_face_review
          WHERE workspace = $workspace AND fact_kind = 'placement' AND active = true
-         AND <string>person = $person AND <string>asset > $after
-         AND type::record('sb_face_review', 'person.' + $person).active = true
-         AND type::record('sb_item', <string>asset).hash = content
-         AND type::record('sb_item', <string>asset).removed != true
-         AND type::record('library_item', <string>asset).file_status = 'available'
+         AND <string>person = <string>$person AND <string>asset > <string>$after
+         AND type::record('sb_face_review', 'person.' + <string>$person).active = true
+         AND type::record('sb_item', asset).hash = content
+         AND type::record('sb_item', asset).removed != true
+         AND type::record('library_item', asset).file_status = 'available'
          AND type::record('sb_face_review', 'face.' + <string>face).active = true
          GROUP BY item_id, content ORDER BY item_id LIMIT $limit;",
         json!({"workspace":workspace,"person":input.person_id,"after":input.cursor,"limit":PAGE_SIZE + 1}),
@@ -303,11 +303,11 @@ fn job_items(host: &Host, input: JobQuery) -> Result<Value, SbError> {
     let rows: Vec<AssetRow> = read_store_rows(
         host.port(),
         "SELECT <string>item_id AS item_id, scrape_id AS content FROM sb_fetched
-         WHERE state = 'registered' AND how = 'stored' AND <string>item_id > $after
+         WHERE state = 'registered' AND how = 'stored' AND <string>item_id > <string>$after
          AND type::record('sb_home', scrape_id).bucket_id IN $buckets
-         AND type::record('sb_item', <string>item_id).hash = scrape_id
-         AND type::record('sb_item', <string>item_id).removed != true
-         AND type::record('library_item', <string>item_id).file_status = 'available'
+         AND type::record('sb_item', item_id).hash = scrape_id
+         AND type::record('sb_item', item_id).removed != true
+         AND type::record('library_item', item_id).file_status = 'available'
          GROUP BY item_id, content ORDER BY item_id LIMIT $limit;",
         json!({"buckets":buckets,"after":input.cursor,"limit":PAGE_SIZE + 1}),
     )?;
@@ -1033,7 +1033,7 @@ fn item_people(
         .collect();
     let rows: Vec<Person> = read_store_rows(
         host.port(),
-        &format!("{PERSON_ROWS} AND <string>person IN $people;"),
+        &format!("{PERSON_ROWS} AND <string>person IN $people.map(|$id| <string>$id);"),
         json!({"workspace":workspace,"people":missing}),
     )?;
     people.extend(
@@ -1058,7 +1058,8 @@ fn hydrate_looks(
     let rows: Vec<PersonLook> = read_store_rows(
         host.port(),
         "SELECT <string>person AS person_id, <string>look AS look_id, display_name AS label FROM sb_face_review
-         WHERE workspace = $workspace AND fact_kind = 'look' AND active = true AND <string>person IN $people
+         WHERE workspace = $workspace AND fact_kind = 'look' AND active = true
+         AND <string>person IN $people.map(|$id| <string>$id)
          ORDER BY look_id LIMIT 201;",
         json!({"workspace":workspace,"people":people.keys().collect::<Vec<_>>()}),
     )?;
