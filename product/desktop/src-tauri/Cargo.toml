@@ -18,6 +18,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+facial-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "af604f82b18ce5240ad4129e3483bc839908d3fd", version = "=0.1.0" }
+facial-kit-inference = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "af604f82b18ce5240ad4129e3483bc839908d3fd", version = "=0.1.0" }
 cui-sort-core = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.2.0" }
 cui-image-manifest = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.1.0" }
 cui-safe-fs = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.1.0" }
@@ -28,6 +30,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 base64 = "0.22"
 hex = "0.4.3"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 png = "0.17"
 raw-window-handle = "0.6"
 regex = "1.11.2"
@@ -51,3 +54,6 @@ windows-core = "=0.61.2"
 tempfile = "3.20.0"
 # Mock windows for the main-window command gate test (WP-0355); adds no package.
 tauri = { version = "2", features = ["test"] }
+
+[patch.crates-io]
+tract-linalg = { git = "https://github.com/Nuntissura/facial.git", rev = "1ca977737c2e05e8eba210cc2d34c21dc700f50b" }

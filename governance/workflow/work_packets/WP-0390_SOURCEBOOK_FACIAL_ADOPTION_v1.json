@@ -75,7 +75,7 @@
         "A04"
       ],
       "status": "IN_PROGRESS",
-      "progress": "Packaged capability discovery, manual region preview, stale recovery and credential and actor refusals passed with 30 canonical tables unchanged. Compact People clipping was repaired at 41b245f and independently verified in Chromium with the committed UI and a stubbed read boundary. The owner paused Cargo builds. Packaged verification of this layout, guarded release approval and first published adoption remain open."
+      "progress": "Packaged capability discovery, manual region preview, stale recovery and credential and actor refusals passed with 30 canonical tables unchanged. Native compositor captures and canonical readback on the 711E package verified the compact People fix at 800 by 600 and 1280 by 900. Guarded release approval and first published adoption remain open."
     }
   ],
   "proof": "Use PROOF_STANDARD.md and build_rules.md. Record exact package and source pin, resolved dependencies, host executable hash and version, capabilities/manual, scoped visual evidence at 800×600 and a larger viewport, replay and restart, independent canonical face, media, relation, home, filing, review and credit readback, rollback and Portal evidence in product/desktop/build_target/tool_artifacts/wp_runs/WP-0390/summary.md and companion evidence. Synchronize board, packet and microtask states on proof."
