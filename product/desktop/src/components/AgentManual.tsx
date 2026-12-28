@@ -10,7 +10,10 @@ export function AgentManual() {
       data-agent-action-id="manual.search" data-agent-effect-class="read_only" data-agent-input-kind="text"
       onChange={event => setQuery(event.target.value)} placeholder="Navigation, downloads, recovery…" />
     <p>This manual and the backend capability catalog share the same product source. Read <code>GET /agent/capabilities</code> for current availability.</p>
-    {manual.topics.filter(matches).map(topic => <section key={topic.title}><h3>{topic.title}</h3><p>{topic.body}</p></section>)}
+    {manual.topics.filter(matches).map(topic => <section key={topic.title}>
+      <h3>{topic.title}</h3>
+      <p style={{ whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{topic.body}</p>
+    </section>)}
     <h3>Navigation, inspection and diagnostics</h3>
     <div style={{ overflowX: "auto" }}><table><thead><tr><th>Route</th><th>Use</th></tr></thead><tbody>
       {manual.endpoints.filter(matches).map(endpoint => <tr key={endpoint.path}><td><code>{endpoint.method} {endpoint.path}</code></td><td>{endpoint.description}</td></tr>)}
