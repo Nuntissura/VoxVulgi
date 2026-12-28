@@ -10,6 +10,13 @@ use voxvulgi_kernel::{store_ext::read_last, ErrorCode, SbError, StorePort};
 
 use crate::rows::normal_item_id;
 
+#[path = "filing_checked.rs"]
+mod checked;
+pub use checked::{
+    confirm_sorter, move_readback, move_status, preview_move, preview_undo, BookLink, FilingPreview, LinkAction, LinkChange,
+    LinkPreview, MoveReadback, MoveReceipt, MoveState, UndoPreview,
+};
+
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Request {
     item_id: String,
@@ -21,6 +28,12 @@ struct Request {
     old_subject_id: Option<String>,
     #[serde(default)]
     undo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checked: Option<FilingPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undo_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    actor_verified: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -30,6 +43,8 @@ struct Intent {
     ext: String,
     old: String,
     new: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checked_receipt: Option<MoveReceipt>,
 }
 
 fn conflict() -> SbError {
@@ -72,10 +87,11 @@ LET $owner = SELECT VALUE item_id FROM sb_item WHERE hash = $hash AND removed !=
 LET $captures = SELECT VALUE fetch_id FROM sb_fetched WHERE scrape_id = $hash AND state = 'registered'
     AND how = 'stored' AND <string>item_id = <string>$item AND store_path = string::slice($prev, 1);
 LET $subjects = SELECT VALUE subject_id FROM $links.map(|$s| type::record('sb_subject', $s)) WHERE sb_state = 'active';
-LET $can_move = array::len($items) = 1 AND $items[0].media_path = $old_path AND <string>$items[0].vv_id = <string>$item
+LET $can_restore = array::len($items) = 1 AND $items[0].media_path = $old_path AND <string>$items[0].vv_id = <string>$item
     AND ($items[0].file_status ?? 'available') = 'available'
-    AND array::len($owner) = 1 AND array::len($captures) > 0 AND array::len($subjects) = array::len($links)
+    AND array::len($owner) = 1 AND array::len($captures) > 0
     AND ($home.revision ?? 0) = $expected;
+LET $can_move = $can_restore AND array::len($subjects) = array::len($links);
 ";
 
 const RESERVE: &str = r"
@@ -122,34 +138,91 @@ RETURN $ready;
 ";
 
 impl Intent {
-    fn save(&self, port: &dyn StorePort, root: &Path, sql: &str) -> Result<(), SbError> {
+    fn params(&self, root: &Path) -> Result<Value, SbError> {
         let r = &self.request;
         let base = std::fs::canonicalize(root).map_err(review)?;
         let path = |name: &str| format!("~{}", name.split('/').fold(base.clone(), |dir, part| dir.join(part)).to_string_lossy());
         let mut links = Vec::from_iter(r.subject_id.iter().chain(&r.old_subject_id));
         links.dedup();
         let book = |id: &Option<String>| id.as_ref().map(|s| voxvulgi_subjects::rows::book_key(s, &r.item_id));
-        let params = json!({
+        let mut params = json!({
             "hash": self.hash, "digest": key(&r.operation_id), "payload": format!("~{}", serde_json::to_string(self).map_err(review)?),
             "before": path(&self.old), "after": path(&self.new), "prev": format!("~{}", self.old), "dest": format!("~{}", self.new),
             "expected": r.revision, "item": r.item_id, "bucket": r.bucket_id, "links": links, "undo": r.undo,
             "former": r.old_subject_id, "target": r.subject_id, "former_key": book(&r.old_subject_id), "target_key": book(&r.subject_id)
         });
+        if let (Some(preview), Some(receipt)) = (&r.checked, &self.checked_receipt) {
+            let fence: Vec<_> = preview.links.iter().map(|link| json!({
+                "key": voxvulgi_subjects::rows::book_key(&link.current.subject_id, &r.item_id),
+                "current": link.current,
+            })).collect();
+            let changes: Vec<_> = receipt.links.iter().map(|change| {
+                let mut field_saves = BTreeMap::new();
+                if change.before.added != change.after.added || change.before.in_book != change.after.in_book {
+                    field_saves.insert("book_basis", key(&r.operation_id));
+                }
+                if change.before.hidden != change.after.hidden || change.before.revision.is_none() {
+                    field_saves.insert("book_hidden", key(&r.operation_id));
+                }
+                json!({"key": voxvulgi_subjects::rows::book_key(&change.after.subject_id, &r.item_id),
+                    "after": change.after, "field_saves": field_saves})
+            }).collect();
+            let mut pending = receipt.clone();
+            pending.state = MoveState::Pending;
+            pending.after_revision = None;
+            params["from_bucket"] = json!(receipt.from_bucket);
+            params["book_fence"] = json!(fence);
+            params["book_changes"] = json!(changes);
+            params["pending_receipt"] = json!(pending);
+            params["completed_receipt"] = json!(receipt);
+            let mut cancelled = pending;
+            cancelled.state = MoveState::Conflict;
+            params["cancelled_receipt"] = json!(cancelled);
+        }
+        Ok(params)
+    }
+
+    fn save(&self, port: &dyn StorePort, root: &Path, sql: &str) -> Result<(), SbError> {
+        let params = self.params(root)?;
+        let statement = if self.checked_receipt.is_some() {
+            checked::statement(sql)
+        } else {
+            format!("{CHECK}{sql}")
+        };
         let mut saved = false;
         port.with_engine_write_lock(&mut || {
-            saved = port.commit(&format!("{CHECK}{sql}"), params.clone())?.last() == Some(&Value::Bool(true));
+            saved = port.commit(&statement, params.clone())?.last() == Some(&Value::Bool(true));
             Ok(())
         })?;
         if saved { Ok(()) } else { Err(conflict()) }
     }
 
     fn finish(&self, port: &dyn StorePort, root: &Path) -> Result<(), SbError> {
+        if self.checked_receipt.is_some() {
+            let current: bool = read_last(port, &checked::statement(checked::CURRENT), self.params(root)?)?;
+            if !current {
+                return self.cancel_conflict(port, root);
+            }
+        }
         voxvulgi_handoff::filing::relocate(root, &self.hash, &self.ext, &self.old, &self.new).map_err(review)?;
-        self.save(port, root, FINISH)
+        let sql = if self.checked_receipt.is_some() { checked::FINISH } else { FINISH };
+        match self.save(port, root, sql) {
+            Err(error) if self.checked_receipt.is_some() && error.code == ErrorCode::RevConflict =>
+                self.cancel_conflict(port, root),
+            result => result,
+        }
+    }
+
+    fn cancel_conflict(&self, port: &dyn StorePort, root: &Path) -> Result<(), SbError> {
+        self.save(port, root, checked::BEGIN_CANCEL)?;
+        voxvulgi_handoff::filing::relocate(root, &self.hash, &self.ext, &self.new, &self.old).map_err(review)?;
+        self.save(port, root, checked::FINISH_CANCEL)
     }
 
     fn answer(&self) -> Value {
-        json!({"item_id": self.request.item_id, "scrape_id": self.hash, "bucket_id": self.request.bucket_id, "revision": self.request.revision + 1})
+        let revision = self.checked_receipt.as_ref()
+            .and_then(|receipt| receipt.after_revision).unwrap_or(self.request.revision + 1);
+        json!({"item_id": self.request.item_id, "scrape_id": self.hash, "bucket_id": self.request.bucket_id, "revision": revision})
     }
 }
 
@@ -161,8 +234,16 @@ pub fn recover(port: &dyn StorePort, root: &Path) -> Result<(), SbError> {
     let rows: Vec<Value> = read_last(port, "SELECT intent FROM sb_home_move WHERE finished = false;", json!({}))?;
     let mut result = Ok(());
     for row in rows {
-        if let Err(e) = decode(&row).and_then(|intent| intent.finish(port, root)) {
-            result = Err(e);
+        match decode(&row) {
+            Ok(intent) if intent.checked_receipt.is_some() => {
+                // This reservation fences its own hash. An unresolved checked move
+                // remains observable without blocking recovery of unrelated rows.
+                let _ = intent.finish(port, root);
+            }
+            Ok(intent) => {
+                if let Err(error) = intent.finish(port, root) { result = Err(error); }
+            }
+            Err(error) => result = Err(error),
         }
     }
     result
@@ -192,8 +273,10 @@ pub fn move_item(port: &dyn StorePort, root: &Path, input: &Value) -> Result<Val
     if name != old || !current.is_file() {
         return Err(conflict());
     }
-    let intent = Intent {request: r, hash: hash.into(), ext: ext.into(), old: old.into(), new};
-    intent.save(port, root, RESERVE)?;
+    let checked_receipt = checked::completed_receipt(port, &r, hash)?;
+    let intent = Intent {request: r, hash: hash.into(), ext: ext.into(), old: old.into(), new, checked_receipt};
+    let reserve = if intent.checked_receipt.is_some() { checked::RESERVE } else { RESERVE };
+    intent.save(port, root, reserve)?;
     intent.finish(port, root)?;
     Ok(intent.answer())
 }

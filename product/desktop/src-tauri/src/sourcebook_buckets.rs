@@ -12,6 +12,13 @@ use std::{
 use tauri_plugin_opener::OpenerExt;
 use voxvulgi_sourcebook_host::{book_key, filing, Host};
 
+#[path = "sourcebook_filing_checked.rs"]
+mod checked;
+pub(super) use checked::{
+    apply_checked, preview_checked, preview_undo_checked, status_checked, undo_checked,
+    CheckedPreview, CheckedUndoPreview,
+};
+
 type Answer<T> = Result<T, String>;
 fn message(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -198,6 +205,18 @@ pub(super) fn run(
     apply(host, input, actor, app, None)
 }
 
+fn filing_guard(dir: &Path) -> Answer<fs::File> {
+    fs::create_dir_all(dir).map_err(message)?;
+    let guard = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("filing.lock"))
+        .map_err(message)?;
+    guard.try_lock().map_err(|_| "Another filing is active. Try again.")?;
+    Ok(guard)
+}
+
 pub(super) fn apply(
     host: &Host,
     input: &Value,
@@ -210,16 +229,7 @@ pub(super) fn apply(
     if !host.fetch_saves_ready() {
         return Err("Check Sourcebook save status before filing.".into());
     }
-    fs::create_dir_all(&dir).map_err(message)?;
-    let guard = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join("filing.lock"))
-        .map_err(message)?;
-    guard
-        .try_lock()
-        .map_err(|_| "Another filing is active. Try again.")?;
+    let _guard = filing_guard(&dir)?;
     filing::recover(host.port(), &root).map_err(|e| e.message)?;
     let path = dir.join("links.json");
     let mut state: Value = match fs::read(&path) {
