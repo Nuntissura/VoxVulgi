@@ -139,6 +139,26 @@ test("batch review freezes a cross-page selection and resumes apply and selected
   assert.ok(await reopened.findByText("Undone"));
 });
 
+test("opening a compact batch preview resets its scroll and reveals it in Gallery", async () => {
+  const ui = render(createElement("div", { className: "sb-panel", "data-testid": "compact-gallery" }, review(["picture-a"])));
+  const gallery = ui.getByTestId("compact-gallery");
+  const batch = ui.getByTestId("sb-face-batch-panel");
+  Object.defineProperties(gallery, { clientHeight: { value: 260 }, scrollHeight: { value: 665 } });
+  gallery.getBoundingClientRect = () => ({ top: 310, bottom: 570 }) as DOMRect;
+  batch.getBoundingClientRect = () => ({ top: 521, bottom: 803 }) as DOMRect;
+  batch.scrollTop = 163;
+
+  await ui.findByRole("option", { name: "Ada" });
+  fireEvent.change(ui.getByLabelText("Target Person"), { target: { value: "person-a" } });
+  fireEvent.change(ui.getByLabelText("Tag"), { target: { value: "tag-a" } });
+  fireEvent.click(ui.getByRole("button", { name: "Preview batch" }));
+  await ui.findByRole("button", { name: "Confirm batch" });
+
+  assert.equal(batch.scrollTop, 0);
+  assert.equal(gallery.scrollTop, 211);
+  assert.equal(calls.some(call => call.command === `${route}.confirm`), false);
+});
+
 test("filing preview shows both physical homes and leaves the move for explicit confirmation", async () => {
   const ui = render(review(["picture-a"]));
   await ui.findByRole("option", { name: "Ada" });

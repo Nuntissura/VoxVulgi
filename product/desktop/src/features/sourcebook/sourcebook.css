@@ -1029,6 +1029,14 @@ ul.sb-othersrc .sb-mono { display: inline; }
 .sb-face-region.is-selected { outline-color: #ffd270; }
 .sb-face-region.is-draft { outline: 2px dashed #ffd270; }
 .sb-face-region b { position: absolute; inset: 0 auto auto 0; padding-inline: .25rem; background: #17202a; color: #ffffff; font-size: .78rem; }
+@media (max-height: 700px) {
+  .sb-page[data-tab="gallery"] > .sb-panel:has(> .sb-face-batch:not([hidden])) {
+    overflow-y: auto;
+    overflow-anchor: none;
+  }
+  .sb-panel:has(> .sb-face-batch:not([hidden])) > .sb-body { min-height: 10rem; }
+  .sb-face-batch { flex-shrink: 0; }
+}
 @media (max-width: 640px) {
   .sb-face-work { grid-template-columns: minmax(0, 1fr); }
 }

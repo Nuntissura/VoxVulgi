@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { BucketChoice } from "./BucketBar";
 import { FaceBatchDraftForm } from "./FaceBatchDraftForm";
 import { FaceBatchWindow, effectName, outcomeName } from "./FaceBatchWindow";
@@ -38,6 +38,20 @@ export function FaceBatchReview({ itemIds, catalog, buckets, subjects, selection
   const [undoDraft, setUndoDraft] = useState<UndoDraft>();
   const [undoReceipt, setUndoReceipt] = useState("");
   const running = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const previewId = page?.preview_id;
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!visible || !panel) return;
+    panel.scrollTop = 0;
+    const gallery = panel.parentElement;
+    if (!gallery?.classList.contains("sb-panel") || gallery.scrollHeight <= gallery.clientHeight) return;
+    const preview = panel.getBoundingClientRect();
+    const viewport = gallery.getBoundingClientRect();
+    if (preview.top < viewport.top || preview.bottom > viewport.bottom) {
+      gallery.scrollTop += preview.top - viewport.top;
+    }
+  }, [visible, previewId]);
   const scope = { catalog, buckets, subjects };
   const draftReady = itemIds.length > 0 && itemIds.length <= MAX_SELECTION;
 
@@ -135,7 +149,7 @@ export function FaceBatchReview({ itemIds, catalog, buckets, subjects, selection
 
   const next = page?.next_offset;
   const disabled = !!work || otherRun;
-  return <section className="sb-face-section sb-face-search" aria-label="Facial batch review" data-testid="sb-face-batch-panel"
+  return <section ref={panelRef} className="sb-face-section sb-face-search sb-face-batch" aria-label="Facial batch review" data-testid="sb-face-batch-panel"
     data-agent-scroll-region="true" aria-busy={!!work} hidden={!visible}>
     <div className="sb-face-toolbar">
       <strong>Facial batch review</strong>
