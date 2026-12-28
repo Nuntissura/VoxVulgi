@@ -177,6 +177,26 @@ test("identity review reads the named job only after opening and labels a possib
   assert.deepEqual(calls.map(call => call.input), [{ subject_id: "subject-a", job_id: "job-a" }]);
 });
 
+test("Gallery People search reveals its form and results within the compact panel", async () => {
+  const ui = render(createElement("div", { className: "sb-panel", "data-testid": "compact-gallery" }, createElement(GalleryPeopleSearch)));
+  const gallery = ui.getByTestId("compact-gallery");
+  const peoplePanel = ui.getByRole("region", { name: "Gallery People search" });
+  Object.defineProperties(gallery, { clientHeight: { value: 250 }, scrollHeight: { value: 430 } });
+  gallery.getBoundingClientRect = () => ({ top: 310, bottom: 560 }) as DOMRect;
+  peoplePanel.getBoundingClientRect = () => ({ top: 444, bottom: 580 }) as DOMRect;
+  peoplePanel.scrollTop = 42;
+
+  await ui.findByRole("button", { name: "Ada" });
+  fireEvent.change(ui.getByRole("searchbox", { name: "Person name" }), { target: { value: "Ada" } });
+  fireEvent.click(ui.getByRole("button", { name: "Find People" }));
+  await ui.findByRole("button", { name: "Ada" });
+
+  assert.equal(peoplePanel.scrollTop, 0);
+  assert.equal(gallery.scrollTop, 20);
+  assert.deepEqual(calls.map(call => call.input), [{ people: true }, { people: true, query: "Ada" }]);
+  assert.ok(calls.every(call => call.command === `${route}.get`));
+});
+
 test("People search reads independently and the same picture can appear for two confirmed People", async () => {
   const ui = render(createElement(GalleryPeopleSearch));
   fireEvent.click(await ui.findByRole("button", { name: "Ada" }));

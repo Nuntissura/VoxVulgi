@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MediaLibraryPlayback } from "../../components/archiver/MediaLibraryPlayback";
 import { FaceReview, faceReadAction, faceStateLabel } from "./FaceReview";
 import { FaceRegions, type FaceRegionMark } from "./FaceRegions";
@@ -120,7 +120,24 @@ export function GalleryPeopleSearch() {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState(0);
-  return <section className="sb-face-section sb-face-search" aria-label="Gallery People search" data-agent-scroll-region="true">
+  const panelRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    panel.scrollTop = 0;
+    const gallery = panel.parentElement;
+    if (!gallery?.classList.contains("sb-panel") || gallery.scrollHeight <= gallery.clientHeight) return;
+    const bounds = panel.getBoundingClientRect();
+    const viewport = gallery.getBoundingClientRect();
+    const spaceAbove = bounds.top - viewport.top;
+    const clippedBelow = bounds.bottom - viewport.bottom;
+    if (spaceAbove < 0) gallery.scrollTop += spaceAbove;
+    else if (clippedBelow > 0) gallery.scrollTop += Math.min(spaceAbove, clippedBelow);
+  }, [search]);
+
+  return <section ref={panelRef} className="sb-face-section sb-face-search sb-face-people"
+    aria-label="Gallery People search" data-agent-scroll-region="true">
     <form className="sb-face-toolbar" onSubmit={event => {
       event.preventDefault();
       setQuery(draft.trim());
