@@ -285,9 +285,10 @@ impl Host {
             return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
         }
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-        if self.moving.load(Ordering::SeqCst) || self.closing.load(Ordering::SeqCst) {
+        let closing = self.closing.load(Ordering::SeqCst);
+        if closing || self.moving.load(Ordering::SeqCst) {
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
+            return Err(SbError::new(ErrorCode::NotReady, if closing { "VoxVulgi is closing; try again after it starts." } else { "The Sourcebook folder is moving; try again when it finishes." }));
         }
         Ok(InFlight(self))
     }

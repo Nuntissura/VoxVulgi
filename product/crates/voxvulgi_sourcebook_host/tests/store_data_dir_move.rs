@@ -93,6 +93,15 @@ fn moving_data_dir_copies_and_rebinds_only_managed_pictures() {
         assert_eq!(fs::read(old_root.join(home)).unwrap(), *bytes);
     }
 
+    // A still analysis step holds this guard; the move must refuse and change nothing.
+    let step = host.enter_command().unwrap();
+    assert!(host.data_dir_set(&new_root.to_string_lossy(), true).is_err());
+    assert_eq!(host.data_dir_status().current_dir, original_status.current_dir);
+    for (item_id, _, _, before) in &managed {
+        assert_eq!(&library_row(&rig, item_id), before);
+    }
+    drop(step);
+
     let moved = host
         .data_dir_set(&new_root.to_string_lossy(), true)
         .unwrap();

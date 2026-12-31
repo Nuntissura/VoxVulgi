@@ -1,6 +1,6 @@
 //! Advance one durable Sourcebook still page or image per desktop claim.
 
-use std::sync::{Arc, Mutex};
+use std::{sync::{Arc, Mutex}, time::Duration};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -72,6 +72,25 @@ fn step_for_run(run: &store::Run) -> SourcebookStillStep {
     }
 }
 
+/// Waits up to two seconds, so a run held by a long folder move does not spin through queue claims.
+fn enter_step<T>(
+    enter: impl Fn() -> Result<T, SbError>,
+    interrupted: &dyn Fn() -> bool,
+    pause: Duration,
+) -> Result<Option<T>, SbError> {
+    for _ in 0..4 {
+        match enter() {
+            Ok(entered) => return Ok(Some(entered)),
+            Err(error) if error.code == ErrorCode::NotReady => std::thread::sleep(pause),
+            Err(error) => return Err(error),
+        }
+        if interrupted() {
+            break;
+        }
+    }
+    Ok(None)
+}
+
 fn step(
     host: &Host,
     trial: &SurrealTrial,
@@ -88,6 +107,10 @@ fn step(
     if run.phase != store::Phase::Running || interrupted() {
         return Ok(step_for_run(&run));
     }
+    // A folder move rebinds original paths before it switches the root, so no step may overlap it.
+    let Some(_operation) = enter_step(|| host.enter_command(), interrupted, Duration::from_millis(500))? else {
+        return Ok(step_for_run(&run));
+    };
     let fence = store::JobFence {
         attempt_no: attempt.attempt_no,
         claim_nonce: attempt.claim_nonce.to_owned(),
@@ -529,4 +552,33 @@ fn view(host: &Host, run: &store::Run) -> Result<Value, SbError> {
             "unverified":run.counts.unverified,"failed":run.counts.failed
         }
     }}))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    fn moving() -> SbError {
+        SbError::new(ErrorCode::NotReady, "moving")
+    }
+
+    #[test]
+    fn sourcebook_still_step_waits_for_a_folder_move() {
+        let calls = Cell::new(0);
+        let enter = |ready_at: u32| {
+            calls.set(calls.get() + 1);
+            if calls.get() < ready_at { Err(moving()) } else { Ok(calls.get()) }
+        };
+        assert_eq!(enter_step(|| enter(3), &|| false, Duration::ZERO).unwrap(), Some(3));
+        calls.set(0);
+        assert_eq!(enter_step(|| enter(9), &|| false, Duration::ZERO).unwrap(), None, "a long move leaves the run queued");
+        assert_eq!(calls.get(), 4);
+        calls.set(0);
+        assert_eq!(enter_step(|| enter(9), &|| true, Duration::ZERO).unwrap(), None);
+        assert_eq!(calls.get(), 1, "pause, cancel or shutdown ends the wait");
+        let failed = enter_step(|| Err::<(), _>(SbError::new(ErrorCode::StoreRefused, "x")), &|| false, Duration::ZERO);
+        assert_eq!(failed.unwrap_err().code, ErrorCode::StoreRefused);
+    }
 }

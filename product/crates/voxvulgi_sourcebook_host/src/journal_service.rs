@@ -364,13 +364,9 @@ pub(crate) mod tests {
 
     #[test]
     fn wp0364_shutdown_order() {
-        let source = include_str!("journal_service.rs").replace("
-", "
-");
+        let source = include_str!("journal_service.rs").replace("\r\n", "\n");
         let body = &source[source.find("pub(crate) fn shutdown(host: &Host, wait: Duration) {").unwrap()..];
-        let body = &body[..body.find("
-}
-").unwrap()];
+        let body = &body[..body.find("\n}\n").unwrap()];
         let at = |marker: &str| body.find(marker).unwrap_or_else(|| panic!("{marker} missing"));
         let order = [
             at("host.closing.store(true"), at("host.runs.cancel_all()"), at("host.in_flight.load"),
