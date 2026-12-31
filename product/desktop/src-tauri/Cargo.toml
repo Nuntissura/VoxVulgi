@@ -18,8 +18,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-facial-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "af604f82b18ce5240ad4129e3483bc839908d3fd", version = "=0.1.0" }
-facial-kit-inference = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "af604f82b18ce5240ad4129e3483bc839908d3fd", version = "=0.1.0" }
+facial-kit = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "26d0d099232e4948ac46c95d74c1da0e2ac15662", version = "=0.1.2" }
+facial-kit-inference = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "26d0d099232e4948ac46c95d74c1da0e2ac15662", version = "=0.1.2" }
 cui-sort-core = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.2.0" }
 cui-image-manifest = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.1.0" }
 cui-safe-fs = { git = "https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git", rev = "e7e5837e632f17f7b6d4e1765bd940a423cd2e39", version = "=0.1.0" }

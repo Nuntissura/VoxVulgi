@@ -1266,20 +1266,20 @@ dependencies = [
 [[package]]
 name = "face-measure-profile"
 version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=af604f82b18ce5240ad4129e3483bc839908d3fd#af604f82b18ce5240ad4129e3483bc839908d3fd"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=26d0d099232e4948ac46c95d74c1da0e2ac15662#26d0d099232e4948ac46c95d74c1da0e2ac15662"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "facial-kit"
-version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=af604f82b18ce5240ad4129e3483bc839908d3fd#af604f82b18ce5240ad4129e3483bc839908d3fd"
+version = "0.1.2"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=26d0d099232e4948ac46c95d74c1da0e2ac15662#26d0d099232e4948ac46c95d74c1da0e2ac15662"
 
 [[package]]
 name = "facial-kit-inference"
-version = "0.1.0"
-source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=af604f82b18ce5240ad4129e3483bc839908d3fd#af604f82b18ce5240ad4129e3483bc839908d3fd"
+version = "0.1.2"
+source = "git+https://handshake-portal.com/git/kk-292617b031e44c67b6c2164f464e9fd7/software-assets.git?rev=26d0d099232e4948ac46c95d74c1da0e2ac15662#26d0d099232e4948ac46c95d74c1da0e2ac15662"
 dependencies = [
  "face-measure-profile",
  "facial-kit",
