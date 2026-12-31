@@ -45,6 +45,23 @@
     "A03. Independently validate a blind random sample plus active-review results with frozen ground truth, acquisition-family and Person-disjoint calibration, held-out identities and roles, gallery, quality gates and agreed hard-slice coverage. Report absolute denominators, precision, coverage and uncertainty, baseline paired review time, detector and ranking outcomes, wrong-Person behavior, grouping, and insufficient/unavailable evidence. Apply the pilot criteria in the refinement. Use synthetic data for resource sizing alone and preserve suggestion-only behavior.",
     "A04. Show background progress, pause, recovery and actionable limits through the same bounded operator and agent paths in the quiet packaged app. An independent validator reconciles tested manifest sizes and reports measured gate outcomes. Verify exact asset pin and renewal of any changed owner or host proof."
   ],
+  "asset_adoption": {
+    "asset": "FACIAL-KIT-ASSET-001",
+    "library_revision": 10,
+    "kit": "0.1.2",
+    "asset_commit": "26d0d099232e4948ac46c95d74c1da0e2ac15662",
+    "previous_library_revision": 4,
+    "host_commit": "c2d0ec621ede02d5291ebc51615b582f3bb72639",
+    "portal_pin_generation": 2,
+    "date": "2026-12-31",
+    "verified": "Exact consumption in the governed 0.2.1 core build, one real still in a hidden isolated profile, rollback to the pre-Facial app and reopen. Independent review approved.",
+    "limits": "No accuracy change or claim. Rollback to kit 0.1.0 and data written by 0.1.0 were not exercised at runtime. Recovery, sets, evaluation, clustering, decisions and sessions are not enabled.",
+    "open": [
+      "Still analysis does not hold a host command while it steps, so a Sourcebook folder move is not fenced against it (sourcebook_stills.rs step).",
+      "FaceReview.tsx scrollIntoView breaks the WP-0357 and WP-0359 no automatic scroll contract."
+    ],
+    "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10"
+  },
   "microtasks": [
     {
       "id": "WP-0391-MT-01",
