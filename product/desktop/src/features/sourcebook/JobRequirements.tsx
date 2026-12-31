@@ -2,32 +2,38 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { newOperationId, toSourcebookError } from "./sourcebookApi";
 import { shownLink, type SourcesListAnswer } from "./sourcesApi";
+import type { GoalReport } from "./TaskBrief";
 
 type Requirement = {
   revision: number; criterion: string; label: string; target: number; credited: number; bucket_id: string;
   missing: boolean; remaining?: number | null;
 };
-type Brief = { revision: number; requirements: Requirement[]; sources?: SourcesListAnswer };
+type Brief = GoalReport & { revision: number; requirements: Requirement[]; sources?: SourcesListAnswer };
 export type RequirementTask = {
   id: string; onOpenBucket: (id: string) => void; saving: boolean; setSaving: (value: boolean) => void;
   editing: boolean; isolated: boolean;
+  taskRevision: number; onGoalReport: (report?: GoalReport) => void;
 };
 
 export function JobRequirements({ subjectId, task, showEmpty, onSources }: {
   subjectId: string; task?: RequirementTask; showEmpty: boolean; onSources: () => void;
 }) {
   const taskId = task?.id;
+  const taskRevision = task?.taskRevision;
+  const onGoalReport = task?.onGoalReport;
   const [job, setJob] = useState<Brief>();
   const [error, setError] = useState("");
   const [history, setHistory] = useState(false);
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     let active = true;
+    setError("");
+    onGoalReport?.();
     invoke<Brief>("sourcebook_job_resume", { subjectId, ...(taskId && { taskId }) })
-      .then(reply => { if (active) setJob(reply); })
+      .then(reply => { if (active) { setJob(reply); onGoalReport?.(reply); } })
       .catch(reason => { if (active) setError(toSourcebookError(reason).message); });
     return () => { active = false; };
-  }, [subjectId, taskId]);
+  }, [subjectId, taskId, taskRevision, onGoalReport]);
   if (error) return <p role="alert">Could not load requirements. {error}</p>;
   if (!job) return null;
   const rows = job.requirements;
@@ -66,7 +72,10 @@ export function JobRequirements({ subjectId, task, showEmpty, onSources }: {
           {(job.sources.rows.length > 3 || job.sources.next_cursor) && " …"}</span>}
       </div>
       {adding && <AddRequirement task={task} subjectId={subjectId} revision={job.revision} onClose={saved => {
-        if (saved) setJob({ ...job, ...saved });
+        if (saved) {
+          setJob({ ...job, ...saved });
+          onGoalReport?.(saved);
+        }
         setAdding(false);
       }} />}
     </>}

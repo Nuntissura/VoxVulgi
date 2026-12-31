@@ -1,0 +1,51 @@
+{
+  "id": "WP-0396",
+  "version": 1,
+  "title": "Video cleanup and restoration",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0396_VIDEO_CLEANUP_v1_REFINEMENT.md",
+  "step": 4,
+  "depends_on": [
+    "WP-0395"
+  ],
+  "spec": [
+    "VV-0396-POLICY-001",
+    "VV-0396-TD-001"
+  ],
+  "scope": "Offer a context menu plus a visible alternative, hide for one source, shared path impact before deletion, grey deleted previews, metadata retention and explicit redownload.",
+  "files": [
+    "product/engine/src/surreal_desktop_library/files.rs",
+    "product/engine/src/library.rs",
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/desktop/src/components/archiver/",
+    "product/engine/src/surreal_desktop_library/files/identity.rs",
+    "product/engine/src/surreal_desktop_library/files/plan.rs",
+    "product/engine/src/library/archive_posters.rs",
+    "product/desktop/src/lib/libraryDeleteQuestion.ts",
+    "product/engine/src/surreal_delete_store_tests.rs",
+    "product/desktop/src/components/InWindowQuestion.tsx",
+    "product/desktop/tests/subscriptionVideoLifecycleContract.test.ts"
+  ],
+  "acceptance": [
+    "Reuse file plan, guarded operator deletion, exclusion and restore. NAS removal requires permanent confirmation. Preserve the poster across cache clearing. Never equate network loss with deletion.",
+    "Test shared aliases, non-restorable local files, cancel, storage unavailable, poster retention, automatic skip and explicit restore. Use disposable files only. Do not expose destructive agent actions."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Offer a context menu plus a visible alternative, hide for one source, shared path impact before deletion, grey deleted previews, metadata retention and explicit redownload.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Test shared aliases, non-restorable local files, cancel, storage unavailable, poster retention, automatic skip and explicit restore. Use disposable files only. Do not expose destructive agent actions.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0396. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0396/evidence.json"
+}

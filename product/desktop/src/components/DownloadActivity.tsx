@@ -11,7 +11,7 @@ import { usePagedRows } from "../lib/usePagedRows";
 import "./DownloadActivity.css";
 
 type Page = { jobs: ActivityRow[]; total: number; offset: number; limit: number; has_more: boolean };
-export function DownloadActivity({ source = "all", visible = true, compact = false, gateText = null }: { source?: string; visible?: boolean; compact?: boolean; gateText?: string | null }) {
+export function DownloadActivity({ source = "all", visible = true, compact = false, gateText = null, fixedSource = false }: { source?: string; visible?: boolean; compact?: boolean; gateText?: string | null; fixedSource?: boolean }) {
   const [selectedSource, setSource] = useState(source);
   const [view, setView] = useState("now");
   const [error, setError] = useState<string | null>(null);
@@ -50,16 +50,16 @@ export function DownloadActivity({ source = "all", visible = true, compact = fal
   }
   return <section className={`download-activity${compact ? " activity-compact" : ""}`} aria-label="Download activity" data-testid={`download-activity-${source}`}>
     <div className="activity-toolbar">
-      <h2>{compact ? "Activity" : "Jobs / Queue"}</h2>
+      {!fixedSource && <h2>{compact ? "Activity" : "Jobs / Queue"}</h2>}
       {compact && <><span>{!rows.loading || rows.total ? `${rows.total} ${view === "now" ? "running or waiting" : "attempts"}` : "Reading activity…"}</span><button type="button" aria-expanded={showOptions} data-agent-safe-action="true" onClick={() => setShowOptions(v=>!v)}>Views</button></>}
       {(!compact || showOptions) && <nav aria-label="Activity views">{[["now", "Downloading & waiting"], ["attention", "Needs attention"], ["history", "History"]].map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} data-agent-action-id={`activity.view.${id}`} data-agent-effect-class="read_only" onClick={() => { setView(id); }}>{label}</button>)}</nav>}
-      {!compact && <label>Source <select aria-label="Activity source" data-agent-action-id="activity.source" data-agent-effect-class="read_only" data-agent-input-kind="select" value={selectedSource} onChange={e => { setSource(e.target.value); }}>
+      {!compact && !fixedSource && <label>Source <select aria-label="Activity source" data-agent-action-id="activity.source" data-agent-effect-class="read_only" data-agent-input-kind="select" value={selectedSource} onChange={e => { setSource(e.target.value); }}>
         {[["all","All"],["youtube","YouTube"],["instagram","Instagram"],["tiktok","TikTok"],["images","Images"],["other","Other websites"],["localization","Localization"]].map(([id,label])=><option value={id} key={id}>{label}</option>)}
       </select></label>}
-      {!compact && <button type="button" disabled={busy} onClick={() => void action("jobs_queue_control_set", { paused: !paused })}>{paused ? "Resume queue" : "Pause new starts"}</button>}
+      {!compact && !fixedSource && <button type="button" disabled={busy} onClick={() => void action("jobs_queue_control_set", { paused: !paused })}>{paused ? "Resume queue" : "Pause new starts"}</button>}
     </div>
-    {paused && <p role="status">Queue paused. Downloads already running can finish; waiting work starts after Resume queue.</p>}
+    {paused && <p role="status">{fixedSource ? "Queue paused. Resume it in Jobs / Queue." : "Queue paused. Downloads already running can finish; waiting work starts after Resume queue."}</p>}
     {!compact && view === "now" && (selectedSource === "all" || selectedSource === "youtube") && gateText && <p role="status" className="activity-gate">{gateText}</p>}
     {(error || rows.error) && <div role="alert">Activity could not refresh. <button type="button" onClick={() => { setError(null); rows.retry(); }}>Try again</button><details><summary>Technical details</summary>{error || rows.error}</details></div>}
     <VirtualCollection totalCount={rows.total} getItem={rows.getItem} onRangeChange={rows.ensureRange}

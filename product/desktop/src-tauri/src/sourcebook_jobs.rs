@@ -20,6 +20,12 @@ fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
         .filter(|s| !s.is_empty() && s.len() <= 256 && !s.contains(char::is_control))
         .ok_or_else(|| bad(&format!("Check {k}.")))
 }
+fn positive_target(input: &Value) -> Result<u64> {
+    input["target"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n <= u32::MAX as u64)
+        .ok_or_else(|| bad("Use a positive target."))
+}
 fn accepted(reviews: &std::collections::HashSet<(&str, &str)>, sub: &str, item: &Value) -> bool {
     let (Some(id), Some(hash)) = (item["item_id"].as_str(), item["scrape_id"].as_str()) else {
         return false;
@@ -66,6 +72,132 @@ fn gallery(host: &Host) -> Result<Value> {
     run(host, &json!({"action":"list"}), "operator", None).map_err(SbError::invalid_input)
 }
 
+pub(crate) fn check_frame_goal(
+    host: &Host,
+    sub: &str,
+    task_id: &str,
+    goal_id: &str,
+    fps: f64,
+) -> Result<()> {
+    let tasks = tasks::current(host, sub)?;
+    let task = tasks::target(&json!({"task_id":task_id}), &tasks, true)?;
+    let goal = task
+        .into_iter()
+        .flat_map(|task| task["goals"].as_array().into_iter().flatten())
+        .find(|goal| goal["kind"] == "frames" && goal["goal_id"] == goal_id)
+        .ok_or_else(|| bad("Choose a current frame goal for this subject and task."))?;
+    if goal["fps"].as_f64() != Some(fps) {
+        return Err(bad("Use the sampling rate saved with the frame goal."));
+    }
+    Ok(())
+}
+
+fn frame_credit(host: &Host, sub: &str, task: &str, goal: &str) -> Result<u64> {
+    // The frame writer assigns a goal only to newly credited, distinct subject/hash pairs.
+    let rows: Vec<Value> = read_store_rows(
+        host.port(),
+        "SELECT count() FROM sb_frame WHERE subject_id=string::slice($subject,1)
+         AND task_id=string::slice($task,1) AND goal_id=string::slice($goal,1)
+         AND sha256 != NONE AND sha256 != NULL GROUP ALL;",
+        json!({"subject":format!("~{sub}"),"task":format!("~{task}"),"goal":format!("~{goal}")}),
+    )?;
+    rows.first().map_or(Ok(0), |row| {
+        row["count"].as_u64().ok_or_else(|| {
+            SbError::new(
+                ErrorCode::StoreRefused,
+                "The frame credit count could not be read.",
+            )
+        })
+    })
+}
+
+fn goal_credits(
+    goals: &[Value],
+    requirements: &[Value],
+    frame_count: impl Fn(&str) -> Option<u64>,
+) -> Value {
+    let rows: Vec<_> = goals
+        .iter()
+        .map(|original| {
+            let mut goal = original.clone();
+            let same_criterion = |row: &&Value| {
+                row["label"] == goal["label"] && row["criterion"] == goal["criterion"]
+            };
+            let (credited, status, bucket_id) = if goal["kind"] == "frames" {
+                let count = goal["goal_id"].as_str().and_then(&frame_count);
+                (
+                    count,
+                    if count.is_some() {
+                        "tracked"
+                    } else {
+                        "unavailable"
+                    },
+                    None,
+                )
+            } else {
+                let mut matching = requirements.iter().filter(same_criterion);
+                let requirement = matching.next();
+                if matching.next().is_some()
+                    || goals
+                        .iter()
+                        .filter(|row| row["kind"] == "originals" && same_criterion(row))
+                        .count()
+                        > 1
+                {
+                    (None, "ambiguous", None)
+                } else if let Some(row) = requirement {
+                    let bucket_id = row["bucket_id"].as_str();
+                    if row["missing"] == true {
+                        (None, "missing_bucket", bucket_id)
+                    } else if let Some(credited) = row["credited"].as_u64() {
+                        (Some(credited), "tracked", bucket_id)
+                    } else {
+                        (None, "unavailable", bucket_id)
+                    }
+                } else {
+                    (None, "unbound", None)
+                }
+            };
+            let remaining = credited
+                .zip(goal["target"].as_u64())
+                .map(|(count, target)| target.saturating_sub(count));
+            goal["credited"] = json!(credited);
+            goal["remaining"] = json!(remaining);
+            goal["credit_status"] = json!(status);
+            if let Some(bucket_id) = bucket_id {
+                goal["bucket_id"] = json!(bucket_id);
+            }
+            goal
+        })
+        .collect();
+    json!(rows)
+}
+
+fn measured_report(
+    host: &Host,
+    sub: &str,
+    task: Option<&Value>,
+    rows: Vec<Value>,
+    snapshot: &Value,
+) -> Value {
+    let mut response = report(sub, task, rows, snapshot);
+    if let Some(task) = task {
+        let task_id = task["task_id"].as_str().unwrap_or_default();
+        let goals = task["goals"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let requirements = response["requirements"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        response["goals"] = goal_credits(goals, requirements, |goal| {
+            frame_credit(host, sub, task_id, goal).ok()
+        });
+    }
+    response
+}
+
 fn linked_bucket<'a>(snapshot: &'a Value, sub: &str, requirement: &Value) -> Option<&'a Value> {
     snapshot["buckets"].as_array()?.iter().find(|b| {
         b["id"] == requirement["bucket_id"]
@@ -87,6 +219,9 @@ fn report(sub: &str, task: Option<&Value>, mut rows: Vec<Value>, snapshot: &Valu
     if let Some(t) = task {
         response["task_id"] = t["task_id"].clone();
         response["task_title"] = t["title"].clone();
+        response["task_revision"] = t["revision"].clone();
+        response["instructions"] = t["instructions"].clone();
+        response["goals"] = t["goals"].clone();
     }
     response
 }
@@ -106,7 +241,7 @@ fn resume(host: &Host, input: &Value) -> Result<Value> {
     };
     // Subject-only readers keep their original response even after a brief is linked.
     let named = task.filter(|_| input.get("task_id").is_some());
-    let mut response = report(&sub, named, rows, &snapshot);
+    let mut response = measured_report(host, &sub, named, rows, &snapshot);
     if named.is_some() {
         handoff::extend(host, &sub, &mut response)?;
     }
@@ -203,7 +338,7 @@ fn update(
     let tasks = tasks::current(host, sub)?;
     if command == "sourcebook.task.save" {
         let brief = history(host, sub, tasks::adopted(&tasks))?.len();
-        return tasks::save(host, sub, input, actor, &id, brief as u64);
+        return tasks::save(host, input, actor, &id, brief as u64, &tasks);
     }
     let task = tasks::target(input, &tasks, true)?;
     let mut rows = history(host, sub, task)?;
@@ -236,7 +371,7 @@ fn update(
             return Err(bad("Only newly accepted originals can count."));
         }
         if item["bucket_id"] == bucket {
-            return Ok(report(sub, task, rows, &snapshot));
+            return Ok(measured_report(host, sub, task, rows, &snapshot));
         }
         if !item["bucket_id"].is_null() || item["revision"] != 0 {
             return Err(bad("Leave existing filing decisions to Gallery."));
@@ -246,14 +381,11 @@ fn update(
             request["task_id"] = task_id.clone();
         }
         let result = run(host, &request, actor, None).map_err(SbError::invalid_input)?;
-        return Ok(report(sub, task, rows, &result));
+        return Ok(measured_report(host, sub, task, rows, &result));
     }
     let label = field(input, "label")?;
     let criterion = field(input, "criterion")?;
-    let target = input["target"]
-        .as_u64()
-        .filter(|n| *n > 0 && *n <= u32::MAX as u64)
-        .ok_or_else(|| bad("Use a positive target."))?;
+    let target = positive_target(input)?;
     let rev = input["revision"]
         .as_u64()
         .ok_or_else(|| bad("Send the current revision."))?;
@@ -304,7 +436,7 @@ fn update(
         request["task_id"] = r["task_id"].clone();
     }
     let result = apply(host, &request, actor, None, Some(&r)).map_err(SbError::invalid_input)?;
-    Ok(report(sub, task, rows, &result))
+    Ok(measured_report(host, sub, task, rows, &result))
 }
 
 #[cfg(test)]
@@ -337,6 +469,67 @@ mod tests {
         assert!(reqs[2..]
             .iter()
             .all(|r| r["missing"] == true && r["credited"] == 0));
+    }
+
+    #[test]
+    fn wp0387_task_handoff_separates_goals_from_requirement_history() {
+        let task = json!({"task_id":"a","title":"A","revision":2,"instructions":"Follow public appearances", "goals":[{"kind":"frames","target":2000000,"fps":4}]});
+        let history = vec![json!({"bucket_id":"existing","task_id":"a","label":"Brand originals"})];
+        let snapshot =
+            json!({"buckets":[{"id":"existing","subject_id":"s","task_id":"a","credited":3}]});
+        let response = report("s", Some(&task), history, &snapshot);
+        assert_eq!(response["task_revision"], 2);
+        assert_eq!(response["revision"], 1);
+        assert_eq!(response["instructions"], task["instructions"]);
+        assert_eq!(response["goals"], task["goals"]);
+        assert_eq!(response["requirements"][0]["credited"], 3);
+    }
+
+    #[test]
+    fn wp0387_goal_credits_distinguish_real_zero_missing_and_ambiguity() {
+        let goals = json!([
+            {"kind":"originals","label":"Brand originals","criterion":"Exact criterion","target":20,"additional":true},
+            {"kind":"originals","label":"Brand originals","criterion":"Different criterion","target":10},
+            {"kind":"originals","label":"Missing bucket","criterion":"Camera","target":10},
+            {"kind":"originals","label":"No matches","criterion":"Zone","target":10},
+            {"kind":"originals","label":"Duplicate requirement","criterion":"In store twice","target":10},
+            {"kind":"frames","goal_id":"active-frame-cohort","target":15},
+            {"kind":"frames","goal_id":"other-frame-cohort","target":15}
+        ]);
+        let requirements = json!([
+            {"label":"Brand originals","criterion":"Exact criterion","bucket_id":"brand","credited":3,"missing":false},
+            {"label":"Brand originals","criterion":"Different criterion","bucket_id":"originals","credited":0,"missing":false},
+            {"label":"Missing bucket","criterion":"Camera","bucket_id":"lost","credited":0,"missing":true},
+            {"label":"Duplicate requirement","criterion":"In store twice","bucket_id":"one","credited":1,"missing":false},
+            {"label":"Duplicate requirement","criterion":"In store twice","bucket_id":"two","credited":2,"missing":false}
+        ]);
+        let projected = goal_credits(
+            goals.as_array().unwrap(),
+            requirements.as_array().unwrap(),
+            |id| (id == "active-frame-cohort").then_some(16),
+        );
+        assert_eq!(projected[0]["credited"], 3);
+        assert_eq!(projected[0]["remaining"], 17);
+        assert_eq!(projected[0]["bucket_id"], "brand");
+        assert_eq!(projected[1]["credited"], 0);
+        assert_eq!(projected[1]["credit_status"], "tracked");
+        for (index, status) in [
+            (2, "missing_bucket"),
+            (3, "unbound"),
+            (4, "ambiguous"),
+            (6, "unavailable"),
+        ] {
+            assert_eq!(projected[index]["credit_status"], status);
+            assert!(projected[index]["credited"].is_null());
+            assert!(projected[index]["remaining"].is_null());
+        }
+        assert_eq!(projected[5]["credited"], 16);
+        assert_eq!(projected[5]["remaining"], 0);
+
+        let repeated = vec![goals[0].clone(), goals[0].clone()];
+        let projected = goal_credits(&repeated, requirements.as_array().unwrap(), |_| None);
+        assert_eq!(projected[0]["credit_status"], "ambiguous");
+        assert_eq!(projected[1]["credit_status"], "ambiguous");
     }
 
     #[test]

@@ -1,0 +1,33 @@
+{
+  "id": "WP-0388",
+  "version": 1,
+  "title": "Sourcebook research depth and continuation",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0388_SOURCEBOOK_RESEARCH_DEPTH_v1_REFINEMENT.md",
+  "plan_anchors": ["../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#agent-research-follow-up"],
+  "step": 2,
+  "depends_on": ["WP-0387"],
+  "spec": ["VV-SB-POLICY-031..032", "VV-SB-TD-019..020"],
+  "scope": "Carry out and preserve source, account, query and review evidence with actionable research gaps. Link local video to an event when supported by explicit evidence. Reuse existing library paths and permissions. NAS-first derivative sampling applies only to authorized work.",
+  "files": [
+    "product/crates/voxvulgi_toolbox/src/dig.rs",
+    "product/crates/vv/src/agent.rs",
+    "product/desktop/src/features/sourcebook/ResearchLeads.tsx",
+    "product/desktop/src/features/sourcebook/ResearchTabs.tsx",
+    "product/desktop/src-tauri/src/sourcebook_jobs.rs"
+  ],
+  "acceptance": [
+    "A01. Show distinct executed multilingual query evidence versus a plan, with original terms, language and provider or market, independent source and account provenance, dates and evidence. Follow galleries, pages, photographers or accounts to additional leads and persist continuations across restart.",
+    "A02. Surface reviewed decisions, thumbnails, blocked or unsupported attempts, gaps in dates or source coverage, and the next action. Reopen earlier dates despite a previous successful source, no-results attempt or met quota. Preserve current gate waits and independent reviews.",
+    "A03. Independently read back a persisted link from an existing NAS library video to its sourced event, including evidenced depicted date and place with precision, distinct upload date and offset when applicable. Retain the undated or uncertain case. Compare before and after original paths and bytes. Demonstrate visible NAS failure and separate derivative accounting without mass extraction."
+  ],
+  "microtasks": [
+    {"id": "WP-0388-MT-01", "title": "Record executed source research and resumable coverage gaps", "covers": ["A01", "A02"], "status": "DONE"},
+    {"id": "WP-0388-MT-02", "title": "Prove existing local video evidence and unchanged originals", "covers": ["A03"], "status": "DONE"}
+  ],
+  "proof": "Run focused checks plus the quiet packaged Tasks, research and calendar flow after WP-0387 proof. Reconcile attributed attempts from persisted records, detect a plan-only case, exercise local video evidence and inspect outputs. Record commands, evidence IDs, exact checked items and unavailable cases in product/desktop/build_target/tool_artifacts/wp_runs/WP-0388/summary.md per PROOF_STANDARD.md. Synchronize MT, WP and board only on evidence."
+}

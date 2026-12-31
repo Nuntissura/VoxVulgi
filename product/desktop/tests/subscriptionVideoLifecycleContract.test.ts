@@ -97,7 +97,8 @@ test("WP-0284 tombstone and exact-job capability gate every generic path", () =>
   assert.match(files, /UPDATE \$item SET file_status = 'operator_deleted', file_status_changed_at_ms = \$now/);
   assert.match(settings, /Some\("operator_deleted" \| "delete_pending"\)\) \{\s*return Err\("operator-deleted media requires an explicit selected-item redownload"/);
   assert.match(files, /\[operator-delete-wp0284\] selected canonical media was deleted by the operator/);
-  assert.match(files, /\$item\.file_status NOT IN \['operator_deleted', 'delete_pending'\]/);
+  assert.match(files, /\$item\.file_status != 'operator_deleted'[\s\S]{0,320}THROW 'Deleted item, source identity or playlist exclusion changed before redownload'/);
+  assert.match(files, /Some\(item\) if item\.file_status == "delete_pending" => \{\s*return Err/);
   assert.match(
     workStore,
     /file_status_change_source='authorized_redownload_completed', file_delete_method=NULL,\s*file_redownload_authorized_job_id=NULL/,

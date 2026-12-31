@@ -4,9 +4,15 @@
 
 import type { LibraryFileDeleteReceipt } from "../components/archiver/FileDeletionResults";
 
-export type LibraryDeletePlan = { requested: number; local: number; network: string[]; unknown: string[]; shared: string[] };
+type PlannedFile = {
+  path: string; path_key: string; storage: "local" | "network" | "unknown"; bytes: number | null;
+  file_identity?: string | null;
+  selected_item_ids: string[]; affected_item_ids: string[]; subscriptions: { id: string; name: string }[];
+  restorable_item_ids: string[]; possible_duplicate_paths: string[];
+};
+export type LibraryDeletePlan = { requested: number; local: number; network: string[]; unknown: string[]; shared: string[]; files?: PlannedFile[]; known_bytes?: number };
 
-export type LibraryDeleteQuestion = { title: string; question: string; okLabel: string };
+export type LibraryDeleteQuestion = { title: string; question: string; okLabel: string; files?: PlannedFile[] };
 
 type DeleteRequest = LibraryDeleteQuestion & {
   /** What is deleted when the question is confirmed: never a file of unknown location. */
@@ -24,6 +30,31 @@ export function libraryDeleteRequest(itemIds: string[], plan: LibraryDeletePlan,
   const network = new Set(plan.network);
   const deleted = itemIds.filter((id) => !unknown.has(id));
   const networkIds = deleted.filter((id) => network.has(id));
+  if (plan.files?.length) {
+    const targets = plan.files.filter(file => file.storage !== "unknown");
+    const nas = targets.filter(file => file.storage === "network").length;
+    const recycle = permanent ? 0 : targets.length - nas;
+    const physical = targets.length;
+    const affected = new Set(targets.flatMap(file => file.affected_item_ids));
+    const missing = targets.filter(file => !file.restorable_item_ids.length).length;
+    const size = targets.reduce((n, file) => n + (file.bytes ?? 0), 0);
+    const summary = [
+      recycle ? `Recycle ${recycle} local file${recycle === 1 ? "" : "s"}.` : "",
+      physical > recycle ? `Permanently delete ${physical - recycle} file${physical - recycle === 1 ? "" : "s"}.` : "",
+      nas ? `${nas} on network storage. No Recycle Bin.` : "",
+      affected.size > physical ? `${affected.size} library records share these files.` : "",
+      unknown.size ? `${unknown.size} unavailable, skipped.` : "",
+      missing ? `${missing} without a replacement source.` : "",
+      `${targets.some(file => file.bytes === null) ? "Known size" : "File size"} ${size < 1048576 ? size.toLocaleString() + " bytes" : (size / 1048576).toLocaleString(undefined,{maximumFractionDigits:1}) + " MiB"}.`,
+      "Keep thumbnails and details. Skip automatic downloads.",
+    ];
+    return {
+      itemIds: deleted, networkIds, files: plan.files,
+      question: summary.filter(Boolean).join(" "),
+      title: `Delete ${physical} file${physical === 1 ? "" : "s"}?`,
+      okLabel: !recycle ? "Delete permanently" : nas ? "Recycle and delete permanently" : "Move to Recycle Bin",
+    };
+  }
   const onNetwork = networkIds.length;
   const local = deleted.length - onNetwork;
   let question: string;
@@ -97,7 +128,7 @@ export async function deleteLibraryFiles(request: {
     run.unknown = unknown.size;
     const wanted = libraryDeleteRequest(pending, plan, request.mode === "permanent", round > 0);
     if (wanted.itemIds.length === 0) break;
-    if (!await request.ask({ title: wanted.title, question: wanted.question + (request.note ?? ""), okLabel: wanted.okLabel })) {
+    if (!await request.ask({ title: wanted.title, question: wanted.question + (request.note ?? ""), okLabel: wanted.okLabel, files: wanted.files })) {
       run.canceled = round === 0;
       if (round > 0) run.failed += wanted.itemIds.length;
       break;
@@ -106,9 +137,11 @@ export async function deleteLibraryFiles(request: {
     const refused: string[] = [];
     for (let offset = 0; offset < wanted.itemIds.length; offset += BATCH) {
       const itemIds = wanted.itemIds.slice(offset, offset + BATCH);
+      const batch = new Set(itemIds);
       try {
         const receipt = await request.call<LibraryFileDeleteReceipt>("library_file_delete", {
           itemIds, mode: request.mode, networkConfirmedItemIds: itemIds.filter((id) => network.has(id)),
+          ...(plan.files && { confirmedFiles: plan.files.filter(file => file.selected_item_ids.some(id => batch.has(id))) }),
         });
         run.receipts.push(receipt);
         const again = receipt.results.filter((result) => result.outcome === NOT_CONFIRMED).map((result) => result.item_id);

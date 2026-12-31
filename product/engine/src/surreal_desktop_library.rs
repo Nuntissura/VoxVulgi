@@ -18,6 +18,7 @@ pub(crate) use files::on_network_storage;
 #[cfg(test)]
 pub(crate) use files::{drive_for_test, storage_for_test, StorageKind};
 mod hydration;
+pub(crate) mod reconciliation;
 
 pub(crate) const MEDIA_COLUMNS: &str = "vv_id AS id, created_at_ms, source_type, source_uri, title, media_path, \
     duration_ms, width, height, container, video_codec, audio_codec, thumbnail_path";
@@ -283,6 +284,7 @@ struct QueryScope<'a> {
     from: Option<i64>,
     until: Option<i64>,
     availability: &'a str,
+    loose_only: bool,
     literal_search: Option<String>,
     /// `search::literal_pattern` of the needle, when the search can use `FAST_SEARCH_HITS`.
     search_pattern: Option<String>,
@@ -419,6 +421,7 @@ impl<'a> QueryScope<'a> {
             from: options.date_from_ms,
             until: options.date_until_ms,
             availability: option_value(options.availability.as_deref(), "all", &["all", "present", "missing", "unreachable", "slow", "unknown"], "cached availability filter")?,
+            loose_only: options.loose_videos_only,
             literal_search,
             search_pattern,
             title_sort: sort == "title",
@@ -436,7 +439,7 @@ impl<'a> QueryScope<'a> {
     /// What the evaluation of this query reads besides item id, creation time and file status.
     fn needs(&self, grouping: bool) -> (Columns, Tables) {
         let sourced = self.source != "all";
-        let kind = self.media_kind != "all";
+        let kind = self.media_kind != "all" || self.loose_only;
         let availability = self.availability != "all";
         (
             Columns {
@@ -560,7 +563,7 @@ impl<'a> QueryScope<'a> {
 
     /// Applies the filters and the ordering of the query to the pulled rows. `grouping` keeps the
     /// lineage service on each row for the collection grouping projection.
-    fn evaluate(&self, pulled: Pulled, grouping: bool) -> Result<Vec<PulledItem>, String> {
+    fn evaluate(&self, pulled: Pulled, grouping: bool, mut loose: Option<reconciliation::LooseArchive>) -> Result<Vec<PulledItem>, String> {
         let base = id_set(pulled.base_ids);
         let favorites = id_set(pulled.favorite_ids);
         let lineage_rows = pulled.lineage.unwrap_or_default();
@@ -600,6 +603,9 @@ impl<'a> QueryScope<'a> {
                 || self.from.is_some_and(|from| item.created_at_ms < from)
                 || self.until.is_some_and(|until| item.created_at_ms >= until)
                 || (self.media_kind != "all" && media_kind(&item) != self.media_kind)
+                || loose.as_mut().is_some_and(|archive| {
+                    media_kind(&item) != "video" || !item.media_path.as_deref().is_some_and(|path| archive.contains(path))
+                })
             {
                 continue;
             }
@@ -742,7 +748,13 @@ impl SurrealTrial {
     }
 
     /// The items matching the query, in its order.
-    fn evaluate_library_query(&self, scope: &QueryScope<'_>, grouping: bool) -> Result<Vec<PulledItem>, String> {
+    fn evaluate_library_query(&self, scope: &QueryScope<'_>, grouping: bool, paths: Option<&crate::paths::AppPaths>) -> Result<Vec<PulledItem>, String> {
+        let loose = if scope.loose_only {
+            let paths = paths.ok_or("Loose videos requires the configured archive root")?;
+            Some(self.desktop_loose_archive(paths)?)
+        } else {
+            None
+        };
         let (columns, tables) = scope.needs(grouping);
         let (statement, parts) = scope.pull_statement(columns, tables);
         let mut results = self.query_with_response_limit(&statement, scope.params(), PULL_RESPONSE_LIMIT)?;
@@ -753,14 +765,20 @@ impl SurrealTrial {
             .zip(results.drain(start..start + parts.len())).collect();
         let pulled = serde_json::from_value(Value::Object(pulled))
             .map_err(|error| format!("Invalid SurrealDB library projection: {error}"))?;
-        scope.evaluate(pulled, grouping)
+        scope.evaluate(pulled, grouping, loose)
     }
 
     pub fn desktop_query_library_items(
         &self, limit: usize, offset: usize, options: &LibraryQueryOptions,
     ) -> Result<LibraryPage, String> {
+        self.desktop_query_library_items_with_paths(limit, offset, options, None)
+    }
+
+    pub fn desktop_query_library_items_with_paths(
+        &self, limit: usize, offset: usize, options: &LibraryQueryOptions, paths: Option<&crate::paths::AppPaths>,
+    ) -> Result<LibraryPage, String> {
         let scope = QueryScope::new(options)?;
-        let matched = self.evaluate_library_query(&scope, false)?;
+        let matched = self.evaluate_library_query(&scope, false, paths)?;
         let filtered_total = matched.len();
         let ids: Vec<String> = matched.into_iter().skip(offset).take(limit.clamp(1, MAX_LIST_PAGE))
             .map(|item| item.id).collect();
@@ -768,16 +786,28 @@ impl SurrealTrial {
     }
 
     pub fn desktop_library_selection_snapshot(&self, options: &LibraryQueryOptions) -> Result<LibrarySelectionSnapshot, String> {
+        self.desktop_library_selection_snapshot_with_paths(options, None)
+    }
+
+    pub fn desktop_library_selection_snapshot_with_paths(
+        &self, options: &LibraryQueryOptions, paths: Option<&crate::paths::AppPaths>,
+    ) -> Result<LibrarySelectionSnapshot, String> {
         let scope = QueryScope::new(options)?;
-        let item_ids: Vec<String> = self.evaluate_library_query(&scope, false)?.into_iter().map(|item| item.id).collect();
+        let item_ids: Vec<String> = self.evaluate_library_query(&scope, false, paths)?.into_iter().map(|item| item.id).collect();
         Ok(LibrarySelectionSnapshot { filtered_total: item_ids.len(), item_ids })
     }
 
     pub fn desktop_library_collection_snapshot(
         &self, options: &LibraryQueryOptions, include_grouping: bool,
     ) -> Result<LibraryCollectionSnapshot, String> {
+        self.desktop_library_collection_snapshot_with_paths(options, include_grouping, None)
+    }
+
+    pub fn desktop_library_collection_snapshot_with_paths(
+        &self, options: &LibraryQueryOptions, include_grouping: bool, paths: Option<&crate::paths::AppPaths>,
+    ) -> Result<LibraryCollectionSnapshot, String> {
         let scope = QueryScope::new(options)?;
-        let matched = self.evaluate_library_query(&scope, include_grouping)?;
+        let matched = self.evaluate_library_query(&scope, include_grouping, paths)?;
         let item_ids: Vec<String> = matched.iter().map(|item| item.id.clone()).collect();
         let grouping_items = if include_grouping {
             matched.into_iter().map(|item| LibraryGroupingItem {

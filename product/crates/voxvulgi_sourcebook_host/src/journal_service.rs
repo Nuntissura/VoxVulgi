@@ -77,7 +77,7 @@ pub(crate) fn data_dir_status(host: &Host) -> DataDirStatus {
         reason = Some(SAME_VOLUME_NOTE.into());
     }
     DataDirStatus {
-        current_dir: display(&root),
+        current_dir: crate::register::ordinary(&root),
         default_dir: display(&default_root(&host.paths)),
         using_default: override_root(&host.paths).is_none(),
         exists: root.join(PRIMARY_FOLDER).is_dir(),
@@ -94,6 +94,7 @@ pub(crate) fn data_dir_status(host: &Host) -> DataDirStatus {
 /// Moves the safety copy to `path` (or back to the default folder with `None`): copy every
 /// segment, verify SHA-256 and the chain, then switch under the save gate. The old folder stays.
 pub(crate) fn data_dir_set(host: &Host, path: Option<&str>, create_if_missing: bool) -> Result<DataDirStatus, SbError> {
+    let _operation = host.enter_command()?;
     let paths = &host.paths;
     let new_root = match path {
         Some(path) => {
@@ -119,7 +120,9 @@ pub(crate) fn data_dir_set(host: &Host, path: Option<&str>, create_if_missing: b
     let new_primary = canonical.join(PRIMARY_FOLDER);
     let same_folder = old_primary.canonicalize().ok().is_some_and(|old| old == new_primary);
     if !same_folder {
-        // Under the gate: no save appends while the segments are copied and the journal switches.
+        let _moving = crate::storage::exclusive(host)?;
+        let _filing = crate::storage::filing_lock(host)?;
+        let moves = crate::storage::prepare(host, &canonical)?;
         let _guard = host.gate.enter(&CancelFlag::new(), Duration::from_secs(30))?;
         copy_and_verify(&old_primary, &new_primary).map_err(|reason| SbError::new(ErrorCode::JournalFailed, format!("The safety copy was not moved: {reason}.")))?;
         let journal = Journal::open(config_for(paths, &canonical))
@@ -131,16 +134,17 @@ pub(crate) fn data_dir_set(host: &Host, path: Option<&str>, create_if_missing: b
                 return Err(SbError::new(ErrorCode::JournalFailed, "The moved safety copy does not end where the old one ends; it was not switched."));
             }
         }
-        write_override(paths, path.map(|_| display(&canonical)))?;
-        if let Ok(mut slot) = host.journal.write() {
-            *slot = Some(Arc::new(journal));
-        }
+        if let Some(id) = crate::binding::binding(host).store_id { journal.set_store_id(&id); }
+        let mut slot = host.journal.write().map_err(|_| plain("Sourcebook storage is busy."))?;
+        crate::storage::switch(host, &moves, path.map(|_| crate::register::ordinary(&canonical)))?;
+        *slot = Some(Arc::new(journal));
+        drop(slot);
         let (enabled, reason) = host.saves.get();
         if !enabled && reason.as_deref().is_some_and(|r| r.contains("not available")) {
             host.saves.set(true, None);
         }
     } else {
-        write_override(paths, path.map(|_| display(&canonical)))?;
+        write_override(paths, path.map(|_| crate::register::ordinary(&canonical)))?;
     }
     host.emit("sourcebook_data_dir", json!({"using_default": path.is_none()}), "info");
     Ok(data_dir_status(host))

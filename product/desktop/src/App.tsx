@@ -3385,6 +3385,8 @@ function App() {
   const initialPage = parseStoredPage(safeLocalStorageGet(ACTIVE_PAGE_KEY));
   const currentWindow = useMemo(() => getCurrentWindow(), []);
   const [page, setPage] = useState<AppPage>(initialPage);
+  const [galleryRequest, setGalleryRequest] = useState<{ id: string } | null>(null);
+  const subscriptionScroll = useRef(0);
   const [visitedPages, setVisitedPages] = useState<Record<AppPage, boolean>>(() => ({
     [initialPage]: true,
   } as Record<AppPage, boolean>));
@@ -4135,6 +4137,12 @@ function App() {
         <LibraryPage
           mode="video_ingest"
           visible={page === "video_ingest"}
+          onOpenGallery={(id) => switchPage("media_library", undefined, () => {
+            const content = document.querySelector<HTMLElement>(".content");
+            subscriptionScroll.current = content?.scrollTop ?? 0;
+            if (content) content.scrollTop = 0;
+            setGalleryRequest({ id });
+          })}
           onOpenOptions={() => switchPage("options")}
         />
       ),
@@ -4163,6 +4171,13 @@ function App() {
         <LibraryPage
           mode="media_library"
           visible={page === "media_library"}
+          galleryRequest={galleryRequest}
+          onBackToSubscriptions={() => switchPage("video_ingest", undefined, () => {
+            requestAnimationFrame(() => {
+              const content = document.querySelector<HTMLElement>(".content");
+              if (content) content.scrollTop = subscriptionScroll.current;
+            });
+          })}
           onOpenOptions={() => switchPage("options")}
           onOpenLocalization={(itemId) => openLocalizationItem(itemId)}
         />
@@ -4172,7 +4187,7 @@ function App() {
       diagnostics: <DiagnosticsPage visible={page === "diagnostics"} />,
       options: <OptionsPage />,
     }),
-    [editorItemId, localizationNavRequest, page],
+    [editorItemId, localizationNavRequest, page, galleryRequest],
   );
 
   const visitedPageList = useMemo(

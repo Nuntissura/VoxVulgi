@@ -1,0 +1,48 @@
+{
+  "id": "WP-0393",
+  "version": 1,
+  "title": "YouTube queue and subscription states",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0393_QUEUE_SIGNALS_v1_REFINEMENT.md",
+  "step": 1,
+  "depends_on": [
+    "WP-0342"
+  ],
+  "spec": [
+    "VV-0393-POLICY-001",
+    "VV-0393-TD-001"
+  ],
+  "scope": "Separate queued and running refresh attempts from waiting and transferring videos, count all matching jobs, and give each saved source a truthful current state.",
+  "files": [
+    "product/engine/src/surreal_desktop_job_activity.rs",
+    "product/desktop/src/components/archiver/SubscriptionStatusScreen.tsx",
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/engine/src/surreal_desktop_subscriptions/overview.rs",
+    "product/engine/src/surreal_youtube_overview_tests.rs",
+    "product/desktop/src/components/archiver/youtubeSubscriptionStatus.ts",
+    "product/desktop/src-tauri/src/surreal_desktop_bridge.rs",
+    "product/desktop/src-tauri/src/surreal_desktop_mode.rs"
+  ],
+  "acceptance": [
+    "Use grouped canonical jobs and memberships, distinct from download history. Show total vs eligible, last check, cooldown once, retry and attention. Never treat missing data as zero or idle as current.",
+    "Queued checks and videos have separate counts even across batches. Stopped, checking, waiting, downloading, failed, retrying and up to date reflect the underlying signals. Include stale and failed reads."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Separate queued and running refresh attempts from waiting and transferring videos, count all matching jobs, and give each saved source a truthful current state.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Queued checks and videos have separate counts even across batches. Stopped, checking, waiting, downloading, failed, retrying and up to date reflect the underlying signals. Include stale and failed reads.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0393. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0393/evidence.json"
+}

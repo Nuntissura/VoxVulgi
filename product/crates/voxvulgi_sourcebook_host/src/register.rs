@@ -47,7 +47,7 @@ struct PathMatch {
     media_path: String,
 }
 
-fn ordinary(path: &Path) -> String {
+pub(crate) fn ordinary(path: &Path) -> String {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{rest}");

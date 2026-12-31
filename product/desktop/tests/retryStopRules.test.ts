@@ -78,9 +78,10 @@ test("Stop and Resume are the same visible action on all four lanes", () => {
   assert.match(images, /<SubscriptionStopButton lane="image" id=\{row\.id\}[^\n]*stopped=\{Boolean\(row\.stopped_at_ms\)\}/);
   assert.equal((library.match(/<SubscriptionWaitLine sub=\{sub\}/g) ?? []).length, 3);
   assert.match(images, /<SubscriptionWaitLine sub=\{row\}/);
-  assert.match(library, /if \(sub\.stopped_at_ms\) return "stopped";/);
+  assert.match(read("src", "components", "archiver", "youtubeSubscriptionStatus.ts"), /if \(source\.stopped_at_ms \|\| !source\.active\) return "stopped";/);
   const button = read("src", "components", "archiver", "SubscriptionStopButton.tsx");
-  assert.match(button, /invoke<StopReceipt>\("subscription_set_stopped", \{ provider: lane, id, stopped: !stopped \}\)/);
+  assert.match(button, /setSubscriptionStopped\(lane, id, title, !stopped\)/);
+  assert.match(button, /invoke<StopReceipt>\("subscription_set_stopped", \{ provider: lane, id, stopped \}\)/);
   assert.match(button, /data-agent-effect-class="reversible_state_change"/);
   assert.doesNotMatch(button + read("src", "components", "archiver", "SubscriptionWaitLine.tsx"), /className="card"/);
   assert.equal(subscriptionStopNotice("A", { stopped: true, waiting_jobs: 2, released_jobs: 0 }),

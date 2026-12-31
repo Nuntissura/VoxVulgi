@@ -15,6 +15,7 @@ use crate::subscriptions::{
 };
 use crate::surreal_trial::SurrealTrial;
 use crate::surreal_trial_work_store::now_ms;
+mod overview;
 use crate::tiktok_subscriptions::{self, TiktokSubscriptionRow, TiktokSubscriptionUpsert};
 
 const YOUTUBE_FIELDS: &str = "

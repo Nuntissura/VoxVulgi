@@ -144,6 +144,58 @@ fn k11_only_the_named_test_root_or_a_local_temporary_folder_is_accepted() {
 }
 
 #[test]
+#[ignore = "requires the pinned SurrealDB test server"]
+fn installed_social_singles_resolve_separate_archive_roots() {
+    use crate::config::{save_feature_storage_roots_config, FeatureStorageRootsConfig};
+    use crate::surreal_trial_workers::installed_output_for_test;
+
+    with_store(|store, paths, root| {
+        prepare_store(store);
+        let shared = root.join("shared");
+        let tiktok = root.join("tiktok_archive");
+        let instagram = root.join("instagram_archive");
+        let explicit = root.join("explicit_destination");
+        let youtube = root.join("youtube_archive");
+        fs::write(paths.config_dir().join("host_download_dir.txt"), text(&root.join("host_downloads"))).unwrap();
+        store.query("UPDATE video_library SET root_path=string::slice($root,1) RETURN NONE;",
+            json!({"root":format!("~{}", text(&youtube))})).unwrap();
+        paths.set_download_dir_override(&shared).unwrap();
+        let work = |service: &str, url: &str| {
+            store.enqueue_desktop_provider_urls(vec![url.to_owned()], service, false).unwrap();
+            claim_next_single(store, paths, &format!("{service}_single")).unwrap()
+        };
+        let tiktok_work = work("tiktok", "https://www.tiktok.com/@someone/video/7400000000000000001");
+        let instagram_work = work("instagram", "https://www.instagram.com/p/ABCDEFGHIJK/?vv_asset=1");
+        for (service, work) in [("tiktok", &tiktok_work), ("instagram", &instagram_work)] {
+            let output = installed_output_for_test(store, paths, work).unwrap();
+            assert_eq!(output.parent(), Some(shared.join(service).as_path()));
+        }
+
+        let youtube_settings = crate::jobs::SurrealInstalledSingleSettings::resolve(paths, None, None).unwrap();
+        store.enqueue_installed_video_urls(
+            vec!["https://www.youtube.com/watch?v=k11video001".into()], &youtube_settings, &Default::default(),
+        ).unwrap();
+        let video_work = claim_next_single(store, paths, "youtube_single").unwrap();
+        let video_before = installed_output_for_test(store, paths, &video_work).unwrap();
+        assert!(video_before.starts_with(&youtube));
+        save_feature_storage_roots_config(paths, &FeatureStorageRootsConfig {
+            tiktok_root: Some(text(&tiktok)),
+            instagram_root: Some(text(&instagram)),
+            ..Default::default()
+        }).unwrap();
+
+        for (mut work, configured) in [(tiktok_work, tiktok), (instagram_work, instagram)] {
+            let output = installed_output_for_test(store, paths, &work).unwrap();
+            assert_eq!(output.parent(), Some(configured.as_path()));
+            work.params["output_dir"] = json!(text(&explicit));
+            assert_eq!(installed_output_for_test(store, paths, &work).unwrap(), explicit);
+        }
+        assert_eq!(installed_output_for_test(store, paths, &video_work).unwrap(), video_before);
+        assert_eq!(paths.effective_download_dir().unwrap(), shared);
+    });
+}
+
+#[test]
 #[ignore = "runs only with VOXVULGI_NAS_TEST_ROOT"]
 fn k11_installed_file_work_on_the_test_root() {
     let Some(root) = std::env::var_os("VOXVULGI_NAS_TEST_ROOT").map(PathBuf::from) else {

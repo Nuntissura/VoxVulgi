@@ -14,6 +14,10 @@ pub use crate::media_probe::MediaProbeCausalEnvelope;
 pub(crate) use crate::path_identity::{path_is_under_root, replace_root_prefix};
 
 pub use voxvulgi_library_query::{LibraryQueryOptions, LibrarySelectionSnapshot};
+pub use crate::surreal_desktop_library::reconciliation::{
+    ArchiveEvidenceFiles, ArchiveReconciliationCategory, ArchiveReconciliationPage,
+    ArchiveRecoveryReceipt, ArchiveRecoveryRequest,
+};
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,6 +298,40 @@ pub struct LibraryFileDeletePlan {
     pub unknown: Vec<String>,
     /// The records whose file another record, outside this request, has too.
     pub shared: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<LibraryFileDeletePlanFile>,
+    #[serde(default)]
+    pub known_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFileDeletePlanFile {
+    pub path: String,
+    /// Alias- and drive-resolved key captured before asking for confirmation.
+    pub path_key: String,
+    pub storage: LibraryFileDeleteStorage,
+    pub bytes: Option<u64>,
+    /// Opaque file identifier and change time, serialized as text for the WebView.
+    pub file_identity: Option<String>,
+    pub selected_item_ids: Vec<String>,
+    pub affected_item_ids: Vec<String>,
+    pub subscriptions: Vec<LibraryFileDeleteSubscription>,
+    pub restorable_item_ids: Vec<String>,
+    pub possible_duplicate_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryFileDeleteStorage {
+    Local,
+    Network,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryFileDeleteSubscription {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -448,6 +486,9 @@ pub(crate) fn thumbnail_cache_path(paths: &AppPaths, item_id: &str) -> PathBuf {
         .thumbnail_cache_dir()
         .join(thumbnail_cache_file_name(item_id))
 }
+
+mod archive_posters;
+pub(crate) use archive_posters::{archive_poster_path, preserve_archive_posters, valid_poster};
 
 pub(crate) fn thumbnail_timestamp_seconds(duration_ms: Option<i64>) -> f64 {
     match duration_ms {

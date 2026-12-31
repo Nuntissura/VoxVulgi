@@ -1,0 +1,82 @@
+{
+  "id": "WP-0390",
+  "version": 1,
+  "title": "Sourcebook adopts Facial for per-face review and filing",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0390_SOURCEBOOK_FACIAL_ADOPTION_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#facial-consumer"
+  ],
+  "step": 1,
+  "depends_on": [
+    "WP-0389",
+    "WP-0378",
+    "WP-0386"
+  ],
+  "spec": [
+    "VV-SB-POLICY-035..039",
+    "VV-SB-TD-023..027",
+    "VV-SB-POLICY-003..007",
+    "VV-SB-TD-002..005"
+  ],
+  "scope": "Adopt the exact published Facial kit as its first consumer. Verify the candidate against the host before release. Establish a bounded review workflow in Sourcebook Gallery and individual jobs. Preserve the completed WP-0389 record and the existing rough-sorting handoff, data owners and original-review path.",
+  "files": [
+    "product/desktop/src-tauri/Cargo.toml",
+    "product/desktop/src-tauri/src/sourcebook_buckets.rs",
+    "product/desktop/src-tauri/src/sourcebook_commands.rs",
+    "product/crates/voxvulgi_adopt/src/",
+    "product/crates/voxvulgi_sourcebook_host/src/",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/src/lib/agentManual.json"
+  ],
+  "acceptance": [
+    "A01. Resolve the authorized kit, ownership, dependency and exact candidate/release source through create-assets. Demonstrate package and lock parity, actual inference and decisions in the candidate host with the explicit model and preprocessing profile, and degraded and wrong-profile behavior. Verify release readback, the first registered adoption, exact published runtime consumption and isolated rollback with confirmed records intact.",
+    "A02. Review one independently annotated group image with two known People and one unknown or ambiguous face, and a separate possible wrong Person in an individual job. Exercise Same, Different, Not sure, manual faces, People and Looks, unnamed grouping, quality and evidence reasons, scoped exemplar changes, merge, split and selective undo. Show one image through both relevant person searches. Verify conflict behavior, explicit Person-to-subject mapping, model/gallery/source invalidation and durable human decisions after reanalysis or restart. Keep suggestions review-only.",
+    "A03. Preview target-only, target-with-others, rival and insufficient-evidence results and the exact batch selection across pages. Confirm a tag batch and one explicit filing through host and Sorter Core. Reconcile unchanged physical home and credit from suggestions and face review. For filing verify one opaque verified destination, unchanged bytes, unrelated links, unchanged original-review evidence, per-item K-of-N failure and resume, revision conflict, and selective compensation of independent identity, tag and filing effects.",
+    "A04. Provide Gallery interactions, capability discovery, bounded agent actions and receipts, known failure and recovery states, and no-context manual. Verify the actual packaged desktop in an isolated hidden profile. Independently inspect screenshots, semantic actions, canonical reads and the exact candidate/release evidence. Keep the assigned desktop version and changelog."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0390-MT-01",
+      "title": "Verify exact owner, pre-release consumer candidate and model profile",
+      "covers": [
+        "A01"
+      ],
+      "status": "DONE",
+      "progress": "Both independently reviewed assets published at revision 4 and 0.1.0 at af604f82. Fresh Portal readback verified VoxVulgi first adoption at pin generation 1 and host 11b31a0. The rebuilt 0.2.1 runtime consumed all exact locked packages and passed inference, reviewed exemplar, rollback and reopen with original bytes and 28 checked tables intact."
+    },
+    {
+      "id": "WP-0390-MT-02",
+      "title": "Connect group-photo interaction and individual-job identity review",
+      "covers": [
+        "A02"
+      ],
+      "status": "DONE",
+      "progress": "The packaged group and named-job scenarios verified People and Looks, the same image in both people searches, manual correction, merge and split, conflict refusal, restart and selective undo. A disposable approved test configuration exercised affirmative Same, Different and Not sure on a real model candidate. Native viewport captures aligned all three overlays. The normal unnamed-group run abstained on the four tested stills. Accuracy is outside this proof."
+    },
+    {
+      "id": "WP-0390-MT-03",
+      "title": "Reuse Sourcebook tags, Sorter Core filing and scoped recovery",
+      "covers": [
+        "A03"
+      ],
+      "status": "DONE",
+      "progress": "The exact published 8D127B0E package froze the cross-page selection, excluded the late original and verified the four proposal states. A Windows rename denial left one resumable filing and an independent stale change remained held. After resume, selective filing undo preserved bytes, unrelated links, review and original credit. Nested row reveal and all preview controls were visually verified at 800 by 600 and 1280 by 900."
+    },
+    {
+      "id": "WP-0390-MT-04",
+      "title": "Verify quiet packaged actions, published adoption and rollback",
+      "covers": [
+        "A01",
+        "A04"
+      ],
+      "status": "DONE",
+      "progress": "The isolated packaged agent/manual proof passed capability discovery, no-model fallback, manual regions, stale recovery and credential and actor refusals. Native People captures verified the compact interface. The published rebuild differed from the visually checked package only in timestamps and PDB signature. Exact adoption and quiet runtime rollback passed. The assigned version and release changelog passed the build identity check."
+    }
+  ],
+  "proof": "Use PROOF_STANDARD.md and build_rules.md. Record exact package and source pin, resolved dependencies, host executable hash and version, capabilities/manual, scoped visual evidence at 800×600 and a larger viewport, replay and restart, independent canonical face, media, relation, home, filing, review and credit readback, rollback and Portal evidence in product/desktop/build_target/tool_artifacts/wp_runs/WP-0390/summary.md and companion evidence. Synchronize board, packet and microtask states on proof."
+}

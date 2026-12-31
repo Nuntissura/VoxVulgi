@@ -1,0 +1,87 @@
+{
+  "id": "WP-0391",
+  "version": 1,
+  "title": "Sourcebook incremental still analysis and accuracy",
+  "status": "IN_PROGRESS",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0391_SOURCEBOOK_FACIAL_STILL_SCALE_v1_REFINEMENT.md",
+  "plan_anchors": [
+    "../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#facial-consumer"
+  ],
+  "step": 2,
+  "depends_on": [
+    "WP-0390"
+  ],
+  "spec": [
+    "VV-SB-POLICY-040",
+    "VV-SB-POLICY-042",
+    "VV-SB-TD-028..030"
+  ],
+  "scope": "Extend adopted Facial still analysis over canonical manifest pages and acquisition deltas. Bound and resume work under Sourcebook's existing host ownership. Validate resource behavior and accuracy independently using authorized evidence.",
+  "files": [
+    "product/crates/voxvulgi_sourcebook/src/face_review.rs",
+    "product/crates/voxvulgi_sourcebook/src/face_stills.rs",
+    "product/crates/voxvulgi_sourcebook/src/lib.rs",
+    "product/crates/voxvulgi_sourcebook_host/src/",
+    "product/crates/voxvulgi_sourcebook_host/tests/store_face_stills.rs",
+    "product/crates/voxvulgi_sourcebook_host/tests/store_still_membership.rs",
+    "product/engine/src/jobs.rs",
+    "product/engine/src/surreal_parity_jobs_write.rs",
+    "product/engine/src/surreal_trial_work_store.rs",
+    "product/engine/src/surreal_trial_work_store/still_analysis.rs",
+    "product/engine/src/surreal_trial_workers.rs",
+    "product/desktop/src-tauri/src/",
+    "product/desktop/src-tauri/tests/wp0391_sorter_scale.rs",
+    "product/desktop/src/features/sourcebook/",
+    "product/desktop/tests/wp0391FaceStills.test.ts",
+    "product/desktop/src/lib/agentManual.json"
+  ],
+  "acceptance": [
+    "A01. Run a bounded, versioned manifest over canonical media records with stable cursors, budget and progress, restart and delta. Disposition each selected ID. Verify canonical equivalence after interruption, unavailable NAS, changed source, cancellation, disk exhaustion, lost acknowledgement, stale writer and corrupt index. Preserve confirmed decisions and older credit. The ad/brand delta reuses unchanged observations and enumerates its own exact canonical membership.",
+    "A02. Run the CPU baseline over 5,000, 50,000 and 500,000 stills and a separate 20,000-item ad or brand delta. Measure cold/warm local and NAS with the prescribed manifest, hardware and frozen workload budgets. Record reopened bytes, decode/inference/queue/index throughput and latency, memory, scratch, NAS I/O, pause and interactive/playback effects. Time existing Sorter Core complete key set sync and reopen separately. Compare exact and indexed candidates and verify eligible recall, decisions and abstention. Enable acceleration only after verified end-to-end benefit, decision parity, provider evidence, package compatibility and recovery.",
+    "A03. Independently validate a blind random sample plus active-review results with frozen ground truth, acquisition-family and Person-disjoint calibration, held-out identities and roles, gallery, quality gates and agreed hard-slice coverage. Report absolute denominators, precision, coverage and uncertainty, baseline paired review time, detector and ranking outcomes, wrong-Person behavior, grouping, and insufficient/unavailable evidence. Apply the pilot criteria in the refinement. Use synthetic data for resource sizing alone and preserve suggestion-only behavior.",
+    "A04. Show background progress, pause, recovery and actionable limits through the same bounded operator and agent paths in the quiet packaged app. An independent validator reconciles tested manifest sizes and reports measured gate outcomes. Verify exact asset pin and renewal of any changed owner or host proof."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0391-MT-01",
+      "title": "Implement canonical manifest, incrementality and bounded recovery",
+      "covers": [
+        "A01"
+      ],
+      "status": "IN_PROGRESS",
+      "progress": "codex/facial-stills-wp0391. Paged membership, queue, lost acknowledgement, stale writer, restart, partial cancellation, cancel-all, local access denial and explicit Sorter backup recovery exercised. Physical disk exhaustion and NAS loss remain unverified."
+    },
+    {
+      "id": "WP-0391-MT-02",
+      "title": "Measure CPU, index, filing projection and justified acceleration",
+      "covers": [
+        "A02"
+      ],
+      "status": "IN_PROGRESS",
+      "progress": "Independent component readback confirmed synthetic Sorter key sync and reopen at 5000, 50000, 500000 and 520000 keys. Zero originals. Frozen local/NAS still workloads and brand delta unavailable. No acceleration or media envelope promoted."
+    },
+    {
+      "id": "WP-0391-MT-03",
+      "title": "Independently measure held-out accuracy, coverage and review time",
+      "covers": [
+        "A03"
+      ],
+      "status": "BLOCKED",
+      "progress": "Canonical curation handoff awaits datasets, identity ground truth, acquisition lineage, frozen partitions and typed manifests."
+    },
+    {
+      "id": "WP-0391-MT-04",
+      "title": "Verify packaged responsiveness, limits and canonical reconciliation",
+      "covers": [
+        "A04"
+      ],
+      "status": "IN_PROGRESS",
+      "progress": "0.2.1 packaged boundary search_163a8bd7eb18. Independent readback verified one registered still analyzed and reused, operator and agent controls, six screenshots and unchanged original. search_b748f2b84643 preserved revision 1 during Windows read denial and reused after recovery. Large workload interaction and playback budgets open. See WP-0391/summary.md in the scoped proof directory."
+    }
+  ],
+  "proof": "Use PROOF_STANDARD.md and build_rules.md. Bind reproducible protocol, frozen workload and label manifest references, exact hardware/model/runtime and host identities, raw measurements, independent verdicts and after-restart canonical readback to product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/summary.md and companion evidence. Report smaller workload outcomes separately from any unavailable target. Synchronize packet, board and microtasks after evidence."
+}

@@ -3020,12 +3020,14 @@ button.btn-danger:active:not(:disabled),
 }
 [data-window-drag-region="true"] { cursor: grab; }
 [data-window-drag-region="true"]:active { cursor: grabbing; }
-@media (max-width: 1250px) {
+@media (max-width: 1680px) {
   .topbar { --module-screen-width: clamp(230px, 34vw, 380px); }
   .module-navigation-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .module-navigation-group button { margin: 0; min-height: 38px; }
-  .module-navigation-right button:last-child { grid-column: 1 / -1; }
+  .topbar-center .module-navigation-group > button { margin: 0; min-height: 38px; padding-inline: 4px; font-size: .84rem; }
   .module-status-screen-glass { min-height: calc(140px + var(--header-screen-rise, 0px)); }
+}
+@media (min-width: 1100px) and (max-width: 1680px) {
+  .module-navigation-right { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   .topbar { --module-screen-width: clamp(160px, 40vw, 230px); }

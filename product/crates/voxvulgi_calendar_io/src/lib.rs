@@ -14,5 +14,6 @@ mod range;
 pub mod import;
 pub mod vault;
 mod timeline;
+pub mod video_evidence;
 
 pub use commands::{check_link, dispatch, notes_status, save_notes_folder, ChunkWriter, Saved, DESCRIPTORS, SAFE_MODE_SENTENCE};

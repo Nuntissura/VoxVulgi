@@ -20,6 +20,11 @@ export function subscriptionStopNotice(title: string, receipt: StopReceipt): str
   return `Restarted ${title}.${released}`;
 }
 
+export async function setSubscriptionStopped(lane: SubscriptionLane, id: string, title: string, stopped: boolean): Promise<string> {
+  const receipt = await invoke<StopReceipt>("subscription_set_stopped", { provider: lane, id, stopped });
+  return subscriptionStopNotice(title, receipt);
+}
+
 export function SubscriptionStopButton({ lane, id, title, stopped, busy, onDone, onError }: {
   lane: SubscriptionLane;
   id: string;
@@ -40,8 +45,8 @@ export function SubscriptionStopButton({ lane, id, title, stopped, busy, onDone,
         ? "Check and download this subscription again. Waiting work continues."
         : "Stop checking and downloading this subscription. Queued work waits; all files and metadata are kept. Restarting the app does not restart it."}
       onClick={() => {
-        void invoke<StopReceipt>("subscription_set_stopped", { provider: lane, id, stopped: !stopped })
-          .then((receipt) => onDone(subscriptionStopNotice(title, receipt)))
+        void setSubscriptionStopped(lane, id, title, !stopped)
+          .then(onDone)
           .catch((failure) => onError(String(failure)));
       }}
     >

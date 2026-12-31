@@ -1,0 +1,25 @@
+---
+file_id: WP-0395-R01
+file_kind: refinement
+updated_at: 2026-12-28
+---
+<topic id="scope" wp="WP-0395" version="1">
+
+Subscription-scoped Media Library gallery
+
+The operator approved the archive review and requested implementation. Reach the shared gallery directly from a source. Offer responsive thumbnails, page controls, searchable source scope, remembered navigation and a compact item inspector.
+Product spec §8.1 and technical design library projections, VV-0395-POLICY-001 and VV-0395-TD-001. This revision supersedes list-first defaults for subscription browsing only. Keep other media modules and the existing NAS layout intact.
+
+Use the existing collection query across all matches, not a loaded slice. Preserve list mode, saved views, keyboard actions and exact selection. Failed thumbnails show a fallback.
+
+Research and reuse
+
+The installed profile review in WP-0342/archive_review_20261228 compared 255 old entries, 413 saved sources, 20,982 loose files and 23,402 shared paths. An archive of 107 entries produced 106 linked videos. Active-only checks showed zero while 490 checks waited. See the before screenshots and design.html. Tube Archivist https://docs.tubearchivist.com/downloads/ separates ignored downloads and manual requeue. Its https://docs.tubearchivist.com/channels/ uses source navigation. Immich https://docs.immich.app/features/libraries/ demonstrates why a missing external file needs separate treatment. Microsoft https://learn.microsoft.com/en-us/windows/apps/design/controls/collection-commanding recommends contextual actions with a visible route. Portal discovery on Work Software Assets found rss 2, hsscrap 2 and Facial 3 for acquisition, provenance and recognition. This work belongs to existing VoxVulgi media, job and storage owners. Avoid a new shared service, second gallery engine or fork.
+
+Red team
+
+Partial reads can misrepresent totals. Duplicate paths can affect several sources. A disconnected NAS can look empty. Use the existing collection query across all matches, not a loaded slice. Preserve list mode, saved views, keyboard actions and exact selection. Failed thumbnails show a fallback. Reuse scope keys for stale-result rejection and existing receipts for recovery. No production cleanup or subscription mutation in development.
+
+MT-01 implements the scoped change and focused tests. MT-02 checks the integrated flow on a hidden isolated build. Exercise gallery navigation, paging and return to the source, layout at two widths, search and filter resets. Distinguish page and complete-result selection. Update contract and board together.
+
+</topic>

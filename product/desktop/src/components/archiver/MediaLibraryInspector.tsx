@@ -77,8 +77,8 @@ export function MediaLibraryInspector({
   const added = formatDate(item.created_at_ms);
   const statusChanged = item.file_status_changed_at_ms === null ? null : formatDate(item.file_status_changed_at_ms);
   const blockedFileAction = busy || opening || item.file_status !== "available";
-  const canPreview = item.file_status === "available" && !!item.thumbnail_path
-    && (!availability || availability.state === "present");
+  const canPreview = item.file_status === "operator_deleted" || (!!item.thumbnail_path
+    && (!availability || availability.state === "present"));
   const playable = mediaKind === "video" || mediaKind === "audio" || mediaKind === "image" ? mediaKind : null;
 
   return <aside

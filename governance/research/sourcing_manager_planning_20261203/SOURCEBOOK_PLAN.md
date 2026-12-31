@@ -1,8 +1,8 @@
 ---
 file_id: sourcebook-plan-20261203
 file_kind: plan
-updated_at: 2026-12-27
-status: realigned_2026-12-27
+updated_at: 2026-12-28
+status: realigned_2026-12-28
 original_status: approved_by_operator_2026-12-03
 operator_answers: all defaults, plus decisions O2 to O5
 authority: reference_only
@@ -29,6 +29,42 @@ Decision D-2026-12-27-sourcebook-tasks-first. The operator approved separate vie
 8. WP-0386 simplifies Subjects, Sources and Gallery around those shared records.
 
 In parallel, use create-assets and verify Portal ownership first. Reuse or extend the owning assets for Sourcebook Kit and Calendar Kit, splitting reusable modules at proven boundaries. Keep credentials, storage, policy and orchestration with their designated owner. Coordinate overlapping sessions, verify each affected consumer and obtain independent review, publication, exact adoption and rollback proof for each changed asset. No ninth milestone or publication dependency for host navigation. No new autonomous sourcing, notifications, scoring or progress bars.
+
+</topic>
+
+<topic id="agent-research-follow-up" updated_at="2026-12-28">
+
+<a id="agent-research-follow-up"></a>
+
+## Agent onboarding, research depth and independent review
+
+1. WP-0387 first proves installed-seat onboarding and named task initialization. Use editable, versioned requirements for a member with separate group links, visible independent targets, a predebut-through-today timeline, and evidenced future announcements. To demonstrate later amendments, use 500,000 unique visually confirmed originals, then 20,000 additional advertising or brand originals, then 2,000,000 additional derived frames at 4 fps with NAS first. These figures are examples, not active orders.
+2. WP-0388 proves that research continues from actual multilingual queries, accounts, visits, refusals, reviews and date gaps. Open group and personal sources, follow each source chain, and save the next lead. Research local videos first, link a depicted event only with evidence, expose missing date and location, and preserve originals. A planned query or one useful lead never represents exhaustion.
+3. WP-0389 independently inspects the results, feeds missing evidence or blocked work back into the same task and proves an agent can continue. Repeat with a fresh Karina task after the preceding gates. The inherited baseline says the earlier trial had no task or group, two Korean OSEN dates, two thumbnails, zero reviews and one undated introduction video. Independently retrieve the baseline artifacts before making a comparative verdict. Keep the two trials separate and retain remaining gaps.
+
+- WP-0387 DONE. Verified the installed named task, separate group, goal revisions, replay and restart.
+
+- WP-0388 DONE. Verified multilingual handoff and an existing Summer video link with unchanged NAS bytes. The installed client reports drive loss.
+
+- WP-0389 DONE. Blind run, independent review and successor verified after restart. Research remains open. Facial design reviewed separately.
+
+Research existing Facial handoff and reusable-kit ownership only. Keep the current rough sorting and explicit verification paths. The canonical requirements are VV-SB-POLICY-028 through 034 and VV-SB-TD-017 through 022.
+
+</topic>
+
+<topic id="facial-consumer" updated_at="2026-12-28">
+
+<a id="facial-consumer"></a>
+
+## Facial suggestions and filing
+
+The 2026-12-28 implementation mandate follows the completed WP-0389 research and trial. It keeps VoxVulgi as the first consumer of the published Facial kit. Preserve the existing rough-sorting handoff, Sourcebook history and host ownership.
+
+1. WP-0390 follows Facial [WP-091](../../../../facial/governance/workpackets/wp-091-facial-kit-inference-parity-v1.yaml) and [WP-092](../../../../facial/governance/workpackets/wp-092-facial-kit-review-and-corrections-v1.yaml). It adopts the exact released kit and proves review of one group photo and one possible wrong person. Exercise per-face corrections, explicit filing and rollback in an isolated VoxVulgi package.
+2. WP-0391 pairs with Facial [WP-093](../../../../facial/governance/workpackets/wp-093-facial-kit-incremental-still-scale-v1.yaml). It extends the same workflow to resumable still analysis. Measure 5,000, 50,000 and 500,000 stills plus a separate 20,000-item ad or brand delta. Independently validate accuracy and coverage.
+3. WP-0392 pairs with Facial [WP-094](../../../../facial/governance/workpackets/wp-094-facial-kit-nas-video-provenance-v1.yaml). It adds NAS-first video analysis and selective 4 fps extraction with actual decoded timestamps, tracks, restart and separate derivative counts. Measure the 2,000,000-frame resource case after bounded fidelity proof.
+
+The workload sizes are proof targets. Separate operator commissions control any actual media acquisition or extraction. [Facial reviewed design](../../../../facial/governance/research-facial-kit.md) · [VoxVulgi research record](FACIAL_RESEARCH_20261228.md) · [Product policy](../../spec/PRODUCT_SPEC.md#facial-suggestions-in-sourcebook-wp-0390-to-wp-0392) · [Technical design](../../spec/TECHNICAL_DESIGN.md#facial-suggestions-in-sourcebook-wp-0390-to-wp-0392)
 
 </topic>
 

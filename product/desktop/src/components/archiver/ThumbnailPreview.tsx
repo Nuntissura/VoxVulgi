@@ -21,6 +21,6 @@ export function ThumbnailPreview({ itemId, path, fit = "cover", width = 84, heig
     return requests.subscribe(`${itemId}|${path ?? ""}`, itemId, setSrc);
   }, [visible, itemId, path]);
   return <span ref={element} style={{ display: "inline-block", width, height, flexShrink: 0, borderRadius: 8, background: "#dbe4f2", overflow: "hidden" }}>
-    {src && <img alt="Thumbnail" src={src} loading="lazy" style={{ width: "100%", height: "100%", objectFit: fit }} />}
+    {src ? <img onError={() => setSrc("")} alt="Thumbnail" src={src} loading="lazy" style={{ width: "100%", height: "100%", objectFit: fit }} /> : <span className="library-thumbnail-fallback" aria-label="No preview">▧</span>}
   </span>;
 }

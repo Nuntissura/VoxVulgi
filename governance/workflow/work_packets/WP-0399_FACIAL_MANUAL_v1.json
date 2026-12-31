@@ -1,0 +1,39 @@
+{
+  "id": "WP-0399",
+  "title": "Facial manual for operators and agents",
+  "version": 1,
+  "status": "IN_PROGRESS",
+  "result": "Handoff-only catalog. Four Facial topics added. 19 of 20 tests passed. Existing WP-0366 quick start is 675 words against its 600-word limit in this checkout, unchanged by WP-0399. Search and layout verified in the manual component.",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0399_FACIAL_MANUAL_v1_REFINEMENT.md",
+  "spec": [
+    "PRODUCT_SPEC.md WP-0317",
+    "WP-0390",
+    "WP-0391"
+  ],
+  "scope": "Explain Facial, Sourcebook uses, supported controls, availability, precise human steps and agent verification in existing manual only.",
+  "files": [
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/src/components/AgentManual.tsx"
+  ],
+  "acceptance": [
+    "Explain installed availability and external handoff versus integrated steps.",
+    "Explain review, identity decisions, explicit filing and recovery with microsteps. Agent examples match real controls and supported command contracts.",
+    "Both catalogs parse and preserve existing content. Inspect search, rendering and discovery. Verify exact source and proof scope."
+  ],
+  "microtasks": [
+    {
+      "id": "WP-0399-MT-01",
+      "title": "Write the operator and agent guide",
+      "status": "DONE"
+    },
+    {
+      "id": "WP-0399-MT-02",
+      "title": "Verify instructions and both manual catalogs",
+      "status": "IN_PROGRESS"
+    }
+  ],
+  "proof": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0399/summary.md"
+}

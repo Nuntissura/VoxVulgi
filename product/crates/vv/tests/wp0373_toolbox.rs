@@ -226,7 +226,7 @@ fn wp0373_refusals_map_to_the_eight_errors() {
     let current = Arc::clone(&row);
     let f = Fixture::new("refusals", move |_: &Value| current.lock().unwrap().clone());
     let add: [&str; 7] = ["add-source", "--subject", SUBJECT, "--kind", "page", "--link", "https://fan.example.com/g/1"];
-    let budget = "The day budget sources_added (50 a day) is used up; it resets at 2026-12-15T00:00:00Z.";
+    let budget = "The day budget pages (1000 a day) is used up; it resets at 2026-12-15T00:00:00Z.";
     for (status, code, msg, error, retry) in [
         (429, "TOO_MANY", budget, "TOO_MANY", Some(50_400_000u64)),
         (422, "INVALID_INPUT", "Sourcebook does not fetch x.com: out of reach in this version.", "BAD_INPUT", None),
@@ -244,6 +244,11 @@ fn wp0373_refusals_map_to_the_eight_errors() {
         assert_eq!((exit, answer["error"].as_str(), answer["msg"].as_str(), answer["retry_after_ms"].as_u64()), (3, Some(error), Some(msg), retry), "{code}");
     }
     assert_eq!(parsed(&f.vv(&add).1)["next"], json!("Ask the operator to check this seat in Options > Diagnostics > Agent seats (enabled, or a new key); never open the seat file yourself."));
+    *row.lock().unwrap() = (503, json!({"error":"The configured Sourcebook frame destination is unavailable.", "code":"NOT_READY"}));
+    let frames = parsed(&f.vv(&["extract-frames", "--input", "{}"]).1);
+    assert_eq!(frames["error"], "APP_NOT_READY");
+    let next = frames["next"].as_str().unwrap();
+    assert!(next.contains("NAS") && next.contains("offset") && !next.contains("desktop.exe"), "{next}");
     *row.lock().unwrap() = (429, json!({"status": "failed", "error": budget, "code": "TOO_MANY", "retry_after_ms": 1}));
     assert_eq!(parsed(&f.vv(&add).1)["next"], json!("Wait retry_after_ms milliseconds, then send the same command again."));
     // a write while live actions are switched off: the bridge's 403 has no code; it is NOT_PERMITTED, not a bad input

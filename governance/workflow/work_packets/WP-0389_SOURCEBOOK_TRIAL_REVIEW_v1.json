@@ -1,0 +1,27 @@
+{
+  "id": "WP-0389",
+  "version": 1,
+  "title": "Independent Sourcebook review and fresh Karina trial",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0389_SOURCEBOOK_TRIAL_REVIEW_v1_REFINEMENT.md",
+  "plan_anchors": ["../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#agent-research-follow-up"],
+  "step": 3,
+  "depends_on": ["WP-0387", "WP-0388"],
+  "spec": ["VV-SB-POLICY-033..034", "VV-SB-TD-021..022"],
+  "scope": "After prerequisite proof, conduct an independent review and fresh commissioned Karina trial with measured continuation. Preserve earlier records. Keep any Facial kit work to research into existing contracts, ownership and possible reuse.",
+  "acceptance": [
+    "A01. Keep fresh and earlier trials distinct. Independently inspect exact canonical task, group, event, sources, attempts, thumbnail candidates, reviewed originals and local footage links. Report missing evidence or inaccessible surfaces rather than claiming pass.",
+    "A02. A reviewer independent of sourcing records evidence-linked gaps with concrete next actions. A distinct authorized agent loads the same task and acts on one of those gaps. Independently reconcile the follow-up, review dispositions and credited counts, including remaining work after restart.",
+    "A03. Produce a Facial research-only note that identifies the inspected handoff and review stages, applicable asset ownership or access limits and the possible reuse boundary. No kit implementation, publication, adoption, or scope change to the trial."
+  ],
+  "microtasks": [
+    {"id": "WP-0389-MT-01", "title": "Inspect the earlier baseline and run the commissioned fresh trial", "covers": ["A01"], "status": "DONE"},
+    {"id": "WP-0389-MT-02", "title": "Independently review and act on recorded gaps", "covers": ["A02"], "status": "DONE"},
+    {"id": "WP-0389-MT-03", "title": "Research the reusable Facial boundary", "covers": ["A03"], "status": "DONE"}
+  ],
+  "proof": "After canonical proof for WP-0387 and WP-0388, retain distinct trial, reviewer and successor identities and exact evidence references. Record prior baseline retrieval, observations, adverse cases and canonical readback in product/desktop/build_target/tool_artifacts/wp_runs/WP-0389/summary.md per PROOF_STANDARD.md. Synchronize MT, WP and board only on evidence."
+}

@@ -26,6 +26,7 @@ test("actual saved-source counts distinguish pending, failed, confirmed empty an
   for (const provider of ["youtube", "instagram", "tiktok"]) {
     const context: Record<string, unknown> = {
       subscriptionsListState: "loading", subscriptions: [], subscriptionGroupFilterId: "", groupNameById: new Map(),
+      youtubeSubscriptionsKnown: false, displayedSubscriptions: [], youtubeLibraryCountsError: false, youtubeOverview: null,
       instagramSubscriptionsKnown: false, instagramSubscriptionOverview: { total: 0 }, instagramSubscriptionsListState: "loading",
       tiktokSubscriptionsListState: "loading", tiktokSubscriptions: [],
     };
@@ -37,8 +38,9 @@ test("actual saved-source counts distinguish pending, failed, confirmed empty an
     assert.doesNotMatch(render(), />0<|: 0|0 subscriptions/);
     context.subscriptionsListState = context.instagramSubscriptionsListState = context.tiktokSubscriptionsListState = "ready";
     context.instagramSubscriptionsKnown = true;
-    assert.match(render(), />0<|: 0/);
-    context.subscriptions = Array(406).fill({});
+    context.youtubeSubscriptionsKnown = true;
+    assert.match(render(), />0<|: 0|0 saved subscriptions/);
+    context.subscriptions = context.displayedSubscriptions = Array(406).fill({});
     context.instagramSubscriptionOverview = { total: 1 };
     context.tiktokSubscriptions = Array(7).fill({});
     assert.match(render(), provider === "youtube" ? /406/ : provider === "instagram" ? />1</ : /7/);
@@ -46,15 +48,15 @@ test("actual saved-source counts distinguish pending, failed, confirmed empty an
 });
 
 test("actual global subscription action is disabled and has no invented zero count until loaded", () => {
-  const context = { busy: false, youtubeSubscriptionsKnown: false, allActiveSubscriptionCount: 0, subscriptionsListState: "loading", subscriptionGroupFilterId: "", updateAllSubscriptions: () => {} };
+  const context = { busy: false, youtubeSubscriptionsKnown: false, allActiveSubscriptionCount: 0, recurringStopped: false, subscriptionsListState: "loading", updateAllSubscriptions: () => {} };
   const pending = actualElement("onClick", "updateAllSubscriptions", context);
   assert.match(pending, /disabled=""/);
   assert.match(pending, /Loading subscriptions/);
-  assert.doesNotMatch(pending, /\(0\)/);
+  assert.doesNotMatch(pending, /0 enabled/);
   const empty = actualElement("onClick", "updateAllSubscriptions", { ...context, youtubeSubscriptionsKnown: true, subscriptionsListState: "ready" });
   assert.match(empty, /disabled=""/);
-  assert.match(empty, /Update all now \(0\)/);
+  assert.match(empty, /Check all now · 0 enabled/);
   const loaded = actualElement("onClick", "updateAllSubscriptions", { ...context, youtubeSubscriptionsKnown: true, allActiveSubscriptionCount: 401, subscriptionsListState: "ready" });
   assert.doesNotMatch(loaded, /disabled=""/);
-  assert.match(loaded, /Update all now \(401\)/);
+  assert.match(loaded, /Check all now · 401 enabled/);
 });

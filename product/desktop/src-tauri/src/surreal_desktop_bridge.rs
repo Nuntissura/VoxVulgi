@@ -17,7 +17,7 @@ const BRIDGE_READS: &[&str] = &[
     "jobs_queue_control_get", "library_list", "library_get_many", "library_query",
     "library_collection_snapshot", "library_query_rows", "library_download_preflight",
     "localization_workspace_query", "item_outputs", "item_artifacts_list_v1", "item_qc_report_v1_load",
-    "youtube_subscriptions_list", "instagram_subscriptions_list",
+    "youtube_subscriptions_list", "youtube_subscription_overview", "instagram_subscriptions_list",
     "tiktok_subscriptions_list", "image_subscriptions_list",
     "youtube_subscriptions_find_known_source", "youtube_subscriptions_preview_output_dir",
     "youtube_subscriptions_archive_stats", "youtube_subscription_groups_list",
@@ -622,6 +622,7 @@ fn bridge_command_with(body: &str, seats: &guard::SeatRegistry, limiter: &guard:
                     media_type: input["media_type"].as_str().map(str::to_owned),
                     source: input["source"].as_str().map(str::to_owned),
                     single_video_only: input["single_video_only"].as_bool().unwrap_or(false),
+                    loose_videos_only: input["loose_videos_only"].as_bool().unwrap_or(false),
                     sort_by: input["sort_by"].as_str().map(str::to_owned),
                     direction: input["direction"].as_str().map(str::to_owned),
                     favorite_item_ids: input["favorite_item_ids"].as_array().map(|ids| {
@@ -630,17 +631,17 @@ fn bridge_command_with(body: &str, seats: &guard::SeatRegistry, limiter: &guard:
                     source_subscription_id: input["source_subscription_id"].as_str().map(str::to_owned),
                     ..Default::default()
                 };
-                serde_json::to_value(store.desktop_query_library_items(
+                serde_json::to_value(store.desktop_query_library_items_with_paths(
                     input["limit"].as_u64().unwrap_or(50).min(500) as usize,
                     input["offset"].as_u64().unwrap_or(0).min(1_000_000) as usize,
-                    &options,
+                    &options, Some(&paths),
                 )?)
             }
             Some("library_collection_snapshot") => {
                 let options = serde_json::from_value(input["options"].clone())
                     .map_err(|_| "Provide valid library query options")?;
-                serde_json::to_value(store.desktop_library_collection_snapshot(
-                    &options, input["include_grouping"].as_bool().unwrap_or(false),
+                serde_json::to_value(store.desktop_library_collection_snapshot_with_paths(
+                    &options, input["include_grouping"].as_bool().unwrap_or(false), Some(&paths),
                 )?)
             }
             Some("library_query_rows") => serde_json::to_value(store.desktop_library_query_rows(
@@ -666,6 +667,9 @@ fn bridge_command_with(body: &str, seats: &guard::SeatRegistry, limiter: &guard:
             )?),
             Some("voice_cast_packs_list") => serde_json::to_value(store.desktop_voice_cast_packs_list()?),
             Some("youtube_subscriptions_list") => serde_json::to_value(store.desktop_youtube_subscriptions(&paths)?),
+            Some("youtube_subscription_overview") => serde_json::to_value(
+                store.desktop_youtube_subscription_overview(input["include_library"].as_bool().unwrap_or(false))?
+            ),
             Some("youtube_subscriptions_find_known_source") => serde_json::to_value(store.desktop_find_known_youtube_subscription(
                 &paths, input["source_url"].as_str().ok_or("Provide a subscription URL")?,
             )?),
@@ -1264,7 +1268,7 @@ mod surreal_desktop_bridge_tests {
         assert!(description("/agent/command").as_str().unwrap().contains("or seat_key"));
         assert_eq!(description("/agent/freeze_event"), "Worker telemetry ingress; event one of freeze_detected, freeze_recovered, worker_alive, heartbeat_source_acknowledged; worker_alive and heartbeat_source_acknowledged at most 2 a second, freeze_detected and freeze_recovered exempt, 20 a second overall.");
         assert_eq!(description("/agent/freeze_dump"), "{limit?,note?}; at most once per 10 seconds; written even while the WebView is hung.");
-        assert_eq!(capabilities["seat_commands"], json!(["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]));
+        assert_eq!(capabilities["seat_commands"], json!(["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.member.set", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.evidence.list", "sourcebook.frames.extract", "sourcebook.frames.evidence.save", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]));
         assert_eq!(capabilities["bridge_limits"], json!({
             "max_connections": 16, "max_body_bytes": 16384, "command_max_body_bytes": 131072,
             "max_header_bytes": 16384, "max_header_lines": 100, "request_deadline_ms": 10000,
@@ -1390,7 +1394,7 @@ mod surreal_desktop_bridge_tests {
         assert_eq!(parsed(&response)["code"], "NOT_READY");
         assert!(!response.1.contains(token));
         // The seat allow-list holds exactly the two Sourcebook reads (WP-0366) and the toolbox commands (WP-0373).
-        assert_eq!(guard::SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
+        assert_eq!(guard::SEAT_ALLOWED_COMMANDS, ["sourcebook.status", "sourcebook.lookup", "sourcebook.sources.list", "sourcebook.sites.list", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.pictures.review", "sourcebook.run.status", "sourcebook.dig.open", "sourcebook.dig.report", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.member.set", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.calendar.resolve", "sourcebook.site.finding", "sourcebook.frames.list", "sourcebook.frames.evidence.list", "sourcebook.frames.extract", "sourcebook.frames.evidence.save", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.resume", "sourcebook.job.file", "sourcebook.task.list", "sourcebook.task.save"]);
     }
 
     #[test]
@@ -1399,7 +1403,7 @@ mod surreal_desktop_bridge_tests {
             r#"{"error":"live actions explicitly disabled; inspection remains available"}"#.to_string());
         // WP-0373: a seat's write passes the same gate after its credentials (source.add follows actions_enabled).
         // MT-03: a page read sends a request, so it is a write; the operator's pause is one too.
-        for command in ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.proof.hold_lock", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.site.finding", "sourcebook.frames.extract", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.file", "sourcebook.task.save", "sourcebook.fetch.pause", "sourcebook.fetch.live"] {
+        for command in ["sourcebook.note.set", "sourcebook.item.hidden.set", "sourcebook.proof.hold_lock", "sourcebook.source.add", "sourcebook.page.read", "sourcebook.site.pace", "sourcebook.pictures.get", "sourcebook.branch.save", "sourcebook.branch.close", "sourcebook.subject.define", "sourcebook.member.set", "sourcebook.calendar.event.define", "sourcebook.search.pictures", "sourcebook.search.videos", "sourcebook.video.queue", "sourcebook.site.finding", "sourcebook.frames.extract", "sourcebook.frames.evidence.save", "sourcebook.task.next", "sourcebook.task.answer", "sourcebook.job.amend", "sourcebook.job.file", "sourcebook.task.save", "sourcebook.fetch.pause", "sourcebook.fetch.live"] {
             assert!(bridge_command_mutates(command), "{command}");
             assert_eq!(command_mutation_gate(command, false), Err(refusal.clone()), "{command}");
             assert_eq!(command_mutation_gate(command, true), Ok(()), "{command}");

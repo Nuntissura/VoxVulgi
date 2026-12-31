@@ -2,6 +2,29 @@
 
 ## Sourcebook public sourcing and image sorting (WP-0370 to WP-0376, WP-0378)
 
+### Facial suggestions in Sourcebook (WP-0390 to WP-0392)
+
+The separate Facial implementation mandate on 2026-12-28 authorizes the three consumer packets below. VV-SB-POLICY-034 remains the scope of WP-0389. The rough-sorting clause in VV-SB-POLICY-012 continues to govern the existing handoff. These packets add an in-app suggestion and review workflow and keep the existing timeline authority.
+
+- [VV-SB-POLICY-035] Reuse the published Facial kit for local Sourcebook face analysis. Show each face separately in Gallery, with People and Looks, unnamed groups, manual faces, tags, candidate reasons and quality or coverage gaps. A group image can appear in searches for several confirmed People through one media record.
+- [VV-SB-POLICY-036] Separate proposals from confirmed per-face assignments. Offer Same, Different, Not sure, explicit merge or split, and selective undo with a conflict preview. Keep operator corrections across reanalysis and recovery. Update trusted exemplars only through a separate explicit decision for a reviewed face with eligible quality and lineage. Leave ambiguous and conflicting faces open for review.
+- [VV-SB-POLICY-037] In an individual job, compare the explicitly mapped expected Person against the authorized gallery. Explain rival, target only, target with others, ambiguous and insufficient-evidence results. A weak score, missing model, low-quality face or missed detection leaves the expected Person unresolved.
+- [VV-SB-POLICY-038] Preview the exact selection, target-only and multiple-person proposals, tag changes, destinations and affected links before applying. Keep progress, partial failure, retry and undo visible by item. Recognition and reviewing a face leave physical filing and original credit under their existing explicit Sourcebook actions. A confirmed filing may change the one opaque home for an owned image and preserves unrelated links.
+- [VV-SB-POLICY-039] Provide the same bounded actions through Gallery and the permitted agent surface with attributable operation receipts. The built-in manual explains discovery, inputs, review, filing, conflict handling and recovery. Keep review accessible while background analysis runs.
+- [VV-SB-POLICY-040] Expose incremental and resumable still analysis with explicit dispositions for unavailable, changed, paused, cancelled, failed and complete work. Document the independently measured resource and held-out accuracy envelope for 5,000, 50,000 and 500,000 stills plus a separate 20,000-item advertising or brand delta. Keep Sourcebook suggestion-only at every scale.
+- [VV-SB-POLICY-041] Read existing video files through the configured NAS first. Leave original bytes and paths in place. For explicitly commissioned 4 fps extraction, show observation and actual timestamp provenance, coverage gaps, track corrections, separately reviewed derived-frame counts and separate original counts. Require independent coverage and 2,000,000-frame resource proof before reporting the measured envelope.
+- [VV-SB-POLICY-042] The workload sizes here describe capacity and proof. Acquisition, extraction, and any changes to a live library remain subject to the actual operator commission.
+
+### Agent onboarding, research depth and independent review (WP-0387 to WP-0389)
+
+- [VV-SB-POLICY-028] When the operator commissions a public sourcing task, the agent discovers its installed seat and available tools, then creates or explicitly resumes the named task. The first handoff identifies the task, selected person, separately linked group when applicable, requirements, existing evidence, objections or access limits and first actionable lead.
+- [VV-SB-POLICY-029] The operator can edit task requirements and add criteria while retaining the original brief, revisions and credit history. The task timeline includes public work from predebut through the run date and evidenced future announced public appearances. An announcement retains its source and schedule status. It cannot prove attendance. A group link cannot prove an individual appeared.
+- [VV-SB-POLICY-030] Show each criterion and its independent target and credited count in Tasks and agent handoff. The planning example starts at 500,000 unique visually confirmed originals, later adds 20,000 distinct additional advertising or brand originals, and later adds 2,000,000 distinct additional derived frames sampled at 4 fps with NAS first. These examples create no task, default target, capture or extraction. Apply only the stages specified in an actual commission. Thumbnails, duplicates and unreconciled candidates earn no original credit.
+- [VV-SB-POLICY-031] Show what agents actually tried by date or undated lead, query and language, source or account, attribution and provenance, and expose blocked attempts, reviews, date gaps and the next lead. A query plan, source listing, translation of the same search, or thumbnail capture does not prove execution, coverage or reviewed originality. Check relevant local-language and international terms, follow accounts, galleries, pagination and new leads, and preserve the ability to continue after any outcome or target.
+- [VV-SB-POLICY-032] Research existing local library videos before seeking new footage. A video-to-event link needs explicit evidence, with library ID, playback offset when applicable, depicted date and location with known precision, and source references. Keep upload date separate. Keep uncertain or undated footage accessible as an unresolved lead. Use the configured NAS first for commissioned frame work, report unavailable storage and preserve source files and existing library paths. Keep frames distinct from originals.
+- [VV-SB-POLICY-033] An independent reviewer inspects the actual task, stored evidence and candidate artifacts, records defects and actionable gaps against that task, and hands them back for continuation. Prove the loop on a fresh Karina trial after onboarding and research proofs pass. Preserve the earlier trial and report remaining gaps. Claims of coverage and reviewed originals require independent readback.
+- [VV-SB-POLICY-034] Research possible extraction of existing Facial capabilities into a reusable kit only. Preserve existing rough sorting and review integration. Kit implementation, publication and adoption require separate scope.
+
 ### Task navigation and shared history, operator decision 2026-12-27
 
 - [VV-SB-POLICY-021] WP-0381 connects versioned requirements and opaque buckets to a named task. Report exact credited and target counts, previous attempts, outstanding leads and the next action to the operator and successor agents. Keep additional targets independent from earlier credits.
@@ -64,7 +87,7 @@ Operator decision D-2026-12-14-sourcing-first ("Yes, reorder") and the seven ans
 - [VV-0373-POLICY-016] A branch is a site, an account or a search. An agent closes a branch with one of: yielded, duplicate-saturated, wrong or noisy, thumbnails only, blocked, nothing new. VoxVulgi accepts "nothing new" and "duplicate-saturated" only when its own records show a completed read and no new picture in the last three visits, and "blocked" only when the host gate holds a refusal; otherwise it answers what is missing. A later new picture reopens the branch.
 - [VV-0373-POLICY-017] One read lists, per event of a subject, every known source and site that has no end state yet.
 - [VV-0373-POLICY-018] One operator switch in Options pauses every toolbox request at once. Its state shows in capabilities. Only the operator turns it (the app window or the full key); a seat cannot. While paused, a page VoxVulgi read before still answers from its copy. Options shows who paused and since when, also when the pause was set outside the window while VoxVulgi stays open.
-- [VV-0373-POLICY-019] Each seat has day budgets that survive a restart: 1,000 page reads, 2,000 pictures, 200 searches, 50 sources added, 20 videos queued. Over a budget the answer names the budget and when it resets. A seat has at most 2 page reads running at once. A page answered from VoxVulgi's copy and a call refused before any request cost nothing.
+- [VV-0373-POLICY-019] Each seat has day budgets that survive a restart: 1,000 page reads, 2,000 pictures, 200 searches, 20 videos queued. Source listings have no daily limit. Adding one records provenance without requesting a page. Over a budget the answer names the budget and when it resets. A seat has at most 2 page reads running at once. A page answered from VoxVulgi's copy and a call refused before any request cost nothing.
 - [VV-0373-POLICY-020] The `vv` program ships in the installer (answer 7).
 - [VV-0373-POLICY-021] The manual explains the tools to the operator and to agents, with which tool to use when.
 - [VV-0373-POLICY-022] Not in this packet: structured site rules (WP-0374), stills from videos (WP-0375), career phase and event suggestions (WP-0376), VoxVulgi walking a whole site and its colours (WP-0368), X and Weibo.
@@ -410,6 +433,7 @@ Packet 8 of Sourcebook (VV-0356-POLICY-001 onward). Operator 2026-12-03: "All de
 
 Packet 3 of Sourcebook (VV-0356-POLICY-001 onward). Operator 2026-12-03: "All defaults" (plan decision O1) and "Name, date, location and other meta data should be held by vv, and shown in the gallery, together with its notes and tags." (O5). Plan: `governance/research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md` delivery table row 3. Contract: `governance/workflow/work_packets/WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1.json` (lead decisions `D-2026-12-03-wp0359-*`; its `interface` block holds the exact values); refinement: `WP-0359_SOURCEBOOK_CRATES_JOURNAL_NOTES_v1_REFINEMENT.md`. Design: `TECHNICAL_DESIGN.md` VV-0359-TD-001 onward. Where a rule below amends an older rule it names that rule; the older text stays as written.
 
+- [VV-STORAGE-001] Options → Sourcebook → Storage selects a local or NAS root for managed pictures, attachments and primary safety copy. Show usage and free space. Retain the old copy, verify bytes and preserve item IDs. Instagram and TikTok use independent archive roots unless a job specifies its own path. Leave video library settings unchanged.
 - [VV-0359-POLICY-001] Notes under the item: the viewer shows one note per library item under its facts block, plain text of at most 20,000 characters (line endings become one kind; a NUL character is refused; a longer note is refused with a plain message). A cleared note is kept as empty text, never deleted. Notes on subjects, events and sources arrive with their packets. This fulfils the item-note part of VV-0356-POLICY-008 and the notes that VV-0357-POLICY-002 and VV-0357-POLICY-010 left to later packets.
 - [VV-0359-POLICY-002] A note saves 1,000 ms after the last keystroke, when the viewer moves to another item, when the viewer closes, when the field loses focus and with the Save button. The status line shows "Saving…" and then "Saved" only after the save's receipt arrives (VV-0356-POLICY-040). Undo, shown after a save in the same viewer session, saves the previous text as a new save.
 - [VV-0359-POLICY-003] A note is never silently overwritten: when it changed elsewhere since the viewer read it (another window or an agent), the save is refused, the status shows "Changed elsewhere" with a Reload button, and the typed text stays in the field.
@@ -1197,7 +1221,7 @@ Current implementation status:
 - Favorites are additive metadata keyed by canonical library item ID. Missing, unreachable, deleted, or moved media must not silently remove favorite state or source metadata.
 - Media Library search covers canonical remote title, operator/file title, uploader/channel, provider ID, source URL/reference, and tags through an indexed full-set query. Search, counts, selection, and bulk actions must never operate only on the rendered page unless explicitly labeled `loaded`.
 - During a query change, previous results may remain visible for reference while selection and actions wait for the current query. Only a confirmed empty result displays zero. A result whose display title does not contain the query should identify the canonical field that matched when known.
-- Media Library is list-first with an optional bounded grid view, one compact toolbar, saved views where implemented, and a detail drawer for paths/provenance/activity. New card stacks are forbidden; large paths and technical provenance do not dominate the primary row.
+- Media Library opens in a paged grid with a saved list option (WP-0395), one compact toolbar, saved views where implemented, and a detail drawer for paths/provenance/activity. New card stacks are forbidden; large paths and technical provenance do not dominate the primary row.
 - Saved views preserve search, filters, sort, and layout. The detail drawer exposes file preview and supported actions for the selected item while retaining the result list position. File availability is the last non-invalidated check, separate from deletion status, and browsing does not probe storage.
 
 ## 9) Top 20 ROI backlog (next additions)
@@ -1284,3 +1308,27 @@ Jobs and all archivers use a shared title-first activity list with canonical pag
 - [VV-0340-POLICY-STARTUP-STORAGE-001] Startup paints its responsive bootstrap before probing legacy UI preference storage, preserves the stored desktop font scale before mounting the main app, and must measure any remaining synchronous storage task rather than claim it was eliminated by deferral.
 
 - [VV-0340-SPEC-PREFLIGHT-BATCH-001] Subscription checks use bounded cancellation-aware preflight chunks, preserve legacy identity and existing media decisions, and stop at the next admission boundary during shutdown without reporting partial enumeration as a completed check.
+
+### WP-0393 YouTube queue and subscription states
+
+- [VV-0393-POLICY-001] Separate queued and running refresh attempts from waiting and transferring videos, count all matching jobs, and give each saved source a truthful current state. Use grouped canonical jobs and memberships, distinct from download history. Show total vs eligible, last check, cooldown once, retry and attention. Never treat missing data as zero or idle as current.
+
+### WP-0394 YouTube subscription browsing and editing
+
+- [VV-0394-POLICY-001] Put the subscription browser first. Provide Channels, Shorts and Playlists, search, statuses, clickable cover/title, Open gallery and contextual actions. Reuse virtual rows, separate title/link editing from folder relocation. Preserve stable IDs, memberships, queue history, original storage and diagnostics. Guard against duplicate or different feeds.
+
+### WP-0395 Subscription-scoped Media Library gallery
+
+- [VV-0395-POLICY-001] Reach the shared gallery directly from a source. Offer responsive thumbnails, page controls, searchable source scope, remembered navigation and a compact item inspector. Use the existing collection query across all matches, not a loaded slice. Preserve list mode, saved views, keyboard actions and exact selection. Failed thumbnails show a fallback.
+
+### WP-0396 Video cleanup and restoration
+
+- [VV-0396-POLICY-001] Offer a context menu plus a visible alternative, hide for one source, shared path impact before deletion, grey deleted previews, metadata retention and explicit redownload. Reuse file plan, guarded operator deletion, exclusion and restore. NAS removal requires permanent confirmation. Preserve the poster across cache clearing. Never equate network loss with deletion.
+
+### WP-0397 Loose videos and legacy archive reconciliation
+
+- [VV-0397-POLICY-001] Browse loose videos under the configured root. Review duplicate paths, unlinked sources and reliable 4K evidence without reorganizing media. Read selected preexisting CSV and JSON exports only. Resolve path aliases and canonical IDs. No SQLite dependency, name inference, automatic merge, physical cleanup, relocation or implicit membership mutation.
+
+### WP-0398 Singles and Activity simplification
+
+- [VV-0398-POLICY-001] Keep the primary download action visible, move diagnostics and secondary options out of the way, provide separate Activity navigation and avoid repeated provider prose. Reuse track activity and existing scopes. Keep explicit source selection and operator recovery actions. Maintain manual, semantic UI actions and back navigation.

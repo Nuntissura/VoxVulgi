@@ -22,7 +22,7 @@ use voxvulgi_subjects::schema::OUT_OF_REACH;
 use voxvulgi_subjects::sync::save_context;
 use voxvulgi_subjects::{link_key_of, reads, LinkAdded, SourceRow, SyncHost};
 
-use crate::budget::{self, SOURCES_ADDED, SOURCES_ADDED_A_DAY};
+use crate::budget;
 use crate::{no_subject, site_record_key, subject_id_of, SOURCE_ADD};
 
 pub use voxvulgi_budget::caller::{Caller, BAD_AGENT_NAME, UNNAMED};
@@ -166,11 +166,11 @@ fn row(table: &str, key: String, expected_rev: u64, mut fields: Value) -> Value 
 }
 
 /// Plans one add from fresh reads; the link it makes is a listing. Nothing to do (and nothing
-/// used of the day budget) when the source is already linked to the subject; when the source
+/// counted) when the source is already linked to the subject; when the source
 /// comes from a subscription or an old job ([`HINT_KNOWN`], not linked); and when its link was
 /// unlinked and the caller is not the operator's window ([`HINT_REMOVED`]). The window puts an
 /// unlinked link back with the added facts it had (a note sent now replaces the note). A bridge
-/// caller is metered: [`SOURCES_ADDED_A_DAY`] a UTC day, TOO_MANY when used up.
+/// caller records a daily count for attribution without limiting listings.
 pub fn plan_add(port: &dyn StorePort, subject_id: &str, parsed: &Parsed, note: Option<&str>, caller: &Caller, now_ms: i64, ctx: &SaveContext) -> Result<(PlanOutcome, AddAnswer), SbError> {
     let subject = reads::subject_row(port, subject_id)?.ok_or_else(no_subject)?;
     let key = source_key(&parsed.link.link);
@@ -194,9 +194,6 @@ pub fn plan_add(port: &dyn StorePort, subject_id: &str, parsed: &Parsed, note: O
     }
     let day = budget::utc_day(now_ms);
     let used = if caller.window { None } else { Some(budget::read_day(port, &caller.added_by, caller.verified, day)?) };
-    if used.is_some_and(|u| u.sources_added >= SOURCES_ADDED_A_DAY) {
-        return Err(budget::too_many(SOURCES_ADDED, SOURCES_ADDED_A_DAY, now_ms));
-    }
     reads::check_listing_room(port, subject_id, 1)?;
     let (mut entries, mut rows) = (Vec::new(), Vec::new());
     let source = match source {

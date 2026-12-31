@@ -24,9 +24,8 @@ use voxvulgi_kernel::{ErrorCode, SbError, StorePort};
 
 pub use caller::Caller;
 
-/// The budget of `sourcebook.source.add`.
+/// Activity counter for source listings, with no daily limit.
 pub const SOURCES_ADDED: &str = "sources_added";
-pub const SOURCES_ADDED_A_DAY: u64 = 50;
 /// The budget of `sourcebook.page.read`: the calls that sent a request (a cache answer costs nothing).
 pub const PAGES: &str = "pages";
 pub const PAGES_A_DAY: u64 = 1_000;

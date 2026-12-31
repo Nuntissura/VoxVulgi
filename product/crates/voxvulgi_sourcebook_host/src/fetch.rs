@@ -21,7 +21,7 @@ pub struct FetchSetup { pub app_version: String, pub fixture_origins: Vec<Socket
 
 /// Jobs store [initial journal seq, pictures stored, second finds].
 #[derive(Default)]
-pub(crate) struct FetchState { pub(crate) fetcher: Mutex<Option<Arc<voxvulgi_gates::Fetcher>>>, unfinished: AtomicBool, jobs: Mutex<HashMap<String, [u64; 3]>>, pub(crate) paused: voxvulgi_toolbox::PauseSeen }
+pub(crate) struct FetchState { pub(crate) fetcher: Mutex<Option<Arc<voxvulgi_gates::Fetcher>>>, unfinished: AtomicBool, pub(crate) jobs: Mutex<HashMap<String, [u64; 3]>>, pub(crate) paused: voxvulgi_toolbox::PauseSeen }
 
 struct Capture(Arc<Host>, Option<Arc<dyn Fn(CaptureStep) + Send + Sync>>);
 
@@ -41,6 +41,7 @@ impl CapturePort for Capture {
     fn app_data(&self) -> PathBuf { self.0.paths.base_dir.clone() }
     fn store_root(&self) -> PathBuf { let root = crate::journal_service::data_root(&self.0.paths); std::fs::canonicalize(&root).unwrap_or(root) }
     fn place(&self, input: &CaptureInput<'_>) -> Result<Captured, String> {
+        let _flight = self.0.enter_command().map_err(|e| e.message)?;
         self.0.fetch.jobs.lock().unwrap_or_else(|p| p.into_inner()).entry(input.job_id.to_owned()).or_insert([last_seq(&self.0), 0, 0]);
         let out = fetched::place(&HostAdopt(&self.0, "voxvulgi".into()), input, &|step| self.observe(step));
         let at = match &out { Ok(Captured::Placed { .. }) => 1, Ok(Captured::SecondFind { .. }) => 2, _ => return out };
@@ -59,7 +60,11 @@ impl CapturePort for Capture {
 
 /// `Host::install_fetch`: builds the Fetcher and the adapter, installs both into the engine, writes `sourcebook_fetch_installed`.
 pub(crate) fn install(host: &Arc<Host>, setup: FetchSetup) -> Result<Value, String> {
-    let free_bytes = Arc::new(|path: &Path| free_space_available_bounded(&[path.to_path_buf()], Duration::from_secs(3)).pop().flatten());
+    let paths = host.paths.clone();
+    let free_bytes = Arc::new(move |path: &Path| {
+        let root = if path == paths.base_dir { path.to_owned() } else { crate::journal_service::data_root(&paths) };
+        free_space_available_bounded(&[root], Duration::from_secs(3)).pop().flatten()
+    });
     let (origins, client_name) = (setup.fixture_origins.len(), voxvulgi_gates::client_name(&setup.app_version));
     let config = voxvulgi_gates::FetchConfig { app_version: setup.app_version, fixture_origins: setup.fixture_origins, data_root: crate::journal_service::data_root(&host.paths), db_root: host.paths.base_dir.clone(), free_bytes };
     let me = Arc::downgrade(host);

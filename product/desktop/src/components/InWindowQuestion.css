@@ -21,3 +21,5 @@
 .in-window-question p {
   margin: 0 0 10px;
 }
+.delete-file-preview { max-height: 34vh; overflow-y: auto; overflow-wrap: anywhere; margin-bottom: 12px; }
+.delete-file-preview > div { padding: 6px; border-bottom: 1px solid #aebac7; }

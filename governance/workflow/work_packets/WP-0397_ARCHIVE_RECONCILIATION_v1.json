@@ -1,0 +1,48 @@
+{
+  "id": "WP-0397",
+  "version": 1,
+  "title": "Loose videos and legacy archive reconciliation",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0397_ARCHIVE_RECONCILIATION_v1_REFINEMENT.md",
+  "step": 5,
+  "depends_on": [
+    "WP-0395"
+  ],
+  "spec": [
+    "VV-0397-POLICY-001",
+    "VV-0397-TD-001"
+  ],
+  "scope": "Browse loose videos under the configured root. Review duplicate paths, unlinked sources and reliable 4K evidence without reorganizing media.",
+  "files": [
+    "product/engine/src/surreal_desktop_library/reconciliation.rs",
+    "product/library-query/src/types.rs",
+    "product/desktop/src/components/archiver/MediaLibraryArchiveReconciliation.tsx",
+    "product/desktop/src-tauri/src/",
+    "product/engine/src/surreal_desktop_library/reconciliation/tests.rs",
+    "product/desktop/src-tauri/src/archive_reconciliation.rs",
+    "product/desktop/tests/mediaLibraryCanonicalQueryContract.test.ts",
+    "product/engine/src/surreal_desktop_library.rs"
+  ],
+  "acceptance": [
+    "Read selected preexisting CSV and JSON exports only. Resolve path aliases and canonical IDs. No SQLite dependency, name inference, automatic merge, physical cleanup, relocation or implicit membership mutation.",
+    "Test matched and ambiguous media IDs, conflicting paths and subscriptions, missing evidence, idempotent explicit exact recovery and full-set loose filtering. Preserve existing source and history."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Browse loose videos under the configured root. Review duplicate paths, unlinked sources and reliable 4K evidence without reorganizing media.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Test matched and ambiguous media IDs, conflicting paths and subscriptions, missing evidence, idempotent explicit exact recovery and full-set loose filtering. Preserve existing source and history.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0397. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0397/evidence.json"
+}

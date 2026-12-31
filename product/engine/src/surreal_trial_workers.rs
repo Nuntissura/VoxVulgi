@@ -659,7 +659,9 @@ fn installed_output(
         } else {
             let feature_root = match lane {
                 Lane::Images => paths.effective_download_dir()?.join("images"),
-                Lane::Provider(Provider::Instagram, _) => paths.effective_download_dir()?.join("instagram"),
+                Lane::Provider(provider @ (Provider::Instagram | Provider::Tiktok), _) => {
+                    crate::surreal_parity_installed_sources::social_archive_root(paths, provider.name())?
+                }
                 _ => installed_video_root(store, paths)?,
             };
             let short_id: String = work.id.chars().take(12).collect();

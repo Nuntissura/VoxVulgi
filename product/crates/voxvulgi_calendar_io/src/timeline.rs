@@ -71,6 +71,12 @@ pub fn resolve(port: &dyn StorePort, input: &Value, now: i64) -> Result<Value, S
         }
     }
     let keys: Vec<_> = events.iter().take(limit).map(|(_, _, row)| &row.event.event_id).collect();
+    let mut video_evidence = BTreeMap::<String, Vec<Value>>::new();
+    for evidence in crate::video_evidence::linked(port, &subject, &keys)? {
+        if let Some(event_id) = evidence["event_id"].as_str() {
+            video_evidence.entry(event_id.to_owned()).or_default().push(evidence);
+        }
+    }
     let mut leads = BTreeMap::<String,Vec<Value>>::new();
     let mut rows = BTreeMap::new();
     for lead in read_at::<Vec<Value>>(port,LEADS,json!({"subject":subject,"events":keys}),0)? {
@@ -88,6 +94,21 @@ pub fn resolve(port: &dyn StorePort, input: &Value, now: i64) -> Result<Value, S
             }
         }
     }
+    let video_cursor = cursor.strip_prefix("99999999:").unwrap_or("");
+    for evidence in crate::video_evidence::unresolved(port, &subject, video_cursor, limit + 1)? {
+        let Some(id) = evidence["evidence_id"].as_str() else { continue };
+        let key = format!("99999999:{id}");
+        let title = evidence["video_title"].as_str()
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| evidence["video_id"].as_str().unwrap_or_default());
+        rows.insert(key, json!({
+            "event_id": null, "day_text": null, "civil_day": null, "kind": "video", "name": title,
+            "precision": null, "zone": null, "time_text": null, "media_count": null, "source_count": null,
+            "timeline_state": "undated", "career_phase": null, "published_on": evidence["published_on"],
+            "evidence_url": evidence["evidence_url"], "group_only": false, "markets": [],
+            "next_action": evidence["next_action"], "video_evidence": [evidence]
+        }));
+    }
     for (key, direct, row) in events.iter().take(limit) {
         let e = &row.event;
         let id = &e.event_id;
@@ -104,6 +125,9 @@ pub fn resolve(port: &dyn StorePort, input: &Value, now: i64) -> Result<Value, S
         answer["markets"] = json!(markets);
         answer["next_action"] = json!(action);
         answer["next_branch"] = json!(branches.first().map(|b| &b["branch"]));
+        if let Some(evidence) = video_evidence.remove(id) {
+            answer["video_evidence"] = json!(evidence);
+        }
         rows.insert(key.clone(),answer);
     }
     let more = events.len() > limit || rows.len() > limit;

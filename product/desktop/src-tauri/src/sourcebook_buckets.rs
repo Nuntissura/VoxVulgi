@@ -206,7 +206,7 @@ pub(super) fn apply(
     requirement: Option<&Value>,
 ) -> Answer<Value> {
     let action = text(input, "action")?;
-    let (root, dir, isolated) = host.sorter_paths();
+    let (_, dir, isolated) = host.sorter_paths();
     if !host.fetch_saves_ready() {
         return Err("Check Sourcebook save status before filing.".into());
     }
@@ -220,6 +220,7 @@ pub(super) fn apply(
     guard
         .try_lock()
         .map_err(|_| "Another filing is active. Try again.")?;
+    let (root, _, _) = host.sorter_paths();
     filing::recover(host.port(), &root).map_err(|e| e.message)?;
     let path = dir.join("links.json");
     let mut state: Value = match fs::read(&path) {

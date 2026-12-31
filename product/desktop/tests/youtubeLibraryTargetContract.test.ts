@@ -61,7 +61,7 @@ test("YouTube subscription save previews and confirms existing library folders b
   );
   assert.match(
     librarySource,
-    /Already-downloaded tracking[\s\S]*Stored by VoxVulgi separately from this target folder[\s\S]*Existing target-folder[\s\S]*history is merged into the managed tracking state/,
+    /Already-downloaded tracking[\s\S]*stores these IDs separately from the target folder and merges recognized folder history/,
     "subscription detail must distinguish its physical target from app-managed continuity state",
   );
 });

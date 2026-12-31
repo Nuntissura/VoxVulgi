@@ -6,7 +6,8 @@
 pub use installed_provider_sources::InstalledProviderRequest;
 pub(crate) use installed_provider_sources::{
     freeze_subscription_refresh, instagram_download, publish_staged, run_images,
-    saved_download_folder, saved_folder, settle_request_cookie, sweep_request_cookies, tiktok_download,
+    saved_download_folder, saved_folder, settle_request_cookie, social_archive_root,
+    sweep_request_cookies, tiktok_download,
 };
 
 /// The installed desktop (`Startup::Installed`) honours the saved folder of an Instagram, TikTok or
@@ -409,21 +410,31 @@ UPDATE type::record('job', IF $uuid_reference { $bound } ELSE { string::slice($b
         Ok(JobRequest { folder, cookie_owner, discovery: None })
     }
 
+    /// The Options root shared by a social archiver's singles and subscriptions.
+    pub(crate) fn social_archive_root(paths: &AppPaths, service: &str) -> Result<PathBuf> {
+        let roots = config::load_feature_storage_roots_config(paths)?;
+        let configured_root = match service {
+            "instagram" => roots.instagram_root,
+            "tiktok" => roots.tiktok_root,
+            _ => return Err(failed("Choose the Instagram or TikTok archive root")),
+        };
+        match configured_root {
+            Some(root) => Ok(PathBuf::from(root)),
+            None => Ok(paths.effective_download_dir()?.join(service)),
+        }
+    }
+
     /// SQLite `instagram_subscription_output_dir` and `tiktok_subscription_output_dir`.
     fn subscription_folder(paths: &AppPaths, service: &str, row: &Value) -> Result<PathBuf> {
         if let Some(folder) = jobs::normalize_output_dir(row["output_dir_override"].as_str().map(str::to_owned)) {
             return resolve_folder(paths, &folder);
         }
-        let roots = config::load_feature_storage_roots_config(paths)?;
         let folder_map = row["folder_map"].as_str().unwrap_or_default();
-        let (root, folder_map) = match service {
-            "instagram" => (roots.instagram_root, crate::instagram_subscriptions::sanitize_folder_map(folder_map)),
-            _ => (roots.tiktok_root, folder_map.to_owned()),
+        let folder_map = match service {
+            "instagram" => crate::instagram_subscriptions::sanitize_folder_map(folder_map),
+            _ => folder_map.to_owned(),
         };
-        let root = match root {
-            Some(root) => PathBuf::from(root),
-            None => paths.effective_download_dir()?.join(service),
-        };
+        let root = social_archive_root(paths, service)?;
         resolve_folder(paths, &root.join("subscriptions").join(folder_map).to_string_lossy())
     }
 

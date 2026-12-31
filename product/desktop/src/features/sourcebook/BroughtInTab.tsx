@@ -664,7 +664,7 @@ export function AdoptReportView({ report, unlisted }: { report: AdoptReport; unl
     </div>
     <div className="sb-rl"><span className="sb-rl-k">Estimate</span>about {minutesText(report.estimate_ms)} ({groupDigits(p.to_register)} × 1.2 s, an estimate)</div>
     {report.library_pictures_without_scrape_id > 0 ? <div className="sb-rl" data-testid="sb-adopt-scrape-hint"><span className="sb-rl-k">Library pictures without a scrape id</span>{groupDigits(report.library_pictures_without_scrape_id)}
-      <span className="sb-muted">first give them their scrape id with Run now on the Upkeep line in Options &gt; Diagnostics &gt; Sourcebook safety copy, so pictures you already have are found</span></div> : null}
+      <span className="sb-muted">first give them their scrape id with Run now on the Upkeep line in Options &gt; Sourcebook &gt; Storage, so pictures you already have are found</span></div> : null}
     {accounts ? <div className="sb-rl"><span className="sb-rl-k">Accounts named in the old job</span>{groupDigits(accounts)} {OUT_OF_REACH}</div> : null}
   </div>;
 }

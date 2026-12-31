@@ -101,6 +101,7 @@ test("Tasks starts empty, tabs support keyboard navigation and Sources pages acr
   assert.equal(ui.getByRole("button", { name: "Help for this tab" }).dataset.agentActionId, "sb-task-help");
   fireEvent.click(ui.getByRole("button", { name: "Help for this tab" }));
   assert.ok(ui.getByText(/Choose a subject to read its requirements/));
+  assert.ok(ui.getByText("vv sourcebook start --person NAME [--group GROUP] [--title TASK]"));
   fireEvent.click(ui.getByRole("button", { name: "Close help" }));
   assert.equal(ui.getByRole("button", { name: "Import", pressed: false }).dataset.agentActionId, "sb-tab-brought-in");
   fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
@@ -310,6 +311,228 @@ test("WP-0381 resumes the exact task, adds a target once after interruption and 
   fireEvent.click(ui.getByRole("tab", { name: "Gallery" }));
   await ui.findByText(/4 filed/);
   assert.equal((ui.getByLabelText("Bucket") as HTMLSelectElement).value, "other");
+});
+
+test("WP-0387 saves independent goal stages and retries the same task revision without touching bucket credits", async t => {
+  type Goal = { label: string; criterion: string; target: number; kind: string; additional: boolean; fps?: number };
+  type BriefEdit = { instructions?: string; goals?: Goal[]; revision: number };
+  let task = { subject_id: summer, task_id: hex("goal stages"), title: "Photo sourcing", revision: 1, adopted: false,
+    instructions: "Verify the subject in each original.", goals: [] as Goal[] };
+  const bucket = { bucket_id: "old", revision: 3, label: "Stage", criterion: "Stage", target: 20, credited: 3, missing: false };
+  t.mock.method(tasks, "list", () => ({ tasks: [task], brief_revision: 3, default_instructions: task.instructions }));
+  t.mock.method(tasks, "resume", () => ({ revision: 3, requirements: [bucket] }));
+  const amend = t.mock.method(tasks, "amend", () => { throw new Error("Brief editing must not amend buckets"); });
+  let lastOperation: unknown;
+  const save = t.mock.method(tasks, "save", ({ input, operationId }: WindowArgs) => {
+    if (lastOperation === operationId) return task;
+    const change = input as BriefEdit;
+    assert.equal(change.revision, task.revision);
+    lastOperation = operationId;
+    task = { ...task, revision: task.revision + 1, instructions: change.instructions ?? task.instructions,
+      goals: change.goals ?? task.goals };
+    if (task.revision === 4) throw new Error("Response interrupted");
+    return task;
+  });
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  await ui.findByRole("option", { name: "Photo sourcing" });
+  fireEvent.change(ui.getByLabelText("Task"), { target: { value: task.task_id } });
+  assert.match((await ui.findByTestId("sb-dig-requirements")).textContent!, /3 of 20 credited/);
+  const start = () => fireEvent.click(ui.getByRole("button", { name: "Edit instructions and goals" }));
+  const target = () => ui.getByRole("button", { name: "Save task brief" }) as HTMLButtonElement;
+  const addGoal = (index: number, label: string, criterion: string, quantity: string) => {
+    fireEvent.click(ui.getByRole("button", { name: "Add goal" }));
+    assert.equal(target().disabled, true);
+    const row = within(ui.getByRole("group", { name: `Goal ${index}` }));
+    fireEvent.change(row.getByLabelText("Goal name"), { target: { value: label } });
+    fireEvent.change(row.getByLabelText("Criterion"), { target: { value: criterion } });
+    fireEvent.change(row.getByLabelText("Target count"), { target: { value: quantity } });
+    return row;
+  };
+  start();
+  assert.equal(target().disabled, true);
+  const instruction = "Verify the subject in each original.\nRecord sources with each result.";
+  fireEvent.change(ui.getByLabelText("Task instructions"), { target: { value: instruction } });
+  addGoal(1, "Originals", "Unique and visually confirmed", "500000");
+  fireEvent.click(target());
+  await ui.findByText("Task brief · revision 2");
+  const brief = ui.getByRole("region", { name: "Task brief" });
+  assert.ok(brief.textContent!.includes(`${(500000).toLocaleString()} verified original photos`), brief.textContent!);
+  assert.equal(ui.getByText(/Record sources with each result/).textContent, instruction);
+  assert.deepEqual(save.mock.calls[0].arguments[0].input, { action: "edit", subject_id: summer, task_id: task.task_id,
+    revision: 1, instructions: instruction,
+    goals: [{ label: "Originals", criterion: "Unique and visually confirmed", target: 500000, kind: "originals", additional: false }] });
+
+  start();
+  const brand = addGoal(2, "Brand", "Advertising and brand originals", "20000");
+  fireEvent.change(brand.getByLabelText("Target type"), { target: { value: "additional" } });
+  fireEvent.click(target());
+  await ui.findByText("Task brief · revision 3");
+  const brandBrief = ui.getByRole("region", { name: "Task brief" });
+  assert.ok(brandBrief.textContent!.includes(`Additional target · ${(20000).toLocaleString()} verified original photos`), brandBrief.textContent!);
+  assert.equal("instructions" in (save.mock.calls[1].arguments[0].input as object), false);
+
+  start();
+  const frames = addGoal(3, "Frames", "Derived from distinct qualifying videos", "2000000");
+  fireEvent.change(frames.getByLabelText("Target type"), { target: { value: "additional" } });
+  fireEvent.change(frames.getByLabelText("Media"), { target: { value: "frames" } });
+  const rate = frames.getByLabelText("Sampling rate") as HTMLSelectElement;
+  assert.equal(rate.value, "4");
+  fireEvent.change(rate, { target: { value: "0.5" } });
+  fireEvent.change(rate, { target: { value: "4" } });
+  assert.ok(frames.getByText(/Check configured local and NAS videos first/));
+  fireEvent.click(target());
+  await ui.findByText(/Response interrupted/);
+  fireEvent.click(target());
+  await ui.findByText("Task brief · revision 4");
+  const frameBrief = ui.getByRole("region", { name: "Task brief" });
+  assert.ok(frameBrief.textContent!.includes(`Additional target · ${(2000000).toLocaleString()} video frames at 4 fps`), frameBrief.textContent!);
+  assert.ok(save.mock.calls[2].arguments[0].operationId);
+  assert.deepEqual(save.mock.calls[2].arguments[0], save.mock.calls[3].arguments[0]);
+  assert.deepEqual(task.goals.at(-1), { label: "Frames", criterion: "Derived from distinct qualifying videos", target: 2000000,
+    kind: "frames", additional: true, fps: 4 });
+  assert.match(ui.getByTestId("sb-dig-requirements").textContent!, /3 of 20 credited/);
+  assert.equal(amend.mock.calls.length, 0);
+  assert.deepEqual(operations(), []);
+});
+
+test("WP-0387 separates authoritative per-goal counts from unbound or unavailable credit and retains frame goal identity", async t => {
+  const originals = { label: "Stage", criterion: "Verified stage originals", target: 20, kind: "originals", additional: false };
+  const unbound = { ...originals, label: "Brands", criterion: "Ad campaign", additional: true };
+  const frames = { label: "Clips", criterion: "Local source videos", target: 80, kind: "frames", additional: true, fps: 4, goal_id: "frame-goal-1" };
+  const unavailable = { ...frames, label: "Other footage", goal_id: "frame-goal-2" };
+  const task = { subject_id: summer, task_id: hex("goal credits"), title: "Credit report", revision: 4, adopted: false,
+    instructions: "Confirm the subject.", goals: [originals, unbound, frames, unavailable] };
+  t.mock.method(tasks, "list", () => ({ tasks: [task], brief_revision: 0 }));
+  t.mock.method(tasks, "resume", () => ({ revision: 0, requirements: [], task_id: task.task_id, task_revision: 4,
+    goals: [
+      { ...originals, credited: 3, credit_status: "tracked" }, { ...unbound, credited: null, credit_status: "unbound" },
+      { ...frames, credited: 0, credit_status: "tracked" }, { ...unavailable, credited: null, credit_status: "unavailable" },
+    ] }));
+  const save = t.mock.method(tasks, "save", () => ({ ...task, revision: 5 }));
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  await ui.findByRole("option", { name: "Credit report" });
+  fireEvent.change(ui.getByLabelText("Task"), { target: { value: task.task_id } });
+  const brief = within(await ui.findByRole("region", { name: "Task brief" }));
+  assert.ok(await brief.findByText("3 of 20 original photos credited"));
+  assert.ok(brief.getByText(/No linked bucket.*Add requirement.*exact name and criterion/));
+  assert.ok(brief.getByText("0 of 80 frames credited"));
+  assert.ok(brief.getByText("Credit count unavailable for these frames."));
+  fireEvent.click(brief.getByRole("button", { name: "Edit instructions and goals" }));
+  fireEvent.change(within(ui.getByRole("group", { name: "Goal 3" })).getByLabelText("Target count"), { target: { value: "90" } });
+  fireEvent.click(ui.getByRole("button", { name: "Save task brief" }));
+  await ui.findByText("Task brief · revision 5");
+  assert.deepEqual(save.mock.calls[0].arguments[0].input, { action: "edit", subject_id: summer, task_id: task.task_id,
+    revision: 4, goals: [originals, unbound, { ...frames, target: 90 }, unavailable] });
+  assert.equal(ui.queryByText("3 of 20 original photos credited"), null);
+});
+
+test("WP-0387 leaves the selected task unchanged on a stale brief save and refreshes the saved version", async t => {
+  let task = { subject_id: summer, task_id: hex("stale brief"), title: "Archive", revision: 7, adopted: false,
+    instructions: "Check the existing library first.", goals: [] };
+  t.mock.method(tasks, "list", () => ({ tasks: [task], brief_revision: 0, default_instructions: "Default instructions" }));
+  const save = t.mock.method(tasks, "save", () => {
+    task = { ...task, revision: 8, instructions: "The latest instructions." };
+    throw new Error("Refresh the task before editing it.");
+  });
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  await ui.findByRole("option", { name: "Archive" });
+  fireEvent.change(ui.getByLabelText("Task"), { target: { value: task.task_id } });
+  fireEvent.click(await ui.findByRole("button", { name: "Edit instructions and goals" }));
+  const field = ui.getByLabelText("Task instructions") as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "A draft based on revision seven." } });
+  fireEvent.click(ui.getByRole("button", { name: "Save task brief" }));
+  await ui.findByRole("alert");
+  assert.match(ui.getByRole("alert").textContent!, /Refresh the task before editing it/);
+  assert.equal(field.value, "A draft based on revision seven.");
+  assert.deepEqual(save.mock.calls[0].arguments[0].input, { action: "edit", subject_id: summer,
+    task_id: task.task_id, revision: 7, instructions: field.value });
+  fireEvent.click(ui.getByRole("button", { name: "Refresh tasks" }));
+  await ui.findByText("The latest instructions.");
+  assert.ok(ui.getByText("Task brief · revision 8"));
+  assert.equal((ui.getByLabelText("Task") as HTMLSelectElement).value, task.task_id);
+});
+
+test("WP-0388 distinguishes plans, app visits, external reports, blocked attempts and review gaps", async t => {
+  const prior = fake.handle;
+  t.mock.method(fake, "handle", (command: string, input: Record<string, unknown>, op: string | null) => {
+    if (command !== "sourcebook.dig.report") return prior(command, input, op);
+    const pending = { locale: "ko-KR", query: "여름 팬사인회", status: "unsearched" };
+    const base = { status: "open", calls: 0, pages: 0, pictures_new: 0, pictures_known: 0 };
+    return { total: 6, open: 6, accepted_originals: 0, next_cursor: null, rows: [
+      { ...base, branch: "plan", ...pending, activity: "planned" },
+      { ...base, branch: "source", activity: "source", account: "@photographer" },
+      { ...base, branch: "visit", activity: "visit", calls: 1, pages: 1, last_outcome: "thumbnails_only" },
+      { ...pending, ...base, branch: "external", provider: "Search provider", activity: "external", attempt: "no_results", actor: "latest-editor",
+        reported_by: "source-seat", reported_at_ms: Date.UTC(2026, 11, 6), evidence: "Korean gallery search notes", next_action: "Open the photographer’s archive",
+        continuation: "next-page-7", history: [pending] },
+      { ...base, branch: "blocked", activity: "blocked", attempt: "unsupported" },
+      { ...base, branch: "review", activity: "review", attempt: "review_gap", actor: "reviewer-seat", next_action: "Check the 2019 archive" },
+    ] };
+  });
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  fireEvent.change(ui.getByLabelText("Research for"), { target: { value: "" } });
+  const leads = within(await ui.findByRole("table", { name: "Research leads" }));
+  for (const activity of ["Planned query", "Source reference", "App visit", "Blocked attempt · Unsupported provider or method", "Review finding · Coverage gap"]) {
+    assert.ok(leads.getByText(activity));
+  }
+  assert.ok(leads.getByText(/Only thumbnails found/));
+  assert.ok(leads.getByText("Check the 2019 archive"));
+  const external = within(leads.getByText("External attempt reported by agent · No results").closest("tbody")!);
+  assert.ok(external.getByText("0 calls · 0 pages"));
+  assert.ok(external.getByText("Search provider · ko-KR"));
+  assert.ok(external.getByText("여름 팬사인회"));
+  assert.ok(external.getByText(/source-seat/));
+  assert.ok(external.getByText("Korean gallery search notes"));
+  assert.ok(external.getByText("Open the photographer’s archive"));
+  assert.ok(external.getByText("next-page-7"));
+  fireEvent.click(external.getByRole("button", { name: "History" }));
+  assert.ok(within(external.getByRole("region", { name: "Research history" })).getByText("Planned query"));
+});
+
+test("WP-0388 shows linked and undated local video evidence with separate depicted and upload dates", async t => {
+  const prior = fake.handle;
+  t.mock.method(fake, "handle", (command: string, input: Record<string, unknown>, op: string | null) => {
+    if (command !== "sourcebook.calendar.resolve") return prior(command, input, op);
+    const known = { evidence_id: "known", video_id: "original-video", video_title: "Library stage video", offset_ms: 1250,
+      evidence_url: "https://example.com/fixture/local-video", evidence_note: "Stage banner matches the announcement",
+      published_on: "2026-12-07", depicted_when: { start: { value: "2026-12-06", precision: "date" }, end: null },
+      depicted_place: { venue: "Yes24 Live Hall", city: "Seoul", precision: "venue" }, state: "linked", actor: "source-seat" };
+    const unresolved = { evidence_id: "gap", video_id: "undated-video", video_title: "Unplaced footage", state: "unresolved",
+      published_on: "2026-12-08", evidence_url: "https://example.com/fixture/unplaced-video", next_action: "Find the venue from the backdrop" };
+    const common = { markets: [], group_only: false, career_phase: null, next_action: "" };
+    return { next_cursor: null, rows: [
+      { ...common, event_id: eventId, kind: "stage", civil_day: "2026-12-06", name: "Stage appearance", timeline_state: "confirmed", video_evidence: [known] },
+      { ...common, event_id: null, kind: "video", day_text: null, name: unresolved.video_title, timeline_state: "undated",
+        published_on: unresolved.published_on, evidence_url: unresolved.evidence_url, next_action: unresolved.next_action, video_evidence: [unresolved] },
+    ] };
+  });
+  const ui = open(t);
+  await ui.findByRole("option", { name: /Summer/ });
+  fireEvent.change(ui.getByLabelText("Subject"), { target: { value: summer } });
+  const timeline = within(await ui.findByRole("table", { name: "Timeline and gaps" }));
+  assert.ok(timeline.getByText("1 linked local video"));
+  assert.ok(timeline.getByText("Unresolved local video"));
+  assert.ok(timeline.getByText("Depicted date unknown"));
+  assert.ok(timeline.getByText("Uploaded 2026-12-08"));
+  assert.ok(timeline.getByText("Unplaced footage"));
+  assert.ok(timeline.getByText("Find the venue from the backdrop"));
+  assert.equal(timeline.queryByText("Library stage video"), null);
+  fireEvent.click(timeline.getByRole("button", { name: "Evidence and next steps" }));
+  assert.ok(timeline.getByText("Library stage video"));
+  assert.ok(timeline.getByText("Library video ID original-video"));
+  assert.ok(timeline.getByText("Depicted date 2026-12-06 (date)"));
+  assert.ok(timeline.getByText("Depicted place Yes24 Live Hall, Seoul (venue)"));
+  assert.ok(timeline.getByText("Uploaded 2026-12-07"));
+  assert.ok(timeline.getByText("Playback offset 1250 ms"));
+  assert.equal(timeline.getByRole("button", { name: /Open video evidence.*local-video/ }).dataset.agentActionId, "sb-task-video-evidence-known");
 });
 
 test("WP-0383 same-day rows preserve event identity, evidence, selection and scroll through Calendar and research", async t => {

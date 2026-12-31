@@ -42,6 +42,7 @@ include!("surreal_desktop_commands_jobs_read.rs");
 include!("surreal_desktop_commands_jobs_write.rs");
 include!("surreal_desktop_commands_library.rs");
 include!("surreal_desktop_commands_archive_admin.rs");
+include!("archive_reconciliation.rs");
 include!("surreal_desktop_commands_voice_library.rs");
 include!("surreal_desktop_commands_voice_templates.rs");
 include!("surreal_desktop_commands_protection.rs");
@@ -220,24 +221,27 @@ async fn library_collection_snapshot(
     let permit_requested = std::time::Instant::now();
     let permit = super::library_query_rows::LIBRARY_PROJECTION.acquire().await.map_err(|error| error.to_string())?;
     timer.phase("projection_permit_wait", permit_requested.elapsed());
+    let paths = paths.inner().clone();
     measured_store(&timer, state, "store_request", move |store| {
         let _permit = permit;
-        store.desktop_library_collection_snapshot(&options, include_grouping)
+        store.desktop_library_collection_snapshot_with_paths(&options, include_grouping, Some(&paths))
     }).await
 }
 
 #[tauri::command]
 async fn library_selection_snapshot(
-    state: State<'_, Arc<SurrealTrial>>, file_status: Option<String>, query: Option<String>,
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, file_status: Option<String>, query: Option<String>,
     media_type: Option<String>, source: Option<String>, single_video_only: Option<bool>,
     sort_by: Option<String>, direction: Option<String>, favorite_item_ids: Option<Vec<String>>,
-    source_subscription_id: Option<String>,
+    source_subscription_id: Option<String>, loose_videos_only: Option<bool>,
 ) -> Result<library::LibrarySelectionSnapshot, String> {
     let options = library::LibraryQueryOptions {
         file_status, query, media_type, source, single_video_only: single_video_only.unwrap_or(false),
-        sort_by, direction, favorite_item_ids, source_subscription_id, ..Default::default()
+        sort_by, direction, favorite_item_ids, source_subscription_id,
+        loose_videos_only: loose_videos_only.unwrap_or(false), ..Default::default()
     };
-    query_store(state, move |store| store.desktop_library_selection_snapshot(&options)).await
+    let paths = paths.inner().clone();
+    query_store(state, move |store| store.desktop_library_selection_snapshot_with_paths(&options, Some(&paths))).await
 }
 
 /// Stops or resumes one subscription on any lane (`youtube`, `instagram`, `tiktok`, `image`).
@@ -314,14 +318,22 @@ async fn library_subscription_removal_history(
 }
 
 #[tauri::command]
+async fn library_file_actions(
+    state: State<'_, Arc<SurrealTrial>>, item_ids: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    query_store(state, move |store| store.desktop_library_file_actions(&item_ids)).await
+}
+
+#[tauri::command]
 async fn library_file_delete(
     state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>,
     item_ids: Vec<String>, mode: String, network_confirmed_item_ids: Option<Vec<String>>,
+    confirmed_files: Vec<library::LibraryFileDeletePlanFile>,
 ) -> Result<library::LibraryFileDeleteReceipt, String> {
     let _timer = super::InvokeTimer::start(paths.inner().clone(), "library_file_delete");
     let paths = paths.inner().clone();
-    query_store(state, move |store| store.desktop_delete_library_files(
-        &paths, &item_ids, &mode, &network_confirmed_item_ids.unwrap_or_default(),
+    query_store(state, move |store| store.desktop_delete_library_files_with_plan(
+        &paths, &item_ids, &mode, &network_confirmed_item_ids.unwrap_or_default(), Some(&confirmed_files),
     )).await
 }
 
@@ -1064,6 +1076,7 @@ async fn library_query(
     direction: Option<String>,
     favorite_item_ids: Option<Vec<String>>,
     source_subscription_id: Option<String>,
+    loose_videos_only: Option<bool>,
     paths: State<'_, AppPaths>,
     request_id: Option<String>,
     span_id: Option<String>,
@@ -1079,10 +1092,12 @@ async fn library_query(
         direction,
         favorite_item_ids,
         source_subscription_id,
+        loose_videos_only: loose_videos_only.unwrap_or(false),
         ..Default::default()
     };
+    let paths = paths.inner().clone();
     measured_store(&timer, state, "store_request", move |store| {
-        store.desktop_query_library_items(limit, offset, &options)
+        store.desktop_query_library_items_with_paths(limit, offset, &options, Some(&paths))
     }).await
 }
 
@@ -1181,6 +1196,24 @@ fn localization_pipeline_presets_delete(
 #[tauri::command]
 fn config_batch_on_import_get(paths: State<'_, AppPaths>) -> Result<config::BatchOnImportRules, String> {
     config::load_batch_on_import_rules(&paths).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn youtube_subscription_overview(
+    state: State<'_, Arc<SurrealTrial>>, include_library: bool,
+) -> Result<serde_json::Value, String> {
+    query_store(state, move |store| store.desktop_youtube_subscription_overview(include_library)).await
+}
+
+#[tauri::command]
+async fn youtube_subscriptions_update_source(
+    state: State<'_, Arc<SurrealTrial>>, paths: State<'_, AppPaths>, id: String, title: String,
+    source_url: String, expected_source_url: String, expected_title: String, confirm_same_source: bool,
+) -> Result<subscriptions::YoutubeSubscriptionRow, String> {
+    let paths = paths.inner().clone();
+    query_store(state, move |store| store.desktop_update_youtube_source(
+        &paths, &id, &title, &source_url, &expected_source_url, &expected_title, confirm_same_source,
+    )).await
 }
 
 #[tauri::command]
@@ -2193,6 +2226,15 @@ impl NativeDesktop {
         let sourcebook = sourcebook_commands::schema_step(&store, paths, startup)?;
         if let Err(message) = sourcebook_buckets::recover(&sourcebook) {
             eprintln!("Sourcebook filing pending. {message}");
+        } else if let Some(target) = std::env::args_os().skip(1)
+            .filter_map(|s| s.into_string().ok())
+            .find_map(|s| s.strip_prefix("--move-sourcebook-to=").map(str::to_owned))
+        {
+            // Complete the operator's move before installing capture ports and starting workers.
+            match sourcebook.data_dir_set(&target, false) {
+                Ok(_) => eprintln!("Sourcebook storage move verified."),
+                Err(e) => eprintln!("Sourcebook storage move refused: {}", e.message),
+            }
         }
         let fetch_info = sourcebook_commands::install_fetch(&sourcebook, fixture_origins);
         eprintln!("Sourcebook fetch: {} with {} fixture origins", fetch_info["client_name"], fetch_info["fixture_origins"].as_array().map_or(0, Vec::len));
@@ -2662,6 +2704,9 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             self::localization_pipeline_presets_get, self::localization_pipeline_presets_save,
             self::localization_pipeline_presets_delete, self::config_batch_on_import_get,
             self::youtube_subscriptions_list, self::youtube_subscription_groups_list,
+            self::youtube_subscription_overview, self::youtube_subscriptions_update_source,
+            self::library_archive_reconciliation, self::library_archive_recover_membership,
+            self::library_file_actions,
             self::youtube_subscriptions_find_known_source, self::youtube_subscriptions_subscribe,
             self::youtube_subscriptions_upsert, self::youtube_subscriptions_set_library,
             self::youtube_subscriptions_set_manual_status, self::youtube_subscriptions_delete,
@@ -2697,7 +2742,7 @@ pub(super) fn run(args: &[String], startup: Startup) -> Result<(), Box<dyn std::
             sourcebook_jobs::tasks::sourcebook_task_list,
             sourcebook_jobs::tasks::sourcebook_task_save,
             sourcebook_commands::sourcebook_search_keys_status, sourcebook_commands::sourcebook_search_keys_set,
-            sourcebook_commands::sourcebook_invoke, sourcebook_commands::sourcebook_data_dir_status,
+            sourcebook_commands::sourcebook_invoke, sourcebook_commands::sourcebook_data_dir_status, sourcebook_commands::sourcebook_storage_usage,
             sourcebook_commands::sourcebook_data_dir_set, sourcebook_commands::sourcebook_data_dir_use_default,
             sourcebook_commands::sourcebook_data_dir_start_new,
             agent_seats::agent_seats_status, agent_seats::agent_seat_make,

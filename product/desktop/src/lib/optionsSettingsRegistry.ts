@@ -6,6 +6,7 @@ export type OptionsModuleId =
   | "tiktok_archiver"
   | "image_archive"
   | "media_library"
+  | "sourcebook"
   | "jobs"
   | "diagnostics"
   | "manual";
@@ -248,6 +249,14 @@ export const OPTIONS_MODULES: readonly OptionsModuleDescriptor[] = [
     testId: "options-module-media-library",
   },
   {
+    id: "sourcebook",
+    label: "Sourcebook",
+    description: "Sourcebook storage and safety-copy settings.",
+    available: true,
+    productId: "options-module-sourcebook",
+    testId: "options-module-sourcebook",
+  },
+  {
     id: "jobs",
     label: "Jobs / Queue",
     description: "Queue concurrency budgets; live queue state remains on Jobs / Queue.",
@@ -384,7 +393,7 @@ export const OPTIONS_SETTINGS_REGISTRY: readonly OptionsSettingDescriptor[] = [
   setting({ id: "jobs.terminal-retention-days", module: "jobs", section: "Job history retention", label: "Delete finished job history after (days, 0 = keep forever)", help: "Applied by the scheduler's idle tick to succeeded, failed, and canceled rows; queued and running jobs are never touched.", keywords: ["jobs", "queue", "retention", "history", "purge", "cleanup"], valueType: "integer", persistence: { source: "tauri_command", adapter: "jobs_terminal_retention", key: "jobs_terminal_retention_set:days" }, defaultValue: 30, validation: { min: 0, max: 3650 } }),
   setting({ id: "diagnostics.trace-root", module: "diagnostics", section: "Diagnostics trace", label: "Diagnostics trace folder", help: "Folder used for structured traces and freeze reports.", keywords: ["diagnostics", "trace", "freeze", "folder", "logs"], valueType: "path", persistence: { source: "tauri_command", adapter: "diagnostics_trace_root", key: "diagnostics_trace_dir_status", aliases: ["diagnostics_trace_dir_set", "diagnostics_trace_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
   setting({ id: "diagnostics.tile-cache-root", module: "diagnostics", section: "Gallery tile cache", label: "Gallery tile cache folder", help: "Folder for the small pictures the Sourcebook gallery shows; at most 5 GB, and nothing is saved there while less than 20 GB is free.", keywords: ["sourcebook", "gallery", "tiles", "thumbnails", "cache", "folder"], valueType: "path", persistence: { source: "tauri_command", adapter: "sourcebook_tile_cache_root", key: "sourcebook_tile_cache_status", aliases: ["sourcebook_tile_cache_dir_set", "sourcebook_tile_cache_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
-  setting({ id: "diagnostics.sourcebook-data-root", module: "diagnostics", section: "Sourcebook safety copy", label: "Sourcebook safety-copy folder", help: "Folder for the safety copy of Sourcebook notes and hide; a mirror stays in app data. Moving it copies and checks every safety-copy file and leaves the old folder as it is.", keywords: ["sourcebook", "safety copy", "journal", "notes", "hide", "backup", "folder"], valueType: "path", persistence: { source: "tauri_command", adapter: "sourcebook_data_root", key: "sourcebook_data_dir_status", aliases: ["sourcebook_data_dir_set", "sourcebook_data_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
+  setting({ id: "diagnostics.sourcebook-data-root", module: "sourcebook", section: "Storage", label: "Sourcebook storage folder", help: "Folder for managed original pictures, sorter buckets, calendar attachments and the primary safety copy. Moving copies and verifies files with SHA-256 and retains originals. The journal mirror and database stay in the profile.", keywords: ["sourcebook", "safety copy", "journal", "notes", "hide", "backup", "folder"], valueType: "path", persistence: { source: "tauri_command", adapter: "sourcebook_data_root", key: "sourcebook_data_dir_status", aliases: ["sourcebook_data_dir_set", "sourcebook_data_dir_use_default"] }, defaultValue: null, resetBehavior: "explicit_command" }),
   ...[
     ["auto-asr", "Run captions after import", "auto_asr"],
     ["auto-translate", "Run translation after import", "auto_translate"],

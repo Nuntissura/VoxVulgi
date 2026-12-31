@@ -23,6 +23,8 @@ use crate::surreal_trial_work_store::{now_ms, ProviderOutcome, TrialWork};
 mod migrated;
 #[path = "surreal_delete_store_tests.rs"]
 mod delete;
+#[path = "surreal_youtube_overview_tests.rs"]
+mod overview;
 #[path = "surreal_retry_review_store_tests.rs"]
 mod review;
 #[path = "surreal_store_text_store_tests.rs"]

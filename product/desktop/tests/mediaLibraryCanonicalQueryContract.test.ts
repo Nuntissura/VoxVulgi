@@ -35,7 +35,7 @@ function actualPredicates(overrides: Record<string, unknown> = {}): unknown {
     mediaLibraryFileStatus: "available", instagramGallerySearch: "",
     mediaLibrarySearch: " distant title ", mediaLibraryTypeFilter: "all", mediaLibrarySourceFilter: "youtube",
     settledCanonicalQuery: "distant title",
-    mediaLibrarySingleVideoOnly: true, mediaLibrarySortBy: "title", mediaLibrarySortDirection: "asc",
+    mediaLibrarySingleVideoOnly: true, looseVideosOnly: false, mediaLibrarySortBy: "title", mediaLibrarySortDirection: "asc",
     instagramGalleryFavoritesOnly: false, mediaFavorites: new Set(["favorite-outside-page"]), instagramGalleryProfileFilter: "profile-id",
     mediaLibrarySubscriptionId: "library-subscription", mediaLibraryAvailability: "missing",
     mediaLibraryDateFrom: "2026-11-01", mediaLibraryDateThrough: "2026-11-10",
@@ -47,8 +47,8 @@ function actualPredicates(overrides: Record<string, unknown> = {}): unknown {
 }
 
 test("WP-0286 sends every Media Library predicate to the same full-set snapshot for hydration and selection", () => {
-  assert.deepEqual(actualPredicates(), { fileStatus: "available", query: "distant title", mediaType: "all", source: "youtube", singleVideoOnly: true, sortBy: "title", direction: "asc", favoriteItemIds: null, sourceSubscriptionId: "library-subscription", availability: "missing", dateFromMs: 1000, dateUntilMs: 2000 });
-  assert.deepEqual(actualPredicates({ mediaLibraryTypeFilter: "favorites" }), { fileStatus: "available", query: "distant title", mediaType: "all", source: "youtube", singleVideoOnly: true, sortBy: "title", direction: "asc", favoriteItemIds: ["favorite-outside-page"], sourceSubscriptionId: "library-subscription", availability: "missing", dateFromMs: 1000, dateUntilMs: 2000 });
+  assert.deepEqual(actualPredicates(), { fileStatus: "available", query: "distant title", mediaType: "all", source: "youtube", singleVideoOnly: true, looseVideosOnly: false, sortBy: "title", direction: "asc", favoriteItemIds: null, sourceSubscriptionId: "library-subscription", availability: "missing", dateFromMs: 1000, dateUntilMs: 2000 });
+  assert.deepEqual(actualPredicates({ mediaLibraryTypeFilter: "favorites", looseVideosOnly: true }), { fileStatus: "available", query: "distant title", mediaType: "all", source: "youtube", singleVideoOnly: true, looseVideosOnly: true, sortBy: "title", direction: "asc", favoriteItemIds: ["favorite-outside-page"], sourceSubscriptionId: "library-subscription", availability: "missing", dateFromMs: 1000, dateUntilMs: 2000 });
   assert.match(page, /usesCanonicalLibrary \? canonicalLibraryPredicates/);
   assert.match(page, /libraryCollectionReader\(collectionPredicates, groupingEnabled, showMediaLibrary\)/);
   assert.match(page, /loadPage: collection.loadPage/);
@@ -60,8 +60,8 @@ test("WP-0286 sends every Media Library predicate to the same full-set snapshot 
 });
 
 test("Instagram and TikTok gallery queries cover canonical sources and favorites before paging", () => {
-  assert.deepEqual(actualPredicates({ showMediaLibrary: false, mode: "instagram_archive", instagramGallerySearch: " uploader ", settledCanonicalQuery: "uploader", instagramGalleryFavoritesOnly: true }), { fileStatus: "available", query: "uploader", mediaType: "all", source: "instagram", singleVideoOnly: false, sortBy: "title", direction: "asc", favoriteItemIds: ["favorite-outside-page"], sourceSubscriptionId: "profile-id" });
-  assert.deepEqual(actualPredicates({ showMediaLibrary: false, showTiktokArchive: true, mode: "tiktok_archive", mediaLibraryFileStatus: "all", mediaLibraryTypeFilter: "video" }), { fileStatus: "all", query: "distant title", mediaType: "video", source: "tiktok", singleVideoOnly: false, sortBy: "title", direction: "asc", favoriteItemIds: null, sourceSubscriptionId: null });
+  assert.deepEqual(actualPredicates({ showMediaLibrary: false, mode: "instagram_archive", instagramGallerySearch: " uploader ", settledCanonicalQuery: "uploader", instagramGalleryFavoritesOnly: true, looseVideosOnly: true }), { fileStatus: "available", query: "uploader", mediaType: "all", source: "instagram", singleVideoOnly: false, looseVideosOnly: false, sortBy: "title", direction: "asc", favoriteItemIds: ["favorite-outside-page"], sourceSubscriptionId: "profile-id" });
+  assert.deepEqual(actualPredicates({ showMediaLibrary: false, showTiktokArchive: true, mode: "tiktok_archive", mediaLibraryFileStatus: "all", mediaLibraryTypeFilter: "video", looseVideosOnly: true }), { fileStatus: "all", query: "distant title", mediaType: "video", source: "tiktok", singleVideoOnly: false, looseVideosOnly: false, sortBy: "title", direction: "asc", favoriteItemIds: null, sourceSubscriptionId: null });
   assert.match(page, /label="Complete Instagram gallery"/);
   assert.match(page, /totalCount=\{collectionRows.total\} getItem=\{collectionRows.getItem\}/);
   assert.doesNotMatch(page, /instagramGalleryItems\.slice|<LibraryResultNavigation/);
@@ -75,20 +75,23 @@ test("WP-0286 host query adapter keeps filtered totals and identities in one can
   assert.match(queryStore, /\/\/ The pulls are the statements just before the final COMMIT\./);
   assert.match(
     queryStore,
-    /pub fn desktop_query_library_items\([\s\S]{0,200}let matched = self\.evaluate_library_query\(&scope, false\)\?;\s*let filtered_total = matched\.len\(\);\s*let ids: Vec<String> = matched\.into_iter\(\)\.skip\(offset\)\.take\(limit\.clamp\(1, MAX_LIST_PAGE\)\)/,
+    /pub fn desktop_query_library_items_with_paths\([\s\S]{0,260}let matched = self\.evaluate_library_query\(&scope, false, paths\)\?;\s*let filtered_total = matched\.len\(\);\s*let ids: Vec<String> = matched\.into_iter\(\)\.skip\(offset\)\.take\(limit\.clamp\(1, MAX_LIST_PAGE\)\)/,
   );
   assert.match(queryStore, /const MAX_LIST_PAGE: usize = 1_000;/);
   // Selection and the collection snapshot evaluate the same scope, so "select all" covers
   // exactly the set the page total counts.
-  assert.match(queryStore, /pub fn desktop_library_selection_snapshot\([\s\S]{0,200}self\.evaluate_library_query\(&scope, false\)\?[\s\S]{0,120}filtered_total: item_ids\.len\(\), item_ids/);
-  assert.match(queryStore, /pub fn desktop_library_collection_snapshot\([\s\S]{0,260}self\.evaluate_library_query\(&scope, include_grouping\)\?/);
+  assert.match(queryStore, /pub fn desktop_library_selection_snapshot_with_paths\([\s\S]{0,260}self\.evaluate_library_query\(&scope, false, paths\)\?[\s\S]{0,120}filtered_total: item_ids\.len\(\), item_ids/);
+  assert.match(queryStore, /pub fn desktop_library_collection_snapshot_with_paths\([\s\S]{0,300}self\.evaluate_library_query\(&scope, include_grouping, paths\)\?/);
   assert.match(queryStore, /LibraryCollectionSnapshot \{ filtered_total: item_ids\.len\(\), item_ids, grouping_items \}/);
   // Every predicate is evaluated by the store query, before paging.
-  for (const predicate of ["DISPLAY_TITLE", "media_source_membership", "favorite_ids", "source_subscription_id"]) {
+  for (const predicate of ["DISPLAY_TITLE", "media_source_membership", "favorite_ids", "source_subscription_id", "loose_videos_only"]) {
     assert.ok((queryStore + querySearch).includes(predicate), predicate);
   }
   assert.match(tauri, /async fn library_query\(/);
   assert.match(tauri, /async fn library_selection_snapshot\(/);
+  assert.match(tauri, /desktop_query_library_items_with_paths\(limit, offset, &options, Some\(&paths\)\)/);
+  assert.match(tauri, /desktop_library_selection_snapshot_with_paths\(&options, Some\(&paths\)\)/);
+  assert.match(tauri, /desktop_library_collection_snapshot_with_paths\(&options, include_grouping, Some\(&paths\)\)/);
   // Registered in the SurrealDB desktop's command handler.
   assert.match(tauri, /\n\s*self::library_query,/);
   assert.match(tauri, /self::library_query_rows, self::library_collection_snapshot, self::library_selection_snapshot,/);
