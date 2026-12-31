@@ -558,8 +558,8 @@ export function Gallery({ gallery, visible, initialBucketId, onBucket, onResearc
       <button type="button" data-agent-action-id={SB_IDS.slideshow} data-agent-effect-class="read_only" onClick={gallery.startSlideshow}>▶ Slideshow</button>
       <SendToFacialButton facial={facial} />
     </div>
-    {peopleSearch && visible && !gallery.viewer && <GalleryPeopleSearch />}
     <FacialFolderBar facial={facial} />
+    {peopleSearch && visible && !gallery.viewer && <GalleryPeopleSearch />}
     {buckets && <BucketBar onSelect={onBucket} initialBucketId={initialBucketId} picked={gallery.picked} subjects={gallery.subjectsState} subjectId={gallery.subjectId}
       busy={galleryRunBusy} onBuckets={setBucketChoices}
       onTag={(ids, bucketLabel) => runs.ask({ action: "link", tagKind: "tag", bucketLabel, target: { kind: "selection", ids } })}

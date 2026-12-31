@@ -109,7 +109,7 @@ export function FaceBatchReview({ itemIds, catalog, buckets, subjects, selection
     });
   }
 
-  function confirm() {
+  function applyBatch() {
     if (!page || otherRun || page.progress.resumable === 0 || running.current) return;
     const operationId = page.operation_id || confirmId || newOperationId();
     setConfirmId(operationId);
@@ -177,7 +177,7 @@ export function FaceBatchReview({ itemIds, catalog, buckets, subjects, selection
           onClick={() => { if (next !== null && next !== undefined) move(next, false); }}>Next page</button>
         <button type="button" disabled={!!work} {...faceReadAction("batch-status")} onClick={() => move(page.offset, true)}>Refresh status</button>
         {page.progress.resumable > 0 && <button type="button" className="btn-primary" disabled={disabled || !!undoDraft}
-          onClick={confirm}>{page.operation_id || confirmId ? "Resume batch" : "Confirm batch"}</button>}
+          onClick={applyBatch}>{page.operation_id || confirmId ? "Resume batch" : "Confirm batch"}</button>}
         {page.operation_id && <button type="button" disabled={disabled || !!undoDraft || !undoItems.size}
           {...faceReadAction("batch-preview-undo")} onClick={() => setUndoDraft({ itemIds: [...undoItems] })}>
           Review undo ({undoItems.size})

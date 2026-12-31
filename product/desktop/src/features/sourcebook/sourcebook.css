@@ -991,25 +991,7 @@ ul.sb-oor-accs li { display: flex; align-items: center; gap: 8px; padding: 1px 0
 .sb-oor-lk { color: #1f5a2a; font-size: 0.74rem; }
 .sb-oor-empty { margin: 0; padding: 6px 2px; color: #3d4957; }
 
-/* WP-0373 MT-01 Add a source (VV-0373-POLICY-002 to 005): the form row under the Sources head, who added a source, and the list of
-   the other sources under the Sources table. A row and plain lines; nothing here scrolls by itself. */
-.sb-srcaddform { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid var(--sb-rule); }
-.sb-srcaddform select { min-height: 28px; max-width: 100%; font: inherit; }
-.sb-srcaddform input[type="text"] { min-width: 0; min-height: 28px; padding: 2px 6px; font: inherit; }
-.sb-srcaddform .sb-srcadd-link { flex: 2 1 240px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; }
-.sb-srcaddform .sb-srcadd-note { flex: 1 1 160px; }
-.sb-srcaddform .sb-say { overflow-wrap: anywhere; }
-.sb-srcby { color: #3d4957; font-size: 0.78rem; }
-table.sb-srctable .sb-srcby { display: block; margin-top: 2px; }
-ul.sb-othersrc { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--sb-rule); }
-ul.sb-othersrc li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 0; border-bottom: 1px solid rgba(72, 78, 88, 0.15); overflow-wrap: anywhere; }
-ul.sb-othersrc li:last-child { border-bottom: 0; }
-ul.sb-othersrc .sb-mono { display: inline; }
-.sb-othersrc-kind { font-weight: 600; }
-.sb-page ul.sb-othersrc button { min-height: 20px; padding: 0 6px; font-size: 0.74rem; margin-left: auto; }
-.sb-othersrc-note { flex: 1 0 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: #3d4957; font-size: 0.78rem; }
-.sb-othersrc-head { padding: 8px 0 2px; }
-
+/* WP-0390, WP-0391: Facial review in the viewer and the gallery. */
 .sb-viewer-with-faces .sb-viewer-top { flex-wrap: wrap; gap: 4px 10px; }
 .sb-face-review, .sb-face-section { min-width: 0; overflow-wrap: anywhere; font-size: .82rem; }
 .sb-face-section { padding: .35rem .5rem; border-top: 1px solid var(--sb-rule); }
@@ -1054,3 +1036,22 @@ ul.sb-othersrc .sb-mono { display: inline; }
 @media (max-width: 640px) {
   .sb-face-work { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* WP-0373 MT-01 Add a source (VV-0373-POLICY-002 to 005): the form row under the Sources head, who added a source, and the list of
+   the other sources under the Sources table. A row and plain lines; nothing here scrolls by itself. */
+.sb-srcaddform { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid var(--sb-rule); }
+.sb-srcaddform select { min-height: 28px; max-width: 100%; font: inherit; }
+.sb-srcaddform input[type="text"] { min-width: 0; min-height: 28px; padding: 2px 6px; font: inherit; }
+.sb-srcaddform .sb-srcadd-link { flex: 2 1 240px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; }
+.sb-srcaddform .sb-srcadd-note { flex: 1 1 160px; }
+.sb-srcaddform .sb-say { overflow-wrap: anywhere; }
+.sb-srcby { color: #3d4957; font-size: 0.78rem; }
+table.sb-srctable .sb-srcby { display: block; margin-top: 2px; }
+ul.sb-othersrc { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--sb-rule); }
+ul.sb-othersrc li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 0; border-bottom: 1px solid rgba(72, 78, 88, 0.15); overflow-wrap: anywhere; }
+ul.sb-othersrc li:last-child { border-bottom: 0; }
+ul.sb-othersrc .sb-mono { display: inline; }
+.sb-othersrc-kind { font-weight: 600; }
+.sb-page ul.sb-othersrc button { min-height: 20px; padding: 0 6px; font-size: 0.74rem; margin-left: auto; }
+.sb-othersrc-note { flex: 1 0 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: #3d4957; font-size: 0.78rem; }
+.sb-othersrc-head { padding: 8px 0 2px; }
