@@ -57,9 +57,15 @@
     "verified": "Exact consumption in the governed 0.2.1 core build, one real still in a hidden isolated profile, rollback to the pre-Facial app and reopen. Independent review approved.",
     "limits": "No accuracy change or claim. Rollback to kit 0.1.0 and data written by 0.1.0 were not exercised at runtime. Recovery, sets, evaluation, clustering, decisions and sessions are not enabled.",
     "open": [
-      "Still analysis does not hold a host command while it steps, so a Sourcebook folder move is not fenced against it (sourcebook_stills.rs step).",
       "FaceReview.tsx scrollIntoView breaks the WP-0357 and WP-0359 no automatic scroll contract."
     ],
+    "folder_move_fix": {
+      "commit": "2b8ab3709d4120da8d55c8abb217a9807ea6dd28",
+      "change": "Each still step holds a host command, so a Sourcebook folder move refuses while one runs and a step waits while a move runs.",
+      "verified": "48 desktop Sourcebook tests, 21 Sourcebook host tests and the governed 0.2.1 core build passed. The packaged real-still run, rollback and reopen completed.",
+      "limits": "The formal host check has no passing receipt for this commit. In the last run a WebView2 process of the pre-Facial rollback app outlived the two second shutdown limit on a saturated system disk. An earlier run could not rename its closed test profile, cause unproven. The move and still overlap was tested in Rust, not in the packaged app. No independent review. The Library pin still names host_commit above.",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10_move"
+    },
     "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10"
   },
   "microtasks": [
