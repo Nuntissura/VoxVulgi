@@ -130,6 +130,26 @@ fn page_next(mut failure: Failure) -> Failure {
     failure
 }
 
+/// The next move after `extract-frames` is not ready: a folder move or a closing app is no storage fault.
+fn frames_next(msg: &str) -> &'static str {
+    if msg.starts_with("The Sourcebook folder is moving") {
+        "Wait until the Sourcebook folder move finishes, then retry the same video and offset."
+    } else if msg.starts_with("VoxVulgi is closing") {
+        "Wait until VoxVulgi has started again, then retry the same video and offset."
+    } else {
+        "Check the saved paths. Reconnect any unavailable NAS or drive and retry the same video and offset."
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn frames_next_blames_storage_only_for_storage() {
+    // The two texts are the host's own refusals (entry_refusal).
+    assert!(frames_next("The Sourcebook folder is moving; try again when it finishes.").contains("move finishes"));
+    assert!(frames_next("VoxVulgi is closing; try again after it starts.").contains("started again"));
+    assert!(frames_next("The Sourcebook frame destination is unavailable.").contains("Reconnect any unavailable NAS"));
+}
+
 /// A fresh UUID v4 from two std RandomState hashes (no crate; the bridge only parses it).
 pub fn operation_id() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
@@ -286,7 +306,7 @@ fn call(flags: &BTreeMap<String, String>, command: &str, input: &Value) -> Resul
     let result = result_of(&answer).map_err(|mut failure| {
         failure.msg = failure.msg.replace(&key, "<seat key>");
         if command == "sourcebook.frames.extract" && failure.code == "NOT_READY" {
-            failure.next = Some("Check the saved paths. Reconnect any unavailable NAS or drive and retry the same video and offset.");
+            failure.next = Some(frames_next(&failure.msg));
         } else if failure.code == "REV_CONFLICT"
             || (matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file")
                 && matches!(failure.code.as_str(), "BUSY" | "INVALID_INPUT" | "OPERATION_REUSED"))

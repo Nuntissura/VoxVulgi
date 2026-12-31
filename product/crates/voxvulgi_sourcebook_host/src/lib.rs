@@ -281,15 +281,20 @@ impl Host {
     }
 
     pub fn enter_command(&self) -> Result<InFlight<'_>, SbError> {
-        if let Some(refused) = entry_refusal(self.closing.load(Ordering::SeqCst), false) {
-            return Err(refused);
-        }
-        self.in_flight.fetch_add(1, Ordering::SeqCst);
-        let entered = InFlight(self);
-        match entry_refusal(self.closing.load(Ordering::SeqCst), self.moving.load(Ordering::SeqCst)) {
-            Some(refused) => Err(refused),
-            None => Ok(entered),
-        }
+        enter(&self.closing, &self.moving, &self.in_flight)
+    }
+}
+
+/// Counts itself first, then reads the flags: a move sets its flag, then reads the count, so one of them always refuses.
+fn enter<'a>(closing: &AtomicBool, moving: &AtomicBool, in_flight: &'a AtomicUsize) -> Result<InFlight<'a>, SbError> {
+    if let Some(refused) = entry_refusal(closing.load(Ordering::SeqCst), false) {
+        return Err(refused);
+    }
+    in_flight.fetch_add(1, Ordering::SeqCst);
+    let entered = InFlight(in_flight);
+    match entry_refusal(closing.load(Ordering::SeqCst), moving.load(Ordering::SeqCst)) {
+        Some(refused) => Err(refused),
+        None => Ok(entered),
     }
 }
 
@@ -314,11 +319,28 @@ fn entry_refusal_names_the_move_and_closing_wins() {
     }
 }
 
-pub struct InFlight<'a>(&'a Host);
+#[cfg(test)]
+#[test]
+fn enter_refuses_during_a_move_or_closing_and_leaves_no_count() {
+    let (closing, moving, in_flight) = (AtomicBool::new(false), AtomicBool::new(true), AtomicUsize::new(0));
+    assert!(enter(&closing, &moving, &in_flight).is_err_and(|refused| refused.message.contains("folder is moving")));
+    assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+    moving.store(false, Ordering::SeqCst);
+    let entered = enter(&closing, &moving, &in_flight);
+    assert!(entered.is_ok());
+    assert_eq!(in_flight.load(Ordering::SeqCst), 1);
+    drop(entered);
+    assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+    closing.store(true, Ordering::SeqCst);
+    assert!(enter(&closing, &moving, &in_flight).is_err_and(|refused| refused.message.contains("is closing")));
+    assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+}
+
+pub struct InFlight<'a>(&'a AtomicUsize);
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
