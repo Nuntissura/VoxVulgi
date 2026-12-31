@@ -21,10 +21,10 @@ test("Video Archiver uses two primary lanes with contextual website choice and c
   assert.match(lanes, />Subscriptions<\/button>/);
   assert.doesNotMatch(lanes, /Other websites/);
   assert.match(source, /<option value="website">Other websites<\/option>/);
-  assert.match(source, /<details className="download-options"><summary>Download options<\/summary>[\s\S]*?aria-label="Single video source"/);
+  assert.match(source, /aria-label="Single video source"[\s\S]*?<details className="download-options"><summary>Download options<\/summary>/);
   assert.match(source, /<details className="archiver-presets">/);
   assert.match(source, /<summary>Download presets<\/summary>/);
-  assert.match(source, /const renderedSubscriptions = displayedSubscriptions/);
+  assert.match(source, /rows=\{displayedSubscriptions\.map\(/);
   assert.doesNotMatch(source, /SUBSCRIPTION_LIST_RENDER_STEP|setSubscriptionListRenderLimit/);
   assert.match(media, /pageSize: 200/);
   assert.match(media, /<VirtualCollection totalCount=\{total\}/);

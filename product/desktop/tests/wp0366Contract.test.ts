@@ -123,16 +123,15 @@ test("A27: one options-setting-section, no card, no style attribute, no data-set
 });
 
 test("A27, A39: OptionsPage.tsx names AgentSeatsPanel in one import and one element, the last child of Diagnostics; the pins stay", () => {
-  const options = read("src", "pages", "OptionsPage.tsx");
+  const options = read("src", "pages", "OptionsPage.tsx").replaceAll("\r\n", "\n");
   assert.equal(options.match(/import \{ AgentSeatsPanel \} from "\.\.\/features\/agentSeats\/AgentSeatsPanel";/g)?.length, 1);
   assert.equal(options.match(/<AgentSeatsPanel\b/g)?.length, 1);
   assert.equal(options.match(/[{<] ?AgentSeatsPanel\b/g)?.length, 2, "named twice: one import, one element");
-  assert.match(options, /\{diagnosticsMessage \? <p role="status">\{diagnosticsMessage\}<\/p> : null\}\r\n {10}<\/section>\r\n {10}<AgentSeatsPanel \/>\r\n {8}<\/>\r\n {6}\) : null\}/);
+  assert.match(options, /\{diagnosticsMessage \? <p role="status">\{diagnosticsMessage\}<\/p> : null\}\n {10}<\/section>\n {10}<AgentSeatsPanel \/>\n {8}<\/>\n {6}\) : null\}/);
   // The WP-0364 pin: the safety-copy section still ends with SafetyCopyPanel (tests/wp0364SourcebookContract.test.ts).
   const start = options.indexOf('data-setting-id="diagnostics.sourcebook-data-root"');
   const section = options.slice(start, options.indexOf("</section>", start));
   assert.match(section, /<SafetyCopyPanel onDataDirChanged=\{setSourcebookData\} \/>\s*$/);
-  assert.doesNotMatch(options.replace(/\r\n/g, ""), /\n/, "CRLF only");
   // No registry setting: the Options registry names no seat setting, so its pins do not move.
   assert.doesNotMatch(read("src", "lib", "optionsSettingsRegistry.ts"), /agent.?seat/i);
 });

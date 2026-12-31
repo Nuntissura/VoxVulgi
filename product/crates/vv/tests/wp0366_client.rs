@@ -593,7 +593,8 @@ fn read_fields(text: &str) -> BTreeSet<String> {
             let name = &rest[..rest.find('"').unwrap()];
             let close = &rest[name.len() + 1..];
             // flags such as `flags.get("--seat")` are command-line words, not answer fields
-            if (close.starts_with(']') || close.starts_with(')')) && !name.starts_with("--") {
+            // `x["name"] = …` writes vv's own output; it is not a field read from an answer
+            if (close.starts_with(']') || close.starts_with(')')) && !close.starts_with("] = ") && !name.starts_with("--") {
                 names.insert(name.to_owned());
             }
         }

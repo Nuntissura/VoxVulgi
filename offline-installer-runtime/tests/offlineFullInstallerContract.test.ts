@@ -9,11 +9,11 @@ const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const desktopRoot = join(repoRoot, "product", "desktop");
 
 function readDesktopFile(...parts: string[]): string {
-  return readFileSync(join(desktopRoot, ...parts), "utf8");
+  return readFileSync(join(desktopRoot, ...parts), "utf8").replaceAll("\r\n", "\n");
 }
 
 function readRepoFile(...parts: string[]): string {
-  return readFileSync(join(repoRoot, ...parts), "utf8");
+  return readFileSync(join(repoRoot, ...parts), "utf8").replaceAll("\r\n", "\n");
 }
 
 const iss = () =>

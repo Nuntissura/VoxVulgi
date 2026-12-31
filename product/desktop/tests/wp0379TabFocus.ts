@@ -11,7 +11,7 @@ export function outsideTabKeyFocus(path: string, text: string) {
 
 export function outsideCalendarKeyFocus(name: string, text: string) {
   let guarded = outsideTabKeyFocus(name, text);
-  if (name === "YearStrip.tsx") {
+  if (/(^|[\\/])YearStrip\.tsx$/.test(name)) {
     guarded = guarded.replace("if (!expanded && restore) opener.current?.focus();", "")
       .replace("if (requested && button && (active === document.body || button.closest('[role=grid]')?.contains(active))) button.focus();", "");
   }

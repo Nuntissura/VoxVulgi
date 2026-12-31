@@ -69,8 +69,8 @@ test("the Find field keeps its accessible name Find with the WP-0360 placeholder
   const strip = gallery.slice(gallery.indexOf('<div className="sb-strip">'), gallery.indexOf("</div>\n    <FacialFolderBar"));
   const order = ['aria-label="Find"', '<TagMenu kind="tag"', '<TagMenu kind="album"', "SB_IDS.select", 'data-testid="sb-gallery-count"', "<SendToFacialButton"].map((needle) => strip.indexOf(needle));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `toolbar order ${order}`);
-  assert.match(gallery, /<\/div>\n    <FacialFolderBar facial=\{facial\} \/>\n    \{gallery\.picked\.size > 0\n      \? <SelectionBar/);
-  assert.match(gallery, /: <FilterLine [^\n]*\/>\}\n    <BulkRunLine runs=\{runs\}/);
+  assert.match(gallery, /<\/div>\n    <FacialFolderBar facial=\{facial\} \/>\n    \{peopleSearch [^\n]*<GalleryPeopleSearch \/>\}\n    \{buckets && <BucketBar [\s\S]{0,900}?\/>\}\n    \{gallery\.picked\.size > 0\n      \? <SelectionBar/);
+  assert.match(gallery, /: <FilterLine [^\n]*\/>\}\n[\s\S]{0,2500}?\n    <BulkRunLine runs=\{runs\}/);
 });
 
 test("the gallery request carries tag_ids and album_id to page, count and Facial; album and Find pages continue from the server cursor", async () => {

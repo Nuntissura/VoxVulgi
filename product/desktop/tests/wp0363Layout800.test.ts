@@ -233,6 +233,7 @@ for (const [size, width, height] of [["800x600", 800, 600], ["1280x800", 1280, 8
     fireEvent.click(ui.getByRole("tab", { name: "Subjects" }));
     const row = await ui.findByTestId(/^sb-subjects-row-/);
     fireEvent.click(within(row).getByRole("button"));
+    fireEvent.click(await ui.findByRole("button", { name: "Manage sources" }));
     await waitFor(() => assert.ok(ui.queryByTestId("sb-oor-block") !== null));
     fireEvent.click(ui.container.querySelector<HTMLElement>('[data-agent-action-id="sb-oor-open"]')!);
     await waitFor(() => assert.ok(ui.queryByTestId("sb-oor-list") !== null));

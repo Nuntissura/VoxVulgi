@@ -111,9 +111,9 @@ test("the manual has exactly one 'Agents and the bridge' topic and no --agent-ba
 
 test("both spec files place the bridge hardening section before the Sourcebook gallery section", () => {
   for (const spec of ["PRODUCT_SPEC.md", "TECHNICAL_DESIGN.md"]) {
-    const text = read("governance", "spec", spec);
-    const bridge = text.indexOf("\n## Bridge hardening (WP-0358)\r\n");
-    const gallery = text.indexOf("\n## Sourcebook gallery (WP-0357)\r\n");
+    const text = read("governance", "spec", spec).replaceAll("\r\n", "\n");
+    const bridge = text.indexOf("\n## Bridge hardening (WP-0358)\n");
+    const gallery = text.indexOf("\n## Sourcebook gallery (WP-0357)\n");
     assert.ok(bridge > 0 && gallery > bridge, spec);
   }
   assert.match(read("governance", "spec", "PRODUCT_SPEC.md"), /\[VV-0358-POLICY-001\]/);

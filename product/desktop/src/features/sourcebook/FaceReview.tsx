@@ -77,7 +77,6 @@ export function FaceReview({ itemId, stage, className = "" }: {
   const [status, setStatus] = useState("");
   const [editor, setEditor] = useState<Editor>();
   const [region, setRegion] = useState<RegionPercent>(blankRegion);
-  const previewRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const busy = useRef(false);
   const analyzeRetry = useRef<{ itemRevision: number; operationId: string } | null>(null);
@@ -98,10 +97,6 @@ export function FaceReview({ itemId, stage, className = "" }: {
     });
     return () => { active = false; };
   }, [itemId, refresh]);
-
-  useEffect(() => {
-    if (pending) previewRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [pending]);
 
   const selected = item?.faces.find(face => face.face_id === selectedId) ?? item?.faces[0];
   const marks = item?.faces.map((face, index) => ({
@@ -255,7 +250,7 @@ export function FaceReview({ itemId, stage, className = "" }: {
       </div>}
       {editor && editor !== "manual" && <FaceEditor key={`${editor}.${selected?.face_id}`} mode={editor} item={item}
         face={selected} disabled={disabled} preview={preview} close={() => changeEditor(undefined)} />}
-      {pending && <section ref={previewRef} className="sb-face-preview" aria-label="Preview face review" data-testid="sb-face-preview">
+      {pending && <section className="sb-face-preview" aria-label="Preview face review" data-testid="sb-face-preview">
         <strong>{pending.title}</strong>
         <ul>{pending.preview.affected.map(({ kind, id, summary }) => <li key={`${kind}.${id}`}>{summary}</li>)}</ul>
         <div className="sb-face-toolbar">

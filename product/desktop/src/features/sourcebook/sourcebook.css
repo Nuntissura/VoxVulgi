@@ -1013,6 +1013,12 @@ ul.sb-oor-accs li { display: flex; align-items: center; gap: 8px; padding: 1px 0
 .sb-face-list[aria-label="Faces in this picture"] button > span:first-child { font-weight: 650; }
 .sb-face-detail { min-width: 0; padding-top: .25rem; }
 .sb-face-editor, .sb-face-preview { border-top: 1px solid var(--sb-rule, #394657); margin-top: .35rem; padding-top: .4rem; }
+/* The preview stays in view at the bottom of the panel; nothing scrolls on its own. */
+.sb-face-preview { position: sticky; bottom: -.35rem; z-index: 2; display: flex; flex-direction: column; max-height: 26vh; background: var(--sb-face-preview-bg, #edf0f3); }
+.sb-face-preview ul { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.sb-face-preview .sb-face-toolbar { flex: none; }
+.sb-viewer-face-panel { --sb-face-preview-bg: #202a35; }
+.sb-viewer-face-panel .sb-face-preview { bottom: -.45rem; }
 .sb-face-error { color: #a11b31; }
 .sb-viewer-face-panel { flex: 0 1 auto; min-height: 0; max-height: 48vh; overflow-y: auto; overscroll-behavior: contain; padding: .45rem .9rem; border-top: 1px solid #394657; background: #202a35; }
 .sb-viewer-face-panel .sb-face-error { color: #ffb4b4; }

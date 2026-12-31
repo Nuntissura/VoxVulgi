@@ -27,7 +27,7 @@ test("WP-0298 touched Library polls never project a failed response as empty", (
   assert.match(library, /youtube_subscriptions_activity"[\s\S]*?\.catch\(\(\) => null\)/);
   assert.match(library, /subscription_download_activity"[\s\S]*?\.catch\(\(\) => null\)/);
   assert.match(library, /youtube_subscriptions_active_refresh_ids"[\s\S]*?\.catch\(\(\) => null\)/);
-  assert.match(library, /failed polls are not shown as empty results/);
+  assert.match(library, /state === "error"\)\s*\? "Some activity or archive data is unavailable"/);
 });
 
 test("YouTube single activity and nested history reject stale mode and query generations", () => {
@@ -202,7 +202,7 @@ test("media path rewrites invalidate both prior and replacement observations", (
   const publication = readFileSync(new URL("../../engine/src/surreal_trial_work_store.rs", import.meta.url), "utf8");
   assert.match(
     publication,
-    /self\.query\(FINISH, prepared\.clone\(\)\)\?;[\s\S]{0,500}crate::library::invalidate_media_path_observation_memory\(new_path\);[\s\S]{0,260}crate::library::invalidate_media_path_observation_rewrite_memory\(old_path, new_path\);/,
+    /self\.query\(&with_text\(FINISH\), guard_finish\(prepared\.clone\(\)\)\)\?;[\s\S]{0,500}crate::library::invalidate_media_path_observation_memory\(new_path\);[\s\S]{0,260}crate::library::invalidate_media_path_observation_rewrite_memory\(old_path, new_path\);/,
     "download publication must also drop the in-process observations of the old and the new path",
   );
   assert.match(publication, /const PUBLICATION_PREVIOUS_PATHS: &str = r#"[\s\S]{0,400}type::record\('library_item', \$replacement_id\)\.media_path[\s\S]{0,200}type::record\('library_item', \$repair_id\)\.media_path/);

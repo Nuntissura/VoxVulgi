@@ -1,0 +1,4 @@
+# Contract tests compare source text, so these check out with LF on every machine.
+*.ts text eol=lf
+*.tsx text eol=lf
+*.css text eol=lf
