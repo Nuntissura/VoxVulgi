@@ -1,0 +1,48 @@
+{
+  "id": "WP-0395",
+  "version": 1,
+  "title": "Subscription-scoped Media Library gallery",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0395_VIDEO_GALLERY_v1_REFINEMENT.md",
+  "step": 3,
+  "depends_on": [
+    "WP-0394"
+  ],
+  "spec": [
+    "VV-0395-POLICY-001",
+    "VV-0395-TD-001"
+  ],
+  "scope": "Reach the shared gallery directly from a source. Offer responsive thumbnails, page controls, searchable source scope, remembered navigation and a compact item inspector.",
+  "files": [
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/desktop/src/App.tsx",
+    "product/desktop/src/components/archiver/",
+    "product/desktop/src/lib/libraryCollection.ts",
+    "product/desktop/src/components/archiver/GalleryNavigation.tsx",
+    "product/desktop/src/components/archiver/MediaCollections.css",
+    "product/desktop/tests/wp0395Gallery.test.ts",
+    "product/desktop/src/App.css"
+  ],
+  "acceptance": [
+    "Use the existing collection query across all matches, not a loaded slice. Preserve list mode, saved views, keyboard actions and exact selection. Failed thumbnails show a fallback.",
+    "Exercise gallery navigation, paging and return to the source, layout at two widths, search and filter resets. Distinguish page and complete-result selection."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Reach the shared gallery directly from a source. Offer responsive thumbnails, page controls, searchable source scope, remembered navigation and a compact item inspector.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Exercise gallery navigation, paging and return to the source, layout at two widths, search and filter resets. Distinguish page and complete-result selection.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0395. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0395/evidence.json"
+}

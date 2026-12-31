@@ -32,7 +32,7 @@ import "./sourcebook.css";
 
 /**
  * WP-0364 SafetyCopyPanel (VV-0364-POLICY-001 to 018, 031; VV-0364-TD-034, TD-038): Check now, Upkeep and
- * "Restore from a safety copy…" inside Options > Diagnostics > Sourcebook safety copy. Rules and an inline
+ * "Restore from a safety copy…" inside Options > Sourcebook > Storage. Rules and an inline
  * disclosure, no modal and no boxed panels. Folder pickers and "Start new safety copy…" are not agent actions;
  * agents give folders through the commands' inputs.
  */

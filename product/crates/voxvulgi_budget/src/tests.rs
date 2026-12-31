@@ -68,9 +68,9 @@ fn wp0373_day_and_reset() {
     assert_eq!(reset_ms(now), now + 1_000);
     assert_eq!(utc_day(reset_ms(now)), 20261215);
     assert_eq!(reset_ms(reset_ms(now)), reset_ms(now) + DAY_MS, "midnight itself resets a day later");
-    let error = too_many(SOURCES_ADDED, SOURCES_ADDED_A_DAY, now);
+    let error = too_many(PAGES, PAGES_A_DAY, now);
     assert_eq!((error.code, error.retry_after_ms), (ErrorCode::TooMany, Some(1_000)));
-    assert_eq!(error.message, "The day budget sources_added (50 a day) is used up; it resets at 2026-12-15T00:00:00Z.");
+    assert_eq!(error.message, "The day budget pages (1000 a day) is used up; it resets at 2026-12-15T00:00:00Z.");
     // one key per caller and day; a name that looks like a record id gives a plain key; a
     // declared name never has a seat's key
     let key = day_key("codex:agent1", true, 20261214);

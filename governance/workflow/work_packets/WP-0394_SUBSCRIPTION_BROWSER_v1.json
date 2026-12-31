@@ -1,0 +1,48 @@
+{
+  "id": "WP-0394",
+  "version": 1,
+  "title": "YouTube subscription browsing and editing",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0394_SUBSCRIPTION_BROWSER_v1_REFINEMENT.md",
+  "step": 2,
+  "depends_on": [
+    "WP-0393"
+  ],
+  "spec": [
+    "VV-0394-POLICY-001",
+    "VV-0394-TD-001"
+  ],
+  "scope": "Put the subscription browser first. Provide Channels, Shorts and Playlists, search, statuses, clickable cover/title, Open gallery and contextual actions.",
+  "files": [
+    "product/desktop/src/components/archiver/",
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/engine/src/surreal_desktop_subscriptions.rs",
+    "product/engine/src/surreal_desktop_subscriptions/overview.rs",
+    "product/engine/src/surreal_youtube_overview_tests.rs",
+    "product/desktop/src/components/archiver/SubscriptionBrowser.tsx",
+    "product/desktop/src/components/archiver/SubscriptionSourceEditor.tsx",
+    "product/desktop/tests/wp0394YoutubeSubscriptionBrowser.test.ts"
+  ],
+  "acceptance": [
+    "Reuse virtual rows, separate title/link editing from folder relocation. Preserve stable IDs, memberships, queue history, original storage and diagnostics. Guard against duplicate or different feeds.",
+    "Verify filter, selection, name-only and link repair flows. Saving a name alone never moves files or changes source settings. Compare exact library counts independently of archive history."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Put the subscription browser first. Provide Channels, Shorts and Playlists, search, statuses, clickable cover/title, Open gallery and contextual actions.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Verify filter, selection, name-only and link repair flows. Saving a name alone never moves files or changes source settings. Compare exact library counts independently of archive history.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0394. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0394/evidence.json"
+}

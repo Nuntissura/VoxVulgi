@@ -231,8 +231,9 @@ fn apply(
             "Check Sourcebook save status before filing.",
         ));
     }
-    let (root, dir, _) = host.sorter_paths();
+    let (_, dir, _) = host.sorter_paths();
     let _guard = super::filing_guard(&dir).map_err(sorter_error)?;
+    let (root, _, _) = host.sorter_paths();
     let plan = &preview.filing;
     let previous = filing::move_status(host.port(), operation_id, actor)?;
     if !previous

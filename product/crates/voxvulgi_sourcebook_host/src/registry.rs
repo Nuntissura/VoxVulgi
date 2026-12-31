@@ -45,6 +45,11 @@ pub(crate) fn admit(profile: ProfileKind, request: &CommandRequest) -> Result<&'
     if request.actor_verified && request.surface == crate::Surface::Bridge && descriptor.name == "sourcebook.subject.define" {
         voxvulgi_subjects::plan::check_seat_create(&request.input)?;
     }
+    if request.actor_verified && request.surface == crate::Surface::Bridge
+        && descriptor.name == "sourcebook.member.set" && request.input["linked"] != true
+    {
+        return Err(SbError::new(ErrorCode::NotPermitted, "A seat can only add group membership."));
+    }
     Ok(descriptor)
 }
 
@@ -116,7 +121,7 @@ pub(crate) fn dispatch(host: &Host, request: CommandRequest) -> Result<Value, Sb
                 "sourcebook.bulk.undo" => collections::undo(host, &input, &op, actor, verified),
                 "sourcebook.subject.define" => subjects::define(host, &input, &op, actor, verified, cancel),
                 "sourcebook.subject.retire" => subjects::retire(host, &input, &op, actor, verified),
-                "sourcebook.member.set" => subjects::member_set(host, &input, &op, actor, verified, cancel),
+                "sourcebook.member.set" => subjects::member_set(host, &input, &op, actor, verified, cancel, verified && !window),
                 "sourcebook.source.link" => subjects::source_link(host, &input, &op, actor, verified, cancel),
                 "sourcebook.book.sync" => subjects::sync_start(host, &input, &op, actor, verified),
                 "sourcebook.book.set" => subjects::book_set(host, &input, &op, actor, verified, cancel),

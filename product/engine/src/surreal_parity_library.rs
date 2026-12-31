@@ -452,10 +452,16 @@ impl SurrealTrial {
         &self, paths: &AppPaths, item_id: &str, external_media: bool,
     ) -> Result<Option<PathBuf>, String> {
         let item = self.desktop_get_library_item(item_id)?;
+        let archive = library::archive_poster_path(paths, item_id);
+        let archived = || library::valid_poster(&archive);
+        let deleted = matches!(item.file_status.as_str(), "operator_deleted" | "delete_pending");
+        if deleted && archived() {
+            return Ok(Some(archive));
+        }
         let readable = |path: &Path| if external_media {
-            path.is_file()
+            library::valid_poster(path)
         } else {
-            localization_profile_file(paths, &path.to_string_lossy()).is_ok()
+            localization_profile_file(paths, &path.to_string_lossy()).is_ok_and(|path| library::valid_poster(&path))
         };
         if let Some(existing) = item.thumbnail_path.as_deref().map(PathBuf::from).filter(|path| readable(path)) {
             return Ok(Some(existing));
@@ -464,6 +470,12 @@ impl SurrealTrial {
         if readable(&thumbnail_path) {
             self.set_library_thumbnail_path(item_id, Some(&thumbnail_path))?;
             return Ok(Some(thumbnail_path));
+        }
+        if archived() {
+            return Ok(Some(archive));
+        }
+        if deleted {
+            return Ok(None);
         }
         let media_path = if external_media {
             library::resolve_media_path(paths, item.media_path.trim()).map_err(|error| error.to_string())?
@@ -487,12 +499,12 @@ impl SurrealTrial {
         match crate::ffmpeg::generate_thumbnail(
             paths, &media_path, &thumbnail_path, library::thumbnail_timestamp_seconds(item.duration_ms),
         ) {
-            Ok(()) => {
+            Ok(()) if library::valid_poster(&thumbnail_path) => {
                 self.set_library_thumbnail_path(item_id, Some(&thumbnail_path))?;
                 library::request_thumbnail_cache_maintenance(paths);
                 Ok(Some(thumbnail_path))
             }
-            Err(_) => {
+            _ => {
                 if thumbnail_path.exists() {
                     let _ = std::fs::remove_file(&thumbnail_path);
                 }

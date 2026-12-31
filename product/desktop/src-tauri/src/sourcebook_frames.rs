@@ -10,7 +10,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 use voxvulgi_sourcebook_host::{
-    filing, read_store_rows, ErrorCode, Host, RegisterFile, RegisterOutcome, SbError,
+    filing, read_store_rows, video_evidence, ErrorCode, Host, RegisterFile, RegisterOutcome, SbError,
 };
 
 static SAMPLE: Mutex<()> = Mutex::new(());
@@ -23,6 +23,9 @@ fn changed() -> SbError {
 }
 fn unavailable() -> SbError {
     bad("Check the Sourcebook folder, available disk space and file access.")
+}
+fn derivative_root_unavailable() -> SbError {
+    SbError::new(ErrorCode::NotReady, "The configured Sourcebook frame destination is unavailable. Reconnect its NAS or drive and retry.")
 }
 fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -75,6 +78,8 @@ fn list(host: &Host, input: Value) -> Answer<Value> {
 struct Sampling {
     video_id: String,
     subject_id: String,
+    task_id: Option<String>,
+    goal_id: Option<String>,
     start_ms: u64,
     count: u64,
     fps: Option<f64>,
@@ -114,15 +119,15 @@ fn signature(file: &Path) -> Answer<String> {
 }
 
 fn source(host: &Host, id: &str) -> Answer<PathBuf> {
-    let rows:Vec<String>=read_store_rows(host.port(),"SELECT VALUE media_path FROM library_item WHERE file_status = 'available' AND <string>vv_id = string::slice($video,1) LIMIT 2;",json!({"video":format!("~{id}")}))?;
-    let [path] = rows.as_slice() else {
-        return Err(changed());
-    };
-    let path = Path::new(path);
+    let video = video_evidence::library_video(host.port(), id)?.ok_or_else(changed)?;
+    let path = Path::new(&video.media_path);
     if !path.is_absolute() {
         return Err(changed());
     }
-    let file = path.canonicalize().map_err(|_| changed())?;
+    let file = path.canonicalize().map_err(|_| SbError::new(
+        ErrorCode::NotReady,
+        "The original library video cannot be reached at its saved path. Reconnect its NAS or drive and retry.",
+    ))?;
     let ext = file
         .extension()
         .unwrap_or_default()
@@ -160,6 +165,7 @@ fn register(host: &Host, bytes: &[u8], hash: &str) -> Answer<(String, bool)> {
         return Ok((row["vv_id"].as_str().ok_or_else(changed)?.into(), true));
     }
     let root = host.sorter_paths().0;
+    check_derivative_root(&root)?;
     let dir = filing::folder(&root, &hash[..32]).map_err(|_| unavailable())?;
     let path = dir.join(format!("{hash}.png"));
     if !path.try_exists().map_err(|_| unavailable())? {
@@ -201,10 +207,32 @@ fn register(host: &Host, bytes: &[u8], hash: &str) -> Answer<(String, bool)> {
     }
 }
 
+fn check_derivative_root(root: &Path) -> Answer<()> {
+    if !root.is_absolute() || !root.metadata().is_ok_and(|info| info.is_dir()) {
+        return Err(derivative_root_unavailable());
+    }
+    Ok(())
+}
+
 pub(super) fn dispatch(host: &Host, request: &Value, verified: bool) -> Answer<Value> {
     let input = request["input"].clone();
-    if request["command"] == "sourcebook.frames.list" {
-        return list(host, input);
+    match request["command"].as_str() {
+        Some("sourcebook.frames.list") => return list(host, input),
+        Some("sourcebook.frames.evidence.list") => return video_evidence::list(host.port(), input),
+        Some("sourcebook.frames.evidence.save") => {
+            if !host.fetch_saves_ready() {
+                return Err(SbError::new(ErrorCode::NotPermitted, "Sourcebook saves are unavailable."));
+            }
+            return video_evidence::save(
+                host.port(),
+                input,
+                request["actor_id"].as_str().unwrap_or_default(),
+                verified,
+                request["operation_id"].as_str().unwrap_or_default(),
+            );
+        }
+        Some("sourcebook.frames.extract") => {}
+        _ => return Err(bad("Unknown Sourcebook frames command.")),
     }
     let job: Sampling = serde_json::from_value(input)
         .map_err(|_| bad("Send subject_id, video_id, start_ms, count and optional fps."))?;
@@ -225,6 +253,14 @@ pub(super) fn dispatch(host: &Host, request: &Value, verified: bool) -> Answer<V
         .with_retry_after(500)
     })?;
     host.check_bucket_subject(&job.subject_id)?;
+    match (&job.task_id, &job.goal_id) {
+        (None, None) => {}
+        (Some(task), Some(goal)) => super::sourcebook_jobs::check_frame_goal(
+            host, &job.subject_id, task, goal, job.fps.unwrap_or(4.0),
+        )?,
+        _ => return Err(bad("Send task_id and goal_id together for a frame goal.")),
+    }
+    check_derivative_root(&host.sorter_paths().0)?;
     let file = source(host, &job.video_id)?;
     let stamp = signature(&file)?;
     let mut frames = Vec::new();
@@ -260,6 +296,7 @@ pub(super) fn dispatch(host: &Host, request: &Value, verified: bool) -> Answer<V
             row["item_id"] = old["item_id"].clone();
             row["sha256"] = old["sha256"].clone();
             row["known"] = json!(true);
+            row["credited_goal_id"] = old["goal_id"].clone();
         } else {
             let bytes = voxvulgi_engine::ffmpeg::sourcebook_still(
                 host.frame_paths(),
@@ -274,21 +311,36 @@ pub(super) fn dispatch(host: &Host, request: &Value, verified: bool) -> Answer<V
             }
             let hash = sha(&bytes);
             let (item, known) = register(host, &bytes, &hash)?;
+            // A second offset can decode to the same image. Only the new image earns credit.
+            let credit = job.goal_id.as_deref().filter(|_| !known);
             let params = json!({"key":key,"video":format!("~{}",job.video_id),"subject":format!("~{}",job.subject_id),
+                "task":job.task_id.as_deref().map(|s|format!("~{s}")),"goal":credit.map(|s|format!("~{s}")),
                 "ms":offset,"item":format!("~{item}"),"hash":hash,"stamp":stamp,"actor":format!("~{actor}"),"verified":verified,"op":op});
             host.port().with_engine_write_lock(&mut ||{
                 host.port().commit(r"CREATE type::record('sb_frame',$key) SET video_id=string::slice($video,1),
                     subject_id=string::slice($subject,1),offset_ms=$ms,item_id=string::slice($item,1),
+                    task_id=IF $task = NULL { NONE } ELSE { string::slice($task,1) },
+                    goal_id=IF $goal = NULL { NONE } ELSE { string::slice($goal,1) },
                     sha256=$hash,stamp=$stamp,actor=string::slice($actor,1),verified=$verified,operation_id=$op RETURN NONE;",params.clone())?;
                 Ok(())
             })?;
             row["known"] = json!(known);
+            row["credited_goal_id"] = json!(credit);
             row["item_id"] = json!(item);
             row["sha256"] = json!(hash);
         }
         frames.push(row);
     }
     Ok(json!({"frames":frames,"next_ms":job.start_ms+job.count*step}))
+}
+
+#[test]
+fn wp0388_missing_derivative_root_does_not_create_or_redirect() {
+    let temporary = tempfile::tempdir().unwrap();
+    let missing = temporary.path().join("unavailable_destination");
+    assert_eq!(check_derivative_root(&missing).unwrap_err().code, ErrorCode::NotReady);
+    assert!(!missing.exists());
+    assert!(check_derivative_root(temporary.path()).is_ok());
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub struct LibraryQueryOptions {
     pub date_from_ms: Option<i64>,
     pub date_until_ms: Option<i64>,
     pub availability: Option<String>,
+    pub loose_videos_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

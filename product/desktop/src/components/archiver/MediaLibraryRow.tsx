@@ -4,6 +4,7 @@ import "./ArchiverWorkspace.css";
 import "./MediaCollections.css";
 
 type MediaLibraryRowProps = {
+  more?: React.ReactNode;
   item: LibraryItem;
   selected: boolean;
   favorite: boolean;
@@ -31,7 +32,7 @@ export function mediaLibraryMatchLabel(item: LibraryItem, search?: string) {
     ? matchLabels[item.search_match_reason] : null;
 }
 
-export function MediaLibraryRow({ item, selected, favorite, busy, opening, duration, provider, hostDownloads, inspecting, search, onSelect, onFavorite, onOpen, onInspect }: MediaLibraryRowProps) {
+export function MediaLibraryRow({ item, selected, favorite, busy, opening, duration, provider, hostDownloads, inspecting, search, onSelect, onFavorite, onOpen, onInspect, more }: MediaLibraryRowProps) {
   const deleted = item.file_status !== "available";
   const observation = item.availability_observation;
   const status = item.file_status === "available"
@@ -50,6 +51,6 @@ export function MediaLibraryRow({ item, selected, favorite, busy, opening, durat
     <div role="cell">{provider}</div>
     <div role="cell">{new Date(item.created_at_ms).toLocaleDateString()}</div>
     <div role="cell" title={observation && !deleted ? `Last checked ${new Date(observation.observedAtMs).toLocaleString()}` : undefined}>{status}</div>
-    <div role="cell"><button type="button" disabled={busy || opening || deleted} data-agent-action-id={`library.item.open.${item.id}`} data-agent-effect-class="external_probe" onClick={onOpen}>{opening ? "Opening…" : "Open"}</button></div>
+    <div role="cell" className="library-row-actions">{!deleted && <button type="button" disabled={busy || opening} data-agent-action-id={`library.item.open.${item.id}`} data-agent-effect-class="external_probe" onClick={onOpen}>{opening ? "Opening…" : "Open"}</button>}{more}</div>
   </div>;
 }

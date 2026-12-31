@@ -136,7 +136,9 @@ impl Host {
         store.define(&[
             "DEFINE TABLE IF NOT EXISTS sb_requirement TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
             "DEFINE TABLE IF NOT EXISTS sb_frame TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+            "DEFINE INDEX IF NOT EXISTS idx_sb_frame_goal ON sb_frame FIELDS subject_id,task_id,goal_id;",
             "DEFINE TABLE IF NOT EXISTS sb_named_task TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
+            "DEFINE TABLE IF NOT EXISTS sb_task_start TYPE NORMAL SCHEMALESS PERMISSIONS NONE;",
             "DEFINE INDEX IF NOT EXISTS idx_sb_named_task_revision ON sb_named_task FIELDS task_id, revision UNIQUE;",
             "DEFINE INDEX IF NOT EXISTS idx_sb_named_task_binding ON sb_named_task FIELDS binding_key UNIQUE;",
         ]).map_err(|e| format!("Sourcebook task or frame schema failed: {}", voxvulgi_kernel::SbError::from(e).message))?;
@@ -146,7 +148,9 @@ impl Host {
         lock_order::set_violation_sink(report_violation);
         // WP-0364 store binding: this store's id (sb_meta:store, created once).
         let store_id = crate::binding::ensure_store_id(store.as_ref()).ok();
-        let (journal, mut reason) = match open_journal(paths) {
+        let opened = crate::storage::recover(store.as_ref(), paths)
+            .map_err(|e|e.message).and_then(|_| open_journal(paths).map_err(|e|e.to_string()));
+        let (journal, mut reason) = match opened {
             Ok(journal) => (Some(Arc::new(journal)), None),
             Err(error) => (None, Some(format!(
                 "Sourcebook saves are off: the safety copy folder {} is not available ({error}); check the folder in Options.",
@@ -163,6 +167,7 @@ impl Host {
             saves: SavesState::new(reason.is_none(), reason.clone()),
             operations: Operations::default(),
             closing: AtomicBool::new(false),
+            moving: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
             mirror_stop: Arc::default(),
             mirror_thread: Mutex::new(None),

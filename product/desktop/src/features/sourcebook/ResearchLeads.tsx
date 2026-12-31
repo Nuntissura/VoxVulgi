@@ -5,6 +5,11 @@ type Observation = {
   actor?: string; updated_at_ms?: number; task_id?: string; status?: string; state?: string;
   claimed_by?: string; expires_at_ms?: number; revision?: number; rev?: number;
   next_action?: string; note?: string; evidence?: string; page?: string; continuation?: string;
+  activity?: "planned" | "source" | "visit" | "external" | "blocked" | "review";
+  attempt?: "results" | "no_results" | "blocked" | "unsupported" | "review_gap";
+  provider?: string;
+  reported_by?: string;
+  reported_at_ms?: number;
 };
 type Note = { actor?: string; at_ms?: number; evidence: string };
 type Visit = {
@@ -28,10 +33,37 @@ const outcomes: Record<string, string> = {
   wrong_or_noisy: "Unrelated results",
   yielded: "New images found",
   closed: "Previous attempt recorded",
+  results: "Results reported",
+  no_results: "No results",
+  unsupported: "Unsupported provider or method",
+  review_gap: "Coverage gap",
 };
+const activities: Record<NonNullable<Observation["activity"]>, string> = {
+  planned: "Planned query",
+  source: "Source reference",
+  visit: "App visit",
+  external: "External attempt reported by agent",
+  blocked: "Blocked attempt",
+  review: "Review finding",
+};
+const attemptActivity = {
+  results: "external", no_results: "external", blocked: "blocked", unsupported: "blocked", review_gap: "review",
+} as const;
 const words = (value?: string) => value ? outcomes[value] ?? value.replace(/_/g, " ") : "No result recorded";
 const result = (row: Observation) => row.state ? `Previous attempt · ${words(row.state)}` : words(row.status);
-const source = (row: Observation) => [row.site_key, row.account, row.market, row.locale].filter(Boolean).join(" · ");
+const source = (row: Observation) => [...new Set([row.provider, row.site_key, row.account, row.market, row.locale].filter(Boolean))].join(" · ");
+
+function LeadActivity({ row }: { row: Observation }) {
+  let activity = row.activity;
+  if (!activity && row.attempt) activity = attemptActivity[row.attempt];
+  if (!activity && row.status === "provider_unavailable") activity = "blocked";
+  if (!activity && row.query && row.status === "unsearched") activity = "planned";
+  if (!activity) return null;
+  return <>
+    <div>{activities[activity]}{row.attempt && ` · ${words(row.attempt)}`}</div>
+    {row.reported_by && <div>Reported by {stamp(row.reported_by, row.reported_at_ms)}</div>}
+  </>;
+}
 
 function stamp(actor?: string, at?: number) {
   return [actor, at != null ? new Date(at).toLocaleString() : null].filter(Boolean).join(" · ");
@@ -57,6 +89,7 @@ function LeadHistory({ row, taskLabels }: Labels & { row: ResearchLead }) {
     <ol>
       {versions.map((item, index) => <li key={index}>
         <strong>{index === 0 ? "Current" : "Earlier"} · {result(item)}</strong>
+        <LeadActivity row={item} />
         <div>{[stamp(item.actor, item.updated_at_ms), item.revisit && "Revisit", item.task_id && (taskLabels?.get(item.task_id) ?? "Task ID · " + item.task_id)].filter(Boolean).join(" · ")}</div>
         <div>{source(item)}</div>
         <div dir="auto">{item.query}</div>
@@ -102,6 +135,7 @@ export function ResearchLeads({ rows, taskLabels }: Labels & { rows: ResearchLea
             {row.last_outcome && <div>Last result · {words(row.last_outcome)}</div>}</td>
           <td data-label="Activity">{row.calls} call{row.calls === 1 ? "" : "s"} · {row.pages} page{row.pages === 1 ? "" : "s"}
             <div>{row.pictures_new} new · {row.pictures_known} known</div>
+            <LeadActivity row={row} />
             <button type="button" className="sb-btn-small" aria-expanded={open} data-agent-action-id={id} data-agent-effect-class="read_only"
               onClick={() => setExpanded(open ? undefined : row.branch)}>{open ? "Hide history" : "History"}</button></td>
           <td data-label="Evidence and next action"><NextStep row={row} /></td>

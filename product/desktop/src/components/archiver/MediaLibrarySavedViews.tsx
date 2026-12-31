@@ -20,6 +20,7 @@ export type MediaLibraryView = {
   singleVideoOnly: boolean;
   availability: LibraryAvailability;
   subscriptionId: string;
+  looseVideosOnly?: boolean;
   dateFrom: string;
   dateThrough: string;
 };
@@ -39,6 +40,7 @@ function isLibraryView(value: unknown): value is MediaLibraryView {
     && (fields.direction === "asc" || fields.direction === "desc")
     && (fields.singles === "mixed" || fields.singles === "top" || fields.singles === "bottom")
     && typeof fields.singleVideoOnly === "boolean"
+    && (fields.looseVideosOnly === undefined || typeof fields.looseVideosOnly === "boolean")
     && isLibraryAvailability(fields.availability)
     && typeof fields.subscriptionId === "string" && fields.subscriptionId.length <= 160
     && isDateField(fields.dateFrom) && isDateField(fields.dateThrough);

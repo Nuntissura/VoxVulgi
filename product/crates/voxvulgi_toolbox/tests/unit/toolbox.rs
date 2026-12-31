@@ -19,7 +19,7 @@ use voxvulgi_subjects::profile::SERVICES;
 use voxvulgi_subjects::{link_key_of, reads, source_key, SyncHost, MAX_LISTINGS};
 
 use crate::add::{parse_link, BAD_AGENT_NAME, HINT_KNOWN, HINT_REMOVED, READ_SITE_SQL, TOOLBOX_COMMIT_SQL};
-use crate::budget::{day_key, READ_DAY_SQL, SOURCES_ADDED_A_DAY};
+use crate::budget::{day_key, READ_DAY_SQL};
 use crate::list::{all_sources_sql, ALL_SITES_SQL, READ_HOSTS_SQL};
 use crate::{dispatch_at, site_record_key, DESCRIPTORS, FETCH_PAUSE, FETCH_STATE, PAGE_READ, SITES_LIST, SOURCES_LIST, SOURCE_ADD};
 
@@ -578,19 +578,15 @@ fn wp0373_day_budget() {
     }
     let page = |n: u64| format!("https://fan.example.com/page/{n}");
     let add_at = |who: Who<'_>, subject: &str, link: &str, now: i64| call_at(&store, who, SOURCE_ADD, json!({"subject_id": subject, "kind": "page", "link": link}), now).0;
-    for n in 0..SOURCES_ADDED_A_DAY {
+    for n in 0..50 {
         assert_eq!(add_at(seat("seat-1"), &s(1 + (n % 2) as u32), &page(n), NOW).unwrap()["created"], json!(true), "{n}");
     }
     assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261214)).unwrap()["sources_added"], json!(50));
-    // the fifty-first: TOO_MANY with the budget's name and the reset time; nothing is written
-    let before = (store.count("sb_source"), store.count("sb_source_link"), store.commits());
-    let error = add_at(seat("seat-1"), &s(1), &page(50), NOW).unwrap_err();
-    assert_eq!((error.code, error.message.as_str(), error.retry_after_ms), (ErrorCode::TooMany, "The day budget sources_added (50 a day) is used up; it resets at 2026-12-15T00:00:00Z.", Some(14 * 3_600_000)));
-    assert_eq!((store.count("sb_source"), store.count("sb_source_link"), store.commits()), before);
+    assert_eq!(add_at(seat("seat-1"), &s(1), &page(50), NOW).unwrap()["created"], json!(true));
     // a link already added costs nothing and still answers
     assert_eq!(add_at(seat("seat-1"), &s(1), &page(0), NOW).unwrap()["linked"], json!(true));
     // another seat and the operator's own window are not held by this seat's day
-    assert!(add_at(seat("seat-2"), &s(1), &page(50), NOW).is_ok());
+    assert!(add_at(seat("seat-2"), &s(1), &page(55), NOW).is_ok());
     assert!(add_at(WINDOW, &s(1), &page(51), NOW).is_ok());
     // a bridge-token caller that declares the seat's name has its own day: the seat's is neither used nor used up for it
     let declared = add_at(token("seat-1"), &s(1), &page(60), NOW).unwrap();
@@ -598,7 +594,7 @@ fn wp0373_day_budget() {
     let forged = store.row("sb_source", declared["source_key"].as_str().unwrap()).unwrap();
     assert_eq!((forged["added_by"].clone(), forged["added_verified"].clone(), forged["via"].clone()), (json!("seat-1"), json!(false), json!("agent")));
     assert_eq!(store.link(&s(1), declared["source_key"].as_str().unwrap())["added_verified"], json!(false));
-    assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261214)).unwrap()["sources_added"], json!(50), "the seat's day is untouched");
+    assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261214)).unwrap()["sources_added"], json!(51), "the seat's day is untouched");
     let token_day = store.row("sb_meta", &day_key("seat-1", false, 20261214)).unwrap();
     assert_eq!((token_day["sources_added"].clone(), token_day["verified"].clone()), (json!(1), json!(false)));
     // a declared operator (or no name) is "unnamed", never the operator
@@ -606,11 +602,10 @@ fn wp0373_day_budget() {
     let row = store.row("sb_source", unnamed["source_key"].as_str().unwrap()).unwrap();
     assert_eq!((row["added_by"].clone(), row["added_verified"].clone(), row["via"].clone()), (json!("unnamed"), json!(false), json!("agent")));
     assert!(store.row("sb_meta", &day_key("unnamed", false, 20261214)).is_some() && !store.all("sb_meta").iter().any(|r| r["actor"] == "operator"));
-    // the last instant of the day is still used up; the next UTC day starts at none
-    assert_eq!(add_at(seat("seat-1"), &s(2), &page(52), NOW + 14 * 3_600_000 - 1).unwrap_err().code, ErrorCode::TooMany);
+    assert_eq!(add_at(seat("seat-1"), &s(2), &page(53), NOW + 14 * 3_600_000 - 1).unwrap()["created"], json!(true));
     assert_eq!(add_at(seat("seat-1"), &s(2), &page(52), NOW + 14 * 3_600_000).unwrap()["created"], json!(true));
     assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261215)).unwrap()["sources_added"], json!(1));
-    assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261214)).unwrap()["sources_added"], json!(50), "yesterday's row stays");
+    assert_eq!(store.row("sb_meta", &day_key("seat-1", true, 20261214)).unwrap()["sources_added"], json!(52), "yesterday's row stays");
     // nothing deletes a day row: the rows of earlier days stay, also weeks later
     let days = |store: &Store| { let mut d: Vec<u64> = store.all("sb_meta").iter().filter(|r| r["kind"] == "toolbox_day").map(|r| r["day"].as_u64().unwrap()).collect(); d.sort(); d.dedup(); d };
     let rows = store.count("sb_meta");

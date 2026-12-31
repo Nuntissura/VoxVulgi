@@ -109,7 +109,7 @@ export const saveNote = (itemId: string, text: string, expectedRev: number) =>
 export const setHiddenEverywhere = (itemIds: string[], hidden: boolean) =>
   sourcebookWrite<HiddenSetResult>("sourcebook.item.hidden.set", { item_ids: itemIds, hidden });
 
-/** WP-0359 interface.host.api DataDirStatus (Options > Diagnostics > Sourcebook safety copy). */
+/** WP-0359 interface.host.api DataDirStatus (Options > Sourcebook > Storage). */
 export type SourcebookDataDirStatus = {
   current_dir: string;
   default_dir: string;

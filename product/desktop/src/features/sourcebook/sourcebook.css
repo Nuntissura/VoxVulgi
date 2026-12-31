@@ -40,9 +40,20 @@ table.sb-timeline { table-layout: fixed; overflow-wrap: anywhere; }
 .sb-timeline-date { display: block; margin-top: 5px; font-size: 0.9rem; }
 .sb-timeline-actions { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .sb-timeline-selected { box-shadow: inset 3px 0 #2f74c9; }
+.sb-timeline-video { border-top: 1px solid var(--sb-rule); padding: 6px 0; }
 .sb-page .sb-timeline .sb-linkbtn { min-height: 23px; white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
 .sb-research .sb-linkbtn { white-space: normal; text-align: left; }
 .sb-research .sb-subject-row select { max-width: min(100%, 32rem); }
+.sb-task-brief p { margin: 8px 0; }
+.sb-task-instructions { white-space: pre-wrap; }
+.sb-task-instruction-field { display: grid; gap: 4px; padding: 8px 0; font-weight: 600; }
+.sb-task-instruction-field textarea { box-sizing: border-box; width: min(100%, 60rem); padding: 6px; font: inherit; font-weight: normal; resize: vertical; }
+.sb-task-goal-fields .sb-inline { max-width: 100%; }
+.sb-task-goal-fields .sb-inline :is(input, select) { box-sizing: border-box; min-width: 0; }
+.sb-task-goal-fields input[inputmode="numeric"] { width: 8em; }
+.sb-task-goal-note { flex-basis: 100%; }
+.sb-task-goals { margin: 0 0 8px; padding-inline-start: 1.35rem; }
+.sb-task-goals li { padding: 3px 0; }
 @media (max-width: 900px) {
   .sb-head { gap: 5px; }
   .sb-tabs [role="tab"] { padding-inline: 7px; }

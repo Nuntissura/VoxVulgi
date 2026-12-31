@@ -20,6 +20,113 @@ fn outcomes(receipt: &crate::library::LibraryFileDeleteReceipt) -> Vec<&str> {
 
 #[test]
 #[ignore = "starts the pinned SurrealDB server"]
+fn wp0396_delete_preview_groups_aliases_and_preserves_a_poster() {
+    use crate::library::{clear_thumbnail_cache, thumbnail_cache_path, LibraryFileDeleteStorage};
+
+    with_store(|store, paths, root| {
+        prepare(store);
+        retries_ready(store, paths);
+        let media = root.join("media");
+        let file = written(&media, "Shared.mkv");
+        let restored_candidate = "https://www.youtube.com/watch?v=k13video001";
+        crate::surreal_desktop_library::drive_for_test(b'P', r"\\wp0396-old-host\archive");
+        let aliases = crate::root_rebind::RootAliasesConfig { schema_version: 1, aliases: vec![crate::root_rebind::RootAliasRecord {
+            id: "archive_test".into(), from_root: r"\\wp0396-old-host\archive\wp0396_old_root".into(), to_root: media.to_string_lossy().into_owned(),
+            verified_at_ms: 1, status: "active".into(), receipt_path: String::new(),
+        }] };
+        std::fs::write(paths.root_aliases_config_path(), serde_json::to_vec(&aliases).unwrap()).unwrap();
+        record(store, "primary", 1, Path::new(r"P:\wp0396_old_root\Shared.mkv"));
+        library_file(store, "shared", "", &file);
+        let duplicate = written(&media, "other_copy.mkv");
+        library_file(store, "copy", "https://youtu.be/k13video001", &duplicate);
+        storage_for_test(&media, StorageKind::Network);
+        let source = subscription(store, paths, Provider::Youtube, "first_owner");
+        store.query("CREATE media_source_membership SET service='youtube', media_id='k13video001',
+            source_subscription_id=$source RETURN NONE;", json!({"source":source})).unwrap();
+        let private_file = written(&root.join("private"), "local.mkv");
+        library_file(store, "private", "", &private_file);
+
+        let plan = store.desktop_library_delete_plan(paths, &["primary".into(), "shared".into(), "private".into()]).unwrap();
+        assert_eq!((plan.files.len(), plan.known_bytes), (2, 10), "{plan:?}");
+        let shared = &plan.files[0];
+        assert_eq!(shared.storage, LibraryFileDeleteStorage::Network);
+        assert_eq!(shared.bytes, Some(5));
+        assert!(shared.file_identity.is_some());
+        assert_eq!(shared.affected_item_ids, ["primary", "shared"]);
+        assert_eq!(shared.selected_item_ids, ["primary", "shared"]);
+        assert_eq!(shared.restorable_item_ids, ["primary"]);
+        assert_eq!(shared.subscriptions[0].name, "first_owner");
+        assert_eq!(shared.possible_duplicate_paths, [duplicate.to_string_lossy().into_owned()]);
+        assert!(plan.files[1].restorable_item_ids.is_empty());
+        assert!(file.is_file() && duplicate.is_file() && private_file.is_file());
+
+        let ids = ["primary".into()];
+        let attempt = |confirmed: &[String], files: &[_]| store.desktop_delete_library_files_with_plan(
+            paths, &ids, "permanent", confirmed, Some(files),
+        ).unwrap();
+        assert_eq!(outcomes(&attempt(&[], &plan.files)), ["network_delete_not_confirmed"]);
+        assert_eq!(status_of(store, "primary"), "available");
+        let original = media.join("saved_original.mkv");
+        std::fs::rename(&file, &original).unwrap();
+        std::fs::write(&file, b"other").unwrap();
+        assert_eq!(outcomes(&attempt(&ids, &plan.files)), ["failed"], "a different file needs confirmation even at the same size");
+        assert_eq!(std::fs::read(&file).unwrap(), b"other");
+        assert_eq!(status_of(store, "primary"), "available");
+        std::fs::rename(&file, media.join("saved_replacement.mkv")).unwrap();
+        std::fs::rename(&original, &file).unwrap();
+        let plan = store.desktop_library_delete_plan(paths, &ids).unwrap();
+        record(store, "late_share", 4, &file);
+        assert_eq!(outcomes(&attempt(&ids, &plan.files)), ["failed"], "new shared scope requires a fresh preview");
+        assert!(file.is_file());
+
+        store.reserve_shared_delete_for_crash_test(paths, "primary");
+        for id in ["primary", "shared", "late_share"] {
+            assert_eq!(status_of(store, id), "delete_pending");
+        }
+        let restore_pending = store.desktop_manual_deleted_redownload(paths, &["late_share".into()], Some(&source)).unwrap();
+        assert_eq!((restore_pending.queued, restore_pending.failed), (0, 1));
+        assert!(restore_pending.results[0].message.contains("deletion to settle"));
+        never_downloaded(store, paths, &source, "https://www.youtube.com/watch?v=k13video004");
+        let settlement = store.reconcile_pending_deletes(paths, &mut String::new()).unwrap();
+        assert_eq!((settlement.released, settlement.recorded), (1, 0), "{settlement:?}");
+        for id in ["primary", "shared", "late_share"] {
+            assert_eq!(status_of(store, id), "available");
+        }
+
+        let poster = thumbnail_cache_path(paths, "primary");
+        std::fs::create_dir_all(poster.parent().unwrap()).unwrap();
+        let bytes = [0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9];
+        std::fs::write(&poster, bytes).unwrap();
+        let plan = store.desktop_library_delete_plan(paths, &ids).unwrap();
+        let receipt = attempt(&ids, &plan.files);
+        assert_eq!(outcomes(&receipt), ["deleted"], "{:?}", receipt.results);
+        assert!(!file.exists() && duplicate.is_file() && private_file.is_file());
+        clear_thumbnail_cache(paths).unwrap();
+        for id in ["primary", "shared", "late_share"] {
+            assert_eq!(status_of(store, id), "operator_deleted");
+            let poster = store.desktop_ensure_thumbnail_path(paths, id, true).unwrap().unwrap();
+            assert_eq!(std::fs::read(poster).unwrap(), bytes);
+        }
+        never_downloaded(store, paths, &source, restored_candidate);
+        let restore = store.desktop_manual_deleted_redownload(paths, &ids, Some(&source)).unwrap();
+        assert_eq!((restore.queued, restore.failed), (1, 0), "{:?}", restore.results);
+        assert_eq!(status_of(store, "primary"), "operator_deleted");
+        assert!(store.desktop_ensure_thumbnail_path(paths, "primary", true).unwrap().is_some());
+
+        let private_ids = ["private".into()];
+        let preview = store.desktop_library_delete_plan(paths, &private_ids).unwrap();
+        let receipt = store.desktop_delete_library_files_with_plan(
+            paths, &private_ids, "permanent", &[], Some(&preview.files),
+        ).unwrap();
+        assert_eq!(outcomes(&receipt), ["deleted"], "{:?}", receipt.results);
+        assert!(!private_file.exists());
+        let restore = store.desktop_manual_deleted_redownload(paths, &private_ids, None).unwrap();
+        assert_eq!((restore.queued, restore.failed), (0, 1));
+    });
+}
+
+#[test]
+#[ignore = "starts the pinned SurrealDB server"]
 fn k13_h1_only_the_confirmed_records_are_deleted_on_network_storage() {
     with_store(|store, paths, root| {
         prepare(store);

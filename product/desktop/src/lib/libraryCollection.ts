@@ -21,14 +21,15 @@ export function libraryCollectionReader(predicates: Record<string, unknown>, inc
   };
 }
 
-export function createLibraryCollection(reader: LibraryCollectionReader, arrange?: (snapshot: LibraryCollectionSnapshot) => string[]) {
+export function createLibraryCollection(reader: LibraryCollectionReader, arrange?: (snapshot: LibraryCollectionSnapshot) => string[], include?: (id: string) => boolean) {
   let snapshot: Promise<{ ids: string[]; total: number }> | undefined;
   let pending = false;
   const read = () => snapshot ??= (() => { pending = true; return reader.snapshot(); })().then((result) => {
     if (result.item_ids.length !== result.filtered_total) throw new Error("Incomplete library result. Reload the collection.");
-    const ids = arrange ? arrange(result) : result.item_ids;
-    if (ids.length !== result.filtered_total) throw new Error("Incomplete library grouping. Reload the collection.");
-    return { ids, total: result.filtered_total };
+    const item_ids = include ? result.item_ids.filter(include) : result.item_ids;
+    const ids = arrange ? arrange({ ...result, item_ids, filtered_total: item_ids.length }) : item_ids;
+    if (ids.length !== item_ids.length) throw new Error("Incomplete library grouping. Reload the collection.");
+    return { ids, total: ids.length };
   }).catch((error: unknown) => { snapshot = undefined; throw error; }).finally(() => { pending = false; });
   return {
     async loadPage(offset: number, limit: number) {

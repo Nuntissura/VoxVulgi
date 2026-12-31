@@ -54,7 +54,7 @@ test("unchanged polling values retain reference and UI wiring does not depend on
   const browser = readFileSync(new URL("../src/components/archiver/SubscriptionBrowser.tsx", import.meta.url), "utf8");
   assert.match(browser, /data-testid=\{`subscription-row-\$\{row.id\}`\}/);
   assert.match(browser, /totalCount=\{rows.length\}/);
-  assert.match(source, /Check status awaiting confirmation/);
+  assert.match(source, /subscriptionSummaryReady && !subscriptionSummaryError, now/);
 });
 
 const sourceScope = (subscriptionId: string, offset = 0): SubscriptionMediaScope => ({ subscriptionId, query: "", view: "available", offset, limit: 200 });
@@ -209,13 +209,14 @@ test("saved subscription selection is reconciled before fallible library attachm
 test("subscription UI declares bounded non-secret product controls using original handlers", () => {
   const source = readFileSync(new URL("../src/pages/LibraryPage.tsx", import.meta.url), "utf8");
   const entry = readFileSync(new URL("../src/components/archiver/SubscriptionEntry.tsx", import.meta.url), "utf8");
-  const tools = readFileSync(new URL("../src/components/archiver/SubscriptionTools.tsx", import.meta.url), "utf8");
-  const controls = source + entry + tools;
-  for (const id of ["subscriptions.title", "subscriptions.source-url", "subscriptions.search"]) {
+  const browser = readFileSync(new URL("../src/components/archiver/SubscriptionBrowser.tsx", import.meta.url), "utf8");
+  const sourceEditor = readFileSync(new URL("../src/components/archiver/SubscriptionSourceEditor.tsx", import.meta.url), "utf8");
+  const controls = source + entry + sourceEditor;
+  for (const id of ["subscriptions.title", "subscriptions.source-url", "subscriptions.search", "subscriptions.edit-name", "subscriptions.edit-source-url"]) {
     assert.ok(controls.includes(id) || (id === "subscriptions.source-url" && entry.includes("${actionPrefix}.source-url")));
     assert.ok(classifySafeAgentActions("input", "textbox", false, false, id, "reversible_state_change", "text").includes("set_value"));
   }
-  for (const id of ["subscriptions.filter-provider", "subscriptions.filter-status", "subscriptions.filter-group", "subscriptions.sort", "subscriptions.library"]) {
+  for (const id of ["subscriptions.filter-status", "subscriptions.filter-group", "subscriptions.sort", "subscriptions.library"]) {
     assert.ok(source.includes(`data-agent-action-id="${id}"`));
     assert.ok(classifySafeAgentActions("select", "combobox", false, false, id, "read_only", "select").includes("select_option"));
   }
@@ -223,7 +224,7 @@ test("subscription UI declares bounded non-secret product controls using origina
   assert.match(source, /onSubmit=\{\(\) => void saveSubscription\(subscriptionEditId === null\)\}/);
   assert.match(source, /onClick=\{\(\) => queueSubscription\(sub.id\)\}\s+data-agent-action-id=\{`subscriptions.check.\$\{sub.id\}`\}/);
   assert.ok(classifySafeAgentActions("button", "button", false, false, "subscriptions.check.example", "reversible_state_change").includes("activate_product_action"));
-  assert.match(source, /onClick=\{\(\) => editSubscription\(sub\)\}\s+data-agent-action-id=\{`subscriptions\.edit\.\$\{sub.id\}`\}\s+data-agent-effect-class="read_only"\s*>\s*Edit\s*<\/button>/);
+  assert.match(browser, /subscriptions\.edit\.\$\{row\.id\}.*onEdit\(row\.id\).*Edit/);
   assert.ok(classifySafeAgentActions("button", "button", false, false, "subscriptions.edit.example", "read_only").includes("activate_product_action"));
   assert.match(source, /Does not resume unrelated jobs/);
 });
@@ -261,7 +262,7 @@ test("the actual Save action never checks, while explicit Subscribe indexes only
       setBusy: nothing, setError: nothing, setNotice: nothing,
       setSubscriptions: () => { calls.push("visible-saved-row"); }, setSubscriptionsListState: nothing,
       setSubscriptionGroupFilterId: nothing, setSubscriptionStatusFilter: nothing,
-      setSubscriptionProviderFilter: nothing, setAttentionFilter: nothing, setSubscriptionSearch: nothing,
+      setSubscriptionTypeFilter: nothing, setAttentionFilter: nothing, setSubscriptionSearch: nothing,
       setSelectedSubscriptionId: (id: string) => { selected = id; calls.push("select-saved-row"); },
       setSubscriptionDetailTab: nothing, resetSubscriptionEditor: nothing,
       refresh: async () => { calls.push("refresh"); }, confirm: async () => true,

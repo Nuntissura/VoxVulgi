@@ -95,6 +95,161 @@ fn define(host: &Host, name: &str, day: u32, subjects: &[&str]) -> Value {
     answer
 }
 
+#[test]
+fn wp0388_video_evidence_persists_without_touching_originals() {
+    let _serial = serial();
+    let rig = Rig::memory("wp0388_video_evidence");
+    let (host, _) = rig.host();
+    host.start_upkeep();
+    let subject_id = subject(&host, "person", &[("Sourcebook research fixture", true)]);
+    let event = define(&host, "Documented appearance", 20240229, &[&subject_id]);
+    settle(&host);
+
+    let video_id = new_op();
+    let original = rig.paths.base_dir.join("existing_video.mkv");
+    std::fs::write(&original, b"existing fixture bytes").unwrap();
+    rig.write(
+        "CREATE type::record('library_item', <uuid>$video) SET vv_id=<uuid>$video,
+         title='Existing fixture video', media_path=string::slice($path, 1),
+         file_status='available', created_at_ms=1 RETURN NONE;",
+        json!({"video": video_id, "path": format!("~{}", original.display())}),
+    );
+    let read_original_path = || rig.sql(
+        "SELECT VALUE media_path FROM type::record('library_item', <uuid>$video);",
+        json!({"video": video_id}),
+    );
+    let before_path = read_original_path();
+    assert_eq!(before_path[0], json!([original.to_string_lossy()]));
+    let before_hash = adopt_fixture::sha(&std::fs::read(&original).unwrap());
+
+    use voxvulgi_sourcebook_host::video_evidence;
+    let linked = json!({
+        "subject_id": subject_id, "video_id": video_id, "event_id": event["event_id"], "offset_ms": 1500,
+        "published_on": "2024-03-05", "evidence_url": "https://example.org/caption",
+        "evidence_note": "The caption names the event date and venue."
+    });
+    let operation = new_op();
+    let receipt = video_evidence::save(host.port(), linked.clone(), "fixture.research", true, &operation).unwrap();
+    assert_eq!(receipt["known"], false);
+    let retry = video_evidence::save(host.port(), linked.clone(), "fixture.research", true, &operation).unwrap();
+    assert_eq!(retry, json!({"known": true, "evidence": receipt["evidence"]}));
+    let mut revised = linked.clone();
+    revised["offset_ms"] = json!(1600);
+    assert_eq!(video_evidence::save(host.port(), revised, "fixture.research", true, &operation).unwrap_err().code, ErrorCode::RevConflict);
+
+    let unresolved = json!({
+        "subject_id": subject_id, "video_id": video_id, "offset_ms": 2800,
+        "evidence_note": "This later shot may depict a different venue.",
+        "next_action": "Find a source for the venue and recording date."
+    });
+    let unresolved = video_evidence::save(host.port(), unresolved, "fixture.research", true, &new_op()).unwrap();
+    assert_eq!(unresolved["evidence"]["state"], "unresolved");
+    drop(host);
+    let (reopened, _) = rig.host();
+    let persisted = video_evidence::list(reopened.port(), json!({
+        "subject_id": subject_id, "video_id": video_id, "event_id": event["event_id"]
+    })).unwrap();
+    assert_eq!(persisted["evidence"], json!([receipt["evidence"]]));
+    let row = &persisted["evidence"][0];
+    assert_eq!(row["offset_ms"], 1500);
+    assert_eq!(row["published_on"], "2024-03-05");
+    assert_eq!(row["depicted_when"]["start"]["value"], "2024-02-29");
+    assert_eq!(row["depicted_when"]["start"]["precision"], "date");
+    assert_eq!(row["depicted_place"], json!({"city": "Seoul", "venue": "KSPO Dome", "precision": "venue"}));
+
+    let first = win(&reopened, "sourcebook.calendar.resolve", json!({"subject_id": subject_id, "limit": 1}), None);
+    assert_eq!(first["rows"][0]["video_evidence"], persisted["evidence"]);
+    assert!(first["next_cursor"].is_string());
+    let next = win(&reopened, "sourcebook.calendar.resolve", json!({
+        "subject_id": subject_id, "limit": 1, "cursor": first["next_cursor"]
+    }), None);
+    assert_eq!(next["rows"][0]["kind"], "video");
+    assert_eq!(next["rows"][0]["timeline_state"], "undated");
+    assert_eq!(next["rows"][0]["video_evidence"], json!([unresolved["evidence"]]));
+    assert!(next["next_cursor"].is_null());
+
+    assert_eq!(read_original_path(), before_path);
+    assert_eq!(adopt_fixture::sha(&std::fs::read(&original).unwrap()), before_hash);
+    assert_eq!(store_harness::count(&rig, "sb_frame"), 0);
+}
+
+#[test]
+fn wp0388_video_evidence_resolves_one_lead_with_seat_supplied_place() {
+    let _serial = serial();
+    let rig = Rig::memory("wp0388_video_resolution");
+    let (host, _) = rig.host();
+    host.start_upkeep();
+    let subject_id = subject(&host, "person", &[("First subject", true)]);
+    let other_subject = subject(&host, "person", &[("Second subject", true)]);
+    let event = write(&host, "sourcebook.calendar.event.define", json!({
+        "event_id": null, "name": "Appearance with no structured place", "kind": "fansign",
+        "subject_ids": [subject_id, other_subject], "when": when(20240229)
+    }));
+    settle(&host);
+
+    let video_id = new_op();
+    let other_video = new_op();
+    for (id, name) in [(&video_id, "footage.mkv"), (&other_video, "other_footage.mp4")] {
+        rig.write("CREATE type::record('library_item', <uuid>$video) SET vv_id=<uuid>$video,
+            title='Existing fixture video', media_path=string::slice($path, 1),
+            file_status='available', created_at_ms=1 RETURN NONE;",
+            json!({"video": id, "path": format!("~{}", rig.paths.base_dir.join(name).display())}));
+    }
+
+    use voxvulgi_sourcebook_host::video_evidence;
+    let save = |input, operation: &str| video_evidence::save(host.port(), input, "fixture.seat", true, operation);
+    let draft = json!({
+        "subject_id": subject_id, "video_id": video_id, "offset_ms": 1800,
+        "evidence_note": "Recording location is unconfirmed.", "next_action": "Find the venue caption."
+    });
+    let unresolved = save(draft.clone(), &new_op()).unwrap()["evidence"].clone();
+    let mut second_draft = draft;
+    second_draft["offset_ms"] = json!(8000);
+    let other_lead = save(second_draft, &new_op()).unwrap()["evidence"].clone();
+    let mut omitted_place = json!({
+        "subject_id": subject_id, "video_id": video_id, "event_id": event["event_id"], "offset_ms": 1800,
+        "resolves_evidence_id": unresolved["evidence_id"],
+        "evidence_note": "The original caption identifies the recorded appearance and its venue.",
+        "evidence_url": "https://example.org/original-caption"
+    });
+    assert_eq!(save(omitted_place.clone(), &new_op()).unwrap_err().code, ErrorCode::InvalidInput);
+    omitted_place["depicted_place"] = json!({"city": "Seoul", "venue": "Olympic Hall"});
+    let linked_input = omitted_place;
+    let mut wrong_subject = linked_input.clone();
+    wrong_subject["subject_id"] = json!(other_subject);
+    assert_eq!(save(wrong_subject, &new_op()).unwrap_err().code, ErrorCode::InvalidInput);
+    let mut wrong_video = linked_input.clone();
+    wrong_video["video_id"] = json!(other_video);
+    assert_eq!(save(wrong_video, &new_op()).unwrap_err().code, ErrorCode::InvalidInput);
+
+    let get_event = || win(&host, "sourcebook.calendar.event.get", json!({"event_id": event["event_id"]}), None);
+    let before = get_event();
+    assert!(before["city"].is_null() && before["venue"].is_null());
+    let operation = new_op();
+    let linked = save(linked_input.clone(), &operation).unwrap()["evidence"].clone();
+    assert_eq!(linked["resolves_evidence_id"], unresolved["evidence_id"]);
+    assert_eq!(linked["depicted_place"], json!({"city": "Seoul", "venue": "Olympic Hall", "precision": "venue"}));
+    assert_eq!(save(linked_input.clone(), &operation).unwrap(), json!({"known": true, "evidence": linked}));
+    assert_eq!(video_evidence::save(host.port(), linked_input.clone(), "another.seat", true, &new_op()).unwrap_err().code, ErrorCode::RevConflict);
+    let mut already_linked = linked_input;
+    already_linked["resolves_evidence_id"] = linked["evidence_id"].clone();
+    assert_eq!(save(already_linked, &new_op()).unwrap_err().code, ErrorCode::InvalidInput);
+    let after = get_event();
+    for field in ["rev", "city", "venue", "when"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+
+    let saved = video_evidence::list(host.port(), json!({"subject_id": subject_id})).unwrap();
+    let history = saved["evidence"].as_array().unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.contains(&unresolved));
+    let timeline = win(&host, "sourcebook.calendar.resolve", json!({"subject_id": subject_id}), None);
+    let rows = timeline["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["video_evidence"], json!([linked]));
+    assert_eq!(rows[1]["video_evidence"], json!([other_lead]));
+}
+
 fn page(host: &Host, subject: Option<&str>, show_all: bool) -> Value {
     win(host, "sourcebook.calendar.page", json!({"subject_id": subject, "show_all": show_all, "today": TODAY}), None)
 }

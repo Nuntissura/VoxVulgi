@@ -1,0 +1,32 @@
+{
+  "id": "WP-0387",
+  "version": 1,
+  "title": "Sourcebook agent onboarding and task initialization",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0387_SOURCEBOOK_AGENT_ONBOARDING_v1_REFINEMENT.md",
+  "plan_anchors": ["../../research/sourcing_manager_planning_20261203/SOURCEBOOK_PLAN.md#agent-research-follow-up"],
+  "step": 1,
+  "depends_on": ["WP-0386"],
+  "spec": ["VV-SB-POLICY-028..030", "VV-SB-TD-017..018"],
+  "scope": "A verified seat can turn an explicitly commissioned, terse request into a named task or resume the same task with the known individual and separate group context. Use the existing task revision flow for editable instructions and goals. Preserve history, pacing, denials, active pause and legacy task records.",
+  "files": [
+    "product/desktop/src-tauri/src/sourcebook_jobs.rs",
+    "product/desktop/src/features/sourcebook/TaskManager.tsx",
+    "product/desktop/src/lib/agentManual.json",
+    "product/crates/vv/src/agent.rs"
+  ],
+  "acceptance": [
+    "A01. Prove a fresh seat discovers installed capabilities, creates or resumes the intended named task from a terse authorized request, and gets separate person and group references and known sources without group-to-member attendance inference. A retry or handoff resolves the same task; unrelated data, pause and explicit denial are preserved.",
+    "A02. Show and edit the task instructions and independent goals with the task revision. Handoff exposes saved target intent alongside authoritative credit history. Check create, amend, stale revision, replay and restart. Demonstrate the three example stages with zero active orders or invented credits.",
+    "A03. Read the timeline and handoff from predebut through the run date, preserving undated gaps, publication dates and sourced future public announcements distinct from confirmed attendance."
+  ],
+  "microtasks": [
+    {"id": "WP-0387-MT-01", "title": "Prove named task initialization and distinct group context", "covers": ["A01"], "status": "DONE"},
+    {"id": "WP-0387-MT-02", "title": "Expose revisioned instructions and goals and announcement evidence", "covers": ["A02", "A03"], "status": "DONE"}
+  ],
+  "proof": "Run focused host and desktop contract checks and the quiet packaged app workflow under build_rules.md. Verify exact task and separate group references through canonical readback. Inspect the Task view and agent handoff. Record commands, exact artifacts and adverse outcomes in product/desktop/build_target/tool_artifacts/wp_runs/WP-0387/summary.md per PROOF_STANDARD.md. Synchronize MT, WP and board only on evidence."
+}

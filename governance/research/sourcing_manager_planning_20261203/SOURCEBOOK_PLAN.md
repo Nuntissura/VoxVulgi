@@ -1,8 +1,8 @@
 ---
 file_id: sourcebook-plan-20261203
 file_kind: plan
-updated_at: 2026-12-27
-status: realigned_2026-12-27
+updated_at: 2026-12-28
+status: realigned_2026-12-28
 original_status: approved_by_operator_2026-12-03
 operator_answers: all defaults, plus decisions O2 to O5
 authority: reference_only

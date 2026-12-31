@@ -47,7 +47,7 @@ struct PathMatch {
     media_path: String,
 }
 
-fn ordinary(path: &Path) -> String {
+pub(crate) fn ordinary(path: &Path) -> String {
     let text = path.to_string_lossy();
     text.strip_prefix(r"\\?\UNC\").map_or_else(|| voxvulgi_journal::folder::display(path), |rest| format!(r"\\{rest}"))
 }

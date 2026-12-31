@@ -41,7 +41,7 @@ export const SB_IDS = {
   viewerHide: "sb-viewer-hide",
   viewerUnhide: "sb-viewer-unhide",
   viewerHideUndo: "sb-viewer-hide-undo",
-  // WP-0364 interface.frontend.ids (Options > Diagnostics > Sourcebook safety copy; gallery Send to Facial…).
+  // WP-0364 interface.frontend.ids (Options > Sourcebook > Storage; gallery Send to Facial…).
   safetyCheck: "sb-safety-check",
   safetyRestoreOpen: "sb-safety-restore-open",
   safetyRestorePreview: "sb-safety-restore-preview",

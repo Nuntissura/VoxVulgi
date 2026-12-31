@@ -178,6 +178,12 @@ async fn folder<T: Send + 'static>(
 }
 
 #[tauri::command]
+pub(super) async fn sourcebook_storage_usage(host: State<'_, Arc<Host>>, paths: State<'_, AppPaths>) -> Result<Value, String> {
+    let host = Arc::clone(&host);
+    folder(&paths, "sourcebook_storage_usage", move || host.storage_usage()).await
+}
+
+#[tauri::command]
 pub(super) async fn sourcebook_data_dir_status(host: State<'_, Arc<Host>>, paths: State<'_, AppPaths>) -> Result<DataDirStatus, String> {
     let host = Arc::clone(&host);
     folder(&paths, "sourcebook_data_dir_status", move || Ok(host.data_dir_status())).await
@@ -215,12 +221,12 @@ pub(super) fn serves(command: &str) -> bool {
     if command == facial_inference::COMMAND {
         return facial_inference::enabled(PROFILE.get().copied().unwrap_or(ProfileKind::Installed));
     }
-    face_review::serves(command) || matches!(command, "sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.list" | "sourcebook.frames.extract" | "sourcebook.buckets.list" | "sourcebook.buckets.edit") || Host::serves(command)
+    face_review::serves(command) || matches!(command, "sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.list" | "sourcebook.frames.evidence.list" | "sourcebook.frames.extract" | "sourcebook.frames.evidence.save" | "sourcebook.buckets.list" | "sourcebook.buckets.edit") || Host::serves(command)
 }
 
 /// Registry write and proof commands follow `actions_enabled` (command_mutation_gate).
 pub(super) fn mutates(command: &str) -> bool {
-    face_review::mutates(command) || matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.extract" | "sourcebook.buckets.edit") || Host::mutates(command)
+    face_review::mutates(command) || matches!(command, "sourcebook.task.save" | "sourcebook.job.amend" | "sourcebook.job.file" | "sourcebook.frames.extract" | "sourcebook.frames.evidence.save" | "sourcebook.buckets.edit") || Host::mutates(command)
 }
 
 /// `sourcebook_commands` of `/agent/capabilities`: proof commands only on `--agent-headless`;
@@ -237,6 +243,8 @@ fn capabilities_for(profile: ProfileKind, actions_enabled: bool) -> Value {
         list.push(json!({"name": facial_inference::COMMAND, "effect": "read", "summary": "Analyze a registered original in the opted-in Facial proof profile."}));
     }
     list.extend(face_review::descriptors(actions_enabled));
+    list.push(json!({"name":"sourcebook.frames.evidence.list","effect":"read","summary":"Read local video leads and timeline links."}));
+    if actions_enabled { list.push(json!({"name":"sourcebook.frames.evidence.save","effect":"write","summary":"Record dated or unresolved local footage evidence without changing the video."})); }
     list.push(json!({"name":"sourcebook.frames.list","effect":"read","summary":"Find local library videos."}));
     if actions_enabled { list.push(json!({"name":"sourcebook.frames.extract","effect":"write","summary":"Sample stills by library ID and time offset."})); }
     list.push(json!({"name":"sourcebook.buckets.list","effect":"read","summary":"List owned images, revisions and buckets."}));
@@ -244,7 +252,7 @@ fn capabilities_for(profile: ProfileKind, actions_enabled: bool) -> Value {
     list.push(json!({"name":"sourcebook.job.resume","effect":"read","summary":"Read subject requirements and bucket credits."}));
     list.push(json!({"name":"sourcebook.task.list","effect":"read","summary":"List named tasks and the current brief revision for one subject."}));
     if actions_enabled {
-        list.push(json!({"name":"sourcebook.task.save","effect":"write","summary":"Create or rename a task or explicitly adopt an existing brief."}));
+        list.push(json!({"name":"sourcebook.task.save","effect":"write","summary":"Start or resume a named task, edit instructions and goals, rename or adopt a brief. Use vv sourcebook start --person NAME [--group GROUP] for public research."}));
         list.push(json!({"name":"sourcebook.job.amend","effect":"write","summary":"Add a versioned target and bucket."}));
         list.push(json!({"name":"sourcebook.job.file","effect":"write","summary":"File a new accepted original against a target."}));
     }
@@ -285,7 +293,7 @@ pub(super) fn bridge_dispatch(request: &Value, actor_verified: bool) -> (&'stati
     if matches!(request["command"].as_str(), Some("sourcebook.task.list" | "sourcebook.task.save" | "sourcebook.job.resume" | "sourcebook.job.amend" | "sourcebook.job.file")) {
         return answer(super::sourcebook_jobs::dispatch(&host, request, actor_verified), &operation);
     }
-    if matches!(request["command"].as_str(), Some("sourcebook.frames.list" | "sourcebook.frames.extract")) {
+    if matches!(request["command"].as_str(), Some("sourcebook.frames.list" | "sourcebook.frames.evidence.list" | "sourcebook.frames.extract" | "sourcebook.frames.evidence.save")) {
         return answer(super::sourcebook_frames::dispatch(&host, request, actor_verified), &operation);
     }
     if let Some(name @ ("sourcebook.buckets.list" | "sourcebook.buckets.edit")) = request["command"].as_str() {

@@ -67,7 +67,7 @@ test("the agent ids of interface.frontend exist, follow the action id pattern an
 test("the manual has one plain-text 'Notes and hide' topic with the contract's content; the gallery topic says All is pictures and videos", () => {
   assert.equal(topic("Notes and hide").length, 1);
   const body: string = topic("Notes and hide")[0].body;
-  for (const needle of ["Saved", "Changed elsewhere", "Undo", "Reload", "Hide everywhere", "Hidden kind", "Show again", "The Media Library page still shows hidden items", "safety copy", "Options > Diagnostics > Sourcebook safety copy", "Move folder…", "Use default folder", "same disk", "sourcebook.note.set", "sourcebook.item.hidden.set", "operation_id", "expected_rev", "sb-viewer-note", "sb-viewer-hide-undo", "data-has-note", "Find also searches note words"]) {
+  for (const needle of ["Saved", "Changed elsewhere", "Undo", "Reload", "Hide everywhere", "Hidden kind", "Show again", "The Media Library page still shows hidden items", "safety copy", "Options > Sourcebook > Storage", "Move folder…", "Use default folder", "same disk", "sourcebook.note.set", "sourcebook.item.hidden.set", "operation_id", "expected_rev", "sb-viewer-note", "sb-viewer-hide-undo", "data-has-note", "Find also searches note words"]) {
     assert.ok(body.includes(needle), needle);
   }
   assert.doesNotMatch(body, /<\/?(?:p|br|div|span|a|b|i|em|strong|ul|ol|li|code|h\d)\b[^>]*>|\*\*|^#|\]\(/m, "plain text, no HTML or Markdown");
@@ -80,13 +80,15 @@ test("the manual has one plain-text 'Notes and hide' topic with the contract's c
   assert.match(help, /NOTES_HELP_TITLE = "Notes and hide"/);
 });
 
-test("Options shows the Sourcebook safety-copy folder beside the tile cache, registered and without agent action ids", () => {
+test("Options shows the Sourcebook safety-copy folder in its module, registered and without agent action ids", () => {
   const options = read("src", "pages", "OptionsPage.tsx");
   const start = options.indexOf('data-setting-id="diagnostics.sourcebook-data-root"');
   const tileCache = options.indexOf('data-setting-id="diagnostics.tile-cache-root"');
-  assert.ok(tileCache > 0 && start > tileCache, "after the tile cache folder");
+  const sourcebook = options.indexOf('{activeModule === "sourcebook" ? (');
+  const diagnostics = options.indexOf('{activeModule === "diagnostics" ? (');
+  assert.ok(sourcebook >= 0 && start > sourcebook && start < diagnostics && tileCache > diagnostics, "safety copy belongs to Sourcebook; tile cache stays in Diagnostics");
   const section = options.slice(start, options.indexOf("</section>", start));
-  for (const text of ["Sourcebook safety copy", "Move folder…", "Use default folder", "SAME_VOLUME_TEXT", "dataDirSavesText"]) assert.ok(section.includes(text), text);
+  for (const text of ["Sourcebook storage folder", "Move folder…", "Use default folder", "SAME_VOLUME_TEXT", "dataDirSavesText"]) assert.ok(section.includes(text), text);
   assert.doesNotMatch(section, /data-agent-action-id/);
   for (const command of ["sourcebook_data_dir_set", "sourcebook_data_dir_use_default", "sourcebook_data_dir_status"]) assert.match(options, new RegExp(`"${command}"`));
   assert.match(options, /invoke<SourcebookDataDirStatus>\("sourcebook_data_dir_set", \{ path: selected, createIfMissing: true \}\)/);

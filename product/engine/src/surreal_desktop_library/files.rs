@@ -10,8 +10,9 @@ use uuid::Uuid;
 
 use crate::jobs::{ManualDeletedRedownloadReceipt, ManualDeletedRedownloadResult};
 use crate::library::{
-    bounded_storage_inspection, canonical_media_source, LibraryFileDeletePlan, LibraryFileDeleteReceipt,
-    LibraryFileDeleteResult, MediaPathObservation,
+    bounded_storage_inspection, canonical_media_source, preserve_archive_posters, CanonicalMediaSource,
+    LibraryFileDeletePlanFile, LibraryFileDeleteReceipt, LibraryFileDeleteResult, LibraryFileDeleteStorage,
+    MediaPathObservation,
 };
 use crate::surreal_media_observation::{MediaProbeStart, ObservedMediaPath};
 use crate::paths::AppPaths;
@@ -25,22 +26,26 @@ use crate::surreal_trial_work_store::now_ms;
 
 use super::{cleanup::{replacement_job, ADMIT_REPLACEMENT_JOB, INSTALLED_REPLACEMENT_TICKET}, decode_projection};
 
+mod identity;
+mod plan;
+
 const RESERVE: &str = r#"
 BEGIN TRANSACTION;
 LET $item = type::record('library_item', $item_id);
 LET $path = string::slice($stored_path, 1);
-IF $item.media_path != $path OR $item.file_status NOT IN ['available', 'delete_pending'] {
+IF $item.media_path != $path OR $item.file_status NOT IN ['available', 'delete_pending']
+    OR ($item.native_delete_follower_of ?? NULL) != NULL {
     THROW 'Media changed before deletion';
 };
 LET $was_pending = $item.file_status = 'delete_pending';
 -- The media of a record known only by its address is tied to the record before its file goes, so
 -- every lane finds the deletion and none downloads it again.
-IF $source != NULL {
+FOR $source IN $sources {
     LET $media_id = string::slice($source.media, 1);
     LET $identity = type::record('media_source_identity', string::concat($source.service, '__', $media_id));
     IF ($identity.library_item_id ?? '') = '' {
         UPSERT $identity SET service = $source.service, media_id = $media_id,
-            canonical_url = canonical_url ?? string::slice($source.url, 1), library_item_id = $item_id,
+            canonical_url = canonical_url ?? string::slice($source.url, 1), library_item_id = $source.item_id,
             created_at_ms = created_at_ms ?? $now, updated_at_ms = $now RETURN NONE;
     };
 };
@@ -48,6 +53,10 @@ IF $source != NULL {
 LET $same_lower = ($same_paths ?? []).map(|$same_path| string::slice($same_path, 1));
 LET $same_file = SELECT VALUE vv_id FROM library_item WHERE media_path.?.lowercase() IN $same_lower
     AND vv_id != $item_id AND file_status IN ['available', 'delete_pending'];
+IF array::len($same_file) != array::len($expected_siblings)
+    OR array::len($same_file.filter(|$id| $id NOT IN $expected_siblings)) > 0 {
+    THROW 'The records sharing this file changed before deletion';
+};
 LET $item_ids = array::concat([$item.vv_id], $same_file);
 LET $direct_jobs = SELECT VALUE vv_id FROM job WHERE item_id IN $item_ids AND status IN ['queued', 'running'];
 LET $active_jobs = SELECT VALUE active_job_id FROM media_source_identity WHERE library_item_id IN $item_ids;
@@ -61,6 +70,11 @@ UPDATE $jobs SET status = 'canceled', finished_at_ms = $now,
     WHERE status = 'queued' RETURN NONE;
 UPDATE media_source_identity SET active_job_id = NULL, repair_state = 'operator_deleted', updated_at_ms = $now
     WHERE library_item_id = $item_id RETURN NONE;
+LET $siblings = $same_file.map(|$id| type::record('library_item', $id));
+UPDATE $siblings SET file_status = 'delete_pending', file_status_changed_at_ms = $now,
+    file_status_change_source = 'operator', file_delete_method = $mode,
+    file_redownload_authorized_job_id = NULL, native_delete_nonce = $nonce, native_delete_follower_of = $item_id
+    WHERE file_status = 'available' OR native_delete_follower_of = $item_id RETURN NONE;
 UPDATE $item SET file_status = 'delete_pending', file_status_changed_at_ms = $now,
     file_status_change_source = 'operator', file_delete_method = $mode,
     file_redownload_authorized_job_id = NULL, native_delete_nonce = $nonce RETURN NONE;
@@ -92,6 +106,11 @@ LET $changed = UPDATE $item SET file_status = 'available', file_status_changed_a
     file_status_change_source = 'operator', file_delete_method = NULL, native_delete_nonce = NONE
     WHERE file_status = 'delete_pending' AND native_delete_nonce = $nonce RETURN AFTER;
 IF array::len($changed) = 1 {
+    LET $followers = SELECT VALUE id FROM library_item WITH INDEX idx_vv_library_status_created
+        WHERE file_status = 'delete_pending' AND native_delete_follower_of = $item_id AND native_delete_nonce = $nonce;
+    UPDATE $followers SET file_status = 'available', file_status_changed_at_ms = $now,
+        file_status_change_source = 'operator', file_delete_method = NULL, native_delete_nonce = NONE,
+        native_delete_follower_of = NONE RETURN NONE;
     UPDATE media_source_identity SET repair_state = 'ready', updated_at_ms = $now
         WHERE library_item_id = $item_id RETURN NONE;
 };
@@ -124,7 +143,8 @@ CREATE type::record('library_removal_history', <string> $removal_id) SET vv_id =
 -- if it were still there.
 LET $same_lower = ($same_paths ?? []).map(|$same_path| string::slice($same_path, 1));
 LET $same_file = SELECT id, vv_id, title, media_path FROM library_item
-    WHERE media_path.?.lowercase() IN $same_lower AND vv_id != $item_id
+    WHERE (media_path.?.lowercase() IN $same_lower
+        OR (native_delete_follower_of = $item_id AND native_delete_nonce = $nonce)) AND vv_id != $item_id
         AND file_status IN ['available', 'delete_pending'];
 -- The subscriptions that listed the media of those records, for their removal history.
 LET $other_identities = SELECT library_item_id, service, media_id FROM media_source_identity
@@ -148,7 +168,7 @@ FOR $index IN 0..array::len($same_file) {
     };
     UPDATE $other.id SET file_status = 'operator_deleted', file_status_changed_at_ms = $now,
         file_status_change_source = 'operator', file_delete_method = $mode, native_delete_nonce = NONE,
-        file_redownload_authorized_job_id = NULL RETURN NONE;
+        native_delete_follower_of = NONE, file_redownload_authorized_job_id = NULL RETURN NONE;
 };
 LET $same_file_ids = $same_file.vv_id;
 UPDATE media_source_identity SET active_job_id = NULL, repair_state = 'operator_deleted', updated_at_ms = $now
@@ -185,7 +205,7 @@ LET $excluded = SELECT VALUE vv_id FROM playlist_exclusion WHERE service = 'yout
 "#;
 
 const REDOWNLOAD_CHECKS: &str = r#"
-IF $item = NONE OR $identity = NONE OR $item.file_status NOT IN ['operator_deleted', 'delete_pending']
+IF $item = NONE OR $identity = NONE OR $item.file_status != 'operator_deleted'
     OR $item.media_path != string::slice($literal_media_path, 1)
     OR $identity.canonical_url != string::slice($literal_source_url, 1) OR array::len($excluded) != 0 {
     THROW 'Deleted item, source identity or playlist exclusion changed before redownload';
@@ -297,34 +317,76 @@ fn single_absolute_file_path(path: &Path) -> bool {
 
 /// One spelling for the file a stored path names: through its active alias, without `\\?\` or
 /// `\\?\UNC\`, a mapped drive as its share, either slash, any case. Storage is not asked.
-fn file_key(aliases: &[RootAliasRecord], stored: &str) -> String {
-    let plain = |text: &str| {
-        let text = text.replace('/', "\\");
-        let prefixed = |prefix: &str| text.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
-        if prefixed(r"\\?\UNC\") || prefixed(r"\\.\UNC\") { format!(r"\\{}", &text[8..]) }
-        else if prefixed(r"\\?\") || prefixed(r"\\.\") { text[4..].to_owned() }
-        else { text }
-    };
-    let stored = plain(stored);
-    let mapped = resolve_alias_path(aliases, &stored).ok().flatten().unwrap_or(stored);
-    let mut text = plain(&mapped);
+pub(super) fn file_key(aliases: &[RootAliasRecord], stored: &str) -> String {
+    file_key_with_mapping(aliases, stored, mapped_drive)
+}
+
+pub(super) fn file_key_with_mapping(
+    aliases: &[RootAliasRecord], stored: &str, mut mapping: impl FnMut(u8) -> Option<String>,
+) -> String {
+    let stored = plain_windows_path(stored);
+    let mapped = mapped_spelling(&stored, &mut mapping);
+    if let Some((_, target)) = delete_alias_resolution(aliases, &stored, mapped.as_deref()).ok().flatten() {
+        let target = plain_windows_path(&target);
+        return mapped_spelling(&target, &mut mapping).unwrap_or(target).to_lowercase();
+    }
+    mapped.unwrap_or(stored).to_lowercase()
+}
+
+fn plain_windows_path(text: &str) -> String {
+    let text = text.replace('/', "\\");
+    let prefixed = |prefix: &str| text.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
+    if prefixed(r"\\?\UNC\") || prefixed(r"\\.\UNC\") { format!(r"\\{}", &text[8..]) }
+    else if prefixed(r"\\?\") || prefixed(r"\\.\") { text[4..].to_owned() }
+    else { text }
+}
+
+fn mapped_spelling(text: &str, mapping: impl FnOnce(u8) -> Option<String>) -> Option<String> {
     let bytes = text.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        if let Some(share) = mapped_drive(bytes[0].to_ascii_uppercase()) {
-            text = plain(&format!("{}{}", share.trim_end_matches(['\\', '/']), &text[2..]));
+        if let Some(share) = mapping(bytes[0].to_ascii_uppercase()) {
+            return Some(plain_windows_path(&format!("{}{}", share.trim_end_matches(['\\', '/']), &text[2..])));
         }
     }
-    text.to_lowercase()
+    None
+}
+
+fn delete_alias_resolution(
+    aliases: &[RootAliasRecord], stored: &str, mapped: Option<&str>,
+) -> crate::Result<Option<(String, String)>> {
+    if aliases.is_empty() { return Ok(None); }
+    if let Some(target) = resolve_alias_path(aliases, stored)? {
+        return Ok(Some((stored.to_owned(), target)));
+    }
+    if let Some(mapped) = mapped {
+        return Ok(resolve_alias_path(aliases, mapped)?.map(|target| (mapped.to_owned(), target)));
+    }
+    Ok(None)
 }
 
 fn file_name_key(stored: &str) -> String {
     stored.replace('/', "\\").rsplit('\\').next().unwrap_or_default().to_lowercase()
 }
 
+fn source_binding(item_id: &str, source: CanonicalMediaSource) -> Value {
+    json!({
+        "item_id": item_id, "service": source.service,
+        "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
+    })
+}
+
+fn file_spellings(stored: &str, rows: &[plan::FileRecord]) -> Vec<String> {
+    let mut spellings: Vec<_> = rows.iter().map(|row| format!("~{}", row.media_path.to_lowercase())).collect();
+    spellings.push(format!("~{}", stored.to_lowercase()));
+    spellings.sort();
+    spellings.dedup();
+    spellings
+}
+
 /// The share a drive letter is connected to, also while the connection is down. Nothing is asked
 /// of the share itself.
 #[cfg(all(windows, not(test)))]
-fn mapped_drive(letter: u8) -> Option<String> {
+pub(super) fn mapped_drive(letter: u8) -> Option<String> {
     use windows_sys::Win32::Foundation::{ERROR_CONNECTION_UNAVAIL, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
     let local = [u16::from(letter), u16::from(b':'), 0];
@@ -337,13 +399,13 @@ fn mapped_drive(letter: u8) -> Option<String> {
 }
 
 #[cfg(all(not(windows), not(test)))]
-fn mapped_drive(_letter: u8) -> Option<String> {
+pub(super) fn mapped_drive(_letter: u8) -> Option<String> {
     None
 }
 
 /// Tests never ask Windows: a drive is mapped only when a test says so.
 #[cfg(test)]
-fn mapped_drive(letter: u8) -> Option<String> {
+pub(super) fn mapped_drive(letter: u8) -> Option<String> {
     DRIVES_FOR_TEST.lock().unwrap().iter().find(|(known, _)| *known == letter).map(|(_, share)| share.clone())
 }
 
@@ -361,33 +423,43 @@ pub(crate) fn drive_for_test(letter: u8, share: &str) {
 /// root: when an active alias owns the row's path and its target does not answer, the row's file
 /// cannot be identified, so nothing may be deleted.
 fn installed_row_location(paths: &AppPaths, row_media_path: &str) -> Result<PathBuf, String> {
+    installed_row_authority(paths, row_media_path).map(|(target, _)| target)
+}
+
+fn installed_row_authority(paths: &AppPaths, row_media_path: &str) -> Result<(PathBuf, Option<PathBuf>), String> {
     let stored = Path::new(row_media_path);
     if row_media_path.trim() != row_media_path || row_media_path.contains('\0') || !single_absolute_file_path(stored) {
         return Err("the library row does not hold one absolute media file path; nothing was deleted".into());
     }
     let alias = |error: crate::EngineError| format!("verified media root alias could not be resolved: {error}");
-    let resolved = resolve_active_alias_path(paths, stored, false).map_err(alias)?;
-    let mapped = resolve_alias_path(&load_root_aliases(paths).map_err(alias)?.aliases, row_media_path).map_err(alias)?;
-    if mapped.is_some_and(|mapped| Path::new(&mapped) != resolved) || !single_absolute_file_path(&resolved) {
+    let aliases = load_root_aliases(paths).map_err(alias)?.aliases;
+    let plain = plain_windows_path(row_media_path);
+    let mapped = (!aliases.is_empty()).then(|| mapped_spelling(&plain, mapped_drive)).flatten();
+    let Some((source, expected)) = delete_alias_resolution(&aliases, row_media_path, mapped.as_deref()).map_err(alias)? else {
+        return Ok((stored.to_path_buf(), None));
+    };
+    let resolved = resolve_active_alias_path(paths, Path::new(&source), false).map_err(alias)?;
+    if Path::new(&expected) != resolved || !single_absolute_file_path(&resolved) {
         // Unlike a read, a delete never falls back to the stored path: the copy there may be the old
         // one rather than the operator's file.
         return Err("storage is unreachable: the active drive alias for this library folder did not answer; \
                     the copy at the stored path may be the old one rather than your file, so nothing is deleted \
                     or settled until the alias target answers; file was not marked deleted".into());
     }
-    Ok(resolved)
+    let alias_root = crate::root_rebind::active_alias_target(paths, &source);
+    Ok((resolved, alias_root))
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum RowFile {
-    Present(PathBuf),
+pub(super) enum RowFile {
+    Present(PathBuf, u64),
     Absent(PathBuf),
 }
 
 /// Installed profile: the single file a library row designates after alias resolution.
 /// `Present` is an ordinary file reached only through ordinary folders. `Absent` means its
 /// ordinary parent folder answered and holds no such entry. Every other state is refused.
-fn installed_row_file(paths: &AppPaths, row_media_path: &str) -> Result<RowFile, String> {
+pub(super) fn installed_row_file(paths: &AppPaths, row_media_path: &str) -> Result<RowFile, String> {
     installed_row_file_observed(paths, row_media_path).0
 }
 
@@ -396,13 +468,12 @@ fn installed_row_file(paths: &AppPaths, row_media_path: &str) -> Result<RowFile,
 fn installed_row_file_observed(
     paths: &AppPaths, row_media_path: &str,
 ) -> (Result<RowFile, String>, Option<ObservedMediaPath>) {
-    let target = match installed_row_location(paths, row_media_path) {
+    let (target, alias_root) = match installed_row_authority(paths, row_media_path) {
         Ok(target) => target,
         Err(error) => return (Err(error), None),
     };
     // Same bounded probe as the SQLite desktop, so a silent NAS cannot pin this command.
     let start = MediaProbeStart::begin(row_media_path);
-    let alias_root = crate::root_rebind::active_alias_target(paths, row_media_path);
     let observation = crate::media_probe::probe_media_path_under(target.clone(), alias_root.clone());
     let observed = Some(ObservedMediaPath::finish(row_media_path, observation, start));
     let result = match observation {
@@ -438,7 +509,7 @@ fn inspect_row_file(target: PathBuf, alias_root: Option<&Path>) -> Result<RowFil
         Ok(metadata) if is_path_link(&metadata) => {
             Err("media path is a link or reparse point, not the file itself; nothing was deleted".into())
         }
-        Ok(metadata) if metadata.is_file() => Ok(RowFile::Present(target)),
+        Ok(metadata) if metadata.is_file() => Ok(RowFile::Present(target, metadata.len())),
         Ok(_) => Err("media path is not a regular file; nothing was deleted".into()),
         // Absent only when the share (and the alias target) answers; a share or host that is not
         // there says "not found" too, and must never settle a deletion.
@@ -603,7 +674,7 @@ mod network_storage_tests {
         let (before, tests) = source.split_once("mod network_storage_tests {").unwrap();
         let code = format!("{before}{}", tests.split_once(&format!("/// Removes {}", "the row")).unwrap().1);
         assert_eq!(code.matches("trash::delete(").count(), 1, "only move_to_recycle_bin calls the Recycle Bin");
-        assert_eq!(code.matches("move_to_recycle_bin(&target)?").count(), 2);
+        assert_eq!(code.matches("move_to_recycle_bin(&path)?").count(), 1);
         assert!(code.matches("match storage_kind(").count() >= 2, "decided before the deletion is reserved and again at the delete");
     }
 }
@@ -612,36 +683,61 @@ mod network_storage_tests {
 /// Never removes a folder: both calls below receive a path just verified as an ordinary file.
 fn delete_installed_row_file(
     paths: &AppPaths, row_media_path: &str, planned: &Path, mode: &str,
+    path_key: &str, expected: Option<&identity::FileIdentity>,
 ) -> Result<(PathBuf, bool), String> {
     match installed_row_file(paths, row_media_path)? {
-        RowFile::Present(target) | RowFile::Absent(target) if target != planned => {
+        RowFile::Present(target, _) | RowFile::Absent(target) if target != planned => {
             Err("media location changed while the deletion was prepared; nothing was deleted".into())
         }
-        RowFile::Absent(target) => Ok((target, false)),
-        RowFile::Present(target) => {
-            match mode {
-                "trash" => move_to_recycle_bin(&target)?,
-                // Confirmed for a file on network storage, and only there.
-                NETWORK_PERMANENT if storage_kind(&target) != StorageKind::Network => {
-                    return Err("media location changed while the deletion was prepared; nothing was deleted".into());
-                }
-                "permanent" | NETWORK_PERMANENT => fs::remove_file(&target).map_err(|error| error.to_string())?,
-                value => return Err(format!("unsupported file deletion mode: {value}")),
-            }
+        RowFile::Absent(target) if expected.is_none() => Ok((target, false)),
+        RowFile::Absent(_) => Err("The confirmed file is no longer at this path. Review the deletion again.".into()),
+        RowFile::Present(target, _) => {
+            delete_verified_file(&target, mode, path_key, expected)?;
             Ok((target, true))
         }
     }
 }
 
+fn anchored_file_path(target: &Path, expected_key: &str) -> Result<PathBuf, String> {
+    // Open a mapped file at its share address so a drive remap cannot redirect the operation.
+    let plain = plain_windows_path(&target.to_string_lossy());
+    let target = mapped_spelling(&plain, mapped_drive).map(PathBuf::from).unwrap_or_else(|| target.to_owned());
+    if file_key(&[], &target.to_string_lossy()) != expected_key {
+        return Err("The storage location changed. Review the deletion again.".into());
+    }
+    Ok(target)
+}
+
+fn delete_verified_file(
+    target: &Path, mode: &str, path_key: &str, expected: Option<&identity::FileIdentity>,
+) -> Result<(), String> {
+    let expected = expected.ok_or("A file appeared at this path after the preview. Review the deletion again.")?;
+    let expected_storage = match mode {
+        NETWORK_PERMANENT => StorageKind::Network,
+        "trash" | "permanent" => StorageKind::Local,
+        value => return Err(format!("unsupported file deletion mode: {value}")),
+    };
+    let path = anchored_file_path(target, path_key)?;
+    if storage_kind(&path) != expected_storage {
+        return Err("media location changed while the deletion was prepared; nothing was deleted".into());
+    }
+    let file = identity::open(&path, mode != "trash")?;
+    if &identity::identify(&file)? != expected {
+        return Err("The file at this path changed. Review the deletion again.".into());
+    }
+    if mode == "trash" {
+        // The Recycle Bin uses an OS path operation. Keep the verified file open while handing it off.
+        move_to_recycle_bin(&path)?;
+    } else {
+        identity::permanently_remove(file, &path)?;
+    }
+    Ok(())
+}
+
 /// Installed profile: folder of the row's deleted file, resolved like the SQLite desktop's
 /// `library::operator_deleted_redownload_target`. The replacement is written there.
 fn installed_replacement_folder(paths: &AppPaths, row_media_path: &str) -> Result<PathBuf, String> {
-    let stored = Path::new(row_media_path.trim());
-    let resolved = resolve_active_alias_path(paths, stored, false)
-        .map_err(|error| format!("verified media root alias could not be resolved: {error}"))?;
-    if !single_absolute_file_path(stored) || !single_absolute_file_path(&resolved) {
-        return Err("deleted video path is not one absolute media file path".into());
-    }
+    let resolved = installed_row_location(paths, row_media_path)?;
     resolved.parent().map(Path::to_path_buf).ok_or_else(|| "deleted video path has no parent folder".into())
 }
 
@@ -679,7 +775,8 @@ impl SurrealTrial {
         let rows = self.query(
             "SELECT <string>vv_id AS key, vv_id, media_path, source_uri, native_delete_nonce ?? NULL AS nonce, file_delete_method AS mode
                 FROM library_item WITH INDEX idx_vv_library_status_created
-                WHERE file_status = 'delete_pending' AND <string>vv_id > string::slice($cursor, 1) ORDER BY key LIMIT $limit;",
+                WHERE file_status = 'delete_pending' AND (native_delete_follower_of ?? NULL) = NULL
+                    AND <string>vv_id > string::slice($cursor, 1) ORDER BY key LIMIT $limit;",
             json!({"cursor": format!("~{cursor}"), "limit": PENDING_DELETES_PER_STEP}),
         )?;
         let rows = rows.first().and_then(Value::as_array).cloned().unwrap_or_default();
@@ -695,7 +792,7 @@ impl SurrealTrial {
             let found = if self_contained_profile(paths) {
                 owned_media_target(&paths.base_dir, Path::new(path)).map(|(_, exists)| exists)
             } else {
-                installed_row_file(paths, path).map(|file| matches!(file, RowFile::Present(_)))
+                installed_row_file(paths, path).map(|file| matches!(file, RowFile::Present(..)))
             };
             // A deletion the SQLite application left half done has no reservation of its own yet.
             let adopted;
@@ -736,13 +833,36 @@ impl SurrealTrial {
     /// Reserves a deletion as `desktop_delete_library_files` does, then stops, as a crash would.
     #[cfg(test)]
     pub(crate) fn reserve_delete_for_crash_test(&self, item_id: &str, media_path: &str, source_uri: &str) {
-        let source = canonical_media_source(source_uri).map(|source| json!({
-            "service": source.service, "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
-        }));
-        self.query(RESERVE, json!({
-            "item_id": item_id, "stored_path": format!("~{media_path}"), "nonce": Uuid::new_v4().to_string(),
-            "source": source, "mode": "permanent", "now": now_ms(), "same_paths": [format!("~{}", media_path.to_lowercase())],
-        })).unwrap();
+        let row = plan::FileRecord {
+            id: item_id.into(), media_path: media_path.into(), source_uri: Some(source_uri.into()), thumbnail_path: None,
+        };
+        self.reserve_file_deletion(item_id, media_path, "permanent", &[row]).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reserve_shared_delete_for_crash_test(&self, paths: &AppPaths, item_id: &str) {
+        let item = self.desktop_get_library_item(item_id).unwrap();
+        let aliases = self.alias_records(paths);
+        let key = file_key(&aliases, &item.media_path);
+        let rows = self.same_file_records(&aliases, &item.media_path, &key).unwrap();
+        self.reserve_file_deletion(item_id, &item.media_path, "permanent", &rows).unwrap();
+    }
+
+    fn reserve_file_deletion(
+        &self, item_id: &str, stored: &str, mode: &str, rows: &[plan::FileRecord],
+    ) -> Result<(String, bool), String> {
+        let nonce = Uuid::new_v4().to_string();
+        let sources: Vec<_> = rows.iter().filter_map(|row| row.source().map(|source| source_binding(&row.id, source))).collect();
+        let same_paths = file_spellings(stored, rows);
+        let expected_siblings: Vec<_> = rows.iter().filter(|row| row.id != item_id).map(|row| &row.id).collect();
+        let _writer = self.lock_trial_work()?;
+        let reserve: Value = decode_projection(self.query(RESERVE, json!({
+            "item_id": item_id, "stored_path": format!("~{stored}"), "nonce": nonce,
+            "sources": sources, "mode": mode, "now": now_ms(), "same_paths": same_paths,
+            "expected_siblings": expected_siblings,
+        })).map_err(|error| format!("Could not reserve media deletion. The item may be in use or changed: {error}"))?, "reserved")?;
+        let was_pending = reserve["was_pending"].as_bool().ok_or("Invalid media deletion reservation")?;
+        Ok((nonce, was_pending))
     }
 
     fn alias_records(&self, paths: &AppPaths) -> Vec<RootAliasRecord> {
@@ -750,71 +870,19 @@ impl SurrealTrial {
         load_root_aliases(paths).map(|config| config.aliases).unwrap_or_default()
     }
 
-    /// The records whose file has the name of one of `stored`, with the key of their file; every
-    /// spelling of a path keeps the file name.
-    fn records_of_files(&self, paths: &AppPaths, stored: &[String]) -> Result<Vec<(String, String, String)>, String> {
-        let names: Vec<String> = stored.iter().map(|path| format!("~{}", file_name_key(path))).collect();
-        let rows = self.query(
-            r"LET $names = $wanted.map(|$name| string::slice($name, 1));
-              SELECT <string>vv_id AS id, media_path FROM library_item WHERE file_status IN ['available', 'delete_pending']
-                AND array::last(string::split(string::replace(string::lowercase(media_path ?? ''), '/', '\\'), '\\')) IN $names;",
-            json!({"wanted": names}),
-        )?;
-        let aliases = self.alias_records(paths);
-        Ok(rows.last().and_then(Value::as_array).into_iter().flatten().filter_map(|row| {
-            let path = row["media_path"].as_str()?;
-            Some((row["id"].as_str()?.to_owned(), path.to_owned(), file_key(&aliases, path)))
-        }).collect())
-    }
-
     /// Every stored spelling of the file `stored` names, in lower case and marked as text.
     fn spellings_of_file(&self, paths: &AppPaths, stored: &str) -> Result<Vec<String>, String> {
-        let key = file_key(&self.alias_records(paths), stored);
-        let mut spellings: Vec<String> = self.records_of_files(paths, &[stored.to_owned()])?.into_iter()
-            .filter(|(_, _, other)| *other == key).map(|(_, path, _)| format!("~{}", path.to_lowercase())).collect();
-        spellings.push(format!("~{}", stored.to_lowercase()));
-        spellings.sort();
-        spellings.dedup();
-        Ok(spellings)
+        let aliases = self.alias_records(paths);
+        let key = file_key(&aliases, stored);
+        let rows = self.same_file_records(&aliases, stored, &key)?;
+        Ok(file_spellings(stored, &rows))
     }
 
-    /// Where the files of these records are, for the confirmation of a delete. Nothing is changed.
-    pub fn desktop_library_delete_plan(
-        &self, paths: &AppPaths, item_ids: &[String],
-    ) -> Result<LibraryFileDeletePlan, String> {
-        let mut seen = HashSet::new();
-        let ids: Vec<&str> = item_ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty() && seen.insert(*id)).collect();
-        let mut plan = LibraryFileDeletePlan {
-            requested: ids.len(), local: 0, network: Vec::new(), unknown: Vec::new(), shared: Vec::new(),
-        };
-        let mut found = HashSet::new();
-        for page in ids.chunks(500) {
-            let rows = self.query(
-                "RETURN SELECT <string>vv_id AS id, vv_id, media_path FROM $ids.map(|$id| type::record('library_item', $id)) WHERE vv_id != NONE;",
-                json!({"ids": page}),
-            )?;
-            let items = rows.last().and_then(Value::as_array).ok_or("Missing deletion plan")?;
-            let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-            let stored: Vec<String> = items.iter().map(|item| text(item, "media_path")).collect();
-            let same = self.records_of_files(paths, &stored)?;
-            let aliases = self.alias_records(paths);
-            for item in items {
-                let (id, path) = (text(item, "id"), text(item, "media_path"));
-                found.insert(id.clone());
-                let key = file_key(&aliases, &path);
-                if same.iter().any(|(other, _, other_key)| *other_key == key && !seen.contains(other.as_str())) {
-                    plan.shared.push(id.clone());
-                }
-                let location = if self_contained_profile(paths) { Ok(PathBuf::from(&path)) } else { installed_row_location(paths, &path) };
-                match location.map_or(StorageKind::Unknown, |target| storage_kind(&target)) {
-                    StorageKind::Local => plan.local += 1,
-                    StorageKind::Network => plan.network.push(id),
-                    StorageKind::Unknown => plan.unknown.push(id),
-                }
-            }
-        }
-        plan.unknown.extend(ids.iter().filter(|id| !found.contains(**id)).map(|id| (*id).to_owned()));
-        Ok(plan)
+    fn same_file_records(
+        &self, aliases: &[RootAliasRecord], stored: &str, key: &str,
+    ) -> Result<Vec<plan::FileRecord>, String> {
+        Ok(self.records_of_files(&[stored])?.into_iter()
+            .filter(|row| file_key(aliases, &row.media_path) == key).collect())
     }
 
     /// Deletes the files of the selected records. A file on network storage is deleted there for
@@ -822,6 +890,13 @@ impl SurrealTrial {
     /// not deleted.
     pub fn desktop_delete_library_files(
         &self, paths: &AppPaths, item_ids: &[String], mode: &str, network_confirmed: &[String],
+    ) -> Result<LibraryFileDeleteReceipt, String> {
+        self.desktop_delete_library_files_with_plan(paths, item_ids, mode, network_confirmed, None)
+    }
+
+    pub fn desktop_delete_library_files_with_plan(
+        &self, paths: &AppPaths, item_ids: &[String], mode: &str, network_confirmed: &[String],
+        confirmed_files: Option<&[LibraryFileDeletePlanFile]>,
     ) -> Result<LibraryFileDeleteReceipt, String> {
         let mode = match mode.trim() {
             "trash" => "trash",
@@ -837,7 +912,9 @@ impl SurrealTrial {
             results: Vec::with_capacity(ids.len()),
         };
         for id in ids {
-            let result = self.delete_rehearsal_file(paths, id, mode, network_confirmed.iter().any(|confirmed| confirmed.trim() == id));
+            let result = self.delete_rehearsal_file(
+                paths, id, mode, network_confirmed.iter().any(|confirmed| confirmed.trim() == id), confirmed_files,
+            );
             match result.outcome.as_str() {
                 "deleted" => receipt.deleted += 1,
                 "already_deleted" => receipt.already_deleted += 1,
@@ -850,6 +927,7 @@ impl SurrealTrial {
 
     fn delete_rehearsal_file(
         &self, paths: &AppPaths, item_id: &str, requested_mode: &str, network_confirmed: bool,
+        confirmed_files: Option<&[LibraryFileDeletePlanFile]>,
     ) -> LibraryFileDeleteResult {
         let mut result = LibraryFileDeleteResult {
             item_id: item_id.to_string(), title: None, media_path: None, outcome: "failed".into(), message: String::new(),
@@ -867,9 +945,13 @@ impl SurrealTrial {
             }
             let stored = Path::new(&item.media_path);
             let mut mode = requested_mode;
+            let aliases = self.alias_records(paths);
+            let key = file_key(&aliases, &item.media_path);
+            let _file_operation = InFlight::acquire(paths, &format!("file:{key}"))?;
             // Installed profile: the row's own alias-resolved file, as the SQLite desktop deletes it.
             // Any copy: only this profile's worker output.
-            let planned = if !self_contained_profile(paths) {
+            let isolated = self_contained_profile(paths);
+            let (target, present) = if !isolated {
                 // Decided before storage is asked for anything.
                 match storage_kind(&installed_row_location(paths, &item.media_path)?) {
                     StorageKind::Unknown => return Ok((LOCATION_UNKNOWN, LOCATION_UNKNOWN_MESSAGE.into())),
@@ -881,43 +963,64 @@ impl SurrealTrial {
                 if let Some(observed) = observed {
                     self.commit_media_observations(&[observed]);
                 }
-                Some(match row_file? {
-                    RowFile::Present(target) | RowFile::Absent(target) => target,
-                })
+                match row_file? {
+                    RowFile::Present(target, _) => (target, true),
+                    RowFile::Absent(target) => (target, false),
+                }
             } else {
-                let (target, _) = owned_media_target(&paths.base_dir, stored)?;
+                let (target, exists) = owned_media_target(&paths.base_dir, stored)?;
                 match storage_kind(&target) {
                     StorageKind::Unknown => return Ok((LOCATION_UNKNOWN, LOCATION_UNKNOWN_MESSAGE.into())),
                     StorageKind::Network if !network_confirmed => return Ok((NETWORK_NOT_CONFIRMED, NO_RECYCLE_BIN_MESSAGE.into())),
                     StorageKind::Network => mode = NETWORK_PERMANENT,
                     StorageKind::Local => {}
                 }
+                (target, exists)
+            };
+            let current_key = file_key(&[], &target.to_string_lossy());
+            let observed = if present {
+                let target = anchored_file_path(&target, &current_key)?;
+                Some(bounded_storage_inspection(move || identity::probe(&target))
+                    .map_err(|_| "Storage stopped answering while the file identity was checked.")??)
+            } else {
                 None
             };
             let stored_mode = if mode == NETWORK_PERMANENT { "permanent" } else { mode };
-            let nonce = Uuid::new_v4().to_string();
-            let source = item.source_uri.as_str();
-            let source = canonical_media_source(source).map(|source| json!({
-                "service": source.service, "media": format!("~{}", source.media_id), "url": format!("~{}", source.canonical_url),
-            }));
-            let same_paths = self.spellings_of_file(paths, &item.media_path)?;
-            let reserve: Value = {
-                let _writer = self.lock_trial_work()?;
-                decode_projection(self.query(RESERVE, json!({
-                    "item_id": item_id, "stored_path": format!("~{}", item.media_path), "nonce": nonce,
-                    "source": source, "mode": stored_mode, "now": now_ms(), "same_paths": same_paths,
-                })).map_err(|error| format!("Could not reserve media deletion. The item may be in use or changed: {error}"))?, "reserved")?
-            };
-            let was_pending = reserve["was_pending"].as_bool().ok_or("Invalid media deletion reservation")?;
-            let filesystem = match &planned {
-                Some(planned) => delete_installed_row_file(paths, &item.media_path, planned, mode),
-                None => owned_media_target(&paths.base_dir, stored).and_then(|(target, exists)| {
+            let mut rows = self.same_file_records(&aliases, &item.media_path, &key)?;
+            rows.sort_by(|left, right| (left.id != item_id, &left.id).cmp(&(right.id != item_id, &right.id)));
+            if let Some(confirmed_files) = confirmed_files {
+                let confirmed_file = confirmed_files.iter()
+                    .find(|file| file.selected_item_ids.iter().any(|selected| selected == item_id))
+                    .ok_or("The file was not in the confirmed deletion preview")?;
+                let expected_storage = if mode == NETWORK_PERMANENT { LibraryFileDeleteStorage::Network } else { LibraryFileDeleteStorage::Local };
+                let mut actual_ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+                actual_ids.sort();
+                if current_key != confirmed_file.path_key || confirmed_file.storage != expected_storage
+                    || confirmed_file.bytes != observed.as_ref().map(|file| file.bytes)
+                    || confirmed_file.file_identity.as_deref() != observed.as_ref().map(|file| file.stamp.as_str())
+                    || actual_ids != confirmed_file.affected_item_ids
+                {
+                    return Err("The file or its shared records changed. Review the deletion again.".into());
+                }
+                self.verify_delete_plan_links(confirmed_file, &rows, &aliases)?;
+            }
+            let posters: Vec<_> = rows.iter().map(|row| (row.id.as_str(), row.thumbnail_path.as_deref())).collect();
+            preserve_archive_posters(paths, &posters, !isolated)?;
+            let (nonce, was_pending) = self.reserve_file_deletion(item_id, &item.media_path, stored_mode, &rows)?;
+            let filesystem = if !isolated {
+                delete_installed_row_file(paths, &item.media_path, &target, mode, &current_key, observed.as_ref())
+            } else {
+                owned_media_target(&paths.base_dir, stored).and_then(|(current, exists)| {
+                    if current != target {
+                        return Err("media location changed while the deletion was prepared; nothing was deleted".into());
+                    }
                     if exists {
-                        if mode == "trash" { move_to_recycle_bin(&target)?; }
-                        else { fs::remove_file(&target).map_err(|error| error.to_string())?; }
+                        delete_verified_file(&target, mode, &current_key, observed.as_ref())?;
+                    } else if observed.is_some() {
+                        return Err("The confirmed file is no longer at this path. Review the deletion again.".into());
                     }
                     Ok((target, exists))
-                }),
+                })
             };
             let (physical, existed) = match filesystem {
                 Ok(result) => result,
@@ -937,7 +1040,7 @@ impl SurrealTrial {
                 let _writer = self.lock_trial_work()?;
                 decode_projection(self.query(FINALIZE, json!({
                     "item_id": item_id, "nonce": nonce, "literal_paths": literal_paths, "mode": stored_mode, "now": now_ms(),
-                    "same_paths": same_paths,
+                    "same_paths": file_spellings(&item.media_path, &rows),
                 })).map_err(|error| format!("The file is absent, but deletion finalization failed: {error}"))?, "deleted")?
             };
             if finalized["deleted"] != true { return Err("The file is absent, but the deletion receipt is missing".into()); }
@@ -996,8 +1099,15 @@ impl SurrealTrial {
             COMMIT;
         "#);
         let context: RedownloadContext = decode_projection(self.query(&lookup, json!({"item_id": item_id}))?, "excluded")?;
-        let item = context.item.filter(|item| matches!(item.file_status.as_str(), "operator_deleted" | "delete_pending"))
-            .ok_or("selected item is not an operator-deleted canonical YouTube video")?;
+        let item = match context.item {
+            Some(item) if item.file_status == "operator_deleted" => item,
+            Some(item) if item.file_status == "delete_pending" => {
+                return Err("Wait for the file deletion to settle before restoring this video.".into());
+            }
+            _ => return Err("selected item is not an operator-deleted canonical YouTube video".into()),
+        };
+        let file_key = file_key(&self.alias_records(paths), &item.media_path);
+        let _file_operation = InFlight::acquire(paths, &format!("file:{file_key}"))?;
         let identity = context.identity.ok_or("selected item is not an operator-deleted canonical YouTube video")?;
         *title = Some(item.title.clone());
         if context.excluded { return Err("video excluded; use Restore and redownload from its playlist".into()); }
@@ -1056,6 +1166,27 @@ mod tests {
         fs::write(path, b"media").unwrap();
     }
 
+    fn delete_installed_for_test(paths: &AppPaths, stored: &str, target: &Path, mode: &str) -> Result<(PathBuf, bool), String> {
+        let expected = identity::probe(target).ok();
+        let key = file_key(&[], &target.to_string_lossy());
+        delete_installed_row_file(paths, stored, target, mode, &key, expected.as_ref())
+    }
+
+    #[test]
+    fn wp0396_final_delete_refuses_same_size_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("previewed.mkv");
+        write(&target);
+        let expected = identity::probe(&target).unwrap();
+        let retired = temp.path().join("retired.mkv");
+        fs::rename(&target, &retired).unwrap();
+        fs::write(&target, b"other").unwrap();
+        let key = file_key(&[], &target.to_string_lossy());
+        assert!(delete_verified_file(&target, "permanent", &key, Some(&expected)).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"other");
+        assert_eq!(fs::read(&retired).unwrap(), b"media");
+    }
+
     #[test]
     fn k14_4_spellings_of_one_file_have_one_key() {
         drive_for_test(b'Z', r"\\MIR\home");
@@ -1069,6 +1200,20 @@ mod tests {
         let alias = RootAliasRecord { id: "a".into(), from_root: r"X:\old".into(), to_root: r"\\MIR\home".into(),
             verified_at_ms: 1, status: "active".into(), receipt_path: String::new() };
         assert_eq!(file_key(&[alias], r"X:\old\Video\a.mkv"), key);
+    }
+
+    #[test]
+    fn wp0396_mapped_historical_share_resolves_its_verified_alias() {
+        let aliases = [RootAliasRecord {
+            id: "archive_test".into(), from_root: r"\\old-host\archive\old".into(), to_root: r"D:\video_archive".into(),
+            verified_at_ms: 1, status: "active".into(), receipt_path: String::new(),
+        }];
+        let mapping = |letter| (letter == b'Q').then(|| r"\\old-host\archive".to_owned());
+        let mapped = file_key_with_mapping(&aliases, r"Q:\old\clip.mkv", mapping);
+        assert_eq!(mapped, file_key_with_mapping(&aliases, r"D:\video_archive\clip.mkv", mapping));
+        let old_drive_path = r"Q:\old\clip.mkv";
+        assert_eq!(delete_alias_resolution(&aliases, old_drive_path, mapped_spelling(old_drive_path, mapping).as_deref()).unwrap(),
+            Some((r"\\old-host\archive\old\clip.mkv".into(), r"D:\video_archive\clip.mkv".into())));
     }
 
     fn text(path: &Path) -> &str {
@@ -1123,18 +1268,18 @@ mod tests {
         let folder = library.join("channel");
         let media = folder.join("video.mkv");
         write(&media);
-        assert_eq!(installed_row_file(&paths, text(&media)).unwrap(), RowFile::Present(media.clone()));
+        assert!(matches!(installed_row_file(&paths, text(&media)).unwrap(), RowFile::Present(found, _) if found == media));
 
         // A folder is never a target.
         assert!(installed_row_file(&paths, text(&folder)).unwrap_err().contains("not a regular file"));
-        assert!(delete_installed_row_file(&paths, text(&folder), &folder, "permanent").is_err());
+        assert!(delete_installed_for_test(&paths, text(&folder), &folder, "permanent").is_err());
 
         // A missing file is never a delete target: nothing is removed, and it only counts as
         // absent while its own folder answers.
         let missing = folder.join("gone.mkv");
         assert_eq!(installed_row_file(&paths, text(&missing)).unwrap(), RowFile::Absent(missing.clone()));
         assert_eq!(
-            delete_installed_row_file(&paths, text(&missing), &missing, "permanent").unwrap(),
+            delete_installed_for_test(&paths, text(&missing), &missing, "permanent").unwrap(),
             (missing, false)
         );
         assert!(installed_row_file(&paths, text(&library.join("no_folder").join("gone.mkv"))).is_err());
@@ -1157,14 +1302,14 @@ mod tests {
         write(&row);
         write(&other);
 
-        let refused = delete_installed_row_file(&paths, text(&row), &other, "permanent").unwrap_err();
+        let refused = delete_installed_for_test(&paths, text(&row), &other, "permanent").unwrap_err();
         assert!(refused.contains("media location changed"), "{refused}");
         assert!(row.is_file() && other.is_file());
-        assert!(delete_installed_row_file(&paths, text(&row), &row, "shred").is_err());
+        assert!(delete_installed_for_test(&paths, text(&row), &row, "shred").is_err());
         assert!(row.is_file());
 
         assert_eq!(
-            delete_installed_row_file(&paths, text(&row), &row, "permanent").unwrap(),
+            delete_installed_for_test(&paths, text(&row), &row, "permanent").unwrap(),
             (row.clone(), true)
         );
         assert!(!row.exists());
@@ -1191,10 +1336,10 @@ mod tests {
         };
         fs::write(paths.root_aliases_config_path(), serde_json::to_vec(&aliases).unwrap()).unwrap();
 
-        assert_eq!(installed_row_file(&paths, text(&stored)).unwrap(), RowFile::Present(current.clone()));
+        assert!(matches!(installed_row_file(&paths, text(&stored)).unwrap(), RowFile::Present(found, _) if found == current));
         assert_eq!(installed_replacement_folder(&paths, text(&stored)).unwrap(), new_root.join("channel"));
         assert_eq!(
-            delete_installed_row_file(&paths, text(&stored), &current, "permanent").unwrap(),
+            delete_installed_for_test(&paths, text(&stored), &current, "permanent").unwrap(),
             (current.clone(), true)
         );
         assert!(!current.exists());
@@ -1206,7 +1351,7 @@ mod tests {
         std::thread::sleep(ALIAS_TARGET_CACHE_TTL + std::time::Duration::from_millis(300));
         let refused = installed_row_file(&paths, text(&stored)).unwrap_err();
         assert!(refused.contains("alias"), "{refused}");
-        assert!(delete_installed_row_file(&paths, text(&stored), &stored, "permanent").is_err());
+        assert!(delete_installed_for_test(&paths, text(&stored), &stored, "permanent").is_err());
         assert!(stored.is_file());
     }
 
@@ -1234,7 +1379,7 @@ mod tests {
         assert!(through.is_file());
         let refused = installed_row_file(&paths, text(&through)).unwrap_err();
         assert!(refused.contains("media folder is a link"), "{refused}");
-        assert!(delete_installed_row_file(&paths, text(&through), &through, "permanent").is_err());
+        assert!(delete_installed_for_test(&paths, text(&through), &through, "permanent").is_err());
         let link = library.join("link.mkv");
         if std::os::windows::fs::symlink_file(&real, &link).is_ok() {
             assert!(installed_row_file(&paths, text(&link)).unwrap_err().contains("link or reparse point"));

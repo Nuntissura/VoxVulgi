@@ -3,18 +3,26 @@ import { JobRequirements, type RequirementTask } from "./JobRequirements";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SourceCount } from "./DepthMark";
-import { isOneLink, kindWord, readCalendarPage, readEvent, requestOpenEvent, todayOf, type PageCursor } from "./calendarApi";
+import { isOneLink, kindWord, readCalendarPage, readEvent, requestOpenEvent, todayOf, type PageCursor, type WhenPair } from "./calendarApi";
 import { sourcebookInvoke, toSourcebookError } from "./sourcebookApi";
 
 type Report = { total: number; open: number; accepted_originals: number; rows: ResearchLead[]; next_cursor: string | null };
 type Choice = { event_id: string; day_text: string; name: string };
 type TimelinePosition = { pages: string[]; selected?: string; expanded?: string; scrollTop?: number; anchor?: { action: string; top: number } };
 export type ResearchPosition = { event: string; pages: string[]; choice?: Choice; timeline?: TimelinePosition };
+type LocalVideoEvidence = {
+  evidence_id: string; video_id: string; video_title?: string | null; offset_ms?: number | null;
+  evidence_url?: string | null; evidence_note?: string | null; published_on?: string | null;
+  next_action?: string | null; depicted_when?: WhenPair | null;
+  depicted_place?: { city?: string | null; venue?: string | null; precision: string } | null;
+  state: "linked" | "unresolved"; actor?: string;
+};
 type TimelineEntry = {
   media_count?: number | null; civil_day?: string | null; precision?: string | null; time_text?: string | null; zone?: string | null;
   source_count?: number; event_id: string | null; name: string; day_text: string | null; kind: string; career_phase: string | null;
   timeline_state: string; evidence_url: string | null; published_on: string | null;
   group_only: boolean; markets: string[]; next_action: string;
+  video_evidence?: LocalVideoEvidence[];
 };
 type Timeline = { rows: TimelineEntry[]; next_cursor: string | null };
 export function SubjectDig({ taskLabels, subjectId, position, onPosition, task }: {
@@ -82,6 +90,34 @@ export function SubjectDig({ taskLabels, subjectId, position, onPosition, task }
 }
 
 type TimelineNavigation = { bookmark?: TimelinePosition; onNavigate?: (position: TimelinePosition, research?: Choice) => void };
+
+function safeEvidenceLink(link?: string | null): link is string {
+  return !!link && isOneLink(link) && !new URL(link).username && !new URL(link).password;
+}
+
+function TimelineVideo({ video, showTitle }: { video: LocalVideoEvidence; showTitle: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const when = video.depicted_when;
+  const place = video.depicted_place;
+  const link = video.evidence_url?.trim();
+  return <div className="sb-timeline-video">
+    <strong>{video.state === "linked" ? "Linked local video" : "Unresolved local video"}</strong>
+    {showTitle && video.video_title && <div dir="auto">{video.video_title}</div>}
+    <span className="sb-mono">Library video ID {video.video_id}</span>
+    {video.offset_ms != null && <div>Playback offset {video.offset_ms} ms</div>}
+    <div>Depicted date {when ? `${[when.start.value, when.end?.value].filter(Boolean).join(" – ")} (${when.start.precision})` : "unknown"}</div>
+    <div>Depicted place {place ? `${[place.venue, place.city].filter(Boolean).join(", ")} (${place.precision})` : "unknown"}</div>
+    {video.published_on && <div>Uploaded {video.published_on}</div>}
+    {video.actor && <div>Recorded by {video.actor}</div>}
+    {video.evidence_note && <div dir="auto">{video.evidence_note}</div>}
+    {safeEvidenceLink(link) ? <button type="button" className="sb-linkbtn"
+      data-agent-action-id={`sb-task-video-evidence-${video.evidence_id}`} data-agent-effect-class="external_open"
+      onClick={() => { setFailed(false); void openUrl(link).catch(() => setFailed(true)); }}>Open video evidence · {link}</button>
+      : link && <span className="sb-mono">{link}</span>}
+    {failed && <span role="alert">Could not open this link.</span>}
+    {video.next_action && <div dir="auto">{video.next_action}</div>}
+  </div>;
+}
 
 function BranchReport({ taskLabels, subjectId, event, pages, setPages, bookmark, onNavigate }: TimelineNavigation & {
   taskLabels?: ReadonlyMap<string, string>; subjectId: string; event: string; pages: string[]; setPages: (pages: string[]) => void;
@@ -176,22 +212,25 @@ function TimelineRows({ rows, pages, bookmark, onNavigate }: TimelineNavigation 
       const date = row.civil_day || row.day_text || "Undated";
       const heading = !row.civil_day || row.civil_day !== rows[i - 1]?.civil_day;
       const expanded = !onNavigate || !id || bookmark?.expanded === id;
-      const kind = row.kind === "social_post" ? "Social post" : kindWord(row.kind);
+      const videos = row.video_evidence ?? [];
+      const standaloneVideo = row.kind === "video" && videos.length > 0;
+      const kind = row.kind === "social_post" ? "Social post" : row.kind === "video" ? "Local video" : kindWord(row.kind);
       const evidence = row.evidence_url?.trim();
       const next = row.next_action === "Check dig-report for reopened branches and missing markets"
         ? "View research to revisit leads and markets." : row.next_action;
-      return <tbody key={id ?? i} className={id && bookmark?.selected === id ? "sb-timeline-selected" : undefined}>
+      return <tbody key={id ?? videos[0]?.evidence_id ?? i} className={id && bookmark?.selected === id ? "sb-timeline-selected" : undefined}>
         <tr>
           <td>
             {heading && <strong className="sb-timeline-date">{date}</strong>}
             <div dir="auto" className="sb-timeline-title">{row.name}</div>
             {[kind, row.career_phase, row.time_text || row.zone].filter(Boolean).join(" · ")}
-            {row.published_on && <div>Published {row.published_on}</div>}
+            {!standaloneVideo && row.published_on && <div>Published {row.published_on}</div>}
           </td>
           <td>
             {row.timeline_state} <SourceCount count={row.source_count} />
             {row.group_only && <div>Group only · individual attendance unknown</div>}
             {row.media_count === 0 && <div>No media</div>}
+            {id && videos.length > 0 && <div>{videos.length} linked local {videos.length === 1 ? "video" : "videos"}</div>}
             {id && onNavigate && !!row.media_count && <div><button type="button" className="sb-linkbtn"
               data-agent-action-id={`sb-task-media-${id}`} data-agent-effect-class="read_only"
               onClick={event => open(event.currentTarget, row, "media")}>View media ({row.media_count})</button></div>}
@@ -207,13 +246,16 @@ function TimelineRows({ rows, pages, bookmark, onNavigate }: TimelineNavigation 
           </div></td>}
         </tr>
         {expanded && <tr><td colSpan={3}>
-          <div>{row.markets.join(" · ")}</div>
-          <div>{next}</div>
-          {id && evidence && isOneLink(evidence) && !new URL(evidence).username && !new URL(evidence).password
-            ? <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-evidence-${id}`} data-agent-effect-class="external_open"
-              onClick={() => void openUrl(evidence).catch(() => setFailure(id))}>Open evidence · {evidence}</button>
-            : <span className="sb-mono">{evidence || "No link recorded"}</span>}
-          {id && failure === id && <span role="alert">Could not open this link.</span>}
+          {!standaloneVideo && <>
+            <div>{row.markets.join(" · ")}</div>
+            <div>{next}</div>
+            {id && safeEvidenceLink(evidence)
+              ? <button type="button" className="sb-linkbtn" data-agent-action-id={`sb-task-evidence-${id}`} data-agent-effect-class="external_open"
+                onClick={() => void openUrl(evidence).catch(() => setFailure(id))}>Open evidence · {evidence}</button>
+              : (evidence || videos.length === 0) && <span className="sb-mono">{evidence || "No link recorded"}</span>}
+            {id && failure === id && <span role="alert">Could not open this link.</span>}
+          </>}
+          {videos.map(video => <TimelineVideo key={video.evidence_id} video={video} showTitle={!standaloneVideo} />)}
         </td></tr>}
       </tbody>;
     })}

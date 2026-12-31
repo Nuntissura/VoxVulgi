@@ -35,6 +35,7 @@ test("Options registry exposes every governed module with stable unique settings
     "tiktok_archiver",
     "image_archive",
     "media_library",
+    "sourcebook",
     "jobs",
     "diagnostics",
   ]);
@@ -45,7 +46,12 @@ test("Options registry exposes every governed module with stable unique settings
   // WP-0355: the browser and pasted-cookie sign-in settings were removed (sign-in window only).
   assert.equal(settingsForOptionsModule("video_archiver").length, 23);
   assert.equal(settingsForOptionsModule("jobs").length, 10);
-  assert.equal(settingsForOptionsModule("diagnostics").length, 8);
+  assert.equal(settingsForOptionsModule("diagnostics").length, 7);
+  assert.equal(settingsForOptionsModule("sourcebook").length, 1);
+  const sourcebookStorage = optionsSettingById("diagnostics.sourcebook-data-root");
+  assert.equal(sourcebookStorage.module, "sourcebook");
+  assert.equal(sourcebookStorage.section, "Storage");
+  assert.equal(sourcebookStorage.persistence.adapter, "sourcebook_data_root");
   assert.equal(settingsForOptionsModule("instagram_archiver").length, 12);
   assert.equal(settingsForOptionsModule("tiktok_archiver").length, 14);
 });
@@ -397,4 +403,19 @@ test("Options is the sole frontend writer for every registry-owned command famil
     assert.doesNotMatch(diagnosticsSource, new RegExp(command));
     assert.doesNotMatch(appSource, new RegExp(command));
   }
+});
+
+test("Sourcebook storage refreshes managed usage and handles unavailable free space", () => {
+  const options = readRepoFile("src", "pages", "OptionsPage.tsx");
+  const sourcebook = options.indexOf('{activeModule === "sourcebook" ? (');
+  const diagnostics = options.indexOf('{activeModule === "diagnostics" ? (');
+  const section = options.slice(sourcebook, diagnostics);
+  assert.match(section, /Storage/);
+  assert.match(section, /Refresh usage/);
+  assert.match(section, /sourcebookUsage\?\.free_bytes == null \? "Unknown"/);
+  assert.match(section, /SHA-256 before switching/);
+  assert.match(section, /originals remain in the old folder/);
+  assert.match(options, /invoke<\{ files: number; bytes: number; free_bytes: number \| null \}>\("sourcebook_storage_usage"\)/);
+  assert.match(options, /\[activeModule, sourcebookData\?\.current_dir, sourcebookUsageRefresh\]/);
+  assert.match(options, /Error reading Sourcebook storage usage/);
 });

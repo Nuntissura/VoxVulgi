@@ -82,6 +82,19 @@ test("the download selector has two primary lanes and an independently named bro
   assert.match(html, /<\/div><button type="button">Browse saved media/);
 });
 
+test("Video Archiver has an independently selected read-only Activity tab", () => {
+  const html = renderToStaticMarkup(createElement(ArchiverLaneTabs, {
+    label: "Video Archiver workflow",
+    actionPrefix: "archiver.video.lane",
+    lane: "activity",
+    onSingles: () => {},
+    onSubscriptions: () => {},
+    onActivity: () => {},
+  }));
+  assert.match(html, /aria-selected="true".*aria-controls="video-archiver-activity-panel".*data-agent-effect-class="read_only">Activity/);
+  assert.match(html, /aria-selected="false".*>Subscriptions/);
+});
+
 test("search stays visible while filter controls are collapsed", () => {
   const html = renderToStaticMarkup(createElement(SubscriptionTools, {
     search: "playlist",

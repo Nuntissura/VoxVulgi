@@ -109,6 +109,20 @@ pub(crate) fn subject(port: &dyn StorePort, subject_id: &str) -> Result<SubjectR
     reads::subject_row(port, subject_id)?.ok_or_else(|| SbError::new(ErrorCode::NotFound, "No such subject exists; reload the list."))
 }
 
+impl Host {
+    /// Read active group identities without triggering book synchronization.
+    pub fn linked_group_context(&self, subject_id: &str) -> Result<Vec<Value>, SbError> {
+        let port = self.port();
+        let ids: Vec<_> = reads::groups_of(port, subject_id)?.into_iter().map(|link| link.group_id).collect();
+        let mut groups = reads::subject_rows(port, &ids)?;
+        groups.sort_by(|a, b| a.subject_id.cmp(&b.subject_id));
+        Ok(groups.into_iter()
+            .filter(|group| group.is_active() && group.kind == SubjectKind::Group)
+            .map(|group| json!({"subject_id":group.subject_id,"name":group.name}))
+            .collect())
+    }
+}
+
 fn trace<T>(host: &Host, command: &str, kind: Option<SubjectKind>, result: &Result<T, SbError>) {
     let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
     host.emit("sourcebook_subject", json!({"command": command, "kind": kind.map(SubjectKind::as_str), "outcome": outcome}), "info");
@@ -317,17 +331,23 @@ pub(crate) fn retire(host: &Host, input: &Value, op: &OperationId, actor: &str, 
 }
 
 /// `sourcebook.member.set {group_id, person_id, linked}`; a change starts a sync of the person.
-pub(crate) fn member_set(host: &Host, input: &Value, op: &OperationId, actor: &str, verified: bool, cancel: &CancelFlag) -> Result<Value, SbError> {
+pub(crate) fn member_set(host: &Host, input: &Value, op: &OperationId, actor: &str, verified: bool, cancel: &CancelFlag, seat_link_only: bool) -> Result<Value, SbError> {
     let port = host.port();
     let (group_id, person_id) = (id_of(input, "group_id")?, id_of(input, "person_id")?);
     let linked = input.get("linked").and_then(Value::as_bool)
         .ok_or_else(|| SbError::invalid_input("Send linked as true (add the member) or false (take her out)."))?;
-    if linked && !reads::member_row(port, &group_id, &person_id)?.is_some_and(|m| m.linked) {
-        reads::check_member_room(port, &group_id)?;
-    }
     let op_hash = canonical_sha256(&json!({"command": "sourcebook.member.set", "group_id": group_id, "person_id": person_id, "linked": linked}));
     let ctx = context(op.as_str(), op_hash, actor, verified);
-    let plan = || plan_member(&subject(port, &group_id)?, &subject(port, &person_id)?, reads::member_row(port, &group_id, &person_id)?.as_ref(), linked, &ctx);
+    let plan = || {
+        let current = reads::member_row(port, &group_id, &person_id)?;
+        if seat_link_only && (!linked || current.as_ref().is_some_and(|row| !row.linked)) {
+            return Err(SbError::new(ErrorCode::NotPermitted, "Only the operator can restore a removed group membership."));
+        }
+        if linked && !current.as_ref().is_some_and(|row| row.linked) {
+            reads::check_member_room(port, &group_id)?;
+        }
+        plan_member(&subject(port, &group_id)?, &subject(port, &person_id)?, current.as_ref(), linked, &ctx)
+    };
     let result = host_save(host, "sourcebook.member.set", op.as_str(), actor, 1, cancel, plan, OnStale::Retry);
     trace(host, "sourcebook.member.set", Some(SubjectKind::Group), &result);
     match result? {

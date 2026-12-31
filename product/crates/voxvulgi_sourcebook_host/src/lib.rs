@@ -29,6 +29,7 @@ mod search;
 mod gallery;
 mod items;
 mod journal_service;
+mod storage;
 mod port_ext;
 mod proof;
 mod register;
@@ -66,6 +67,9 @@ pub use journal_service::DataDirStatus;
 pub use voxvulgi_adopt::filing;
 pub use voxvulgi_kernel::store_ext::read_last as read_store_rows;
 pub use voxvulgi_subjects::book_key;
+pub use voxvulgi_calendar::placement::default_offset as calendar_default_offset;
+pub use voxvulgi_kernel::{now_ms, when::{add_days, day_of, days_between}};
+pub use voxvulgi_calendar_io::video_evidence;
 pub use register::{register_by_hash, RegisterFile, RegisterOutcome};
 pub use schema::{RepairReport, SchemaReport, REPAIR_BUDGET};
 pub use fetch::{parse_fixture_origins, FetchSetup};
@@ -124,6 +128,7 @@ pub struct Host {
     pub(crate) saves: SavesState,
     pub(crate) operations: Operations,
     pub(crate) closing: AtomicBool,
+    pub(crate) moving: AtomicBool,
     pub(crate) in_flight: AtomicUsize,
     pub(crate) mirror_stop: Arc<AtomicBool>,
     pub(crate) mirror_thread: Mutex<Option<JoinHandle<()>>>,
@@ -227,6 +232,8 @@ impl Host {
     /// Cancels a save still waiting for the save gate.
     pub fn cancel(&self, operation_id: &str) -> bool { self.operations.cancel(operation_id.trim()).0 }
 
+    pub fn storage_usage(&self) -> Result<Value, SbError> { storage::usage(self) }
+
     pub fn data_dir_status(&self) -> DataDirStatus { journal_service::data_dir_status(self) }
 
     pub fn data_dir_set(&self, path: &str, create_if_missing: bool) -> Result<DataDirStatus, SbError> {
@@ -278,7 +285,7 @@ impl Host {
             return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
         }
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-        if self.closing.load(Ordering::SeqCst) {
+        if self.moving.load(Ordering::SeqCst) || self.closing.load(Ordering::SeqCst) {
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
         }

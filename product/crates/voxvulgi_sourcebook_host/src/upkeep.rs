@@ -19,6 +19,7 @@ use crate::Host;
 
 /// One daily slot: the removal check, then picture hashing (each traced).
 fn slot(host: &Host) {
+    let Ok(_active) = host.enter_command() else { return };
     let cancel = &host.upkeep_cancel;
     if let Err(error) = removed_daily(host, cancel) {
         host.emit("sourcebook_removed_check", json!({"mode": "daily", "error": error.code.as_str()}), "warn");

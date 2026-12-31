@@ -1,0 +1,47 @@
+{
+  "id": "WP-0398",
+  "version": 1,
+  "title": "Singles and Activity simplification",
+  "status": "DONE",
+  "owner": "Codex",
+  "created": "2026-12-28",
+  "contract_state": "ACTIVE",
+  "taskboard": "../TASK_BOARD.md",
+  "refinement": "WP-0398_ARCHIVER_ACTIVITY_v1_REFINEMENT.md",
+  "step": 6,
+  "depends_on": [
+    "WP-0393"
+  ],
+  "spec": [
+    "VV-0398-POLICY-001",
+    "VV-0398-TD-001"
+  ],
+  "scope": "Keep the primary download action visible, move diagnostics and secondary options out of the way, provide separate Activity navigation and avoid repeated provider prose.",
+  "files": [
+    "product/desktop/src/pages/LibraryPage.tsx",
+    "product/desktop/src/components/archiver/",
+    "product/desktop/src/lib/agentManual.json",
+    "product/desktop/src/components/archiver/ArchiverLaneTabs.tsx",
+    "product/desktop/src/components/archiver/YoutubeArchiver.css",
+    "product/desktop/src/components/DownloadActivity.tsx",
+    "product/desktop/tests/wp0341ArchiverWorkflow.test.ts"
+  ],
+  "acceptance": [
+    "Reuse track activity and existing scopes. Keep explicit source selection and operator recovery actions. Maintain manual, semantic UI actions and back navigation.",
+    "Visually inspect Singles, Activity, Subscriptions, gallery and back at compact and QHD size. Confirm read-only navigation leaves the queue and archive unchanged."
+  ],
+  "microtasks": [
+    {
+      "id": "MT-01",
+      "title": "Keep the primary download action visible, move diagnostics and secondary options out of the way, provide separate Activity navigation and avoid repeated provider prose.",
+      "status": "DONE"
+    },
+    {
+      "id": "MT-02",
+      "title": "Visually inspect Singles, Activity, Subscriptions, gallery and back at compact and QHD size. Confirm read-only navigation leaves the queue and archive unchanged.",
+      "status": "DONE"
+    }
+  ],
+  "proof": "Follow build_rules.md and PROOF_STANDARD.md. Run affected focused checks and quiet isolated packaged bridge and visual flows. Save summary and evidence under product/desktop/build_target/tool_artifacts/wp_runs/WP-0398. Reconcile status with board after proof.",
+  "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0398/evidence.json"
+}

@@ -102,7 +102,7 @@ fn history(row: &Value) -> Value {
     let mut snapshot = json!({"revision":row["rev"]});
     for key in ["actor","verified","updated_at_ms","task_id","status","state","note","closed_by","closed_new",
         "market","locale","query","alias","criterion","site_key","source_key","account","page","next_action",
-        "continuation","evidence","claim_id","claimed_by","expires_at_ms","answered_at_ms","revisit"] {
+        "continuation","evidence","attempt","provider","reported_by","reported_at_ms","claim_id","claimed_by","expires_at_ms","answered_at_ms","revisit"] {
         if !row[key].is_null() { snapshot[key] = row[key].clone(); }
     }
     previous.push(snapshot);
@@ -130,6 +130,23 @@ pub fn validate_branch(port: &dyn StorePort, input: &Value, page_url: Option<&st
     Ok(())
 }
 
+// A report from an external search is attributable, but only sb_visit proves an in-app fetch.
+fn reported_attempt(input: &Value, caller: &Caller) -> Result<Value, SbError> {
+    if input["attempt"].is_null() && input["provider"].is_null() {
+        return Ok(Value::Null);
+    }
+    let outcome = required(input, "attempt")?;
+    if !matches!(outcome, "results" | "no_results" | "blocked" | "unsupported" | "review_gap") {
+        return Err(SbError::invalid_input("Use results, no_results, blocked, unsupported or review_gap for attempt."));
+    }
+    required(input, "provider")?;
+    required(input, "evidence")?;
+    if !caller.verified || caller.window {
+        return Err(SbError::new(ErrorCode::NotPermitted, "Use a verified seat to record a search or review."));
+    }
+    Ok(json!(outcome))
+}
+
 fn save(port: &dyn StorePort, job: &Job, input: &Value, caller: &Caller, now: i64) -> Result<Value, SbError> {
     let mut data = json!({});
     for key in ["market","locale","query","alias","criterion","site_key","next_action"] {
@@ -153,7 +170,13 @@ fn save(port: &dyn StorePort, job: &Job, input: &Value, caller: &Caller, now: i6
             return Err(SbError::invalid_input("Use a source of this subject and site."));
         }
     }
-    if data["status"].is_null() { data["status"] = json!("unsearched"); }
+    data["attempt"] = reported_attempt(input, caller)?;
+    data["provider"] = input["provider"].clone();
+    let reported = !data["attempt"].is_null();
+    if data["status"].is_null() { data["status"] = json!(if reported { "open" } else { "unsearched" }); }
+    if reported && data["status"] == "unsearched" {
+        return Err(SbError::invalid_input("Omit attempt and provider for a planned search."));
+    }
     match data["status"].as_str() {
         Some("unsearched" | "open") => {}
         Some("provider_unavailable") => { required(input, "evidence")?; }
@@ -165,10 +188,13 @@ fn save(port: &dyn StorePort, job: &Job, input: &Value, caller: &Caller, now: i6
     let saved = read_at::<Vec<Value>>(port, ONE, json!({"key":job.key(&branch)}), 0)?.pop().unwrap_or(Value::Null);
     if claimed(&saved, now) { return Err(conflict()); }
     let rev = saved["rev"].as_u64().unwrap_or(0);
-    if rev > 0 && data.as_object().unwrap().iter().all(|(k,v)| saved[k] == *v) && saved["state"].is_null() {
+    if rev > 0 && data.as_object().unwrap().iter().all(|(k,v)| saved[k] == *v) && saved["state"].is_null()
+        && (!reported || saved["reported_by"] == caller.added_by) {
         return Ok(json!({"job_id":job.id,"branch":branch,"revision":rev}));
     }
     if input.get("revision").map_or(Some(0), Value::as_u64) != Some(rev) { return Err(conflict()); }
+    data["reported_by"] = if reported { json!(caller.added_by) } else { Value::Null };
+    data["reported_at_ms"] = if reported { json!(now) } else { Value::Null };
     data["state"] = Value::Null;
     data["note"] = Value::Null;
     data["closed_by"] = Value::Null;
@@ -187,6 +213,15 @@ impl Entry {
         let sum = |field: &str| self.visits.iter().filter_map(|v| v[field].as_u64()).sum::<u64>();
         let pages: BTreeSet<_> = self.visits.iter().filter(|v| v["kind"] == "page" && v["outcome"] == "ok").filter_map(|v| v["page_key"].as_str()).collect();
         let row = &mut self.row;
+        row["activity"] = json!(match row["attempt"].as_str() {
+            Some("review_gap") => "review",
+            Some("blocked" | "unsupported") => "blocked",
+            Some("results" | "no_results") => "external",
+            _ if !self.visits.is_empty() => "visit",
+            _ if row["status"] == "provider_unavailable" => "blocked",
+            _ if row["query"].is_string() => "planned",
+            _ => "source",
+        });
         row["branch"] = json!(branch);
         row["revision"] = json!(row["rev"].as_u64().unwrap_or(0));
         row["calls"] = json!(self.visits.len());
@@ -332,6 +367,13 @@ fn answer(row: &mut Value, input: &Value, caller: &Caller, now: i64) -> Result<V
     }
     let mut data = json!({"claim_id":null,"claimed_by":null,"expires_at_ms":null,"answered_at_ms":now,
         "state":null,"status":"open","next_action":required(input,"next_action")?});
+    let attempt = reported_attempt(input,caller)?;
+    if !attempt.is_null() || !input["evidence"].is_null() {
+        data["provider"] = input["provider"].clone();
+        data["reported_by"] = if attempt.is_null() { Value::Null } else { json!(caller.added_by) };
+        data["reported_at_ms"] = if attempt.is_null() { Value::Null } else { json!(now) };
+        data["attempt"] = attempt;
+    }
     if !input["page"].is_null() {
         let url = required(input,"page")?;
         if site_key(url).is_none() || site_key(url).as_deref() != row["site_key"].as_str() {
@@ -440,6 +482,16 @@ pub(crate) fn dispatch(port: &dyn StorePort, command: &str, input: &Value, calle
     let (offset, limit, hash) = page_of(input, command)?;
     let operator_week_new = weekly_hand_ins(entries.values().flat_map(|e| &e.visits), now);
     let total = entries.len();
+    let mut activity = BTreeMap::<&str,usize>::new();
+    let mut locales = BTreeSet::new();
+    for entry in entries.values() {
+        let row = &entry.row;
+        *activity.entry(row["activity"].as_str().unwrap_or("source")).or_default() += 1;
+        if matches!(row["attempt"].as_str(), Some("results" | "no_results")) {
+            if let Some(locale) = row["locale"].as_str() { locales.insert(locale); }
+        }
+    }
+    let coverage = json!({"latest_by_branch":activity,"reported_search_locales":locales});
     let open = entries.values().filter(|e| e.row["state"].is_null()).count();
     if command == DIG_OPEN { entries.retain(|_,entry| entry.row["state"].is_null()); }
     let size = entries.len();
@@ -449,7 +501,7 @@ pub(crate) fn dispatch(port: &dyn StorePort, command: &str, input: &Value, calle
         entry.row
     }).collect();
     let cursor = next_cursor(command, offset.saturating_add(rows.len()), size, &hash);
-    Ok(json!({"job_id":job.id,"subject_id":job.subject,"event_id":job.event,"operator_week_new":operator_week_new,"total":total,"accepted_originals":originals.len(),"open":open,"rows":rows,"next_cursor":cursor}))
+    Ok(json!({"job_id":job.id,"subject_id":job.subject,"event_id":job.event,"operator_week_new":operator_week_new,"total":total,"accepted_originals":originals.len(),"coverage":coverage,"open":open,"rows":rows,"next_cursor":cursor}))
 }
 
 fn weekly_hand_ins<'a>(visits: impl Iterator<Item=&'a Value>, now:i64)->usize {

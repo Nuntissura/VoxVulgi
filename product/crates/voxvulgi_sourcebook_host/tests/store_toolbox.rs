@@ -402,7 +402,7 @@ fn wp0373_day_budget_persists() {
     });
     let old = day_row("seat-old", true, 20261204, 1);
     assert_eq!(day_rows(&rig), [day_row("seat-1", true, DAY, 49), old.clone()], "the row of ten days ago stays");
-    // Two adds at once at 49: one is applied, one is told TOO_MANY; the count is 50.
+    // Both concurrent additions must commit across the old cutoff.
     let results: Vec<Result<Value, SbError>> = std::thread::scope(|scope| {
         let threads: Vec<_> = [49usize, 50].into_iter().map(|n| {
             let (host, subject_id, link) = (&host, &subjects[n % 2], page(n));
@@ -410,15 +410,9 @@ fn wp0373_day_budget_persists() {
         }).collect();
         threads.into_iter().map(|t| t.join().unwrap()).collect()
     });
-    let refused: Vec<&SbError> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-    assert_eq!((results.iter().filter(|r| r.is_ok()).count(), refused.len()), (1, 1), "{results:?}");
-    assert_eq!((refused[0].code, refused[0].message.as_str(), refused[0].retry_after_ms), (ErrorCode::TooMany, "The day budget sources_added (50 a day) is used up; it resets at 2026-12-15T00:00:00Z.", Some(14 * 3_600_000)));
-    assert_eq!(day_rows(&rig), [day_row("seat-1", true, DAY, 50), old.clone()]);
+    assert!(results.iter().all(|r| r.as_ref().is_ok_and(|v| v["created"] == true)), "{results:?}");
+    assert_eq!(day_rows(&rig), [day_row("seat-1", true, DAY, 51), old.clone()]);
     with_now(T0, || {
-        // The fifty-first writes nothing.
-        let (seq, sources) = (last_seq(&host), count(&rig, "sb_source"));
-        assert_eq!(add(&host, "seat-1", &subjects[0], "page", &page(60), None).unwrap_err().code, ErrorCode::TooMany);
-        assert_eq!((last_seq(&host), count(&rig, "sb_source")), (seq, sources));
         // A link already added still answers; another seat and the operator's window are not held.
         assert_eq!(add(&host, "seat-1", &subjects[0], "page", &page(0), None).unwrap()["linked"], true);
         assert_eq!(add(&host, "seat-2", &subjects[0], "page", &page(61), None).unwrap()["created"], true);
@@ -435,7 +429,7 @@ fn wp0373_day_budget_persists() {
         let unnamed = call(&host, "operator", false, Surface::Bridge, "sourcebook.source.add", add_input(&subjects[1], "page", &page(64), None)).unwrap();
         let row = record(&rig, "sb_source", unnamed["source_key"].as_str().unwrap(), &["added_by", "added_verified", "via"]);
         assert_eq!((row["added_by"].clone(), row["added_verified"].clone(), row["via"].clone()), (json!("unnamed"), json!(false), json!("agent")));
-        assert_eq!(day_rows(&rig), [day_row("seat-1", false, DAY, 1), day_row("seat-1", true, DAY, 50), day_row("seat-2", true, DAY, 1), old.clone(), day_row("unnamed", false, DAY, 1)]);
+        assert_eq!(day_rows(&rig), [day_row("seat-1", false, DAY, 1), day_row("seat-1", true, DAY, 51), day_row("seat-2", true, DAY, 1), old.clone(), day_row("unnamed", false, DAY, 1)]);
         // A verified seat is never named operator: refused, nothing written.
         let seq = last_seq(&host);
         let refused = add(&host, " Operator ", &subjects[1], "page", &page(67), None).unwrap_err();
@@ -445,16 +439,16 @@ fn wp0373_day_budget_persists() {
 
     // A second host on the same store (the app started again): the day's count is still there.
     let (host, _) = rig.host();
-    with_now(T0 + 14 * 3_600_000 - 1, || assert_eq!(add(&host, "seat-1", &subjects[1], "page", &page(65), None).unwrap_err().code, ErrorCode::TooMany));
+    with_now(T0 + 14 * 3_600_000 - 1, || assert_eq!(add(&host, "seat-1", &subjects[1], "page", &page(60), None).unwrap()["created"], true));
     // The next UTC day starts at none, through the registry.
     let seq = last_seq(&host);
     let tomorrow = with_now(T0 + 14 * 3_600_000, || add(&host, "seat-1", &subjects[1], "page", &page(65), None)).unwrap();
     assert_eq!((tomorrow["created"].clone(), tomorrow["linked"].clone(), kinds_after(&host, seq)), (json!(true), json!(true), vec!["source.def".to_owned(), "source.link".to_owned()]));
     let rows = day_rows(&rig);
-    assert!(rows.contains(&day_row("seat-1", true, DAY, 50)) && rows.contains(&day_row("seat-1", true, DAY + 1, 1)), "{rows:?}");
+    assert!(rows.contains(&day_row("seat-1", true, DAY, 52)) && rows.contains(&day_row("seat-1", true, DAY + 1, 1)), "{rows:?}");
     // Eight days on, every earlier day's row is still there.
     with_now(T0 + 8 * DAY_MS, || add(&host, "seat-1", &subjects[0], "page", &page(66), None)).unwrap();
-    assert_eq!(day_rows(&rig), [day_row("seat-1", false, DAY, 1), day_row("seat-1", true, DAY, 50), day_row("seat-1", true, DAY + 1, 1), day_row("seat-1", true, DAY + 8, 1),
+    assert_eq!(day_rows(&rig), [day_row("seat-1", false, DAY, 1), day_row("seat-1", true, DAY, 52), day_row("seat-1", true, DAY + 1, 1), day_row("seat-1", true, DAY + 8, 1),
         day_row("seat-2", true, DAY, 1), old, day_row("unnamed", false, DAY, 1)]);
     verified_equal(&host);
     host.shutdown(Duration::from_secs(2));
@@ -734,6 +728,15 @@ fn added_facts(rig: &Rig, host: &Host, subjects: &[&str]) -> Value {
     })
 }
 
+fn assert_restored_listings(restored: &Value, mut expected: Value) {
+    // VV-0373-TD-004: the source survives, but its derived sb_site row is not journaled.
+    for site in expected["lists"]["sites"]["rows"].as_array_mut().unwrap() {
+        assert_eq!(site["revision"], 1);
+        site["revision"] = json!(0);
+    }
+    assert_eq!(restored, &expected, "sources, links, provenance, notes, listing marks and lists");
+}
+
 fn restore_into(host: &Host, command: &str, source: &std::path::Path) -> Value {
     let run = run_to_end(host, command, json!({"source_dir": source}), command.ends_with(".run").then(new_op).as_deref());
     assert_eq!(run["state"], "done", "{run}");
@@ -822,7 +825,7 @@ fn wp0373_merge_and_restore_keep_added_facts() {
     }
     // Into's listing of the channel was written into A as a row (no line of its own before the
     // merge); its facts are in the copy from the merge's line on.
-    assert_eq!(restored, linked, "sources, links with who added them, their notes and their listing marks, and the lists");
+    assert_restored_listings(&restored, linked);
     verified_equal(&host_b);
     host_b.shutdown(Duration::from_secs(2));
 }
@@ -882,7 +885,7 @@ fn wp0373_restore_brings_added_sources_back() {
     for facts in [&mut linked_a, &mut facts_b] {
         facts["links"].as_array_mut().unwrap().retain(|l| l[2] == true);
     }
-    assert_eq!(facts_b, linked_a, "sources, links with who added them, their notes and their listing marks, and the lists");
+    assert_restored_listings(&facts_b, linked_a);
     let links: Vec<(String, String, String, bool, Value)> = facts_b["links"].as_array().unwrap().iter()
         .map(|l| (l[5].as_str().unwrap().to_owned(), l[6].as_str().unwrap().to_owned(), l[3].as_str().unwrap().to_owned(), l[7].as_bool().unwrap(), l[9].clone())).collect();
     for (note, by, verified) in [("2004-02-29", "codex:agent1", true), ("a:b", "codex:agent1", true), ("0f8fad5b-d9cb-469f-a165-70867728950e", "seat-2", true), ("second", "seat-2", true),
@@ -1040,6 +1043,45 @@ fn wp0374_shared_findings_survive_a_second_host_without_linking_or_closing_jobs(
         assert_eq!(count(&rig, "sb_book_item"), 0);
         again.shutdown(Duration::from_secs(2));
     });
+}
+
+#[test]
+fn wp0388_plans_reports_and_review_are_distinct_after_restart() {
+    let _serial = serial();
+    let (rig, host) = rig_host("wp0388_attempt");
+    let id = subject(&host,"person",&[("Research",true)]);
+    quiet(&host);
+    let mut lead = json!({"subject_id":id,"market":"KR","locale":"ko","query":"사진",
+        "alias":"가","site_key":"press.example.org","criterion":"press","next_action":"Look at the archives"});
+    let plan = list(&host,"sourcebook.branch.save",lead.clone());
+    let read = json!({"subject_id":id});
+    let initial = list(&host,"sourcebook.dig.report",read.clone());
+    assert_eq!(initial["coverage"]["latest_by_branch"]["planned"],1);
+    assert_eq!(initial["coverage"]["reported_search_locales"],json!([]));
+    lead["revision"] = plan["revision"].clone();
+    lead["attempt"] = json!("no_results");
+    lead["provider"] = json!("Public archive");
+    assert_eq!(call(&host,"seat-1",true,Surface::Bridge,"sourcebook.branch.save",lead.clone()).unwrap_err().code,ErrorCode::InvalidInput);
+    lead["evidence"] = json!("2026-01-03, archive page 1 returned no results");
+    list(&host,"sourcebook.branch.save",lead.clone());
+    lead["criterion"] = json!("review");
+    lead["revision"] = json!(0);
+    lead["attempt"] = json!("review_gap");
+    lead["provider"] = json!("independent review");
+    lead["evidence"] = json!("Only one archive checked");
+    lead["next_action"] = json!("Check the credited photographer");
+    call(&host,"seat-2",true,Surface::Bridge,"sourcebook.branch.save",lead).unwrap();
+    host.shutdown(Duration::from_secs(2));
+    let (again, _) = rig.host();
+    quiet(&again);
+    let report = list(&again,"sourcebook.dig.report",read);
+    assert_eq!(report["coverage"]["latest_by_branch"],json!({"external":1,"review":1}));
+    assert_eq!(report["coverage"]["reported_search_locales"],json!(["ko"]));
+    let rows = report["rows"].as_array().unwrap();
+    assert!(rows.iter().all(|r| r["calls"] == 0));
+    assert!(rows.iter().any(|r| r["activity"]=="review" && r["reported_by"]=="seat-2"));
+    assert!(rows.iter().any(|r| r["attempt"]=="no_results" && r["provider"]=="Public archive"));
+    again.shutdown(Duration::from_secs(2));
 }
 
 #[test]

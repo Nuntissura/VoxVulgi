@@ -844,6 +844,10 @@ export function OptionsPage() {
   const [sourcebookData, setSourcebookData] = useState<SourcebookDataDirStatus | null>(null);
   const [sourcebookDataBusy, setSourcebookDataBusy] = useState(false);
   const [sourcebookDataMessage, setSourcebookDataMessage] = useState("");
+  const [sourcebookUsage, setSourcebookUsage] = useState<{ files: number; bytes: number; free_bytes: number | null } | null>(null);
+  const [sourcebookUsageBusy, setSourcebookUsageBusy] = useState(false);
+  const [sourcebookUsageError, setSourcebookUsageError] = useState("");
+  const [sourcebookUsageRefresh, setSourcebookUsageRefresh] = useState(0);
   // WP-0322: automatic + on-demand subscription export.
   const [subscriptionExport, setSubscriptionExport] = useState<SubscriptionExportSettings | null>(null);
   const [subscriptionExportBusy, setSubscriptionExportBusy] = useState(false);
@@ -1692,32 +1696,45 @@ export function OptionsPage() {
     }
   }
 
-  // WP-0359: the Sourcebook safety-copy folder loads on its own, like the tile cache folder.
+  // WP-0359: the Sourcebook storage folder loads on its own, like the tile cache folder.
   useEffect(() => {
-    if (activeModule !== "diagnostics") return;
+    if (activeModule !== "sourcebook") return;
     let canceled = false;
     invoke<SourcebookDataDirStatus>(optionsPersistenceAdapterContract("sourcebook_data_root").canonicalReaderRoute!)
       .then((status) => { if (!canceled) setSourcebookData(status); })
       .catch((error) => {
         if (canceled) return;
         setSourcebookData(null);
-        setSourcebookDataMessage(`Error loading the Sourcebook safety-copy folder: ${String(error)}`);
+        setSourcebookDataMessage(`Error loading the Sourcebook storage folder: ${String(error)}`);
       });
     return () => { canceled = true; };
   }, [activeModule]);
 
+  useEffect(() => {
+    if (activeModule !== "sourcebook") return;
+    let canceled = false;
+    setSourcebookUsageBusy(true);
+    setSourcebookUsageError("");
+    setSourcebookUsage(null);
+    invoke<{ files: number; bytes: number; free_bytes: number | null }>("sourcebook_storage_usage")
+      .then((usage) => { if (!canceled) setSourcebookUsage(usage); })
+      .catch((error) => { if (!canceled) setSourcebookUsageError(`Error reading Sourcebook storage usage: ${String(error)}`); })
+      .finally(() => { if (!canceled) setSourcebookUsageBusy(false); });
+    return () => { canceled = true; };
+  }, [activeModule, sourcebookData?.current_dir, sourcebookUsageRefresh]);
+
   async function chooseSourcebookDataRoot() {
-    if (!sourcebookData) throw new Error("Sourcebook safety-copy folder status is unavailable; reload Options before changing it.");
-    const selected = await chooseFolder("Select Sourcebook safety-copy folder");
+    if (!sourcebookData) throw new Error("Sourcebook storage folder status is unavailable; reload Options before changing it.");
+    const selected = await chooseFolder("Select Sourcebook storage folder");
     if (!selected) return;
     setSourcebookDataBusy(true);
-    setSourcebookDataMessage("Copying and checking the safety copy…");
+    setSourcebookDataMessage("Copying and verifying Sourcebook storage with SHA-256…");
     try {
       const status = await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_set", { path: selected, createIfMissing: true });
       setSourcebookData(status);
-      setSourcebookDataMessage(`Sourcebook safety-copy folder set to ${status.current_dir}; the old folder was left as it is.`);
+      setSourcebookDataMessage(`Sourcebook storage folder set to ${status.current_dir}; the old folder was left as it is.`);
     } catch (error) {
-      setSourcebookDataMessage(`Error moving the Sourcebook safety-copy folder: ${String(error)}`);
+      setSourcebookDataMessage(`Error moving the Sourcebook storage folder: ${String(error)}`);
       throw error;
     } finally {
       setSourcebookDataBusy(false);
@@ -1725,15 +1742,15 @@ export function OptionsPage() {
   }
 
   async function useDefaultSourcebookDataRoot() {
-    if (!sourcebookData) throw new Error("Sourcebook safety-copy folder status is unavailable; reload Options before changing it.");
+    if (!sourcebookData) throw new Error("Sourcebook storage folder status is unavailable; reload Options before changing it.");
     setSourcebookDataBusy(true);
-    setSourcebookDataMessage("Copying and checking the safety copy…");
+    setSourcebookDataMessage("Copying and verifying Sourcebook storage with SHA-256…");
     try {
       const status = await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_use_default", { createIfMissing: true });
       setSourcebookData(status);
-      setSourcebookDataMessage(`Using the default Sourcebook safety-copy folder: ${status.current_dir}`);
+      setSourcebookDataMessage(`Using the default Sourcebook storage folder: ${status.current_dir}`);
     } catch (error) {
-      setSourcebookDataMessage(`Error resetting the Sourcebook safety-copy folder: ${String(error)}`);
+      setSourcebookDataMessage(`Error resetting the Sourcebook storage folder: ${String(error)}`);
       throw error;
     } finally {
       setSourcebookDataBusy(false);
@@ -3013,7 +3030,7 @@ export function OptionsPage() {
   });
   setProjection("diagnostics.trace-root", diagnosticsTraceDir?.current_dir ?? "", diagnosticsTraceDir?.current_dir ?? null, diagnosticsTraceDir?.current_dir ?? null, null, diagnosticsTraceDir ? null : diagnosticsMessage || "Canonical diagnostics folder status is unavailable.", diagnosticsTraceDir != null, diagnosticsTraceDir != null);
   setProjection("diagnostics.tile-cache-root", tileCache?.current_dir ?? "", tileCache?.current_dir ?? null, tileCache?.current_dir ?? null, null, tileCache ? null : tileCacheMessage || "Gallery tile cache status is unavailable.", tileCache != null, tileCache != null);
-  setProjection("diagnostics.sourcebook-data-root", sourcebookData?.current_dir ?? "", sourcebookData?.current_dir ?? null, sourcebookData?.current_dir ?? null, null, sourcebookData ? null : sourcebookDataMessage || "Sourcebook safety-copy folder status is unavailable.", sourcebookData != null, sourcebookData != null);
+  setProjection("diagnostics.sourcebook-data-root", sourcebookData?.current_dir ?? "", sourcebookData?.current_dir ?? null, sourcebookData?.current_dir ?? null, null, sourcebookData ? null : sourcebookDataMessage || "Sourcebook storage folder status is unavailable.", sourcebookData != null, sourcebookData != null);
   BATCH_SETTING_KEYS.forEach(({ id, key }) => setProjection(id, batchRules[key], batchBaseline?.[key] ?? null, batchBaseline?.[key] ?? null, null, null, batchBaseline != null, batchBaseline != null));
   const settingProjections = OPTIONS_SETTINGS_REGISTRY.map((descriptor) => projectOptionsSettingRuntime(
     descriptor,
@@ -3274,7 +3291,7 @@ export function OptionsPage() {
     }
     if (adapter === "sourcebook_data_root") {
       await useDefaultSourcebookDataRoot();
-      return "Sourcebook safety-copy folder restored.";
+      return "Sourcebook storage folder restored.";
     }
     throw new Error(`Reset adapter ${adapter} is not executable.`);
   }
@@ -3368,6 +3385,10 @@ export function OptionsPage() {
           if (JOB_SETTING_KEYS.some(({ key }) => !Number.isInteger(byTrack.get(key)))) throw new Error("queue rollback baseline is incomplete");
           previousJobs = Object.fromEntries(JOB_SETTING_KEYS.map(({ key }) => [key, byTrack.get(key)!])) as JobRuntimeSettings;
         }
+        if (activeModule === "sourcebook") {
+          preflightAdapter = "sourcebook_data_root";
+          previousSourcebookData = await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_status");
+        }
         if (activeModule === "diagnostics") {
           preflightAdapter = "batch_on_import";
           const freshBatch = await invoke<BatchOnImportRules>("config_batch_on_import_get");
@@ -3377,8 +3398,6 @@ export function OptionsPage() {
           previousDiagnosticsRoot = freshDiagnostics.current_dir;
           preflightAdapter = "sourcebook_tile_cache_root";
           previousTileCache = await invoke<TileCacheStatus>("sourcebook_tile_cache_status");
-          preflightAdapter = "sourcebook_data_root";
-          previousSourcebookData = await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_status");
         }
       } catch (preflightError) {
         const adapters = new Map<OptionsPersistenceAdapterId, string[]>();
@@ -3510,12 +3529,12 @@ export function OptionsPage() {
           return "Previous gallery tile cache folder restored.";
         }
         if (adapter === "sourcebook_data_root") {
-          if (!previousSourcebookData) throw new Error("Previous Sourcebook safety-copy folder was unavailable.");
+          if (!previousSourcebookData) throw new Error("Previous Sourcebook storage folder was unavailable.");
           const status = previousSourcebookData.using_default
             ? await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_use_default", { createIfMissing: true })
             : await invoke<SourcebookDataDirStatus>("sourcebook_data_dir_set", { path: previousSourcebookData.current_dir, createIfMissing: true });
           setSourcebookData(status);
-          return "Previous Sourcebook safety-copy folder restored.";
+          return "Previous Sourcebook storage folder restored.";
         }
         throw new Error(`Adapter ${adapter} cannot be rolled back safely.`);
       };
@@ -5163,6 +5182,36 @@ export function OptionsPage() {
         </section>
       ) : null}
 
+      {activeModule === "sourcebook" ? (
+        <>
+          <section className="options-setting-section" aria-labelledby="options-sourcebook-storage-heading">
+            <h2 id="options-sourcebook-storage-heading">Storage</h2>
+            <p>Usage includes Sourcebook-managed files in its current root. Other archives are unchanged.</p>
+            <div className="kv"><div className="k">Managed files</div><div className="v">{sourcebookUsage ? groupDigits(sourcebookUsage.files) : "-"}</div></div>
+            <div className="kv"><div className="k">Used</div><div className="v">{sourcebookUsage ? formatCleanupBytes(sourcebookUsage.bytes) : "-"}</div></div>
+            <div className="kv"><div className="k">Available space</div><div className="v">{sourcebookUsage?.free_bytes == null ? "Unknown" : formatCleanupBytes(sourcebookUsage.free_bytes)}</div></div>
+            <div className="row"><button type="button" disabled={sourcebookUsageBusy} onClick={() => setSourcebookUsageRefresh((value) => value + 1)}>{sourcebookUsageBusy ? "Counting..." : "Refresh usage"}</button></div>
+            {sourcebookUsageError ? <p role="status">{sourcebookUsageError}</p> : null}
+          </section>
+          <section className="options-setting-section" aria-labelledby="options-sourcebook-data-heading" data-setting-id="diagnostics.sourcebook-data-root">
+            <h2 id="options-sourcebook-data-heading">Sourcebook storage folder</h2>
+            <p>This folder holds managed original pictures, sorter bucket homes, calendar attachments and the primary safety copy. The journal mirror and database stay in the profile. Moving copies and verifies files with SHA-256 before switching. The originals remain in the old folder. Other archives are unchanged.</p>
+            <div className="kv"><div className="k">Folder in use</div><div className="v options-path-value">{sourcebookData?.current_dir || "-"}</div></div>
+            <div className="kv"><div className="k">Status</div><div className="v">{sourcebookData ? `${sourcebookData.exists ? "Ready" : "Missing"}${sourcebookData.using_default ? " (default)" : " (custom)"}; ${dataDirSavesText(sourcebookData)}` : "-"}</div></div>
+            <div className="kv"><div className="k">Mirror</div><div className="v options-path-value">{sourcebookData?.mirror_dir || "-"}</div></div>
+            <div className="kv"><div className="k">Saves recorded</div><div className="v">{sourcebookData ? groupDigits(sourcebookData.last_seq) : "-"}</div></div>
+            {sourcebookData?.same_volume ? <p role="status">{SAME_VOLUME_TEXT}</p> : null}
+            <div className="row">
+              <button type="button" data-testid="options-setting-diagnostics.sourcebook-data-root" disabled={sourcebookDataBusy || !sourcebookData} onClick={() => chooseSourcebookDataRoot().catch(() => undefined)}>Move folder…</button>
+              <button type="button" disabled={sourcebookDataBusy || !sourcebookData} onClick={() => useDefaultSourcebookDataRoot().catch(() => undefined)}>Use default folder</button>
+              <button type="button" disabled={sourcebookDataBusy || !sourcebookData?.current_dir} onClick={() => sourcebookData?.current_dir && openPathBestEffort(sourcebookData.current_dir).catch(() => undefined)}>Open folder</button>
+            </div>
+            {sourcebookDataMessage ? <p role="status">{sourcebookDataMessage}</p> : null}
+            <SafetyCopyPanel onDataDirChanged={setSourcebookData} />
+          </section>
+        </>
+      ) : null}
+
       {activeModule === "diagnostics" ? (
         <>
           <section className="options-setting-section" aria-labelledby="options-diagnostics-trace-heading" data-setting-id="diagnostics.trace-root">
@@ -5190,22 +5239,6 @@ export function OptionsPage() {
               <button type="button" disabled={tileCacheBusy || !tileCache?.current_dir} onClick={() => tileCache?.current_dir && openPathBestEffort(tileCache.current_dir).catch(() => undefined)}>Open folder</button>
             </div>
             {tileCacheMessage ? <p role="status">{tileCacheMessage}</p> : null}
-          </section>
-          <section className="options-setting-section" aria-labelledby="options-diagnostics-sourcebook-data-heading" data-setting-id="diagnostics.sourcebook-data-root">
-            <h2 id="options-diagnostics-sourcebook-data-heading">Sourcebook safety copy</h2>
-            <p>Every Sourcebook note and hide is written to a safety copy before it is saved; a mirror stays in the app data folder. Moving the folder copies and checks every safety-copy file and leaves the old folder as it is.</p>
-            <div className="kv"><div className="k">Folder in use</div><div className="v options-path-value">{sourcebookData?.current_dir || "-"}</div></div>
-            <div className="kv"><div className="k">Status</div><div className="v">{sourcebookData ? `${sourcebookData.exists ? "Ready" : "Missing"}${sourcebookData.using_default ? " (default)" : " (custom)"}; ${dataDirSavesText(sourcebookData)}` : "-"}</div></div>
-            <div className="kv"><div className="k">Mirror</div><div className="v options-path-value">{sourcebookData?.mirror_dir || "-"}</div></div>
-            <div className="kv"><div className="k">Saves recorded</div><div className="v">{sourcebookData ? groupDigits(sourcebookData.last_seq) : "-"}</div></div>
-            {sourcebookData?.same_volume ? <p role="status">{SAME_VOLUME_TEXT}</p> : null}
-            <div className="row">
-              <button type="button" data-testid="options-setting-diagnostics.sourcebook-data-root" disabled={sourcebookDataBusy || !sourcebookData} onClick={() => chooseSourcebookDataRoot().catch(() => undefined)}>Move folder…</button>
-              <button type="button" disabled={sourcebookDataBusy || !sourcebookData} onClick={() => useDefaultSourcebookDataRoot().catch(() => undefined)}>Use default folder</button>
-              <button type="button" disabled={sourcebookDataBusy || !sourcebookData?.current_dir} onClick={() => sourcebookData?.current_dir && openPathBestEffort(sourcebookData.current_dir).catch(() => undefined)}>Open folder</button>
-            </div>
-            {sourcebookDataMessage ? <p role="status">{sourcebookDataMessage}</p> : null}
-            <SafetyCopyPanel onDataDirChanged={setSourcebookData} />
           </section>
           <section className="options-setting-section" aria-labelledby="options-diagnostics-sourcebook-fetch-heading">
             <h2 id="options-diagnostics-sourcebook-fetch-heading">Sourcebook fetching</h2>

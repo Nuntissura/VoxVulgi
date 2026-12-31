@@ -1,0 +1,39 @@
+.youtube-archiver-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.youtube-subscriptions-heading { margin: 0 0 9px; }
+.youtube-subscriptions-heading h2 { margin: 0; }
+.youtube-subscription-filters { padding-block: 6px; border-block: 1px solid #aebac7; }
+.youtube-subscription-filters input[type="search"] { flex: 1 1 16rem; min-width: 10rem; max-width: 44rem; }
+.youtube-subscription-list-tools { margin: 6px 0; }
+.youtube-subscription-list-tools > summary { cursor: pointer; color: #35506a; font-size: .9rem; }
+.youtube-subscription-list-tools > .youtube-archiver-line { margin-top: 6px; }
+.youtube-subscription-list-tools[open] { flex-basis: 100%; }
+.youtube-source-editor { padding-block: 9px; margin-bottom: 6px; border-block: 1px solid #aebac7; }
+.youtube-source-editor h3 { margin: 0 0 8px; }
+.youtube-source-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px; max-width: 72rem; }
+.youtube-source-fields label { display: grid; gap: 4px; min-width: 0; }
+.youtube-source-fields input { min-width: 0; width: 100%; }
+.youtube-source-editor > .youtube-archiver-line { margin-top: 7px; }
+.youtube-source-confirmation { display: flex; align-items: baseline; gap: 6px; margin-top: 8px; }
+.youtube-source-confirmation input { flex: 0 0 auto; }
+.youtube-singles, .youtube-activity { min-width: 0; }
+.youtube-singles-links { display: block; font-weight: 650; margin-bottom: 4px; }
+.youtube-singles small, .youtube-source-editor small { color: #456078; font-weight: normal; }
+.youtube-singles-links small { margin-left: 5px; }
+.youtube-singles-input { box-sizing: border-box; display: block; width: min(100%, 68rem); resize: vertical; }
+.youtube-single-actions { margin-top: 7px; }
+.youtube-single-history { border-top: 1px solid #aebac7; margin-top: 10px; padding-top: 8px; }
+.youtube-single-history .single-history-row { padding-block: 4px; }
+.youtube-single-history .single-history-row > div:nth-child(2) { min-width: 0; }
+.youtube-single-history .single-history-row strong { overflow-wrap: anywhere; }
+.youtube-activity .activity-toolbar { margin-top: 6px; }
+.archiver-start-state[data-testid="video-archiver-youtube-gate"] { margin: 5px 0 9px; }
+.archiver-start-state[data-testid="video-archiver-youtube-gate"] p { margin: 4px 0; }
+@media (max-width: 650px) {
+  .youtube-source-fields { grid-template-columns: minmax(0, 1fr); }
+  .youtube-subscription-filters input[type="search"] { min-width: 0; max-width: 100%; }
+}

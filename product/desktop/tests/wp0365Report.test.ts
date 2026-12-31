@@ -78,7 +78,7 @@ test("dates by the fixed basis words, bytes, the estimate, the scrape-id hint po
   assert.ok(text.includes("Same picture twice0 (a picture in two folders becomes one item; your rejects wins Hidden)"));
   assert.ok(text.includes("Accounts named in the old job21 (out of reach in this version)"));
   const hint = ui.getByTestId("sb-adopt-scrape-hint");
-  assert.equal(hint.textContent, "Library pictures without a scrape id1,240first give them their scrape id with Run now on the Upkeep line in Options > Diagnostics > Sourcebook safety copy, so pictures you already have are found");
+  assert.equal(hint.textContent, "Library pictures without a scrape id1,240first give them their scrape id with Run now on the Upkeep line in Options > Sourcebook > Storage, so pictures you already have are found");
   assert.equal(within(hint).queryByRole("button"), null, "VV-0365-POLICY-042 d: no new label or button");
   assert.ok(!text.includes("Give pictures a scrape id"));
   const other = within(render(createElement(AdoptReportView, { report: report("other"), unlisted: false })).container);
