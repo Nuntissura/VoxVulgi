@@ -281,16 +281,36 @@ impl Host {
     }
 
     pub fn enter_command(&self) -> Result<InFlight<'_>, SbError> {
-        if self.closing.load(Ordering::SeqCst) {
-            return Err(SbError::new(ErrorCode::NotReady, "VoxVulgi is closing; try again after it starts."));
+        if let Some(refused) = entry_refusal(self.closing.load(Ordering::SeqCst), false) {
+            return Err(refused);
         }
         self.in_flight.fetch_add(1, Ordering::SeqCst);
-        let closing = self.closing.load(Ordering::SeqCst);
-        if closing || self.moving.load(Ordering::SeqCst) {
-            self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            return Err(SbError::new(ErrorCode::NotReady, if closing { "VoxVulgi is closing; try again after it starts." } else { "The Sourcebook folder is moving; try again when it finishes." }));
+        let entered = InFlight(self);
+        match entry_refusal(self.closing.load(Ordering::SeqCst), self.moving.load(Ordering::SeqCst)) {
+            Some(refused) => Err(refused),
+            None => Ok(entered),
         }
-        Ok(InFlight(self))
+    }
+}
+
+/// Closing wins over moving: a retry only helps once the app has started again.
+fn entry_refusal(closing: bool, moving: bool) -> Option<SbError> {
+    let message = match (closing, moving) {
+        (true, _) => "VoxVulgi is closing; try again after it starts.",
+        (false, true) => "The Sourcebook folder is moving; try again when it finishes.",
+        (false, false) => return None,
+    };
+    Some(SbError::new(ErrorCode::NotReady, message))
+}
+
+#[cfg(test)]
+#[test]
+fn entry_refusal_names_the_move_and_closing_wins() {
+    assert!(entry_refusal(false, false).is_none());
+    for (closing, moving, text) in [(false, true, "folder is moving"), (true, false, "is closing"), (true, true, "is closing")] {
+        let refused = entry_refusal(closing, moving).unwrap();
+        assert_eq!(refused.code, ErrorCode::NotReady);
+        assert!(refused.message.contains(text), "{}", refused.message);
     }
 }
 

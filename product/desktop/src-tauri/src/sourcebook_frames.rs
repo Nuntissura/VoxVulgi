@@ -252,6 +252,8 @@ pub(super) fn dispatch(host: &Host, request: &Value, verified: bool) -> Answer<V
         )
         .with_retry_after(500)
     })?;
+    // Saved frames must land in one root: a folder move may not overlap this window.
+    let _operation = host.enter_command()?;
     host.check_bucket_subject(&job.subject_id)?;
     match (&job.task_id, &job.goal_id) {
         (None, None) => {}
@@ -341,6 +343,17 @@ fn wp0388_missing_derivative_root_does_not_create_or_redirect() {
     assert_eq!(check_derivative_root(&missing).unwrap_err().code, ErrorCode::NotReady);
     assert!(!missing.exists());
     assert!(check_derivative_root(temporary.path()).is_ok());
+}
+
+#[test]
+fn frame_window_holds_the_folder_move_guard() {
+    let source = include_str!("sourcebook_frames.rs").replace("\r\n", "\n");
+    let body = &source[source.find("pub(super) fn dispatch(").unwrap()..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    let guard = body.find("let _operation = host.enter_command()?;").expect("guard held to the end");
+    for work in ["host.sorter_paths()", "source(host, &job.video_id)", "register(host, &bytes"] {
+        assert!(guard < body.find(work).expect(work), "{work}");
+    }
 }
 
 #[test]

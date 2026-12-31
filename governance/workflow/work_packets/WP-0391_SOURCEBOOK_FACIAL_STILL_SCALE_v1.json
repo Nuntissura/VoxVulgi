@@ -63,8 +63,9 @@
       "commit": "2b8ab3709d4120da8d55c8abb217a9807ea6dd28",
       "change": "Each still step holds a host command, so a Sourcebook folder move refuses while one runs and a step waits while a move runs.",
       "verified": "48 desktop Sourcebook tests, 21 Sourcebook host tests and the governed 0.2.1 core build passed. The packaged real-still run, rollback and reopen completed.",
-      "limits": "The formal host check has no passing receipt for this commit. In the last run a WebView2 process of the pre-Facial rollback app outlived the two second shutdown limit on a saturated system disk. An earlier run could not rename its closed test profile, cause unproven. The move and still overlap was tested in Rust, not in the packaged app. No independent review. The Library pin still names host_commit above.",
-      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10_move"
+      "limits": "The formal host check has no passing receipt for this commit. In the last run a WebView2 process of the pre-Facial rollback app outlived the two second shutdown limit on a saturated system disk. An earlier run could not rename its closed test profile, cause unproven. The move and still overlap was tested in Rust, not in the packaged app. An independent source review approved this commit; it ran no tests. The Library pin still names host_commit above.",
+      "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10_move",
+      "review_followup": "Frame extraction now holds the same host command, closing an older gap where a frame saved during a move could keep a path in the old folder. The refused-move message says to pause face analysis. Tests now fail if either guard is removed. 50 desktop Sourcebook tests and 22 Sourcebook host tests passed. Guard placement is checked in source order, not by a frame and move overlap; no app build and no separate review of this follow-up."
     },
     "evidence": "product/desktop/build_target/tool_artifacts/wp_runs/WP-0391/portal_host_r10"
   },

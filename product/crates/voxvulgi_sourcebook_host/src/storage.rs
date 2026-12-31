@@ -248,7 +248,7 @@ pub(crate) fn exclusive(host: &Host) -> Result<Moving<'_>, SbError> {
             .is_empty()
     {
         return Err(plain(
-            "Wait for active Sourcebook work to finish before moving storage.",
+            "Wait for active Sourcebook work to finish before moving storage. If face analysis is running, pause it first.",
         ));
     }
     crate::fetch::capture_ready(host)?;

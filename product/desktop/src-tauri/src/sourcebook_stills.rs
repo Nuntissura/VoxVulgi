@@ -565,6 +565,17 @@ mod tests {
     }
 
     #[test]
+    fn sourcebook_still_step_holds_the_folder_move_guard() {
+        let source = include_str!("sourcebook_stills.rs").replace("\r\n", "\n");
+        let body = &source[source.find("\nfn step(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let guard = body.find("let Some(_operation) = enter_step(|| host.enter_command(),").expect("guard held to the end");
+        for work in ["membership::page(", "store::append_page(", "store::next_item(", "item_outcome(", "store::settle("] {
+            assert!(guard < body.find(work).expect(work), "{work}");
+        }
+    }
+
+    #[test]
     fn sourcebook_still_step_waits_for_a_folder_move() {
         let calls = Cell::new(0);
         let enter = |ready_at: u32| {
